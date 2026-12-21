@@ -88,6 +88,7 @@ from agnette.agl.runtime.sessions import (
     session_error_value,
     with_ephemeral_session,
 )
+from agnette.agl.runtime.test_context import EffectKind
 from agnette.agl.runtime.trace import TraceStore
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
@@ -331,6 +332,7 @@ class EffectHandlers:
                     module_id=module_id,
                     location=location,
                     resolve_span=self._ctx._user_site,
+                    tests=self._ctx._host.tests,
                 ),
                 accepts_descriptors=extern.evidence_count > 0,
                 returns=self._expected_return(extern, args) if self_validation_enabled() else None,
@@ -618,6 +620,14 @@ class EffectHandlers:
             cast(RecordValue, sandbox_val), self._ctx._program.builtin_nominals
         )
 
+    def _refuse_agent_call(self, location: Location) -> None:
+        """Raise the running test's refusal of an agent call at *location*, if any."""
+        tests = self._ctx._host.tests
+        if tests is not None:
+            refused = tests.refusal(EffectKind.AGENT, location)
+            if refused is not None:
+                raise AglRaise(refused)
+
     def _session_error(self, error: SessionHostError) -> NoReturn:
         """Map a host lifecycle failure to the catchable SessionError shape."""
         raise AglRaise(session_error_value(error, self._ctx._program.builtin_nominals)) from error
@@ -789,6 +799,7 @@ class EffectHandlers:
         json_schema: object | None,
     ) -> str:
         """Trace, dispatch, and map one request sent through a session."""
+        self._refuse_agent_call(node.location)
         if self._ctx._trace.path is not None:
             self._ctx._trace.agent_request(
                 agent=self._agent_trace_value(agent_value),
@@ -1059,6 +1070,7 @@ class EffectHandlers:
         try:
             match node.op:
                 case IrSessionOpKind.CHAT:
+                    self._refuse_agent_call(node.location)
                     self._ctx._trace.session_chat(
                         agent=self._agent_trace_value(agent),
                         prompt=argument,

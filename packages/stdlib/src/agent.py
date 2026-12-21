@@ -19,6 +19,7 @@ from agnette.agl.runtime.host_agents import HostAgentServices, current_agent_ser
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.request import AgentCallHostError, AgentRequest
 from agnette.agl.runtime.sandbox_values import decode_agent_sandbox, permission_mode_and_limits
+from agnette.agl.runtime.test_context import EffectKind, refuse_in_companion
 from agnette.agl.semantics.values import DictValue, RecordValue, TextValue
 
 AgentCallError = nominals.std.agent.AgentCallError
@@ -40,6 +41,7 @@ def default_sandbox(agent: object) -> object:
 
 def chat(prompt: str, agent: object, sandbox: object, env: object) -> None:
     """Hand the terminal to a fresh agent conversation; see `std/agent::chat`."""
+    refuse_in_companion(runtime.tests, EffectKind.AGENT)
     services = current_agent_services()
     spec = _resolved_spec(services, agent)
     mode, limits = permission_mode_and_limits(

@@ -1,0 +1,81 @@
+# `std/test` assertions work in any program: passing calls return, failing ones raise
+# `AssertionError` located at the call, and `raised` hands back an action's exception.
+import std/fun::ignore
+import std/test::*
+
+record Point
+  x: int
+  y: int
+
+enum Shape
+  | Dot
+  | Line(points: array[Point])
+
+exception Boom extends Exception
+
+def boom() -> int = raise Boom(message = "boom")
+
+def fails() -> unit = assert(false, "inner")
+
+def message-of(action: () -> unit) -> text =
+  try
+    action()
+    "passed"
+  catch AssertionError as e =>
+    e.message
+
+def raised-nothing() -> unit =
+  ignore(raised(fn() => 1))
+
+def passing() -> unit =
+  assert(true)
+  assert(true, "unused")
+  assert-eq(1, 1)
+  assert-eq("a\nb", "a\nb")
+  assert-eq([Point(1, 2)], [Point(1, 2)])
+  assert-eq(Shape::Dot, Shape::Dot)
+  print "passed"
+
+def messages() -> unit =
+  print message-of(fn() => assert(false))
+  print message-of(fn() => assert(1 > 2, "one is not greater"))
+
+def single-line() -> unit =
+  print message-of(fn() => assert-eq(3, 2))
+  print message-of(fn() => assert-eq("a b", "a c"))
+
+def several-lines() -> unit =
+  print message-of(fn() => assert-eq([1, 5, 3], [1, 2, 3]))
+  print "--"
+  print message-of(fn() => assert-eq([1, 2], [1, 2, 3]))
+  print "--"
+  print message-of(fn() => assert-eq([1, 2, 3], [1]))
+  print "--"
+  print message-of(fn() => assert-eq([0, 1], [1]))
+  print "--"
+  print message-of(fn() => assert-eq(Point(1, 2), Point(1, 3)))
+
+def one-side-several-lines() -> unit =
+  print message-of(fn() => assert-eq::[Shape](Shape::Line([Point(1, 2)]), Shape::Dot))
+
+def exceptions() -> unit =
+  let caught = raised(boom)
+  print "%{caught is Boom}: %{caught.message}"
+  print message-of(raised-nothing)
+  try
+    ignore(raised(fails))
+    print "returned"
+  catch AssertionError as e =>
+    print "let through: %{e.message}"
+
+program def main(mode: text) -> unit =
+  case mode of
+    | "passing" => passing()
+    | "messages" => messages()
+    | "single-line" => single-line()
+    | "several-lines" => several-lines()
+    | "one-side" => one-side-several-lines()
+    | "raised" => exceptions()
+    | "uncaught-assert" => assert(false, "located")
+    | "uncaught-assert-eq" => assert-eq(1, 2)
+    | _ => raised-nothing()

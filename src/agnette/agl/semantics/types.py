@@ -1095,6 +1095,8 @@ BUILTIN_EXCEPTIONS: dict[str, ExceptionType] = {
         # path. Extern array/dict arguments cross as lazy views; repr of a view or
         # FFI view rendering that reaches a cycle raises this exception instead.
         "CyclicValueError",
+        # Raised by the host for an effect blocked in a test.
+        "BlockedEffectError",
     )
 }
 

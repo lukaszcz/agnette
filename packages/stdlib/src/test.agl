@@ -1,0 +1,76 @@
+import std/array
+import std/errors::Exception
+import std/fun::ignore
+import std/option::Option
+import std/text
+import std/value
+
+@doc("A test assertion failed.")
+exception AssertionError extends Exception
+
+@doc("Raise `AssertionError` with `message` unless `condition` holds.")
+def assert(condition: bool, message: text = "Assertion failed") -> unit =
+  if not condition =>
+    raise AssertionError(message = message)
+
+scope TestInternals
+  @doc("Prefix every line with `marker`.")
+  def marked(marker: text, lines: array[text]) -> array[text] =
+    lines.map(fn(line) => "%{marker}%{line}")
+
+  @doc("Render the lines of both sides, marking those outside their common start and end.")
+  def line-diff(expected: array[text], actual: array[text]) -> text =
+    let shorter = if expected.size() < actual.size() => expected.size() else => actual.size()
+    var leading = 0
+    while leading < shorter and expected[leading] == actual[leading] do
+      leading := leading + 1
+    var trailing = 0
+    while trailing < shorter - leading
+        and expected[expected.size() - 1 - trailing] == actual[actual.size() - 1 - trailing] do
+      trailing := trailing + 1
+    std/text::join(
+      marked("  ", expected.take(leading))
+        .concat(marked("- ", expected.slice(leading, expected.size() - trailing)))
+        .concat(marked("+ ", actual.slice(leading, actual.size() - trailing)))
+        .concat(marked("  ", expected.drop(expected.size() - trailing))),
+      "\n")
+
+  @doc("Describe two unequal rendered values.")
+  def difference(actual: text, expected: text) -> text =
+    let actual-lines = actual.lines()
+    let expected-lines = expected.lines()
+    if actual-lines.size() > 1 or expected-lines.size() > 1 =>
+      "Values differ (- expected, + actual):\n%{line-diff(expected-lines, actual-lines)}"
+    else =>
+      "Values differ:\n  expected: %{expected}\n  actual: %{actual}"
+
+  @doc("Return the exception `action` raises, if any, letting `AssertionError` through.")
+  def exception-of[T](action: () -> T) -> Option[Exception] =
+    try
+      ignore(action())
+      None
+    catch AssertionError =>
+      raise
+    catch _ as e =>
+      Some(e)
+end TestInternals
+
+@doc("""
+  Raise `AssertionError` unless `actual` equals `expected`, showing both.
+
+  Values spanning several lines are compared line by line.
+""")
+def assert-eq[T]{Eq[T]}(actual: T, expected: T) -> unit =
+  if actual != expected =>
+    raise AssertionError(message = TestInternals::difference(render(actual), render(expected)))
+
+@doc("""
+  Return the exception that `action` raises.
+
+  Raises `AssertionError` if `action` returns. An `AssertionError` that `action` raises
+  is not returned but propagates.
+""")
+def raised[T](action: () -> T) -> Exception =
+  case TestInternals::exception-of(action) of
+    | Some(value) => value
+    | None => raise AssertionError(message = "Expected an exception, but the action returned")

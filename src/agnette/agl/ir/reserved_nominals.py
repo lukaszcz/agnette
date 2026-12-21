@@ -108,6 +108,8 @@ RESERVED_NOMINAL_NAMES: tuple[str, ...] = (
     # Appended: the sandboxing mode engine setting and its plain-record shape.
     "AgentSandbox",
     "Sandbox",
+    # Appended: built-in exception raised for an effect blocked in a test.
+    "BlockedEffectError",
 )
 
 #: Bare reserved name -> its stable, distinct identity. Derived from

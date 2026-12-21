@@ -37,6 +37,10 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 `runtime/host_session.py` bundles one session host, companion state bag, and `ProcessHost` as a `HostSession`. An interpreter owns one unless supplied; the REPL supplies one across entries. Teardown ends processes, then closes agent sessions, then companion state.
 
+## Test Context
+
+A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test: its sessions are in memory (`runtime/test_sessions.py`), host agent configuration is ignored, and blocked effects (agent calls, HTTP requests; the shell is real) raise `BlockedEffectError`. The evaluator checks before prompting a session, companions (`runtime.tests`) before reaching a backend. Every refusal is appended to a log shared with forked processes, whether or not the program catches it.
+
 ## Code Entry Points
 
 - `src/agnette/agl/runtime/agents.py`, `sessions.py`, `request.py`, `sandbox_values.py` — agent dispatch, sessions, requests, sandbox operands; `host_agents.py` — companion agent services.
@@ -44,4 +48,5 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 - `src/agnette/agl/runtime/codec.py`, `convert.py`, `render.py`, `serialize.py`, `descriptors.py`, `accepted_values.py`, `messages.py` — output parsing, conversion, rendering, JSON serialization, descriptor composition, the accepted-value cache, shared error wording.
 - `src/agnette/agl/runtime/trace.py`, `host_settings.py`, `types.py`, `option.py` — tracing, live settings, host types, `Option` construction.
 - `src/agnette/agl/runtime/processes.py`, `process_records.py`, `fork_participants.py`, `host_session.py` — processes, outcome records, fork participants, and shared service ownership.
+- `src/agnette/agl/runtime/test_context.py`, `test_sessions.py` — effect control and sessions of tests.
 - `src/agnette/agl/runtime/externs.py`, `boundary.py` — the FFI ([ffi.md](ffi.md)); `host_fs.py`, `host_text.py` — helpers shared by standard-library companions.

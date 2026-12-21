@@ -13,6 +13,7 @@ from agl import dict as agl_dict
 
 from agnette.agl.runtime.host_fs import raise_fs_error
 from agnette.agl.runtime.serialize import dumps_exact
+from agnette.agl.runtime.test_context import EffectKind, refuse_in_companion
 from agnette.core import http as core_http
 from agnette.core.parse import parse_positive_timeout
 from agnette.util.text import sentence_case
@@ -237,6 +238,7 @@ def request(
         receive=receive_spec,
     )
 
+    refuse_in_companion(runtime.tests, EffectKind.HTTP)
     started = time.monotonic()
     try:
         streamed = core_http.perform(session, spec)
