@@ -22,8 +22,10 @@ from agnette.agl.scope.attributes import module_allow_regions, recognize_attribu
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.syntax.module_constants import ModuleConstants
 from agnette.agl.syntax.nodes import (
+    ArrayLit,
     Attribute,
     BuiltinVarDecl,
+    Call,
     EnumDef,
     ExceptionDef,
     FuncDef,
@@ -1117,3 +1119,40 @@ class TestTestRecognition:
         regions = module_allow_regions(program, source_text=source)
 
         assert [region.names for region in regions] == [frozenset({"tab-indentation"})]
+
+    @pytest.mark.parametrize(
+        ("prefix", "declaration", "rejected"),
+        [
+            ("@cases(missing)\n", "program def check() -> unit = ()\n", "@cases"),
+            ("@cases(missing)\n", "def check(n: int) -> unit = ()\n", "@cases"),
+            (
+                "record Box\n  x: int\n\n@test\n@cases(missing)\n",
+                "def Box::check(self) -> unit = ()\n",
+                "@test",
+            ),
+            ("@test\n@cases([1], missing)\n", "def check(n: int) -> unit = ()\n", "@cases"),
+        ],
+        ids=["program", "without-test", "method", "two-arguments"],
+    )
+    def test_invalid_cases_are_reported_before_their_names(
+        self, prefix: str, declaration: str, rejected: str
+    ) -> None:
+        source = prefix + declaration
+
+        with pytest.raises(AglScopeError) as raised:
+            resolve_entry(source)
+
+        assert raised.value.span is not None
+        assert source[raised.value.span.start_offset :].startswith(rejected)
+
+    def test_cases_may_apply_the_operators_of_their_module(self) -> None:
+        resolution = resolve_entry(
+            "infixl <+> at 20\n\n"
+            "def <+>(a: int, b: int) -> int = a\n\n"
+            "@test\n@cases([1 <+> 2 <+> 3])\ndef check(n: int) -> unit = ()\n"
+        )
+
+        cases = resolution.attributes.tests[_program(resolution, "check").node_id]
+        assert isinstance(cases, ArrayLit)
+        (applied,) = cases.elements
+        assert isinstance(applied, Call)

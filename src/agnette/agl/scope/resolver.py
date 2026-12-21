@@ -52,7 +52,7 @@ from functools import partial
 from itertools import chain, takewhile
 from typing import TYPE_CHECKING, TypeVar, assert_never, cast
 
-from agnette.agl.attributes import CASES_ATTRIBUTE, CONFIG_ATTRIBUTE, is_param_declaration
+from agnette.agl.attributes import CONFIG_ATTRIBUTE, is_param_declaration
 from agnette.agl.diagnostics import (
     AglError,
     AglSyntaxError,
@@ -80,7 +80,7 @@ from agnette.agl.modules.ids import (
     render_route_member,
     spell_scope_path,
 )
-from agnette.agl.scope.attributes import recognize_attributes
+from agnette.agl.scope.attributes import recognize_attributes, resolvable_case_expression
 from agnette.agl.scope.imports import (
     ImportEnv,
     ItemDeclaration,
@@ -2684,15 +2684,14 @@ class _Resolver(ModuleSources):
                 self._resolve_expr(entry.value)
 
     def _resolve_test_cases(self, node: FuncDef) -> None:
-        """Resolve the ``@cases`` expression of *node*, if it carries one.
+        """Resolve the ``@cases`` expression of *node*, if it is validly placed.
 
         It resolves in the scope that declares the function, before its
         parameter scope opens.
         """
-        for attribute in node.attributes:
-            if attribute.name == CASES_ATTRIBUTE:
-                for argument in attribute.args:
-                    self._resolve_expr(argument)
+        expression = resolvable_case_expression(node)
+        if expression is not None and not self._declares_receiver(node):
+            self._resolve_expr(expression)
 
     def _resolve_config_key(self, key: VarRef, program: FuncDef) -> None:
         """Resolve a ``@config`` key of *program* as a binding, else as ``function::parameter``.

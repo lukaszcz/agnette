@@ -111,6 +111,7 @@ __all__ = [
     "module_allowed_names",
     "recognize_attributes",
     "recognize_program_registration",
+    "resolvable_case_expression",
 ]
 
 
@@ -262,6 +263,26 @@ def recognize_program_registration(
         command=paths[0] if paths else None,
         command_aliases=paths[1:],
     )
+
+
+def resolvable_case_expression(node: FuncDef) -> Expr | None:
+    """Return the ``@cases`` expression of *node* for scope to resolve, if it has one.
+
+    ``None`` unless *node* is a ``def`` form ``@cases`` admits, carries
+    ``@test``, and carries ``@cases`` once with exactly one positional argument.
+    Whether *node* is a method, which also rules a test out, is the caller's to
+    say. A ``@cases`` this rejects is left for recognition to report, ahead of
+    anything wrong with the names in it.
+    """
+    if _function_target(node) not in BUILTIN_ATTRIBUTES[CASES_ATTRIBUTE].targets:
+        return None
+    if all(attribute.name != TEST_ATTRIBUTE for attribute in node.attributes):
+        return None
+    match [attribute for attribute in node.attributes if attribute.name == CASES_ATTRIBUTE]:
+        case [Attribute(args=(expression,), keyed_args=())]:
+            return expression
+        case _:
+            return None
 
 
 def recognize_attributes(
@@ -1042,7 +1063,7 @@ def _check_arguments(
 ) -> str | tuple[str, ...] | None:
     """Reject arguments a built-in attribute's constant schema does not admit.
 
-    Returns the text an attribute taking one argument carries, the texts, in
+    Returns the text of an attribute taking one text argument, the texts, in
     written order, of one taking a list, and ``None`` for an attribute whose
     schema takes none, keyed entries or one value. Each text argument is a constant
     expression: a literal, a template whose holes name the module's own
