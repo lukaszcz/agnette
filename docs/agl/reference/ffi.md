@@ -251,7 +251,9 @@ pairs with `agl.transfer`:
   `except Exception` would turn it into `ExternError`. The extern call then
   raises AgL `SessionError` with operation `fork`.
 - `settle(id)` blocks until the process has finished; `settle_any(ids)` until
-  one has, and returns the lowest index of a finished one.
+  one has, and returns the lowest index of a finished one. An optional
+  `deadline` (`time.monotonic` seconds) makes `settle_any` return `None` if it
+  passes first.
 - `outcome(id)` blocks, then returns `Delivered(payload)` if `child`
   returned, `Failed(message)` if it raised a Python `Exception` (also a
   failing `close` of its companion state at exit), or `Ended(exit_code, signal)`
