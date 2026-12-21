@@ -317,3 +317,37 @@ def test_dependency_check_rejects_linked_store_sources(tmp_path: Path) -> None:
     )
     with pytest.raises(DependencyError):
         validate_dependencies(global_layers(tmp_path / "other-home", {}), linked_package)
+
+
+def test_dependency_check_covers_the_test_dependencies_of_the_checked_package_only(
+    tmp_path: Path,
+) -> None:
+    _package(
+        tmp_path / "bravo",
+        "bravo",
+        "1.0.0",
+        '\n[test.dependencies]\nabsent = "1"\n',
+    )
+    alpha = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[test.dependencies]\nbravo = { version = "1", path = "../bravo" }\n',
+    )
+    layers = global_layers(tmp_path / "home", {})
+
+    resolved = validate_dependencies(layers, alpha, include_tests=True)
+
+    assert [package.manifest.name for package in resolved] == ["bravo"]
+    assert validate_dependencies(layers, alpha) == ()
+
+
+def test_dependency_check_rejects_an_unsatisfied_test_dependency_only_with_tests(
+    tmp_path: Path,
+) -> None:
+    alpha = _package(tmp_path / "alpha", "alpha", "1.0.0", '\n[test.dependencies]\nabsent = "1"\n')
+    layers = global_layers(tmp_path / "home", {})
+
+    with pytest.raises(DependencyError, match="absent"):
+        validate_dependencies(layers, alpha, include_tests=True)
+    assert validate_dependencies(layers, alpha) == ()

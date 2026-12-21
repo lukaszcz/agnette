@@ -710,3 +710,20 @@ def test_check_command_passes_satisfied_python_requirements(
     check_command.run(PkgCheckArgs(directory=str(alpha)))
 
     assert python_installer.runs == []
+
+
+@pytest.mark.parametrize("operation", ["create", "install"])
+def test_creating_and_installing_ignore_tests(tmp_path: Path, operation: str) -> None:
+    package = _package(tmp_path)
+    manifest = package.root / "package.toml"
+    manifest.write_text(manifest.read_text() + '\n[test.dependencies]\nabsent = "1"\n')
+    tests = package.root / "tests"
+    tests.mkdir()
+    (tests / "entry.agl").write_text("import absent/main\ndef broken( =\n")
+
+    if operation == "create":
+        create_command.run(PkgCreateArgs(directory=str(package.root), output="alpha.agmpkg"))
+        assert (tmp_path / "alpha.agmpkg").is_file()
+    else:
+        install_command.run(PkgInstallArgs(str(package.root), editable=False, shadow=False))
+        assert "alpha" in load_activation_index(global_store(home=_context(tmp_path).home)).packages

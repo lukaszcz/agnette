@@ -32,8 +32,8 @@ def run(args: PkgCheckArgs) -> None:
         package = package_with_source_commands(package)
         context = current_config_context()
         layers = context_layers(home=context.home, proj_dir=context.proj_dir)
-        dependencies = validate_dependencies(layers, package)
-        validate_package(package, dependency_packages=dependencies)
+        dependencies = validate_dependencies(layers, package, include_tests=True)
+        validate_package(package, dependency_packages=dependencies, include_tests=True)
         unsatisfied = unsatisfied_python_dependencies(
             package.manifest.python_dependencies, overlay_for(package)
         )

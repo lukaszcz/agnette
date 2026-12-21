@@ -39,7 +39,9 @@ class _CheckState:
     index: ActivationIndex | None = None
 
 
-def validate_dependencies(layers: StoreLayers, package: PackageInfo) -> tuple[PackageInfo, ...]:
+def validate_dependencies(
+    layers: StoreLayers, package: PackageInfo, *, include_tests: bool = False
+) -> tuple[PackageInfo, ...]:
     """Ensure every requirement has a usable store, path, or URL source.
 
     A requirement the target store does not satisfy may be satisfied by the
@@ -50,6 +52,10 @@ def validate_dependencies(layers: StoreLayers, package: PackageInfo) -> tuple[Pa
     requirement, a local path source is recursively checked. A URL with its
     required digest is a satisfiable
     deferred source; validation never fetches it.
+
+    With *include_tests*, *package*'s own test dependencies are required too,
+    but never those of the packages it depends on. Returns the packages that
+    satisfy the requirements, sorted by name; raises :class:`DependencyError`.
     """
 
     try:
@@ -57,11 +63,13 @@ def validate_dependencies(layers: StoreLayers, package: PackageInfo) -> tuple[Pa
     except PackageActivationError as exc:
         raise DependencyError(str(exc)) from exc
     state = _CheckState(layers.stores[0], inherited)
-    _validate_package_dependencies(package, state)
+    _validate_package_dependencies(package, state, include_tests=include_tests)
     return tuple(state.resolved[name] for name in sorted(state.resolved))
 
 
-def _validate_package_dependencies(package: PackageInfo, state: _CheckState) -> None:
+def _validate_package_dependencies(
+    package: PackageInfo, state: _CheckState, *, include_tests: bool = False
+) -> None:
     # A package reached again through a second path resolves identically, so
     # revisiting it would only re-walk its subtree exponentially.
     root = package.root.resolve()
@@ -70,8 +78,11 @@ def _validate_package_dependencies(package: PackageInfo, state: _CheckState) -> 
     if root in state.checked:
         return
     state.checking.add(root)
+    requirements = dict(package.manifest.dependencies)
+    if include_tests:
+        requirements.update(package.manifest.test_dependencies)
     try:
-        for name, requirement in package.manifest.dependencies.items():
+        for name, requirement in requirements.items():
             # The standard library is supplied by a compatible running AgM
             # release rather than the package store.
             if is_std_package_name(name):
