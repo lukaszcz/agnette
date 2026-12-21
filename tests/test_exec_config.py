@@ -99,16 +99,16 @@ class TestExecConfigFromConfigFiles:
         decision = trace_decision(self._settings(home, tmp_path))
         assert decision == TraceDecision(enabled=True, explicit_path=str(trace_path))
 
-    def test_escaped_trace_file_interpolation_is_not_reapplied(
+    def test_escaped_trace_file_reference_is_not_expanded(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("NAME", "expanded")
         home = tmp_path / "home"
         config_dir = home / ".agm"
-        literal_dir = config_dir / "%{NAME}"
+        literal_dir = config_dir / "$NAME"
         literal_dir.mkdir(parents=True)
         (literal_dir / "base.jsonl").touch()
-        (config_dir / "config.toml").write_text('[exec]\ntrace-file = "\\\\%{NAME}/base.jsonl"\n')
+        (config_dir / "config.toml").write_text('[exec]\ntrace-file = "\\\\$NAME/base.jsonl"\n')
 
         decision = trace_decision(self._settings(home, tmp_path))
 

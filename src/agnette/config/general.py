@@ -26,7 +26,6 @@ from agnette.core.toml import (
     set_toml_table_value,
     toml_dict,
 )
-from agnette.util.interp import interp_preserving
 from agnette.util.text import one_of
 
 #: The name of every config layer's file.
@@ -268,25 +267,23 @@ class RunConfig:
 
 
 def _anchor_path(value: str, config_dir: Path, cwd: Path) -> str:
-    """Interpolate ``%{name}``, expand ``~`` in, and anchor the path *value*.
+    """Expand a leading ``~`` in, and anchor, the path *value*.
 
     A relative path resolves against *config_dir* when it exists there, else
-    against *cwd*. A blank value, or one with unresolved holes, is not a usable
-    path and is not anchored.
+    against *cwd*. A blank value is not a usable path and is not anchored.
     """
     if not value.strip():
         return value
-    interpolated, unresolved = interp_preserving(value, os.environ)
-    expanded = os.path.expanduser(interpolated)
+    expanded = os.path.expanduser(value)
     path = Path(expanded)
-    if unresolved or path.is_absolute():
+    if path.is_absolute():
         return expanded
     config_resolved = (config_dir / path).resolve()
     return str(config_resolved if config_resolved.exists() else (cwd / path).resolve())
 
 
 def anchor_path_value(value: object, anchor: PathAnchor | None) -> object:
-    """Return *value*, a configured path, interpolated and anchored at *anchor*.
+    """Return *value*, a configured path, anchored at *anchor* (:func:`_anchor_path`).
 
     For a value whose type is only known to be a path once its declaring parameter
     is known; a value that is no text, or has no *anchor*, is returned as written.

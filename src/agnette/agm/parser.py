@@ -150,9 +150,10 @@ _HELP_TEXTS: dict[str, str] = {
             worktrees/<branch>/config.toml
           ./.agm/config.toml
 
-        Path-valued settings, including [modules] lib_root and roots, expand ~
-        and %{VAR} from the environment; an unresolved or malformed hole stays
-        literal.
+        String values expand $VAR and ${VAR} from the environment; a reference to
+        an undefined variable stays literal, and \\$VAR is a literal $VAR.
+        Path-valued settings, including [modules] lib_root and roots, also
+        expand a leading ~.
     """),
     "worktree": textwrap.dedent("""\
         agm worktree COMMAND

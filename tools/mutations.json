@@ -730,9 +730,9 @@
   {
     "id": "M045",
     "path": "src/agnette/util/interp.py",
-    "line": 60,
+    "line": 59,
     "column": 8,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
+    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
     "tests": [
       "tests/test_util_interp.py"
     ],
@@ -746,9 +746,9 @@
   {
     "id": "M046",
     "path": "src/agnette/util/interp.py",
-    "line": 65,
+    "line": 64,
     "column": 15,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
+    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
     "tests": [
       "tests/test_util_interp.py"
     ],
@@ -762,14 +762,14 @@
   {
     "id": "M047",
     "path": "src/agnette/util/interp.py",
-    "line": 103,
+    "line": 96,
     "column": 13,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
+    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
     "tests": [
       "tests/test_util_interp.py"
     ],
     "module": "agnette.util.interp",
-    "function": "_scan",
+    "function": "split_template",
     "before": "trigger > position and text[trigger - 1] == \"\\\\\"",
     "after": "False",
     "mode": "eval",
@@ -778,47 +778,30 @@
   {
     "id": "M048",
     "path": "src/agnette/util/interp.py",
-    "line": 120,
-    "column": 32,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
+    "line": 110,
+    "column": 28,
+    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
     "tests": [
       "tests/test_util_interp.py"
     ],
     "module": "agnette.util.interp",
-    "function": "_scan",
+    "function": "split_template",
     "before": "Hole(name, trigger)",
     "after": "Hole(name, 0)",
     "mode": "eval",
     "reason": "Lose hole source offset"
   },
   {
-    "id": "M049",
-    "path": "src/agnette/util/interp.py",
-    "line": 113,
-    "column": 16,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
-    "module": "agnette.util.interp",
-    "function": "_scan",
-    "before": "malformed_hole = True",
-    "after": "malformed_hole = False",
-    "mode": "exec",
-    "reason": "Do not flag unterminated lenient hole",
-    "occurrence": 0
-  },
-  {
     "id": "M050",
     "path": "src/agnette/util/interp.py",
-    "line": 92,
+    "line": 85,
     "column": 12,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
+    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
     "tests": [
       "tests/test_util_interp.py"
     ],
     "module": "agnette.util.interp",
-    "function": "_scan",
+    "function": "split_template",
     "before": "literal.clear()",
     "after": "pass",
     "mode": "exec",
@@ -827,9 +810,9 @@
   {
     "id": "M051",
     "path": "src/agnette/util/interp.py",
-    "line": 153,
+    "line": 124,
     "column": 12,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
+    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
     "tests": [
       "tests/test_util_interp.py"
     ],
@@ -841,43 +824,11 @@
     "reason": "Render hole name instead of value"
   },
   {
-    "id": "M052",
-    "path": "src/agnette/util/interp.py",
-    "line": 163,
-    "column": 27,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
-    "module": "agnette.util.interp",
-    "function": "interp",
-    "before": "split_template(template)",
-    "after": "split_template(template, lenient=True)",
-    "mode": "eval",
-    "reason": "Use lenient scan in strict interpolation"
-  },
-  {
-    "id": "M053",
-    "path": "src/agnette/util/interp.py",
-    "line": 174,
-    "column": 17,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
-    "module": "agnette.util.interp",
-    "function": "interp_preserving",
-    "before": "malformed_hole or any(isinstance(segment, Hole) and segment.name not in variables for segment in segments)",
-    "after": "malformed_hole",
-    "mode": "eval",
-    "reason": "Do not flag unavailable variables"
-  },
-  {
     "id": "M054",
     "path": "src/agnette/util/interp.py",
-    "line": 157,
+    "line": 126,
     "column": 71,
-    "source_sha256": "f9db7ed776119ebce928a592968eb4da2cfcb0f1c2b0252ac6b0f6c91b67133b",
+    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
     "tests": [
       "tests/test_util_interp.py"
     ],
@@ -2426,24 +2377,6 @@
     ],
     "reason": "Merge a table into a later layer's scalar instead of replacing it",
     "function": "_merge_config"
-  },
-  {
-    "id": "CONFIG_UNRESOLVED_PATH_ANCHOR",
-    "path": "src/agnette/config/general.py",
-    "module": "agnette.config.general",
-    "line": 179,
-    "column": 7,
-    "source_sha256": "e37566194da53852fa660d54fe631bdc50831cf60cd93562507e3a32021ca95f",
-    "before": "unresolved or path.is_absolute()",
-    "after": "(unresolved) and (path.is_absolute())",
-    "mode": "eval",
-    "tests": [
-      "tests/test_config_utils.py",
-      "-k",
-      "unresolved_hole"
-    ],
-    "reason": "Anchor a configured path that still has an unresolved hole",
-    "function": "_anchor_path"
   },
   {
     "id": "CODEC_FENCED_REPAIR_PRIORITY",

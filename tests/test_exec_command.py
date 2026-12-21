@@ -5041,6 +5041,25 @@ class TestExecDevelopmentPackages:
 
         assert capsys.readouterr().out == f"{value}\n"
 
+    def test_a_config_reference_and_an_environment_hole_have_the_same_value(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setenv("PROJ_DIR", "/another/project")
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\ndir = "$PROJ_DIR"\n')
+        source = tmp_path / "prog.agl"
+        source.write_text(
+            "import std/env\n\nprogram def main(dir: text) -> unit =\n"
+            '  print dir\n  print "%${PROJ_DIR}"\n',
+            encoding="utf-8",
+        )
+
+        exec_engine.run(exec_args_no_trace(source))
+
+        assert capsys.readouterr().out == "/another/project\n/another/project\n"
+
     def test_a_program_route_engine_path_key_anchors_once_to_its_config_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -37,12 +37,16 @@ unknown `[exec]` key draws a warning and is ignored.
 ### Environment variables
 
 Every string value in `config.toml`, including array elements and values in nested tables,
-expands `$VAR` and `${VAR}` from the environment `agm` runs in:
+expands `$VAR` and `${VAR}` from the environment `agm` runs in, so `$VAR` has the same value as
+`%${VAR}` in AgL source:
 
 ```toml
 [review.main]
 file = "$PROJ_DIR/notes/plans/*.md"
 ```
+
+This includes `$PROJ_DIR` and `$REPO_DIR`, which a workspace session or
+[`agm config env`](#agm-config-env) sets; `agm` does not define them itself.
 
 A reference to an undefined variable stays as written, as does any other `$`. Write `\$VAR` for
 a literal `$VAR`: `'\$VAR'` in a TOML literal string, `"\\$VAR"` in a basic one. Keys are not
@@ -145,14 +149,12 @@ a host configuration error (exit 1).
 ## Path-valued settings
 
 Besides [environment variables](#environment-variables), path-valued `config.toml` fields (e.g.
-`[modules] lib_root`, `roots`) expand `%{VAR}` from
-the process environment and support a leading `~`. Interpolation is deliberately lenient:
-unresolved or malformed holes stay verbatim. One config file serves every command, so an
-irrelevant broken path must not block loading; any resulting failure follows the consuming
+`[modules] lib_root`, `roots`) expand a leading `~`. One config file serves every command, so
+an irrelevant broken path does not block loading; any resulting failure follows the consuming
 command's normal path semantics.
 
 A `path`-typed AgL host parameter set in config (a program argument, module parameter or
-engine path setting such as `trace-file`) is path-valued too: it expands `%{VAR}` and `~`,
+engine path setting such as `trace-file`) is path-valued too: it expands a leading `~`,
 and a relative value resolves against its defining config file, else the invocation
 directory when that path does not exist there.
 

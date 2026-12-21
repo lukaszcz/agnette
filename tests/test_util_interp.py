@@ -7,7 +7,6 @@ from agnette.util.interp import (
     InterpolationError,
     Literal,
     interp,
-    interp_preserving,
     interp_segments,
     split_template,
 )
@@ -122,52 +121,3 @@ def test_interp_reports_a_missing_variable_with_its_name_and_offset() -> None:
     assert error.text == "missing"
     assert error.offset == 6
     assert "missing" in str(error)
-
-
-@pytest.mark.parametrize(
-    "template",
-    [
-        "%{a b}",
-        "%{1x}",
-        "%{}",
-        "before %{name",
-    ],
-)
-def test_lenient_interpolation_preserves_malformed_holes_verbatim(template: str) -> None:
-    assert interp_preserving(template, {})[0] == template
-
-
-def test_lenient_interpolation_mixes_resolved_unresolved_and_malformed_holes() -> None:
-    template = r"%{known} %{unknown} %{bad name} \%{escaped} %{unfinished"
-
-    assert interp_preserving(template, {"known": "value"})[0] == (
-        "value %{unknown} %{bad name} %{escaped} %{unfinished"
-    )
-
-
-def test_lenient_interpolation_has_the_same_escape_and_bare_percent_behavior() -> None:
-    template = r"a \%{name} is 100% done; keep \% too"
-
-    assert interp_preserving(template, {"name": "Ada"})[0] == interp(template, {"name": "Ada"})
-    assert interp_preserving(template, {"name": "Ada"})[0] == r"a %{name} is 100% done; keep \% too"
-
-
-@pytest.mark.parametrize(
-    ("template", "expected_text", "expected_unresolved"),
-    [
-        ("%{known}/prompt.md", "value/prompt.md", False),
-        ("plain/prompt.md", "plain/prompt.md", False),
-        (r"\%{known}/prompt.md", "%{known}/prompt.md", False),
-        ("%{unknown}/prompt.md", "%{unknown}/prompt.md", True),
-        ("%{bad name}/prompt.md", "%{bad name}/prompt.md", True),
-        ("%{unterminated", "%{unterminated", True),
-        ("%{known}/%{unknown}", "value/%{unknown}", True),
-    ],
-)
-def test_interp_preserving_reports_whether_anything_stayed_unresolved(
-    template: str, expected_text: str, expected_unresolved: bool
-) -> None:
-    text, unresolved = interp_preserving(template, {"known": "value"})
-
-    assert text == expected_text
-    assert unresolved is expected_unresolved
