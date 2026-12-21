@@ -49,16 +49,27 @@ _CAPACITY = 1024
 _VERSIONS = 4
 
 
+# Each wildcard prefix some modules import or export, with the modules it expanded to.
+_Expansions = tuple[tuple[tuple[str, ...], tuple[ModuleId, ...]], ...]
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Sources:
-    """Ordered source identities, keeping their objects alive for comparison."""
+    """Ordered source identities, keeping their objects alive for comparison.
+
+    ``expansions`` are those of the wildcards in ``modules``, which their
+    sources alone do not determine.
+    """
 
     modules: tuple[LoadedModule, ...] = ()
+    expansions: _Expansions = ()
     identities: tuple[int, ...] = field(init=False)
+    version: tuple[tuple[int, ...], _Expansions] = field(init=False)
 
     def __post_init__(self) -> None:
         identities: tuple[int, ...] = tuple(id(module) for module in self.modules)
         object.__setattr__(self, "identities", identities)
+        object.__setattr__(self, "version", (identities, self.expansions))
 
     def __iter__(self) -> Iterator[LoadedModule]:
         return iter(self.modules)
@@ -95,9 +106,11 @@ class _ArtifactStore[V, K]:
         # memory: a disk round trip would cost more than it saves.
         self.persist = persist
         self._capacity = capacity
-        # Per key, its versions by source identities. An entry keeps its
+        # Per key, its versions by :attr:`Sources.version`. An entry keeps its
         # sources alive, so no other object can take over their identities.
-        self._entries: OrderedDict[K, OrderedDict[tuple[int, ...], _Entry[V]]] = OrderedDict()
+        self._entries: OrderedDict[
+            K, OrderedDict[tuple[tuple[int, ...], _Expansions], _Entry[V]]
+        ] = OrderedDict()
         self._lock = threading.Lock()
 
     def get(self, key: K, sources: Sources) -> V | None:
@@ -106,10 +119,10 @@ class _ArtifactStore[V, K]:
             versions = self._entries.get(key)
             if versions is None:
                 return None
-            entry = versions.get(sources.identities)
+            entry = versions.get(sources.version)
             if entry is None:
                 return None
-            versions.move_to_end(sources.identities)
+            versions.move_to_end(sources.version)
             self._entries.move_to_end(key)
             return entry.artifact
 
@@ -117,8 +130,8 @@ class _ArtifactStore[V, K]:
         """Retain *artifact* under *key* for as long as *sources* stay identical."""
         with self._lock:
             versions = self._entries.setdefault(key, OrderedDict())
-            versions[sources.identities] = _Entry(sources, artifact)
-            versions.move_to_end(sources.identities)
+            versions[sources.version] = _Entry(sources, artifact)
+            versions.move_to_end(sources.version)
             while len(versions) > _VERSIONS:
                 versions.popitem(last=False)
             self._entries.move_to_end(key)
@@ -233,11 +246,16 @@ def retain_library_preparation(
 
 
 # Source groups of graphs whose entry declares no builtin type, keyed by the identities and
-# edges of their other modules in graph order: nothing imports an entry, so the groups are a
-# function of those modules alone. Each entry keeps them alive.
+# edges of their other modules in graph order and the graph's wildcard expansions: nothing
+# imports an entry, so the groups are a function of those alone. Each entry keeps the
+# modules alive.
 _LIBRARY_SOURCES: _ArtifactStore[
     tuple[_SourceGroups, tuple[LoadedModule, ...]],
-    tuple[tuple[int, ...], tuple[tuple[ModuleId, ...], ...]],
+    tuple[
+        tuple[int, ...],
+        tuple[tuple[ModuleId, ...], ...],
+        frozenset[tuple[tuple[str, ...], tuple[ModuleId, ...]]],
+    ],
 ] = _ArtifactStore(capacity=64, persist=False)
 
 
@@ -264,6 +282,7 @@ def retained_module_sources(graph: ModuleGraph) -> RetainedSources:
     key = (
         tuple(map(id, libraries)),
         tuple(graph.adjacency.get(loaded.module_id, ()) for loaded in libraries),
+        frozenset(graph.wildcard_targets.items()),
     )
     shareable = not _declares_builtin_type(graph.modules[graph.entry_id])
     found = _LIBRARY_SOURCES.get(key, _EMPTY_SOURCES) if shareable else None
@@ -289,6 +308,24 @@ def _module_sources(graph: ModuleGraph) -> _SourceGroups:
     def by_segments(mid: ModuleId) -> tuple[str, ...]:
         return mid.segments
 
+    wildcards: dict[ModuleId, tuple[tuple[str, ...], ...]] = {}
+    if graph.wildcard_targets:
+        for module_id, loaded in graph.modules.items():
+            prefixes = tuple(
+                decl.module_path
+                for decls in (loaded.imports, loaded.export_decls)
+                for decl in decls
+                if decl.wildcard
+            )
+            if prefixes:
+                wildcards[module_id] = prefixes
+
+    def expansions(modules: tuple[LoadedModule, ...]) -> _Expansions:
+        if not wildcards:
+            return ()
+        prefixes = {prefix for module in modules for prefix in wildcards.get(module.module_id, ())}
+        return tuple((prefix, graph.wildcard_targets[prefix]) for prefix in sorted(prefixes))
+
     by_closure: dict[int, Sources] = {}
     sources: dict[ModuleId, Sources] = {}
     for module_id, loaded in graph.modules.items():
@@ -298,9 +335,8 @@ def _module_sources(graph: ModuleGraph) -> _SourceGroups:
         shared = by_closure.get(id(closure))
         if shared is None:
             extra = builtin_dependencies.difference(module.module_id for module in closure)
-            shared = Sources(
-                closure + tuple(graph.modules[mid] for mid in sorted(extra, key=by_segments))
-            )
+            modules = closure + tuple(graph.modules[mid] for mid in sorted(extra, key=by_segments))
+            shared = Sources(modules, expansions(modules))
             by_closure[id(closure)] = shared
         sources[module_id] = shared
     return _SourceGroups(sources)
@@ -608,6 +644,8 @@ _FINGERPRINTS: _ArtifactStore[bytes, ModuleId] = _ArtifactStore()
 
 def _disk_key(sources: Sources, discriminator: tuple[object, ...] = ()) -> bytes:
     digest = hashlib.sha256(repr(discriminator).encode())
+    if sources.expansions:
+        digest.update(repr(sources.expansions).encode())
     for module in sources:
         key = module.module_id
         identity = Sources((module,))

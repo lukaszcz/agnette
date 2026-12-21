@@ -13,6 +13,7 @@ from click.testing import CliRunner, Result
 from typer.main import get_command
 
 import agnette.agm.cli as cli
+from agnette.agl import artifact_cache
 from agnette.agl.modules.errors import (
     AmbiguousModule,
     ImportOfTestModuleError,
@@ -411,6 +412,24 @@ class TestCommands:
         _write(project / "src" / "wild.agl", "import demo/*\ndef use() -> int = hidden()\n")
         _write(project / "tests" / "entry.agl", "import demo/tests/helpers\nimport demo/wild\n")
 
+        assert _agm("check", "tests/entry.agl").exit_code == 1
+
+    def test_a_cached_check_follows_a_directory_becoming_a_nested_package(
+        self, project: Path
+    ) -> None:
+        _write(project / "tests" / "sub" / "y.agl", "def y() -> int = 1\n")
+        _write(
+            project / "tests" / "m.agl",
+            "import demo/tests/*\nimport demo/tests/sub/y as q\ndef m() -> int = y::y()\n",
+        )
+        _write(project / "tests" / "entry.agl", "import demo/tests/m\n")
+        artifact_cache.clear_retained_artifacts()
+        assert _agm("check", "tests/entry.agl").exit_code == 0
+
+        _write(project / "tests" / "sub" / "package.toml", "")
+
+        assert _agm("check", "tests/entry.agl").exit_code == 1
+        artifact_cache.clear_retained_artifacts()
         assert _agm("check", "tests/entry.agl").exit_code == 1
 
     def test_resources_of_a_test_module_anchor_at_the_package_root(self, project: Path) -> None:
