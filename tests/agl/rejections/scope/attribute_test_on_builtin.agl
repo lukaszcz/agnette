@@ -1,0 +1,4 @@
+@test
+builtin def print[T](value: T) -> unit
+
+program def main() -> unit = ()

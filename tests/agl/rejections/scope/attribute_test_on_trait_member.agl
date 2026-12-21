@@ -1,0 +1,5 @@
+trait Show[A]
+  @test
+  def show(x: A) -> text
+
+program def main() -> unit = ()

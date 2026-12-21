@@ -38,6 +38,7 @@ from agnette.command_catalog import invalid_command_path
 __all__ = [
     "ALLOW_ATTRIBUTE",
     "BUILTIN_ATTRIBUTES",
+    "CASES_ATTRIBUTE",
     "COMMAND_ATTRIBUTE",
     "CONFIG_ATTRIBUTE",
     "DOC_ATTRIBUTE",
@@ -56,6 +57,7 @@ __all__ = [
     "PARAM_ATTRIBUTE",
     "PARAM_RETARGETS",
     "SHELL_QUOTED_ATTRIBUTE",
+    "TEST_ATTRIBUTE",
     "ZONE_ATTRIBUTES",
     "AttributeArguments",
     "AttributeSpec",
@@ -107,15 +109,17 @@ class AttributeArguments(enum.Enum):
 
     Most built-in attributes take literal constants only, in one of three
     shapes: nothing at all, a single text constant, or one or more positional
-    text constants (``TEXT_LIST``). ``@config`` instead takes one or more
-    ``key = value`` entries, resolved and type-checked downstream rather than
-    validated as a literal here.
+    text constants (``TEXT_LIST``). The others are resolved and type-checked
+    downstream rather than validated as literals here: ``@config`` takes one or
+    more ``key = value`` entries, and ``ONE_VALUE`` exactly one positional
+    expression.
     """
 
     NONE = "none"
     ONE_TEXT = "one_text"
     TEXT_LIST = "text_list"
     KEYED_ENTRIES = "keyed_entries"
+    ONE_VALUE = "one_value"
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +211,11 @@ COMMAND_ATTRIBUTE = "command"
 #: The attribute stating the module-parameter and engine-setting values a
 #: ``program def`` selects in source.
 CONFIG_ATTRIBUTE = "config"
+
+#: The attribute marking a ``def`` as a test a host can run, and the one giving
+#: the values its single parameter takes, one run each.
+TEST_ATTRIBUTE = "test"
+CASES_ATTRIBUTE = "cases"
 
 #: The attributes naming static warnings (see :mod:`agnette.agl.warnings`):
 #: ``@allow`` hides them inside a declaration, ``@exempts`` declares a
@@ -497,6 +506,16 @@ _SPECS: tuple[AttributeSpec, ...] = (
         name=CONFIG_ATTRIBUTE,
         targets=frozenset({AttributeTarget.PROGRAM}),
         arguments=AttributeArguments.KEYED_ENTRIES,
+    ),
+    AttributeSpec(
+        name=TEST_ATTRIBUTE,
+        targets=frozenset({AttributeTarget.FUNCTION}),
+        arguments=AttributeArguments.NONE,
+    ),
+    AttributeSpec(
+        name=CASES_ATTRIBUTE,
+        targets=frozenset({AttributeTarget.FUNCTION}),
+        arguments=AttributeArguments.ONE_VALUE,
     ),
     AttributeSpec(
         name=DOC_ATTRIBUTE,

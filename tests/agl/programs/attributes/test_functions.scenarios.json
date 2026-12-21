@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "test_functions_are_called_like_any_function",
+      "expect": {
+        "stdout": "test\n1h=3600000\n5s=5000\n2\ndirect\n"
+      }
+    }
+  ]
+}

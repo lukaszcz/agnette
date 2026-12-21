@@ -1,0 +1,39 @@
+# `@test` and `@cases` mark a function without changing what it means: it is
+# called like any other function, and the cases are not applied by the call.
+
+record Duration
+  name: text
+  ms: int
+
+let hour = 3600000
+let durations = [Duration("1h", hour), Duration("5s", 5000)]
+
+@test
+def announces() -> unit = print "test"
+
+@test
+@cases(durations)
+def shows(case-data: Duration) -> unit =
+  print "%{case-data.name}=%{case-data.ms}"
+
+scope limits
+  let cap = 3
+  let caps = [cap, hour]
+
+  @test
+  @doc("Uses the constants of its scope.")
+  @cases(caps)
+  def below(limit: int) -> unit = print limit
+
+  @test
+  @cases([Duration("cap", cap)])
+  def literal(case-data: Duration) -> unit = print case-data.name
+end limits
+
+program def main() -> unit =
+  announces()
+  for duration in durations do
+    shows(duration)
+  done
+  limits::below(2)
+  limits::literal(Duration("direct", 0))

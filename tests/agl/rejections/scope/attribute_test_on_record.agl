@@ -1,0 +1,5 @@
+@test
+record Box
+  x: int
+
+program def main() -> unit = ()

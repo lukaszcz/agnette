@@ -54,6 +54,7 @@ from agnette.agl.semantics.types import (
 from agnette.agl.syntax.nodes import (
     AttributeKeyedArg,
     ExportItem,
+    Expr,
     FuncDef,
     ImportItem,
     LetDecl,
@@ -1070,6 +1071,11 @@ class AttributeFacts:
         attribute, keyed by ``FuncDef.node_id``. Keys resolve through the
         ordinary resolution tables, like any other reference. A program
         without ``@config`` has no entry.
+    ``tests``
+        Every ``@test`` function, keyed by ``FuncDef.node_id``: its raw
+        ``@cases`` expression, resolved in the declaring scope, or ``None``
+        without ``@cases``. No test is a method, ``program``, ``extern`` or
+        ``builtin`` def, or a trait or instance member.
     ``warning_allows``
         One :class:`AllowRegion` per declaration carrying ``@allow`` (parameters,
         fields and members included), in source walk order: the declaration's
@@ -1101,6 +1107,7 @@ class AttributeFacts:
     docs: dict[int, str] = field(default_factory=dict)
     external_names: dict[int, ExternalName] = field(default_factory=dict)
     program_configs: dict[int, tuple[AttributeKeyedArg, ...]] = field(default_factory=dict)
+    tests: dict[int, Expr | None] = field(default_factory=dict)
     warning_allows: list[AllowRegion] = field(default_factory=list)
     warning_exemptions: dict[int, frozenset[str]] = field(default_factory=dict)
     shell_quoted: set[int] = field(default_factory=set)

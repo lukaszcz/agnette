@@ -1,0 +1,7 @@
+record Box
+  x: int
+
+@test
+def Box::check(self) -> unit = ()
+
+program def main() -> unit = ()
