@@ -21,6 +21,10 @@ Subprocess work goes through `core/process.py`: terminal-inheriting, foreground,
 
 `core/fs.py` is the dry-run-aware filesystem interface. `toml.py` reads through the stdlib parser and edits round-trip, so updating one key preserves the rest of a file. `dotenv.py` writes dotenv files (reads live in `env.py`). Its atomic writes go through one byte-writer, shared with streamed destinations such as HTTP downloads.
 
+## Record Logs
+
+`core/record_log.py` appends length-framed records to a file under an exclusive lock, so forked processes can share one log.
+
 ## Startup
 
 A short `agm` run is dominated by startup, so `agm/main.py` installs two process-wide policies before importing the CLI: `core/dataclass_code.py` serves the methods `dataclasses` generates from a per-interpreter cache under `$XDG_CACHE_HOME/agm` (`core/cache.py`), and `core/heap.py` keeps cyclic GC off until AgL evaluation starts.
@@ -45,7 +49,7 @@ Package companions run in AgM's own interpreter. `core/pyenv.py` classifies PEP 
 
 - `src/agnette/core/process.py`, `env.py` — subprocess execution and cleanup registration; environment handling.
 - `src/agnette/core/signals.py`, `cleanup.py` — held-signal sections and waits; error-preserving and failure-only cleanup.
-- `src/agnette/core/fs.py`, `toml.py`, `dotenv.py`, `path.py`, `parse.py` — dry-run-aware filesystem, TOML, dotenv writing, path and string-parsing helpers.
+- `src/agnette/core/fs.py`, `toml.py`, `dotenv.py`, `path.py`, `parse.py` — dry-run-aware filesystem, TOML, dotenv writing, path and string-parsing helpers; `record_log.py` — logs shared by processes.
 - `src/agnette/core/http.py` — the HTTP transport seam; `pyenv.py` — interpreter requirements.
 - `src/agnette/core/dry_run.py`, `log.py` — dry-run state and output; trace-log files.
 - `src/agnette/core/dataclass_code.py`, `heap.py`, `cache.py` — startup caches and GC policy; the disposable cache directory.
