@@ -29,8 +29,8 @@ found and 126 when it cannot be executed. It exits 1 when the sandbox cannot be 
 - `--no-sandbox`: run directly without `srt`, skipping sandbox settings discovery and
   patching. Memory and swap limits then apply only when given explicitly.
 - `-f`, `--file SETTINGS`: use one settings file directly instead of discovered settings.
-- `--no-patch`: do not append the project's notes directory, dependencies directory, and
-  repository `.git` path to `filesystem.allowWrite`. They are appended when the command runs
+- `--no-patch`: do not append the project's notes, scripts, and dependencies directories and
+  the repository `.git` path to `filesystem.allowWrite`. They are appended when the command runs
   inside a project.
 - `--pty` / `--no-pty`: enable or disable the controlling pseudo-terminal; enabled by
   default and allocated only when stdin and stdout are terminals.

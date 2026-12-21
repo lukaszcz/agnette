@@ -72,6 +72,7 @@ def test_prepare_merges_patches_and_cleans_tracked_artifacts(tmp_path: Path) -> 
         assert settings["filesystem"]["allowWrite"] == [
             "/home-write",
             str(proj_dir / "notes"),
+            str(proj_dir / "scripts"),
             str(proj_dir / "deps"),
             str(proj_dir / "repo" / ".git"),
         ]

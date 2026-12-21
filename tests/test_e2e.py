@@ -4321,6 +4321,7 @@ class TestSandbox:
         assert merged["filesystem"]["allowWrite"] == [
             "/proj",
             str(proj_dir / "notes"),
+            str(proj_dir / "scripts"),
             str(proj_dir / "deps"),
             str(proj_dir / ".git"),
         ]

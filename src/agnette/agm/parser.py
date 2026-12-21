@@ -209,8 +209,9 @@ _HELP_TEXTS: dict[str, str] = {
         Options:
           --no-sandbox         Run COMMAND directly, without srt or settings.
           -f, --file SETTINGS  Use the SETTINGS file as-is.
-          --no-patch           Do not add the project's notes/, deps/, and repo .git
-                               to filesystem.allowWrite (added inside a project).
+          --no-patch           Do not add the project's notes/, scripts/, deps/, and
+                               repo .git to filesystem.allowWrite (added inside a
+                               project).
           --pty, --no-pty      Relay a pseudo-terminal when stdin and stdout are
                                terminals (default: on).
           --memory LIMIT       Run in a delegated systemd-run --user scope with

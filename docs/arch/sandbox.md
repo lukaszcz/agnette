@@ -15,7 +15,7 @@ Commands run inside a sandbox with an explicit filesystem/network policy and opt
 
 ## Settings Resolution
 
-Settings files are looked up in the AgM home's `sandbox/`, the project's `config/sandbox/`, and `.sandbox/` under the configuration cwd. A per-command file is selected by profile name, falling back to a default; sections merge by key, lists append, and later deny lists subtract from earlier allow lists. An explicit settings file bypasses the lookup. Inside a project the result is patched to allow writes to the notes, deps, and `repo/.git` directories unless patching is disabled.
+Settings files are looked up in the AgM home's `sandbox/`, the project's `config/sandbox/`, and `.sandbox/` under the configuration cwd. A per-command file is selected by profile name, falling back to a default; sections merge by key, lists append, and later deny lists subtract from earlier allow lists. An explicit settings file bypasses the lookup. Inside a project the result is patched to allow writes to the notes, scripts, deps, and `repo/.git` directories unless patching is disabled.
 
 ## `agm run`
 

@@ -39,8 +39,8 @@ agm exec fix-tests.agl --max-rounds 1 --test-command "uv run pytest -q -x"
 
 A **package** is a directory with a manifest and a tree of AgL modules. These workflows
 manage the project rather than belong to its code, so they go in the project's `scripts/`
-directory, not the repository: one copy serves all workspaces, outside the checkouts that
-agents edit, versioned in a git repository of its own.
+directory, not the repository: one copy serves all workspaces and branches, versioned in
+a git repository of its own.
 
 ```bash
 cd $PROJ_DIR/scripts

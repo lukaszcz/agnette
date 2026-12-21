@@ -13,6 +13,7 @@ from agnette.agm.project.layout import (
     project_deps_dir,
     project_notes_dir,
     project_repo_dir,
+    project_scripts_dir,
 )
 from agnette.config.home import agm_home_dir
 
@@ -144,6 +145,7 @@ def patch_for_proj_dir(settings: JsonDict, proj_dir: Path) -> JsonDict:
     filesystem["allowWrite"] = allow_write
     for path in (
         project_notes_dir(proj_dir),
+        project_scripts_dir(proj_dir),
         project_deps_dir(proj_dir),
         project_repo_dir(proj_dir) / ".git",
     ):

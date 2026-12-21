@@ -254,7 +254,7 @@ class TestMergeSettingsChain:
 
 
 class TestPatchForProjDir:
-    def test_adds_notes_deps_and_git_dirs(self, tmp_path: Path) -> None:
+    def test_adds_notes_scripts_deps_and_git_dirs(self, tmp_path: Path) -> None:
         proj_dir = tmp_path / "project"
         (proj_dir / "repo").mkdir(parents=True)
         settings: JsonDict = {}
@@ -264,6 +264,7 @@ class TestPatchForProjDir:
         allow_write = filesystem["allowWrite"]
         assert isinstance(allow_write, list)
         assert str(proj_dir / "notes") in allow_write
+        assert str(proj_dir / "scripts") in allow_write
         assert str(proj_dir / "deps") in allow_write
         assert str(proj_dir / "repo" / ".git") in allow_write
 
