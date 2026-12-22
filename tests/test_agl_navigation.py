@@ -181,8 +181,8 @@ def _checked(root: Path, entry: str, files: dict[str, str]) -> _Checked:
     key = (root, entry)
     if key not in _CHECKED:
         if not root.exists():
-            root.mkdir()
             for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text, encoding="utf-8")
         parsed = PipelineDriver.parse_entry(files[entry], entry_path=root / entry)
         roots = RootSet(roots=frozenset({root}), stdlib_roots=frozenset({_STDLIB}))
@@ -459,6 +459,19 @@ def test_definitions_locate_repeated_declarations_in_scoped_members() -> None:
 
     assert definitions(prepared.resolved, checked, source, offset) == [
         _location(path, source, _cursor(source, "enum Flag | inner", len("enum ")))
+    ]
+
+
+def test_definitions_of_a_wildcard_import_are_the_modules_it_covers(nav_dir: Path) -> None:
+    files = {
+        "main.agl": "import parts/*\n\nlet total = one::a + two::b\n",
+        "parts/two.agl": "let b = 2\n",
+        "parts/one.agl": "let a = 1\n",
+        "other.agl": "let c = 3\n",
+    }
+    assert _find(nav_dir, "main.agl", "parts/*", files=files) == [
+        _at(nav_dir, "parts/one.agl", "let a", files=files),
+        _at(nav_dir, "parts/two.agl", "let b", files=files),
     ]
 
 

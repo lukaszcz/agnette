@@ -366,11 +366,13 @@ def test_info_command_lists_test_dependencies_of_live_source_only(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], editable: bool
 ) -> None:
     home = _context(tmp_path).home
+    _package(tmp_path, "fixtures")
     _package(tmp_path, "helpers")
     alpha = _package(tmp_path)
     (alpha.root / "package.toml").write_text(
         '[package]\nname = "alpha"\nversion = "1.0.0"\n\n'
-        '[test.dependencies]\nhelpers = { version = "1", path = "../helpers" }\n\n'
+        '[test.dependencies]\nfixtures = { version = "1", path = "../fixtures" }\n'
+        'helpers = { version = "1", path = "../helpers" }\n\n'
         '[test.python]\ndependencies = ["packaging>=1"]\n',
         encoding="utf-8",
     )
@@ -388,6 +390,7 @@ def test_info_command_lists_test_dependencies_of_live_source_only(
     assert output.splitlines() == [
         "alpha 1.0.0",
         "test dependencies:",
+        "  requires fixtures >= 1.0.0: active 1.0.0",
         "  requires helpers >= 1.0.0: active 1.0.0",
         "test python requirements:",
         f"  requires python package packaging>=1: installed {metadata.version('packaging')}",
