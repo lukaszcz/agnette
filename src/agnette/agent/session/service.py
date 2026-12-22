@@ -33,9 +33,6 @@ from agnette.agent.session.protocol import (
     UnsupportedOperationError,
     unsupported_operation,
 )
-from agnette.agent.session.protocol import (
-    SessionAgentError as AgentSessionAgentError,
-)
 from agnette.agent.spec import PermissionMode, SessionTransport
 from agnette.agent.transport import AgentOutputCallback, transport_failure_text
 from agnette.core.cleanup import preserve_primary_error
@@ -370,9 +367,9 @@ class AglSessionHost:
 
     @staticmethod
     def _raise_host_error(error: SessionHostError) -> NoReturn:
-        from agnette.agl.runtime.sessions import SessionHostError as AglSessionHostError
+        from agnette.agl.runtime.sessions import from_backend_error
 
-        raise AglSessionHostError(error.message, error.operation) from error
+        raise from_backend_error(error) from error
 
     @staticmethod
     def _raise_ask_error(error: SessionAskError) -> NoReturn:
@@ -391,10 +388,6 @@ class AglSessionHost:
     def _call_host(action: Callable[[], _T]) -> _T:
         try:
             return action()
-        except AgentSessionAgentError as error:
-            from agnette.agl.runtime.sessions import SessionAgentError
-
-            raise SessionAgentError(error.message, error.operation) from error
         except SessionHostError as error:
             AglSessionHost._raise_host_error(error)
 

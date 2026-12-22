@@ -18,16 +18,15 @@ from agnette.agent.output_schema import unwrap_native_output
 from agnette.agent.runner import (
     PromptDelivery,
     cleanup_temp_files,
-    command_targets_session_id,
     prompt_run_result_error,
     result_stderr_tail,
 )
+from agnette.agent.session.command_rules import command_session_rules
 from agnette.agent.session.protocol import (
     BackendSettings,
     PortableBackend,
     PortableSession,
     SandboxFixture,
-    SessionAgentError,
     SessionAskError,
     SessionAskRequest,
     SessionAskResponse,
@@ -322,27 +321,12 @@ class AgentCommandSessionBackend(_CliPromptBackend):
         ephemeral: bool = False,
     ) -> Self:
         """Validate *agent*'s command and open a session over it."""
-        if name:
-            raise SessionHostError("Command sessions do not support names", "open")
-        try:
-            command = agent.argv()
-        except ValueError as exc:
-            raise SessionAgentError(str(exc), "open") from exc
-        try:
-            targets_session_id = command_targets_session_id(command)
-        except InterpolationError as exc:
-            raise SessionAgentError(str(exc), "open") from exc
-        if not targets_session_id and not (single_prompt or ephemeral):
-            raise SessionHostError(
-                "A continuing command session requires a %{SESSION_ID} placeholder in its "
-                "command; without one, ask through the agent value: AgentCommand(...).ask(...)",
-                "open",
-            )
+        rules = command_session_rules(agent, name=name, single_use=single_prompt or ephemeral)
         backend = cls(
-            _CommandSession(command=command, session_id=str(uuid4())),
+            _CommandSession(command=rules.command, session_id=str(uuid4())),
             settings,
         )
-        backend.continues_conversation = targets_session_id
+        backend.continues_conversation = rules.continues_conversation
         return backend
 
     def ask(self, request: SessionAskRequest) -> SessionAskResponse:

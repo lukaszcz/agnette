@@ -317,6 +317,7 @@ assert-eq(calls.size(), 4)
         tmp_path,
         _source(body, "import std/agent\n"),
         resolve_agent_spec=broken,
+        resolve_agent_sandbox=broken,
     )
 
     assert (error, refused) == (None, [])
@@ -433,6 +434,116 @@ assert(["a", "b", "c"].all(fn(name) => calls.all().map(.prompt).contains(name)))
 
 def test_calls_from_several_children_are_recorded(tmp_path: Path) -> None:
     run_callable(_calls_from_children, tmp_path)
+
+
+def _script_shared_by_forks(workdir: Path) -> None:
+    header = """import std/ps
+
+def prompt(name: text) -> text = ask(name)
+
+def asked(name: text) -> ps::Process[text] = ps::fork(fn() => prompt(name))
+"""
+    body = """let calls = script-agent(["1", "2", "3"])
+let replies = ps::wait-all(["a", "b", "c"].map(asked))
+assert(["1", "2", "3"].all(fn(reply) => replies.contains(reply)))
+assert-eq(calls.size(), 3)
+try
+  let _ = ps::wait(asked("d"))
+  assert(false, "no error")
+catch AssertionError as error =>
+  assert(error.message.contains("3"))
+assert-eq(calls.size(), 4)
+"""
+    _passes(workdir, body, header=header)
+
+
+def test_a_script_is_shared_by_forked_processes(tmp_path: Path) -> None:
+    run_callable(_script_shared_by_forks, tmp_path)
+
+
+def _blocked_in_a_fork(workdir: Path) -> list[object]:
+    header = """import std/ps
+
+def prompt() -> text = ask("hi")
+"""
+    body = """let _ = ps::wait(ps::fork(prompt))
+"""
+    error, refused = run_the_test(workdir, _source(body, header))
+    assert error is not None
+    return [refused]
+
+
+def test_an_unfaked_agent_call_is_blocked_in_a_forked_process(tmp_path: Path) -> None:
+    assert run_callable(_blocked_in_a_fork, tmp_path).value == [["agent"]]
+
+
+_PLAIN = 'AgentCommand("tool")'
+_CONTINUING = r'AgentCommand("tool \%{SESSION_ID}")'
+
+
+def test_a_command_without_a_session_id_is_sent_the_whole_prompt_again(tmp_path: Path) -> None:
+    body = f"""let calls = script-agent(["many", "3"])
+let n = {_PLAIN}.ask::[int]("count", parse-error-retries = 1)
+assert-eq(n, 3)
+assert(calls.all()[1].prompt.starts-with("count"))
+"""
+
+    _passes(tmp_path, body)
+
+
+def test_a_command_with_a_session_id_continues_its_conversation(tmp_path: Path) -> None:
+    body = f"""let calls = script-agent(["many", "3", "many", "3", "many", "3"])
+let _ = {_CONTINUING}.ask::[int]("count", parse-error-retries = 1)
+let _ = Session::open({_CONTINUING}).ask::[int]("count", parse-error-retries = 1)
+std/config::agent := {_CONTINUING}
+let _ = Session::default().ask::[int]("count", parse-error-retries = 1)
+assert-eq(calls.all().map(fn(call) => call.prompt.starts-with("count")),
+  [true, false, true, false, true, false])
+"""
+
+    _passes(tmp_path, body, header="import std/config\n")
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        f"Session::open({_PLAIN})",
+        "Session::default()",
+        'ask::[text]("hi")',
+        f'Session::open({_CONTINUING}, name = "work")',
+        'Session::open(AgentCommand("\'"))',
+    ],
+    ids=["open", "default", "free_ask", "named", "unparsable"],
+)
+def test_a_command_session_is_refused_as_by_the_real_host(opening: str, tmp_path: Path) -> None:
+    header = f"""import std/config
+def open-it() -> unit =
+  let _ = {opening}
+  ()
+"""
+    body = f"""std/config::agent := {_PLAIN}
+for _ in [1, 2] do
+  try
+    open-it()
+    assert(false, "opened")
+  catch SessionError as error =>
+    assert-eq(error.operation, "open")
+"""
+
+    _passes(tmp_path, body, header=header)
+
+
+def test_an_unparsable_command_fails_an_ask_as_an_invalid_agent(tmp_path: Path) -> None:
+    body = """let calls = script-agent([])
+try
+  let _ = AgentCommand("'").ask("hi")
+  assert(false, "asked")
+catch AgentCallError as error =>
+  assert-eq(error.cause, "invalid_agent")
+assert-eq(calls.size(), 0)
+"""
+
+    _passes(tmp_path, body)
 
 
 @pytest.mark.parametrize(

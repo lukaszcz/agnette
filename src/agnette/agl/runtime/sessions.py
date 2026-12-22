@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, NoReturn, Protocol, TypeVar, runtime_checkable
 from uuid import uuid4
 
+from agnette.agent.session import protocol
 from agnette.agent.session.protocol import PortableSet
 from agnette.agent.spec import PermissionMode, SessionTransport
 from agnette.agent.transport import AgentCallInfo
@@ -36,6 +37,7 @@ __all__ = [
     "SessionHostError",
     "SessionSnapshot",
     "default_session_transport",
+    "from_backend_error",
     "effect_location",
     "performing_effect",
     "scoped_ephemeral_session",
@@ -45,15 +47,15 @@ __all__ = [
 
 _T = TypeVar("_T")
 
-_EFFECT_LOCATION: ContextVar["Location"] = ContextVar("agl_session_effect_location")
+_EFFECT_LOCATION: ContextVar["Location | None"] = ContextVar("agl_session_effect_location")
 
 
-def performing_effect(location: "Location") -> ScopedVar["Location"]:
-    """Publish where the session effect the host is asked to perform is written."""
+def performing_effect(location: "Location | None") -> ScopedVar["Location | None"]:
+    """Publish where the effect the session host is asked to perform is written."""
     return ScopedVar(_EFFECT_LOCATION, location)
 
 
-def effect_location() -> "Location":
+def effect_location() -> "Location | None":
     """Return the location published by :func:`performing_effect`.
 
     Valid only within that scope; raises ``LookupError`` outside.
@@ -102,6 +104,12 @@ class SessionHostError(Exception):
         self.message = message
         self.operation = operation
         super().__init__(message)
+
+
+def from_backend_error(error: protocol.SessionHostError) -> SessionHostError:
+    """The host error that reports the backend layer's *error*."""
+    agent = isinstance(error, protocol.SessionAgentError)
+    return (SessionAgentError if agent else SessionHostError)(error.message, error.operation)
 
 
 def session_error_value(error: SessionHostError, nominals: "BuiltinNominals") -> ExceptionValue:

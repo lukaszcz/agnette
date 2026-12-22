@@ -527,6 +527,11 @@ class _FunctionInvoker(Protocol):
     def __call__(self, args: tuple[Value, ...]) -> Value: ...
 
 
+def companion_exception(raised: AglRaise) -> AglException:
+    """The exception an AgL raise is to the companion frames it unwinds through."""
+    return AglException(raised.exc, span=raised.span)
+
+
 class AglCallableProxy:
     """A Python callable backed by an AgL function value during an extern call.
 
@@ -563,7 +568,7 @@ class AglCallableProxy:
         try:
             return encode_boundary_value(self._invoke(values), current_descriptors())
         except AglRaise as exc:
-            raise AglException(exc.exc, span=exc.span) from exc
+            raise companion_exception(exc) from exc
 
 
 class ExternCallable(Protocol):

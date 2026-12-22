@@ -56,7 +56,12 @@ from agnette.agl.runtime.agents import (
 from agnette.agl.runtime.agents import agent_value as encode_agent_value
 from agnette.agl.runtime.codec import OutputSource, ParseResult, violations_summary
 from agnette.agl.runtime.engine_config import restamp_engine_setting, timeout_seconds
-from agnette.agl.runtime.externs import ActiveCall, ExternRegistry
+from agnette.agl.runtime.externs import (
+    ActiveCall,
+    ExternRegistry,
+    active_call_location,
+    companion_exception,
+)
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.option import none_value, option_text, some_value
 from agnette.agl.runtime.render import render_value
@@ -346,10 +351,17 @@ class EffectHandlers:
             )
 
     def _agent_chat(self, request: AgentRequest) -> AgentResponse:
-        """Run a chat outside any session, on the session host if it takes them."""
+        """Run a chat outside any session, on the session host if it takes them.
+
+        A companion makes this call, so what the host raises reaches it as such.
+        """
         host = self._ctx._host.sessions
         if isinstance(host, AgentChatHost):
-            return host.agent_chat(request)
+            try:
+                with performing_effect(active_call_location()):
+                    return host.agent_chat(request)
+            except AglRaise as exc:
+                raise companion_exception(exc) from exc
         return run_agent_chat(request, get_sandbox_context=self._ctx._get_sandbox_context)
 
     def _expected_return(self, extern: ExternFunctionBody, args: Sequence[Value]) -> ExpectedReturn:
