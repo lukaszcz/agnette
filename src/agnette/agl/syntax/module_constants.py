@@ -165,6 +165,13 @@ class FoldFailure:
     span: SourceSpan
 
 
+def _as_annotated(value: Scalar, annotation: TypeExpr | None) -> Scalar:
+    """*value* as a binding annotated *annotation* holds it: an int widens to a decimal."""
+    if isinstance(annotation, DecimalT) and isinstance(value, int):
+        return decimal.Decimal(value)
+    return value
+
+
 def var_not_constant(ref: VarRef, *, builtin: bool = False) -> FoldFailure:
     """The failure for *ref*, a reference to a ``var`` (a ``builtin var`` when *builtin*)."""
     if builtin:
@@ -270,12 +277,11 @@ def _fold_through_initializers(
         target, annotation = resolved
         if (failure := _annotation_failure(ref, annotation)) is not None:
             return failure
-        cached = folded_initializers.get(target.node_id)
-        if cached is not None:
-            return cached
-        folded = fold_scalar(target, resolve_ref=resolve_ref)
-        folded_initializers[target.node_id] = folded
-        return folded
+        folded = folded_initializers.get(target.node_id)
+        if folded is None:
+            folded = fold_scalar(target, resolve_ref=resolve_ref)
+            folded_initializers[target.node_id] = folded
+        return folded if isinstance(folded, FoldFailure) else _as_annotated(folded, annotation)
 
     return fold_scalar(expr, resolve_ref=resolve_ref)
 
@@ -456,7 +462,8 @@ class ModuleConstants:
             annotation = binding.type_ann
             if (failure := _annotation_failure(expr, annotation)) is not None:
                 return failure
-            return fold_scalar(binding.value, resolve_ref=self._resolver(key[0], (*pending, key)))
+            folded = fold_scalar(binding.value, resolve_ref=self._resolver(key[0], (*pending, key)))
+            return folded if isinstance(folded, FoldFailure) else _as_annotated(folded, annotation)
 
         return resolve
 

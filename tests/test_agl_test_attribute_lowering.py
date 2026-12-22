@@ -89,6 +89,8 @@ def test_tests_map_to_their_cases_and_other_functions_are_absent(tmp_path: Path)
         ("decimal", "ints", [DecimalValue(Decimal(1)), DecimalValue(Decimal(2))]),
         ("json", "ints", [JsonValue(1), JsonValue(2)]),
         ("decimal", "[1, 2.5]", [DecimalValue(Decimal(1)), DecimalValue(Decimal("2.5"))]),
+        ("decimal", "[amount]", [DecimalValue(Decimal(7))]),
+        ("json", "[marker, amount]", [JsonValue(1), JsonValue(Decimal(7))]),
     ],
 )
 def test_case_values_have_the_parameter_type(
@@ -96,7 +98,8 @@ def test_case_values_have_the_parameter_type(
 ) -> None:
     executable = _lower(
         tmp_path,
-        f"let ints = [1, 2]\n\n@test\n@cases({cases})\ndef check(n: {param_type}) -> unit = ()\n",
+        "let ints = [1, 2]\nlet amount: decimal = 7\nlet marker: json = 1\n\n"
+        f"@test\n@cases({cases})\ndef check(n: {param_type}) -> unit = ()\n",
     )
 
     values = _elements(executable, "check")

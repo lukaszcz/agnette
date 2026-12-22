@@ -310,6 +310,7 @@
   "tests/agl/programs/attributes/config_full_path_spelling.agl": "e11616ae120404c333e6b1ed1f267ab75433542c4a8578c9bd1ba21aa547f491",
   "tests/agl/programs/attributes/config_function_param.agl": "fa6dcd2688ae3753f207f202c619c65cbca184495a9cd674fae471aa9d9027e7",
   "tests/agl/programs/attributes/constant_attribute_arguments.agl": "4cf6b11ec60176b6dca54aafaefd33749883fa845189aeb8c353c103987a147f",
+  "tests/agl/programs/attributes/constant_coercions.agl": "5df82cb84a02a49886311d6c65a213352cf884c3ac8425deef478c0beca923b2",
   "tests/agl/programs/attributes/enum_member_doc_lines.agl": "71e0ddb5a128c4b65a044903070138418a8dfb6e04ae250eb42c1ce3dccd2ac3",
   "tests/agl/programs/attributes/enum_member_zones.agl": "2e6cd0efce7a19284cabf63922ced62c87ea92b35b0d6d3b93a2d664fac5cad5",
   "tests/agl/programs/attributes/exception_zones.agl": "ea3f0660302ec13c1deef81b0eecb6c35ca9e7787270719536a5a2fe8b327b48",

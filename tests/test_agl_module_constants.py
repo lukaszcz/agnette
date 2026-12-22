@@ -46,6 +46,12 @@ def _probe_expr(expression: str) -> Expr:
     return probe.value
 
 
+def test_a_decimal_constant_initialized_by_an_int_folds_as_a_decimal() -> None:
+    source = "let zero: decimal = 0\nlet other = zero"
+
+    assert _fold(source, '"%{-zero} %{-other}"') == "-0 -0"
+
+
 class TestConstantKeyNoneCases:
     """``constant_key`` on shapes no real, already-typechecked program reaches.
 

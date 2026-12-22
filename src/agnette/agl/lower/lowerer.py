@@ -2179,7 +2179,7 @@ class _Lowerer:
                     return self._lower_occurrence_value(ref, nid, span)
                 declaration = self._binding_references.declarations.get(ref.decl_node_id)
                 if self._substituting_constants and declaration is not None:
-                    return self.lower_expr(declaration.value)
+                    return self.lower_coerced(declaration.value, self._node_type(nid))
                 sym = self._sym_for_decl(ref.decl_node_id)
                 return IrLoad(location=self._loc(span), symbol=sym)
 

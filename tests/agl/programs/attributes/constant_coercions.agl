@@ -1,0 +1,24 @@
+# A constant has the type its binding declares, not the narrower type of its
+# initializer, wherever it is inlined or folded.
+
+let amount: decimal = 7
+let marker: json = 1
+let alias: decimal = amount
+let zero: decimal = 0
+
+record Totals
+  amount: decimal = amount
+  alias: decimal = alias
+  marker: json = marker
+
+@config(main::amount = amount, main::alias = alias, main::marker = marker)
+program def main(amount: decimal = 0, alias: decimal = 0, marker: json = null) -> unit =
+  print(amount + 0.5)
+  print(alias + 0.5)
+  print(marker == ::marker)
+  let totals = Totals()
+  print(totals.amount + 0.5)
+  print(totals.alias + 0.5)
+  print(totals.marker == ::marker)
+  # A negated decimal zero keeps its sign, so it is not the key "0".
+  print {"%{-zero}": 1, "0": 2}
