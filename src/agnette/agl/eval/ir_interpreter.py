@@ -1402,8 +1402,8 @@ class IrInterpreter:
     def evaluate_constant(self, expr: IrExpr) -> Value:
         """Evaluate a checked constant expression: no binding, setting, or host effect.
 
-        Shared by ``builtin var`` default bootstrap and ``@config`` preflight
-        evaluation, both of which consume only checker-proven-constant IR.
+        Shared by ``builtin var`` default bootstrap, ``@config`` preflight and
+        ``@cases`` evaluation, which all consume only checker-proven-constant IR.
         """
         return self._eval(expr)
 

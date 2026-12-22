@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -13,11 +15,14 @@ from agnette.agl import lower as lowering
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import DiscoveredSuite, RunResult
 from agnette.agl.runtime import test_context
+from agnette.agl.runtime.processes import TERMINATION_GRACE
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.agl.typecheck import program as checking
+from tests import _zygote
 from tests._agl_helpers import agl_roots
 from tests._package_helpers import package_info
 from tests.agl.ir_harness import write_companion_file
+from tests.agl.isolated_runner import run_callable
 
 
 def _driver(**settings: object) -> PipelineDriver:
@@ -188,6 +193,28 @@ def test_a_file_that_does_not_compile_has_diagnostics_and_no_tests(
 
     assert suite.tests == ()
     assert suite.diagnostics
+
+
+# An int constant that fails to convert to the decimal it is used as.
+_HUGE = "9" * 1_000_001
+
+
+def test_a_case_that_fails_to_evaluate_is_a_diagnostic_at_the_expression(
+    driver: PipelineDriver, tmp_path: Path
+) -> None:
+    source = f"""let huge = {_HUGE}
+let table = [huge]
+
+@test
+@cases(table)
+def big(n: decimal) -> unit = ()
+"""
+
+    suite = _discover(driver, tmp_path, source)
+
+    assert suite.tests == ()
+    [diagnostic] = suite.diagnostics
+    assert (diagnostic.line, diagnostic.column) == (5, 8)
 
 
 def test_a_passing_test_runs(
@@ -388,3 +415,77 @@ def test_running_a_discovered_test_compiles_nothing(
     monkeypatch.setattr(lowering, "lower_program", again)
 
     assert _run(driver, suite, tmp_path, "runs", case=0).ok
+
+
+# A forked process that ignores SIGTERM, reports that it does, and never ends by itself.
+_LINGERER = """import signal
+
+def linger(ready):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    open(ready, "w").close()
+    signal.pause()
+"""
+
+_LINGERING = """import std/ps
+import std/os
+
+extern def linger(ready: text) -> unit
+
+def lingers() -> unit = linger("%ready%")
+
+@test
+def ends() -> unit =
+  let child = ps::fork(lingers)
+  let _: text = exec "cat %ready%"
+  let _: unit = exec "echo %{child.pid} > %pid%"
+  %ending%
+"""
+
+
+def _end_with_a_lingering_child(workdir: Path, *, ending: str) -> dict[str, object]:
+    """Run a test ending with *ending* while its forked child lives, and report how it went."""
+    ready, pid = workdir / "ready", workdir / "pid"
+    os.mkfifo(ready)
+    write_companion_file(workdir, "suite", _LINGERER)
+    source = _LINGERING.replace("%ready%", str(ready)).replace("%pid%", str(pid))
+    driver = _driver()
+    suite = _discover(driver, workdir, source.replace("%ending%", ending))
+    exit_code, error = None, None
+    started = time.monotonic()
+    try:
+        result = driver.run_test(
+            suite,
+            _test(suite, "ends"),
+            context=test_context.TestContext(workdir / "blocked"),
+            grace=0.3,
+        )
+    except SystemExit as exited:
+        exit_code = exited.code
+    else:
+        assert result.error is not None
+        error = result.error.type_name
+    elapsed = time.monotonic() - started
+    return {
+        "exit": exit_code,
+        "error": error,
+        "within_default_grace": elapsed < TERMINATION_GRACE,
+        "child_runs": int(pid.read_text()) in {live for live, _, _ in _zygote.live_processes()},
+    }
+
+
+@pytest.mark.parametrize(
+    ("ending", "exit_code", "error"),
+    [("std/os::exit(3)", 3, None), ('raise Abort(message = "stop")', None, "Abort")],
+    ids=["exit", "failure"],
+)
+def test_a_test_that_ends_early_kills_its_processes_after_the_grace_it_is_given(
+    tmp_path: Path, ending: str, exit_code: int | None, error: str | None
+) -> None:
+    report = run_callable(_end_with_a_lingering_child, tmp_path, {"ending": ending}).value
+
+    assert report == {
+        "exit": exit_code,
+        "error": error,
+        "within_default_grace": True,
+        "child_runs": False,
+    }

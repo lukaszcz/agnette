@@ -2117,6 +2117,7 @@ class _Lowerer:
     def lower_array_items(self, node: Expr, element_type: Type) -> IrMakeArray:
         """Lower the constant array *node*, with every item coerced to *element_type*.
 
+        The array is located at *node*, even when *node* refers to a named constant.
         Call under :meth:`substituted_constants`, where a constant array lowers to
         an ``IrMakeArray``. The item type of *node* must be assignable to
         *element_type*.
@@ -2128,7 +2129,7 @@ class _Lowerer:
             self._coerce_ir(item, array_type.elem, element_type, item.location)
             for item in array.items
         )
-        return replace(array, items=items)
+        return replace(array, location=self._loc(node.span), items=items)
 
     def lower_expr(self, node: Expr) -> IrExpr:
         """Lower an AST expression node to its own-typed IR (no outer coercion)."""

@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
     from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
     from agnette.agl.ir.ids import FunctionId, Location, NominalId, SourceId, SymbolId
+    from agnette.agl.ir.nodes import IrExpr
     from agnette.agl.ir.program import (
         ExecutableProgram,
         NominalDescriptor,
@@ -1291,12 +1292,18 @@ class PipelineDriver:
     ) -> RunResult:
         """Run *test* of *suite* once, on module state of its own.
 
-        *case* is the index of the case to run, given exactly when the test has
-        cases. The run is hermetic: ``@param`` bindings and engine settings have
-        their declared defaults, and no agent is resolved. *context* decides the
-        test's effects, and *grace* is how long its processes get to end.
-        *before_execution* is called once the companions are loaded, before the
-        modules are initialized.
+        *suite* must be one this driver discovered, and *case* is the index of
+        the case to run, given exactly when the test has cases. ``@param``
+        bindings and engine settings have their declared defaults, and no agent
+        is resolved; a sandboxed ``exec`` uses the driver's sandbox context.
+        *context* decides the test's effects, and *grace* is how long its
+        processes get to end. ``exec`` and companions see *process_environment*,
+        which is empty when ``None``. *before_execution* is called once the
+        companions are loaded, before the modules are initialized.
+
+        The result is ``ok`` for a passing test, carries ``error`` for an
+        exception that escaped it, and ``diagnostics`` when it could not be run.
+        ``SystemExit`` from the test propagates.
         """
         run = _TestRun(
             function_id=suite.functions[test.path],
@@ -1533,12 +1540,23 @@ class PipelineDriver:
         assert prepared.resolved is not None
         engine_decoders = StandardEngineDecoders(prepared.resolved.modules, prepared.roots)
         get_interp = lazy_interpreter(executable)
+        try:
+            config = self._evaluate_program_config(executable, program, get_interp)
+        except HostConfigurationError as exc:
+            return ArgumentPreflightFailure(
+                result=RunResult(
+                    ok=False,
+                    diagnostics=[host_failure_diagnostic(exc, executable.sources)],
+                    error=None,
+                    warnings=result.warnings,
+                )
+            )
         resolution = resolve_program_params(
             executable,
             program,
             positional=positional,
             lower=param_values_lower or {},
-            config=self._evaluate_program_config(executable, program, get_interp),
+            config=config,
             inherited=param_values_inherited or {},
             upper=param_values or {},
             supplied=supplied,
@@ -1587,7 +1605,7 @@ class PipelineDriver:
         if not entries:
             return {}
         interp = get_interp()
-        return {key: interp.evaluate_constant(value) for key, value in entries}
+        return {key: _evaluate_host_constant(interp, value) for key, value in entries}
 
     def _run_program(
         self,
@@ -1598,7 +1616,7 @@ class PipelineDriver:
         executable: "ExecutableProgram | None" = None,
         selected_program: ProgramDeclInfo | None = None,
     ) -> "tuple[RunResult, ExecutableProgram | None]":
-        """Back program execution and parameter preflight with one pipeline body.
+        """Back program and test execution and parameter preflight with one pipeline body.
 
         Returns the run result together with the lowered program it ran (the one
         supplied as *executable*, or the one lowered here), or ``None`` when a
@@ -1770,16 +1788,34 @@ class PipelineDriver:
 # ---------------------------------------------------------------------------
 
 
+def _evaluate_host_constant(interp: "IrInterpreter", expr: "IrExpr") -> "Value":
+    """Evaluate the constant *expr* for the host, before anything runs.
+
+    Raises :class:`HostConfigurationError`, located at *expr*, if evaluating it raises.
+    """
+    from agnette.agl.semantics.exceptions import AglRaise
+
+    try:
+        return interp.evaluate_constant(expr)
+    except AglRaise as exc:
+        failure = HostConfigurationError(str(exc))
+        failure.span = expr.location
+        raise failure from exc
+
+
 def _case_values(
     executable: "ExecutableProgram",
     get_interp: "Callable[[], IrInterpreter]",
     function_id: "FunctionId",
 ) -> "list[Value] | None":
-    """Evaluate the cases of the test *function_id*, or return ``None`` without ``@cases``."""
+    """Evaluate the cases of the test *function_id*, or return ``None`` without ``@cases``.
+
+    Raises :class:`HostConfigurationError` if they cannot be evaluated.
+    """
     cases = executable.tests[executable.functions[function_id].function_symbol]
     if cases is None:
         return None
-    return cast("ArrayValue", get_interp().evaluate_constant(cases)).elements
+    return cast("ArrayValue", _evaluate_host_constant(get_interp(), cases)).elements
 
 
 def _declared_tests(
@@ -1789,7 +1825,10 @@ def _declared_tests(
     Mapping[tuple[str, ...], FunctionId],
     tuple[Diagnostic, ...],
 ]""":
-    """Return the entry module's tests, their functions, and a diagnostic per empty ``@cases``."""
+    """Return the entry module's tests, their functions, and the diagnostics of their cases.
+
+    A diagnostic reports each ``@cases`` that is empty or cannot be evaluated.
+    """
     from agnette.agl.ir.program import ValueDescriptors
     from agnette.agl.syntax.nodes import scope_names, static_function_items
 
@@ -1817,7 +1856,11 @@ def _declared_tests(
     diagnostics: list[Diagnostic] = []
     for item, function_id in declarations:
         path = (*scope_names(item.scope_path), item.name)
-        values = _case_values(executable, get_interp, function_id)
+        try:
+            values = _case_values(executable, get_interp, function_id)
+        except HostConfigurationError as exc:
+            diagnostics.append(host_failure_diagnostic(exc, executable.sources))
+            continue
         if values is not None and not values:
             expression = cast("Expr", attributes.tests[item.node_id])
             diagnostics.append(

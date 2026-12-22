@@ -523,3 +523,24 @@ class TestProgramDefCalledAsAnOrdinaryFunction:
         )
         assert result.ok, result.diagnostics
         assert capsys.readouterr().out == "1\n"
+
+
+def test_a_config_value_that_fails_to_evaluate_is_a_diagnostic_at_the_expression(
+    tmp_path: Path,
+) -> None:
+    huge = "9" * 1_000_001  # an int that fails to convert to the decimal it is used as
+    source = (
+        "@param let count: decimal = 1\n\n"
+        f"@config(count = {huge})\n"
+        "program def main() -> unit = ()\n"
+    )
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
+    discovery = runtime.discover_programs(prepared)
+    [main] = discovery.programs
+
+    preflight = runtime.preflight_arguments(prepared, main, compiled=discovery.compiled)
+
+    assert not preflight.result.ok
+    [diagnostic] = preflight.result.diagnostics
+    assert (diagnostic.line, diagnostic.column) == (3, 17)
