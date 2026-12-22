@@ -38,7 +38,7 @@ Which attributes a declaration admits is given per attribute in the
 only attributes of an `enum`, a `type` alias, a `builtin var`, a `trait`, an
 `instance`, an instance member or its parameter, and a lambda parameter.
 
-**Arguments.** An attribute takes one of four argument shapes:
+**Arguments.** An attribute takes one of five argument shapes:
 
 | Shape | Attributes |
 | ----- | ---------- |
