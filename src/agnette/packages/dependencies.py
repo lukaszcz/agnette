@@ -84,7 +84,6 @@ def _validate_package_dependencies(
     if root in state.checked:
         return
     state.checking.add(root)
-    # Each requirement with the package under test it is reached through, if any.
     try:
         for name, requirement in package.manifest.required_dependencies(include_tests).items():
             # The package under test this requirement is reached through, if any.
