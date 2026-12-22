@@ -18,6 +18,7 @@ from agnette.packages.model import PackageInfo, is_std_package_name, unmet_std_r
 from agnette.packages.store import (
     PackageStore,
     StoreLayers,
+    met_by_tested_package,
     satisfying_inherited,
     satisfying_installed_package,
     unsatisfied_requirement,
@@ -54,7 +55,8 @@ def validate_dependencies(
     deferred source; validation never fetches it.
 
     With *include_tests*, *package*'s own test dependencies are required too,
-    but never those of the packages it depends on. Returns the packages that
+    but never those of the packages it depends on; a requirement on *package*
+    reached through them is met by *package* itself. Returns the packages that
     satisfy the requirements, sorted by name; raises :class:`DependencyError`.
     """
 
@@ -68,7 +70,11 @@ def validate_dependencies(
 
 
 def _validate_package_dependencies(
-    package: PackageInfo, state: _CheckState, *, include_tests: bool = False
+    package: PackageInfo,
+    state: _CheckState,
+    *,
+    tested: PackageInfo | None = None,
+    include_tests: bool = False,
 ) -> None:
     # A package reached again through a second path resolves identically, so
     # revisiting it would only re-walk its subtree exponentially.
@@ -78,11 +84,14 @@ def _validate_package_dependencies(
     if root in state.checked:
         return
     state.checking.add(root)
-    requirements = dict(package.manifest.dependencies)
+    # Each requirement with the package under test it is reached through, if any.
+    requirements = {name: (spec, tested) for name, spec in package.manifest.dependencies.items()}
     if include_tests:
-        requirements.update(package.manifest.test_dependencies)
+        requirements.update(
+            (name, (spec, package)) for name, spec in package.manifest.test_dependencies.items()
+        )
     try:
-        for name, requirement in requirements.items():
+        for name, (requirement, via) in requirements.items():
             # The standard library is supplied by a compatible running AgM
             # release rather than the package store.
             if is_std_package_name(name):
@@ -90,11 +99,13 @@ def _validate_package_dependencies(
                 if unmet is not None:
                     raise DependencyError(f"package {package.manifest.name!r} {unmet}")
                 continue
+            if met_by_tested_package(package, name, requirement, via, DependencyError):
+                continue
             selected = _selected_satisfying(name, requirement, state)
             if selected is not None:
-                _validate_package_dependencies(selected, state)
+                _validate_package_dependencies(selected, state, tested=via)
             if selected is None and requirement.path is not None:
-                selected = _path_package(package, name, requirement, state)
+                selected = _path_package(package, name, requirement, state, tested=via)
             if selected is None and requirement.url is not None:
                 continue
             if selected is None:
@@ -147,7 +158,12 @@ def _selected_satisfying(
 
 
 def _path_package(
-    requirer: PackageInfo, name: str, requirement: DependencySpec, state: _CheckState
+    requirer: PackageInfo,
+    name: str,
+    requirement: DependencySpec,
+    state: _CheckState,
+    *,
+    tested: PackageInfo | None,
 ) -> PackageInfo:
     """Load and check the package at *requirer*'s declared path source for *name*."""
 
@@ -164,5 +180,5 @@ def _path_package(
         raise DependencyError(f"cannot validate {subject}: {exc}") from exc
     if selected.manifest.name != name or selected.manifest.version < requirement.version:
         raise DependencyError(unsatisfied_requirement(requirer, name, requirement, source=selected))
-    _validate_package_dependencies(selected, state)
+    _validate_package_dependencies(selected, state, tested=tested)
     return selected
