@@ -85,13 +85,10 @@ def _validate_package_dependencies(
         return
     state.checking.add(root)
     # Each requirement with the package under test it is reached through, if any.
-    requirements = {name: (spec, tested) for name, spec in package.manifest.dependencies.items()}
-    if include_tests:
-        requirements.update(
-            (name, (spec, package)) for name, spec in package.manifest.test_dependencies.items()
-        )
     try:
-        for name, (requirement, via) in requirements.items():
+        for name, requirement in package.manifest.required_dependencies(include_tests).items():
+            # The package under test this requirement is reached through, if any.
+            via = package if name not in package.manifest.dependencies else tested
             # The standard library is supplied by a compatible running AgM
             # release rather than the package store.
             if is_std_package_name(name):

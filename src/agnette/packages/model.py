@@ -185,9 +185,7 @@ class PackageInfo:
 
         A test module also sees ``[test.dependencies]``.
         """
-        if self.is_test_module(path):
-            return {**self.manifest.dependencies, **self.manifest.test_dependencies}
-        return self.manifest.dependencies
+        return self.manifest.required_dependencies(self.is_test_module(path))
 
     def module_path(self, segments: Sequence[str]) -> Path:
         """Return the file this package's trees give a module id.

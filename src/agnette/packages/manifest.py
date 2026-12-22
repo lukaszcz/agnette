@@ -96,6 +96,12 @@ class PackageManifest:
     config: TomlDict = field(default_factory=dict)
     unknown_fields: tuple[UnknownField, ...] = ()
 
+    def required_dependencies(self, include_tests: bool) -> dict[str, DependencySpec]:
+        """Return the dependencies, followed by the test dependencies with *include_tests*."""
+        if include_tests:
+            return {**self.dependencies, **self.test_dependencies}
+        return dict(self.dependencies)
+
 
 def command_paths_for_program(
     manifest: PackageManifest, reference: str

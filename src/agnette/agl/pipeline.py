@@ -2172,16 +2172,15 @@ def _wire_extern_registry(
 ) -> list[Diagnostic]:
     """Import every companion and resolve every declared extern, up front.
 
-    Returns diagnostics — one per mounted package in *packages* and requirement
-    table (``[python]``, and ``[test.python]`` for companions of its test
-    modules) whose Python requirements do not hold when such a companion is
-    about to be imported (that companion is then not imported; one already
-    imported at its current version stays usable), or one per companion that
-    fails to import or resolve
-    — collected before any evaluation.  Returns ``[]`` immediately when the
-    program declares no extern.  Mutates *registry*
-    in place, so a ``PipelineDriver`` that reuses the same ``HostEnvironment``
-    across multiple runs (e.g. the REPL) imports each companion only once.
+    Returns diagnostics, collected before any evaluation: one per mounted
+    package in *packages* and requirement table (``[python]``, and
+    ``[test.python]`` for companions of its test modules) that does not hold
+    when such a companion is about to be imported (it is then not imported; one
+    already imported at its current version stays usable), and one per companion
+    that fails to import or resolve. Returns ``[]`` immediately when the program
+    declares no extern. Mutates *registry* in place, so a ``PipelineDriver``
+    that reuses the same ``HostEnvironment`` across multiple runs (e.g. the
+    REPL) imports each companion only once.
     """
     from agnette.agl.runtime.externs import ExternImportError, ExternResolutionError
     from agnette.packages.model import owning_package

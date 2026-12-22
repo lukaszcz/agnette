@@ -735,6 +735,23 @@ def test_check_command_reports_unsatisfied_python_requirements(
     assert python_installer.runs == []
 
 
+def test_check_command_reports_unsatisfied_test_python_requirements(
+    tmp_path: Path, python_installer: PythonInstaller, capsys: pytest.CaptureFixture[str]
+) -> None:
+    alpha = write_python_package(
+        tmp_path / "alpha", "alpha", test_specs=("packaging>=1", "agm-test-absent-alpha>=1")
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        check_command.run(PkgCheckArgs(directory=str(alpha)))
+
+    err = capsys.readouterr().err
+    assert exc_info.value.code == 1
+    assert "agm-test-absent-alpha>=1" in err
+    assert "packaging>=1" not in err
+    assert python_installer.runs == []
+
+
 def test_check_command_passes_satisfied_python_requirements(
     tmp_path: Path, python_installer: PythonInstaller
 ) -> None:

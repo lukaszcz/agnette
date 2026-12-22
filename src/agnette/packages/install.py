@@ -93,6 +93,7 @@ from agnette.packages.store import (
     StoreLayers,
     describe_store,
     iter_store_version_dirs,
+    met_by_tested_package,
     satisfying_inherited,
     satisfying_installed_package,
     unsatisfied_requirement,
@@ -238,6 +239,8 @@ class _InstallState:
     installed: tuple[PackageInfo, ...] | None = None
     retained_registration_order: int | None = None
     resolved_active: tuple[PackageInfo, ...] | None = None
+    #: The package whose test dependencies are being resolved.
+    tested: PackageInfo | None = None
 
 
 def install_directory_with_plan(
@@ -801,7 +804,12 @@ def _install_directory(
     )
     _validate_agm_compatibility(package.manifest, include_tests=editable)
     _resolve_dependencies(package, state, include_tests=editable)
-    dependency_packages = tuple(state.resource_packages.values())
+    # A test dependency may require the package itself, which is not its own dependency.
+    dependency_packages = tuple(
+        dependency
+        for name, dependency in state.resource_packages.items()
+        if name != package.manifest.name
+    )
     try:
         resolution = validate_package(package, dependency_packages=dependency_packages)
     except DisciplineError as exc:
@@ -818,7 +826,7 @@ def _install_directory(
             raise PackageInstallError(
                 f"cannot install package {package.manifest.name!r}: {exc}"
             ) from exc
-        installed = PackageInfo(destination, package.manifest, installed=True, store=state.store)
+        installed = PackageInfo(destination, package.manifest, store=state.store)
         if destination.exists():
             distribution = distribution_manifest(package.manifest)
             if reinstall:
@@ -1032,7 +1040,7 @@ def _validate_agm_compatibility(manifest: PackageManifest, *, include_tests: boo
 
     With *include_tests*, the requirement may be a test dependency.
     """
-    requirement = _required_dependencies(manifest, include_tests).get(STD_PACKAGE_NAME)
+    requirement = manifest.required_dependencies(include_tests).get(STD_PACKAGE_NAME)
     if requirement is None:
         return
     unmet = unmet_std_requirement(requirement)
@@ -1140,16 +1148,6 @@ def _record_transient_package(state: _InstallState, name: str, package: PackageI
     state.resolved_active = None
 
 
-def _required_dependencies(
-    manifest: PackageManifest, include_tests: bool
-) -> Mapping[str, DependencySpec]:
-    """Return *manifest*'s dependencies, its test dependencies too with *include_tests*."""
-
-    if include_tests:
-        return {**manifest.dependencies, **manifest.test_dependencies}
-    return manifest.dependencies
-
-
 def _resolve_dependencies(
     package: PackageInfo, state: _InstallState, *, include_tests: bool = False
 ) -> None:
@@ -1163,9 +1161,11 @@ def _resolve_dependencies(
         return
     state.installing.add(root)
     try:
-        _resolve_dependency_requirements(
-            package, _required_dependencies(package.manifest, include_tests), state
-        )
+        _resolve_dependency_requirements(package, package.manifest.dependencies, state)
+        if include_tests:
+            state.tested = package
+            _resolve_dependency_requirements(package, package.manifest.test_dependencies, state)
+            state.tested = None
     finally:
         state.installing.remove(root)
     state.resolved.add(root)
@@ -1178,6 +1178,13 @@ def _resolve_dependency_requirements(
         # ``std`` is an AgM compatibility contract, already checked before
         # dependency resolution. It is not a package-store dependency.
         if is_std_package_name(name):
+            continue
+        tested = state.tested
+        if tested is not None and met_by_tested_package(
+            package, name, requirement, tested, PackageInstallError
+        ):
+            # Not installed again, but its dependents are validated against it.
+            state.resource_packages.setdefault(name, tested)
             continue
         selected = _installed_satisfying(name, requirement, state)
         inherited = selected is not None and selected in state.inherited

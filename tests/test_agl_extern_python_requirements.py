@@ -442,12 +442,15 @@ def test_repl_companion_loaded_while_satisfied_survives_the_requirement_lapsing(
     assert session.eval_entry("import python_requirement/negate").ok is False
 
 
-def _write_test_requiring_package(root: Path) -> Path:
-    """Write package ``checked``, whose test requirement no environment satisfies.
+def _write_test_requiring_package(
+    root: Path, *, specs: tuple[str, ...] = (), test_specs: tuple[str, ...] = (_REQUIREMENT,)
+) -> Path:
+    """Write package ``checked``, by default with a test requirement no environment satisfies.
 
-    ``checked/double`` and ``checked/tests/helpers`` both have companions.
+    It requires *specs*, and *test_specs* for its tests; ``checked/double`` and
+    ``checked/tests/helpers`` both have companions.
     """
-    write_python_package(root, "checked", test_specs=(_REQUIREMENT,))
+    write_python_package(root, "checked", *specs, test_specs=test_specs)
     for directory, name in ((root / "src", "double"), (root / "tests", "helpers")):
         write_module_file(directory, name, f"extern def {name}(x: int) -> int")
         write_companion_file(directory, name, f"def {name}(x):\n    return 2 * x\n")
@@ -496,3 +499,33 @@ def test_a_sync_repairs_the_test_requirements_of_the_active_editable_package(
     [diagnostic] = result.diagnostics
     assert _SYNC in diagnostic.message
     assert _INSTALL not in diagnostic.message
+
+
+_LOAD_BOTH = "import checked/double\nimport checked/tests/helpers"
+
+
+@pytest.mark.usefixtures("requirement_installed")
+def test_a_satisfied_python_table_does_not_vouch_for_the_test_table(tmp_path: Path) -> None:
+    package = _write_test_requiring_package(
+        tmp_path / "checked", specs=(_REQUIREMENT,), test_specs=("agm-test-absent-test-only",)
+    )
+
+    result = _run(_LOAD_BOTH, package=package)
+
+    assert result.ok is False
+    [diagnostic] = result.diagnostics
+    assert "agm-test-absent-test-only" in diagnostic.message
+    assert _REQUIREMENT not in diagnostic.message
+
+
+def test_each_unsatisfied_requirement_table_is_reported_once(tmp_path: Path) -> None:
+    package = _write_test_requiring_package(
+        tmp_path / "checked", specs=(_REQUIREMENT,), test_specs=("agm-test-absent-test-only",)
+    )
+
+    result = _run(_LOAD_BOTH, package=package)
+
+    assert result.ok is False
+    python, test = sorted(result.diagnostics, key=lambda d: "test-only" in d.message)
+    assert _REQUIREMENT in python.message
+    assert "agm-test-absent-test-only" in test.message

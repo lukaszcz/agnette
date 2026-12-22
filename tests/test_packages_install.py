@@ -3779,3 +3779,63 @@ def test_editable_dependencies_do_not_need_their_test_dependencies(tmp_path: Pat
     install_directory(alpha, home=home, env={}, editable=True)
 
     assert _active_names(home) == {"alpha", "bravo"}
+
+
+def _mutually_testing_packages(tmp_path: Path, required: str) -> Path:
+    """Write ``alpha``, whose test dependency ``helpers`` imports it and declares *required*."""
+    helpers = _package(
+        tmp_path / "helpers", "helpers", "1.0.0", f"\n[dependencies]\nalpha = {required}\n"
+    )
+    (helpers / MODULE_TREE_DIRNAME / "main.agl").write_text(
+        "import alpha/main\nprogram def main() -> unit = ()\n", encoding="utf-8"
+    )
+    return _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[test.dependencies]\nhelpers = { version = "1", path = "../helpers" }\n',
+    )
+
+
+@pytest.mark.parametrize(
+    "required", ['{ version = "1", path = "../alpha" }', '"1"'], ids=["path", "store"]
+)
+def test_editable_install_meets_a_test_dependencys_requirement_on_the_installed_package(
+    tmp_path: Path, required: str
+) -> None:
+    home = tmp_path / "home"
+    source = _mutually_testing_packages(tmp_path, required)
+
+    install_directory(source, home=home, env={}, editable=True)
+
+    assert _active_names(home) == {"alpha", "helpers"}
+    assert not _store_root(home, "alpha", "1.0.0").exists()
+
+
+def test_editable_install_rejects_a_test_dependency_requiring_a_newer_version_of_the_package(
+    tmp_path: Path,
+) -> None:
+    source = _mutually_testing_packages(tmp_path, '"2"')
+
+    with pytest.raises(PackageInstallError):
+        install_directory(source, home=tmp_path / "home", env={}, editable=True)
+
+    assert _active_names(tmp_path / "home") == set()
+
+
+def test_editable_install_rejects_a_cycle_of_ordinary_dependencies(tmp_path: Path) -> None:
+    _package(
+        tmp_path / "helpers",
+        "helpers",
+        "1.0.0",
+        '\n[dependencies]\nalpha = { version = "1", path = "../alpha" }\n',
+    )
+    source = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[dependencies]\nhelpers = { version = "1", path = "../helpers" }\n',
+    )
+
+    with pytest.raises(PackageInstallError):
+        install_directory(source, home=tmp_path / "home", env={}, editable=True)

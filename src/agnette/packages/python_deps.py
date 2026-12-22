@@ -2,11 +2,11 @@
 
 The activation index is the source of truth. A global store's active packages
 are synced into the running interpreter's environment as one union of their
-``[python] dependencies`` (and the ``[test.python]`` ones of packages that are not
-installed); nothing is ever uninstalled. A project store's
-packages instead get a per-project *overlay* holding that union, rebuilt on
-activation changes (unless the union and the pins are as built), so project
-requirements never alter AgM's own environment.
+``[python] dependencies`` (and the ``[test.python]`` ones of packages that are
+not installed); nothing is ever uninstalled. A project store's packages instead
+get a per-project *overlay* holding that union, rebuilt on activation changes
+(unless the union and the pins are as built), so project requirements never
+alter AgM's own environment.
 
 The overlay is the symlink :attr:`PackageStore.python_overlay_path` to a
 generation directory ``.python-<token>`` beside it, which also records the
@@ -155,12 +155,11 @@ def requirement_repair(package: PackageInfo, *, test: bool = False) -> str:
     """How to install *package*'s requirements: sync when a sync covers it, else pin or install.
 
     A package outside the store's sync (see :func:`sync_covers`) gets a hint to
-    bring it in. Test requirements (*test*) of such a package need an editable
-    install, the only one that includes them.
+    bring it in. *test* tells that they are test requirements.
     """
 
     store = requirement_store(package)
-    if store is None or (test and not sync_covers(store, package)):
+    if store is None:
         editable = "--editable" if test else "[--editable]"
         return f"install the package with `agm pkg install {editable} {package.root}`"
     project = store.scope is StoreScope.PROJECT

@@ -17,7 +17,11 @@ from agnette.packages.discipline import (
 )
 from agnette.packages.manifest import ManifestError
 from agnette.packages.model import PackageInfo
-from agnette.packages.python_deps import overlay_for, unsatisfied_python_dependencies
+from agnette.packages.python_deps import (
+    overlay_for,
+    python_dependencies,
+    unsatisfied_python_dependencies,
+)
 from agnette.packages.source_commands import package_with_source_commands
 from agnette.packages.store import context_layers
 
@@ -35,7 +39,7 @@ def run(args: PkgCheckArgs) -> None:
         dependencies = validate_dependencies(layers, package, include_tests=True)
         validate_package(package, dependency_packages=dependencies, include_tests=True)
         unsatisfied = unsatisfied_python_dependencies(
-            package.manifest.python_dependencies, overlay_for(package)
+            python_dependencies((package,)), overlay_for(package)
         )
     except (DependencyError, DisciplineError, ManifestError, PackageActivationError) as exc:
         fail(exc)
