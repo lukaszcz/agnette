@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from agnette.agent.runner import PromptRunResult
 from tests._agl_helpers import write_file_program
 from tests.conftest import FakeAgentTransport
 from tests.test_exec_agent_values import _invoke
@@ -157,22 +158,13 @@ def test_envelope_extraction_preserves_numbers_and_ignores_nested_names() -> Non
     assert unwrap_native_output('{"result": [1, 2]}') == "[1, 2]"
 
 
-@pytest.mark.parametrize("output", ['{"other": 1}', "[]", '{"result": 1, "result": 2}', "broken"])
-def test_missing_or_malformed_native_envelope_fails(output: str) -> None:
+@pytest.mark.parametrize(
+    "output", ['{"other": 1}', "[]", "42", '{"result": 1, "result": 2}', "I could not comply"]
+)
+def test_output_without_a_native_envelope_is_kept_for_validation(output: str) -> None:
     from agnette.agent.output_schema import unwrap_native_output
 
-    with pytest.raises(ValueError):
-        unwrap_native_output(output)
-
-
-def test_a_non_json_native_envelope_is_reported_with_the_output_received() -> None:
-    from agnette.agent.output_schema import unwrap_native_output
-
-    with pytest.raises(ValueError) as raised:
-        unwrap_native_output("I could not comply")
-
-    assert "I could not comply" in str(raised.value)
-    assert "JSON" in str(raised.value)
+    assert unwrap_native_output(output) == output
 
 
 @pytest.mark.parametrize("agent", ["Claude", "Codex"])
@@ -226,34 +218,163 @@ def test_native_schema_changes_between_asks_and_keeps_validation_retries(
         )
 
 
+def _native_reply(transport: FakeAgentTransport, agent: str, reply: str) -> PromptRunResult:
+    """Answer with *reply* as Codex's message or as Claude's result without structured output."""
+    if agent == "Codex":
+        return transport.codex_success(reply)
+    return transport.success(json.dumps({"type": "result", "subtype": "success", "result": reply}))
+
+
+def _claude_structured(transport: FakeAgentTransport, value: str) -> PromptRunResult:
+    return transport.success('{"type":"result","structured_output":' + value + "}")
+
+
+_COUNT_PROGRAM = (
+    "record Count\n  count: int\n"
+    'let answer: Count = Agent%s().ask("Count.", parse-error-retries = 1)\nprint answer.count\n'
+)
+
+_NONCONFORMING_JSON = [
+    "{}",
+    "[]",
+    "null",
+    '{"other":{"count":1}}',
+    '{"result":{"count":"many"}}',
+    '{"result":{"total":1}}',
+    '{"count":"many"}',
+]
+
+
 @pytest.mark.parametrize(
-    ("agent", "reply"),
+    ("agent", "reply", "structured"),
     [
-        *((agent, reply) for agent in ("Claude", "Codex") for reply in ("{}", "broken", "[]")),
-        # A Claude result event that carries no structured output.
-        ("Claude", '{"type":"result","result":"I refuse"}'),
+        *(("Claude", reply, True) for reply in _NONCONFORMING_JSON),
+        *(
+            (agent, reply, False)
+            for agent in ("Claude", "Codex")
+            for reply in (
+                *_NONCONFORMING_JSON,
+                '{"result":{"count":1},"result":{"count":2}}',
+                r'{"result":"\ud800"}',
+                "I refuse",
+                "",
+            )
+        ),
     ],
 )
-def test_native_protocol_failures_are_agent_call_errors(
+def test_nonconforming_native_replies_are_retried_with_the_schema(
     tmp_path: Path,
     fake_agent_transport: FakeAgentTransport,
     agent: str,
     reply: str,
+    structured: bool,
+) -> None:
+    program = tmp_path / "program.agl"
+    write_file_program(program, _COUNT_PROGRAM % agent)
+    fake_agent_transport.queue(
+        _claude_structured(fake_agent_transport, reply)
+        if structured
+        else _native_reply(fake_agent_transport, agent, reply),
+        _native_reply(fake_agent_transport, agent, '{"result":{"count":42}}'),
+    )
+
+    result = _invoke(CliRunner(), ["exec", "--no-trace", "--no-echo", str(program)])
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "42\n"
+    (first, _), (retry, argv) = fake_agent_transport.calls
+    assert '"count"' not in first
+    assert '"count"' in retry
+    assert ("--json-schema" if agent == "Claude" else "--output-schema") in argv
+
+
+@pytest.mark.parametrize("agent", ["Claude", "Codex"])
+@pytest.mark.parametrize("reply", ['{"count":42}', 'Here:\n```json\n{"count":42}\n```'])
+def test_a_conforming_value_without_its_envelope_needs_no_retry(
+    tmp_path: Path, fake_agent_transport: FakeAgentTransport, agent: str, reply: str
+) -> None:
+    program = tmp_path / "program.agl"
+    write_file_program(program, _COUNT_PROGRAM % agent)
+    fake_agent_transport.queue(_native_reply(fake_agent_transport, agent, reply))
+
+    result = _invoke(CliRunner(), ["exec", "--no-trace", "--no-echo", str(program)])
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "42\n"
+
+
+@pytest.mark.parametrize("agent", ["Claude", "Codex"])
+def test_persistently_nonconforming_native_replies_are_parse_errors(
+    tmp_path: Path, fake_agent_transport: FakeAgentTransport, agent: str
 ) -> None:
     program = tmp_path / "program.agl"
     write_file_program(
         program,
-        f'try\n  let answer: int = Agent{agent}().ask("Count.")\n  print answer\n'
-        'catch AgentCallError => print "failed"\n',
+        f'try\n  let answer: int = Agent{agent}().ask("Count.", parse-error-retries = 1)\n'
+        "  print answer\ncatch AgentParseError as error => print error.attempts\n",
+    )
+    for _ in range(2):
+        fake_agent_transport.queue(_native_reply(fake_agent_transport, agent, '{"other":1}'))
+
+    result = _invoke(CliRunner(), ["exec", "--no-trace", "--no-echo", str(program)])
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "2\n"
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_claude_exhausting_its_own_schema_retries_is_retried(
+    tmp_path: Path, fake_agent_transport: FakeAgentTransport, returncode: int
+) -> None:
+    program = tmp_path / "program.agl"
+    write_file_program(program, _COUNT_PROGRAM % "Claude")
+    event = json.dumps(
+        {
+            "type": "result",
+            "subtype": "error_max_structured_output_retries",
+            "is_error": True,
+            "errors": ["Failed after 5 attempts"],
+        }
     )
     fake_agent_transport.queue(
-        fake_agent_transport.codex_success(reply)
-        if agent == "Codex"
-        else fake_agent_transport.success(reply)
+        fake_agent_transport.failure(returncode=returncode, stdout=event),
+        _claude_structured(fake_agent_transport, '{"result":{"count":42}}'),
     )
+
     result = _invoke(CliRunner(), ["exec", "--no-trace", "--no-echo", str(program)])
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "42\n"
+
+
+@pytest.mark.parametrize(
+    ("stdout", "returncode"),
+    [
+        ("broken", 0),
+        ("broken", 1),
+        ("[]", 0),
+        ('{"type":"system"}', 0),
+        ('{"type":"result","subtype":"success"}', 0),
+        ('{"type":"result","is_error":true,"result":"rate limited"}', 0),
+        ('{"type":"result","is_error":true,"result":"rate limited"}', 1),
+    ],
+)
+def test_claude_failures_with_a_native_schema_are_agent_call_errors(
+    tmp_path: Path, fake_agent_transport: FakeAgentTransport, stdout: str, returncode: int
+) -> None:
+    program = tmp_path / "program.agl"
+    write_file_program(
+        program,
+        'try\n  let answer: int = AgentClaude().ask("Count.")\n  print answer\n'
+        'catch AgentCallError => print "failed"\n',
+    )
+    fake_agent_transport.queue(fake_agent_transport.failure(returncode=returncode, stdout=stdout))
+
+    result = _invoke(CliRunner(), ["exec", "--no-trace", "--no-echo", str(program)])
+
     assert result.exit_code == 0, result.output
     assert result.stdout == "failed\n"
+    assert len(fake_agent_transport.calls) == 1
 
 
 @pytest.mark.parametrize("agent", ["Claude", "Codex", "Pi", "Command"])

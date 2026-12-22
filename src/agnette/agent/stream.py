@@ -140,8 +140,29 @@ class ClaudeOutputStream:
                             )
 
 
+_CLAUDE_SCHEMA_UNMET = "error_max_structured_output_retries"
+
+
+def claude_schema_unmet(output: str) -> bool:
+    """Return whether Claude's JSON output reports giving up on the requested schema."""
+    try:
+        events = [loads_json(line) for line in output.split("\n") if line.strip()]
+    except ValueError:
+        return False
+    return any(
+        cast(dict[str, object], event).get("type") == "result"
+        and cast(dict[str, object], event).get("subtype") == _CLAUDE_SCHEMA_UNMET
+        for event in events
+        if isinstance(event, dict)
+    )
+
+
 def decode_claude_stream_json(output: str, *, structured: bool = False) -> str:
-    """Extract the final assistant response from Claude's stream-json output."""
+    """Extract the final assistant response from Claude's stream-json output.
+
+    A *structured* response is the JSON text of Claude's structured output. Without
+    one it is the text Claude answered instead, empty if Claude gave up on the schema.
+    """
     final_response: str | None = None
     for line in output.split("\n"):
         if not line.strip():
@@ -159,8 +180,15 @@ def decode_claude_stream_json(output: str, *, structured: bool = False) -> str:
             if structured:
                 from agnette.agent.output_schema import json_field
 
-                final_response = json_field(line, "structured_output")
-                continue
+                if event.get("subtype") == _CLAUDE_SCHEMA_UNMET:
+                    final_response = ""
+                    continue
+                if event.get("is_error") is True:
+                    raise ValueError(f"Claude reported an error: {event.get('result')}")
+                value = json_field(line, "structured_output")
+                if value is not None:
+                    final_response = value
+                    continue
             result = event.get("result")
             if not isinstance(result, str):
                 raise ValueError("Claude final stream-json result was not text")
