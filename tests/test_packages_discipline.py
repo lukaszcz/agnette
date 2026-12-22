@@ -254,7 +254,10 @@ class TestPackageDiscipline:
         with pytest.raises(DisciplineError):
             validate_package(package)
 
-    def test_rejects_a_new_alias_using_the_legacy_dev_name(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("builtin", ["dev", "test"])
+    def test_rejects_a_new_alias_using_a_name_older_packages_registered(
+        self, tmp_path: Path, builtin: str
+    ) -> None:
         package = _custom_package(tmp_path, command_path="devel")
         package = PackageInfo(
             package.root,
@@ -262,7 +265,7 @@ class TestPackageDiscipline:
                 "custom",
                 semver.Version.parse("1.0.0"),
                 commands={"devel": CommandSpec("custom/main::main")},
-                aliases={"dev": "devel"},
+                aliases={builtin: "devel"},
             ),
         )
         (package.module_root / "main.agl").write_text("program def main() -> unit = ()\n")

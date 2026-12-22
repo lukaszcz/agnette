@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -33,6 +33,7 @@ from agnette.core.toml import (
 from agnette.packages.errors import error_detail
 from agnette.packages.layout import MODULE_TREE_DIRNAME, StoreScope
 from agnette.packages.manifest import (
+    DependencySpec,
     ManifestError,
     PackageManifest,
     expanded_commands,
@@ -1316,29 +1317,30 @@ def _load_installed_manifest(
         raise PackageActivationError(f"cannot load {subject}: {exc}{remedy}") from exc
 
 
+def unmet_requirements(
+    requirements: Mapping[str, DependencySpec], selected: Mapping[str, PackageInfo]
+) -> Iterator[tuple[str, str]]:
+    """Yield the name and failing clause of each of *requirements* that *selected* does not meet.
+
+    *selected* maps names to the mounted packages; ``std`` is met by the running
+    AgM instead. Callers prefix a clause with their own subject.
+    """
+    for name, requirement in requirements.items():
+        need = f"requires {name!r} >= {requirement.version}"
+        if is_std_package_name(name):
+            if (unmet := unmet_std_requirement(requirement)) is not None:
+                yield name, unmet
+        elif (dependency := selected.get(name)) is None:
+            yield name, f"{need}, but no version of {name!r} is selected"
+        elif dependency.manifest.version < requirement.version:
+            yield name, f"{need}, but {name!r} version {dependency.manifest.version} is selected"
+
+
 def _validate_requirements(packages: tuple[PackageInfo, ...]) -> None:
     selected = {package.manifest.name: package for package in packages}
     for package in packages:
-        for name, requirement in package.manifest.dependencies.items():
-            if is_std_package_name(name):
-                unmet = unmet_std_requirement(requirement)
-                if unmet is not None:
-                    raise PackageActivationError(
-                        f"selected package {package.manifest.name!r} {unmet}"
-                    )
-                continue
-            dependency = selected.get(name)
-            if dependency is None:
-                raise PackageActivationError(
-                    f"selected package {package.manifest.name!r} requires {name!r} >= "
-                    f"{requirement.version}, but no version of {name!r} is selected"
-                )
-            if dependency.manifest.version < requirement.version:
-                raise PackageActivationError(
-                    f"selected package {package.manifest.name!r} requires {name!r} >= "
-                    f"{requirement.version}, but {name!r} version "
-                    f"{dependency.manifest.version} is selected"
-                )
+        for _, unmet in unmet_requirements(package.manifest.dependencies, selected):
+            raise PackageActivationError(f"selected package {package.manifest.name!r} {unmet}")
 
 
 def _complete_version(value: object, context: str) -> semver.Version:

@@ -395,6 +395,11 @@ def load_run_config(*, home: Path, proj_dir: Path | None, cwd: Path) -> RunConfi
     return _located(_run_config_from_merged, home=home, proj_dir=proj_dir, cwd=cwd)
 
 
+def default_run_config() -> RunConfig:
+    """Return the run configuration of an empty ``[run]``."""
+    return _run_config_from_merged({})
+
+
 #: The keys ``[run]`` may set; ``[run.<command>]`` may also set ``alias``.
 _RUN_KEYS = ("memory", "swap", "pty")
 

@@ -267,6 +267,42 @@ _HELP_TEXTS: dict[str, str] = {
           1  An error diagnostic, an unreadable FILE, invalid module roots, or an
              invalid [warnings] config.
     """),
+    "test": textwrap.dedent("""\
+        agm test [OPTIONS] [TARGET...]
+
+        Run AgL tests (`@test` functions), each in its own process. With no
+        TARGET, run the tests/ directory of the package containing the current
+        directory.
+
+        Targets:
+          DIR                    The test files under DIR (a package: its tests/)
+          FILE.agl               All tests of FILE
+          FILE.agl::PATH         The test, or all tests of the scope, at PATH
+          'FILE.agl::PATH[LABEL]'  One case
+
+        A test gets empty working and temporary directories and no input.
+        Settings and @param bindings have their declared defaults. Agents,
+        sessions and std/http are blocked; exec and the filesystem are real.
+
+        Options:
+        """)
+    + _MODULE_PATH_ROW
+    + _NO_STDLIB_ROW
+    + _WARNING_ROW
+    + textwrap.dedent("""\
+          --jobs N               Run N tests at a time (default: the CPU count).
+          --timeout SECONDS      Time limit per test (default: 60).
+          --fail-fast            Stop after the first failure.
+          --show-output          Show the output of passing tests too.
+          --list                 List the selected tests without running them.
+
+        Exit codes:
+          0      Every selected test passed.
+          1      A test failed, a file did not compile, a TARGET matched nothing,
+                 or nothing was selected.
+          2      Command-line error.
+          128+N  Terminated by signal N, after cleanup.
+    """),
     "help": textwrap.dedent("""\
         agm help [COMMAND...]
 
@@ -796,8 +832,14 @@ def command_path_named_by(args: Sequence[str]) -> list[str]:
     )
 
 
+# Commands whose command-line errors exit with a status other than 1.
+_USAGE_STATUS: dict[tuple[str, ...], int] = {("test",): 2}
+
+
 def exit_with_usage_error(command_path: Sequence[str], message: str) -> NoReturn:
     """Report *message*, the command's usage lines, and where its help is; exit with status 1.
+
+    ``agm test`` exits with status 2 instead.
 
     The empty path is ``agm`` itself, and a path without a help page here (a package
     command) has no usage lines to show.
@@ -811,4 +853,4 @@ def exit_with_usage_error(command_path: Sequence[str], message: str) -> NoReturn
         print(f"Run 'agm help {' '.join(command_path)}' for details.", file=sys.stderr)
     else:
         print("Run 'agm help' to see available commands.", file=sys.stderr)
-    raise SystemExit(1)
+    raise SystemExit(_USAGE_STATUS.get(tuple(command_path), 1))

@@ -6286,6 +6286,37 @@ def test_a_real_installer_is_unreachable_from_the_agm_subprocess_environment(
     assert (staged["UV_OFFLINE"], staged["PIP_NO_INDEX"]) == ("1", "1")
 
 
+class TestAgmTest:
+    def test_runs_a_package_a_file_and_one_case(self, tmp_path: Path, env: dict[str, str]) -> None:
+        package = _write_store_test_package(tmp_path / "alpha", "alpha", "1.0.0")
+        (package / "tests").mkdir()
+        (package / "tests" / "sums.agl").write_text(
+            "import std/test::*\n\n"
+            "@test\n@cases([1, 2])\ndef positive(n: int) -> unit = assert(n > 0)\n\n"
+            "@test\ndef adds() -> unit = assert-eq(1 + 1, 2)\n",
+            encoding="utf-8",
+        )
+
+        whole = run_agm(["test"], env=env, cwd=package)
+        file = run_agm(["test", "tests/sums.agl"], env=env, cwd=package)
+        case = run_agm(["test", "tests/sums.agl::positive[2]"], env=env, cwd=package)
+
+        assert [whole.returncode, file.returncode, case.returncode] == [0, 0, 0]
+        assert "3 passed" in whole.stdout
+        assert "3 passed" in file.stdout
+        assert "1 passed" in case.stdout
+
+    def test_reports_a_failing_run(self, tmp_path: Path, env: dict[str, str]) -> None:
+        (tmp_path / "failing.agl").write_text(
+            "import std/test::*\n@test\ndef breaks() -> unit = assert(false)\n", encoding="utf-8"
+        )
+
+        result = run_agm(["test", "failing.agl"], env=env, cwd=tmp_path, check=False)
+
+        assert result.returncode == 1
+        assert "1 failed" in result.stdout
+
+
 class TestPackageInit:
     def test_initializes_a_package_that_checks_and_archives(
         self, tmp_path: Path, env: dict[str, str]

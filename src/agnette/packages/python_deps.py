@@ -102,6 +102,41 @@ def requirement_status(spec: str, overlay: Path | None = None) -> pyenv.Requirem
     return pyenv.requirement_status(spec, overlay)
 
 
+def module_python_requirements(
+    package: PackageInfo, module: Path
+) -> tuple[tuple[bool, tuple[str, ...]], ...]:
+    """The non-empty requirement tables *package*'s module at *module* needs.
+
+    Each is paired with whether it holds test requirements, which only a test
+    module needs.
+    """
+
+    tables = [(False, package.manifest.python_dependencies)]
+    if package.is_test_module(module):
+        tables.append((True, package.manifest.test_python_dependencies))
+    return tuple((test, specs) for test, specs in tables if specs)
+
+
+def python_requirement_failure(
+    package: PackageInfo, specs: Iterable[str], *, test: bool, overlay: Path | None
+) -> str | None:
+    """Say which of *package*'s requirements *specs* do not hold, and how to repair that.
+
+    *test* tells that they are its test requirements; *overlay* is as for
+    :func:`requirement_status`. ``None`` when all hold.
+    """
+
+    unsatisfied = unsatisfied_python_dependencies(specs, overlay)
+    if not unsatisfied:
+        return None
+    listed = "; ".join(f"{spec}: {status.describe()}" for spec, status in unsatisfied)
+    kind = "test Python" if test else "Python"
+    return (
+        f"package {package.manifest.name!r} has unsatisfied {kind} requirements ({listed}); "
+        f"{requirement_repair(package, test=test)}"
+    )
+
+
 def sync_python_dependencies(specs: Sequence[str]) -> tuple[str, ...]:
     """Install all *specs* jointly when any is unsatisfied; return the unsatisfied ones.
 

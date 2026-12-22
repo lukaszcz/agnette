@@ -186,16 +186,11 @@ def print_warnings(warnings: tuple[str, ...]) -> None:
         print(f"warning: {warning}", file=sys.stderr)
 
 
-def prepare_entry_file(
-    entry_path: Path, source: str, *, module_paths: list[str], no_stdlib: bool
-) -> PreparedProgram | None:
-    """Parse, load, and scope-resolve *source* as the entry *entry_path*.
+def entry_file_roots(entry_path: Path, *, module_paths: list[str]) -> RootSet | None:
+    """Return the effective module roots of the current invocation for *entry_path*.
 
-    Uses the effective module roots of the current invocation; returns ``None``
-    after reporting an invalid roots configuration.
+    ``None`` after reporting an invalid roots configuration.
     """
-    from agnette.agl import PipelineDriver
-
     ctx = current_config_context()
     exec_roots = effective_exec_roots_or_none(
         entry_path=entry_path,
@@ -204,9 +199,28 @@ def prepare_entry_file(
         home=ctx.home,
         proj_dir=ctx.proj_dir,
     )
-    if exec_roots is None:
-        return None
+    return None if exec_roots is None else exec_roots.roots
+
+
+def prepare_rooted_entry(
+    entry_path: Path, source: str, *, roots: RootSet, no_stdlib: bool
+) -> PreparedProgram:
+    """Parse, load, and scope-resolve *source* as the entry *entry_path* under *roots*."""
+    from agnette.agl import PipelineDriver
+
     parsed = PipelineDriver.parse_entry(source, entry_path=entry_path)
-    return PipelineDriver.prepare_parsed_entry(
-        parsed, roots=exec_roots.roots, default_stdlib=not no_stdlib
-    )
+    return PipelineDriver.prepare_parsed_entry(parsed, roots=roots, default_stdlib=not no_stdlib)
+
+
+def prepare_entry_file(
+    entry_path: Path, source: str, *, module_paths: list[str], no_stdlib: bool
+) -> PreparedProgram | None:
+    """Parse, load, and scope-resolve *source* as the entry *entry_path*.
+
+    Uses the effective module roots of the current invocation; returns ``None``
+    after reporting an invalid roots configuration.
+    """
+    roots = entry_file_roots(entry_path, module_paths=module_paths)
+    if roots is None:
+        return None
+    return prepare_rooted_entry(entry_path, source, roots=roots, no_stdlib=no_stdlib)

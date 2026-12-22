@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from threading import TIMEOUT_MAX
 from typing import TYPE_CHECKING, NoReturn, Protocol, cast
 
 import typer
@@ -36,6 +37,7 @@ from agnette.agm.cli_support.args import (
     PkgUninstallArgs,
     ReplArgs,
     RunArgs,
+    TestArgs,
     TmuxCloseArgs,
     TmuxLayoutArgs,
     TmuxOpenArgs,
@@ -905,6 +907,54 @@ def check_cmd(
             no_stdlib=no_stdlib,
         ),
         warning_policy=command_warning_policy(["check"], warning),
+    )
+
+
+@app.command(name="test")
+def test_cmd(
+    target: list[str] | None = typer.Argument(
+        None,
+        metavar="TARGET...",
+        autocompletion=completion.complete_agl_file,
+    ),
+    module_paths: list[str] = _module_path_option(),
+    no_stdlib: bool = _no_stdlib_option(),
+    warning: list[str] = _warning_option(),
+    jobs: int | None = typer.Option(
+        None, "--jobs", metavar="N", min=1, help="Run N tests at a time."
+    ),
+    timeout: float = typer.Option(
+        60.0,
+        "--timeout",
+        metavar="SECONDS",
+        help="Limit each test's wall-clock time.",
+    ),
+    fail_fast: bool = typer.Option(False, "--fail-fast", help="Stop after the first failure."),
+    show_output: bool = typer.Option(
+        False, "--show-output", help="Show the output of passing tests too."
+    ),
+    list_only: bool = typer.Option(False, "--list", help="List the selected tests."),
+    _help: bool = _help_option(),
+) -> None:
+    del _help
+    if not 0 < timeout <= TIMEOUT_MAX:
+        exit_with_usage_error(["test"], "error: --timeout expects a positive number of seconds")
+    # Imported lazily: pulls in the AgL DSL and the test runner.
+    import agnette.agm.commands.test as test_command
+    from agnette.agm.cli_support.warning_levels import command_warning_policy
+
+    test_command.run(
+        TestArgs(
+            targets=list(target or ()),
+            module_paths=module_paths,
+            no_stdlib=no_stdlib,
+            jobs=jobs,
+            timeout=timeout,
+            fail_fast=fail_fast,
+            show_output=show_output,
+            list_only=list_only,
+        ),
+        warning_policy=command_warning_policy(["test"], warning),
     )
 
 

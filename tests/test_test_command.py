@@ -1,0 +1,522 @@
+"""Tests for the ``agm test`` command.
+
+Running tests forks, so a run that reaches them goes through the isolated runner;
+listing, compilation failures and command-line errors run in this process.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+from typer.main import get_command
+
+import agnette.agm.cli as cli
+import agnette.agm.cli_support.args as cli_args
+import agnette.agm.commands.test as test_command
+from tests._agl_helpers import write_sandbox_home
+from tests._package_helpers import write_installed_package
+from tests.agl.isolated_runner import run_callable
+
+_RUN_TIMEOUT = 90.0
+
+_PASSING = """\
+import std/test::*
+
+@test
+def adds() -> unit = assert-eq(1 + 1, 2)
+"""
+_FAILING = """\
+import std/test::*
+
+@test
+def breaks() -> unit = assert(false)
+"""
+_PRINTS = """\
+@test
+def speaks() -> unit = print "said by the test"
+"""
+_CASES = """\
+import std/test::*
+
+scope sums
+  @test
+  @cases([1, 2])
+  def positive(n: int) -> unit = assert(n > 0)
+end sums
+
+@test
+def other() -> unit = ()
+"""
+
+
+@dataclass(frozen=True)
+class Ran:
+    code: int
+    out: str
+    err: str
+
+
+def _main(argv: list[str]) -> Ran:
+    """Run ``agm`` on *argv* as its entry point does, capturing what it prints."""
+    out, err = io.StringIO(), io.StringIO()
+    arguments = sys.argv
+    sys.argv = ["agm", *argv]
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                cli.main()
+            except SystemExit as exit:
+                code = exit.code
+            else:
+                raise AssertionError("agm returned without exiting")
+    finally:
+        sys.argv = arguments
+    assert isinstance(code, int)
+    return Ran(code, out.getvalue(), err.getvalue())
+
+
+def _scenario(workdir: Path, argv: list[str], cwd: str) -> list[object]:
+    os.chdir(cwd)
+    ran = _main(["test", *argv])
+    return [ran.code, ran.out, ran.err]
+
+
+def _forking(tmp_path: Path, *argv: str) -> Ran:
+    """``agm test *argv*`` from the current directory, in a process that may fork."""
+    workdir = tmp_path / "isolated"
+    workdir.mkdir(exist_ok=True)
+    result = run_callable(
+        _scenario,
+        workdir,
+        {"argv": list(argv), "cwd": os.getcwd()},
+        timeout=_RUN_TIMEOUT,
+    )
+    code, out, err = result.value
+    return Ran(code, out, err)
+
+
+def _write(path: Path, source: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    return path
+
+
+def _package(root: Path, name: str, tables: str = "", **tests: str) -> Path:
+    """A package *name* at *root* with *tables* in its manifest and the test modules *tests*."""
+    _write(root / "package.toml", f'[package]\nname = "{name}"\nversion = "1.0.0"\n{tables}')
+    (root / "src").mkdir(exist_ok=True)
+    for module, source in tests.items():
+        _write(root / "tests" / f"{module}.agl", source)
+    return root
+
+
+@pytest.fixture()
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "home"
+    path.mkdir()
+    monkeypatch.setenv("HOME", str(path))
+    return path
+
+
+@pytest.fixture()
+def demo(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The package ``demo``, entered as the working directory."""
+    root = _package(tmp_path / "demo", "demo")
+    monkeypatch.chdir(root)
+    return root
+
+
+def _verdicts(ran: Ran) -> list[str]:
+    """The report's line of each test, without its duration."""
+    return [
+        line.rsplit(" (", 1)[0]
+        for line in ran.out.splitlines()
+        if line.startswith(("PASS ", "FAIL ", "NOT RUN "))
+    ]
+
+
+class TestTargets:
+    def test_no_target_runs_the_tests_of_the_containing_package(
+        self, tmp_path: Path, demo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write(demo / "tests" / "a.agl", _PASSING)
+        (demo / "src" / "deep").mkdir()
+        monkeypatch.chdir(demo / "src" / "deep")
+
+        ran = _forking(tmp_path)
+
+        assert ran.code == 0, ran
+        assert [line.startswith("PASS ") for line in _verdicts(ran)] == [True]
+
+    @pytest.mark.usefixtures("home")
+    def test_no_target_outside_a_package_is_a_command_line_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+
+        ran = _main(["test"])
+
+        assert (ran.code, ran.out) == (2, "")
+        assert ran.err
+
+    def test_a_broken_package_manifest_fails_the_run(self, demo: Path) -> None:
+        _write(demo / "package.toml", "name = ")
+
+        ran = _main(["test"])
+
+        assert ran.code == 1
+        assert ran.err.startswith("error:")
+
+    def test_targets_select_a_scope_and_a_case(self, demo: Path) -> None:
+        _write(demo / "tests" / "a.agl", _CASES)
+
+        listed = _main(["test", "--list", "tests/a.agl::sums", "tests/a.agl::other"])
+        case = _main(["test", "--list", "tests/a.agl::sums::positive[2]"])
+
+        assert listed.code == case.code == 0
+        assert listed.out.splitlines() == [
+            "'tests/a.agl::sums::positive[1]'",
+            "'tests/a.agl::sums::positive[2]'",
+            "tests/a.agl::other",
+        ]
+        assert case.out.splitlines() == ["'tests/a.agl::sums::positive[2]'"]
+
+    @pytest.mark.parametrize("target", ["nowhere", "tests/a.agl::", "src/main.agl"])
+    def test_a_target_naming_no_tests_is_a_command_line_error(
+        self, demo: Path, target: str
+    ) -> None:
+        _write(demo / "tests" / "a.agl", _PASSING)
+        _write(demo / "src" / "main.agl", "def f() -> int = 1\n")
+
+        ran = _main(["test", target])
+
+        assert (ran.code, ran.out) == (2, "")
+
+    def test_a_target_matching_nothing_fails_the_run(self, demo: Path) -> None:
+        _write(demo / "tests" / "a.agl", _PASSING)
+
+        ran = _main(["test", "--list", "tests/a.agl", "tests/a.agl::absent"])
+
+        assert ran.code == 1
+        assert ran.out.splitlines() == ["tests/a.agl::adds"]
+        assert "tests/a.agl::absent" in ran.err
+
+    @pytest.mark.parametrize("listing", [True, False])
+    def test_selecting_nothing_fails_the_run(
+        self, tmp_path: Path, demo: Path, listing: bool
+    ) -> None:
+        ran = _main(["test", "--list"]) if listing else _forking(tmp_path)
+
+        assert ran.code == 1
+
+
+class TestRunning:
+    def test_a_failing_test_or_file_fails_the_run(self, tmp_path: Path, demo: Path) -> None:
+        _write(demo / "tests" / "a.agl", _PASSING)
+        _write(demo / "tests" / "b.agl", _FAILING)
+        _write(demo / "tests" / "c.agl", "@test\ndef wrong() -> unit = 1\n")
+
+        ran = _forking(tmp_path)
+
+        assert ran.code == 1
+        assert sorted(_verdicts(ran)) == [
+            "FAIL tests/b.agl::breaks",
+            "FAIL tests/c.agl: did not compile",
+            "PASS tests/a.agl::adds",
+        ]
+
+    def test_listing_a_file_that_does_not_compile_fails(self, demo: Path) -> None:
+        _write(demo / "tests" / "a.agl", _PASSING)
+        _write(demo / "tests" / "c.agl", "@test\ndef wrong() -> unit = 1\n")
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 1
+        assert "tests/a.agl::adds" in ran.out.splitlines()
+
+    @pytest.mark.parametrize("shown", [False, True])
+    def test_show_output_shows_what_passing_tests_print(
+        self, tmp_path: Path, demo: Path, shown: bool
+    ) -> None:
+        _write(demo / "tests" / "a.agl", _PRINTS)
+
+        ran = _forking(tmp_path, *(["--show-output"] if shown else []))
+
+        assert ran.code == 0, ran
+        assert ("said by the test" in ran.out) is shown
+
+    def test_fail_fast_starts_nothing_after_a_failure(self, tmp_path: Path, demo: Path) -> None:
+        _write(demo / "tests" / "a.agl", _FAILING)
+        _write(demo / "tests" / "b.agl", _PASSING)
+
+        ran = _forking(tmp_path, "--fail-fast", "--jobs", "1")
+
+        assert ran.code == 1
+        assert _verdicts(ran) == ["FAIL tests/a.agl::breaks", "NOT RUN tests/b.agl::adds"]
+
+    @pytest.mark.parametrize(("jobs", "passes"), [("2", True), ("1", False)])
+    def test_jobs_sets_how_many_tests_run_at_once(
+        self, tmp_path: Path, demo: Path, jobs: str, passes: bool
+    ) -> None:
+        here, there = tmp_path / "here", tmp_path / "there"
+        os.mkfifo(here)
+        os.mkfifo(there)
+        # Each test needs the other to be running.
+        _write(
+            demo / "tests" / "a.agl",
+            f'@test\ndef first() -> unit =\n  let _ = exec "echo > {here}; cat {there}"\n',
+        )
+        _write(
+            demo / "tests" / "b.agl",
+            f'@test\ndef second() -> unit =\n  let _ = exec "cat {here}; echo > {there}"\n',
+        )
+
+        ran = _forking(tmp_path, "--jobs", jobs, "--timeout", "30" if passes else "0.9")
+
+        assert ran.code == (0 if passes else 1), ran
+
+    @pytest.mark.parametrize(
+        "option",
+        [
+            ["--jobs", "0"],
+            ["--jobs", "many"],
+            ["--timeout", "0"],
+            ["--timeout", "-1"],
+            ["--timeout", "nan"],
+            ["--timeout", "inf"],
+            ["--warning", "nonsense"],
+            ["--unknown"],
+        ],
+    )
+    def test_an_invalid_option_is_a_command_line_error(self, demo: Path, option: list[str]) -> None:
+        _write(demo / "tests" / "a.agl", _PASSING)
+
+        ran = _main(["test", *option])
+
+        assert (ran.code, ran.out) == (2, "")
+
+
+class TestModules:
+    def test_a_loose_file_imports_from_an_added_root(
+        self, tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        _write(tmp_path / "libs" / "lib.agl", "def one() -> int = 1\n")
+        _write(
+            tmp_path / "loose" / "t.agl",
+            "import lib::*\nimport std/test::*\n@test\ndef uses() -> unit = assert-eq(one(), 1)\n",
+        )
+
+        found = _forking(tmp_path, "-I", "libs", "loose")
+        missing = _main(["test", "loose"])
+
+        assert found.code == 0, found
+        assert missing.code == 1
+        assert _verdicts(missing) == ["FAIL loose/t.agl: did not compile"]
+
+    def test_an_invalid_added_root_fails_its_files(self, demo: Path) -> None:
+        _write(demo / "tests" / "a.agl", _PASSING)
+
+        ran = _main(["test", "--list", "-I", "absent"])
+
+        assert ran.code == 1
+        assert ran.err.startswith("error:")
+
+    def test_no_stdlib_leaves_out_the_prelude(self, demo: Path) -> None:
+        _write(demo / "tests" / "a.agl", _PRINTS)
+
+        assert _main(["test", "--list"]).code == 0
+        assert _main(["test", "--list", "--no-stdlib"]).code == 1
+
+    def test_a_denied_warning_fails_the_file(self, demo: Path) -> None:
+        _write(demo / "tests" / "a.agl", "@test\ndef tabbed() -> unit =\n\t()\n")
+
+        warned = _main(["test", "--list"])
+        denied = _main(["test", "--list", "--warning", "tab-indentation=deny"])
+
+        assert warned.code == 0
+        assert warned.err
+        assert denied.code == 1
+
+
+def test_a_sandboxed_exec_is_confined_by_the_settings_files_and_ignores_run_config(
+    tmp_path: Path, home: Path, demo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_sandbox_home(home, run_toml="[run]\nmemory = 5\n")
+    srt = _write(
+        tmp_path / "bin" / "srt", '#!/bin/sh\nshift 3\nprintf "sandboxed "\nexec sh -c "$*"\n'
+    )
+    srt.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{srt.parent}{os.pathsep}{os.environ['PATH']}")
+    _write(
+        demo / "tests" / "a.agl",
+        "import std/test::*\n"
+        "@test\n"
+        "def confined() -> unit =\n"
+        '  let out: text = exec("echo hi", sandbox = Some(Sandbox(memory = None, swap = None)))\n'
+        '  assert-eq(out, "sandboxed hi")\n',
+    )
+
+    ran = _forking(tmp_path)
+
+    assert ran.code == 0, ran
+
+
+_USES_LIB = (
+    "import lib/main::*\nimport std/test::*\n@test\ndef uses() -> unit = assert-eq(one(), 1)\n"
+)
+_ONE = "def one() -> int = 1\n"
+
+
+class TestRequirements:
+    """A test module's requirements are checked against what is mounted for it."""
+
+    def _repair_of(self, demo: Path) -> str:
+        return f"agm pkg install --editable {demo}"
+
+    def test_an_uninstalled_test_dependency_names_the_install_command(self, demo: Path) -> None:
+        _package(
+            demo,
+            "demo",
+            '[test.dependencies]\nlib = { version = "1", url = "https://example.invalid/l", '
+            f'hash = "sha256={"0" * 64}" }}\n',
+            a=_USES_LIB,
+        )
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 1
+        assert _verdicts(ran) == ["FAIL tests/a.agl: did not compile"], ran.err
+        assert self._repair_of(demo) in ran.out
+
+    def test_an_inactive_newer_version_does_not_meet_the_floor(
+        self, home: Path, demo: Path
+    ) -> None:
+        write_installed_package(home, "lib", source=_ONE, version="2.0.0")
+        write_installed_package(home, "lib", source=_ONE, version="1.0.0")
+        _package(demo, "demo", '[test.dependencies]\nlib = "2"\n', a=_USES_LIB)
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 1
+        assert self._repair_of(demo) in ran.out
+
+    def test_an_active_test_dependency_is_used(
+        self, tmp_path: Path, home: Path, demo: Path
+    ) -> None:
+        write_installed_package(home, "lib", source=_ONE)
+        _package(demo, "demo", '[test.dependencies]\nlib = "1"\n', a=_USES_LIB)
+
+        ran = _forking(tmp_path)
+
+        assert ran.code == 0, ran
+
+    def test_a_test_dependency_may_depend_back_on_the_tested_package(
+        self, tmp_path: Path, demo: Path
+    ) -> None:
+        _package(
+            tmp_path / "lib", "lib", '[dependencies]\ndemo = { version = "1", path = "../demo" }\n'
+        )
+        _write(
+            tmp_path / "lib" / "src" / "main.agl",
+            "import demo/main::*\ndef one() -> int = base()\n",
+        )
+        _write(demo / "src" / "main.agl", "def base() -> int = 1\n")
+        _package(
+            demo,
+            "demo",
+            '[test.dependencies]\nlib = { version = "1", path = "../lib" }\n',
+            a=_USES_LIB,
+        )
+
+        ran = _forking(tmp_path)
+
+        assert ran.code == 0, ran
+
+    def test_std_floors_of_test_dependencies_are_checked(self, demo: Path) -> None:
+        _package(demo, "demo", '[test.dependencies]\nstd = "99"\n', a=_PASSING)
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 1
+        assert self._repair_of(demo) not in ran.out
+
+    @pytest.mark.parametrize("table", ["python", "test.python"])
+    def test_unmet_python_requirements_fail_the_file(self, demo: Path, table: str) -> None:
+        _package(demo, "demo", f'[{table}]\ndependencies = ["no-such-distribution"]\n', a=_PASSING)
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 1
+        assert "no-such-distribution" in ran.out
+        assert f"{demo}`" in ran.out
+
+    def test_met_python_requirements_let_the_file_compile(self, demo: Path) -> None:
+        _package(demo, "demo", '[python]\ndependencies = ["pytest"]\n', a=_PASSING)
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 0, ran
+
+    def test_modules_outside_the_test_tree_need_no_test_requirements(self, demo: Path) -> None:
+        _package(
+            demo,
+            "demo",
+            '[test.dependencies]\nlib = "1"\n[test.python]\ndependencies = ["no-such-dist"]\n',
+        )
+        _write(demo / "extra" / "a.agl", _PASSING)
+
+        assert _main(["test", "--list", "extra"]).code == 0
+
+        _write(demo / "tests" / "a.agl", _PASSING)
+
+        assert _main(["test", "--list", "tests"]).code == 1
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        ([], cli_args.TestArgs()),
+        (
+            [
+                *("x.agl", "y", "-I", "a", "--module-path", "b", "--no-stdlib", "--jobs", "3"),
+                *("--timeout", "1.5", "--fail-fast", "--show-output", "--list"),
+            ],
+            cli_args.TestArgs(
+                targets=["x.agl", "y"],
+                module_paths=["a", "b"],
+                no_stdlib=True,
+                jobs=3,
+                timeout=1.5,
+                fail_fast=True,
+                show_output=True,
+                list_only=True,
+            ),
+        ),
+    ],
+)
+def test_arguments_reach_the_command(
+    home: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], expected: object
+) -> None:
+    recorded: list[object] = []
+    monkeypatch.setattr(test_command, "run", lambda args, **_: recorded.append(args))
+
+    result = CliRunner().invoke(get_command(cli.app), ["test", *argv], catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    assert recorded == [expected]
+
+
+@pytest.mark.parametrize("argv", [["help", "test"], ["test", "--help"]])
+def test_help_is_available(argv: list[str]) -> None:
+    result = CliRunner().invoke(get_command(cli.app), argv, catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert "agm test" in result.output

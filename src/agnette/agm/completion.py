@@ -100,6 +100,7 @@ _HELP_TREE: dict[tuple[str, ...], list[str]] = {
         "exec",
         "repl",
         "check",
+        "test",
         "run",
         "tmux",
         "help",

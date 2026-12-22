@@ -1,0 +1,146 @@
+"""Implementation of the ``agm test [TARGET...]`` command.
+
+Each selected file gets its own module roots, computed as ``agm check`` computes
+them, and one driver that compiles it and runs its tests, each in a process of its
+own (:mod:`agnette.agl.testing.runner`). Before a file of a package is compiled,
+the requirements its module needs are checked against the packages mounted for it
+and the Python environment; an unmet one fails the file like a compile error.
+
+Host configuration only locates modules and packages: tests are hermetic. A
+sandboxed ``exec`` is confined by the ordinary sandbox settings files, with an
+empty ``[run]`` configuration.
+
+Exit status: 0 if every selected test passed; 1 if one did not, a file did not
+compile, a target matched nothing, or nothing was selected; 2 for command-line
+errors. ``--list`` follows the same rule without running anything.
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from agnette.agl import PipelineDriver
+from agnette.agl.diagnostics import Diagnostic
+from agnette.agl.testing.report import TextReport
+from agnette.agl.testing.runner import (
+    LoadedFile,
+    RunSettings,
+    Status,
+    compile_tests,
+    run_tests,
+)
+from agnette.agl.testing.selection import TargetError, resolve_targets
+from agnette.agm.cli_support.args import TestArgs
+from agnette.agm.cli_support.exec_roots import entry_file_roots, prepare_rooted_entry
+from agnette.agm.parser import exit_with_usage_error
+from agnette.config.context import ConfigContext, current_config_context
+from agnette.config.general import default_run_config
+from agnette.packages.activation import unmet_requirements
+from agnette.packages.development import containing_development_package
+from agnette.packages.manifest import ManifestError
+from agnette.packages.model import is_std_package_name, owning_package
+from agnette.packages.python_deps import (
+    module_python_requirements,
+    overlay_for,
+    python_requirement_failure,
+)
+from agnette.packages.store import context_layers
+from agnette.sandbox.prepare import SandboxContext
+
+if TYPE_CHECKING:
+    from agnette.agl.modules.roots import RootSet
+    from agnette.agl.warning_policy import WarningPolicy
+
+
+def run(args: TestArgs, *, warning_policy: "WarningPolicy | None" = None) -> None:
+    """Run, or with ``args.list_only`` list, the tests ``args.targets`` select.
+
+    *warning_policy* is the invocation's (``None``: the catalog defaults).
+    """
+    context = current_config_context()
+    try:
+        targets = resolve_targets(
+            args.targets,
+            cwd=context.cwd,
+            package_root=None if args.targets else _package_root(context),
+        )
+    except TargetError as exc:
+        exit_with_usage_error(["test"], f"error: {exc}")
+    except ManifestError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    sandbox = SandboxContext(
+        home=context.home,
+        proj_dir=context.proj_dir,
+        cwd=context.cwd,
+        run_config=default_run_config(),
+    )
+
+    def load(file: Path, source: str) -> LoadedFile | Sequence[Diagnostic]:
+        roots = entry_file_roots(file, module_paths=args.module_paths)
+        if roots is None:
+            return ()
+        if unmet := _unmet_requirements(file, roots):
+            return unmet
+        return LoadedFile(
+            PipelineDriver(
+                get_sandbox_context=lambda: sandbox,
+                resolve_agent_spec=None,
+                warning_policy=warning_policy,
+            ),
+            prepare_rooted_entry(file, source, roots=roots, no_stdlib=args.no_stdlib),
+        )
+
+    compilation = compile_tests(targets, load)
+    selection = compilation.selection
+    report = TextReport(sys.stdout, sys.stderr)
+    report.compilation(compilation)
+    passed = bool(selection.tests) and not compilation.failures and not selection.unmatched
+    if args.list_only:
+        report.listing(selection.tests)
+    else:
+        settings = RunSettings(
+            jobs=args.jobs or os.cpu_count() or 1,
+            timeout=args.timeout,
+            fail_fast=args.fail_fast,
+            show_output=args.show_output,
+        )
+        verdicts = run_tests(compilation, settings, report.verdict)
+        report.summary(compilation, verdicts)
+        passed = passed and all(verdict.status is Status.PASSED for verdict in verdicts)
+    if not passed:
+        raise SystemExit(1)
+
+
+def _package_root(context: ConfigContext) -> Path | None:
+    """The root of the source package containing the invocation directory, if any."""
+    stores = context_layers(home=context.home, proj_dir=context.proj_dir)
+    package = containing_development_package(stores, context.cwd)
+    return None if package is None else package.root
+
+
+def _unmet_requirements(file: Path, roots: "RootSet") -> list[Diagnostic]:
+    """One diagnostic for each requirement of *file*'s package that *roots* does not meet."""
+    package = owning_package(file, roots.packages)
+    if package is None:
+        return []
+    name = package.manifest.name
+    mounted = {other.manifest.name: other for other in roots.packages}
+    install = f"agm pkg install --editable {shlex.quote(str(package.root))}"
+    messages = [
+        f"package {name!r} {clause}"
+        # Installing provides packages, not a newer AgM for ``std``.
+        + ("" if is_std_package_name(dependency) else f"; run `{install}` to install it")
+        for dependency, clause in unmet_requirements(package.visible_dependencies(file), mounted)
+    ]
+    overlay = overlay_for(package)
+    for test, specs in module_python_requirements(package, file):
+        failure = python_requirement_failure(package, specs, test=test, overlay=overlay)
+        if failure is not None:
+            messages.append(failure)
+    return [Diagnostic(message) for message in messages]

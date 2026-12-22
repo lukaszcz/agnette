@@ -2530,15 +2530,13 @@ def _companion_requirements_hold(
     its test requirements, each table checked by
     :func:`_package_requirements_hold`.
     """
-    tables = [(False, package.manifest.python_dependencies)]
-    if package.is_test_module(companion_path):
-        tables.append((True, package.manifest.test_python_dependencies))
+    from agnette.packages.python_deps import module_python_requirements
+
     held = [
         _package_requirements_hold(
             package, specs, test=test, overlay=overlay, verdicts=verdicts, diagnostics=diagnostics
         )
-        for test, specs in tables
-        if specs
+        for test, specs in module_python_requirements(package, companion_path)
     ]
     return all(held)
 
@@ -2560,21 +2558,12 @@ def _package_requirements_hold(
     """
     verdict = verdicts.get((package.root, test))
     if verdict is None:
-        from agnette.packages.python_deps import requirement_repair, unsatisfied_python_dependencies
+        from agnette.packages.python_deps import python_requirement_failure
 
-        unsatisfied = unsatisfied_python_dependencies(specs, overlay)
-        verdict = verdicts[package.root, test] = not unsatisfied
-        if unsatisfied:
-            listed = "; ".join(f"{spec}: {status.describe()}" for spec, status in unsatisfied)
-            kind = "test Python" if test else "Python"
-            diagnostics.append(
-                Diagnostic(
-                    message=(
-                        f"package {package.manifest.name!r} has unsatisfied {kind} "
-                        f"requirements ({listed}); {requirement_repair(package, test=test)}"
-                    )
-                )
-            )
+        failure = python_requirement_failure(package, specs, test=test, overlay=overlay)
+        verdict = verdicts[package.root, test] = failure is None
+        if failure is not None:
+            diagnostics.append(Diagnostic(message=failure))
     return verdict
 
 
