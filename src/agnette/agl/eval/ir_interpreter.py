@@ -481,8 +481,6 @@ class IrInterpreter:
         self._get_sandbox_context = get_sandbox_context
         if self._host.tests is not None:
             self._host.tests.bind(nominals=program.builtin_nominals, user_site=self._user_site)
-            # A test depends on no agent configuration of the host.
-            resolve_agent_spec = resolve_agent_sandbox = None
         self._resolve_agent_spec = resolve_agent_spec
         # Dropped by a source ``sandbox`` write, which outranks it from then on.
         self._resolve_agent_sandbox = resolve_agent_sandbox

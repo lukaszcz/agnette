@@ -623,10 +623,8 @@ class EffectHandlers:
     def _refuse_agent_call(self, location: Location) -> None:
         """Raise the running test's refusal of an agent call at *location*, if any."""
         tests = self._ctx._host.tests
-        if tests is not None:
-            refused = tests.refusal(EffectKind.AGENT, location)
-            if refused is not None:
-                raise AglRaise(refused)
+        if tests is not None and (refused := tests.refusal(EffectKind.AGENT, location)) is not None:
+            raise AglRaise(refused)
 
     def _session_error(self, error: SessionHostError) -> NoReturn:
         """Map a host lifecycle failure to the catchable SessionError shape."""

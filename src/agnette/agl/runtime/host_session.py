@@ -11,7 +11,6 @@ from agnette.agl.runtime.externs import ExternRuntimeState
 from agnette.agl.runtime.fork_participants import build_process_host
 from agnette.agl.runtime.processes import TERMINATION_GRACE, Disposition, ProcessInfo
 from agnette.agl.runtime.sessions import SessionHost
-from agnette.agl.runtime.test_sessions import TestSessionHost
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 
 if TYPE_CHECKING:
@@ -30,8 +29,7 @@ class ServingRun(Protocol):
 class HostSession:
     """Own processes, agent sessions, and companion state with one teardown order.
 
-
-    Given the *tests* context of a test, the sessions are in memory and *sessions* is unused.
+    *tests* is the context of a test.
     """
 
     def __init__(
@@ -43,13 +41,13 @@ class HostSession:
         tests: TestContext | None = None,
     ) -> None:
         self.tests = tests
-        self.sessions = sessions if tests is None else TestSessionHost()
+        self.sessions = sessions
         self.state = ExternRuntimeState()
         self._fallback_debug = fallback_debug
         self._run: ServingRun | None = None
         self.processes = build_process_host(
             state=self.state,
-            sessions=self.sessions,
+            sessions=sessions,
             debug=self.debug,
             reporter=self._report_unconsumed,
             grace=grace,
