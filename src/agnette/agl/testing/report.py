@@ -60,16 +60,26 @@ class TextReport:
         self._err = err
 
     def compilation(self, compilation: Compilation) -> None:
-        """Report warnings, targets that matched nothing, and files that did not compile."""
-        for warning in compilation.warnings:
-            self._write(self._err, [format_diagnostic(warning)])
+        """Report warnings, targets that matched nothing, and files that did not compile.
+
+        A warning or error that several files share is written once.
+        """
+        warnings = {format_diagnostic(warning): None for warning in compilation.warnings}
+        self._write(self._err, list(warnings))
         for target in compilation.selection.unmatched:
             self._write(self._err, [f"error: nothing matches '{target}'"])
+        reported: dict[str, str] = {}  # error -> the file it is written under
         for failure in compilation.failures:
-            lines = [f"FAIL {shlex.quote(display_path(failure.file))}: did not compile"]
+            name = shlex.quote(display_path(failure.file))
+            lines = [f"FAIL {name}: did not compile"]
+            elsewhere: dict[str, None] = {}
             for diagnostic in failure.diagnostics:
                 text = format_diagnostic(diagnostic, source_name=str(failure.file))
-                lines.extend(_indented(text))
+                if (first := reported.setdefault(text, name)) == name:
+                    lines.extend(_indented(text))
+                else:
+                    elsewhere[first] = None
+            lines.extend(f"{_INDENT}errors reported for {first}" for first in elsewhere)
             self._write(self._out, lines)
 
     def listing(self, tests: Sequence[SelectedTest]) -> None:

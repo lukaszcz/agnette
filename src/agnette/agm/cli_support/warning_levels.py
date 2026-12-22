@@ -3,12 +3,14 @@
 ``agm exec``, ``agm check`` and ``agm repl`` build one :class:`WarningPolicy` per
 invocation from ``--warning NAME=LEVEL`` flags over the merged ``[warnings]``
 table over the catalog defaults; a registered package command passes no flags,
-so only configuration applies. A source ``@allow`` is applied later, by the
-policy itself, and outranks both.
+so only configuration applies. ``agm test`` is hermetic: only its flags apply,
+over the catalog defaults (:func:`flag_warning_policy`). A source ``@allow`` is
+applied later, by the policy itself, and outranks flags and configuration.
 
 :func:`resolve_warning_policy` is the pure resolution. :func:`command_warning_policy`
-resolves it for a command that is about to run, exiting 1 on an invalid flag (a
-usage error) or an invalid ``[warnings]`` table (a host configuration error).
+resolves it for a command that is about to run, exiting on an invalid flag (a
+usage error, with the command's usage status) or, with status 1, an invalid
+``[warnings]`` table (a host configuration error).
 :func:`advisory_warning_policy` serves help and completion, which must not fail on
 either: it falls back to the catalog defaults.
 """
@@ -40,6 +42,7 @@ __all__ = [
     "WarningFlagError",
     "advisory_warning_policy",
     "command_warning_policy",
+    "flag_warning_policy",
     "parse_warning_flags",
     "resolve_warning_policy",
 ]
@@ -89,7 +92,7 @@ def command_warning_policy(
     *,
     context: ConfigContext | None = None,
 ) -> WarningPolicy:
-    """Return the policy *command_path* runs under, or exit 1 on an invalid flag or table."""
+    """Return the policy *command_path* runs under, or exit on an invalid flag or table."""
     try:
         config = _general_config(context)
     except ConfigFileError as exc:
@@ -101,6 +104,14 @@ def command_warning_policy(
         exit_with_usage_error(command_path, f"error: {exc}")
     except ConfigKeyError as exc:
         exit_for_config_key_error(config.locate(exc))
+
+
+def flag_warning_policy(command_path: Sequence[str], flags: Iterable[str]) -> WarningPolicy:
+    """Return the policy of *flags* over the catalog defaults, or exit on an invalid flag."""
+    try:
+        return WarningPolicy(parse_warning_flags(flags))
+    except WarningFlagError as exc:
+        exit_with_usage_error(command_path, f"error: {exc}")
 
 
 def advisory_warning_policy(

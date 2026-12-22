@@ -941,7 +941,7 @@ def test_cmd(
         exit_with_usage_error(["test"], "error: --timeout expects a positive number of seconds")
     # Imported lazily: pulls in the AgL DSL and the test runner.
     import agnette.agm.commands.test as test_command
-    from agnette.agm.cli_support.warning_levels import command_warning_policy
+    from agnette.agm.cli_support.warning_levels import flag_warning_policy
 
     test_command.run(
         TestArgs(
@@ -954,7 +954,7 @@ def test_cmd(
             show_output=show_output,
             list_only=list_only,
         ),
-        warning_policy=command_warning_policy(["test"], warning),
+        warning_policy=flag_warning_policy(["test"], warning),
     )
 
 
@@ -1649,10 +1649,11 @@ class _ClickError(Protocol):
 
 
 def _exit_for_click_error(error: _ClickError, *, usage: bool) -> NoReturn:
-    """Report a Click error in AgM's own shape and exit with status 1.
+    """Report a Click error in AgM's own shape and exit with a failure status.
 
     Click's sentence becomes an ``error:`` line; a usage error adds the usage lines of the
-    command it was raised in. Click's option parser raises without a context, so the
+    command it was raised in and exits with that command's usage status, any other error
+    with 1. Click's option parser raises without a context, so the
     command is then the one the command line names.
     """
     sentence = error.format_message().removesuffix(".")
@@ -1669,11 +1670,12 @@ def _exit_for_click_error(error: _ClickError, *, usage: bool) -> NoReturn:
 
 
 def _exit_for_cli_error(error: BaseException) -> None:
-    """Report a usage or environment failure as an ``error:`` line and exit 1, else return.
+    """Report a usage or environment failure as an ``error:`` line and exit, else return.
 
     Covers what a command line or its surroundings can cause -- bad arguments, an
     unparsable TOML file, a failed filesystem or process operation -- so that only a
-    defect in AgM itself still ends in a traceback.
+    defect in AgM itself still ends in a traceback. A usage error exits with the status of
+    its command (see :func:`~agnette.agm.parser.exit_with_usage_error`), the rest with 1.
     """
     from agnette.agm.cli_dispatch import is_click_error
     from agnette.core.fs import os_error_text

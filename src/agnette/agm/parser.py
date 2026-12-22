@@ -18,9 +18,13 @@ _MODULE_PATH_ROW = (
     "                         (repeatable; relative to the working directory).\n"
 )
 _NO_STDLIB_ROW = "  --no-stdlib            Disable the automatic `import std/prelude::*`.\n"
+_WARNING_LEVEL_ROW = "  --warning NAME=LEVEL   Set a static warning's level: allow, warn, or deny\n"
 _WARNING_ROW = (
-    "  --warning NAME=LEVEL   Set a static warning's level: allow, warn, or deny\n"
-    "                         (repeatable; overrides [warnings] config).\n"
+    _WARNING_LEVEL_ROW + "                         (repeatable; overrides [warnings] config).\n"
+)
+_TEST_WARNING_ROW = (
+    _WARNING_LEVEL_ROW
+    + "                         (repeatable; [warnings] config does not apply).\n"
 )
 
 _HELP_TEXTS: dict[str, str] = {
@@ -275,9 +279,9 @@ _HELP_TEXTS: dict[str, str] = {
         directory.
 
         Targets:
-          DIR                    The test files under DIR (a package: its tests/)
-          FILE.agl               All tests of FILE
-          FILE.agl::PATH         The test, or all tests of the scope, at PATH
+          DIR                      The test files under DIR (a package: its tests/)
+          FILE.agl                 All tests of FILE
+          FILE.agl::PATH           The test, or all tests of the scope, at PATH
           'FILE.agl::PATH[LABEL]'  One case
 
         A test gets empty working and temporary directories and no input.
@@ -288,7 +292,7 @@ _HELP_TEXTS: dict[str, str] = {
         """)
     + _MODULE_PATH_ROW
     + _NO_STDLIB_ROW
-    + _WARNING_ROW
+    + _TEST_WARNING_ROW
     + textwrap.dedent("""\
           --jobs N               Run N tests at a time (default: the CPU count).
           --timeout SECONDS      Time limit per test (default: 60).

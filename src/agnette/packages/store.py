@@ -219,6 +219,12 @@ def project_store(proj_dir: Path) -> PackageStore:
     return PackageStore(project_packages_dir(proj_dir), StoreScope.PROJECT)
 
 
+def project_flag(store: PackageStore | None) -> str:
+    """The option that makes an ``agm pkg`` command act on *store*: empty but for a project's."""
+
+    return " --project" if store is not None and store.scope is StoreScope.PROJECT else ""
+
+
 @dataclass(frozen=True, slots=True)
 class StoreLayers:
     """The stores a context selects packages from: the global store and, in a project, its own.

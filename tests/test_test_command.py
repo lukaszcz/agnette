@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ import std/test::*
 @test
 def breaks() -> unit = assert(false)
 """
+_TABBED = "@test\ndef tabbed() -> unit =\n\t()\n"
 _PRINTS = """\
 @test
 def speaks() -> unit = print "said by the test"
@@ -261,10 +263,7 @@ class TestRunning:
         assert ran.code == 1
         assert _verdicts(ran) == ["FAIL tests/a.agl::breaks", "NOT RUN tests/b.agl::adds"]
 
-    @pytest.mark.parametrize(("jobs", "passes"), [("2", True), ("1", False)])
-    def test_jobs_sets_how_many_tests_run_at_once(
-        self, tmp_path: Path, demo: Path, jobs: str, passes: bool
-    ) -> None:
+    def test_jobs_sets_how_many_tests_run_at_once(self, tmp_path: Path, demo: Path) -> None:
         here, there = tmp_path / "here", tmp_path / "there"
         os.mkfifo(here)
         os.mkfifo(there)
@@ -278,9 +277,23 @@ class TestRunning:
             f'@test\ndef second() -> unit =\n  let _ = exec "cat {here}; echo > {there}"\n',
         )
 
-        ran = _forking(tmp_path, "--jobs", jobs, "--timeout", "30" if passes else "0.9")
+        ran = _forking(tmp_path, "--jobs", "2")
 
-        assert ran.code == (0 if passes else 1), ran
+        assert ran.code == 0, ran
+
+    def test_one_job_runs_the_tests_one_after_another(self, tmp_path: Path, demo: Path) -> None:
+        log = tmp_path / "log"
+        for name in ("a", "b"):
+            _write(
+                demo / "tests" / f"{name}.agl",
+                f'@test\ndef logs() -> unit =\n  let _ = exec "echo {name} >> {log}"\n'
+                f'  let _ = exec "echo {name} >> {log}"\n',
+            )
+
+        ran = _forking(tmp_path, "--jobs", "1")
+
+        assert ran.code == 0, ran
+        assert log.read_text().split() == ["a", "a", "b", "b"]
 
     @pytest.mark.parametrize(
         "option",
@@ -327,7 +340,8 @@ class TestModules:
         ran = _main(["test", "--list", "-I", "absent"])
 
         assert ran.code == 1
-        assert ran.err.startswith("error:")
+        assert "absent" in ran.out
+        assert ran.err == ""
 
     def test_no_stdlib_leaves_out_the_prelude(self, demo: Path) -> None:
         _write(demo / "tests" / "a.agl", _PRINTS)
@@ -336,7 +350,7 @@ class TestModules:
         assert _main(["test", "--list", "--no-stdlib"]).code == 1
 
     def test_a_denied_warning_fails_the_file(self, demo: Path) -> None:
-        _write(demo / "tests" / "a.agl", "@test\ndef tabbed() -> unit =\n\t()\n")
+        _write(demo / "tests" / "a.agl", _TABBED)
 
         warned = _main(["test", "--list"])
         denied = _main(["test", "--list", "--warning", "tab-indentation=deny"])
@@ -344,6 +358,39 @@ class TestModules:
         assert warned.code == 0
         assert warned.err
         assert denied.code == 1
+
+    @pytest.mark.parametrize("level", ["deny", "no-such-level"])
+    def test_the_warnings_config_does_not_reach_a_run(
+        self, home: Path, demo: Path, level: str
+    ) -> None:
+        _write(home / ".agm" / "config.toml", f'[warnings]\ntab-indentation = "{level}"\n')
+        _write(demo / "tests" / "a.agl", _TABBED)
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 0, ran
+        assert "warning: " in ran.err
+
+    def test_each_warning_and_error_is_reported_once(self, home: Path, demo: Path) -> None:
+        _write(home / ".agm" / "config.toml", '[modules]\nroots = ["nonexistent-root"]\n')
+        _write(demo / "src" / "tabbed.agl", "def f() -> unit =\n\t()\n")
+        _write(demo / "src" / "broken.agl", "def g() -> int = missing-name\n")
+        for name in ("a", "b"):
+            _write(demo / "tests" / f"{name}.agl", f"import demo/tabbed\n{_PASSING}")
+            _write(demo / "tests" / f"broken-{name}.agl", f"import demo/broken\n{_PASSING}")
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 1
+        assert ran.out.count("missing-name") == 1
+        assert ran.err.count("nonexistent-root") == 1
+        assert ran.err.count("tab-indentation") == 1
+        assert _verdicts(ran) == [
+            "FAIL tests/broken-a.agl: did not compile",
+            "FAIL tests/broken-b.agl: did not compile",
+        ]
+        # The second file points to where its errors are.
+        assert "tests/broken-a.agl" in ran.out.split("broken-b.agl: did not compile")[1]
 
 
 def test_a_sandboxed_exec_is_confined_by_the_settings_files_and_ignores_run_config(
@@ -440,6 +487,71 @@ class TestRequirements:
 
         assert ran.code == 0, ran
 
+    def test_a_pinned_version_below_the_floor_points_to_the_pin(
+        self, home: Path, demo: Path
+    ) -> None:
+        write_installed_package(home, "lib", source=_ONE, version="1.0.0")
+        write_installed_package(home, "lib", source=_ONE, version="2.0.0")
+        _write(home / ".agm" / "config.toml", '[packages]\nlib = "1.0.0"\n')
+        _package(demo, "demo", '[test.dependencies]\nlib = "2"\n', a=_USES_LIB)
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 1
+        assert self._repair_of(demo) in ran.out
+        assert "[packages]" in ran.out
+
+    def test_a_version_from_the_project_store_is_replaced_there(
+        self, tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = tmp_path / "project"
+        write_installed_package(tmp_path / "staging", "lib", source=_ONE, version="1.0.0")
+        project.mkdir()
+        (tmp_path / "staging" / ".agm" / "packages").rename(project / "packages")
+        _package(project / "repo", "demo", '[test.dependencies]\nlib = "2"\n', a=_USES_LIB)
+        subprocess.run(["git", "init", "-q", str(project / "repo")], check=True)
+        (project / "worktrees").mkdir()
+        monkeypatch.chdir(project / "repo")
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 1
+        assert f"agm pkg install --editable --project {project / 'repo'}" in ran.out
+
+    @pytest.mark.parametrize(
+        "tables",
+        [
+            '[dependencies]\nlib = "2"\n',
+            '[dependencies]\nold = { version = "2", path = "../old" }\n',
+            "[unknown\n",
+        ],
+    )
+    def test_the_report_says_why_the_packages_cannot_be_mounted(
+        self, tmp_path: Path, home: Path, demo: Path, tables: str
+    ) -> None:
+        write_installed_package(home, "lib", source=_ONE, version="1.0.0")
+        _package(tmp_path / "old", "old")
+        _package(demo, "demo", tables, a=_PASSING, b=_PASSING)
+
+        ran = _main(["test", "--list", "tests"])
+
+        assert ran.code == 1
+        assert ran.err == ""
+        assert ran.out.count("error: ") == 1
+
+    def test_the_repair_of_a_path_with_a_space_is_quoted(
+        self, tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _package(
+            tmp_path / "my demo", "demo", '[python]\ndependencies = ["no-such-dist"]\n', a=_PASSING
+        )
+        monkeypatch.chdir(root)
+
+        ran = _main(["test", "--list"])
+
+        assert ran.code == 1
+        assert f"'{root}'" in ran.out
+
     def test_std_floors_of_test_dependencies_are_checked(self, demo: Path) -> None:
         _package(demo, "demo", '[test.dependencies]\nstd = "99"\n', a=_PASSING)
 
@@ -512,6 +624,20 @@ def test_arguments_reach_the_command(
 
     assert result.exit_code == 0, result.output
     assert recorded == [expected]
+
+
+def test_closed_standard_descriptors_do_not_disturb_a_run(demo: Path) -> None:
+    _write(
+        demo / "tests" / "a.agl",
+        _PRINTS + '\n@test\ndef execs() -> unit =\n  let _ = exec "true"\n',
+    )
+    command = [sys.executable, "-c", "from agnette.agm.main import main; main()", "test"]
+
+    ran = subprocess.run(
+        ["sh", "-c", 'exec "$@" <&- >&- 2>&-', "sh", *command], timeout=_RUN_TIMEOUT
+    )
+
+    assert ran.returncode == 0
 
 
 @pytest.mark.parametrize("argv", [["help", "test"], ["test", "--help"]])

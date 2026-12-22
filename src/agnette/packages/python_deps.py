@@ -31,6 +31,7 @@ from __future__ import annotations
 import fcntl
 import os
 import secrets
+import shlex
 import site
 import sys
 from collections.abc import Iterable, Iterator, Sequence
@@ -48,7 +49,7 @@ from agnette.packages.activation import (
 from agnette.packages.errors import error_detail
 from agnette.packages.layout import StoreScope
 from agnette.packages.model import PackageInfo
-from agnette.packages.store import PackageStore, context_layers
+from agnette.packages.store import PackageStore, context_layers, project_flag
 
 #: A generation's lock file: processes using it hold it shared, a deleter exclusive.
 GENERATION_LOCK = ".lock"
@@ -196,9 +197,10 @@ def requirement_repair(package: PackageInfo, *, test: bool = False) -> str:
     store = requirement_store(package)
     if store is None:
         editable = "--editable" if test else "[--editable]"
-        return f"install the package with `agm pkg install {editable} {package.root}`"
+        root = shlex.quote(str(package.root))
+        return f"install the package with `agm pkg install {editable} {root}`"
     project = store.scope is StoreScope.PROJECT
-    flag = " --project" if project else ""
+    flag = project_flag(store)
     sync = f"`agm pkg sync{flag}`"
     if sync_covers(store, package):
         return f"run {sync} to install them"
