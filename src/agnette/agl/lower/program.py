@@ -18,8 +18,7 @@ from agnette.agl.artifact_cache import (
 from agnette.agl.ir.builtin_vars import BuiltinVarKey, builtin_var_key
 from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
 from agnette.agl.ir.ids import FunctionId, NominalId, SourceId, SymbolId
-from agnette.agl.ir.nodes import IrCoerce, IrExpr
-from agnette.agl.ir.operations import AS_DECIMAL_OPERATION, EachElement
+from agnette.agl.ir.nodes import IrExpr
 from agnette.agl.ir.program import (
     ExecutableModule,
     ExecutableProgram,
@@ -38,7 +37,6 @@ from agnette.agl.ir.static_keys import (
 )
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.lower import module as module_cache
-from agnette.agl.lower.coercions import compile_coercion
 from agnette.agl.lower.lowerer import (
     _add_builtin_nominals,
     _LinkState,
@@ -53,10 +51,9 @@ from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import instance_decls
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
-from agnette.agl.semantics.types import ArrayType, Type
+from agnette.agl.semantics.types import Type
 from agnette.agl.syntax.nodes import (
     BuiltinVarDecl,
-    Expr,
     FuncDef,
     scope_names,
     static_binding_name,
@@ -302,23 +299,11 @@ def _lower_tests(
         lowered[fn_node_to_sym[item.node_id]] = (
             None
             if cases is None
-            else _lower_cases(
-                lowerer, cm, cases, cm.type_env.function_signature_of(item.node_id).params[0].type
+            else lowerer.lower_array_items(
+                cases, cm.type_env.function_signature_of(item.node_id).params[0].type
             )
         )
     return lowered
-
-
-def _lower_cases(lowerer: _Lowerer, cm: CheckedModule, cases: Expr, param_type: Type) -> IrExpr:
-    """Lower a ``@cases`` expression into an array of values of *param_type*."""
-    array_type = cm.node_types[cases.node_id]
-    assert isinstance(array_type, ArrayType)
-    values = lowerer.lower_coerced(cases, ArrayType(param_type))
-    # A literal array already has the parameter's type; a named one may not.
-    element = compile_coercion(array_type.elem, param_type, operation=AS_DECIMAL_OPERATION)
-    if element is None:
-        return values
-    return IrCoerce(location=values.location, value=values, operation=EachElement(element))
 
 
 def _live_functions_and_symbols(

@@ -2114,6 +2114,22 @@ class _Lowerer:
         """Wrap *node*'s lowered *ir* in ``IrCoerce`` if its checked type needs *expected*."""
         return self._coerce_ir(ir, self._node_type(node.node_id), expected, self._loc(node.span))
 
+    def lower_array_items(self, node: Expr, element_type: Type) -> IrMakeArray:
+        """Lower the constant array *node*, with every item coerced to *element_type*.
+
+        Call under :meth:`substituted_constants`, where a constant array lowers to
+        an ``IrMakeArray``. The item type of *node* must be assignable to
+        *element_type*.
+        """
+        array_type = self._node_type(node.node_id)
+        array = self.lower_expr(node)
+        assert isinstance(array_type, ArrayType) and isinstance(array, IrMakeArray)
+        items = tuple(
+            self._coerce_ir(item, array_type.elem, element_type, item.location)
+            for item in array.items
+        )
+        return replace(array, items=items)
+
     def lower_expr(self, node: Expr) -> IrExpr:
         """Lower an AST expression node to its own-typed IR (no outer coercion)."""
         match node:

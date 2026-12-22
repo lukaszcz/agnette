@@ -28,7 +28,6 @@ __all__ = [
     "Coercion",
     "ContainsKind",
     "CopyKind",
-    "EachElement",
     "IndexKind",
     "IntToDecimal",
     "MutableIndexKind",
@@ -148,17 +147,6 @@ class ToJson:
     """Coercion: convert a scalar value to its JSON representation."""
 
 
-@dataclass(frozen=True, slots=True)
-class EachElement:
-    """Coercion: a new array with *element* applied to every element.
-
-    Never an implicit coercion of an array value: it converts a constant array
-    ahead of passing its elements one by one, as test cases are.
-    """
-
-    element: Coercion
-
-
 #: Closed union of coercion operations.  An identity (no-op) coercion is
 #: represented by ``None`` at use sites; it is NOT a member of this union.
-Coercion = IntToDecimal | ToJson | EachElement
+Coercion = IntToDecimal | ToJson

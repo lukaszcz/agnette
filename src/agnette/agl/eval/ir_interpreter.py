@@ -121,7 +121,6 @@ from agnette.agl.ir.operations import (
     CmpOp,
     Coercion,
     CopyKind,
-    EachElement,
     IntToDecimal,
     ToJson,
 )
@@ -367,8 +366,8 @@ def _apply_coercion(value: Value, coercion: Coercion) -> Value:
 
     Switches on the closed ``Coercion`` union — no runtime type
     sniffing of *value*; the coercion op is pre-resolved by the lowerer.
-    Only ``EachElement`` rebuilds a structure; the others are scalar leaf
-    conversions. In particular ``ToJson`` is only ever compiled for a scalar
+    Every coercion is a scalar leaf conversion; neither arm rebuilds a
+    structure. In particular ``ToJson`` is only ever compiled for a scalar
     source (see ``lower.coercions.compile_coercion``) — a container literal
     typed ``json`` lowers to ``IrMakeJsonArray``/``IrMakeJsonObject`` instead,
     so ``value`` here is never already a ``JsonValue``, an ``ArrayValue``, or
@@ -380,11 +379,6 @@ def _apply_coercion(value: Value, coercion: Coercion) -> Value:
 
         case ToJson():
             return JsonValue(encode_scalar(value))
-
-        case EachElement(element=element):
-            return ArrayValue(
-                [_apply_coercion(item, element) for item in cast(ArrayValue, value).elements]
-            )
 
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
