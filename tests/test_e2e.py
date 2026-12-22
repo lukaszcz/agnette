@@ -13,6 +13,7 @@ this repository.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import http.server
 import json
@@ -25,11 +26,9 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import tomllib
 from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple, TypedDict, cast
 
@@ -48,6 +47,7 @@ from tests._dry_run_helpers import unplanned_lines
 from tests._external_agent_clis import EXTERNAL_AGENT_CLIS
 from tests._git_helpers import clone_with_fork_remote
 from tests._help_helpers import assert_lists_execution_options, execution_options_is_last
+from tests._http_helpers import loopback_server
 from tests._package_helpers import write_installed_package, write_python_package
 from tests._proc_helpers import wait_for_path
 from tests.conftest import InstallerGuard
@@ -6219,24 +6219,6 @@ class TestTmuxLayout:
 # ── package validation ─────────────────────────────────────────────────────
 
 
-@contextmanager
-def _archive_server(directory: Path) -> Iterator[str]:
-    """Serve *directory* on an ephemeral loopback port for package-fetch e2e tests."""
-
-    def handler(*args: object, **kwargs: object) -> None:
-        http.server.SimpleHTTPRequestHandler(*args, directory=str(directory), **kwargs)
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}"
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
-
-
 def _write_store_test_package(root: Path, name: str, version: str) -> Path:
     root.mkdir()
     (root / "src").mkdir()
@@ -7082,7 +7064,9 @@ class TestPackageInstall:
 
         direct = run_agm(["pkg", "install", str(archive)], env=env, cwd=tmp_path)
         run_agm(["pkg", "uninstall", "bravo"], env=env, cwd=tmp_path)
-        with _archive_server(tmp_path) as server:
+        with loopback_server(
+            functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
+        ) as server:
             manifest = (alpha / "package.toml").read_text(encoding="utf-8")
             (alpha / "package.toml").write_text(
                 manifest.replace("URL", f"{server}/bravo.agmpkg"), encoding="utf-8"
@@ -7107,7 +7091,9 @@ class TestPackageInstall:
 
         write_archive(bravo, archive)
         alpha = _write_store_test_package(tmp_path / "alpha-source", "alpha", "1.0.0")
-        with _archive_server(tmp_path) as server:
+        with loopback_server(
+            functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
+        ) as server:
             (alpha / "package.toml").write_text(
                 '[package]\nname = "alpha"\nversion = "1.0.0"\n\n[dependencies]\n'
                 f'bravo = {{ version = "1", url = "{server}/bravo.agmpkg", hash = "sha256='
