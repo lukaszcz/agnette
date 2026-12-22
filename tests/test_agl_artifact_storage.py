@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl import artifact_storage
+from agnette.agl import PipelineDriver, artifact_storage
 from agnette.agl.artifact_storage import artifact_entry, read_payload, write_payload
+from tests import _zygote
 from tests._signal_helpers import signal_handler
 
 _DAY = 24 * 60 * 60
@@ -280,3 +281,21 @@ class TestCompilerFingerprint:
         moved = source.rename(source.with_name("other.py"))
 
         assert artifact_storage.fingerprint([moved]) != before
+
+
+def test_preloading_for_forks_leaves_no_prune_running(
+    cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def compile_storing_an_artifact(*args: object) -> None:
+        _settle()
+        # The write starts a prune that outlasts the compilation.
+        monkeypatch.setattr(artifact_storage, "_PRUNE_SCHEDULED", False)
+        monkeypatch.setattr(artifact_storage, "_prune", lambda directory: time.sleep(0.2))
+        _store(b"compiled")
+
+    monkeypatch.setattr(PipelineDriver, "check_prepared", compile_storing_an_artifact)
+    threads = threading.active_count()
+
+    _zygote.preload_stdlib()
+
+    assert threading.active_count() == threads

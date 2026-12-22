@@ -144,6 +144,7 @@ def recv_with_fds(conn: socket.socket) -> tuple[bytes, list[int]]:
 def preload_stdlib() -> None:
     """Fill immutable compiler caches without creating a host or running AgL code."""
     from agnette.agl import PipelineDriver
+    from agnette.agl.artifact_storage import finish_prune
     from agnette.agl.modules.roots import RootSet
 
     stdlib = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
@@ -157,6 +158,7 @@ def preload_stdlib() -> None:
         roots=RootSet(roots=frozenset(), stdlib_roots=frozenset({stdlib})),
     )
     PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None).check_prepared(prepared)
+    finish_prune()
 
 
 def preload_coverage(*, warm: bool = True) -> None:
