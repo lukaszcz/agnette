@@ -46,7 +46,7 @@
   "docs/agl/reference/program-structure.md:274": "32267059d61d7b43f2250f17edb6b5048bc43e019e2ef3e5dc4fa69737fbf1fc",
   "docs/commands/pkg.md:337": "5071bb423c8ec85b49fcc50642a69ea22df8ef179f4cf86afde541e99c973e19",
   "docs/commands/pkg.md:77": "04021199ba73b5b6c9f5e3a54565018223d13abcf24e6c0b69ce811c57a69904",
-  "packages/stdlib/src/test-http.agl": "6b7802838dfa3ac948a428e3c5405f4ff3aa4baac9e5b455e30f7a6b50af4555",
+  "packages/stdlib/src/test-http.agl": "dd7dd8bbe48981f73d6a9389c6a32619c69c6abe8d2511c1176547458579f80d",
   "tests/agl/multi_file/entry_inference.agl": "1985660ae94ebc35dbe0eb0a9250bc0ca4b029f9f3ffde9fee7bc2fb60caac27",
   "tests/agl/multi_file/entry_noncyclic_recursive_inference.agl": "3922caddec3ad8e24e00fa9166231f1baf49fd03fba5ed3933174d0f3e69662f",
   "tests/agl/multi_file/entry_qualified.agl": "72dd23625f1ad194d454ac72a87f09b775d387ceb0c7265b8bcb7d81fb184da2",

@@ -8,7 +8,6 @@ from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlencode
 
-import requests
 from agl import AglException, array, nominals, runtime
 from agl import dict as agl_dict
 
@@ -179,7 +178,7 @@ def _trace_failure(error_type: str, message: str, elapsed: float) -> None:
 
 
 def _exchange(
-    session: requests.Session, spec: core_http.RequestSpec, method: object, body_text: str | None
+    session: core_http._Session, spec: core_http.RequestSpec, method: object, body_text: str | None
 ) -> tuple[core_http.StreamedResponse, object, Decimal]:
     """Perform *spec*, or have the running test's fake answer it.
 
@@ -201,14 +200,12 @@ def _exchange(
             Headers(entries=agl_dict(outgoing.headers)),
             body_text or "",
         )
-    head = spec.method == "HEAD" or isinstance(reply.method, Method.Head)
     streamed = core_http.receive_reply(
         spec,
         status=reply.status,
         headers=_unwrap_headers(reply.headers),
         text=reply.body,
         url=reply.url,
-        method="HEAD" if head else spec.method,
         cookies=dict(reply.cookies),
         elapsed=float(reply.elapsed),
     )

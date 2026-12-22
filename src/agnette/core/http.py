@@ -14,6 +14,7 @@ import email.message
 import email.utils
 import hashlib
 import http.cookiejar
+import io
 import re
 import time
 import warnings
@@ -22,7 +23,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Literal, cast
 from urllib.parse import parse_qsl, urlsplit
 
 import requests
@@ -102,34 +103,6 @@ _TEXT_CHARSETS: frozenset[str] = frozenset(
         "ascii",
     }
 )
-
-
-class _Received(Protocol):
-    """What receiving a body reads of a ``requests.Response``."""
-
-    @property
-    def status_code(self) -> int: ...
-    @property
-    def headers(self) -> Mapping[str, str]: ...
-    @property
-    def url(self) -> str: ...
-    @property
-    def content(self) -> bytes: ...
-    def iter_content(self, chunk_size: int) -> Iterator[bytes]: ...
-
-
-@dataclass(frozen=True, slots=True)
-class _Reply:
-    """A response decided locally, its body at hand."""
-
-    status_code: int
-    headers: Mapping[str, str]
-    url: str
-    content: bytes
-
-    def iter_content(self, chunk_size: int) -> Iterator[bytes]:
-        for start in range(0, len(self.content), chunk_size):
-            yield self.content[start : start + chunk_size]
 
 
 class _NoNetrcAuth(requests.auth.AuthBase):
@@ -342,7 +315,7 @@ def resolve_charset(content_type: str | None) -> str:
     return charset.strip("'")
 
 
-def _response_headers(response: _Received) -> dict[str, str]:
+def _response_headers(response: requests.Response) -> dict[str, str]:
     """Lowercase *response*'s header names; ``requests`` already joins repeats with ``", "``."""
     return {name.lower(): value for name, value in response.headers.items()}
 
@@ -430,17 +403,7 @@ def perform(
     cookies = {
         name: value for name, value in response.cookies.get_dict().items() if value is not None
     }
-    return StreamedResponse(
-        status=response.status_code,
-        headers=_response_headers(response),
-        text=body.text,
-        body_bytes=body.byte_count,
-        url=response.url,
-        method=final_method,
-        cookies=cookies,
-        elapsed=elapsed,
-        body_sha256=body.sha256,
-    )
+    return _streamed(response, body, method=final_method, cookies=cookies, elapsed=elapsed)
 
 
 def _prepare(
@@ -480,7 +443,7 @@ def _prepare(
 
 @dataclass(frozen=True, slots=True)
 class OutgoingRequest:
-    """What :func:`perform` would send: the given headers and the whole query."""
+    """What :func:`perform` would send: the request's own headers and the whole query."""
 
     headers: dict[str, str]
     params: list[tuple[str, str]]
@@ -492,9 +455,13 @@ def outgoing(session: _Session, spec: RequestSpec) -> OutgoingRequest:
     Header names are lowercased.
     """
     prepared, headers = _prepare(session, spec)
+    own = {name.lower(): value for name, value in headers.items()}
+    # An auth pair, or one in the url, is rendered only on the prepared request.
+    if "Authorization" in prepared.headers:
+        own["authorization"] = prepared.headers["Authorization"]
     query = urlsplit(prepared.url).query
     return OutgoingRequest(
-        headers={name.lower(): value for name, value in headers.items()},
+        headers=own,
         params=parse_qsl(query, keep_blank_values=True),
     )
 
@@ -506,38 +473,51 @@ def receive_reply(
     headers: Mapping[str, str],
     text: str,
     url: str,
-    method: str,
     cookies: dict[str, str],
     elapsed: float,
 ) -> StreamedResponse:
     """Receive a response decided locally as :func:`perform` receives one from a server.
 
-    Header names are lowercase. *text* travels in the charset *headers* declare, or in UTF-8 when
-    that cannot carry it.
+    Header names are lowercase. *text* travels in the charset *headers* declare; a body to be read
+    that the charset cannot carry raises :class:`DecodeFailure`.
     """
-    response = _Reply(
-        status, requests.structures.CaseInsensitiveDict(headers), url, _encode(text, headers)
-    )
-    body = _consume(response, spec.receive, method)
+    response = requests.Response()
+    response.status_code = status
+    response.headers = requests.structures.CaseInsensitiveDict(headers)
+    response.url = url
+    if isinstance(spec.receive, Ignore) or spec.method == "HEAD":
+        data = text.encode("utf-8")  # never decoded
+    else:
+        encoding = resolve_charset(headers.get("content-type"))
+        try:
+            data = text.encode(encoding)
+        except (LookupError, ValueError) as exc:
+            raise DecodeFailure(status=status, headers=headers, encoding=encoding, url=url) from exc
+    response.raw = io.BytesIO(data)
+    body = _consume(response, spec.receive, spec.method)
+    return _streamed(response, body, method=spec.method, cookies=cookies, elapsed=elapsed)
+
+
+def _streamed(
+    response: requests.Response,
+    body: _Body,
+    *,
+    method: str,
+    cookies: dict[str, str],
+    elapsed: float,
+) -> StreamedResponse:
+    """Describe *response*, whose *body* has been consumed."""
     return StreamedResponse(
-        status=status,
+        status=response.status_code,
         headers=_response_headers(response),
         text=body.text,
         body_bytes=body.byte_count,
-        url=url,
+        url=response.url,
         method=method,
         cookies=cookies,
         elapsed=elapsed,
         body_sha256=body.sha256,
     )
-
-
-def _encode(text: str, headers: Mapping[str, str]) -> bytes:
-    """Encode *text* in the charset lowercase *headers* declare, else in UTF-8."""
-    try:
-        return text.encode(resolve_charset(headers.get("content-type")))
-    except (LookupError, ValueError):
-        return text.encode("utf-8")
 
 
 def _headers_for(spec: RequestSpec) -> dict[str, str]:
@@ -559,7 +539,7 @@ class _Body:
     sha256: str = ""
 
 
-def _consume(response: _Received, receive: ReceiveSpec, method: str) -> _Body:
+def _consume(response: requests.Response, receive: ReceiveSpec, method: str) -> _Body:
     """Stream *response*'s body per *receive*.
 
     A ``HEAD`` response body is never read, regardless of *receive*: a server
@@ -589,7 +569,7 @@ def _consume(response: _Received, receive: ReceiveSpec, method: str) -> _Body:
     return _Body(text=text, byte_count=len(data))
 
 
-def _save(response: _Received, receive: Save) -> _Body:
+def _save(response: requests.Response, receive: Save) -> _Body:
     """Stream *response*'s body to *receive*'s path, digesting and capping it as it goes.
 
     The cap is enforced on the way in, so the atomic write is abandoned --

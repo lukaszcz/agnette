@@ -1,9 +1,13 @@
 import std/http::{Headers, Method, Response}
 import std/pair::Pair
-import std/test
 import std/test::{Calls, TestInternals}
 
-@doc("An HTTP request made by the code under test, as it would be sent.")
+@doc("""
+  An HTTP request made by the code under test, as it would be sent.
+
+  The headers the transport adds itself (`user-agent`, `accept`, `accept-encoding`, `connection`,
+  `content-length`, `host`) are absent.
+""")
 record HttpCall
   method: Method
   @doc("The URL as requested.")
@@ -30,9 +34,9 @@ end HttpInternals
 @doc("""
   Answer every `std/http` request with `handler` for the rest of the test, and return the calls.
 
-  The response is received as the request's `receive` mode says, as a real one is. Agents and
-  HTTP are blocked while `handler` runs, and shell commands are real. Raises `OutsideTestError`
-  outside `agm test`.
+  The handler's response is the final one: redirects are not followed. It is received as the
+  request's `receive` mode says, as a real one is. Agents and HTTP are blocked while `handler`
+  runs, and shell commands are real. Raises `OutsideTestError` outside `agm test`.
 """)
 def fake-http(handler: HttpCall -> Response) -> Calls[HttpCall] =
   let calls = TestInternals::new-log::[HttpCall]()

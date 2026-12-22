@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import http.server
 from pathlib import Path
 
 import pytest
 
+from agnette.core import http as core_http
 from tests._agl_testing_helpers import (
     assert_outside_test_error,
     assert_passes,
@@ -13,7 +15,11 @@ from tests._agl_testing_helpers import (
     source_of_test,
 )
 from tests._http_helpers import install as install_http
+from tests._http_helpers import loopback_server
 from tests.agl.isolated_runner import run_callable
+
+# Bound at import, before the suite's guard replaces it with one refusing every request.
+_OPEN_SESSION = core_http.open_session
 
 _HEADER = """import std/test::*
 import std/test-http::*
@@ -37,17 +43,6 @@ def _passes(directory: Path, body: str, *, header: str = "") -> None:
     assert_passes(directory, _source(body, header=header))
 
 
-def _answering(
-    response: str, body: str, *, status: int = 200, headers: str = "{}"
-) -> tuple[str, str]:
-    """A header defining a handler replying *response*, and *body* after installing it."""
-    header = f"""
-def answer(call: HttpCall) -> http::Response =
-  http::Response({status}, http::headers({headers}), {response}, call.url, call.method, {{}}, 0)
-"""
-    return header, f"let calls = fake-http(answer)\n{body}"
-
-
 def _passes_answering(
     directory: Path,
     response: str,
@@ -56,8 +51,12 @@ def _passes_answering(
     status: int = 200,
     headers: str = "{}",
 ) -> None:
-    header, full = _answering(response, body, status=status, headers=headers)
-    _passes(directory, full, header=header)
+    """Require *body* to pass after faking every request with a reply of body *response*."""
+    header = f"""
+def answer(call: HttpCall) -> http::Response =
+  http::Response({status}, http::headers({headers}), {response}, call.url, call.method, {{}}, 0)
+"""
+    _passes(directory, f"let _calls = fake-http(answer)\n{body}", header=header)
 
 
 @pytest.fixture(autouse=True)
@@ -178,6 +177,61 @@ catch HttpDecodeError as error =>
         status=201,
         headers=f'{{"Content-Type": "text/plain; charset={charset}", "X-Kept": "yes"}}',
     )
+
+
+@pytest.mark.parametrize("receive", ["http::Decode", 'http::Save("saved")'])
+def test_a_body_its_charset_cannot_carry_raises_decode_error(tmp_path: Path, receive: str) -> None:
+    _passes_answering(
+        tmp_path,
+        '"€"',
+        f"""try
+  let _ = http::get("https://example.invalid/", receive = {receive})
+  assert(false)
+catch HttpDecodeError as error =>
+  assert-eq(error.encoding, "iso-8859-1")
+""",
+        headers='{"Content-Type": "text/plain; charset=iso-8859-1"}',
+    )
+
+    assert not (tmp_path / "saved").exists()
+
+
+def test_an_ignored_body_needs_no_charset(tmp_path: Path) -> None:
+    _passes_answering(
+        tmp_path,
+        '"€"',
+        """let response = http::get("https://example.invalid/", receive = http::Ignore)
+assert-eq(response.body, "")
+""",
+        headers='{"Content-Type": "text/plain; charset=iso-8859-1"}',
+    )
+
+
+def test_a_faked_redirect_is_the_final_response(tmp_path: Path) -> None:
+    _passes_answering(
+        tmp_path,
+        '"moved"',
+        """let response = http::get("https://example.invalid/", follow-redirects = true)
+assert-eq(response.status, 302)
+assert-eq(response.body, "moved")
+""",
+        status=302,
+        headers='{"Location": "https://other.invalid/"}',
+    )
+
+
+def test_the_replys_method_does_not_decide_the_body(tmp_path: Path) -> None:
+    header = """
+def answer(call: HttpCall) -> http::Response =
+  http::Response(200, http::headers({}), "kept", call.url, http::Head, {}, 0)
+"""
+    body = """let _calls = fake-http(answer)
+let response = http::get("https://example.invalid/")
+assert-eq(response.body, "kept")
+assert(response.method is http::Head)
+"""
+
+    _passes(tmp_path, body, header=header)
 
 
 @pytest.mark.parametrize("status", [404, 500])
@@ -392,6 +446,35 @@ assert-eq(calls.size(), 1)
     assert error is None
     assert refused == ["http"]
     transport.assert_complete()
+
+
+class _EchoHandler(http.server.BaseHTTPRequestHandler):
+    """Answer a GET with its path, ``X-Trace`` header and ``Cookie`` header."""
+
+    def do_GET(self) -> None:
+        body = f"{self.path} {self.headers['X-Trace']} {self.headers['Cookie']}".encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def test_allowed_requests_reach_a_real_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(core_http, "open_session", _OPEN_SESSION)
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with loopback_server(_EchoHandler) as server:
+        body = f"""allow-real-http()
+let response = http::get("{server}/page", query = {{"q": "1"}},
+  headers = http::headers({{"X-Trace": "t"}}), cookies = {{"c": "2"}})
+assert-eq(response.body, "/page?q=1 t c=2")
+"""
+
+        _passes(tmp_path, body)
 
 
 def _requests_from_forks(workdir: Path) -> None:
