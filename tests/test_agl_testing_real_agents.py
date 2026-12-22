@@ -200,6 +200,46 @@ assert(raised(fn() => {use}) is BlockedEffectError)
     assert cli.calls == []
 
 
+_KEEPING = [("session.reset()", "session"), ("let forked = session.fork()", "forked")]
+
+
+@pytest.mark.parametrize(("operation", "used"), _KEEPING, ids=["reset", "fork"])
+def test_a_reset_or_forked_fake_session_stays_fake(
+    operation: str, used: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _cli(monkeypatch)
+
+    outcome = _run(
+        tmp_path,
+        f"""let session = Session::open(AgentClaude())
+allow-real-agents()
+{operation}
+assert(raised(fn() => {used}.ask::[text]("x")) is BlockedEffectError)
+""",
+    )
+
+    assert outcome == (None, ["agent"])
+    assert cli.calls == []
+
+
+def test_a_reset_real_session_stays_real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cli = _cli(monkeypatch, "one", "two")
+
+    _passes(
+        tmp_path,
+        """allow-real-agents()
+let session = Session::open(AgentClaude())
+let _: text = session.ask("a")
+let calls = fake-agent(fn(_) => "faked")
+session.reset()
+let _: text = session.ask("b")
+assert-eq(calls.size(), 0)
+""",
+    )
+
+    assert len(cli.calls) == 2
+
+
 def test_the_default_session_is_opened_at_its_first_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

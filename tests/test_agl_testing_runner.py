@@ -543,12 +543,19 @@ def second() -> unit =
 
 def test_a_refused_effect_fails_the_test_even_when_caught(tmp_path: Path) -> None:
     source = """import std/ps
+import std/test
 
 def swallow() -> unit =
   try
     let _ = ask("hi")
   catch BlockedEffectError =>
     ()
+
+# A fake lasts only as long as the test installing it.
+@test
+def faked() -> unit =
+  let _ = std/test::fake-agent(fn(_) => "faked")
+  let _ = ask("hi")
 
 @test
 def raised() -> unit =
@@ -563,12 +570,17 @@ def in-a-fork() -> unit = ps::wait(ps::fork(swallow))
 
     result = _run(tmp_path, {"suite.agl": source})
 
-    assert _statuses(result) == {"raised": "failed", "caught": "failed", "in-a-fork": "failed"}
+    assert _statuses(result) == {
+        "faked": "passed",
+        "raised": "failed",
+        "caught": "failed",
+        "in-a-fork": "failed",
+    }
     verdicts = result["verdicts"]
     assert "BlockedEffectError" in verdicts["raised"]["failure"][1]
     assert verdicts["caught"]["failure"] is None
-    assert verdicts["caught"]["blocked"] == [["agent", 5]]
-    assert verdicts["in-a-fork"]["blocked"] == [["agent", 5]]
+    assert verdicts["caught"]["blocked"] == [["agent", 6]]
+    assert verdicts["in-a-fork"]["blocked"] == [["agent", 6]]
 
 
 def test_a_packages_companion_is_loaded_and_runs_in_the_working_directory(

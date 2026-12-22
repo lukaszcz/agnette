@@ -381,9 +381,11 @@ def answer(call: HttpCall) -> http::Response =
   assert(prompted is BlockedEffectError and fetched is BlockedEffectError)
   http::Response(200, http::headers({}), real, call.url, call.method, {}, 0)
 """
-    body = """let calls = fake-http(answer)
+    body = """let shell = fake-exec(fn(_) => ExecResult("faked", 0, "", false))
+let agents = fake-agent(fn(_) => "faked")
+let calls = fake-http(answer)
 assert-eq(http::get("https://example.invalid/").body, "real")
-assert-eq(calls.size(), 1)
+assert-eq([calls.size(), shell.size(), agents.size()], [1, 0, 0])
 """
 
     error, refused = run_the_test(tmp_path, _source(body, header=header))
@@ -399,6 +401,16 @@ def test_requests_are_blocked_without_a_fake(tmp_path: Path) -> None:
 
     assert error is None
     assert refused == ["http"]
+
+
+def test_a_refusal_names_the_functions_that_fake_and_allow(tmp_path: Path) -> None:
+    body = """let message = raised(fn() => http::get("https://example.invalid/")).message
+assert(message.contains("fake-http") and message.contains("allow-real-http"))
+"""
+
+    error, refused = run_the_test(tmp_path, _source(body))
+
+    assert (error, refused) == (None, ["http"])
 
 
 _SERVED = {"status": 200, "body": "served"}

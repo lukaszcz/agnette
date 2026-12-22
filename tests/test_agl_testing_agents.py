@@ -264,39 +264,30 @@ assert-eq(calls.size(), 1)
 
 
 def test_within_a_handler_agents_are_blocked_and_the_shell_is_real(tmp_path: Path) -> None:
-    header = """def answer(call: AgentCall) -> text =
+    header = """import std/agent
+import std/http
+import std/test-http::fake-http
+
+def answer(call: AgentCall) -> text =
   let inner = raised(fn() => ask("inner"))
   let chatted = raised(fn() => std/agent::chat("inner"))
   assert(inner is BlockedEffectError and chatted is BlockedEffectError)
+  assert(raised(fn() => http::get("https://example.invalid/")) is BlockedEffectError)
   let real: text = exec "printf real"
   "%{real} %{call.prompt}"
 """
-    body = """let calls = fake-agent(answer)
+    body = """let shell = fake-exec(fn(_) => ExecResult("faked", 0, "", false))
+let requests = fake-http(fn(call) =>
+  http::Response(200, http::headers({}), "faked", call.url, call.method, {}, 0))
+let calls = fake-agent(answer)
 let out: text = ask("outer")
 assert-eq(out, "real outer")
-assert-eq(calls.size(), 1)
-"""
-
-    error, refused = run_the_test(tmp_path, _source(body, f"import std/agent\n{header}"))
-
-    assert (error, refused) == (None, ["agent", "agent"])
-
-
-def test_an_agent_call_within_a_shell_handler_is_blocked(tmp_path: Path) -> None:
-    header = """def answer(call: ShellCall) -> ExecResult =
-  assert(raised(fn() => ask("in shell")) is BlockedEffectError)
-  ExecResult("done", 0, "", false)
-"""
-    body = """let agents = fake-agent(fn(_) => "unused")
-let shell = fake-exec(answer)
-let out: text = exec "x"
-assert-eq(out, "done")
-assert-eq(agents.size(), 0)
+assert-eq([calls.size(), shell.size(), requests.size()], [1, 0, 0])
 """
 
     error, refused = run_the_test(tmp_path, _source(body, header))
 
-    assert (error, refused) == (None, ["agent"])
+    assert (error, refused) == (None, ["agent", "agent", "http"])
 
 
 def test_the_hosts_agent_configuration_plays_no_part(tmp_path: Path) -> None:
@@ -412,6 +403,16 @@ assert(raised(fn() => ps::fork(use-default, sessions = [closed])) is SessionErro
 """
     )
     _passes(workdir, body, header=header)
+
+
+def test_a_refusal_names_the_functions_that_fake_and_allow(tmp_path: Path) -> None:
+    body = """let message = raised(fn() => ask("a")).message
+assert(message.contains("fake-agent") and message.contains("allow-real-agents"))
+"""
+
+    error, refused = run_the_test(tmp_path, _source(body))
+
+    assert (error, refused) == (None, ["agent"])
 
 
 def _calls_from_children(workdir: Path) -> None:

@@ -8,11 +8,13 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl import PipelineDriver
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.ir.ids import FunctionId
 from agnette.agl.runtime import test_context
 from agnette.agl.semantics.values import IrClosureValue, TextValue
 from tests._agl_helpers import (
+    agl_roots,
     session_sandbox_context,
     write_sandbox_home,
     write_transparent_sandbox_shims,
@@ -168,24 +170,42 @@ assert-eq(calls.all().map(.command), ["a"])
 
 def test_a_handler_reaches_the_real_shell_and_no_agent_or_http(tmp_path: Path) -> None:
     header = """import std/http
+import std/test-http::allow-real-http
 
 def answer(call: ShellCall) -> ExecResult =
-  let real: text = exec "printf real"
-  let prompted = raised(fn() => ask("hi"))
-  let fetched = raised(fn() => http::get("https://example.invalid/"))
-  assert(prompted is BlockedEffectError and fetched is BlockedEffectError)
-  ExecResult("%{real} for %{call.command}", 0, "", false)
+  if call.command != "printf ran" =>
+    ExecResult("faked", 0, "", false)
+  else =>
+    let ran = call.run()
+    let prompted = raised(fn() => ask("hi"))
+    let fetched = raised(fn() => http::get("https://example.invalid/"))
+    assert(prompted is BlockedEffectError and fetched is BlockedEffectError)
+    let real: text = exec "printf real"
+    ExecResult("%{ran.stdout} %{real}", 0, "", false)
 """
-    body = """let calls = fake-exec(answer)
-let out: text = exec "a"
-assert-eq(out, "real for a")
-assert-eq(calls.size(), 1)
+    body = """let agents = fake-agent(fn(_) => "faked")
+allow-real-http()
+let calls = fake-exec(answer)
+let out: text = exec "printf ran"
+assert-eq(out, "ran real")
+assert-eq([calls.size(), agents.size()], [1, 0])
 """
 
     error, refused = run_the_test(tmp_path, _check(body, header=header))
 
     assert error is None
     assert refused == ["agent", "http"]
+
+
+def test_an_editor_is_not_a_shell_command(tmp_path: Path) -> None:
+    body = """let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
+std/os::edit("edited", env = std/env::environ.extended({"VISUAL": "", "EDITOR": "touch"}))
+assert-eq(calls.size(), 0)
+"""
+
+    _passes(tmp_path, body, header="import std/env\nimport std/os\n")
+
+    assert (tmp_path / "edited").exists()
 
 
 def test_a_fake_installed_by_a_handler_applies_afterwards(tmp_path: Path) -> None:
@@ -275,7 +295,7 @@ def test_run_forwards_a_sandboxed_command_to_the_sandbox(
     write_transparent_sandbox_shims(bin_dir, log_dir=markers)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     body = f"""let calls = fake-exec(fn(call) => call.run())
-let out: text = exec("pwd", sandbox = Some(Sandbox(memory = None, swap = None)))
+let out: text = exec("pwd", sandbox = Some(Sandbox(memory = Some("1234M"), swap = None)))
 assert(out.ends-with("{tmp_path.name}"))
 assert-eq(calls.size(), 1)
 """
@@ -288,6 +308,7 @@ assert-eq(calls.size(), 1)
 
     assert error is None
     assert (markers / "srt").exists()
+    assert "MemoryMax=1234M" in (markers / "systemd-run").read_text().splitlines()
 
 
 def test_a_relative_directory_is_recorded_as_the_one_it_names_then(tmp_path: Path) -> None:
@@ -459,3 +480,26 @@ def test_forked_processes_share_the_call_logs(
 def test_outside_a_test_the_fakes_raise(call: str, tmp_path: Path) -> None:
     assert_outside_test_error(tmp_path, _HEADER, call)
     assert not (tmp_path / "ran").exists()
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        'Calls::[text]("log")',
+        'fake-exec(fn(_) => ExecResult("", 0, "", false)) with log = "other"',
+    ],
+    ids=["construct", "update"],
+)
+def test_calls_are_made_only_by_the_fakes(use: str, tmp_path: Path) -> None:
+    source = f"""{_HEADER}
+program def main() -> unit =
+  let _ = {use}
+"""
+    entry = tmp_path / "entry.agl"
+    entry.write_text(source)
+
+    prepared = PipelineDriver.prepare_program(source, entry_path=entry, roots=agl_roots(tmp_path))
+    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    result = driver.run_prepared(prepared, select_default_program=True)
+
+    assert result.diagnostics != []
