@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, TypeVar
 
 from agnette import stdlib_locator
-from agnette.agl.diagnostics import AglError, format_diagnostic_location
+from agnette.agl.diagnostics import AglError, Diagnostic, format_diagnostic_location
 from agnette.agl.ir.static_keys import (
     FunctionParamKey,
     StaticBindingKey,
@@ -22,6 +22,7 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.loader import ModuleGraph, build_repl_graph
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser.parser import parse_program_seeded
+from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.scope import (
     BuiltinKind,
     ModuleResolution,
@@ -84,8 +85,14 @@ _ModuleResolutions = Mapping[ModuleId, ModuleResolution]
 def located(exc: AglError) -> str:
     """Render *exc*'s diagnostics as ``path:line:col: message``, notes indented beneath."""
 
+    return _render(exc.diagnostics())
+
+
+def _render(diagnostics: Iterable[Diagnostic]) -> str:
+    """Render *diagnostics* as :func:`located` does."""
+
     lines: list[str] = []
-    for diagnostic in exc.diagnostics():
+    for diagnostic in diagnostics:
         location = format_diagnostic_location(diagnostic, source_name=None)
         lines.append(": ".join(filter(None, (location, diagnostic.message))))
         lines.extend(
@@ -145,7 +152,7 @@ def validate_package(
 
     With *include_tests*, its test modules are loaded with the rest, so
     *dependency_packages* must cover its test dependencies too. A package that
-    has test modules is also type-checked. Commands, ``[config]``, and
+    has test modules is also type-checked and match-compiled. Commands, ``[config]``, and
     ``@inherit`` are validated against the module tree alone.
 
     The resolution it performed is returned so a caller that goes on to check
@@ -333,7 +340,7 @@ def _resolve_package_modules(
     A synthetic entry with a wildcard import per non-empty tree pulls all the
     modules into one graph, so every module is parsed exactly once and later
     checks read the compiler's own name resolution instead of re-deriving it.
-    With test modules, that graph is type-checked too.
+    With test modules, that graph is statically checked too.
     """
 
     name = package.manifest.name
@@ -349,7 +356,7 @@ def _resolve_package_modules(
         entry,
         next_id,
         subject=f"package {name!r}",
-        typecheck=bool(test_modules),
+        check=bool(test_modules),
     )
     return PackageResolution(
         package,
@@ -369,12 +376,12 @@ def _load_resolved(
     next_id: int,
     *,
     subject: str,
-    typecheck: bool = False,
+    check: bool = False,
 ) -> tuple[ModuleGraph, dict[ModuleId, ModuleResolution]]:
     """Load and name-resolve *entry*'s graph with *package* and its dependencies mounted.
 
-    With *typecheck*, the graph is type-checked as well. A failure is reported
-    as one resolving, or type-checking, *subject*.
+    With *check*, the graph is type-checked and match-compiled as well. A
+    failure is reported as one resolving, or checking, *subject*.
     """
 
     stdlib_root = (
@@ -388,24 +395,24 @@ def _load_resolved(
         stdlib_roots=frozenset({stdlib_root}),
     )
     try:
-        graph, _next_id, _loaded = build_repl_graph(
-            entry,
-            next_id,
-            path=None,
-            cached={},
-            roots=roots,
-            source_text="",
-        )
-        resolved = resolve_program(graph)
+        with frontend_recursion_boundary():
+            graph, _next_id, _loaded = build_repl_graph(
+                entry,
+                next_id,
+                path=None,
+                cached={},
+                roots=roots,
+                source_text="",
+            )
+            resolved = resolve_program(graph)
     except AglError as exc:
         raise DisciplineError(f"cannot resolve {subject}: {located(exc)}") from exc
-    if typecheck:
-        from agnette.agl.typecheck.program import check_program
+    if check:
+        from agnette.agl.pipeline import check_resolved_statically
 
-        try:
-            check_program(resolved)
-        except AglError as exc:
-            raise DisciplineError(f"cannot type-check {subject}: {located(exc)}") from exc
+        diagnostics = check_resolved_statically(resolved)
+        if diagnostics:
+            raise DisciplineError(f"cannot check {subject}: {_render(diagnostics)}")
     return graph, {
         module_id: resolved_module.resolved
         for module_id, resolved_module in resolved.modules.items()

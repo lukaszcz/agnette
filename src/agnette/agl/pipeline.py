@@ -2116,6 +2116,14 @@ def _run_matchcompile_program(
     return result.compiled, ()
 
 
+def check_resolved_statically(resolved: "ResolvedProgram") -> "tuple[Diagnostic, ...]":
+    """Type-check and match-compile *resolved*, returning the failing stage's diagnostics."""
+    checked, diagnostics = _run_typecheck_program(resolved)
+    if checked is None:
+        return diagnostics
+    return _run_matchcompile_program(checked, resolved)[1]
+
+
 def _extern_declaration_sort_key(pair: "tuple[ModuleId, str]") -> "tuple[tuple[str, ...], str]":
     """Sort key for deterministic ``(module_id, name)`` diagnostic ordering."""
     return (pair[0].segments, pair[1])

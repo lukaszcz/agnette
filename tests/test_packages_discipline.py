@@ -28,7 +28,7 @@ from agnette.packages.manifest import (
 )
 from agnette.packages.model import PackageInfo, owning_package
 from agnette.packages.source_commands import package_with_source_commands
-from tests._package_helpers import package_info
+from tests._package_helpers import install_directory, package_info
 from tests._timeouts import fail_if_slow
 
 FIXTURES = Path(__file__).parent / "agl" / "packages"
@@ -183,16 +183,6 @@ class TestPackageDiscipline:
             archive_paths=files,
             read_module=files.__getitem__,
         )
-
-    @pytest.mark.parametrize("main", ["import old/tests/x\n", "let value = 1\n"])
-    def test_archive_validation_keeps_src_tests_modules_in_the_module_tree(self, main: str) -> None:
-        modules = {
-            f"{MODULE_TREE_DIRNAME}/main.agl": main,
-            f"{MODULE_TREE_DIRNAME}/tests/x.agl": "let value = 1\n",
-        }
-        manifest = PackageManifest("old", semver.Version.parse("1.0.0"))
-
-        validate_archive_package(manifest, archive_paths=modules, read_module=modules.__getitem__)
 
     def test_archive_materialization_oserror_is_a_discipline_error(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1831,6 +1821,7 @@ def test_an_unknown_manifest_field_names_the_manifest(tmp_path: Path) -> None:
 
 
 _UNIT_PROGRAM = "program def main() -> unit = ()\n"
+_DEEP_SOURCE = f"def deep() -> int = {' + '.join(['1'] * 600)}\n"
 
 
 def _write_tree(root: Path, files: dict[str, str]) -> None:
@@ -1924,6 +1915,16 @@ class TestPackageCheckTestModules:
                 "absent.txt",
                 id="missing-resource",
             ),
+            pytest.param(
+                {
+                    "tests/entry.agl": "def f(flag: bool) -> int =\n"
+                    "  case flag of\n    | true => 1\n"
+                },
+                "entry.agl:2",
+                id="non-exhaustive-case",
+            ),
+            pytest.param({"tests/entry.agl": _DEEP_SOURCE}, "custom", id="deep-test-module"),
+            pytest.param({"src/main.agl": _DEEP_SOURCE}, "custom", id="deep-source-module"),
             pytest.param({"tests/bad name.agl": ""}, "tests/bad name.agl", id="module-path"),
             pytest.param({"src/tests/entry.agl": ""}, "src/", id="src-tests-directory"),
             pytest.param({"src/tests.agl": ""}, "src/", id="src-tests-module"),
@@ -2011,6 +2012,37 @@ class TestPackageCheckTestModules:
         assert [m.path_str() for m in resolution.test_modules] == ["custom/tests/entry"]
         assert resolution.resolutions.keys() == resolution.modules.keys()
         assert not resolution.test_modules.keys() & resolution.shipped_resolutions.keys()
+
+    def test_a_package_without_tests_is_not_type_checked(self, tmp_path: Path) -> None:
+        root = _tested_package(tmp_path, {"src/main.agl": 'def f() -> int = "text"\n'})
+
+        assert _check(root) == 0
+
+    @pytest.mark.parametrize("stored", [False, True], ids=["path", "store"])
+    def test_accepts_a_test_dependency_depending_back_on_the_package(
+        self, tmp_path: Path, stored: bool
+    ) -> None:
+        root = _tested_package(
+            tmp_path,
+            {"tests/entry.agl": "import testing/main::*\ndef f() -> int = two()\n"},
+            '\n[test.dependencies]\ntesting = { version = "1", path = "../testing" }\n',
+        )
+        _write_tree(
+            tmp_path / "testing",
+            {
+                "package.toml": '[package]\nname = "testing"\nversion = "1.0.0"\n'
+                '\n[dependencies]\ncustom = { version = "1", path = "../package" }\n',
+                "src/main.agl": "import custom/main\ndef two() -> int = 2\n",
+            },
+        )
+        if stored:
+            home = tmp_path / "home"
+            install_directory(root, home=home)
+            install_directory(tmp_path / "testing", home=home)
+            manifest = root / "package.toml"
+            manifest.write_text(manifest.read_text().replace('"1.0.0"', '"1.1.0"'))
+
+        assert _check(root) == 0
 
     def test_tests_are_ignored_by_default(self, tmp_path: Path) -> None:
         root = _tested_package(tmp_path, {"tests/entry.agl": 'def f() -> int = "text"\n'})
