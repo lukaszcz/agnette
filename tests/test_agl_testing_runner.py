@@ -6,13 +6,20 @@ FIFOs; a process is known to be gone once a FIFO it held open for writing is at 
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import io
 import os
 import select
+import shutil
+import signal
 import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from agnette.agl import PipelineDriver
 from agnette.agl.diagnostics import Diagnostic
@@ -20,8 +27,8 @@ from agnette.agl.runtime.process_records import Ended, Failed
 from agnette.agl.testing.report import TextReport
 from agnette.agl.testing.runner import (
     LoadedFile,
+    Reported,
     RunSettings,
-    SetupFailure,
     TimedOut,
     Verdict,
     compile_tests,
@@ -32,9 +39,8 @@ from agnette.agm.cli_support.exec_roots import prepare_entry_file
 from tests.agl.isolated_runner import run_callable
 
 _RUN_TIMEOUT = 90.0
-# A test's own limit, for tests that are meant to reach it.
-_SHORT = 0.9
-_GRACE = 0.2
+# Every test's limit. A test meant to overrun it does so by the clock jumping past it.
+_LIMIT = 60.0
 
 # Holds the FIFO ``$ALIVE`` open until killed, having said that it does.
 _HOLD = 'exec 3>"$ALIVE"; echo up >&3; sleep 30'
@@ -63,10 +69,8 @@ def _failure(verdict: Verdict) -> list[object] | None:
             return ["Failed", message]
         case TimedOut(seconds):
             return ["TimedOut", seconds]
-        case SetupFailure(diagnostics):
-            return ["SetupFailure", list(diagnostics)]
-        case error:
-            return [error.type_name, str(error.fields.get("message")), error.line]
+        case Reported(text):
+            return ["Reported", text]
 
 
 def _drain(fifo: int) -> str:
@@ -82,12 +86,64 @@ def _drain(fifo: int) -> str:
         data += chunk
 
 
+def _jump_clock(alive: int, announcements: int, seen: list[bytes]) -> None:
+    """Make this process's monotonic clock jump by the limit once *alive* said ``up`` so often."""
+    real = time.monotonic
+    runner = os.getpid()
+    offset = 0.0
+
+    def clock() -> float:
+        nonlocal offset
+        if os.getpid() == runner and not offset:
+            with contextlib.suppress(BlockingIOError):
+                seen.append(os.read(alive, 4096))
+            if b"".join(seen).count(b"up\n") >= announcements:
+                offset = _LIMIT
+        return real() + offset
+
+    time.monotonic = clock
+
+
+def _interrupt_removal() -> None:
+    """Send this process SIGTERM as it starts removing a tree."""
+    remove = shutil.rmtree
+
+    def rmtree(*args: Any, **kwargs: Any) -> None:
+        os.kill(os.getpid(), signal.SIGTERM)
+        remove(*args, **kwargs)
+
+    shutil.rmtree = rmtree
+
+
+def _keep_work_directories() -> None:
+    """Fail the removal of every ``work`` directory, as if something kept writing into it."""
+    remove = os.rmdir
+
+    def rmdir(path: str, *, dir_fd: int | None = None) -> None:
+        if os.path.basename(path) == "work":
+            raise OSError(errno.ENOTEMPTY, "Directory not empty")
+        remove(path, dir_fd=dir_fd)
+
+    os.rmdir = rmdir
+
+
+def _break_the_interpreter() -> None:
+    """Make every run of a test raise an internal error."""
+
+    def run_test(*args: object, **kwargs: object) -> None:
+        raise ValueError("broken inside")
+
+    setattr(PipelineDriver, "run_test", run_test)
+
+
 def _scenario(
     workdir: Path,
     files: dict[str, str],
     targets: list[str],
     settings: dict[str, Any],
     release: str | None = None,
+    overrun_after: int | None = None,
+    sabotage: str | None = None,
 ) -> dict[str, Any]:
     project = workdir / "project"
     for name, source in files.items():
@@ -99,12 +155,15 @@ def _scenario(
     trees.mkdir()
     os.environ["TMPDIR"] = str(trees)
     tempfile.tempdir = None
-    for name in ("ALIVE", "PING", "PONG"):
+    for name in ("ALIVE", "PING", "PONG", "HOLD"):
         os.mkfifo(workdir / name)
         os.environ[name] = str(workdir / name)
     os.environ["ORDER"] = str(workdir / "order")
     os.environ["RUNNER"] = str(os.getpid())
     alive = os.open(workdir / "ALIVE", os.O_RDONLY | os.O_NONBLOCK)
+    # Processes reading a line of ``$HOLD`` stay until the run is over.
+    hold = os.open(workdir / "HOLD", os.O_RDWR)
+    seen: list[bytes] = []
 
     compilation = compile_tests(resolve_targets(targets, cwd=project, package_root=project), _load)
     out, err = io.StringIO(), io.StringIO()
@@ -119,23 +178,33 @@ def _scenario(
             with open(os.environ["PING"], "w") as fifo:
                 fifo.write("released")
 
+    if overrun_after is not None:
+        _jump_clock(alive, overrun_after, seen)
+    if sabotage == "interrupt-removal":
+        _interrupt_removal()
+    elif sabotage == "keep-work":
+        _keep_work_directories()
+    elif sabotage == "internal-error":
+        _break_the_interpreter()
     interrupted: list[object] = []
     verdicts: tuple[Verdict, ...] = ()
     try:
-        verdicts = run_tests(compilation, RunSettings(grace=_GRACE, **settings), emit)
+        verdicts = run_tests(compilation, RunSettings(**settings), emit)
     except KeyboardInterrupt:
         interrupted = ["KeyboardInterrupt"]
     except SystemExit as exc:
         interrupted = ["SystemExit", exc.code]
     else:
         report.summary(compilation, verdicts)
+    os.write(hold, b"released\n" * 8)
+    order = workdir / "order"
     return {
         "verdicts": {
             verdict.run.test.path[-1]: {
                 "status": verdict.status.value,
                 "failure": _failure(verdict),
                 "blocked": [
-                    [r.kind.value, None if r.location is None else r.location.line]
+                    [r["kind"], None if r["location"] is None else r["location"]["line"]]
                     for r in verdict.blocked
                 ],
                 "output": verdict.output,
@@ -149,7 +218,8 @@ def _scenario(
         "interrupted": interrupted,
         # The compiler keeps a cache of its own in TMPDIR.
         "leftovers": [name for name in os.listdir(trees) if name.startswith("agm-test-")],
-        "alive": _drain(alive),
+        "alive": b"".join(seen).decode() + _drain(alive),
+        "order": order.read_text() if order.exists() else "",
     }
 
 
@@ -158,18 +228,28 @@ def _run(
     files: dict[str, str],
     *targets: str,
     jobs: int = 4,
-    timeout: float = 60.0,
     fail_fast: bool = False,
+    show_output: bool = False,
     release: str | None = None,
+    overrun_after: int | None = None,
+    sabotage: str | None = None,
 ) -> dict[str, Any]:
     args = {
         "files": files,
         "targets": list(targets) or list(files),
-        "settings": {"jobs": jobs, "timeout": timeout, "fail_fast": fail_fast},
+        "settings": {
+            "jobs": jobs,
+            "timeout": _LIMIT,
+            "fail_fast": fail_fast,
+            "show_output": show_output,
+        },
         "release": release,
+        "overrun_after": overrun_after,
+        "sabotage": sabotage,
     }
     result: dict[str, Any] = run_callable(_scenario, tmp_path, args, timeout=_RUN_TIMEOUT).value
-    assert result["leftovers"] == []
+    if sabotage != "keep-work":
+        assert result["leftovers"] == []
     return result
 
 
@@ -225,7 +305,9 @@ def test_only_a_returning_test_passes(tmp_path: Path) -> None:
     }
     failures = {name: verdict["failure"] for name, verdict in result["verdicts"].items()}
     assert failures["passes"] is None
-    assert failures["raises"] == ["AssertionError", "wrong", 13]
+    kind, text = failures["raises"]
+    assert kind == "Reported"
+    assert "AssertionError" in text and "wrong" in text and "suite.agl:13:" in text
     # The process exit, not an error of it: the session's teardown ran on the way out.
     assert failures["exits-zero"] == ["Ended", 0, None]
     assert result["alive"] == "up\n"
@@ -250,12 +332,12 @@ def hangs() -> unit =
 def passes() -> unit = ()
 """
 
-    result = _run(tmp_path, {"suite.agl": source}, timeout=_SHORT)
+    result = _run(tmp_path, {"suite.agl": source}, jobs=1, overrun_after=2)
 
     assert _statuses(result) == {"hangs": "failed", "passes": "passed"}
     hangs = result["verdicts"]["hangs"]
-    assert hangs["failure"] == ["TimedOut", _SHORT]
-    assert hangs["duration"] >= _SHORT
+    assert hangs["failure"] == ["TimedOut", _LIMIT]
+    assert hangs["duration"] >= _LIMIT
     assert "started" in hangs["output"]
     # Both started, and both are gone.
     assert result["alive"] == "up\nup\n"
@@ -309,13 +391,13 @@ def test_a_test_that_cannot_be_set_up_fails(tmp_path: Path) -> None:
 
     result = _run(tmp_path, files, "suite.agl")
 
-    failure = result["verdicts"]["t"]["failure"]
-    assert failure[0] == "SetupFailure"
-    assert "broken companion" in failure[1][0]
+    kind, text = result["verdicts"]["t"]["failure"]
+    assert kind == "Reported"
+    assert "broken companion" in text
     assert "broken companion" in result["report"]
 
 
-def test_an_error_of_the_interpreters_process_fails_the_test(tmp_path: Path) -> None:
+def test_a_python_error_of_a_companion_is_reported_as_an_exception(tmp_path: Path) -> None:
     files = {
         "suite.agl": "extern def probe() -> unit\n\n@test\ndef t() -> unit = probe()\n",
         "suite.py": "def probe() -> None:\n    raise MemoryError('exhausted')\n",
@@ -323,7 +405,76 @@ def test_an_error_of_the_interpreters_process_fails_the_test(tmp_path: Path) -> 
 
     result = _run(tmp_path, files, "suite.agl")
 
-    assert _statuses(result) == {"t": "failed"}
+    kind, text = result["verdicts"]["t"]["failure"]
+    assert kind == "Reported"
+    assert "ExternError" in text and "MemoryError: exhausted" in text
+
+
+def test_an_internal_error_fails_the_test_with_its_traceback(tmp_path: Path) -> None:
+    source = "@test\ndef t() -> unit = ()\n"
+
+    result = _run(tmp_path, {"suite.agl": source}, sabotage="internal-error")
+
+    verdict = result["verdicts"]["t"]
+    kind, message = verdict["failure"]
+    assert kind == "Failed"
+    assert "broken inside" in message
+    assert "Traceback" in verdict["output"]
+
+
+@pytest.mark.parametrize(
+    ("companion", "body", "present"),
+    [
+        (
+            "from agl import AglException, nominals\n\ndef fail() -> None:\n"
+            "    raise AglException(nominals.std.errors.RangeError(message='odd \\udcff'))\n",
+            "  fail()\n",
+            ["RangeError", "odd", "suite.agl:6:"],
+        ),
+        (
+            "def fail() -> None:\n    pass\n",
+            "  var v: json = []\n  var i = 0\n  while i < 20000 do\n    v := [v]\n"
+            '    i := i + 1\n  raise Deep(message = "deep", value = v)\n',
+            ["Deep", "deep", "suite.agl:"],
+        ),
+    ],
+    ids=["lone-surrogate", "deeply-nested-field"],
+)
+def test_an_awkward_exception_keeps_its_type_and_location(
+    tmp_path: Path, companion: str, body: str, present: list[str]
+) -> None:
+    source = (
+        "extern def fail() -> unit\nexception Deep extends Exception\n  value: json\n"
+        f"@test\ndef t() -> unit =\n{body}"
+    )
+
+    result = _run(tmp_path, {"suite.agl": source, "suite.py": companion}, "suite.agl")
+
+    kind, text = result["verdicts"]["t"]["failure"]
+    assert kind == "Reported", text
+    assert all(part in text for part in present), text
+    assert all(part in result["report"] for part in present)
+
+
+def test_an_unterminated_line_survives_a_kill(tmp_path: Path) -> None:
+    files = {
+        "suite.agl": "extern def die() -> unit\n\n@test\ndef t() -> unit = die()\n",
+        "suite.py": "import os\nimport signal\nimport sys\n\ndef die() -> None:\n"
+        "    sys.stdout.write('partial-out ')\n    sys.stderr.write('partial-err')\n"
+        "    os.kill(os.getpid(), signal.SIGKILL)\n",
+    }
+
+    result = _run(tmp_path, files, "suite.agl")
+
+    assert result["verdicts"]["t"]["output"] == "partial-out partial-err"
+
+
+def test_the_output_of_a_passing_test_is_kept_only_to_be_shown(tmp_path: Path) -> None:
+    files = {"suite.agl": '@test\ndef t() -> unit =\n  print "quiet"\n'}
+
+    result = _run(tmp_path, files)
+
+    assert result["verdicts"]["t"]["output"] == ""
 
 
 # ---------------------------------------------------------------------------
@@ -350,7 +501,7 @@ def writes() -> unit =
   ps::wait(ps::fork(shout))
 """
 
-    result = _run(tmp_path, {"suite.agl": source})
+    result = _run(tmp_path, {"suite.agl": source}, show_output=True)
 
     output = result["verdicts"]["writes"]["output"]
     expected = ["from AgL", "from-a-subprocess", "to-stderr", "bad:\ufffd", "from-exec"]
@@ -380,7 +531,7 @@ def first() -> unit =
 def second() -> unit =
 {body}"""
 
-    result = _run(tmp_path, {"suite.agl": source}, jobs=1)
+    result = _run(tmp_path, {"suite.agl": source}, jobs=1, show_output=True)
 
     assert _statuses(result) == {"first": "passed", "second": "passed"}, result["report"]
     first, second = (result["verdicts"][n]["output"].split() for n in ("first", "second"))
@@ -413,7 +564,7 @@ def in-a-fork() -> unit = ps::wait(ps::fork(swallow))
 
     assert _statuses(result) == {"raised": "failed", "caught": "failed", "in-a-fork": "failed"}
     verdicts = result["verdicts"]
-    assert verdicts["raised"]["failure"][0] == "BlockedEffectError"
+    assert "BlockedEffectError" in verdicts["raised"]["failure"][1]
     assert verdicts["caught"]["failure"] is None
     assert verdicts["caught"]["blocked"] == [["agent", 5]]
     assert verdicts["in-a-fork"]["blocked"] == [["agent", 5]]
@@ -483,7 +634,7 @@ def check() -> unit =
 """
     source = "\n".join([case.format(name=name) for name in ("c", "a", "b")] + [check])
 
-    result = _run(tmp_path, {"suite.agl": source}, jobs=1)
+    result = _run(tmp_path, {"suite.agl": source}, jobs=1, show_output=True)
 
     assert result["verdicts"]["check"]["output"].split() == [
         "start-c",
@@ -568,3 +719,119 @@ def interrupts() -> unit =
 
     assert result["interrupted"] == ["KeyboardInterrupt"]
     assert result["alive"] == "up\n"
+
+
+def test_a_detached_process_that_outlives_its_test_does_not_delay_it(tmp_path: Path) -> None:
+    source = """import std/ps
+
+def hold() -> unit =
+  let _ = exec('exec 3>"$ALIVE"; echo up >&3; echo >"$PONG"; read line <"$HOLD"')
+
+@test
+def detaches() -> unit =
+  ps::detach(ps::fork(hold))
+  let _ = exec("cat \\"$PONG\\"")
+"""
+
+    result = _run(tmp_path, {"suite.agl": source})
+
+    assert _statuses(result) == {"detaches": "passed"}, result["report"]
+    assert result["alive"] == "up\n"
+
+
+def test_a_test_killed_while_its_fork_lives_is_reported_by_the_signal(tmp_path: Path) -> None:
+    source = """import std/ps
+
+def hold() -> unit =
+  let _ = exec('exec 3>"$ALIVE"; echo up >&3; echo >"$PONG"; read line <"$HOLD"')
+
+@test
+def killed() -> unit =
+  let _ = ps::fork(hold)
+  let _ = exec("cat \\"$PONG\\"; kill -KILL $PPID")
+"""
+
+    result = _run(tmp_path, {"suite.agl": source})
+
+    assert result["verdicts"]["killed"]["failure"] == ["Ended", None, 9]
+
+
+def test_a_test_slow_to_terminate_does_not_hold_up_the_others(tmp_path: Path) -> None:
+    # On SIGTERM it stays until a test that starts afterwards lets it go.
+    companion = """import os
+import signal
+
+def released_after_term() -> None:
+    def on_term(number: int, frame: object) -> None:
+        with open(os.environ["PONG"], "w") as fifo:
+            fifo.write("terminating")
+        with open(os.environ["PING"]) as fifo:
+            fifo.read()
+        with open(os.environ["ORDER"], "w") as order:
+            order.write("released")
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, on_term)
+    os.write(os.open(os.environ["ALIVE"], os.O_WRONLY), b"up\\n")
+    signal.pause()
+"""
+    source = f"""extern def released_after_term() -> unit
+
+@test
+def slow() -> unit = released_after_term()
+
+@test
+def hangs() -> unit =
+  let _ = exec('{_HOLD}')
+
+@test
+def later() -> unit =
+  let _ = exec("cat \\"$PONG\\"; echo go >\\"$PING\\"")
+"""
+
+    result = _run(
+        tmp_path,
+        {"suite.agl": source, "suite.py": companion},
+        "suite.agl",
+        jobs=2,
+        overrun_after=2,
+    )
+
+    assert _statuses(result) == {"slow": "failed", "hangs": "failed", "later": "passed"}
+    assert result["order"] == "released"
+    assert result["emitted"] == ["slow", "hangs", "later"]
+    assert result["verdicts"]["later"]["duration"] < _LIMIT
+
+
+def test_a_signal_during_the_removal_of_the_files_leaves_none(tmp_path: Path) -> None:
+    source = "@test\ndef t() -> unit = ()\n"
+
+    result = _run(tmp_path, {"suite.agl": source}, sabotage="interrupt-removal")
+
+    assert result["interrupted"] == ["SystemExit", 143]
+
+
+def test_files_that_cannot_be_removed_do_not_lose_the_results(tmp_path: Path) -> None:
+    source = "@test\ndef t() -> unit = ()\n"
+
+    result = _run(tmp_path, {"suite.agl": source}, sabotage="keep-work")
+
+    assert _statuses(result) == {"t": "passed"}
+    assert result["interrupted"] == []
+
+
+@pytest.mark.parametrize("module", ["entry", "imported"])
+def test_a_blocked_effect_is_placed_as_exceptions_are(tmp_path: Path, module: str) -> None:
+    body = 'def reach() -> unit =\n  let _ = ask("hi")\n'
+    test = "@test\ndef t() -> unit =\n  reach()\n"
+    files = (
+        {"suite.agl": f"{body}\n{test}"}
+        if module == "entry"
+        else {"suite.agl": f"import helper::{{reach}}\n{test}", "helper.agl": body}
+    )
+
+    report = _run(tmp_path, files, "suite.agl")["report"]
+
+    blocked = next(line for line in report.splitlines() if "blocked effect" in line)
+    assert ("suite.agl:2:" if module == "entry" else "helper:2:") in blocked
+    assert "<entry>" not in blocked

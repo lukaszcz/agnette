@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.diagnostics import Diagnostic
-from agnette.agl.pipeline import RunError
+from agnette.agl.modules.ids import ENTRY_DISPLAY
 from agnette.agl.runtime.process_records import Ended, Failed
 from agnette.agl.runtime.test_context import EffectKind, Refusal, RefusalSite
 from agnette.agl.syntax.spans import SourceSpan
@@ -19,7 +19,7 @@ from agnette.agl.testing.runner import (
     Compilation,
     Failure,
     FileFailure,
-    SetupFailure,
+    Reported,
     Status,
     TimedOut,
     Verdict,
@@ -47,9 +47,9 @@ def _run(
     return SelectedTest(file, DiscoveredTest(path or ("works",), span, doc, labels), case)
 
 
-def _report(verdict: Verdict, *, show_output: bool = False) -> str:
+def _report(verdict: Verdict) -> str:
     out = io.StringIO()
-    TextReport(out, io.StringIO(), show_output=show_output).verdict(verdict)
+    TextReport(out, io.StringIO()).verdict(verdict)
     return out.getvalue()
 
 
@@ -83,31 +83,32 @@ def test_the_list_names_every_run_in_order(project: Path) -> None:
 
 def test_a_passing_test_is_one_line_with_its_duration(project: Path) -> None:
     run = _run(project / "a.agl", doc="Documented.")
-    verdict = Verdict(run, Status.PASSED, 1.234, output="printed\n")
 
-    [line] = _report(verdict).splitlines()
+    [line] = _report(Verdict(run, Status.PASSED, 1.234)).splitlines()
 
     assert "a.agl::works" in line
     assert "1.23" in line
-    shown = _report(verdict, show_output=True)
+    shown = _report(Verdict(run, Status.PASSED, 1.234, output="printed\n"))
     assert "printed" in shown
     assert "Documented." not in shown
 
 
-def test_a_failure_shows_its_doc_exception_location_and_output(project: Path) -> None:
-    source = project / "tests" / "a.agl"
-    error = RunError("AssertionError", {"message": "not so"}, str(source), 7, 3, standard=True)
+def test_a_failure_shows_its_doc_report_and_output(project: Path) -> None:
+    source = project / "a.agl"
+    failure = Reported("AgL exception: AssertionError: not so at a.agl:7:3")
     verdict = Verdict(
-        _run(source, doc="Checks the sum."), Status.FAILED, 0.5, error, output="one\ntwo\n"
+        _run(source, doc="Checks the sum."), Status.FAILED, 0.5, failure, output="one\ntwo\n"
     )
 
     text = _report(verdict)
 
     assert "Checks the sum." in text
-    assert "AssertionError" in text and "not so" in text
-    assert "tests/a.agl:7:3" in text
+    assert "not so at a.agl:7:3" in text
     assert "one" in text and "two" in text
-    assert str(source) not in text
+
+
+def test_a_file_that_would_read_as_an_option_is_named_as_a_path(project: Path) -> None:
+    assert run_name(_run(project / "-x.agl")) == "./-x.agl::works"
 
 
 @pytest.mark.parametrize(
@@ -117,7 +118,7 @@ def test_a_failure_shows_its_doc_exception_location_and_output(project: Path) ->
         (Ended(3, None), ["3"]),
         (Ended(None, 9), ["9"]),
         (Failed("MemoryError: exhausted"), ["MemoryError: exhausted"]),
-        (SetupFailure(("first problem", "second problem")), ["first problem", "second problem"]),
+        (Reported("first problem\nsecond problem"), ["first problem", "second problem"]),
     ],
 )
 def test_each_kind_of_failure_is_described(
@@ -131,13 +132,23 @@ def test_each_kind_of_failure_is_described(
 
 def test_refused_effects_are_listed_with_their_locations(project: Path) -> None:
     blocked = (
-        Refusal(EffectKind.AGENT, "no agents", RefusalSite("suite", 4, 9)),
-        Refusal(EffectKind.HTTP, "no requests", None),
+        Refusal(
+            kind=EffectKind.AGENT,
+            message="no agents",
+            location=RefusalSite(module="helper", line=4, column=9),
+        ),
+        Refusal(
+            kind=EffectKind.SHELL,
+            message="no commands",
+            location=RefusalSite(module=ENTRY_DISPLAY, line=2, column=3),
+        ),
+        Refusal(kind=EffectKind.HTTP, message="no requests", location=None),
     )
 
     text = _report(Verdict(_run(project / "a.agl"), Status.FAILED, 0.1, blocked=blocked))
 
-    assert "no agents" in text and "suite:4:9" in text
+    assert "no agents" in text and "helper:4:9" in text
+    assert "no commands" in text and "a.agl:2:3" in text
     assert "no requests" in text
 
 

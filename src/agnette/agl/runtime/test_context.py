@@ -66,8 +66,7 @@ _REFUSALS = {
 }
 
 
-@dataclass(frozen=True, slots=True)
-class RefusalSite:
+class RefusalSite(TypedDict):
     """Where a refused effect was performed."""
 
     module: str
@@ -75,39 +74,17 @@ class RefusalSite:
     column: int  # 1-based
 
 
-@dataclass(frozen=True, slots=True)
-class Refusal:
+class Refusal(TypedDict):
     """One refused effect, as logged."""
 
-    kind: EffectKind
+    kind: str  # an ``EffectKind``
     message: str
     location: RefusalSite | None
 
 
-class _SiteRecord(TypedDict):
-    module: str
-    line: int
-    column: int
-
-
-class _Record(TypedDict):
-    kind: str
-    message: str
-    location: _SiteRecord | None
-
-
-def _refusal(record: _Record) -> Refusal:
-    site = record["location"]
-    return Refusal(
-        EffectKind(record["kind"]),
-        record["message"],
-        None if site is None else RefusalSite(site["module"], site["line"], site["column"]),
-    )
-
-
 def read_refusals(blocked_log: Path) -> tuple[Refusal, ...]:
     """The effects a :class:`TestContext` logging to *blocked_log* refused, in order."""
-    return tuple(_refusal(cast("_Record", json.loads(r))) for r in read_records(blocked_log))
+    return tuple(cast("Refusal", json.loads(record)) for record in read_records(blocked_log))
 
 
 class TestContext:
@@ -217,12 +194,12 @@ class TestContext:
         *location* is where the effect is performed; by default, the active extern call.
         """
         site, module = self._user_site(location or active_call_location())
-        place: _SiteRecord | None = (
+        place: RefusalSite | None = (
             None
             if site is None or module is None
             else {"module": module.display(), "line": site.start_line, "column": site.start_col}
         )
-        record: _Record = {"kind": kind, "message": message, "location": place}
+        record: Refusal = {"kind": kind, "message": message, "location": place}
         append_record(self._blocked_log, json.dumps(record).encode())
         return make_builtin_exception("BlockedEffectError", message, nominals=self._nominals)
 

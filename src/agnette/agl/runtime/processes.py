@@ -2,7 +2,9 @@
 
 Eval-free: the host forks a child that runs a callable returning bytes and transports what
 the child delivers; it knows nothing about AgL values. A child never returns into the
-caller's stack: every path ends in ``os._exit`` or a re-raised signal.
+caller's stack: every path ends in ``os._exit`` or a re-raised signal. The pipe a child
+delivers on belongs to its process, not to a host: a fork by any host closes it in the new
+child, so it stays open only as long as the process that owns it.
 
 A child delivers one framed record on a private pipe (tag, length, body), so a truncated
 record is detectable; a complete record wins over the exit status. A child closes its pipe
@@ -15,10 +17,12 @@ interrupt then propagates promptly, from a blocking call only, and never parts a
 chunk or a reaping from its status. Completion predicates avoid generators: short-circuit
 finalization can swallow signal-handler exceptions.
 
-*Lifetime.* Terminating processes sends SIGTERM to each child and its group, keeps draining
-and reaping until one shared deadline, then SIGKILLs the stragglers; an interrupt meanwhile
-SIGKILLs at once. That kill is owned by a generator, so it runs even if CPython skips the
-terminating frame's handlers. Process groups remain targets after their leaders are reaped.
+*Lifetime.* Terminating processes sends SIGTERM to each child and its group and sets one
+shared deadline, after which whichever wait is running SIGKILLs the stragglers.
+:meth:`ProcessHost.start_termination` returns at once; the other terminations wait until then,
+and an interrupt of their wait SIGKILLs at once. That kill is owned by a generator, so it runs
+even if CPython skips the terminating frame's handlers. Process groups remain targets after
+their leaders are reaped.
 :meth:`ProcessHost.scope` terminates the processes forked inside it when
 left by an exception, and :meth:`ProcessHost.end` settles or terminates all of them. A child
 tears down the same way before it exits, with half its parent's grace period, so it ends its
@@ -90,6 +94,8 @@ _TERMINATING = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 TERMINATION_GRACE = 10.0
 # Group members can exit without writing to an attached outcome pipe.
 _GROUP_POLL_INTERVAL = 0.05
+# The write end of the pipe this process delivers its record on, if a host forked it.
+_outcome_fd: int | None = None
 
 
 class ProcessHostError(Exception):
@@ -226,6 +232,8 @@ class _Entry:
     decoded: object = None
     has_decoded: bool = False
     group_pending: bool = True
+    # When it was reaped (``time.monotonic``).
+    reaped_at: float = 0.0
 
     @property
     def done(self) -> bool:
@@ -325,10 +333,10 @@ class ProcessHost:
         self._entries: dict[str, _Entry] = {}
         # The entries not reaped yet: a wait visits these only, however many have finished.
         self._unfinished: dict[str, _Entry] = {}
+        # Entries sent SIGTERM, each with the time at which a wait SIGKILLs what remains.
+        self._terminating: dict[str, tuple[_Entry, float]] = {}
         self._detached: list[int] = []
         self._reporter = reporter
-        # In a child: the write end of the pipe it delivers its record on.
-        self._outcome_fd: int | None = None
         # In a child: the last terminating signal received, while its interrupt is in flight.
         self._received_signal: int | None = None
         # In a child: set once it is past the last point where an interrupt may unwind it.
@@ -440,6 +448,7 @@ class ProcessHost:
         """Kill *entry*'s child and its process group, reap it, and forget it."""
         del self._entries[entry.id]
         del self._unfinished[entry.id]
+        self._terminating.pop(entry.id, None)
         _signal(entry)
         _close_pipe(entry)
         os.waitpid(entry.pid, 0)
@@ -572,13 +581,15 @@ class ProcessHost:
         inherited = list(self._entries.values())
         self._entries.clear()
         self._unfinished.clear()
+        self._terminating.clear()
         self._detached.clear()
         for entry in inherited:
             _close_pipe(entry)
         os.close(read_fd)
-        if self._outcome_fd is not None:
-            os.close(self._outcome_fd)
-        self._outcome_fd = write_fd
+        global _outcome_fd
+        if _outcome_fd is not None:
+            os.close(_outcome_fd)
+        _outcome_fd = write_fd
 
     def _on_terminate(self, number: int, frame: FrameType | None) -> None:
         if self._leaving:
@@ -657,6 +668,7 @@ class ProcessHost:
             _close_pipe(entry)
             del self._entries[id]
             self._unfinished.pop(id, None)
+            self._terminating.pop(id, None)
 
     # -- termination, scopes, session end -----------------------------------
 
@@ -673,6 +685,26 @@ class ProcessHost:
         self._terminate(entries)
         for entry in entries:
             entry.consumed = True
+
+    def start_termination(self, *ids: str) -> None:
+        """:meth:`terminate` *ids* without waiting for them.
+
+        SIGTERM goes out now; SIGKILL goes to what remains after the grace period, from
+        whichever later wait of this host is running then. :meth:`terminate` and :meth:`end`
+        wait for the termination to be over, keeping its deadline. Detaching a process first
+        abandons its termination.
+        """
+        self._reap_detached()
+        entries = [self._entry(id) for id in ids]
+        with held_signals():
+            self._signal_termination(entries)
+            for entry in entries:
+                entry.consumed = True
+
+    def reaped_at(self, id: str) -> float:
+        """Block until process *id* has finished; return when it was reaped (``time.monotonic``)."""
+        self.settle(id)
+        return self._entries[id].reaped_at
 
     @contextmanager
     def scope(self) -> Iterator[None]:
@@ -750,13 +782,30 @@ class ProcessHost:
         generator: it runs even when CPython skips this frame's handlers.
         """
         with cleanup_on_failure(functools.partial(self._kill, entries), label="process kill"):
-            targets = [entry for entry in entries if not entry.done or _group_exists(entry)]
-            done = self._all_done(targets, groups=True)
-            for entry in targets:
+            targets = self._signal_termination(entries)
+            self._pump(self._all_done(targets, groups=True))
+
+    def _signal_termination(self, entries: Sequence[_Entry]) -> list[_Entry]:
+        """Send SIGTERM once to what is left of *entries*, under one new deadline; return that."""
+        targets = [entry for entry in entries if not entry.done or _group_exists(entry)]
+        deadline = time.monotonic() + self._grace
+        for entry in targets:
+            if entry.id not in self._terminating:
+                self._terminating[entry.id] = (entry, deadline)
                 _signal(entry, signal.SIGTERM)
-            self._pump(done, time.monotonic() + self._grace)
-        if not done():
-            self._kill(targets)
+        return targets
+
+    def _kill_overdue(self) -> None:
+        """Kill the terminating processes past their deadline; forget those that are over."""
+        now = time.monotonic()
+        overdue = []
+        for id, (entry, deadline) in list(self._terminating.items()):
+            over = entry.done and not _group_exists(entry)
+            if over or deadline <= now:
+                del self._terminating[id]
+                if not over:
+                    overdue.append(entry)
+        self._kill(overdue)
 
     def _kill(self, targets: Sequence[_Entry]) -> None:
         """SIGKILL pending groups and unreaped children, then reap the children.
@@ -790,7 +839,8 @@ class ProcessHost:
 
         With a *deadline* (``time.monotonic`` seconds), it also returns when that has passed,
         after reading what children that have exited by then left in their pipes.
-        Bounded polls recheck groups whose members have no attached outcome pipe.
+        Terminating processes past their deadline are killed meanwhile. Bounded polls recheck
+        groups whose members have no attached outcome pipe.
 
         Signals are taken only in the wait's blocking calls (see :func:`signal_wakeup`), where
         any of them wakes it, so a Python handler that raises interrupts the wait at once and
@@ -808,15 +858,22 @@ class ProcessHost:
             poller = select.poll()
             for fd in running:
                 poller.register(fd, select.POLLIN)
-            while not done():
+            while True:
+                self._kill_overdue()
+                for fd in [fd for fd, entry in running.items() if entry.done]:
+                    poller.unregister(fd)
+                    del running[fd]
+                if done():
+                    break
                 if deadline is not None and time.monotonic() >= deadline:
                     ready = [fd for fd, _ in poller.poll(0) if _has_exited(running[fd].pid)]
                     if not ready:
                         break
                 else:
                     poll_deadline = deadline
-                    if deadline is not None:
-                        poll_deadline = min(deadline, time.monotonic() + _GROUP_POLL_INTERVAL)
+                    if deadline is not None or self._terminating:
+                        recheck = time.monotonic() + _GROUP_POLL_INTERVAL
+                        poll_deadline = recheck if deadline is None else min(deadline, recheck)
                     ready = wakeup.poll(poller, poll_deadline) or []
                 for fd in ready:
                     entry = running[fd]
@@ -836,6 +893,7 @@ class ProcessHost:
         _close_pipe(entry)
         unheld(functools.partial(_await_exit, entry))
         _, status = os.waitpid(entry.pid, 0)
+        entry.reaped_at = time.monotonic()
         entry.result = classify(entry.buffer, status)
         del self._unfinished[entry.id]
         entry.buffer.clear()

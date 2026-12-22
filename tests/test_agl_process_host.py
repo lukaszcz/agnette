@@ -2449,6 +2449,44 @@ def test_terminating_a_process_ends_it_by_sigterm_then_sigkill_and_spares_finish
     }
 
 
+def _start_terminating(workdir: Path) -> dict[str, Any]:
+    ready, gate, other_ready, other_gate = _Gate(), _Gate(), _Gate(), _Gate()
+    with _host(grace=0.2) as host:
+        stubborn = host.fork(_stubborn(ready, gate), ())
+        abandoned = host.fork(_stubborn(other_ready, other_gate), ())
+        ready.wait()
+        other_ready.wait()
+        host.start_termination(stubborn.id, abandoned.id)
+        running = not _is_reaped(stubborn.pid)
+        host.detach(abandoned.id)
+        # A wait for it sees the deadline through.
+        started = time.monotonic()
+        finished = host.reaped_at(stubborn.id)
+        outcome = _show(host.outcome(stubborn.id))
+        spared = not _is_reaped(abandoned.pid)
+        other_gate.open()
+        os.waitpid(abandoned.pid, 0)
+    return {
+        "running": running,
+        "outcome": outcome,
+        "spared": spared,
+        "stamped": started <= finished <= time.monotonic(),
+    }
+
+
+def test_a_started_termination_is_completed_by_later_waits_unless_abandoned(
+    tmp_path: Path,
+) -> None:
+    report = run_callable(_start_terminating, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert report == {
+        "running": True,
+        "outcome": ["E", None, signal.SIGKILL],
+        "spared": True,
+        "stamped": True,
+    }
+
+
 def _host_session_grace(workdir: Path) -> dict[str, Any]:
     ready, gate = _Gate(), _Gate()
     host = HostSession(AgentDispatcherSessionHost(None), fallback_debug=lambda: False, grace=0.2)
@@ -2602,7 +2640,9 @@ def _termination_cut_short_by_a_jump_monitor(workdir: Path) -> dict[str, Any]:
         ready.wait()
         with (
             mock.patch.object(processes, "kill_group", kill_group),
-            monitoring(ProcessHost._terminate.__code__, {sys.monitoring.events.JUMP: jumped}),
+            monitoring(
+                ProcessHost._signal_termination.__code__, {sys.monitoring.events.JUMP: jumped}
+            ),
             pytest.raises(KeyboardInterrupt),
         ):
             host.terminate(stubborn.id)
@@ -2615,7 +2655,7 @@ def _termination_cut_short_by_a_jump_monitor(workdir: Path) -> dict[str, Any]:
 def test_a_termination_unwound_by_a_jump_monitor_still_kills_the_children(
     tmp_path: Path,
 ) -> None:
-    """CPython skips the terminating frame's handlers for an exception from a jump callback."""
+    """An exception from a jump callback skips the handlers of the frame that signals."""
     report = run_callable(
         _termination_cut_short_by_a_jump_monitor, tmp_path, timeout=RUN_TIMEOUT
     ).value

@@ -30,7 +30,7 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 `runtime/processes.py` is the eval-free `ProcessHost` behind `std/ps`: `os.fork`ed children (forking requires a single Python thread) that run a callable and report an opaque outcome over a private pipe. It knows no AgL values.
 
-- **Lifetime.** A child leads its own process group. Termination signals the group, drains until a shared deadline, then kills stragglers; a child tears down its own children the same way with half the grace, so descendants end within the parent's deadline. `scope()` terminates the processes forked inside it when it exits by an exception.
+- **Lifetime.** A child leads its own process group. Termination signals the group, drains until a shared deadline, then kills stragglers; a child tears down its own children the same way with half the grace, so descendants end within the parent's deadline. `scope()` terminates the processes forked inside it when it exits by an exception. `start_termination` begins one without waiting; later waits complete it.
 - **Session end.** `end` either settles — awaiting attached processes and reporting unconsumed failures — or terminates them.
 - **Fork participants** (`runtime/fork_participants.py`) extend a fork with other services' state: stdio flushing, companion state ([ffi.md](ffi.md)), and agent-session ownership ([../../agents.md](../../agents.md)).
 - **Signals** are held across ownership changes and taken only in blocking waits ([../../core.md](../../core.md)).

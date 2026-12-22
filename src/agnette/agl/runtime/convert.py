@@ -216,7 +216,7 @@ def json_excerpt(instance: object) -> str:
     """Return the JSON-shaped *instance* as bounded one-line JSON text.
 
     A non-finite decimal, or host data with no JSON form (a TOML date), is
-    spelled as itself.
+    spelled as itself; a value too deeply nested to spell is only said to be so.
     """
     if isinstance(instance, Decimal) and not instance.is_finite():
         return str(instance)
@@ -224,6 +224,8 @@ def json_excerpt(instance: object) -> str:
         text = dumps_exact(cast(JsonShaped, instance), indent=None)
     except TypeError:
         text = str(instance)
+    except RecursionError:
+        text = "<nested too deeply>"
     return bounded(text, limit=_INSTANCE_LIMIT)
 
 

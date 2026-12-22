@@ -11,31 +11,30 @@ A test's files live in a directory of its own: ``work/`` (its working directory)
 
 from __future__ import annotations
 
-import json
+import io
 import os
+import signal
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+import traceback
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
-from decimal import Decimal
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import TypedDict, cast
 
 from agnette.agl.diagnostics import Diagnostic, format_diagnostic
 from agnette.agl.pipeline import (
     DiscoveredSuite,
     PipelineDriver,
     PreparedProgram,
-    RunError,
     RunResult,
 )
 from agnette.agl.runtime.fork_participants import StdioFlushParticipant
 from agnette.agl.runtime.process_records import Delivered, Ended, Failed, Outcome
 from agnette.agl.runtime.processes import TERMINATION_GRACE, Disposition, ProcessHost
-from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
 from agnette.agl.runtime.test_context import Refusal, TestContext, read_refusals
 from agnette.agl.testing.selection import (
     SelectedTest,
@@ -47,6 +46,7 @@ from agnette.agl.testing.selection import (
 from agnette.core import fs
 from agnette.core.cleanup import preserve_primary_error
 from agnette.core.process import terminating_signals_exit
+from agnette.core.signals import held_signals
 
 __all__ = [
     "Compilation",
@@ -54,8 +54,8 @@ __all__ = [
     "FileFailure",
     "LoadFile",
     "LoadedFile",
+    "Reported",
     "RunSettings",
-    "SetupFailure",
     "Status",
     "TimedOut",
     "Verdict",
@@ -136,20 +136,22 @@ class RunSettings:
     """How tests are run.
 
     ``jobs`` tests run at a time. Each has ``timeout`` seconds from its fork, and ``grace``
-    seconds to end between SIGTERM and SIGKILL.
+    seconds to end between SIGTERM and SIGKILL. Verdicts of passing tests keep their output
+    only with ``show_output``.
     """
 
     jobs: int
     timeout: float
     fail_fast: bool = False
     grace: float = TERMINATION_GRACE
+    show_output: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class SetupFailure:
-    """A test that could not be set up, as its formatted diagnostics."""
+class Reported:
+    """A failure the test process reported: an uncaught exception, or set-up diagnostics."""
 
-    diagnostics: tuple[str, ...]
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,9 +161,8 @@ class TimedOut:
     seconds: float
 
 
-# Why a test failed: an uncaught AgL exception, its set-up, its timeout, or
-# how its process ended instead of reporting.
-type Failure = RunError | SetupFailure | TimedOut | Ended | Failed
+# Why a test failed: what it reported, its timeout, or how its process ended instead.
+type Failure = Reported | TimedOut | Ended | Failed
 
 
 class Status(Enum):
@@ -177,7 +178,8 @@ class Verdict:
     """One selected test's result.
 
     A failed test has a ``failure``, refused effects in ``blocked``, or both. ``output`` is
-    what the test's processes wrote to standard output and error.
+    what the test's processes wrote to standard output and error, if kept
+    (:class:`RunSettings`).
     """
 
     run: SelectedTest
@@ -198,19 +200,31 @@ def run_tests(
     included) nothing more starts, running tests are terminated, and the unfinished are
     ``NOT_RUN``.
 
-    The process must be single-threaded. SIGTERM and SIGHUP raise ``SystemExit`` meanwhile;
-    no test process or temporary file outlives the call.
+    The process must be single-threaded. SIGTERM and SIGHUP raise ``SystemExit`` meanwhile.
+    Before returning, the call terminates the tests' process groups and removes their files;
+    processes that left their group (``setsid``, detaching) can outlive it, and what they
+    keep writing to may stay behind.
     """
-    with (
-        terminating_signals_exit(),
-        tempfile.TemporaryDirectory(prefix="agm-test-") as tree,
-    ):
+    with terminating_signals_exit(), _temporary_tree() as tree:
         host = ProcessHost(grace=settings.grace)
         host.register(StdioFlushParticipant())
         with preserve_primary_error(
             partial(host.end, Disposition.TERMINATE), label="test process cleanup"
         ):
-            return _Schedule(compilation, settings, emit, host, Path(tree).resolve()).run()
+            return _Schedule(compilation, settings, emit, host, tree).run()
+
+
+@contextmanager
+def _temporary_tree() -> Iterator[Path]:
+    """A new directory, removed on exit as far as it can be; no signal parts either step."""
+    with held_signals() as unheld:
+        tree = tempfile.TemporaryDirectory(prefix="agm-test-", ignore_cleanup_errors=True)
+        try:
+            signal.pthread_sigmask(signal.SIG_SETMASK, unheld)
+            yield Path(tree.name).resolve()
+        finally:
+            with held_signals():
+                tree.cleanup()
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,16 +253,23 @@ class _Schedule:
         self._tree = tree
         self._verdicts: dict[int, Verdict] = {}
         self._emitted = 0
+        # The tests holding a job, and those past their deadline that are still ending.
         self._running: dict[str, _Running] = {}
+        self._overrun: dict[str, _Running] = {}
         self._started = 0
         self._stopped = settings.fail_fast and bool(compilation.failures)
 
     def run(self) -> tuple[Verdict, ...]:
-        while not self._stopped and (self._running or self._started < len(self._runs)):
-            while len(self._running) < self._settings.jobs and self._started < len(self._runs):
-                self._start()
+        while True:
+            if self._stopped:
+                self._host.start_termination(*self._running)
+                self._running.clear()
+            else:
+                while len(self._running) < self._settings.jobs and self._started < len(self._runs):
+                    self._start()
+            if not (self._running or self._overrun):
+                break
             self._await()
-        self._host.terminate(*self._running)
         for index, run in enumerate(self._runs):
             if index not in self._verdicts:
                 self._record(index, Verdict(run, Status.NOT_RUN))
@@ -262,7 +283,6 @@ class _Schedule:
         for name in ("", "work", "tmp"):
             (directory / name).mkdir(exist_ok=True)
         (directory / _OUTPUT).touch()
-        started = time.monotonic()
         info = self._host.fork(
             partial(
                 _run_in_child,
@@ -273,50 +293,54 @@ class _Schedule:
             ),
             (),
         )
-        self._running[info.id] = _Running(index, directory, started)
+        self._running[info.id] = _Running(index, directory, time.monotonic())
 
     def _await(self) -> None:
-        """Wait until a test ends or overruns, then record every one that has."""
+        """Wait until a test ends or overruns; record the ended, start ending the overrun."""
         timeout = self._settings.timeout
-        ids = list(self._running)
-        self._host.settle_any(ids, min(r.started + timeout for r in self._running.values()))
+        pending = [*self._running, *self._overrun]
+        deadlines = (running.started + timeout for running in self._running.values())
+        self._host.settle_any(pending, min(deadlines, default=None))
         now = time.monotonic()
-        finished = [id for id in ids if self._host.settle_any([id], now) is not None]
-        overrun = [
-            id for id in ids if id not in finished and self._running[id].started + timeout <= now
-        ]
-        self._host.terminate(*overrun)
-        for id in (*finished, *overrun):
-            running = self._running.pop(id)
-            outcome: Outcome | None = None
-            if id in finished:
-                outcome = self._host.outcome(id)
-                # Whatever the test left in its process group goes with it.
-                self._host.terminate(id)
-            self._host.detach(id)
-            verdict = self._verdict(running, outcome, now - running.started)
-            self._record(running.index, verdict)
-            if self._settings.fail_fast and verdict.status is Status.FAILED:
-                self._stopped = True
+        while pending and (index := self._host.settle_any(pending, now)) is not None:
+            self._finish(pending.pop(index))
+        for id, running in list(self._running.items()):
+            if running.started + timeout <= now:
+                self._host.start_termination(id)
+                self._overrun[id] = self._running.pop(id)
+
+    def _finish(self, id: str) -> None:
+        """Record the test whose process *id* has finished."""
+        overrun = self._overrun.pop(id, None)
+        running = overrun or self._running.pop(id)
+        duration = self._host.reaped_at(id) - running.started
+        outcome: Outcome | None = None
+        if overrun is None and duration <= self._settings.timeout:
+            outcome = self._host.outcome(id)
+        # Whatever the test left in its process group goes with it.
+        self._host.start_termination(id)
+        verdict = self._verdict(running, outcome, duration)
+        self._record(running.index, verdict)
+        if self._settings.fail_fast and verdict.status is Status.FAILED:
+            self._stopped = True
 
     def _verdict(self, running: _Running, outcome: Outcome | None, duration: float) -> Verdict:
         """The verdict of a test that ended with *outcome*, ``None`` if it overran."""
         failure: Failure | None
         if outcome is None:
             failure = TimedOut(self._settings.timeout)
-        elif isinstance(outcome, Delivered):
-            failure = _decode_result(outcome.payload)
-        else:
+        elif not isinstance(outcome, Delivered):
             failure = outcome
+        elif outcome.payload:
+            failure = Reported(outcome.payload.decode())
+        else:
+            failure = None
         blocked = read_refusals(running.directory / _BLOCKED)
-        return Verdict(
-            self._runs[running.index],
-            Status.PASSED if failure is None and not blocked else Status.FAILED,
-            duration,
-            failure,
-            blocked,
-            (running.directory / _OUTPUT).read_bytes().decode(errors="replace"),
-        )
+        status = Status.PASSED if failure is None and not blocked else Status.FAILED
+        output = ""
+        if status is Status.FAILED or self._settings.show_output:
+            output = (running.directory / _OUTPUT).read_bytes().decode(errors="replace")
+        return Verdict(self._runs[running.index], status, duration, failure, blocked, output)
 
     def _record(self, index: int, verdict: Verdict) -> None:
         self._verdicts[index] = verdict
@@ -325,29 +349,38 @@ class _Schedule:
             self._emitted += 1
 
 
-def _test_context(directory: Path) -> TestContext:
-    """The context of the test whose directory is *directory*."""
-    return TestContext(directory / _BLOCKED)
-
-
 def _run_in_child(
     compiled: _CompiledFile, run: SelectedTest, directory: Path, grace: float
 ) -> bytes:
-    """Run *run* in the forked process it has to itself; return its encoded result."""
+    """Run *run* in the forked process it has to itself; return its failure's report, or nothing."""
     _redirect_output(directory / _OUTPUT)
     # Python caches the temporary directory, so set its cache along with ``TMPDIR``.
     tempfile.tempdir = str(directory / "tmp")
     os.environ["TMPDIR"] = tempfile.tempdir
-    result = compiled.driver.run_test(
-        compiled.suite,
-        run.test,
-        case=run.case,
-        context=_test_context(directory),
-        grace=grace,
-        process_environment=dict(os.environ),
-        before_execution=partial(os.chdir, directory / "work"),
-    )
-    return _encode_result(result)
+    origin = Path.cwd()
+    try:
+        result = compiled.driver.run_test(
+            compiled.suite,
+            run.test,
+            case=run.case,
+            context=TestContext(directory / _BLOCKED),
+            grace=grace,
+            process_environment=dict(os.environ),
+            before_execution=partial(os.chdir, directory / "work"),
+        )
+        # The report names files as seen from here.
+        os.chdir(origin)
+        return _failure_report(result).encode(errors="replace")
+    except Exception:
+        traceback.print_exc()
+        raise
+
+
+def _failure_report(result: RunResult) -> str:
+    """What *result* says went wrong; empty for a test that returned."""
+    if result.error is not None:
+        return result.error.to_message()
+    return "\n".join(format_diagnostic(diagnostic) for diagnostic in result.diagnostics)
 
 
 def _redirect_output(path: Path) -> None:
@@ -356,63 +389,11 @@ def _redirect_output(path: Path) -> None:
     os.dup2(sink, 1)
     os.dup2(sink, 2)
     os.close(sink)
-    # Line-buffered, so lines stay in order with those subprocesses write.
-    sys.stdout = open(1, "w", buffering=1, encoding="utf-8", closefd=False)
-    sys.stderr = open(
-        2, "w", buffering=1, encoding="utf-8", errors="backslashreplace", closefd=False
-    )
+    sys.stdout = _write_through(1, "strict")
+    sys.stderr = _write_through(2, "backslashreplace")
 
 
-class _EncodedError(TypedDict):
-    """A :class:`~agnette.agl.pipeline.RunError` as delivered."""
-
-    type_name: str
-    fields: dict[str, object]
-    source: str | None
-    line: int | None
-    col: int | None
-    notes: list[str]
-    standard: bool
-
-
-class _EncodedResult(TypedDict):
-    """A child's result: at most one of the two says why the test failed."""
-
-    error: _EncodedError | None
-    diagnostics: list[str]
-
-
-def _encode_result(result: RunResult) -> bytes:
-    """*result*'s failure, if any, as JSON."""
-    error = result.error
-    encoded: dict[str, JsonShaped] = {
-        "error": None
-        if error is None
-        else {
-            "type_name": error.type_name,
-            "fields": cast("dict[str, JsonShaped]", error.fields),
-            "source": error.source,
-            "line": error.line,
-            "col": error.col,
-            "notes": list(error.notes),
-            "standard": error.standard,
-        },
-        "diagnostics": [format_diagnostic(diagnostic) for diagnostic in result.diagnostics],
-    }
-    return dumps_exact(encoded, indent=None).encode()
-
-
-def _decode_result(payload: bytes) -> Failure | None:
-    """The failure :func:`_encode_result` encoded, ``None`` for a test that returned."""
-    result: _EncodedResult = json.loads(payload, parse_float=Decimal)
-    if (error := result["error"]) is not None:
-        return RunError(
-            type_name=error["type_name"],
-            fields=error["fields"],
-            source=error["source"],
-            line=error["line"],
-            col=error["col"],
-            notes=tuple(error["notes"]),
-            standard=error["standard"],
-        )
-    return SetupFailure(tuple(result["diagnostics"])) if result["diagnostics"] else None
+def _write_through(fd: int, errors: str) -> io.TextIOWrapper:
+    """A text stream that holds nothing back: it keeps order with subprocesses, and survives."""
+    raw = io.FileIO(fd, "w", closefd=False)
+    return io.TextIOWrapper(raw, encoding="utf-8", errors=errors, write_through=True)

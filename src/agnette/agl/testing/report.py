@@ -8,11 +8,11 @@ from collections.abc import Sequence
 from typing import TextIO
 
 from agnette.agl.diagnostics import format_diagnostic
-from agnette.agl.pipeline import RunError
+from agnette.agl.modules.ids import ENTRY_DISPLAY
 from agnette.agl.testing.runner import (
     Compilation,
     Failure,
-    SetupFailure,
+    Reported,
     Status,
     TimedOut,
     Verdict,
@@ -29,7 +29,10 @@ _INDENT = "    "
 
 def run_name(run: SelectedTest) -> str:
     """The name of *run*, quoted for the shell: a target selecting it from this directory."""
-    name = f"{display_path(run.file)}::{'::'.join(run.test.path)}"
+    file = display_path(run.file)
+    if file.startswith("-"):
+        file = f"./{file}"  # not an option
+    name = f"{file}::{'::'.join(run.test.path)}"
     if run.case is not None:
         labels = run.test.case_labels
         assert labels is not None
@@ -42,25 +45,19 @@ def _indented(text: str, prefix: str = _INDENT) -> list[str]:
 
 
 def _failure_text(failure: Failure) -> str:
-    if isinstance(failure, RunError):
-        return failure.to_message()
-    if isinstance(failure, SetupFailure):
-        return "\n".join(failure.diagnostics)
+    if isinstance(failure, Reported):
+        return failure.text
     if isinstance(failure, TimedOut):
         return f"timed out after {failure.seconds:g}s"
     return f"the test process {failure.describe()}"
 
 
 class TextReport:
-    """Writes a run's report to *out*, and what is not part of it to *err*.
+    """Writes a run's report to *out*, and what is not part of it to *err*."""
 
-    With *show_output*, passing tests show their output too; failing ones always do.
-    """
-
-    def __init__(self, out: TextIO, err: TextIO, *, show_output: bool = False) -> None:
+    def __init__(self, out: TextIO, err: TextIO) -> None:
         self._out = out
         self._err = err
-        self._show_output = show_output
 
     def compilation(self, compilation: Compilation) -> None:
         """Report warnings, targets that matched nothing, and files that did not compile."""
@@ -91,12 +88,14 @@ class TextReport:
             if verdict.failure is not None:
                 lines.extend(_indented(_failure_text(verdict.failure)))
             for refusal in verdict.blocked:
-                text = f"blocked effect: {refusal.message}"
-                if (site := refusal.location) is not None:
-                    text += f" (at {site.module}:{site.line}:{site.column})"
+                text = f"blocked effect: {refusal['message']}"
+                if (site := refusal["location"]) is not None:
+                    module = site["module"]
+                    if module == ENTRY_DISPLAY:
+                        module = display_path(verdict.run.file)
+                    text += f" (at {module}:{site['line']}:{site['column']})"
                 lines.extend(_indented(text))
-        shown = verdict.status is Status.FAILED or self._show_output
-        if shown and verdict.output:
+        if verdict.output:
             lines.append(f"{_INDENT}output:")
             lines.extend(_indented(verdict.output, f"{_INDENT}| "))
         self._write(self._out, lines)
