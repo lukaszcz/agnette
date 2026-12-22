@@ -379,6 +379,12 @@ def use(session: Session) -> text = session.ask("child")
 def use-default() -> text = Session::default().ask("child default")
 
 def refused(session: Session) -> bool = raised(fn() => session.ask::[text]("no")) is SessionError
+
+def operation-refused(child: ps::Process[text]) -> text =
+  try
+    ps::wait(child)
+  catch SessionError as e =>
+    e.operation
 """
     body = (
         _ECHO
@@ -389,6 +395,7 @@ let _ = default.ask("parent")
 let child = ps::fork(fn() => use(carried), sessions = [carried])
 assert-eq(ps::wait(child), "reply to child")
 assert(ps::wait(ps::fork(fn() => refused(left))))
+assert-eq(operation-refused(ps::fork(fn() => use(left))), "ask")
 assert-eq(ps::wait(ps::fork(use-default, sessions = [default])), "reply to child default")
 assert-eq(ps::wait(ps::fork(use-default)), "reply to child default")
 let ids = calls.all().map(.session)

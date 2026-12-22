@@ -21,6 +21,8 @@ from typer.main import get_command
 import agnette.agm.cli as cli
 import agnette.agm.cli_support.args as cli_args
 import agnette.agm.commands.test as test_command
+from agnette.agl.parser import parser
+from agnette.agl.syntax.spans import SourceId
 from tests._agl_helpers import write_sandbox_home
 from tests._agl_testing_helpers import fake_claude
 from tests._package_helpers import write_file, write_installed_package
@@ -237,6 +239,24 @@ class TestRunning:
 
         assert ran.code == 1
         assert "tests/a.agl::adds" in ran.out.splitlines()
+
+    @pytest.mark.parametrize("source", [_PASSING, _TABBED, "def (\n"])
+    def test_a_selected_file_is_parsed_once(
+        self, demo: Path, monkeypatch: pytest.MonkeyPatch, source: str
+    ) -> None:
+        file = write_file(demo / "tests" / "a.agl", source)
+        parse = parser.parse_program_seeded
+        parsed: list[str] = []
+
+        def counting(text: str, *, start_id: int, source: SourceId) -> object:
+            parsed.append(source.label)
+            return parse(text, start_id=start_id, source=source)
+
+        monkeypatch.setattr(parser, "parse_program_seeded", counting)
+
+        _main(["test", "--list", "tests", "tests/a.agl"])
+
+        assert parsed.count(str(file.resolve())) == 1
 
     @pytest.mark.parametrize("shown", [False, True])
     def test_show_output_shows_what_passing_tests_print(
@@ -647,16 +667,15 @@ def test_arguments_reach_the_command(
     assert recorded == [expected]
 
 
-def test_closed_standard_descriptors_do_not_disturb_a_run(demo: Path) -> None:
+@pytest.mark.parametrize("closing", ["<&-", ">&-", "<&- >&- 2>&-"])
+def test_closed_standard_descriptors_do_not_disturb_a_run(demo: Path, closing: str) -> None:
     write_file(
         demo / "tests" / "a.agl",
         _PRINTS + '\n@test\ndef execs() -> unit =\n  let _ = exec "true"\n',
     )
     command = [sys.executable, "-c", "from agnette.agm.main import main; main()", "test"]
 
-    ran = subprocess.run(
-        ["sh", "-c", 'exec "$@" <&- >&- 2>&-', "sh", *command], timeout=_RUN_TIMEOUT
-    )
+    ran = subprocess.run(["sh", "-c", f'exec "$@" {closing}', "sh", *command], timeout=_RUN_TIMEOUT)
 
     assert ran.returncode == 0
 

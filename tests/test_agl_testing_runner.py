@@ -24,6 +24,7 @@ import pytest
 
 from agnette.agl import PipelineDriver
 from agnette.agl.diagnostics import Diagnostic
+from agnette.agl.pipeline import ParsedEntry
 from agnette.agl.runtime.process_records import Ended, Failed
 from agnette.agl.testing.report import TextReport
 from agnette.agl.testing.runner import (
@@ -52,10 +53,10 @@ _HOLD = 'exec 3>"$ALIVE"; echo up >&3; sleep 30'
 # ---------------------------------------------------------------------------
 
 
-def _load(file: Path, source: str) -> LoadedFile | Sequence[Diagnostic]:
+def _load(file: Path, parsed: ParsedEntry) -> LoadedFile | Sequence[Diagnostic]:
     if file.name.startswith("refused"):
         return (Diagnostic("refused by the host"),)
-    prepared = prepare_entry_file(file, source, module_paths=[], no_stdlib=False)
+    prepared = prepare_entry_file(file, parsed.source, module_paths=[], no_stdlib=False)
     assert prepared is not None
     return LoadedFile(PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None), prepared)
 
@@ -205,6 +206,8 @@ def _scenario(
         _interrupt_removal()
     elif sabotage == "keep-work":
         _keep_work_directories()
+    elif sabotage == "old-pwd":
+        os.environ["OLDPWD"] = str(workdir)
     elif sabotage == "internal-error":
         _break_the_interpreter()
     interrupted: list[object] = []
@@ -534,6 +537,38 @@ def writes() -> unit =
     expected = ["from AgL", "from-a-subprocess", "to-stderr", "bad:\ufffd", "from-exec"]
     positions = [output.index(part) for part in [*expected, "from a fork"]]
     assert positions == sorted(positions)
+
+
+def test_the_environment_names_the_working_directory_of_the_test(tmp_path: Path) -> None:
+    source = """import std/env
+import std/os
+import std/test::*
+
+@test
+def agrees() -> unit =
+  assert-eq(env::getenv("PWD"), os::cwd())
+  assert-eq(env::getenv?("OLDPWD"), None)
+  assert-eq(exec::[text]("pwd -L; pwd -P").lines(), [os::cwd(), os::cwd()])
+"""
+
+    result = _run(tmp_path, {"suite.agl": source}, sabotage="old-pwd")
+
+    assert _statuses(result) == {"agrees": "passed"}, result["report"]
+
+
+def test_a_forked_process_nobody_awaits_is_warned_of_by_its_place(tmp_path: Path) -> None:
+    source = """import std/ps
+
+def fail() -> unit = raise Abort(message = "child")
+
+@test
+def forgets() -> unit =
+  let _ = ps::fork(fail)
+"""
+
+    result = _run(tmp_path, {"suite.agl": source}, show_output=True)
+
+    assert "suite.agl:7:" in result["verdicts"]["forgets"]["output"]
 
 
 def test_each_test_starts_from_fresh_state(tmp_path: Path) -> None:

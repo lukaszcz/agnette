@@ -117,7 +117,8 @@ def session_error_value(error: SessionHostError, nominals: "BuiltinNominals") ->
         "SessionError",
         error.message,
         nominals=nominals,
-        fields={"operation": TextValue(error.operation)},
+        # A plain string: an enum member could not cross to another process.
+        fields={"operation": TextValue(str(error.operation))},
     )
 
 

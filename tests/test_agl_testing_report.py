@@ -62,7 +62,8 @@ def test_a_name_is_a_target_selecting_the_run(project: Path) -> None:
 
     assert argument == "tests/time.agl::scope::parses[it's [1]]"
     [target] = resolve_targets([argument], cwd=project, package_root=None)
-    assert (target.files, target.path, target.label) == ((file,), ("scope", "parses"), "it's [1]")
+    assert (list(target.files), target.path) == ([file], ("scope", "parses"))
+    assert target.label == "it's [1]"
 
 
 def test_a_file_outside_the_current_directory_is_named_in_full(project: Path) -> None:
@@ -176,6 +177,21 @@ def test_compilation_problems_are_reported(project: Path) -> None:
     assert "broken.agl:2:5" in out.getvalue() and "type mismatch" in out.getvalue()
     assert "suspicious" in err.getvalue()
     assert "nothing.agl::gone" in err.getvalue()
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_text_the_output_cannot_encode_is_escaped(project: Path, encoding: str) -> None:
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding=encoding)
+    run = _run(project / "d\udcff.agl")
+
+    TextReport(out, io.StringIO()).verdict(
+        Verdict(run, Status.FAILED, failure=Reported("caf\xe9 \u2192 b"))
+    )
+
+    text = raw.getvalue().decode(encoding)
+    assert "d\\udcff.agl::works" in text
+    assert ("caf\xe9 \u2192 b" if encoding == "utf-8" else "caf\xe9 \\u2192 b") in text
 
 
 @pytest.mark.parametrize("broken", [0, 2])

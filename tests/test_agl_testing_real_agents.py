@@ -342,6 +342,33 @@ assert(raised(fn() => AgentClaude().ask::[text]("a")) is BlockedEffectError)
     assert not log.exists()
 
 
+@pytest.mark.parametrize("use", ["session.reset()", 'session.set-name("n")', "session.stats()"])
+def test_within_a_handler_no_operation_reaches_a_real_session(
+    use: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = RpcStub(tmp_path, monkeypatch)
+    header = f"""def answer(session: Session, call: AgentCall) -> text =
+  assert(raised(fn() => {use}) is BlockedEffectError)
+  session.close()
+  "faked"
+"""
+
+    outcome = _run(
+        tmp_path,
+        """allow-real-agents()
+let session = Session::open(AgentPi("p", "m", "t"))
+let _ = session.ask("a")
+let _ = fake-agent(answer(session, ?))
+assert-eq(AgentClaude().ask::[text]("b"), "faked")
+""",
+        header=_HEADER + header,
+    )
+
+    assert outcome == (None, ["agent"])
+    [pid] = stub.pids()
+    assert_exited(pid)
+
+
 @pytest.mark.parametrize(
     "fork",
     ["session.fork()", "ps::fork(fn() => (), sessions = [session])"],

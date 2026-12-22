@@ -28,6 +28,7 @@ from pathlib import Path
 from agnette.agl.diagnostics import Diagnostic, format_diagnostic
 from agnette.agl.pipeline import (
     DiscoveredSuite,
+    ParsedEntry,
     PipelineDriver,
     PreparedProgram,
     RunResult,
@@ -44,7 +45,6 @@ from agnette.agl.testing.selection import (
     select_tests,
     target_files,
 )
-from agnette.core import fs
 from agnette.core.cleanup import preserve_primary_error
 from agnette.core.heap import resume_collection
 from agnette.core.process import terminating_signals_exit
@@ -79,9 +79,9 @@ class LoadedFile:
     prepared: PreparedProgram
 
 
-# Loads one file from its canonical path and source, with that file's own module roots; or
+# Loads one file from its canonical path and parsed source, with that file's own module roots; or
 # returns why it cannot, as if it did not compile (diagnostics already reported may be left out).
-type LoadFile = Callable[[Path, str], LoadedFile | Sequence[Diagnostic]]
+type LoadFile = Callable[[Path, ParsedEntry], LoadedFile | Sequence[Diagnostic]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,11 +113,9 @@ def compile_tests(targets: Sequence[Target], load: LoadFile) -> Compilation:
     files: dict[Path, _CompiledFile] = {}
     failures: list[FileFailure] = []
     warnings: list[Diagnostic] = []
-    for file in target_files(targets):
-        try:
-            source = fs.read_text(file)
-        except (OSError, UnicodeDecodeError) as exc:
-            failures.append(FileFailure(file, (Diagnostic(f"cannot read the file: {exc}"),)))
+    for file, source in target_files(targets).items():
+        if isinstance(source, Diagnostic):
+            failures.append(FileFailure(file, (source,)))
             continue
         loaded = load(file, source)
         if not isinstance(loaded, LoadedFile):
@@ -372,6 +370,8 @@ def _run_in_child(
     # Python caches the temporary directory, so set its cache along with ``TMPDIR``.
     tempfile.tempdir = str(directory / "tmp")
     os.environ["TMPDIR"] = tempfile.tempdir
+    os.environ["PWD"] = str(directory / "work")
+    os.environ.pop("OLDPWD", None)
     try:
         result = compiled.driver.run_test(
             compiled.suite,

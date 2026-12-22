@@ -53,7 +53,10 @@ def _failure_text(failure: Failure) -> str:
 
 
 class TextReport:
-    """Writes a run's report to *out*, and what is not part of it to *err*."""
+    """Writes a run's report to *out*, and what is not part of it to *err*.
+
+    Characters a stream cannot encode are written as backslash escapes.
+    """
 
     def __init__(self, out: TextIO, err: TextIO) -> None:
         self._out = out
@@ -117,6 +120,7 @@ class TextReport:
         self._write(self._out, [", ".join(parts)])
 
     def _write(self, stream: TextIO, lines: Sequence[str]) -> None:
+        encoding = stream.encoding or "utf-8"
         for line in lines:
-            print(line, file=stream)
+            print(line.encode(encoding, "backslashreplace").decode(encoding), file=stream)
         stream.flush()

@@ -1238,8 +1238,8 @@ the test ends.
   [`BlockedEffectError`](../agl/reference/exceptions.md#blockedeffecterror) and fails the test
   even if it catches the exception.
 - Opening, forking, resetting and closing a fake session sends nothing and is not blocked. A
-  session stays fake or real as it was opened; forking a real one runs the agent CLI, and is
-  refused within a handler.
+  session stays fake or real as it was opened; within a handler, every operation on a real one
+  but closing it is refused.
 - After `allow-real-agents`, agent calls use the host's [agent](#agent-defaults) and agent
   sandbox configuration.
 - A sandboxed `exec` of the test is confined by the [sandbox settings files](run.md), without

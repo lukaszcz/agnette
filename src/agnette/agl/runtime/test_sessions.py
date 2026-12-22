@@ -226,13 +226,13 @@ class TestSessionHost(SessionHost):
         return self._owner(handle).output_schema(handle, agent, schema)
 
     def reset(self, handle: str) -> None:
-        self._owner(handle).reset(handle)
+        self._unsuspended(handle).reset(handle)
 
     def set_name(self, handle: str, name: str) -> None:
-        self._owner(handle).set_name(handle, name)
+        self._unsuspended(handle).set_name(handle, name)
 
     def stats(self, handle: str) -> SessionStats:
-        return self._owner(handle).stats(handle)
+        return self._unsuspended(handle).stats(handle)
 
     def snapshot(self, handle: str) -> SessionSnapshot:
         return self._owner(handle).snapshot(handle)

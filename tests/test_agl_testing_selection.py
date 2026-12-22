@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.parser import parser
-from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.agl.testing.selection import (
@@ -39,7 +37,7 @@ def _package(directory: Path) -> Path:
 
 
 def _files(root: Path, *texts: str, package_root: Path | None = None) -> tuple[Path, ...]:
-    return target_files(resolve_targets(texts, cwd=root, package_root=package_root))
+    return tuple(target_files(resolve_targets(texts, cwd=root, package_root=package_root)))
 
 
 def _test(*path: str, cases: tuple[str, ...] | None = None) -> DiscoveredTest:
@@ -162,22 +160,6 @@ class TestFiles:
 
         assert _files(root, "dir") == (deep,)
         assert _files(root, "dir/deep.agl") == (deep,)
-
-    def test_compiling_a_selected_file_does_not_parse_it_again(
-        self, root: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _write(root / "real" / "a.agl")
-        (root / "alias").symlink_to(root / "real", target_is_directory=True)
-        (file,) = _files(root, "alias")
-
-        def parse_again(*args: object, **kwargs: object) -> None:
-            raise AssertionError("the file was parsed again")
-
-        monkeypatch.setattr(parser, "parse_program_seeded", parse_again)
-
-        parsed = PipelineDriver.parse_entry(file.read_text(encoding="utf-8"), entry_path=file)
-
-        assert parsed.program is not None
 
     def test_files_are_ordered_by_target_and_listed_once(self, root: Path) -> None:
         first = _write(root / "dir" / "a.agl")

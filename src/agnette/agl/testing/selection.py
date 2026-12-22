@@ -1,20 +1,20 @@
 """Command-line targets: the files they name, and the tests and cases they select.
 
-A host resolves the targets, compiles their files (:func:`target_files`), then selects
-among the tests discovered in those that compiled (:func:`select_tests`).
+A host resolves the targets, which parses the files, compiles these (:func:`target_files`), then
+selects among the tests discovered in those that compiled (:func:`select_tests`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from agnette.agl.attributes import TEST_ATTRIBUTE
-from agnette.agl.diagnostics import AglError
-from agnette.agl.modules.loader import parse_entry_module
+from agnette.agl.diagnostics import AglError, Diagnostic
+from agnette.agl.pipeline import ParsedEntry, PipelineDriver
 from agnette.agl.recursion import frontend_recursion_boundary
-from agnette.agl.syntax.nodes import Attribute
+from agnette.agl.syntax.nodes import Attribute, Program
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.core import fs
@@ -26,6 +26,7 @@ __all__ = [
     "Selection",
     "Target",
     "TargetError",
+    "TestSource",
     "resolve_targets",
     "select_tests",
     "target_files",
@@ -35,16 +36,20 @@ _MODULE_SUFFIX = ".agl"
 _PATH_MARKER = f"{_MODULE_SUFFIX}::"
 
 
+# A test file parsed as an entry, or why it cannot be read.
+type TestSource = ParsedEntry | Diagnostic
+
+
 class TargetError(Exception):
     """A command-line target that names no tests to look for."""
 
 
 @dataclass(frozen=True, slots=True)
 class Target:
-    """One resolved target: the canonical files it names and what it selects in them."""
+    """One resolved target: the files it names, by canonical path, and what it selects in them."""
 
     text: str
-    files: tuple[Path, ...]
+    files: Mapping[Path, TestSource]
     path: tuple[str, ...] = ()  # empty selects every test
     label: str | None = None
 
@@ -77,22 +82,23 @@ def resolve_targets(
 
     A file, named or found, is kept if it carries ``@test`` anywhere, validly placed or
     not, or if it cannot be read or parsed (too deeply nested included), so that compiling
-    it says why. Symbolic links count as the files they lead to.
+    it says why. It is read and parsed once, however many targets name it. Symbolic links count
+    as the files they lead to.
 
     Raises ``TargetError`` for no target outside a package, a malformed target, a target
     that is neither a directory nor an ``.agl`` file, and a named file that is not kept.
     """
+    sources = _Sources()
     if texts:
-        return tuple(_resolve(text, cwd) for text in texts)
+        return tuple(_resolve(text, cwd, sources) for text in texts)
     if package_root is None:
         raise TargetError("no target given, and the current directory is not in a package")
-    return (Target(str(package_root), _search(package_root.resolve())),)
+    return (Target(str(package_root), _search(package_root.resolve(), sources)),)
 
 
-def target_files(targets: Sequence[Target]) -> tuple[Path, ...]:
+def target_files(targets: Sequence[Target]) -> dict[Path, TestSource]:
     """The files of *targets*, each once, in the order of their first target."""
-    files: dict[Path, None] = dict.fromkeys(file for target in targets for file in target.files)
-    return tuple(files)
+    return {file: source for target in targets for file, source in target.files.items()}
 
 
 def select_tests(
@@ -128,7 +134,7 @@ def _matching_cases(target: Target, test: DiscoveredTest) -> Iterator[int | None
         yield from (i for i, label in enumerate(test.case_labels) if label == target.label)
 
 
-def _resolve(text: str, cwd: Path) -> Target:
+def _resolve(text: str, cwd: Path, sources: _Sources) -> Target:
     """Parse ``PATH``, ``FILE.agl::SCOPE::NAME`` or ``FILE.agl::SCOPE::NAME[LABEL]``."""
     file_text, marker, selector = text.partition(_PATH_MARKER)
     path: tuple[str, ...] = ()
@@ -147,30 +153,54 @@ def _resolve(text: str, cwd: Path) -> Target:
         raise TargetError("a target cannot be empty")
     location = (cwd / file_text).resolve()
     if fs.is_dir(location) and not marker:
-        return Target(text, _search(location))
+        return Target(text, _search(location, sources))
     if location.suffix != _MODULE_SUFFIX or not fs.is_file(location):
         expected = "an .agl file" if marker else "a directory or an .agl file"
         raise TargetError(f"'{text}': not {expected}")
-    if not _may_hold_tests(location):
+    files = sources.test_files([location])
+    if not files:
         raise TargetError(f"'{text}': the file declares no test")
-    return Target(text, (location,), path, label)
+    return Target(text, files, path, label)
 
 
-def _search(directory: Path) -> tuple[Path, ...]:
+def _search(directory: Path, sources: _Sources) -> dict[Path, TestSource]:
     """The canonical test files under *directory*, or under its ``tests/`` if it is a package."""
     if is_package(directory):
         directory /= TEST_TREE_DIRNAME
     found = (file.resolve() for file in sorted(iter_module_files(directory)))
-    return tuple(file for file in found if file.suffix == _MODULE_SUFFIX and _may_hold_tests(file))
+    return sources.test_files(file for file in found if file.suffix == _MODULE_SUFFIX)
 
 
-def _may_hold_tests(file: Path) -> bool:
-    """Whether compiling *file* is needed to find its tests or to report what is wrong with it.
+class _Sources:
+    """The files looked at for one resolution, each read and parsed once."""
 
-    So it is when the file cannot be read or parsed, or anything in it carries ``@test``,
-    misplaced or not. *file* is canonical and parsed as an entry, which its compilation
-    then reuses.
-    """
+    def __init__(self) -> None:
+        # ``None`` for a file without tests.
+        self._seen: dict[Path, TestSource | None] = {}
+
+    def test_files(self, files: Iterable[Path]) -> dict[Path, TestSource]:
+        """Those of the canonical *files* to compile: to find tests, or to report what is wrong."""
+        found: dict[Path, TestSource] = {}
+        for file in files:
+            if file not in self._seen:
+                self._seen[file] = _test_source(file)
+            if (source := self._seen[file]) is not None:
+                found[file] = source
+        return found
+
+
+def _test_source(file: Path) -> TestSource | None:
+    """The canonical *file*, or ``None`` if it parses and carries no ``@test``, even misplaced."""
+    try:
+        text = fs.read_text(file)
+    except (OSError, UnicodeDecodeError) as exc:
+        return Diagnostic(f"cannot read the file: {exc}")
+    parsed = PipelineDriver.parse_entry(text, entry_path=file)
+    return parsed if parsed.program is None or _carries_test(parsed.program) else None
+
+
+def _carries_test(program: Program) -> bool:
+    """Whether a ``@test`` is anywhere in *program*, or it is too deeply nested to tell."""
     marked: list[Attribute] = []
 
     def collect(node: object) -> None:
@@ -178,9 +208,8 @@ def _may_hold_tests(file: Path) -> bool:
             marked.append(node)
 
     try:
-        source = fs.read_text(file)
         with frontend_recursion_boundary():
-            walk(parse_entry_module(source, entry_path=file).program, collect)
-    except (OSError, UnicodeDecodeError, AglError):
+            walk(program, collect)
+    except AglError:
         return True
     return bool(marked)

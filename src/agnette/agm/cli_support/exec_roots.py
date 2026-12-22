@@ -210,16 +210,6 @@ def print_warnings(warnings: tuple[str, ...]) -> None:
         print(f"warning: {warning}", file=sys.stderr)
 
 
-def prepare_rooted_entry(
-    entry_path: Path, source: str, *, roots: RootSet, no_stdlib: bool
-) -> PreparedProgram:
-    """Parse, load, and scope-resolve *source* as the entry *entry_path* under *roots*."""
-    from agnette.agl import PipelineDriver
-
-    parsed = PipelineDriver.parse_entry(source, entry_path=entry_path)
-    return PipelineDriver.prepare_parsed_entry(parsed, roots=roots, default_stdlib=not no_stdlib)
-
-
 def prepare_entry_file(
     entry_path: Path, source: str, *, module_paths: list[str], no_stdlib: bool
 ) -> PreparedProgram | None:
@@ -228,6 +218,8 @@ def prepare_entry_file(
     Uses the effective module roots of the current invocation; returns ``None``
     after reporting an invalid roots configuration.
     """
+    from agnette.agl import PipelineDriver
+
     ctx = current_config_context()
     exec_roots = effective_exec_roots_or_none(
         entry_path=entry_path,
@@ -238,4 +230,7 @@ def prepare_entry_file(
     )
     if exec_roots is None:
         return None
-    return prepare_rooted_entry(entry_path, source, roots=exec_roots.roots, no_stdlib=no_stdlib)
+    parsed = PipelineDriver.parse_entry(source, entry_path=entry_path)
+    return PipelineDriver.prepare_parsed_entry(
+        parsed, roots=exec_roots.roots, default_stdlib=not no_stdlib
+    )

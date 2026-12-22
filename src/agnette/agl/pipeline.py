@@ -1314,7 +1314,7 @@ class PipelineDriver:
         """
         from agnette.agl.ir.program import ValueDescriptors
         from agnette.agl.runtime.arguments import diagnose_process_environment
-        from agnette.agl.runtime.trace import noop_trace
+        from agnette.agl.runtime.trace import TraceStore
         from agnette.agl.standard_decoders import StandardEngineDecoders
 
         prepared = suite.prepared
@@ -1322,6 +1322,8 @@ class PipelineDriver:
         executable = cast("ExecutableProgram", suite.executable)
         self._cached_executable_program(executable, resolved)
         host_env = self.host_environment()
+        # Writes nothing, but locates call sites.
+        trace = TraceStore(path=None, sources=executable.sources)
 
         def failure(diagnostics: list[Diagnostic]) -> RunResult:
             return RunResult(
@@ -1360,6 +1362,7 @@ class PipelineDriver:
                 get_sandbox_context=host_env.get_sandbox_context,
                 resolve_agent_spec=sessions.resolve_agent_spec,
                 resolve_agent_sandbox=sessions.resolve_agent_sandbox,
+                trace=trace,
                 extern_registry=host_env.extern_registry,
                 process_environment=process_environment,
             )
@@ -1370,9 +1373,7 @@ class PipelineDriver:
                     arguments=() if values is None else (values[cast(int, case)],),
                 )
 
-        return self._evaluation_result(
-            executable, evaluate, trace=noop_trace(), warnings=suite.warnings
-        )
+        return self._evaluation_result(executable, evaluate, trace=trace, warnings=suite.warnings)
 
     def _wire_externs_or_fail(
         self,

@@ -40,7 +40,6 @@ from agnette.agl.testing.runner import (
 from agnette.agl.testing.selection import TargetError, resolve_targets
 from agnette.agm.cli_support.args import TestArgs
 from agnette.agm.cli_support.exec_roots import (
-    prepare_rooted_entry,
     print_warnings,
     try_effective_exec_roots,
 )
@@ -62,6 +61,7 @@ from agnette.sandbox.prepare import SandboxContext
 
 if TYPE_CHECKING:
     from agnette.agl.modules.roots import RootSet
+    from agnette.agl.pipeline import ParsedEntry
     from agnette.agl.warning_policy import WarningPolicy
     from agnette.packages.model import PackageInfo
 
@@ -95,7 +95,7 @@ def run(args: TestArgs, *, warning_policy: "WarningPolicy | None" = None) -> Non
     # Each file has its own roots, so their warnings repeat.
     reported: set[str] = set()
 
-    def load(file: Path, source: str) -> LoadedFile | Sequence[Diagnostic]:
+    def load(file: Path, parsed: ParsedEntry) -> LoadedFile | Sequence[Diagnostic]:
         exec_roots = try_effective_exec_roots(
             entry_path=file,
             module_paths=args.module_paths,
@@ -117,7 +117,9 @@ def run(args: TestArgs, *, warning_policy: "WarningPolicy | None" = None) -> Non
                 warning_policy=warning_policy,
                 real_agents=real_agents,
             ),
-            prepare_rooted_entry(file, source, roots=roots, no_stdlib=args.no_stdlib),
+            PipelineDriver.prepare_parsed_entry(
+                parsed, roots=roots, default_stdlib=not args.no_stdlib
+            ),
         )
 
     compilation = compile_tests(targets, load)
