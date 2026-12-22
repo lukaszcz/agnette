@@ -299,6 +299,9 @@ class TestRunning:
             ["--timeout", "-1"],
             ["--timeout", "nan"],
             ["--timeout", "inf"],
+            ["--timeout", "10x"],
+            ["--timeout", "0m"],
+            ["--timeout", "9999999999h"],
             ["--warning", "nonsense"],
             ["--unknown"],
         ],
@@ -617,14 +620,14 @@ class TestRequirements:
         (
             [
                 *("x.agl", "y", "-I", "a", "--module-path", "b", "--no-stdlib", "--jobs", "3"),
-                *("--timeout", "1.5", "--fail-fast", "--show-output", "--list"),
+                *("--timeout", "1.5m", "--fail-fast", "--show-output", "--list"),
             ],
             cli_args.TestArgs(
                 targets=["x.agl", "y"],
                 module_paths=["a", "b"],
                 no_stdlib=True,
                 jobs=3,
-                timeout=1.5,
+                timeout=90.0,
                 fail_fast=True,
                 show_output=True,
                 list_only=True,

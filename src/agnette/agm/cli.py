@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from threading import TIMEOUT_MAX
 from typing import TYPE_CHECKING, NoReturn, Protocol, cast
 
 import typer
@@ -51,6 +50,7 @@ from agnette.agm.parser import (
     print_help_for_command_path,
     print_overview,
 )
+from agnette.core.parse import InvalidTimeoutError, parse_positive_timeout
 
 if TYPE_CHECKING:
     from agnette.agl.runtime.types import ProgramDeclInfo
@@ -923,10 +923,10 @@ def test_cmd(
     jobs: int | None = typer.Option(
         None, "--jobs", metavar="N", min=1, help="Run N tests at a time."
     ),
-    timeout: float = typer.Option(
-        60.0,
+    timeout: str = typer.Option(
+        "60",
         "--timeout",
-        metavar="SECONDS",
+        metavar="DURATION",
         help="Limit each test's wall-clock time.",
     ),
     fail_fast: bool = typer.Option(False, "--fail-fast", help="Stop after the first failure."),
@@ -937,8 +937,10 @@ def test_cmd(
     _help: bool = _help_option(),
 ) -> None:
     del _help
-    if not 0 < timeout <= TIMEOUT_MAX:
-        exit_with_usage_error(["test"], "error: --timeout expects a positive number of seconds")
+    try:
+        seconds = parse_positive_timeout(timeout)
+    except InvalidTimeoutError as exc:
+        exit_with_usage_error(["test"], f"error: invalid --timeout {exc.value!r}: {exc.problem}")
     # Imported lazily: pulls in the AgL DSL and the test runner.
     import agnette.agm.commands.test as test_command
     from agnette.agm.cli_support.warning_levels import flag_warning_policy
@@ -949,7 +951,7 @@ def test_cmd(
             module_paths=module_paths,
             no_stdlib=no_stdlib,
             jobs=jobs,
-            timeout=timeout,
+            timeout=seconds,
             fail_fast=fail_fast,
             show_output=show_output,
             list_only=list_only,

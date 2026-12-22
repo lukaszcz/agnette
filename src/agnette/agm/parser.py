@@ -297,7 +297,7 @@ _HELP_TEXTS: dict[str, str] = {
     + _TEST_WARNING_ROW
     + textwrap.dedent("""\
           --jobs N               Run N tests at a time (default: the CPU count).
-          --timeout SECONDS      Time limit per test (default: 60).
+          --timeout DURATION     Time limit per test, such as 30, 10m or 2h (default: 60).
           --fail-fast            Stop after the first failure.
           --show-output          Show the output of passing tests too.
           --list                 List the selected tests without running them.

@@ -1150,7 +1150,7 @@ agm test 'tests/time.agl::parses-durations[1h]'       # one case
 ```
 
 ```text
-agm test [-I DIR]... [--no-stdlib] [--warning NAME=LEVEL]... [--jobs N] [--timeout SECONDS]
+agm test [-I DIR]... [--no-stdlib] [--warning NAME=LEVEL]... [--jobs N] [--timeout DURATION]
          [--fail-fast] [--show-output] [--list] [TARGET...]
 ```
 
@@ -1254,7 +1254,7 @@ the test ends.
 | `--no-stdlib` | As for [`agm exec`](#modules-and-warnings), per file. |
 | `--warning NAME=LEVEL` | Set a warning's level over the default (repeatable); `[warnings]` does not apply. A `deny`-level warning is an error. |
 | `--jobs N` | Run `N` tests at a time (default: the CPU count). |
-| `--timeout SECONDS` | Wall-clock limit per test, a positive number (default: 60). A test exceeding it is terminated with the processes it started. |
+| `--timeout DURATION` | Wall-clock limit per test: a positive number of seconds, or a number with unit `s`, `m` or `h`, such as `10m` (default: 60). A test exceeding it is terminated with the processes it started. |
 | `--fail-fast` | After the first failure, a file that does not compile included, start no more tests and terminate the running ones. |
 | `--show-output` | Show the output of passing tests; failing tests always show theirs. |
 | `--list` | List the selected tests instead of running them. |
