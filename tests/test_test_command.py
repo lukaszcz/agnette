@@ -269,6 +269,16 @@ class TestRunning:
         assert ran.code == 0, ran
         assert ("said by the test" in ran.out) is shown
 
+    def test_quiet_names_only_the_tests_that_fail(self, tmp_path: Path, demo: Path) -> None:
+        write_file(demo / "tests" / "a.agl", _PASSING)
+        write_file(demo / "tests" / "b.agl", _FAILING)
+
+        ran = _forking(tmp_path, "--quiet")
+
+        assert ran.code == 1
+        assert ran.out.splitlines()[0] == ".F"
+        assert _verdicts(ran) == ["FAIL tests/b.agl::breaks"]
+
     def test_fail_fast_starts_nothing_after_a_failure(self, tmp_path: Path, demo: Path) -> None:
         write_file(demo / "tests" / "a.agl", _FAILING)
         write_file(demo / "tests" / "b.agl", _PASSING)
@@ -640,7 +650,8 @@ class TestRequirements:
         (
             [
                 *("x.agl", "y", "-I", "a", "--module-path", "b", "--no-stdlib", "--jobs", "3"),
-                *("--timeout", "1.5m", "--fail-fast", "--show-output", "--list"),
+                *("--timeout", "1.5m", "--fail-fast", "--show-output", "--quiet"),
+                "--list",
             ],
             cli_args.TestArgs(
                 targets=["x.agl", "y"],
@@ -650,6 +661,7 @@ class TestRequirements:
                 timeout=90.0,
                 fail_fast=True,
                 show_output=True,
+                quiet=True,
                 list_only=True,
             ),
         ),

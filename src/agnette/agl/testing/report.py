@@ -1,4 +1,4 @@
-"""The text report of a test run."""
+"""The text reports of a test run."""
 
 from __future__ import annotations
 
@@ -21,9 +21,11 @@ from agnette.agl.testing.selection import SelectedTest
 from agnette.core.path import display_path
 from agnette.util.text import counted
 
-__all__ = ["TextReport", "run_name"]
+__all__ = ["ProgressReport", "TextReport", "run_name"]
 
 _LABELS = {Status.PASSED: "PASS", Status.FAILED: "FAIL", Status.NOT_RUN: "NOT RUN"}
+_MARKS = {Status.PASSED: ".", Status.FAILED: "F", Status.NOT_RUN: "-"}
+_MARKS_PER_LINE = 80
 _INDENT = "    "
 
 
@@ -124,3 +126,31 @@ class TextReport:
         for line in lines:
             print(line.encode(encoding, "backslashreplace").decode(encoding), file=stream)
         stream.flush()
+
+
+class ProgressReport(TextReport):
+    """A report with one character per test, naming only failed tests and those with kept output.
+
+    Their details follow the characters, before the summary.
+    """
+
+    def __init__(self, out: TextIO, err: TextIO) -> None:
+        super().__init__(out, err)
+        self._marks = 0
+
+    def verdict(self, verdict: Verdict) -> None:
+        """Report one test: its character."""
+        if self._marks and self._marks % _MARKS_PER_LINE == 0:
+            self._out.write("\n")
+        self._out.write(_MARKS[verdict.status])
+        self._out.flush()
+        self._marks += 1
+
+    def summary(self, compilation: Compilation, verdicts: Sequence[Verdict]) -> None:
+        """Report the failures and kept output among *verdicts*, then the counts."""
+        if self._marks:
+            self._out.write("\n")
+        for verdict in verdicts:
+            if verdict.status is Status.FAILED or verdict.output:
+                super().verdict(verdict)
+        super().summary(compilation, verdicts)

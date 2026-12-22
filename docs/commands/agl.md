@@ -1153,7 +1153,7 @@ agm test 'tests/time.agl::parses-durations[1h]'       # one case
 
 ```text
 agm test [-I DIR]... [--no-stdlib] [--warning NAME=LEVEL]... [--jobs N] [--timeout DURATION]
-         [--fail-fast] [--show-output] [--list] [TARGET...]
+         [--fail-fast] [--show-output] [--quiet] [--list] [TARGET...]
 ```
 
 A test passes if its function returns. Test assertions come from `std/test`: `assert`,
@@ -1259,6 +1259,7 @@ the test ends.
 | `--timeout DURATION` | Wall-clock limit per test: a positive number of seconds, or a number with unit `s`, `m` or `h`, such as `10m` (default: 60). A test exceeding it is terminated with the processes it started. |
 | `--fail-fast` | After the first failure, a file that does not compile included, start no more tests and terminate the running ones. |
 | `--show-output` | Show the output of passing tests; failing tests always show theirs. |
+| `--quiet` | Show progress as one character per test, and name only failures (see [the report](#report-and-exit-codes)). |
 | `--list` | List the selected tests instead of running them. |
 
 ### Report and exit codes
@@ -1268,6 +1269,9 @@ and duration. A failure adds the test's `@doc`, the exception or cause, its loca
 test's output. A summary ends the report. Files that did not compile are reported first;
 warnings and unmatched targets go to stderr. A warning or error that several files share is
 reported once.
+
+With `--quiet`, each test is one character instead: `.` passed, `F` failed, `-` not run. The
+failures follow in full, and with `--show-output` the passing tests that printed something.
 
 | Code | Meaning |
 |------|---------|

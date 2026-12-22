@@ -300,6 +300,8 @@ _HELP_TEXTS: dict[str, str] = {
           --timeout DURATION     Time limit per test, such as 30, 10m or 2h (default: 60).
           --fail-fast            Stop after the first failure.
           --show-output          Show the output of passing tests too.
+          --quiet                Show progress as one character per test, and
+                                 name only failures.
           --list                 List the selected tests without running them.
 
         Exit codes:

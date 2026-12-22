@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 
 from agnette.agl import PipelineDriver
 from agnette.agl.diagnostics import Diagnostic
-from agnette.agl.testing.report import TextReport
+from agnette.agl.testing.report import ProgressReport, TextReport
 from agnette.agl.testing.runner import (
     LoadedFile,
     RunSettings,
@@ -124,7 +124,7 @@ def run(args: TestArgs, *, warning_policy: "WarningPolicy | None" = None) -> Non
 
     compilation = compile_tests(targets, load)
     selection = compilation.selection
-    report = TextReport(sys.stdout, sys.stderr)
+    report = (ProgressReport if args.quiet else TextReport)(sys.stdout, sys.stderr)
     report.compilation(compilation)
     passed = bool(selection.tests) and not compilation.failures and not selection.unmatched
     if args.list_only:

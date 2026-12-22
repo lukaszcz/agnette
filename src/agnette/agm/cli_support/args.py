@@ -202,6 +202,7 @@ class TestArgs:
     timeout: float = 60.0
     fail_fast: bool = False
     show_output: bool = False
+    quiet: bool = False
     list_only: bool = False
 
 

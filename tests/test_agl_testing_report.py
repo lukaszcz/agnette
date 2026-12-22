@@ -13,7 +13,7 @@ from agnette.agl.runtime.process_records import Ended, Failed
 from agnette.agl.runtime.test_context import EffectKind, Refusal, RefusalSite
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.testing.discovery import DiscoveredTest
-from agnette.agl.testing.report import TextReport, run_name
+from agnette.agl.testing.report import ProgressReport, TextReport, run_name
 from agnette.agl.testing.runner import (
     Compilation,
     Failure,
@@ -208,3 +208,55 @@ def test_the_summary_counts_every_outcome(project: Path, broken: int) -> None:
     [summary] = out.getvalue().splitlines()
     assert "5 passed" in summary and "4 failed" in summary and "3 not run" in summary
     assert ("2 files" in summary) == bool(broken)
+
+
+def _progress(*verdicts: Verdict) -> list[str]:
+    """The lines a progress report writes of a run with *verdicts*."""
+    out = io.StringIO()
+    report = ProgressReport(out, io.StringIO())
+    for verdict in verdicts:
+        report.verdict(verdict)
+    report.summary(Compilation({}, Selection((), ()), (), ()), verdicts)
+    return out.getvalue().splitlines()
+
+
+def test_progress_is_a_character_per_test_and_then_the_failures(project: Path) -> None:
+    file = project / "a.agl"
+
+    progress, *details, summary = _progress(
+        Verdict(_run(file, "good"), Status.PASSED, 0.1),
+        Verdict(_run(file, "bad"), Status.FAILED, 0.1, Reported("not so"), output="printed\n"),
+        Verdict(_run(file, "late"), Status.NOT_RUN),
+    )
+
+    assert progress == ".F-"
+    text = "\n".join(details)
+    assert "a.agl::bad" in text and "not so" in text and "printed" in text
+    assert "good" not in text and "late" not in text
+    assert "1 passed" in summary and "1 failed" in summary and "1 not run" in summary
+
+
+def test_progress_is_shown_as_the_tests_end(project: Path) -> None:
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="utf-8")
+
+    ProgressReport(out, io.StringIO()).verdict(Verdict(_run(project / "a.agl"), Status.PASSED))
+
+    assert raw.getvalue() == b"."
+
+
+def test_progress_shows_the_kept_output_of_a_passing_test(project: Path) -> None:
+    run = _run(project / "a.agl")
+
+    text = "\n".join(_progress(Verdict(run, Status.PASSED, output="printed\n")))
+
+    assert "a.agl::works" in text and "printed" in text
+
+
+@pytest.mark.parametrize("count", [0, 1, 80, 81, 200])
+def test_progress_wraps(project: Path, count: int) -> None:
+    *progress, summary = _progress(*[Verdict(_run(project / "a.agl"), Status.PASSED)] * count)
+
+    assert "".join(progress) == "." * count
+    assert all(0 < len(line) <= 80 for line in progress)
+    assert f"{count} passed" in summary

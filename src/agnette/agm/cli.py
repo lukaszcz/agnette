@@ -933,6 +933,9 @@ def test_cmd(
     show_output: bool = typer.Option(
         False, "--show-output", help="Show the output of passing tests too."
     ),
+    quiet: bool = typer.Option(
+        False, "--quiet", help="Show progress as one character per test; name only failures."
+    ),
     list_only: bool = typer.Option(False, "--list", help="List the selected tests."),
     _help: bool = _help_option(),
 ) -> None:
@@ -954,6 +957,7 @@ def test_cmd(
             timeout=seconds,
             fail_fast=fail_fast,
             show_output=show_output,
+            quiet=quiet,
             list_only=list_only,
         ),
         warning_policy=flag_warning_policy(["test"], warning),

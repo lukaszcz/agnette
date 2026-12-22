@@ -108,7 +108,7 @@ check-packages:
     { \
         for manifest in packages/*/package.toml; do echo "pkg check ${manifest%/package.toml}"; done; \
         find packages -name '*.agl' | sort | xargs -n {{check_packages_batch}} echo check; \
-        for tests in packages/*/tests; do echo "test ${tests%/tests}"; done; \
+        for tests in packages/*/tests; do echo "test --quiet ${tests%/tests}"; done; \
     } | env -u AGM_STDLIB AGM_HOME="$agm_home" xargs -L 1 -P {{num_cpus()}} uv run agm
 
 # Install the AgL Emacs mode into the user's Emacs (requires emacs)
