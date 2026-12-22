@@ -155,7 +155,7 @@ class TestContext:
         place = (
             None
             if site is None or module is None
-            else {"module": module.display(), "line": site.start_line, "column": site.start_col + 1}
+            else {"module": module.display(), "line": site.start_line, "column": site.start_col}
         )
         record = {"kind": kind, "message": message, "location": place}
         append_record(self._blocked_log, json.dumps(record).encode())

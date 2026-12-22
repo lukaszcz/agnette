@@ -102,7 +102,8 @@ def test_an_effect_is_refused_and_recorded(
     location = record["location"]
     assert isinstance(location, dict)
     lines = (tmp_path / "entry.agl").read_text().splitlines()
-    assert location["line"] == lines.index(f"  let _ = {call}") + 1
+    line = f"  let _ = {call}"
+    assert (location["line"], location["column"]) == (lines.index(line) + 1, line.index(call) + 1)
 
 
 @pytest.mark.usefixtures("no_backend")
@@ -213,11 +214,23 @@ _FORKS = "ps::wait(ps::fork(prompt))\nps::wait(ps::fork(fetch))\n"
 
 def _refuse_in_forks(workdir: Path) -> list[object]:
     error = _run(_FORKS, workdir / "blocked", header=_FORKING)
-    return [error is None, [record["kind"] for record in _records(workdir / "blocked")]]
+    records = _records(workdir / "blocked")
+    lines = (workdir / "entry.agl").read_text().splitlines()
+    # Each refused call, as its source text from the recorded column on.
+    refused = []
+    for record in records:
+        location = record["location"]
+        assert isinstance(location, dict)
+        refused.append(lines[location["line"] - 1][location["column"] - 1 :])
+    return [error is None, [record["kind"] for record in records], refused]
 
 
 def test_a_refusal_in_a_forked_process_is_recorded(tmp_path: Path) -> None:
-    assert run_callable(_refuse_in_forks, tmp_path).value == [True, ["agent", "http"]]
+    assert run_callable(_refuse_in_forks, tmp_path).value == [
+        True,
+        ["agent", "http"],
+        ['ask("hi")', 'http::get("https://example.invalid/")'],
+    ]
 
 
 @pytest.mark.usefixtures("no_backend")
