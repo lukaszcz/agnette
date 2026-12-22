@@ -692,6 +692,12 @@ cyclic value or when a module binding's initializer reads or writes that
 binding before it is set, directly or indirectly. Carries only `message`. See
 [Cycles](types.md#cycles) for which operations tolerate a reference cycle.
 
+### `BlockedEffectError`
+
+A program attempted an effect that its host forbids, such as an agent call or
+an HTTP request in a test. The effect does not take place. Carries only
+`message`.
+
 ## Where exceptions come from
 
 | Source | Exception |
@@ -714,6 +720,7 @@ binding before it is set, directly or indirectly. Carries only `message`. See
 | `parse` — input is not JSON or AgL value syntax, or does not conform to the target type | `ValueParseError` |
 | `std/json` parsing — input is not well-formed JSON | `JsonParseError` |
 | Rendering or conversion meets a reference cycle, or an initializer re-enters itself | `CyclicValueError` |
+| An effect the host forbids | `BlockedEffectError` |
 | `raise` of a constructed or re-raised value, including `MatchError` | any concrete type |
 
 Library modules declare further exception types, often as a family under one
