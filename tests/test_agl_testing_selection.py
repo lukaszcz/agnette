@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.parser import parser
+from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.agl.testing.selection import (
@@ -72,6 +74,12 @@ class TestFiles:
 
         assert _files(root, package_root=package) == (found,)
 
+    def test_no_target_accepts_any_package_path(self, root: Path) -> None:
+        package = _package(root / "x.agl::y")
+        found = _write(package / "tests" / "a.agl")
+
+        assert _files(root, package_root=package) == (found,)
+
     def test_package_directory_stands_for_its_tests(self, root: Path) -> None:
         package = _package(root / "pkg")
         found = _write(package / "tests" / "deep" / "a.agl")
@@ -109,7 +117,6 @@ class TestFiles:
     )
     def test_misplaced_test_is_kept_to_be_reported(self, root: Path, source: str) -> None:
         file = _write(root / "dir" / "a.agl", source)
-        _write(root / "dir" / "a.py", "")
 
         assert _files(root, "dir") == (file,)
         assert _files(root, "dir/a.agl") == (file,)
@@ -135,10 +142,43 @@ class TestFiles:
         broken = _write(root / "dir" / "broken.agl", "def (\n")
         binary = root / "dir" / "bytes.agl"
         binary.write_bytes(b"\xff\xfe")
-        extern = _write(root / "dir" / "extern.agl", "extern def f() -> unit\n")
+        locked = _write(root / "dir" / "locked.agl")
+        locked.chmod(0)
 
-        assert _files(root, "dir") == (broken, binary, extern)
+        assert _files(root, "dir") == (broken, binary, locked)
         assert _files(root, "dir/broken.agl") == (broken,)
+
+    def test_missing_companion_does_not_decide(self, root: Path) -> None:
+        extern = "extern def f() -> unit\n"
+        _write(root / "dir" / "helper.agl", extern)
+        found = _write(root / "dir" / "test.agl", extern + _TEST)
+
+        assert _files(root, "dir") == (found,)
+        with pytest.raises(TargetError):
+            _files(root, "dir/helper.agl")
+
+    def test_too_deeply_nested_file_is_kept_to_be_reported(self, root: Path) -> None:
+        source = _TEST + "let x = " + " + ".join(["1"] * 500) + "\n"
+        deep = _write(root / "dir" / "deep.agl", source)
+
+        assert _files(root, "dir") == (deep,)
+        assert _files(root, "dir/deep.agl") == (deep,)
+
+    def test_compiling_a_selected_file_does_not_parse_it_again(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write(root / "real" / "a.agl")
+        (root / "alias").symlink_to(root / "real", target_is_directory=True)
+        (file,) = _files(root, "alias")
+
+        def parse_again(*args: object, **kwargs: object) -> None:
+            raise AssertionError("the file was parsed again")
+
+        monkeypatch.setattr(parser, "parse_program_seeded", parse_again)
+
+        parsed = PipelineDriver.parse_entry(file.read_text(encoding="utf-8"), entry_path=file)
+
+        assert parsed.program is not None
 
     def test_files_are_ordered_by_target_and_listed_once(self, root: Path) -> None:
         first = _write(root / "dir" / "a.agl")
@@ -155,6 +195,17 @@ class TestFiles:
         (root / "alias").symlink_to(root / "real", target_is_directory=True)
 
         assert _files(root, "dir", "alias", "real/a.agl") == (real,)
+
+    def test_a_link_is_a_module_file_only_if_its_target_is(self, root: Path) -> None:
+        _write(root / "real.txt")
+        (root / "dir").mkdir()
+        (root / "dir" / "ln.agl").symlink_to(root / "real.txt")
+
+        assert _files(root, "dir") == ()
+        with pytest.raises(TargetError):
+            _files(root, "dir/ln.agl")
+        with pytest.raises(TargetError):
+            _files(root, "dir/ln.agl::works")
 
     def test_directory_without_tests_has_no_files(self, root: Path) -> None:
         _package(root / "pkg")
@@ -299,7 +350,7 @@ class TestSelection:
         package = _package(root / "pkg")
         targets = resolve_targets([], cwd=package, package_root=package)
 
-        assert len(select_tests(targets, {}).unmatched) == 1
+        assert select_tests(targets, {}).unmatched == (str(package),)
 
     def test_file_that_did_not_compile_is_not_reported(self, root: Path) -> None:
         _write(root / "dir" / "a.agl")

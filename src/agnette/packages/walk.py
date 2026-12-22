@@ -11,7 +11,7 @@ from agnette.core import fs
 def in_nested_package(path: Path, tree: Path) -> bool:
     """Return whether a directory between *tree* and *path* has its own ``package.toml``."""
     return any(
-        directory != tree and directory.is_relative_to(tree) and _is_package(directory)
+        directory != tree and directory.is_relative_to(tree) and is_package(directory)
         for directory in path.parents
     )
 
@@ -24,11 +24,11 @@ def iter_module_files(tree: Path, below: Path | None = None) -> Iterator[Path]:
     directories are not entered, and a missing directory yields nothing.
     """
     start = tree if below is None else below
-    if start != tree and (_is_package(start) or in_nested_package(start, tree)):
+    if start != tree and (is_package(start) or in_nested_package(start, tree)):
         return
     for directory, subdirectories, names in start.walk():
         subdirectories[:] = sorted(
-            name for name in subdirectories if not _is_package(directory / name)
+            name for name in subdirectories if not is_package(directory / name)
         )
         for name in sorted(names):
             path = directory / name
@@ -36,5 +36,6 @@ def iter_module_files(tree: Path, below: Path | None = None) -> Iterator[Path]:
                 yield path
 
 
-def _is_package(directory: Path) -> bool:
+def is_package(directory: Path) -> bool:
+    """Return whether *directory* has its own ``package.toml``."""
     return fs.is_file(directory / "package.toml")

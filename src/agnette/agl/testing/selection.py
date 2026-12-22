@@ -12,15 +12,14 @@ from pathlib import Path
 
 from agnette.agl.attributes import TEST_ATTRIBUTE
 from agnette.agl.diagnostics import AglError
-from agnette.agl.modules.ids import ENTRY_ID
-from agnette.agl.modules.loader import load_parsed_module
+from agnette.agl.modules.loader import parse_entry_module
+from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.syntax.nodes import Attribute
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.core import fs
-from agnette.core.path import display_path
 from agnette.packages.layout import TEST_TREE_DIRNAME
-from agnette.packages.walk import iter_module_files
+from agnette.packages.walk import is_package, iter_module_files
 
 __all__ = [
     "SelectedTest",
@@ -73,17 +72,21 @@ def resolve_targets(
     """Resolve the command-line targets *texts* to the files they name.
 
     Without any, the tests of the package at *package_root* (the one containing *cwd*)
-    are the target. A directory names the files under it that carry ``@test`` or do not
-    parse, in path order; a package directory, those under its ``tests/``.
+    are the target, its text the root's path. A directory names files under it in path
+    order, a package directory those under its ``tests/``, skipping nested packages.
+
+    A file, named or found, is kept if it carries ``@test`` anywhere, validly placed or
+    not, or if it cannot be read or parsed (too deeply nested included), so that compiling
+    it says why. Symbolic links count as the files they lead to.
 
     Raises ``TargetError`` for no target outside a package, a malformed target, a target
-    that is neither a directory nor an ``.agl`` file, and a named file without ``@test``.
+    that is neither a directory nor an ``.agl`` file, and a named file that is not kept.
     """
     if texts:
         return tuple(_resolve(text, cwd) for text in texts)
     if package_root is None:
         raise TargetError("no target given, and the current directory is not in a package")
-    return (_resolve(display_path(package_root, cwd=cwd), cwd),)
+    return (Target(str(package_root), _search(package_root.resolve())),)
 
 
 def target_files(targets: Sequence[Target]) -> tuple[Path, ...]:
@@ -142,11 +145,10 @@ def _resolve(text: str, cwd: Path) -> Target:
             raise TargetError(f"'{text}': expected a test or scope name after '::'")
     if not file_text:
         raise TargetError("a target cannot be empty")
-    written = cwd / file_text
-    location = written.resolve()
+    location = (cwd / file_text).resolve()
     if fs.is_dir(location) and not marker:
         return Target(text, _search(location))
-    if written.suffix != _MODULE_SUFFIX or not fs.is_file(location):
+    if location.suffix != _MODULE_SUFFIX or not fs.is_file(location):
         expected = "an .agl file" if marker else "a directory or an .agl file"
         raise TargetError(f"'{text}': not {expected}")
     if not _may_hold_tests(location):
@@ -156,28 +158,29 @@ def _resolve(text: str, cwd: Path) -> Target:
 
 def _search(directory: Path) -> tuple[Path, ...]:
     """The canonical test files under *directory*, or under its ``tests/`` if it is a package."""
-    if fs.is_file(directory / "package.toml"):
+    if is_package(directory):
         directory /= TEST_TREE_DIRNAME
-    return tuple(
-        file.resolve() for file in sorted(iter_module_files(directory)) if _may_hold_tests(file)
-    )
+    found = (file.resolve() for file in sorted(iter_module_files(directory)))
+    return tuple(file for file in found if file.suffix == _MODULE_SUFFIX and _may_hold_tests(file))
 
 
 def _may_hold_tests(file: Path) -> bool:
     """Whether compiling *file* is needed to find its tests or to report what is wrong with it.
 
-    So it is when the file does not load, or anything in it carries ``@test``, misplaced
-    or not.
+    So it is when the file cannot be read or parsed, or anything in it carries ``@test``,
+    misplaced or not. *file* is canonical and parsed as an entry, which its compilation
+    then reuses.
     """
-    try:
-        program = load_parsed_module(ENTRY_ID, file.resolve()).program
-    except AglError:
-        return True
     marked: list[Attribute] = []
 
     def collect(node: object) -> None:
         if isinstance(node, Attribute) and node.name == TEST_ATTRIBUTE:
             marked.append(node)
 
-    walk(program, collect)
+    try:
+        source = fs.read_text(file)
+        with frontend_recursion_boundary():
+            walk(parse_entry_module(source, entry_path=file).program, collect)
+    except (OSError, UnicodeDecodeError, AglError):
+        return True
     return bool(marked)
