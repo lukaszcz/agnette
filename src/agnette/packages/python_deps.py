@@ -104,16 +104,16 @@ def requirement_status(spec: str, overlay: Path | None = None) -> pyenv.Requirem
 
 
 def module_python_requirements(
-    package: PackageInfo, module: Path
+    package: PackageInfo, *, test_module: bool
 ) -> tuple[tuple[bool, tuple[str, ...]], ...]:
-    """The non-empty requirement tables *package*'s module at *module* needs.
+    """The non-empty requirement tables a module of *package* needs.
 
-    Each is paired with whether it holds test requirements, which only a test
-    module needs.
+    Each is paired with whether it holds test requirements, which only a
+    *test_module* needs.
     """
 
     tables = [(False, package.manifest.python_dependencies)]
-    if package.is_test_module(module):
+    if test_module:
         tables.append((True, package.manifest.test_python_dependencies))
     return tuple((test, specs) for test, specs in tables if specs)
 

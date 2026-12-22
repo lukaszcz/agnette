@@ -81,3 +81,12 @@ def test_a_repeated_trivial_run_imports_no_deferred_module(
     result = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
+
+
+def test_help_does_not_load_the_agl_front_end(tmp_path: Path, env: dict[str, str]) -> None:
+    script = _RUN.format(deferred=("agnette.agl.syntax", "agnette.agl.diagnostics"))
+    argv = [sys.executable, "-c", script, "--help"]
+
+    result = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr

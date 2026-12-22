@@ -256,20 +256,6 @@ class MissingBuiltinVarSeedError(HostConfigurationError):
         )
 
 
-# Engine-key defaults, built on first use.  The evaluator owns no default of its
-# own: a register falls back to the ``builtin var`` declaration's initializer and
-# then to these host-runtime values.  They are fixed data, so they are built once
-# and shared.
-_ENGINE_DEFAULT_SETTINGS: dict[str, Value] = {}
-
-
-def _engine_default_settings() -> Mapping[str, Value]:
-    """Return the host runtime's engine-key defaults."""
-    if not _ENGINE_DEFAULT_SETTINGS:
-        _ENGINE_DEFAULT_SETTINGS.update(engine_default_settings())
-    return _ENGINE_DEFAULT_SETTINGS
-
-
 # Memos for :func:`_literal_key_value`, keyed by the frozen, hashable case key:
 # one for an int subject, one for every other subject.
 _LITERAL_KEY_VALUES: dict[IrLiteralCaseKey, Value] = {}
@@ -514,9 +500,11 @@ class IrInterpreter:
         }
         self._host_reconfigurer = host_reconfigurer
         self._install_function_closures()
+        # The evaluator owns no default of its own: a register falls back to the ``builtin var``
+        # declaration's initializer and then to the host runtime's value.
         defaults: dict[BuiltinVarKey, Value] = {
             builtin_var_key(STD_CONFIG_ID, (), key): value
-            for key, value in _engine_default_settings().items()
+            for key, value in engine_default_settings().items()
         }
         defaults.update(
             {

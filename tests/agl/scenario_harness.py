@@ -1599,7 +1599,6 @@ def _run_program(
     scripted = ScriptedForks(active, sections, child_boundaries, unscripted, reports, session_host)
 
     def build_scripted_host(**built_ins: Any) -> ProcessHost:
-        del built_ins["grace"]
         host = ProcessHost(
             grace=_SCENARIO_GRACE, reporter=built_ins.pop("reporter"), locator=active_call_site
         )

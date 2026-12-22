@@ -27,6 +27,8 @@ from tests._agl_testing_helpers import (
 )
 from tests.agl.isolated_runner import run_callable
 
+pytestmark = pytest.mark.usefixtures("work_dir")
+
 _HEADER = """import std/test::*
 """
 
@@ -38,11 +40,6 @@ def _check(body: str, *, header: str = "") -> str:
 
 def _passes(directory: Path, body: str, *, header: str = "") -> None:
     assert_passes(directory, _check(body, header=header))
-
-
-@pytest.fixture(autouse=True)
-def _work_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
 
 
 def test_a_faked_command_is_not_run_and_its_call_is_returned(tmp_path: Path) -> None:

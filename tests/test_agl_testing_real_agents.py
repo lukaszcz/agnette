@@ -29,16 +29,13 @@ from tests._agl_testing_helpers import fake_claude, run_the_test, source_of_test
 from tests._rpc_helpers import RpcStub, assert_exited
 from tests.agl.isolated_runner import run_callable
 
+pytestmark = pytest.mark.usefixtures("work_dir")
+
 _HEADER = "import std/test::*\nimport std/agent\nimport std/config\n"
 # The declared default agent is Pi over RPC; the captured CLI runs Claude.
 _USE_CLAUDE = "std/config::agent := AgentClaude()\n"
 # Without it, a real agent call asks for the sandbox of the hermetic ``std/config::sandbox``.
 _UNSANDBOXED = "".join(f'[agent.{cli}]\nsandbox = "Disabled"\n' for cli in ("claude", "pi"))
-
-
-@pytest.fixture(autouse=True)
-def _work_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
 
 
 def _real_agents(directory: Path, config: str = _UNSANDBOXED) -> RealAgents:

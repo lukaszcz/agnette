@@ -36,7 +36,6 @@ from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.convert import json_excerpt
 from agnette.agl.runtime.engine_config import EngineSettings, engine_setting_params
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.processes import TERMINATION_GRACE
 from agnette.agl.runtime.test_sessions import TestSessionHost
 from agnette.agl.runtime.types import (
     HostEnvironment,
@@ -59,10 +58,11 @@ if TYPE_CHECKING:
     from agnette.agl.attributes import ProgramOptionSpec
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
     from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
-    from agnette.agl.ir.ids import FunctionId, Location, NominalId, SourceId, SymbolId
+    from agnette.agl.ir.ids import Location, NominalId, SourceId, SymbolId
     from agnette.agl.ir.nodes import IrExpr
     from agnette.agl.ir.program import (
         ExecutableProgram,
+        IrTest,
         NominalDescriptor,
         SourceFile,
         ValueDescriptors,
@@ -80,6 +80,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.sessions import SessionHost
     from agnette.agl.runtime.test_context import TestContext
     from agnette.agl.runtime.test_sessions import RealAgents
+    from agnette.agl.runtime.trace import TraceStore
     from agnette.agl.scope.program import ResolvedModule, ResolvedProgram
     from agnette.agl.semantics.type_table import TypeTable
     from agnette.agl.semantics.types import Type
@@ -90,7 +91,7 @@ if TYPE_CHECKING:
     from agnette.agl.syntax.types import TypeExpr
     from agnette.agl.typecheck.env import CheckedModule
     from agnette.agl.typecheck.program import CheckedProgram
-    from agnette.packages.model import PackageInfo
+    from agnette.packages.model import OwnedTree, PackageInfo
     from agnette.sandbox.prepare import SandboxContext
 
 _ResultT = TypeVar("_ResultT")
@@ -201,8 +202,7 @@ class DiscoveredSuite:
     """Result of ``PipelineDriver.discover_tests``: an entry module's compiled tests.
 
     ``tests`` lists them in source order; on failure it is empty and
-    ``diagnostics`` says why. The other fields are what ``run_test`` runs:
-    ``functions`` maps each test's declaration path to its function.
+    ``diagnostics`` says why. The other fields are what ``run_test`` runs.
     """
 
     prepared: "PreparedProgram"
@@ -211,20 +211,6 @@ class DiscoveredSuite:
     warnings: tuple[Diagnostic, ...]
     compiled: "MatchCompiledProgram | None" = None
     executable: "ExecutableProgram | None" = None
-    functions: "Mapping[tuple[str, ...], FunctionId]" = field(default_factory=dict)
-
-
-@dataclass(frozen=True, slots=True)
-class _TestRun:
-    """The test one ``run_test`` call runs, and what runs it."""
-
-    function_id: "FunctionId"
-    case: int | None
-    context: "TestContext"
-    agents: "RealAgents | None"
-    decoders: "Mapping[str, ParamDecoder]"
-    grace: float
-    before_execution: "Callable[[], None] | None"
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,7 +273,7 @@ class ArgumentPreflightFailure:
 
 @dataclass(frozen=True, slots=True)
 class RunOptions:
-    """The execution knobs of one ``run_prepared`` or ``run_test`` call.
+    """The execution knobs of one ``run_prepared`` call.
 
     Threaded unchanged from :meth:`PipelineDriver.run_prepared`, which names
     and documents them, through :meth:`PipelineDriver._run_program` down to
@@ -314,7 +300,6 @@ class RunOptions:
     program_symbol: "SymbolId | None" = None
     select_default_program: bool = False
     arguments: "tuple[Value | UseDefault, ...] | None" = None
-    test: _TestRun | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -779,7 +764,6 @@ class PipelineDriver:
         # Build and run the interpreter
         # ----------------------------------------------------------------
         from agnette.agl.runtime.trace import TraceStore
-        from agnette.agl.semantics.exceptions import AglRaise
 
         # Create the trace store for this run.  When trace_file is None the
         # store is a no-op and no file is touched.
@@ -879,36 +863,52 @@ class PipelineDriver:
             span=options.program_span,
         )
 
+        def evaluate() -> dict[str, Value]:
+            interp = IrInterpreter(
+                executable,
+                agent_dispatcher=host_env.agent_dispatcher,
+                session_host=host_env.session_host,
+                get_sandbox_context=host_env.get_sandbox_context,
+                resolve_agent_spec=host_env.resolve_agent_spec,
+                resolve_agent_sandbox=host_env.resolve_agent_sandbox,
+                strict_json=self._default_strict_json,
+                echo_agent_output=options.echo_agent_output,
+                shell_exec_timeout=self._shell_exec_timeout,
+                trace=trace,
+                max_call_depth=self._default_call_depth_limit,
+                extern_registry=host_env.extern_registry,
+                host_reconfigurer=reconfigurer,
+                builtin_host_settings=interpreter_builtin_settings,
+                param_seeds=options.param_seeds,
+                function_param_seeds=options.function_param_seeds,
+                process_environment=options.process_environment,
+            )
+            return interp.run(
+                entry=None
+                if program_symbol is None
+                else executable.program_functions[program_symbol],
+                arguments=arguments,
+            )
+
+        return self._evaluation_result(executable, evaluate, trace=trace, warnings=warnings)
+
+    @staticmethod
+    def _evaluation_result(
+        executable: "ExecutableProgram",
+        evaluate: "Callable[[], dict[str, Value]]",
+        *,
+        trace: "TraceStore",
+        warnings: Iterable[Diagnostic],
+    ) -> RunResult:
+        """Run *evaluate*, which evaluates *executable* and returns its bindings.
+
+        An exception that escapes it, or a host-configuration failure, is the
+        failing result; *trace* records how the run ended. ``SystemExit`` propagates.
+        """
+        from agnette.agl.semantics.exceptions import AglRaise
+
         try:
-            if options.test is not None:
-                _execute_test(executable, options.test, host_env, options.process_environment)
-                entry_bindings: dict[str, Value] = {}
-            else:
-                interp = IrInterpreter(
-                    executable,
-                    agent_dispatcher=host_env.agent_dispatcher,
-                    session_host=host_env.session_host,
-                    get_sandbox_context=host_env.get_sandbox_context,
-                    resolve_agent_spec=host_env.resolve_agent_spec,
-                    resolve_agent_sandbox=host_env.resolve_agent_sandbox,
-                    strict_json=self._default_strict_json,
-                    echo_agent_output=options.echo_agent_output,
-                    shell_exec_timeout=self._shell_exec_timeout,
-                    trace=trace,
-                    max_call_depth=self._default_call_depth_limit,
-                    extern_registry=host_env.extern_registry,
-                    host_reconfigurer=reconfigurer,
-                    builtin_host_settings=interpreter_builtin_settings,
-                    param_seeds=options.param_seeds,
-                    function_param_seeds=options.function_param_seeds,
-                    process_environment=options.process_environment,
-                )
-                entry_bindings = interp.run(
-                    entry=None
-                    if program_symbol is None
-                    else executable.program_functions[program_symbol],
-                    arguments=arguments,
-                )
+            entry_bindings = evaluate()
         except AglRaise as exc:
             # Uncaught AgL exception (exit code 2 per the CLI contract).
             # ONLY the AgL exception carrier is caught here: an unexpected Python
@@ -1276,7 +1276,7 @@ class PipelineDriver:
         result, executable = self._lower_and_record(prepared, None, compiled=static.compiled)
         if executable is None:
             return DiscoveredSuite(prepared, (), tuple(result.diagnostics), tuple(result.warnings))
-        tests, functions, diagnostics = _declared_tests(static.compiled.checked, executable)
+        tests, diagnostics = _declared_tests(static.compiled.checked, executable)
         return DiscoveredSuite(
             prepared,
             () if diagnostics else tests,
@@ -1284,7 +1284,6 @@ class PipelineDriver:
             tuple(result.warnings),
             static.compiled,
             executable,
-            functions,
         )
 
     def run_test(
@@ -1294,7 +1293,6 @@ class PipelineDriver:
         *,
         case: int | None = None,
         context: "TestContext",
-        grace: float = TERMINATION_GRACE,
         process_environment: "Mapping[str, str] | None" = None,
         before_execution: "Callable[[], None] | None" = None,
     ) -> RunResult:
@@ -1305,8 +1303,7 @@ class PipelineDriver:
         bindings and engine settings have their declared defaults, and no agent
         is resolved; a sandboxed ``exec`` uses the driver's sandbox context.
         While the test allows real agents, this driver's ``real_agents`` resolves
-        and sandboxes their calls. *context* decides the test's effects, and
-        *grace* is how long its processes get to end. ``exec`` and companions see
+        and sandboxes their calls. *context* decides the test's effects. ``exec`` and companions see
         *process_environment*, which is empty when ``None``. *before_execution*
         is called once the companions are loaded, before the modules are
         initialized.
@@ -1315,25 +1312,67 @@ class PipelineDriver:
         exception that escaped it, and ``diagnostics`` when it could not be run.
         ``SystemExit`` from the test propagates.
         """
+        from agnette.agl.ir.program import ValueDescriptors
+        from agnette.agl.runtime.arguments import diagnose_process_environment
+        from agnette.agl.runtime.trace import noop_trace
         from agnette.agl.standard_decoders import StandardEngineDecoders
 
-        resolved = cast("ResolvedProgram", suite.prepared.resolved)
-        run = _TestRun(
-            function_id=suite.functions[test.path],
-            case=case,
-            context=context,
-            agents=self._real_agents,
-            decoders=StandardEngineDecoders(resolved.modules, suite.prepared.roots),
-            grace=grace,
-            before_execution=before_execution,
+        prepared = suite.prepared
+        resolved = cast("ResolvedProgram", prepared.resolved)
+        executable = cast("ExecutableProgram", suite.executable)
+        self._cached_executable_program(executable, resolved)
+        host_env = self.host_environment()
+
+        def failure(diagnostics: list[Diagnostic]) -> RunResult:
+            return RunResult(
+                ok=False, diagnostics=diagnostics, error=None, warnings=list(suite.warnings)
+            )
+
+        unwired = self._wire_externs_or_fail(
+            checked=cast("MatchCompiledProgram", suite.compiled).checked,
+            host_env=host_env,
+            prepared=prepared,
+            module_ids=set(executable.modules),
+            descriptors=ValueDescriptors.from_program(executable),
+            on_failure=failure,
         )
-        result, _executable = self._run_program(
-            suite.prepared,
-            RunOptions(process_environment=process_environment, test=run),
-            compiled=suite.compiled,
-            executable=suite.executable,
+        if unwired is not None:
+            return unwired
+        environment_diagnostic = diagnose_process_environment(process_environment)
+        if environment_diagnostic is not None:
+            return failure([environment_diagnostic])
+
+        def evaluate() -> dict[str, Value]:
+            """Run the test on a host session of its own."""
+            declared = executable.tests[test.node_id]
+            values = _case_values(declared, lazy_interpreter(executable))
+            if before_execution is not None:
+                before_execution()
+            sessions = TestSessionHost(
+                context,
+                self._real_agents,
+                StandardEngineDecoders(resolved.modules, prepared.roots),
+            )
+            host = HostSession(sessions, fallback_debug=lambda: False, tests=context)
+            interpreter = IrInterpreter(
+                executable,
+                host=host,
+                get_sandbox_context=host_env.get_sandbox_context,
+                resolve_agent_spec=sessions.resolve_agent_spec,
+                resolve_agent_sandbox=sessions.resolve_agent_sandbox,
+                extern_registry=host_env.extern_registry,
+                process_environment=process_environment,
+            )
+            # Served beyond the run, so ending the host still follows the test's settings.
+            with host.serving(interpreter), host.owned():
+                return interpreter.run(
+                    entry=declared.function_id,
+                    arguments=() if values is None else (values[cast(int, case)],),
+                )
+
+        return self._evaluation_result(
+            executable, evaluate, trace=noop_trace(), warnings=suite.warnings
         )
-        return result
 
     def _wire_externs_or_fail(
         self,
@@ -1355,7 +1394,7 @@ class PipelineDriver:
             checked=checked,
             registry=host_env.extern_registry,
             companion_paths=prepared.companion_paths,
-            packages=prepared.roots.packages,
+            roots=prepared.roots,
             module_ids=module_ids,
             descriptors=descriptors,
         )
@@ -1631,7 +1670,7 @@ class PipelineDriver:
         executable: "ExecutableProgram | None" = None,
         selected_program: ProgramDeclInfo | None = None,
     ) -> "tuple[RunResult, ExecutableProgram | None]":
-        """Back program and test execution and parameter preflight with one pipeline body.
+        """Back program execution and parameter preflight with one pipeline body.
 
         Returns the run result together with the lowered program it ran (the one
         supplied as *executable*, or the one lowered here), or ``None`` when a
@@ -1818,111 +1857,52 @@ def _evaluate_host_constant(interp: "IrInterpreter", expr: "IrExpr") -> "Value":
         raise failure from exc
 
 
-def _case_values(
-    executable: "ExecutableProgram",
-    get_interp: "Callable[[], IrInterpreter]",
-    function_id: "FunctionId",
-) -> "list[Value] | None":
-    """Evaluate the cases of the test *function_id*, or return ``None`` without ``@cases``.
+def _case_values(test: "IrTest", get_interp: "Callable[[], IrInterpreter]") -> "list[Value] | None":
+    """Evaluate the cases of *test*, or return ``None`` without ``@cases``.
 
     Raises :class:`HostConfigurationError` if they cannot be evaluated.
     """
-    cases = executable.tests[executable.functions[function_id].function_symbol]
-    if cases is None:
+    if test.cases is None:
         return None
-    return cast("ArrayValue", _evaluate_host_constant(get_interp(), cases)).elements
+    return cast("ArrayValue", _evaluate_host_constant(get_interp(), test.cases)).elements
 
 
 def _declared_tests(
     checked: "CheckedProgram", executable: "ExecutableProgram"
-) -> """tuple[
-    tuple[DiscoveredTest, ...],
-    Mapping[tuple[str, ...], FunctionId],
-    tuple[Diagnostic, ...],
-]""":
-    """Return the entry module's tests, their functions, and the diagnostics of their cases.
+) -> tuple[tuple[DiscoveredTest, ...], tuple[Diagnostic, ...]]:
+    """Return the entry module's tests, in source order, and the diagnostics of their cases.
 
     A diagnostic reports each ``@cases`` that is empty or cannot be evaluated.
     """
     from agnette.agl.ir.program import ValueDescriptors
-    from agnette.agl.syntax.nodes import scope_names, static_function_items
+    from agnette.agl.syntax.nodes import scope_names
 
-    module = checked.modules[checked.entry_id]
-    attributes = module.resolved.attributes
-    by_symbol = {
-        function.function_symbol: function_id
-        for function_id, function in executable.functions.items()
-        if function.module_id == executable.entry_module
-    }
-    # Lowering lists a module's tests in source order.
-    declarations = zip(
-        (
-            item
-            for item in static_function_items(module.resolved.program.body.items)
-            if item.node_id in attributes.tests
-        ),
-        (by_symbol[symbol] for symbol in executable.tests if symbol in by_symbol),
-        strict=True,
-    )
+    entry = checked.modules[checked.entry_id].resolved
     descriptors = ValueDescriptors.from_program(executable)
     get_interp = lazy_interpreter(executable)
     tests: list[DiscoveredTest] = []
-    functions: dict[tuple[str, ...], FunctionId] = {}
     diagnostics: list[Diagnostic] = []
-    for item, function_id in declarations:
-        path = (*scope_names(item.scope_path), item.name)
+    for item in entry.test_functions():
         try:
-            values = _case_values(executable, get_interp, function_id)
+            values = _case_values(executable.tests[item.node_id], get_interp)
         except HostConfigurationError as exc:
             diagnostics.append(host_failure_diagnostic(exc, executable.sources))
             continue
         if values is not None and not values:
-            expression = cast("Expr", attributes.tests[item.node_id])
+            expression = cast("Expr", entry.attributes.tests[item.node_id])
             diagnostics.append(
                 diagnostic_from_span(f"test {item.name!r} has no cases", expression.span)
             )
-        functions[path] = function_id
         tests.append(
             DiscoveredTest(
-                path=path,
+                path=(*scope_names(item.scope_path), item.name),
+                node_id=item.node_id,
                 span=item.span,
-                doc=attributes.docs.get(item.node_id),
+                doc=entry.attributes.docs.get(item.node_id),
                 case_labels=None if values is None else case_labels(values, descriptors),
             )
         )
-    return tuple(tests), functions, tuple(diagnostics)
-
-
-def _execute_test(
-    executable: "ExecutableProgram",
-    test: _TestRun,
-    host_env: HostEnvironment,
-    process_environment: "Mapping[str, str] | None",
-) -> None:
-    """Run *test* on a host session of its own, with every setting at its declared default."""
-    values = _case_values(executable, lazy_interpreter(executable), test.function_id)
-    arguments = () if values is None else (values[cast(int, test.case)],)
-    if test.before_execution is not None:
-        test.before_execution()
-    sessions = TestSessionHost(test.context, test.agents, test.decoders)
-    host = HostSession(
-        sessions,
-        fallback_debug=lambda: False,
-        grace=test.grace,
-        tests=test.context,
-    )
-    interpreter = IrInterpreter(
-        executable,
-        host=host,
-        get_sandbox_context=host_env.get_sandbox_context,
-        resolve_agent_spec=sessions.resolve_agent_spec,
-        resolve_agent_sandbox=sessions.resolve_agent_sandbox,
-        extern_registry=host_env.extern_registry,
-        process_environment=process_environment,
-    )
-    # Served beyond the run, so ending the host still follows the test's settings.
-    with host.serving(interpreter), host.owned():
-        interpreter.run(entry=test.function_id, arguments=arguments)
+    return tuple(tests), tuple(diagnostics)
 
 
 def _select_program_inventory(
@@ -2427,14 +2407,14 @@ def _wire_extern_registry(
     checked: "CheckedProgram",
     registry: "ExternRegistry",
     companion_paths: "Mapping[ModuleId, Path | None]",
-    packages: "tuple[PackageInfo, ...]",
+    roots: "RootSet",
     descriptors: "ValueDescriptors",
     module_ids: "set[ModuleId] | None" = None,
 ) -> list[Diagnostic]:
     """Import every companion and resolve every declared extern, up front.
 
     Returns diagnostics, collected before any evaluation: one per mounted
-    package in *packages* and requirement table (``[python]``, and
+    package in *roots* and requirement table (``[python]``, and
     ``[test.python]`` for companions of its test modules) that does not hold
     when such a companion is about to be imported (it is then not imported; one
     already imported at its current version stays usable), and one per companion
@@ -2444,7 +2424,6 @@ def _wire_extern_registry(
     REPL) imports each companion only once.
     """
     from agnette.agl.runtime.externs import ExternImportError, ExternResolutionError
-    from agnette.packages.model import owning_package
 
     # A companion path is recorded (non-``None``) exactly for extern-declaring
     # modules, so this cheap check short-circuits the common no-extern program
@@ -2474,13 +2453,13 @@ def _wire_extern_registry(
         if mid not in loaded_modules:
             # The loader records a companion path for every extern-declaring module.
             companion_path = cast("Path", companion_paths[mid])
-            package = owning_package(companion_path, packages)
-            overlay = None if package is None else _package_overlay(package, overlays)
+            owned = roots.owned_tree(companion_path)
+            overlay = None if owned is None else _package_overlay(owned[1], overlays)
             if (
-                package is not None
+                owned is not None
                 and not registry.holds_current(companion_path)
                 and not _companion_requirements_hold(
-                    package, companion_path, overlay, requirement_verdicts, diagnostics
+                    owned, overlay, requirement_verdicts, diagnostics
                 )
             ):
                 failed_modules.add(mid)
@@ -2518,53 +2497,30 @@ def _expose_overlay(overlay: "Path | None") -> None:
 
 
 def _companion_requirements_hold(
-    package: "PackageInfo",
-    companion_path: Path,
+    owned: "OwnedTree",
     overlay: "Path | None",
     verdicts: dict[tuple[Path, bool], bool],
     diagnostics: list[Diagnostic],
 ) -> bool:
-    """Whether the Python requirements of *package*'s companion at *companion_path* hold.
+    """Whether the Python requirements of a companion in the package tree *owned* hold.
 
-    Those are the package's requirements and, for a companion of a test module,
-    its test requirements, each table checked by
-    :func:`_package_requirements_hold`.
+    Those are the package's requirements and, in its test tree, its test requirements,
+    under *overlay*. Each table is evaluated once, its verdict recorded in *verdicts*,
+    appending one diagnostic to *diagnostics* when some requirement does not hold.
     """
-    from agnette.packages.python_deps import module_python_requirements
+    from agnette.packages.python_deps import module_python_requirements, python_requirement_failure
 
-    held = [
-        _package_requirements_hold(
-            package, specs, test=test, overlay=overlay, verdicts=verdicts, diagnostics=diagnostics
-        )
-        for test, specs in module_python_requirements(package, companion_path)
-    ]
-    return all(held)
-
-
-def _package_requirements_hold(
-    package: "PackageInfo",
-    specs: tuple[str, ...],
-    *,
-    test: bool,
-    overlay: "Path | None",
-    verdicts: dict[tuple[Path, bool], bool],
-    diagnostics: list[Diagnostic],
-) -> bool:
-    """Whether *package*'s requirements *specs* hold under *overlay*.
-
-    *test* tells that they are its test requirements. A package's table is
-    evaluated once, its verdict recorded in *verdicts*, appending one diagnostic
-    to *diagnostics* when some requirement does not hold.
-    """
-    verdict = verdicts.get((package.root, test))
-    if verdict is None:
-        from agnette.packages.python_deps import python_requirement_failure
-
-        failure = python_requirement_failure(package, specs, test=test, overlay=overlay)
-        verdict = verdicts[package.root, test] = failure is None
-        if failure is not None:
-            diagnostics.append(Diagnostic(message=failure))
-    return verdict
+    tree, package = owned
+    held = True
+    for test, specs in module_python_requirements(package, test_module=tree.tests):
+        key = (package.root, test)
+        if key not in verdicts:
+            failure = python_requirement_failure(package, specs, test=test, overlay=overlay)
+            verdicts[key] = failure is None
+            if failure is not None:
+                diagnostics.append(Diagnostic(message=failure))
+        held = held and verdicts[key]
+    return held
 
 
 def host_failure_diagnostic(

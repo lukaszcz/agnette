@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from decimal import Decimal
 from functools import cached_property
 from typing import TYPE_CHECKING, Protocol, cast
@@ -19,12 +19,12 @@ from agnette.agl.runtime.sessions import (
     NativeOutputSessionHost,
     SessionHost,
     SessionRequestHost,
+    SessionSnapshot,
     SessionStats,
     effect_location,
     from_backend_error,
 )
-from agnette.agl.runtime.test_context import EffectKind, refuse_in_companion
-from agnette.agl.semantics.exceptions import AglRaise
+from agnette.agl.runtime.test_context import EffectKind, companion_handler
 from agnette.agl.semantics.values import BoolValue, IntValue, TextValue
 from agnette.core.cleanup import run_cleanup_steps
 
@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from agnette.agl.ir.contracts import ParamDecoder
     from agnette.agl.runtime.engine_config import AgentSandboxResolver
     from agnette.agl.runtime.request import AgentRequest
-    from agnette.agl.runtime.sessions import SessionSnapshot
     from agnette.agl.runtime.test_context import TestContext
     from agnette.agl.semantics.values import Value
     from agnette.sandbox.prepare import SandboxContext
@@ -201,9 +200,7 @@ class TestSessionHost(SessionHost):
         A real session is refused within a handler, where nothing is allowed.
         """
         if handle in self._real:
-            refused = self._tests.refusal(EffectKind.AGENT, effect_location())
-            if refused is not None:
-                raise AglRaise(refused)
+            self._tests.handler(EffectKind.AGENT, effect_location())
         return self._owner(handle)
 
     def ask(self, handle: str, prompt: str) -> str:
@@ -259,7 +256,7 @@ class TestSessionHost(SessionHost):
     def portable(self, handles: Sequence[str]) -> PortableSet:
         real = [handle for handle in handles if handle in self._real]
         if real:
-            refuse_in_companion(self._tests, EffectKind.AGENT)
+            companion_handler(self._tests, EffectKind.AGENT)
         self._fake.portable([handle for handle in handles if handle not in self._real])
         self._carried = frozenset(handles)
         if self._real_host is None:
@@ -297,10 +294,9 @@ class _FakeSessionHost(AgentDispatcherSessionHost):
         env: dict[str, str],
     ) -> str:
         continues = self._continues(agent, name=name, single_use=False)
-        handle = super().open_ephemeral(
-            agent, transport, permission_mode=permission_mode, sandbox=sandbox, env=env
+        return self._hold(
+            SessionSnapshot(agent, transport, permission_mode, sandbox, env, continues)
         )
-        return self._conversing(handle, continues)
 
     def open_ephemeral(
         self,
@@ -313,10 +309,9 @@ class _FakeSessionHost(AgentDispatcherSessionHost):
         env: dict[str, str],
     ) -> str:
         continues = self._continues(agent, single_use=True, single_prompt=single_prompt)
-        handle = super().open_ephemeral(
-            agent, transport, permission_mode=permission_mode, sandbox=sandbox, env=env
+        return self._hold(
+            SessionSnapshot(agent, transport, permission_mode, sandbox, env, continues)
         )
-        return self._conversing(handle, continues)
 
     def output_schema(self, handle: str, agent: AgentSpec, schema: str) -> str | None:
         """Return ``None``: the format instructions stay in the prompt."""
@@ -355,10 +350,7 @@ class _FakeSessionHost(AgentDispatcherSessionHost):
         self._snapshot_for(handle, "reset")
 
     def fork(self, handle: str) -> str:
-        snapshot = self._snapshot_for(handle, SessionOperation.FORK)
-        fork = self._new_handle()
-        self._sessions[fork] = snapshot
-        return fork
+        return self._hold(self._snapshot_for(handle, SessionOperation.FORK))
 
     def set_name(self, handle: str, name: str) -> None:
         self._snapshot_for(handle, SessionOperation.SET_NAME)
@@ -405,9 +397,10 @@ class _FakeSessionHost(AgentDispatcherSessionHost):
             raise from_backend_error(error) from error
         return rules.continues_conversation
 
-    def _conversing(self, handle: str, continues: bool) -> str:
-        """Record whether *handle*'s later prompts continue the earlier ones; return it."""
-        self._sessions[handle] = replace(self._sessions[handle], continues_conversation=continues)
+    def _hold(self, snapshot: SessionSnapshot) -> str:
+        """Open a session described by *snapshot*; return its handle."""
+        handle = self._new_handle()
+        self._sessions[handle] = snapshot
         return handle
 
     def _answer(
@@ -422,12 +415,9 @@ class _FakeSessionHost(AgentDispatcherSessionHost):
         """Return the handler's reply to the *prompt* being sent; refuse without one."""
         tests = self._tests
         location = effect_location()
-        handler = tests.handler(EffectKind.AGENT)
+        handler = tests.handler(EffectKind.AGENT, location)
         if handler is None:
-            refused = tests.refusal(EffectKind.AGENT, location) or tests.refuse(
-                EffectKind.AGENT, _UNANSWERED, location
-            )
-            raise AglRaise(refused)
+            tests.refuse(EffectKind.AGENT, _UNANSWERED, location)
         args = (
             agent_value(agent, tests.nominals),
             TextValue(prompt),

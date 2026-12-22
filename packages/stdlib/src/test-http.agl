@@ -1,4 +1,5 @@
 import std/http::{Headers, Method, Response}
+import std/fun::ignore
 import std/pair::Pair
 import std/test::{Calls, TestInternals}
 
@@ -27,7 +28,7 @@ scope HttpInternals
   def call-http(log: text, handler: HttpCall -> Response, method: Method, url: text,
       params: array[Pair[text, text]], headers: Headers, body: text) -> Response =
     let call = HttpCall(method, url, params, headers, body)
-    TestInternals::log-call(log, call)
+    TestInternals::append(log, call) |> ignore
     handler(call)
 end HttpInternals
 

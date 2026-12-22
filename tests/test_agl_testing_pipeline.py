@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections.abc import Callable
@@ -15,7 +16,7 @@ from agnette.agl import lower as lowering
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import DiscoveredSuite, RunResult
 from agnette.agl.runtime import test_context
-from agnette.agl.runtime.processes import TERMINATION_GRACE
+from agnette.agl.runtime.processes import TERMINATION_GRACE, Delivered, ProcessHost
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.agl.typecheck import program as checking
 from tests import _zygote
@@ -358,6 +359,27 @@ def reads() -> unit = print std/env::environ.get("TMPDIR")
     assert capsys.readouterr().out == "/given\n"
 
 
+def test_a_process_environment_that_is_not_text_is_a_diagnostic(
+    driver: PipelineDriver, tmp_path: Path
+) -> None:
+    ran: list[bool] = []
+    suite = _discover(driver, tmp_path, "@test\ndef works() -> unit = ()\n")
+
+    result = _run(
+        driver,
+        suite,
+        tmp_path,
+        "works",
+        process_environment={"BROKEN": "\udcff"},
+        before_execution=lambda: ran.append(True),
+    )
+
+    assert not result.ok
+    [diagnostic] = result.diagnostics
+    assert "BROKEN" in diagnostic.message
+    assert ran == []
+
+
 def test_the_hook_runs_after_wiring_and_before_the_test(
     driver: PipelineDriver, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -451,25 +473,37 @@ def _end_with_a_lingering_child(workdir: Path, *, ending: str) -> dict[str, obje
     source = _LINGERING.replace("%ready%", str(ready)).replace("%pid%", str(pid))
     driver = _driver()
     suite = _discover(driver, workdir, source.replace("%ending%", ending))
-    exit_code, error = None, None
-    started = time.monotonic()
-    try:
-        result = driver.run_test(
-            suite,
-            _test(suite, "ends"),
-            context=test_context.TestContext(workdir / "blocked"),
-            grace=0.3,
-        )
-    except SystemExit as exited:
-        exit_code = exited.code
-    else:
-        assert result.error is not None
-        error = result.error.type_name
-    elapsed = time.monotonic() - started
+
+    def run() -> bytes:
+        exit_code, error = None, None
+        started = time.monotonic()
+        try:
+            result = driver.run_test(
+                suite,
+                _test(suite, "ends"),
+                context=test_context.TestContext(workdir / "blocked"),
+            )
+        except SystemExit as exited:
+            exit_code = exited.code
+        else:
+            assert result.error is not None
+            error = result.error.type_name
+        elapsed = time.monotonic() - started
+        return json.dumps(
+            {
+                "exit": exit_code,
+                "error": error,
+                "within_default_grace": elapsed < TERMINATION_GRACE / 2,
+            }
+        ).encode()
+
+    host = ProcessHost(grace=0.6)
+    process = host.fork(run, ())
+    host.settle(process.id)
+    outcome = host.outcome(process.id)
+    assert isinstance(outcome, Delivered), outcome
     return {
-        "exit": exit_code,
-        "error": error,
-        "within_default_grace": elapsed < TERMINATION_GRACE,
+        **json.loads(outcome.payload),
         "child_runs": int(pid.read_text()) in {live for live, _, _ in _zygote.live_processes()},
     }
 
@@ -479,7 +513,7 @@ def _end_with_a_lingering_child(workdir: Path, *, ending: str) -> dict[str, obje
     [("std/os::exit(3)", 3, None), ('raise Abort(message = "stop")', None, "Abort")],
     ids=["exit", "failure"],
 )
-def test_a_test_that_ends_early_kills_its_processes_after_the_grace_it_is_given(
+def test_a_test_that_ends_early_kills_its_processes_after_the_grace_of_its_own(
     tmp_path: Path, ending: str, exit_code: int | None, error: str | None
 ) -> None:
     report = run_callable(_end_with_a_lingering_child, tmp_path, {"ending": ending}).value

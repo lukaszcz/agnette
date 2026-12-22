@@ -63,7 +63,7 @@ from agnette.agl.runtime.externs import (
     companion_exception,
 )
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.option import none_value, option_text, some_value
+from agnette.agl.runtime.option import none_value, option_text, optional_value, some_value
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.request import (
     AgentCallHostError,
@@ -1087,44 +1087,41 @@ class EffectHandlers:
         argument = self._text_of(self._ctx._eval(node.arg)) if node.arg is not None else ""
         host = self._ctx._host.sessions
         try:
-            match node.op:
-                case IrSessionOpKind.CHAT:
-                    self._ctx._trace.session_chat(
-                        agent=self._agent_trace_value(agent),
-                        prompt=argument,
-                        span=self._ctx._user_location(node.location),
-                    )
-                    with performing_effect(node.location):
+            with performing_effect(node.location):
+                match node.op:
+                    case IrSessionOpKind.CHAT:
+                        self._ctx._trace.session_chat(
+                            agent=self._agent_trace_value(agent),
+                            prompt=argument,
+                            span=self._ctx._user_location(node.location),
+                        )
                         host.chat(handle, argument)
-                case IrSessionOpKind.COMPACT:
-                    with performing_effect(node.location):
+                    case IrSessionOpKind.COMPACT:
                         host.compact(handle, argument)
-                case IrSessionOpKind.RESET:
-                    host.reset(handle)
-                case IrSessionOpKind.SET_NAME:
-                    host.set_name(handle, argument)
-                case IrSessionOpKind.CLOSE:
-                    host.close(handle)
-                case IrSessionOpKind.FORK:
-                    # Fork inherits the parent's already-embedded sandbox
-                    # value verbatim: no decode/re-encode round trip needed.
-                    with performing_effect(node.location):
-                        forked = host.fork(handle)
-                    return self._session_value(forked, agent, transport, sandbox)
-                case IrSessionOpKind.STATS:
-                    stats = host.stats(handle)
-                    declared = self._ctx._program.builtin_nominals.resolve("SessionStats")
-                    return RecordValue(
-                        nominal=declared,
-                        fields={
-                            "input-tokens": IntValue(stats.input_tokens),
-                            "output-tokens": IntValue(stats.output_tokens),
-                            "cost": DecimalValue(stats.cost),
-                            "context-percent": DecimalValue(stats.context_percent),
-                        },
-                    )
-                case _ as unreachable:  # pragma: no cover
-                    assert_never(unreachable)
+                    case IrSessionOpKind.RESET:
+                        host.reset(handle)
+                    case IrSessionOpKind.SET_NAME:
+                        host.set_name(handle, argument)
+                    case IrSessionOpKind.CLOSE:
+                        host.close(handle)
+                    case IrSessionOpKind.FORK:
+                        # Fork inherits the parent's already-embedded sandbox
+                        # value verbatim: no decode/re-encode round trip needed.
+                        return self._session_value(host.fork(handle), agent, transport, sandbox)
+                    case IrSessionOpKind.STATS:
+                        stats = host.stats(handle)
+                        declared = self._ctx._program.builtin_nominals.resolve("SessionStats")
+                        return RecordValue(
+                            nominal=declared,
+                            fields={
+                                "input-tokens": IntValue(stats.input_tokens),
+                                "output-tokens": IntValue(stats.output_tokens),
+                                "cost": DecimalValue(stats.cost),
+                                "context-percent": DecimalValue(stats.context_percent),
+                            },
+                        )
+                    case _ as unreachable:  # pragma: no cover
+                        assert_never(unreachable)
             return UNIT_VALUE
         except SessionAskError as error:
             self._raise_agent_call_error(agent, _agent_call_host_error(error))
@@ -1153,13 +1150,11 @@ class EffectHandlers:
                 "prompt": TextValue(prompt_text),
                 "target-type": some_value(TextValue(contract.target_type_label), nominals=nominals),
                 "format-instructions": self._optional_text(contract.format_instructions),
-                "json-schema": (
-                    none_value(nominals=nominals)
+                "json-schema": optional_value(
+                    None
                     if json_schema is None
-                    else some_value(
-                        JsonValue(cast(object, json.loads(json_schema))),
-                        nominals=nominals,
-                    )
+                    else JsonValue(cast(object, json.loads(json_schema))),
+                    nominals=nominals,
                 ),
                 "attempt": IntValue(0),
                 "previous-error": none_value(nominals=nominals),
@@ -1177,10 +1172,9 @@ class EffectHandlers:
 
     def _optional_text(self, text: str) -> Value:
         """Wrap a contract's optional text field, treating empty as absent."""
-        nominals = self._ctx._program.builtin_nominals
-        if not text:
-            return none_value(nominals=nominals)
-        return some_value(TextValue(text), nominals=nominals)
+        return optional_value(
+            TextValue(text) if text else None, nominals=self._ctx._program.builtin_nominals
+        )
 
     # ------------------------------------------------------------------
     # Exec call helper
@@ -1362,13 +1356,12 @@ class EffectHandlers:
         nominals = self._ctx._program.builtin_nominals
         args = (
             TextValue(cmd),
-            none_value(nominals=nominals)
-            if cwd is None
-            else some_value(TextValue(str(cwd)), nominals=nominals),
+            optional_value(None if cwd is None else TextValue(str(cwd)), nominals=nominals),
             DictValue({name: TextValue(value) for name, value in env.items()}),
-            none_value(nominals=nominals)
-            if timeout is None
-            else some_value(DecimalValue(Decimal(str(timeout))), nominals=nominals),
+            optional_value(
+                None if timeout is None else DecimalValue(Decimal(str(timeout))),
+                nominals=nominals,
+            ),
             sandbox,
         )
         started = time.monotonic()
@@ -1408,7 +1401,7 @@ class EffectHandlers:
         it turns into an AgL value.
         """
         tests = self._ctx._host.tests
-        handler = None if tests is None else tests.handler(EffectKind.SHELL)
+        handler = None if tests is None else tests.handler(EffectKind.SHELL, location)
         if tests is None or handler is None:
             result = self._spawn_exec_shell(cmd, env, cwd, timeout, spec, location)
         else:

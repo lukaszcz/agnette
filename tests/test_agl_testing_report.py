@@ -43,7 +43,7 @@ def _run(
     span = SourceSpan(
         start_line=1, start_col=1, end_line=1, end_col=1, start_offset=0, end_offset=0
     )
-    return SelectedTest(file, DiscoveredTest(path or ("works",), span, doc, labels), case)
+    return SelectedTest(file, DiscoveredTest(path or ("works",), 0, span, doc, labels), case)
 
 
 def _report(verdict: Verdict) -> str:

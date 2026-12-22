@@ -32,6 +32,7 @@ from agnette.agl.pipeline import (
     PreparedProgram,
     RunResult,
 )
+from agnette.agl.runtime.engine_config import engine_default_settings
 from agnette.agl.runtime.fork_participants import StdioFlushParticipant
 from agnette.agl.runtime.process_records import Delivered, Ended, Failed, Outcome
 from agnette.agl.runtime.processes import TERMINATION_GRACE, Disposition, ProcessHost
@@ -45,6 +46,7 @@ from agnette.agl.testing.selection import (
 )
 from agnette.core import fs
 from agnette.core.cleanup import preserve_primary_error
+from agnette.core.heap import resume_collection
 from agnette.core.process import terminating_signals_exit
 from agnette.core.signals import held_signals
 
@@ -206,6 +208,9 @@ def run_tests(
     processes that left their group (``setsid``, detaching) can outlive it, and what they
     keep writing to may stay behind.
     """
+    # Done once here, not in each child: freezing the heap there would copy all of it.
+    engine_default_settings()
+    resume_collection()
     with terminating_signals_exit(), _temporary_tree() as tree:
         host = ProcessHost(grace=settings.grace)
         host.register(StdioFlushParticipant())
@@ -296,7 +301,6 @@ class _Schedule:
                 run,
                 directory,
                 self._origin,
-                self._settings.grace / 2,
             ),
             (),
         )
@@ -361,7 +365,7 @@ class _Schedule:
 
 
 def _run_in_child(
-    compiled: _CompiledFile, run: SelectedTest, directory: Path, origin: Path, grace: float
+    compiled: _CompiledFile, run: SelectedTest, directory: Path, origin: Path
 ) -> bytes:
     """Run *run* in the forked process it has to itself; return its failure's report, or nothing."""
     _redirect_output(directory / _OUTPUT)
@@ -374,7 +378,6 @@ def _run_in_child(
             run.test,
             case=run.case,
             context=TestContext(directory / _BLOCKED),
-            grace=grace,
             process_environment=dict(os.environ),
             before_execution=partial(os.chdir, directory / "work"),
         )

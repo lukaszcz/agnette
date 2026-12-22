@@ -13,6 +13,8 @@ tests keep testing the rule rather than one release's literals.
 raw ZIP entries, so tests can graft tampered or hand-built content onto an
 otherwise valid archive.
 
+``write_file`` and ``write_tree`` write text files and the directories they need.
+
 ``package_info`` reads a package source's manifest into its ``PackageInfo``.
 
 ``install_directory`` and ``install_archive`` install a package and return only
@@ -134,6 +136,19 @@ def write_zip(path: Path, contents: list[tuple[str, bytes]]) -> None:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name, content in contents:
             archive.writestr(package_archive._zip_info(name), content)
+
+
+def write_file(path: Path, content: str) -> Path:
+    """Write *content* at *path*, creating its directory; return *path*."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def write_tree(root: Path, files: Mapping[str, str]) -> None:
+    """Write each of *files*, content by relative path, beneath *root*."""
+    for relative, content in files.items():
+        write_file(root / relative, content)
 
 
 def package_info(root: Path) -> PackageInfo:

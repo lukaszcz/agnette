@@ -94,49 +94,41 @@ scope TestInternals
   @doc("Run `action` with the fake of and the permission for `kind` effects suspended.")
   extern def suspended[T](kind: text, action: () -> T) -> T
 
-  @doc("Append `call` to `log`.")
-  def log-call[C](log: text, call: C) -> unit = ignore(append(log, call))
-
-  @doc("Append `call` to `log` and return the reply at its index.")
-  def scripted[C, R](log: text, call: C, replies: array[R]) -> R =
-    let index = append(log, call)
+  @doc("Return the reply of `replies` for the call at `index`.")
+  def scripted[R](replies: array[R], index: int) -> R =
     if index >= replies.size() =>
       raise AssertionError(message = "No reply left: the script has %{replies.size()}")
     replies[index]
 
-  @doc("Answer an agent with `handler`, recording the call.")
-  def call-agent(log: text, handler: AgentCall -> text, agent: Agent, prompt: text,
+  @doc("Record an agent call and answer it with `reply`, given the call and its index.")
+  def call-agent(log: text, reply: (AgentCall, int) -> text, agent: Agent, prompt: text,
       session: text, attempt: int, interactive: bool) -> text =
     let call = AgentCall(agent, prompt, session, attempt, interactive)
-    log-call(log, call)
-    handler(call)
+    reply(call, append(log, call))
 
-  @doc("Answer an agent with the next of `replies`, recording the call.")
-  def reply-agent(log: text, replies: array[text], agent: Agent, prompt: text,
-      session: text, attempt: int, interactive: bool) -> text =
-    scripted(log, AgentCall(agent, prompt, session, attempt, interactive), replies)
-
-  @doc("Describe a shell command, `cwd` made the directory it would run in now.")
-  def shell-call(command: text, cwd: Option[path], env: dict[text, text], timeout: Option[decimal],
-      sandbox: Option[Sandbox]) -> ShellCall =
+  @doc("Record a shell command and answer it with `reply`, given the command and its index.")
+  def call-shell(log: text, reply: (ShellCall, int) -> ExecResult, command: text,
+      cwd: Option[path], env: dict[text, text], timeout: Option[decimal],
+      sandbox: Option[Sandbox]) -> ExecResult =
     let directory = case cwd of
       | Some(value) =>
         if std/path::is-absolute(value) => value
         else => std/path::join([std/os::cwd(), value])
       | None => std/os::cwd()
-    ShellCall(command, directory, env, timeout, sandbox)
+    let call = ShellCall(command, directory, env, timeout, sandbox)
+    reply(call, append(log, call))
 
-  @doc("Answer a shell command with `handler`, recording it.")
-  def call-shell(log: text, handler: ShellCall -> ExecResult, command: text, cwd: Option[path],
-      env: dict[text, text], timeout: Option[decimal], sandbox: Option[Sandbox]) -> ExecResult =
-    let call = shell-call(command, cwd, env, timeout, sandbox)
-    log-call(log, call)
-    handler(call)
+  @doc("Fake agents with `reply` and return the calls.")
+  def fake-agents(reply: (AgentCall, int) -> text) -> Calls[AgentCall] =
+    let calls = new-log::[AgentCall]()
+    install("agent", call-agent(calls.log, reply, ?, ?, ?, ?, ?))
+    calls
 
-  @doc("Answer a shell command with the next of `results`, recording it.")
-  def reply-shell(log: text, results: array[ExecResult], command: text, cwd: Option[path],
-      env: dict[text, text], timeout: Option[decimal], sandbox: Option[Sandbox]) -> ExecResult =
-    scripted(log, shell-call(command, cwd, env, timeout, sandbox), results)
+  @doc("Fake the shell with `reply` and return the calls.")
+  def fake-shell(reply: (ShellCall, int) -> ExecResult) -> Calls[ShellCall] =
+    let calls = new-log::[ShellCall]()
+    install("shell", call-shell(calls.log, reply, ?, ?, ?, ?, ?))
+    calls
 
   @doc("Prefix every line with `marker`.")
   def marked(marker: text, lines: array[text]) -> array[text] =
@@ -209,9 +201,7 @@ def raised[T](action: () -> T) -> Exception =
   `OutsideTestError` outside `agm test`.
 """)
 def fake-agent(handler: AgentCall -> text) -> Calls[AgentCall] =
-  let calls = TestInternals::new-log::[AgentCall]()
-  TestInternals::install("agent", TestInternals::call-agent(calls.log, handler, ?, ?, ?, ?, ?))
-  calls
+  TestInternals::fake-agents(fn(call, _) => handler(call))
 
 @doc("""
   Answer the agent calls of the rest of the test with `replies`, one each in order, and
@@ -222,9 +212,7 @@ def fake-agent(handler: AgentCall -> text) -> Calls[AgentCall] =
   Raises `OutsideTestError` outside `agm test`.
 """)
 def script-agent(replies: array[text]) -> Calls[AgentCall] =
-  let calls = TestInternals::new-log::[AgentCall]()
-  TestInternals::install("agent", TestInternals::reply-agent(calls.log, replies, ?, ?, ?, ?, ?))
-  calls
+  TestInternals::fake-agents(fn(_, index) => TestInternals::scripted(replies, index))
 
 @doc("""
   Answer every shell command with `handler` for the rest of the test, and return the calls.
@@ -235,9 +223,7 @@ def script-agent(replies: array[text]) -> Calls[AgentCall] =
   `OutsideTestError` outside `agm test`.
 """)
 def fake-exec(handler: ShellCall -> ExecResult) -> Calls[ShellCall] =
-  let calls = TestInternals::new-log::[ShellCall]()
-  TestInternals::install("shell", TestInternals::call-shell(calls.log, handler, ?, ?, ?, ?, ?))
-  calls
+  TestInternals::fake-shell(fn(call, _) => handler(call))
 
 @doc("""
   Answer the shell commands of the rest of the test with `results`, one each in order, and
@@ -247,9 +233,7 @@ def fake-exec(handler: ShellCall -> ExecResult) -> Calls[ShellCall] =
   Raises `OutsideTestError` outside `agm test`.
 """)
 def script-exec(results: array[ExecResult]) -> Calls[ShellCall] =
-  let calls = TestInternals::new-log::[ShellCall]()
-  TestInternals::install("shell", TestInternals::reply-shell(calls.log, results, ?, ?, ?, ?, ?))
-  calls
+  TestInternals::fake-shell(fn(_, index) => TestInternals::scripted(results, index))
 
 @doc("""
   Let the agent calls of the rest of the test reach real agents, replacing any fake.

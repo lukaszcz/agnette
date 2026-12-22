@@ -44,7 +44,10 @@ def _lower(tmp_path: Path, library: str, *, entry: str = _ENTRY) -> ExecutablePr
 def _tests(executable: ExecutableProgram) -> dict[str | None, IrExpr | None]:
     """Return the executable's tests by function name."""
     return {
-        executable.symbols[symbol].public_name: cases for symbol, cases in executable.tests.items()
+        executable.symbols[
+            executable.functions[test.function_id].function_symbol
+        ].public_name: test.cases
+        for test in executable.tests.values()
     }
 
 
@@ -117,8 +120,8 @@ def test_a_test_in_a_scope_reads_its_scope_constants(tmp_path: Path) -> None:
         "end inner\n",
     )
 
-    (cases,) = executable.tests.values()
-    assert _evaluate(executable, cases) == [IntValue(3)]
+    (test,) = executable.tests.values()
+    assert _evaluate(executable, test.cases) == [IntValue(3)]
 
 
 def test_member_records_widen_to_an_enum_parameter(tmp_path: Path) -> None:

@@ -61,7 +61,7 @@ Two tiers (validate_ir runs ONLY when explicitly called):
     12. ``program_configs`` is sparse over ``program_functions`` symbols, with
         no duplicate target per entry, each ``std/config``-rooted target names
         a known engine setting, and each value expression validates.
-    13. Each ``tests`` key is the symbol of a function with an ``IrFunctionBody``, taking one
+    13. Each ``tests`` entry names a function with an ``IrFunctionBody``, taking one
         parameter when the entry carries cases and none otherwise; each case expression
         validates.
 
@@ -1855,18 +1855,17 @@ def _validate_program_tables(ctx: _Context) -> None:
             _validate_expr(value, ctx)
 
     # 13. tests — each names a body-backed function taking the parameter its cases fill.
-    by_symbol = {function.function_symbol: function for function in program.functions.values()}
-    for symbol, cases in program.tests.items():
-        test = by_symbol.get(symbol)
-        if test is None or not isinstance(test.impl, IrFunctionBody):
-            raise InvalidIrError(f"tests entry for symbol_id={symbol!r} names no linked function")
-        if len(test.params) != (0 if cases is None else 1):
+    for declaration_id, test in program.tests.items():
+        entry = f"tests entry for declaration_id={declaration_id!r}"
+        function = program.functions.get(test.function_id)
+        if function is None or not isinstance(function.impl, IrFunctionBody):
+            raise InvalidIrError(f"{entry} names no linked function")
+        if len(function.params) != (0 if test.cases is None else 1):
             raise InvalidIrError(
-                f"tests entry for symbol_id={symbol!r} disagrees with its function's"
-                f" {len(test.params)} parameter(s)"
+                f"{entry} disagrees with its function's {len(function.params)} parameter(s)"
             )
-        if cases is not None:
-            _validate_expr(cases, ctx)
+        if test.cases is not None:
+            _validate_expr(test.cases, ctx)
 
     # 6. type descriptor table — each entry must be consistent.
     for type_descriptor in program.type_descriptors.values():

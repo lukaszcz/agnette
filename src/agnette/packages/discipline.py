@@ -70,7 +70,7 @@ from agnette.packages.manifest import (
     registered_command_paths,
     split_program_reference,
 )
-from agnette.packages.model import PackageInfo, is_std_package_name
+from agnette.packages.model import ModuleTree, PackageInfo, is_std_package_name
 from agnette.packages.walk import iter_module_files
 from agnette.util.graph import reachable_from, reachable_nodes
 from agnette.util.ident import is_identifier
@@ -210,12 +210,11 @@ def _validate_test_modules(resolution: PackageResolution, *, exists: Callable[[s
 def _validate_no_tests(modules: Mapping[ModuleId, object], resolutions: _ModuleResolutions) -> None:
     """Reject a ``@test`` function in the module tree, which ships with the package."""
     for module_id, resolution in resolutions.items():
-        for function in static_function_items(resolution.program.body.items):
-            if function.node_id in resolution.attributes.tests:
-                raise DisciplineError(
-                    f"{_source_site(modules[module_id], function.span)}: "
-                    f"'@{TEST_ATTRIBUTE}' is not allowed under {MODULE_TREE_DIRNAME}/"
-                )
+        for function in resolution.test_functions():
+            raise DisciplineError(
+                f"{_source_site(modules[module_id], function.span)}: "
+                f"'@{TEST_ATTRIBUTE}' is not allowed under {MODULE_TREE_DIRNAME}/"
+            )
 
 
 def validate_package_distribution(resolution: PackageResolution) -> None:
@@ -624,7 +623,7 @@ def package_module_files(package: PackageInfo) -> dict[ModuleId, Path]:
         )
 
     files = (path for path in sorted(fs.rglob(module_root, "*.agl")) if fs.is_file(path))
-    return _tree_modules(package.manifest.name, module_root, files)
+    return _tree_modules(package.manifest.name, package.module_trees[0], files)
 
 
 def package_test_files(package: PackageInfo) -> dict[ModuleId, Path]:
@@ -640,24 +639,19 @@ def package_test_files(package: PackageInfo) -> dict[ModuleId, Path]:
             f"package {package.manifest.name!r} test tree escapes the package root"
         )
     return _tree_modules(
-        package.manifest.name, test_root, iter_module_files(test_root), (TEST_TREE_DIRNAME,)
+        package.manifest.name, package.module_trees[1], iter_module_files(test_root)
     )
 
 
-def _tree_modules(
-    name: str, root: Path, files: Iterable[Path], segments: tuple[str, ...] = ()
-) -> dict[ModuleId, Path]:
-    """Key each of *files*, found under the tree at *root*, by its module id in package *name*.
-
-    *segments* are the module-id segments the tree stands for.
-    """
+def _tree_modules(name: str, tree: ModuleTree, files: Iterable[Path]) -> dict[ModuleId, Path]:
+    """Key each of *files*, found under *tree*, by its module id in package *name*."""
     modules: dict[ModuleId, Path] = {}
     for path in files:
-        relative = path.relative_to(root).with_suffix("").as_posix()
+        relative = path.relative_to(tree.root).with_suffix("").as_posix()
         target = path.resolve()
-        if not target.is_relative_to(root):
+        if not target.is_relative_to(tree.root):
             raise DisciplineError(f"package module {relative!r} escapes its module tree")
-        modules[_package_module_id(name, relative, segments)] = target
+        modules[_package_module_id(name, relative, tree.segments)] = target
     return modules
 
 

@@ -10,16 +10,15 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from enum import Enum, StrEnum
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import NoReturn, TypedDict, cast
 
 from agnette.agl.ir.builtin_nominals import BuiltinNominals
 from agnette.agl.ir.ids import Location, SourceId
 from agnette.agl.ir.program import SourceFile
 from agnette.agl.modules.ids import ModuleId
-from agnette.agl.runtime.boundary import AglException
-from agnette.agl.runtime.externs import active_call_location
-from agnette.agl.semantics.exceptions import make_builtin_exception
-from agnette.agl.semantics.values import ExceptionValue, FunctionValue, Value
+from agnette.agl.runtime.externs import active_call_location, companion_exception
+from agnette.agl.semantics.exceptions import AglRaise, make_builtin_exception
+from agnette.agl.semantics.values import FunctionValue, Value
 from agnette.core.record_log import append_record, read_records
 
 __all__ = [
@@ -28,8 +27,8 @@ __all__ = [
     "Refusal",
     "RefusalSite",
     "TestContext",
+    "companion_handler",
     "read_refusals",
-    "refuse_in_companion",
 ]
 
 
@@ -137,9 +136,14 @@ class TestContext:
         """Whether effects of *kind* are real now."""
         return self._state(kind) is EffectState.REAL
 
-    def handler(self, kind: EffectKind) -> FunctionValue | None:
-        """Return the handler faking effects of *kind* now, if one does."""
+    def handler(self, kind: EffectKind, location: Location | None = None) -> FunctionValue | None:
+        """Return the handler faking the effect of *kind* being performed, ``None`` if it is real.
+
+        A blocked effect is refused (:meth:`refuse`, which *location* is for).
+        """
         state = self._state(kind)
+        if state is EffectState.BLOCKED:
+            self.refuse(kind, _REFUSALS[kind], location)
         return None if isinstance(state, EffectState) else state
 
     def call_handler(
@@ -180,20 +184,8 @@ class TestContext:
     def _state(self, kind: EffectKind) -> EffectState | FunctionValue:
         return _UNFAKED[kind] if kind in self._suspended else self._states[kind]
 
-    def refusal(self, kind: EffectKind, location: Location | None = None) -> ExceptionValue | None:
-        """Return the ``BlockedEffectError`` to raise for an effect of *kind*, after logging it.
-
-        *location* is where the effect is performed; by default, the active extern call.
-        ``None`` means the effect may go ahead.
-        """
-        if self._state(kind) is not EffectState.BLOCKED:
-            return None
-        return self.refuse(kind, _REFUSALS[kind], location)
-
-    def refuse(
-        self, kind: EffectKind, message: str, location: Location | None = None
-    ) -> ExceptionValue:
-        """Log an effect of *kind* as refused and return its ``BlockedEffectError``.
+    def refuse(self, kind: EffectKind, message: str, location: Location | None = None) -> NoReturn:
+        """Log an effect of *kind* as refused and raise its ``BlockedEffectError``.
 
         *location* is where the effect is performed; by default, the active extern call.
         """
@@ -209,10 +201,14 @@ class TestContext:
         )
         record: Refusal = {"kind": kind, "message": message, "location": place}
         append_record(self._blocked_log, json.dumps(record).encode())
-        return make_builtin_exception("BlockedEffectError", message, nominals=self._nominals)
+        raise AglRaise(
+            make_builtin_exception("BlockedEffectError", message, nominals=self._nominals)
+        )
 
 
-def refuse_in_companion(tests: TestContext | None, kind: EffectKind) -> None:
-    """Raise, from a companion, the refusal *tests* has for an effect of *kind*, if any."""
-    if tests is not None and (refused := tests.refusal(kind)) is not None:
-        raise AglException(refused)
+def companion_handler(tests: TestContext, kind: EffectKind) -> FunctionValue | None:
+    """:meth:`TestContext.handler` for a companion, whose refusal is a companion exception."""
+    try:
+        return tests.handler(kind)
+    except AglRaise as exc:
+        raise companion_exception(exc) from exc

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from agnette.agl.runtime.externs import ExternRuntimeState
 from agnette.agl.runtime.fork_participants import build_process_host
-from agnette.agl.runtime.processes import TERMINATION_GRACE, Disposition, ProcessInfo
+from agnette.agl.runtime.processes import Disposition, ProcessInfo
 from agnette.agl.runtime.sessions import SessionHost
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 
@@ -37,7 +37,6 @@ class HostSession:
         sessions: SessionHost,
         *,
         fallback_debug: Callable[[], bool],
-        grace: float = TERMINATION_GRACE,
         tests: TestContext | None = None,
     ) -> None:
         self.tests = tests
@@ -50,7 +49,6 @@ class HostSession:
             sessions=sessions,
             debug=self.debug,
             reporter=self._report_unconsumed,
-            grace=grace,
         )
 
     def debug(self) -> bool:

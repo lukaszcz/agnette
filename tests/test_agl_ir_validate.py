@@ -86,6 +86,7 @@ from agnette.agl.ir.program import (
     FunctionDescriptor,
     IrFunctionBody,
     IrProgramParam,
+    IrTest,
     NominalDescriptor,
     NominalKind,
     SourceFile,
@@ -1943,37 +1944,37 @@ class TestTestsValidation:
     """``tests`` entries must name a linked function taking the one parameter a
     case fills, and only when the entry carries cases."""
 
-    def _validate(self, symbol: SymbolId, cases: IrExpr | None, *, arity: int) -> None:
+    def _validate(self, cases: IrExpr | None, *, arity: int, function_id: FunctionId = FN0) -> None:
         params = (_make_fn_param(SYM0),) * arity
         validate_ir(
             _make_program(
                 functions={FN0: _make_fn_desc(fn_sym=SYM0, params=params)},
-                tests={symbol: cases},
+                tests={10: IrTest(function_id, cases)},
             )
         )
 
     def test_entries_matching_their_function_validate(self) -> None:
         values = IrMakeArray(location=LOC, items=(IrConstInt(location=LOC, value=1),))
 
-        self._validate(SYM0, None, arity=0)
-        self._validate(SYM0, values, arity=1)
+        self._validate(None, arity=0)
+        self._validate(values, arity=1)
 
     @pytest.mark.parametrize("arity", [0, 1])
     def test_a_parameter_count_disagreeing_with_the_cases_raises(self, arity: int) -> None:
         cases = IrMakeArray(location=LOC, items=()) if arity == 0 else None
 
         with pytest.raises(InvalidIrError, match="tests"):
-            self._validate(SYM0, cases, arity=arity)
+            self._validate(cases, arity=arity)
 
     def test_an_entry_for_no_function_raises(self) -> None:
         with pytest.raises(InvalidIrError, match="tests"):
-            self._validate(SYM1, None, arity=0)
+            self._validate(None, arity=0, function_id=FunctionId(value=999))
 
     def test_the_case_expression_is_validated(self) -> None:
         closure = IrMakeClosure(location=LOC, function_id=FunctionId(value=999), captures=())
 
         with pytest.raises(InvalidIrError, match="function_id"):
-            self._validate(SYM0, closure, arity=1)
+            self._validate(closure, arity=1)
 
 
 class TestIrMakeClosure:

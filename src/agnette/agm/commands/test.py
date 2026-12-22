@@ -51,7 +51,7 @@ from agnette.config.general import default_run_config
 from agnette.packages.activation import load_package_pins, unmet_requirements
 from agnette.packages.development import containing_development_package
 from agnette.packages.manifest import ManifestError
-from agnette.packages.model import is_std_package_name, owning_package
+from agnette.packages.model import is_std_package_name
 from agnette.packages.python_deps import (
     module_python_requirements,
     overlay_for,
@@ -150,9 +150,10 @@ def _package_root(context: ConfigContext) -> Path | None:
 
 def _unmet_requirements(file: Path, roots: "RootSet", context: ConfigContext) -> list[Diagnostic]:
     """One diagnostic for each requirement of *file*'s package that *roots* does not meet."""
-    package = owning_package(file, roots.packages)
-    if package is None:
+    owned = roots.owned_tree(file)
+    if owned is None:
         return []
+    tree, package = owned
     name = package.manifest.name
     mounted = {other.manifest.name: other for other in roots.packages}
     messages = [
@@ -163,10 +164,12 @@ def _unmet_requirements(file: Path, roots: "RootSet", context: ConfigContext) ->
             if is_std_package_name(dependency)
             else _install_hint(package, dependency, mounted.get(dependency), context)
         )
-        for dependency, clause in unmet_requirements(package.visible_dependencies(file), mounted)
+        for dependency, clause in unmet_requirements(
+            package.manifest.required_dependencies(tree.tests), mounted
+        )
     ]
     overlay = overlay_for(package)
-    for test, specs in module_python_requirements(package, file):
+    for test, specs in module_python_requirements(package, test_module=tree.tests):
         failure = python_requirement_failure(package, specs, test=test, overlay=overlay)
         if failure is not None:
             messages.append(failure)

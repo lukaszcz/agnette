@@ -48,9 +48,9 @@ class RootSet:
     loose roots — is local. The innermost owning package decides.
 
     The mount and ownership tables are derived once here in ``__post_init__``,
-    since a module id is resolved against the same :class:`RootSet` many times
-    (once per import edge, and once per matched file during wildcard
-    expansion).
+    and each path's owner is looked up once, since a module id is resolved
+    against the same :class:`RootSet` many times (once per import edge, and
+    once per matched file during wildcard expansion).
     """
 
     roots: frozenset[Path]
@@ -61,6 +61,9 @@ class RootSet:
     _sorted_roots: tuple[Path, ...] = field(init=False, repr=False, compare=False)
     _module_trees: dict[str, tuple[ModuleTree, ...]] = field(init=False, repr=False, compare=False)
     _owned_trees: tuple[OwnedTree, ...] = field(init=False, repr=False, compare=False)
+    _owners: dict[Path, OwnedTree | None] = field(
+        init=False, repr=False, compare=False, default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         trees: dict[str, set[ModuleTree]] = {}
@@ -80,7 +83,9 @@ class RootSet:
 
     def owned_tree(self, path: Path) -> OwnedTree | None:
         """Return the mounted package tree holding *path*, with its package, if any."""
-        return find_owner(path, self._owned_trees)
+        if path not in self._owners:
+            self._owners[path] = find_owner(path, self._owned_trees)
+        return self._owners[path]
 
     def owning_package(self, path: Path) -> PackageInfo | None:
         """Return the mounted package whose tree holds *path*, if any."""
@@ -130,8 +135,8 @@ class RootSet:
         segments = module_id.segments
         if len(segments) > 1:
             for tree in self.module_trees(segments[0]):
-                rest = tree.within(segments[1:])
-                if rest and (tree.root / (os.sep.join(rest) + ".agl")).resolve() == path:
+                file = tree.file_for(segments[1:])
+                if file is not None and file.resolve() == path:
                     return tree.root
         relative = module_id.relpath().replace("/", os.sep)
         return next(

@@ -15,6 +15,7 @@ from agnette.agl.pipeline import RunError
 from agnette.agl.runtime import test_context
 from agnette.core.record_log import read_records
 from tests._agl_helpers import agl_roots
+from tests._agl_testing_helpers import run_the_test
 from tests._http_helpers import install as install_http
 from tests.agl.ir_harness import write_companion_file
 from tests.agl.isolated_runner import run_callable
@@ -32,19 +33,15 @@ def _run(body: str, log: Path, *, header: str = "", testing: bool = True) -> Run
 
     With *testing*, *body* is a test's, run on a test's host session; otherwise a program's.
     """
-    entry = log.parent / "entry.agl"
     declaration = "@test\ndef check" if testing else "program def main"
     source = f"{header}{declaration}() -> unit =\n{textwrap.indent(body, '  ')}"
+    if testing:
+        return run_the_test(log.parent, source)[0]
+    entry = log.parent / "entry.agl"
     entry.write_text(source)
     driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     prepared = PipelineDriver.prepare_program(source, entry_path=entry, roots=agl_roots(log.parent))
-    if not testing:
-        result = driver.run_prepared(prepared, select_default_program=True)
-    else:
-        suite = driver.discover_tests(prepared)
-        assert suite.diagnostics == ()
-        [test] = suite.tests
-        result = driver.run_test(suite, test, context=test_context.TestContext(log))
+    result = driver.run_prepared(prepared, select_default_program=True)
     assert result.diagnostics == []
     return result.error
 
@@ -263,7 +260,7 @@ def test_the_shell_is_real_in_a_test(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert _run('let out: text = exec "printf done"\nprint out\n', log) is None
 
     assert capsys.readouterr().out == "done\n"
-    assert test_context.TestContext(log).refusal(test_context.EffectKind.SHELL) is None
+    assert test_context.TestContext(log).handler(test_context.EffectKind.SHELL) is None
     assert _records(log) == []
 
 

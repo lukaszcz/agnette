@@ -751,7 +751,7 @@ class EntryPipeline:
             checked=checked_program,
             registry=host_env.extern_registry,
             companion_paths=companion_paths,
-            packages=self._ctx._ensure_roots().packages,
+            roots=self._ctx._ensure_roots(),
             descriptors=ValueDescriptors.from_program(lowered.program),
         )
         if extern_diagnostics:

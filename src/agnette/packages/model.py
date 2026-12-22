@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Protocol
 
 import semver
 
-from agnette.agl.modules.errors import AmbiguousModule
 from agnette.agl.modules.ids import ModuleId
 from agnette.core import fs
 from agnette.core.toml import TomlDict, load_config_toml, toml_dict
@@ -79,13 +78,19 @@ class ModuleTree:
     """A directory of a mounted package's modules.
 
     A file at ``<root>/<path>.agl`` has the module id
-    ``<mount name>/<segments>/<path>``. A tree of ``tests`` holds test modules,
-    and a wildcard over it leaves out directories holding their own package.
+    ``<mount name>/<segments>/<path>``.
     """
 
     root: Path
     segments: tuple[str, ...] = ()
-    tests: bool = False
+
+    @property
+    def tests(self) -> bool:
+        """Whether this tree holds test modules.
+
+        A wildcard over such a tree leaves out directories holding their own package.
+        """
+        return self.segments == (TEST_TREE_DIRNAME,)
 
     def within(self, segments: tuple[str, ...]) -> tuple[str, ...] | None:
         """Return the part of *segments*, relative to the mount name, that lies in this tree.
@@ -94,6 +99,14 @@ class ModuleTree:
         """
         depth = len(self.segments)
         return segments[depth:] if segments[:depth] == self.segments else None
+
+    def file_for(self, segments: tuple[str, ...]) -> Path | None:
+        """Return the file this tree gives *segments*, relative to the mount name.
+
+        ``None`` when they name no module of this tree; the file need not exist.
+        """
+        rest = self.within(segments)
+        return self.root / ("/".join(rest) + ".agl") if rest else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,11 +180,11 @@ class PackageInfo:
         return (self.root / TEST_TREE_DIRNAME).resolve()
 
     @property
-    def module_trees(self) -> tuple[ModuleTree, ...]:
+    def module_trees(self) -> tuple[ModuleTree, ModuleTree]:
         """The module tree, then the test tree."""
         return (
             ModuleTree(self.module_root),
-            ModuleTree(self.test_root, (TEST_TREE_DIRNAME,), tests=True),
+            ModuleTree(self.test_root, (TEST_TREE_DIRNAME,)),
         )
 
     def tree_of(self, path: Path) -> ModuleTree | None:
@@ -211,12 +224,13 @@ class PackageInfo:
             )
         relative = tuple(segments[1:])
         candidates = [
-            tree.root.joinpath(*rest[:-1], f"{rest[-1]}.agl")
-            for tree in self.module_trees
-            if (rest := tree.within(relative))
+            file for tree in self.module_trees if (file := tree.file_for(relative)) is not None
         ]
         held = {path.resolve(): path for path in candidates if fs.is_file(path)}
         if len(held) > 1:
+            # Imported here: it loads the AgL syntax tree, which most ``agm`` commands never need.
+            from agnette.agl.modules.errors import AmbiguousModule
+
             raise AmbiguousModule(ModuleId(segments=tuple(segments)), tuple(sorted(held)))
         return next(iter(held.values()), candidates[-1])
 
@@ -285,13 +299,12 @@ def owned_trees(packages: tuple[PackageInfo, ...]) -> tuple[OwnedTree, ...]:
     modules of the module tree.
     """
 
-    owned = [
-        (tree, package)
-        for package in packages
-        for trees in (package.module_trees,)
-        for tree in trees
-        if not (tree.tests and tree.root.is_relative_to(trees[0].root))
-    ]
+    owned: list[OwnedTree] = []
+    for package in packages:
+        modules, tests = package.module_trees
+        owned.append((modules, package))
+        if not tests.root.is_relative_to(modules.root):
+            owned.append((tests, package))
     return tuple(sorted(owned, key=_tree_depth, reverse=True))
 
 

@@ -24,6 +24,7 @@ from agnette.agl.ir.program import (
     ExecutableProgram,
     FunctionDescriptor,
     IrProgramParam,
+    IrTest,
     NominalDescriptor,
     NominalKind,
     SourceFile,
@@ -57,7 +58,6 @@ from agnette.agl.syntax.nodes import (
     FuncDef,
     scope_names,
     static_binding_name,
-    static_function_items,
     static_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
@@ -287,21 +287,19 @@ def _param_tables(
 
 
 def _lower_tests(
-    lowerer: _Lowerer, cm: CheckedModule, fn_node_to_sym: Mapping[int, SymbolId]
-) -> dict[SymbolId, IrExpr | None]:
-    """Map each test function of *cm* to its lowered cases, or ``None`` without ``@cases``."""
-    tests = cm.resolved.attributes.tests
-    lowered: dict[SymbolId, IrExpr | None] = {}
-    for item in static_function_items(cm.resolved.program.body.items):
-        if item.node_id not in tests:
-            continue
-        cases = tests[item.node_id]
-        lowered[fn_node_to_sym[item.node_id]] = (
+    lowerer: _Lowerer, cm: CheckedModule, fn_node_to_id: Mapping[int, FunctionId]
+) -> dict[int, IrTest]:
+    """Lower each test function of *cm*, with its cases, by declaration node id."""
+    lowered: dict[int, IrTest] = {}
+    for item in cm.resolved.test_functions():
+        cases = cm.resolved.attributes.tests[item.node_id]
+        lowered[item.node_id] = IrTest(
+            fn_node_to_id[item.node_id],
             None
             if cases is None
             else lowerer.lower_array_items(
                 cases, cm.type_env.function_signature_of(item.node_id).params[0].type
-            )
+            ),
         )
     return lowered
 
@@ -478,7 +476,7 @@ def lower_program(
     }
     builtin_setting_defaults: dict[BuiltinVarKey | str, IrExpr] = {}
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = {}
-    tests: dict[SymbolId, IrExpr | None] = {}
+    tests: dict[int, IrTest] = {}
     # Each library's retained IR artifact, reused or published here (the entry is never retained).
     library_artifacts: dict[ModuleId, module_cache.LoweredModule] = {}
     for mid in ordered_mids:
@@ -552,7 +550,7 @@ def lower_program(
                 for _mid, _cm, item in program_funcdefs({mid: cm})
                 if (raw_entries := cm.resolved.attributes.program_configs.get(item.node_id, ()))
             }
-            module_tests = _lower_tests(lowerer, cm, link.fn_node_to_sym)
+            module_tests = _lower_tests(lowerer, cm, link.fn_node_to_id)
         initializers = lowerer.lower_initializers(body)
         executable_module = ExecutableModule(module_id=mid, initializers=initializers)
         executable_modules[mid] = executable_module

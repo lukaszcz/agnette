@@ -20,6 +20,7 @@ from agnette.core.path import display_path
 from agnette.packages.manifest import DependencySpec
 from agnette.packages.model import PackageInfo
 from agnette.packages.store import StoreLayers
+from agnette.packages.walk import is_package
 
 
 def containing_development_package(stores: StoreLayers, anchor: Path) -> PackageInfo | None:
@@ -84,7 +85,7 @@ def discover_development_packages(stores: StoreLayers, anchor: Path) -> tuple[Pa
                     f"symbolic-link path {display_path(dependency_root)}"
                 )
             dependency_root = dependency_root.resolve()
-            if (dependency_root / "package.toml").is_file():
+            if is_package(dependency_root):
                 found = _declared_dependency(
                     dependency_root, dependency_name, dependency.version, owner=manifest.name
                 )
@@ -122,7 +123,7 @@ def _containing_package_root(anchor: Path) -> Path | None:
     if not directory.is_dir():
         directory = directory.parent
     while True:
-        if (directory / "package.toml").is_file():
+        if is_package(directory):
             return directory
         if directory == directory.parent:
             return None

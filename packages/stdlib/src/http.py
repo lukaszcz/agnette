@@ -14,7 +14,7 @@ from agl import dict as agl_dict
 from agnette.agl.runtime.boundary import current_descriptors, encode_boundary_value
 from agnette.agl.runtime.host_fs import raise_fs_error
 from agnette.agl.runtime.serialize import dumps_exact
-from agnette.agl.runtime.test_context import EffectKind, refuse_in_companion
+from agnette.agl.runtime.test_context import EffectKind, companion_handler
 from agnette.core import http as core_http
 from agnette.core.parse import parse_positive_timeout
 from agnette.util.text import sentence_case
@@ -185,9 +185,8 @@ def _exchange(
     Return the received response, its ``Method`` and its elapsed seconds.
     """
     tests = runtime.tests
-    handler = None if tests is None else tests.handler(EffectKind.HTTP)
+    handler = None if tests is None else companion_handler(tests, EffectKind.HTTP)
     if tests is None or handler is None:
-        refuse_in_companion(tests, EffectKind.HTTP)
         streamed = core_http.perform(session, spec)
         return streamed, _response_method(streamed.method), Decimal(str(streamed.elapsed))
     outgoing = core_http.outgoing(session, spec)

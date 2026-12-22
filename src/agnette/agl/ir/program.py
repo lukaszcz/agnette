@@ -409,6 +409,18 @@ class IrProgramParam:
     external_decoder: ParamDecoder
 
 
+@dataclass(frozen=True, slots=True)
+class IrTest:
+    """Descriptor for one ``@test`` function.
+
+    ``cases`` is the checked, constant array of the values its parameter takes,
+    one run each, or ``None`` for a test taking no parameter.
+    """
+
+    function_id: FunctionId
+    cases: IrExpr | None
+
+
 # ---------------------------------------------------------------------------
 # Program root
 # ---------------------------------------------------------------------------
@@ -500,9 +512,7 @@ class ExecutableProgram:
         IR expression declared by ``builtin var``. The evaluator uses it only
         when the host did not seed that binding. String keys identify root
         ``std/config`` engine settings.
-      ``tests`` — a linked ``@test`` function's symbol -> the checked, constant
-        array of the values its parameter takes, one run each, or ``None`` for a
-        test taking no parameter.
+      ``tests`` — every ``@test`` function's declaration node id -> its ``IrTest``.
       ``program_configs`` — a linked ``program def`` symbol -> its ``@config``
         entries, each a target ``HostParamKey`` (a ``@param`` binding, a root
         ``std/config`` engine setting, or a ``def`` parameter) paired with its
@@ -540,4 +550,4 @@ class ExecutableProgram:
     program_configs: Mapping[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = field(
         default_factory=dict
     )
-    tests: Mapping[SymbolId, IrExpr | None] = field(default_factory=dict)
+    tests: Mapping[int, IrTest] = field(default_factory=dict)

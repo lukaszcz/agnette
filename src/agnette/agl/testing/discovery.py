@@ -15,6 +15,7 @@ class DiscoveredTest:
     """
 
     path: tuple[str, ...]  # declaration path: scope segments, then the function's name
+    node_id: int  # its declaration's
     span: SourceSpan
     doc: str | None
     case_labels: tuple[str, ...] | None

@@ -34,31 +34,17 @@ from agnette.core.process import (
     terminating_signals_exit,
     terminating_signals_raise_interrupt,
 )
-from tests._proc_helpers import SLEEP_UNTIL_SIGNALLED_SNIPPET, signal_when_sleeping_script
-
-
-def _process_alive(pid: int) -> bool:
-    """Return whether *pid* names a process that has not yet died.
-
-    A reaped-but-not-yet-collected zombie counts as dead: it holds no resources
-    and can no longer run, which is what process-group teardown is asked to
-    guarantee.
-    """
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return stat.rpartition(")")[2].split()[0] != "Z"
+from tests._proc_helpers import (
+    SLEEP_UNTIL_SIGNALLED_SNIPPET,
+    process_alive,
+    signal_when_sleeping_script,
+)
 
 
 def _wait_until_dead(pid: int, *, timeout: float = 5.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not _process_alive(pid):
+        if not process_alive(pid):
             return True
         time.sleep(0.01)
     return False
@@ -471,7 +457,7 @@ class TestKillProcessGroup:
         # The parent shell exited, but the background sleep child is alive.
         child_pid = int(child_pid_file.read_text().strip())
         # The orphan sleeps far longer than the test, so it is alive by construction.
-        assert _process_alive(child_pid)
+        assert process_alive(child_pid)
 
         try:
             kill_process_group(proc)
@@ -531,11 +517,11 @@ class TestKillProcessGroup:
             _wait_for_file(leader_ready)
             child_pid = int(child_pid_file.read_text().strip())
             assert proc.poll() is None
-            assert _process_alive(child_pid)
+            assert process_alive(child_pid)
 
             kill_process_group(proc)
 
-            assert not _process_alive(proc.pid)
+            assert not process_alive(proc.pid)
             assert _wait_until_dead(child_pid), "straggler survived process-group teardown"
         finally:
             for pid in (child_pid, proc.pid):

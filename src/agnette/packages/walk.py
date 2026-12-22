@@ -16,17 +16,14 @@ def in_nested_package(path: Path, tree: Path) -> bool:
     )
 
 
-def iter_module_files(tree: Path, below: Path | None = None) -> Iterator[Path]:
-    """Yield the ``.agl`` files under *below* (default: *tree*), skipping nested packages.
+def iter_module_files(tree: Path) -> Iterator[Path]:
+    """Yield the ``.agl`` files under *tree*, skipping nested packages.
 
     A nested package is a directory beneath *tree* with its own ``package.toml``;
     *tree* itself may have one. Files come in a deterministic order, symbolic-link
     directories are not entered, and a missing directory yields nothing.
     """
-    start = tree if below is None else below
-    if start != tree and (is_package(start) or in_nested_package(start, tree)):
-        return
-    for directory, subdirectories, names in start.walk():
+    for directory, subdirectories, names in tree.walk():
         subdirectories[:] = sorted(
             name for name in subdirectories if not is_package(directory / name)
         )

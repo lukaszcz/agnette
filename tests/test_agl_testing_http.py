@@ -21,6 +21,8 @@ from tests.agl.isolated_runner import run_callable
 # Bound at import, before the suite's guard replaces it with one refusing every request.
 _OPEN_SESSION = core_http.open_session
 
+pytestmark = pytest.mark.usefixtures("work_dir")
+
 _HEADER = """import std/test::*
 import std/test-http::*
 import std/http
@@ -57,11 +59,6 @@ def answer(call: HttpCall) -> http::Response =
   http::Response({status}, http::headers({headers}), {response}, call.url, call.method, {{}}, 0)
 """
     _passes(directory, f"let _calls = fake-http(answer)\n{body}", header=header)
-
-
-@pytest.fixture(autouse=True)
-def _work_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
 
 
 @pytest.mark.parametrize("verb", ["get", "post", "put", "patch", "delete", "options", "head"])

@@ -11,14 +11,8 @@ def assert-merged(branch: git::ref) -> unit =
   assert-eq(git::operation(), None)
   assert(git::is-clean())
 
-# Answer a merge request by resolving the conflict `diverge` makes.
-def resolver(call: AgentCall) -> text =
-  resolve-conflict()
-  ""
-
 def committer(call: AgentCall) -> text =
-  git::add(["."])
-  git::commit("Commit the changes") |> ignore
+  commit-all()
   ""
 
 scope merge

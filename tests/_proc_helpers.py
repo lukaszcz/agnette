@@ -41,6 +41,24 @@ def open_fd_count() -> int:
     return len(os.listdir("/proc/self/fd"))
 
 
+def process_alive(pid: int) -> bool:
+    """Return whether *pid* names a process that has not yet died.
+
+    A reaped-but-not-yet-collected zombie counts as dead: it holds no resources
+    and can no longer run, which is what process-group teardown is asked to
+    guarantee.
+    """
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return stat.rpartition(")")[2].split()[0] != "Z"
+
+
 def wait_for_path(path: Path, *, timeout: float = 30.0) -> None:
     """Block until *path* exists, or raise ``AssertionError`` after *timeout*."""
 

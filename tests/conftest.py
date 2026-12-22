@@ -282,6 +282,13 @@ def installer_guard(
         patch.undo()
 
 
+@pytest.fixture
+def work_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The test's temporary directory, entered as the working directory."""
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
 @pytest.fixture(autouse=True)
 def fresh_python_overlay_state(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Give every test its own process-wide overlay state, releasing the locks it took."""

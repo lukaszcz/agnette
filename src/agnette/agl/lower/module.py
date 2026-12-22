@@ -16,6 +16,7 @@ from agnette.agl.ir.program import (
     DescriptorTables,
     ExecutableModule,
     FunctionDescriptor,
+    IrTest,
     SymbolDescriptor,
 )
 from agnette.agl.ir.static_keys import HostParamKey
@@ -39,7 +40,7 @@ class LoweredModule:
     default_body_ids: dict[int, FunctionId]
     defaults: dict[BuiltinVarKey | str, IrExpr]
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]]
-    tests: dict[SymbolId, IrExpr | None]
+    tests: dict[int, IrTest]
     resources: tuple[tuple[Path | None, str | None, Path], ...]
     field_defaults: dict[NominalId, tuple[IrExpr | None, ...]]
 
@@ -60,7 +61,7 @@ def capture(
     link: _LinkState,
     defaults: dict[BuiltinVarKey | str, IrExpr],
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]],
-    tests: dict[SymbolId, IrExpr | None],
+    tests: dict[int, IrTest],
     resources: tuple[tuple[Path | None, str | None, Path], ...],
     allocation_start: int,
     allocation_end: int,

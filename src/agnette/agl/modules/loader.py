@@ -443,33 +443,32 @@ def _check_package_import_visibility(
     """
     if source_path is None:
         return
-    source_package = roots.owning_package(source_path)
-    if source_package is None:
+    source = roots.owned_tree(source_path)
+    if source is None:
         return
-    target = roots.owned_tree(target_path)
-    target_package = None if target is None else target[1]
-    if target is not None and target[0].tests:
-        if not (source_package == target_package and source_package.is_test_module(source_path)):
-            raise ImportOfTestModuleError(target[1].manifest.name, target_id, span=span)
+    source_tree, source_package = source
+    target_tree, target_package = roots.owned_tree(target_path) or (None, None)
+    if target_tree is not None and target_package is not None and target_tree.tests:
+        if not (source_tree.tests and source_package == target_package):
+            raise ImportOfTestModuleError(target_package.manifest.name, target_id, span=span)
     if roots.is_standard_library_path(target_path):
         return
     if target_package == source_package and target_id.segments[0] == source_package.manifest.name:
         return
-    test_importer = source_package.is_test_module(source_path)
     if target_package is None or target_package == source_package:
         raise PackageImportVisibilityError(
             source_package.manifest.name,
             target_id.segments[0],
-            test_importer=test_importer,
+            test_importer=source_tree.tests,
             span=span,
         )
     target_name = target_package.manifest.name
-    if target_id.segments[0] == target_name and target_name in source_package.visible_dependencies(
-        source_path
+    if target_id.segments[0] == target_name and target_name in (
+        source_package.manifest.required_dependencies(source_tree.tests)
     ):
         return
     raise PackageImportVisibilityError(
-        source_package.manifest.name, target_name, test_importer=test_importer, span=span
+        source_package.manifest.name, target_name, test_importer=source_tree.tests, span=span
     )
 
 

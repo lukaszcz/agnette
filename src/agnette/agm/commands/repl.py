@@ -45,7 +45,11 @@ from agnette.agl.runtime.host_settings import HostSettingsPolicy
 from agnette.agl.runtime.types import HostParamInfo
 from agnette.agl.type_schema import engine_setting_decoders
 from agnette.agl.warning_policy import WarningPolicy
-from agnette.agm.cli_support.agl_errors import exit_for_config_key_error, fail_with_diagnostics
+from agnette.agm.cli_support.agl_errors import (
+    exit_for_config_key_error,
+    fail_with_diagnostics,
+    general_config_or_exit,
+)
 from agnette.agm.cli_support.args import ReplArgs
 from agnette.agm.cli_support.engine_seeds import (
     engine_seed_values,
@@ -63,11 +67,9 @@ from agnette.config.claims import QualifiedConfigLookupError
 from agnette.config.context import current_config_context
 from agnette.config.engine_keys import DECLARATION_VALUED_ENGINE_KEYS, ENGINE_KEY_NAMES
 from agnette.config.general import (
-    ConfigFileError,
     ConfigKeyError,
     GeneralConfig,
     exec_options_from_merged,
-    load_general_config,
     load_repl_config,
     save_repl_setting,
 )
@@ -144,11 +146,7 @@ def _decode_engine_settings(
 def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
     """Run the ``agm repl`` command; every entry is governed by *warning_policy*."""
     ctx = current_config_context()
-    try:
-        general_config = load_general_config(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
-    except ConfigFileError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+    general_config = general_config_or_exit(ctx)
     try:
         options = exec_options_from_merged(general_config.merged)
     except ConfigKeyError as exc:

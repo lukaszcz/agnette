@@ -75,7 +75,12 @@ from agnette.agl.runtime.sessions import AgentDispatcherSessionHost, SessionHost
 from agnette.core.process import kill_group, run_capture_result, stop_process
 from agnette.core.signals import SignalWakeup, held_signals
 from tests._agl_helpers import unavailable_sandbox_context
-from tests._proc_helpers import open_fd_count, read_until_signalled, sleep_until_signalled
+from tests._proc_helpers import (
+    open_fd_count,
+    process_alive,
+    read_until_signalled,
+    sleep_until_signalled,
+)
 from tests._rpc_helpers import RpcStub, option_value
 from tests._signal_helpers import before_each_poll, monitoring, trip_signal_off_thread
 from tests.agl.ir_harness import write_companion_file
@@ -2349,14 +2354,6 @@ def _stubborn(ready: _Gate, gate: _Gate, termed: _Gate | None = None) -> Callabl
     return child
 
 
-def _pid_is_gone(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    return False
-
-
 def _terminate_one(workdir: Path) -> dict[str, Any]:
     gate, ready = _Gate(), _Gate()
     report = {}
@@ -2571,22 +2568,33 @@ def test_waiting_for_a_started_termination_keeps_its_signal_and_deadline(
 
 def _host_session_grace(workdir: Path) -> dict[str, Any]:
     ready, gate = _Gate(), _Gate()
-    host = HostSession(AgentDispatcherSessionHost(None), fallback_debug=lambda: False, grace=0.2)
-    info = host.processes.fork(_stubborn(ready, gate), ())
-    ready.wait()
-    started = time.monotonic()
-    host.processes.terminate(info.id)
-    elapsed = time.monotonic() - started
-    outcome = _show(host.processes.outcome(info.id))
-    host.close(Disposition.TERMINATE)
-    return {"outcome": outcome, "elapsed": elapsed}
+
+    def terminate_a_child_of_its_own() -> bytes:
+        host = HostSession(AgentDispatcherSessionHost(None), fallback_debug=lambda: False)
+        info = host.processes.fork(_stubborn(ready, gate), ())
+        ready.wait()
+        started = time.monotonic()
+        host.processes.terminate(info.id)
+        elapsed = time.monotonic() - started
+        outcome = _show(host.processes.outcome(info.id))
+        host.close(Disposition.TERMINATE)
+        return json.dumps({"outcome": outcome, "elapsed": elapsed}).encode()
+
+    with _host(grace=0.4) as parent:
+        child = parent.fork(terminate_a_child_of_its_own, ())
+        parent.settle(child.id)
+        outcome = parent.outcome(child.id)
+        assert isinstance(outcome, Delivered)
+        return cast("dict[str, Any]", json.loads(outcome.payload))
 
 
-def test_a_host_session_gives_its_processes_the_grace_period_it_is_given(tmp_path: Path) -> None:
+def test_a_host_session_in_a_forked_process_has_half_its_parents_grace_period(
+    tmp_path: Path,
+) -> None:
     report = run_callable(_host_session_grace, tmp_path, timeout=RUN_TIMEOUT).value
 
     assert report["outcome"] == ["E", None, signal.SIGKILL]
-    assert 0.2 <= report["elapsed"] < TERMINATION_GRACE
+    assert 0.2 <= report["elapsed"] < TERMINATION_GRACE / 2
 
 
 def _concurrent_termination(workdir: Path) -> dict[str, list[Any]]:
@@ -3068,7 +3076,7 @@ def _child_settles_its_grandchildren(workdir: Path) -> dict[str, Any]:
         return {
             "delivered": isinstance(outcome, Delivered),
             "marker": marker.exists(),
-            "gone": isinstance(outcome, Delivered) and _pid_is_gone(int(outcome.payload)),
+            "gone": isinstance(outcome, Delivered) and not _is_alive(int(outcome.payload)),
         }
 
 
@@ -3105,7 +3113,7 @@ def _child_terminates_its_grandchildren(workdir: Path, stubborn: bool) -> dict[s
         return {
             "outcome": outcome[0],
             "unwound": unwound.exists(),
-            "gone": _pid_is_gone(int(pid_file.read_text())),
+            "gone": not _is_alive(int(pid_file.read_text())),
         }
 
 
@@ -3234,7 +3242,7 @@ def _terminate_above_a_stubborn_grandchild(workdir: Path) -> dict[str, Any]:
         pid = int(pid_file.read_text())
         try:
             host.terminate(child.id)
-            return {"outcome": _show(host.outcome(child.id)), "gone": _pid_is_gone(pid)}
+            return {"outcome": _show(host.outcome(child.id)), "gone": not _is_alive(pid)}
         finally:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
@@ -3539,18 +3547,9 @@ def _stubborn_shell(fifo: Path) -> list[str]:
     return ["sh", "-c", f"trap '' TERM; echo $$ > {fifo}; exec sleep 600"]
 
 
-def _is_dead(pid: int) -> bool:
-    """Whether *pid* no longer runs: gone, or a zombie its new parent has yet to reap."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
-        return True
-    return stat.rpartition(")")[2].split()[0] == "Z"
-
-
 def _kill_survivors(pids: Sequence[int]) -> int:
     """How many of *pids* still run; they are killed."""
-    survivors = [pid for pid in pids if not _is_dead(pid)]
+    survivors = [pid for pid in pids if process_alive(pid)]
     for pid in survivors:
         os.kill(pid, signal.SIGKILL)
     return len(survivors)

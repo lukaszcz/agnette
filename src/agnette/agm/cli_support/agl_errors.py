@@ -7,13 +7,15 @@ from typing import TYPE_CHECKING, NoReturn
 
 from agnette.agm.cli_support.program_options import CommandUsageError, ProgramCommand
 from agnette.config.claims import config_key_error_message
-from agnette.config.general import ConfigFileError, ConfigKeyError
+from agnette.config.general import ConfigFileError, ConfigKeyError, load_general_config
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from agnette.agl.diagnostics import Diagnostic
     from agnette.agl.runtime.types import ProgramDeclInfo
+    from agnette.config.context import ConfigContext
+    from agnette.config.general import GeneralConfig
 
 
 def exit_for_agl_exception(error: BaseException) -> None:
@@ -45,6 +47,14 @@ def exit_for_config_file_error(error: ConfigFileError) -> NoReturn:
     """Report *error*, an unusable config file; exit 1."""
     print(f"error: {error}", file=sys.stderr)
     raise SystemExit(1) from error
+
+
+def general_config_or_exit(context: "ConfigContext") -> "GeneralConfig":
+    """Load the general config of *context*; report an unusable config file and exit 1."""
+    try:
+        return load_general_config(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
+    except ConfigFileError as exc:
+        exit_for_config_file_error(exc)
 
 
 def exit_for_config_key_error(error: ConfigKeyError) -> NoReturn:

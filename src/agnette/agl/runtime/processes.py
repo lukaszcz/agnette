@@ -107,6 +107,8 @@ _OWED_SHARE = 1 / 4
 _FINAL_SHARE = 7 / 8
 # Group members can exit without writing to an attached outcome pipe.
 _GROUP_POLL_INTERVAL = 0.05
+# The grace period of this process's hosts, unless given one: a child's share of its parent's.
+_process_grace = TERMINATION_GRACE
 # The write end of the pipe this process delivers its record on, if a host forked it.
 _outcome_fd: int | None = None
 
@@ -357,7 +359,8 @@ class ProcessHost:
     Not thread-safe. A forked child gets an empty process table: handles of its parent
     are foreign to it. Outcome types and the disposition enum are class attributes, reached
     through the host a companion holds. *grace* is the seconds between SIGTERM and SIGKILL when
-    terminating processes (halved in each forked child). *reporter*, if given, is called with
+    terminating processes (halved in each forked child, there also for new hosts); by default,
+    this process's own. *reporter*, if given, is called with
     the one-line problem text of each outcome :meth:`end` reports, after its stderr warning.
     *locator*, if given, names the code forking a process (``path:line:col``, or ``None`` if
     unknown); the warning names a process by that site, else by its pid.
@@ -371,11 +374,11 @@ class ProcessHost:
     def __init__(
         self,
         *,
-        grace: float = TERMINATION_GRACE,
+        grace: float | None = None,
         reporter: Callable[[ProcessInfo, str], None] | None = None,
         locator: Callable[[], str | None] = lambda: None,
     ) -> None:
-        self._grace = grace
+        self._grace = _process_grace if grace is None else grace
         self._locator = locator
         self._participants: list[Callable[[ForkRequest], _Prepared]] = []
         self._entries: dict[str, _Entry] = {}
@@ -629,7 +632,9 @@ class ProcessHost:
         The grace period halves, so the child terminates its own processes within the
         deadline its parent gives it.
         """
+        global _process_grace
         self._grace *= _CHILD_SHARE
+        _process_grace = self._grace
         inherited = list(self._entries.values())
         self._entries.clear()
         self._unfinished.clear()

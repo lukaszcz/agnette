@@ -66,6 +66,7 @@ from agnette.agl.syntax.nodes import (
     VarDecl,
     scope_names,
     static_binding_node_id,
+    static_function_items,
     static_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
@@ -1344,6 +1345,12 @@ class ModuleResolution:
         each call site.
         """
         return self.method_declarations.get((module_id, scope_names(node.scope_path), node.name))
+
+    def test_functions(self) -> Iterator[FuncDef]:
+        """Yield every ``@test`` function here, in source order."""
+        for item in static_function_items(self.program.body.items):
+            if item.node_id in self.attributes.tests:
+                yield item
 
     def param_bindings(self) -> Iterator[ParamBinding]:
         """Yield every ``@param``-marked static binding here, in source order."""

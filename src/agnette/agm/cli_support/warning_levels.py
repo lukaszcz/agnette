@@ -17,19 +17,16 @@ either: it falls back to the catalog defaults.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from agnette.agl.warning_policy import WarningPolicy
 from agnette.agl.warnings import WarningLevel, warning_level_setting
-from agnette.agm.cli_support.agl_errors import exit_for_config_key_error
+from agnette.agm.cli_support.agl_errors import exit_for_config_key_error, general_config_or_exit
 from agnette.agm.parser import exit_with_usage_error
 from agnette.config.context import current_config_context
 from agnette.config.general import (
-    ConfigFileError,
     ConfigKeyError,
-    GeneralConfig,
     load_general_config,
     warning_levels_from_merged,
 )
@@ -81,11 +78,6 @@ def resolve_warning_policy(merged: TomlDict, flags: Iterable[str] = ()) -> Warni
     return WarningPolicy(overrides)
 
 
-def _general_config(context: ConfigContext | None) -> GeneralConfig:
-    context = current_config_context() if context is None else context
-    return load_general_config(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
-
-
 def command_warning_policy(
     command_path: Sequence[str],
     flags: Iterable[str] = (),
@@ -93,11 +85,7 @@ def command_warning_policy(
     context: ConfigContext | None = None,
 ) -> WarningPolicy:
     """Return the policy *command_path* runs under, or exit on an invalid flag or table."""
-    try:
-        config = _general_config(context)
-    except ConfigFileError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+    config = general_config_or_exit(current_config_context() if context is None else context)
     try:
         return resolve_warning_policy(config.merged, flags)
     except WarningFlagError as exc:
@@ -122,6 +110,8 @@ def advisory_warning_policy(
     The command itself reports an invalid flag or table when it runs.
     """
     try:
-        return resolve_warning_policy(_general_config(context).merged, flags)
+        context = current_config_context() if context is None else context
+        config = load_general_config(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
+        return resolve_warning_policy(config.merged, flags)
     except ValueError:
         return WarningPolicy()

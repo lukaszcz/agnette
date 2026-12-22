@@ -28,7 +28,7 @@ from agnette.packages.manifest import (
 )
 from agnette.packages.model import PackageInfo, owning_package
 from agnette.packages.source_commands import package_with_source_commands
-from tests._package_helpers import install_directory, package_info
+from tests._package_helpers import install_directory, package_info, write_tree
 from tests._timeouts import fail_if_slow
 
 FIXTURES = Path(__file__).parent / "agl" / "packages"
@@ -1877,16 +1877,9 @@ _UNIT_PROGRAM = "program def main() -> unit = ()\n"
 _DEEP_SOURCE = f"def deep() -> int = {' + '.join(['1'] * 600)}\n"
 
 
-def _write_tree(root: Path, files: dict[str, str]) -> None:
-    for relative, source in files.items():
-        path = root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source, encoding="utf-8")
-
-
 def _tested_package(tmp_path: Path, files: dict[str, str], manifest: str = "") -> Path:
     """Write package ``custom``, with a ``helper`` path package beside it, and return its root."""
-    _write_tree(
+    write_tree(
         tmp_path / "helper",
         {
             "package.toml": '[package]\nname = "helper"\nversion = "1.0.0"\n'
@@ -1895,7 +1888,7 @@ def _tested_package(tmp_path: Path, files: dict[str, str], manifest: str = "") -
         },
     )
     root = tmp_path / "package"
-    _write_tree(
+    write_tree(
         root,
         {
             "package.toml": f'[package]\nname = "custom"\nversion = "1.0.0"\n{manifest}',
@@ -2008,7 +2001,7 @@ class TestPackageCheckTestModules:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         root = _tested_package(tmp_path, {})
-        _write_tree(tmp_path / "elsewhere", {"entry.agl": ""})
+        write_tree(tmp_path / "elsewhere", {"entry.agl": ""})
         (root / "tests").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
 
         assert _check(root) == 1
@@ -2080,7 +2073,7 @@ class TestPackageCheckTestModules:
             {"tests/entry.agl": "import testing/main::*\ndef f() -> int = two()\n"},
             '\n[test.dependencies]\ntesting = { version = "1", path = "../testing" }\n',
         )
-        _write_tree(
+        write_tree(
             tmp_path / "testing",
             {
                 "package.toml": '[package]\nname = "testing"\nversion = "1.0.0"\n'

@@ -23,7 +23,7 @@ import agnette.agm.cli_support.args as cli_args
 import agnette.agm.commands.test as test_command
 from tests._agl_helpers import write_sandbox_home
 from tests._agl_testing_helpers import fake_claude
-from tests._package_helpers import write_installed_package
+from tests._package_helpers import write_file, write_installed_package
 from tests.agl.isolated_runner import run_callable
 
 _RUN_TIMEOUT = 90.0
@@ -105,18 +105,12 @@ def _forking(tmp_path: Path, *argv: str) -> Ran:
     return Ran(code, out, err)
 
 
-def _write(path: Path, source: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(source, encoding="utf-8")
-    return path
-
-
 def _package(root: Path, name: str, tables: str = "", **tests: str) -> Path:
     """A package *name* at *root* with *tables* in its manifest and the test modules *tests*."""
-    _write(root / "package.toml", f'[package]\nname = "{name}"\nversion = "1.0.0"\n{tables}')
+    write_file(root / "package.toml", f'[package]\nname = "{name}"\nversion = "1.0.0"\n{tables}')
     (root / "src").mkdir(exist_ok=True)
     for module, source in tests.items():
-        _write(root / "tests" / f"{module}.agl", source)
+        write_file(root / "tests" / f"{module}.agl", source)
     return root
 
 
@@ -149,7 +143,7 @@ class TestTargets:
     def test_no_target_runs_the_tests_of_the_containing_package(
         self, tmp_path: Path, demo: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _write(demo / "tests" / "a.agl", _PASSING)
+        write_file(demo / "tests" / "a.agl", _PASSING)
         (demo / "src" / "deep").mkdir()
         monkeypatch.chdir(demo / "src" / "deep")
 
@@ -170,7 +164,7 @@ class TestTargets:
         assert ran.err
 
     def test_a_broken_package_manifest_fails_the_run(self, demo: Path) -> None:
-        _write(demo / "package.toml", "name = ")
+        write_file(demo / "package.toml", "name = ")
 
         ran = _main(["test"])
 
@@ -178,7 +172,7 @@ class TestTargets:
         assert ran.err.startswith("error:")
 
     def test_targets_select_a_scope_and_a_case(self, demo: Path) -> None:
-        _write(demo / "tests" / "a.agl", _CASES)
+        write_file(demo / "tests" / "a.agl", _CASES)
 
         listed = _main(["test", "--list", "tests/a.agl::sums", "tests/a.agl::other"])
         case = _main(["test", "--list", "tests/a.agl::sums::positive[2]"])
@@ -195,15 +189,15 @@ class TestTargets:
     def test_a_target_naming_no_tests_is_a_command_line_error(
         self, demo: Path, target: str
     ) -> None:
-        _write(demo / "tests" / "a.agl", _PASSING)
-        _write(demo / "src" / "main.agl", "def f() -> int = 1\n")
+        write_file(demo / "tests" / "a.agl", _PASSING)
+        write_file(demo / "src" / "main.agl", "def f() -> int = 1\n")
 
         ran = _main(["test", target])
 
         assert (ran.code, ran.out) == (2, "")
 
     def test_a_target_matching_nothing_fails_the_run(self, demo: Path) -> None:
-        _write(demo / "tests" / "a.agl", _PASSING)
+        write_file(demo / "tests" / "a.agl", _PASSING)
 
         ran = _main(["test", "--list", "tests/a.agl", "tests/a.agl::absent"])
 
@@ -222,9 +216,9 @@ class TestTargets:
 
 class TestRunning:
     def test_a_failing_test_or_file_fails_the_run(self, tmp_path: Path, demo: Path) -> None:
-        _write(demo / "tests" / "a.agl", _PASSING)
-        _write(demo / "tests" / "b.agl", _FAILING)
-        _write(demo / "tests" / "c.agl", "@test\ndef wrong() -> unit = 1\n")
+        write_file(demo / "tests" / "a.agl", _PASSING)
+        write_file(demo / "tests" / "b.agl", _FAILING)
+        write_file(demo / "tests" / "c.agl", "@test\ndef wrong() -> unit = 1\n")
 
         ran = _forking(tmp_path)
 
@@ -236,8 +230,8 @@ class TestRunning:
         ]
 
     def test_listing_a_file_that_does_not_compile_fails(self, demo: Path) -> None:
-        _write(demo / "tests" / "a.agl", _PASSING)
-        _write(demo / "tests" / "c.agl", "@test\ndef wrong() -> unit = 1\n")
+        write_file(demo / "tests" / "a.agl", _PASSING)
+        write_file(demo / "tests" / "c.agl", "@test\ndef wrong() -> unit = 1\n")
 
         ran = _main(["test", "--list"])
 
@@ -248,7 +242,7 @@ class TestRunning:
     def test_show_output_shows_what_passing_tests_print(
         self, tmp_path: Path, demo: Path, shown: bool
     ) -> None:
-        _write(demo / "tests" / "a.agl", _PRINTS)
+        write_file(demo / "tests" / "a.agl", _PRINTS)
 
         ran = _forking(tmp_path, *(["--show-output"] if shown else []))
 
@@ -256,8 +250,8 @@ class TestRunning:
         assert ("said by the test" in ran.out) is shown
 
     def test_fail_fast_starts_nothing_after_a_failure(self, tmp_path: Path, demo: Path) -> None:
-        _write(demo / "tests" / "a.agl", _FAILING)
-        _write(demo / "tests" / "b.agl", _PASSING)
+        write_file(demo / "tests" / "a.agl", _FAILING)
+        write_file(demo / "tests" / "b.agl", _PASSING)
 
         ran = _forking(tmp_path, "--fail-fast", "--jobs", "1")
 
@@ -269,11 +263,11 @@ class TestRunning:
         os.mkfifo(here)
         os.mkfifo(there)
         # Each test needs the other to be running.
-        _write(
+        write_file(
             demo / "tests" / "a.agl",
             f'@test\ndef first() -> unit =\n  let _ = exec "echo > {here}; cat {there}"\n',
         )
-        _write(
+        write_file(
             demo / "tests" / "b.agl",
             f'@test\ndef second() -> unit =\n  let _ = exec "cat {here}; echo > {there}"\n',
         )
@@ -285,7 +279,7 @@ class TestRunning:
     def test_one_job_runs_the_tests_one_after_another(self, tmp_path: Path, demo: Path) -> None:
         log = tmp_path / "log"
         for name in ("a", "b"):
-            _write(
+            write_file(
                 demo / "tests" / f"{name}.agl",
                 f'@test\ndef logs() -> unit =\n  let _ = exec "echo {name} >> {log}"\n'
                 f'  let _ = exec "echo {name} >> {log}"\n',
@@ -310,7 +304,7 @@ class TestRunning:
         ],
     )
     def test_an_invalid_option_is_a_command_line_error(self, demo: Path, option: list[str]) -> None:
-        _write(demo / "tests" / "a.agl", _PASSING)
+        write_file(demo / "tests" / "a.agl", _PASSING)
 
         ran = _main(["test", *option])
 
@@ -322,8 +316,8 @@ class TestModules:
         self, tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        _write(tmp_path / "libs" / "lib.agl", "def one() -> int = 1\n")
-        _write(
+        write_file(tmp_path / "libs" / "lib.agl", "def one() -> int = 1\n")
+        write_file(
             tmp_path / "loose" / "t.agl",
             "import lib::*\nimport std/test::*\n@test\ndef uses() -> unit = assert-eq(one(), 1)\n",
         )
@@ -336,7 +330,7 @@ class TestModules:
         assert _verdicts(missing) == ["FAIL loose/t.agl: did not compile"]
 
     def test_an_invalid_added_root_fails_its_files(self, demo: Path) -> None:
-        _write(demo / "tests" / "a.agl", _PASSING)
+        write_file(demo / "tests" / "a.agl", _PASSING)
 
         ran = _main(["test", "--list", "-I", "absent"])
 
@@ -345,13 +339,13 @@ class TestModules:
         assert ran.err == ""
 
     def test_no_stdlib_leaves_out_the_prelude(self, demo: Path) -> None:
-        _write(demo / "tests" / "a.agl", _PRINTS)
+        write_file(demo / "tests" / "a.agl", _PRINTS)
 
         assert _main(["test", "--list"]).code == 0
         assert _main(["test", "--list", "--no-stdlib"]).code == 1
 
     def test_a_denied_warning_fails_the_file(self, demo: Path) -> None:
-        _write(demo / "tests" / "a.agl", _TABBED)
+        write_file(demo / "tests" / "a.agl", _TABBED)
 
         warned = _main(["test", "--list"])
         denied = _main(["test", "--list", "--warning", "tab-indentation=deny"])
@@ -364,8 +358,8 @@ class TestModules:
     def test_the_warnings_config_does_not_reach_a_run(
         self, home: Path, demo: Path, level: str
     ) -> None:
-        _write(home / ".agm" / "config.toml", f'[warnings]\ntab-indentation = "{level}"\n')
-        _write(demo / "tests" / "a.agl", _TABBED)
+        write_file(home / ".agm" / "config.toml", f'[warnings]\ntab-indentation = "{level}"\n')
+        write_file(demo / "tests" / "a.agl", _TABBED)
 
         ran = _main(["test", "--list"])
 
@@ -373,12 +367,12 @@ class TestModules:
         assert "warning: " in ran.err
 
     def test_each_warning_and_error_is_reported_once(self, home: Path, demo: Path) -> None:
-        _write(home / ".agm" / "config.toml", '[modules]\nroots = ["nonexistent-root"]\n')
-        _write(demo / "src" / "tabbed.agl", "def f() -> unit =\n\t()\n")
-        _write(demo / "src" / "broken.agl", "def g() -> int = missing-name\n")
+        write_file(home / ".agm" / "config.toml", '[modules]\nroots = ["nonexistent-root"]\n')
+        write_file(demo / "src" / "tabbed.agl", "def f() -> unit =\n\t()\n")
+        write_file(demo / "src" / "broken.agl", "def g() -> int = missing-name\n")
         for name in ("a", "b"):
-            _write(demo / "tests" / f"{name}.agl", f"import demo/tabbed\n{_PASSING}")
-            _write(demo / "tests" / f"broken-{name}.agl", f"import demo/broken\n{_PASSING}")
+            write_file(demo / "tests" / f"{name}.agl", f"import demo/tabbed\n{_PASSING}")
+            write_file(demo / "tests" / f"broken-{name}.agl", f"import demo/broken\n{_PASSING}")
 
         ran = _main(["test", "--list"])
 
@@ -398,12 +392,12 @@ def test_a_sandboxed_exec_is_confined_by_the_settings_files_and_ignores_run_conf
     tmp_path: Path, home: Path, demo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_sandbox_home(home, run_toml="[run]\nmemory = 5\n")
-    srt = _write(
+    srt = write_file(
         tmp_path / "bin" / "srt", '#!/bin/sh\nshift 3\nprintf "sandboxed "\nexec sh -c "$*"\n'
     )
     srt.chmod(0o755)
     monkeypatch.setenv("PATH", f"{srt.parent}{os.pathsep}{os.environ['PATH']}")
-    _write(
+    write_file(
         demo / "tests" / "a.agl",
         "import std/test::*\n"
         "@test\n"
@@ -421,11 +415,11 @@ def test_allowed_agents_are_the_configured_ones(
     tmp_path: Path, home: Path, demo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = fake_claude(tmp_path, monkeypatch)
-    _write(
+    write_file(
         home / ".agm" / "config.toml",
         '[agent.claude]\nsandbox = "Disabled"\nmodel = "configured"\n',
     )
-    _write(
+    write_file(
         demo / "tests" / "a.agl",
         "import std/test::*\n"
         "@test\n"
@@ -495,11 +489,11 @@ class TestRequirements:
         _package(
             tmp_path / "lib", "lib", '[dependencies]\ndemo = { version = "1", path = "../demo" }\n'
         )
-        _write(
+        write_file(
             tmp_path / "lib" / "src" / "main.agl",
             "import demo/main::*\ndef one() -> int = base()\n",
         )
-        _write(demo / "src" / "main.agl", "def base() -> int = 1\n")
+        write_file(demo / "src" / "main.agl", "def base() -> int = 1\n")
         _package(
             demo,
             "demo",
@@ -516,7 +510,7 @@ class TestRequirements:
     ) -> None:
         write_installed_package(home, "lib", source=_ONE, version="1.0.0")
         write_installed_package(home, "lib", source=_ONE, version="2.0.0")
-        _write(home / ".agm" / "config.toml", '[packages]\nlib = "1.0.0"\n')
+        write_file(home / ".agm" / "config.toml", '[packages]\nlib = "1.0.0"\n')
         _package(demo, "demo", '[test.dependencies]\nlib = "2"\n', a=_USES_LIB)
 
         ran = _main(["test", "--list"])
@@ -607,11 +601,11 @@ class TestRequirements:
             "demo",
             '[test.dependencies]\nlib = "1"\n[test.python]\ndependencies = ["no-such-dist"]\n',
         )
-        _write(demo / "extra" / "a.agl", _PASSING)
+        write_file(demo / "extra" / "a.agl", _PASSING)
 
         assert _main(["test", "--list", "extra"]).code == 0
 
-        _write(demo / "tests" / "a.agl", _PASSING)
+        write_file(demo / "tests" / "a.agl", _PASSING)
 
         assert _main(["test", "--list", "tests"]).code == 1
 
@@ -651,7 +645,7 @@ def test_arguments_reach_the_command(
 
 
 def test_closed_standard_descriptors_do_not_disturb_a_run(demo: Path) -> None:
-    _write(
+    write_file(
         demo / "tests" / "a.agl",
         _PRINTS + '\n@test\ndef execs() -> unit =\n  let _ = exec "true"\n',
     )

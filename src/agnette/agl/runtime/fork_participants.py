@@ -8,7 +8,6 @@ from collections.abc import Callable
 from agnette.agent.session.protocol import PortableSet
 from agnette.agl.runtime.externs import ExternRuntimeState, ForkedEntries, active_call_site
 from agnette.agl.runtime.processes import (
-    TERMINATION_GRACE,
     Disposition,
     ForkParticipant,
     ForkRequest,
@@ -87,13 +86,12 @@ def build_process_host(
     sessions: SessionHost,
     debug: Callable[[], bool],
     reporter: Callable[[ProcessInfo, str], None],
-    grace: float = TERMINATION_GRACE,
 ) -> ProcessHost:
     """A process host with the built-in participants (:func:`register_built_ins`).
 
     Its warnings name a process by the AgL site of the extern call that forked it.
     """
-    host = ProcessHost(grace=grace, reporter=reporter, locator=active_call_site)
+    host = ProcessHost(reporter=reporter, locator=active_call_site)
     register_built_ins(host, state=state, sessions=sessions, debug=debug)
     return host
 

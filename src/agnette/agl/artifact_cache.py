@@ -63,12 +63,10 @@ class Sources:
 
     modules: tuple[LoadedModule, ...] = ()
     expansions: _Expansions = ()
-    identities: tuple[int, ...] = field(init=False)
     version: tuple[tuple[int, ...], _Expansions] = field(init=False)
 
     def __post_init__(self) -> None:
         identities: tuple[int, ...] = tuple(id(module) for module in self.modules)
-        object.__setattr__(self, "identities", identities)
         object.__setattr__(self, "version", (identities, self.expansions))
 
     def __iter__(self) -> Iterator[LoadedModule]:

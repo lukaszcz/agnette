@@ -65,3 +65,12 @@ def use-editor(script: text) -> unit =
   fs::write(file, script)
   env::setenv("VISUAL", "")
   env::setenv("EDITOR", "sh %{shell-quote(file)}")
+
+@doc("Answer a merge request by resolving the conflict `diverge` makes.")
+def resolver(call: AgentCall) -> text =
+  resolve-conflict()
+  ""
+
+def commit-all() -> unit =
+  git::add(["."])
+  git::commit("Commit the changes") |> ignore

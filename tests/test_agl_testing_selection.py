@@ -19,6 +19,7 @@ from agnette.agl.testing.selection import (
     select_tests,
     target_files,
 )
+from tests._package_helpers import write_file
 
 _TEST = "@test\ndef works() -> unit = ()\n"
 
@@ -29,9 +30,7 @@ def root(tmp_path: Path) -> Path:
 
 
 def _write(path: Path, source: str = _TEST) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(source, encoding="utf-8")
-    return path
+    return write_file(path, source)
 
 
 def _package(directory: Path) -> Path:
@@ -47,7 +46,7 @@ def _test(*path: str, cases: tuple[str, ...] | None = None) -> DiscoveredTest:
     span = SourceSpan(
         start_line=1, start_col=1, end_line=1, end_col=1, start_offset=0, end_offset=0
     )
-    return DiscoveredTest(path=path, span=span, doc=None, case_labels=cases)
+    return DiscoveredTest(path=path, node_id=0, span=span, doc=None, case_labels=cases)
 
 
 def _select(

@@ -19,15 +19,6 @@ def complete(next-task: Option[path] = None) -> text = verdict(Complete(next-tas
 def incomplete(reason: text) -> text = verdict(Incomplete(reason))
 def next-reply(task: Option[path]) -> text = "%{task as json}"
 
-@doc("Write the file named after the task that `prompt` asks to implement, and commit it.")
-def implement(prompt: text) -> unit =
-  let file = if prompt.contains("TASK_1.md") => "one.txt" else => "two.txt"
-  commit-file(file, "done\n") |> ignore
-
-def commit-all() -> unit =
-  git::add(["."])
-  git::commit("Commit the changes") |> ignore
-
 def assert-clean-at(file: path) -> unit =
   assert(fs::is-file(file), "%{file} is missing")
   assert(git::is-clean())
@@ -266,11 +257,6 @@ scope sequential-delivery
 end sequential-delivery
 
 def task-branch() -> Checkout[path] = Checkout("tasks/TASK_1.md", "feature", "unused")
-
-# Answer a merge request by resolving the conflict `diverge` makes.
-def resolver(call: AgentCall) -> text =
-  resolve-conflict()
-  ""
 
 scope task-merging
   @test

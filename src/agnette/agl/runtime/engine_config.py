@@ -182,27 +182,33 @@ def restamp_engine_setting(
     )
 
 
-def engine_default_settings() -> "dict[str, Value]":
-    """Build the typed engine-default value for every defaulted engine key.
+_engine_defaults: "Mapping[str, Value] | None" = None
+
+
+def engine_default_settings() -> "Mapping[str, Value]":
+    """Return the typed engine-default value of every defaulted engine key, built once.
 
     Decodes the shared engine-key catalog's defaults against the reserved defs, unvalidated:
     they are fixed data. A ``None`` default is an ``Option`` setting's none.
     ``agent`` and ``sandbox`` have no host-side default: they come from the ``std/config``
     ``builtin var`` declarations like any other declared default.
     """
-    from agnette.agl.runtime.arguments import option_none_raw
-    from agnette.agl.type_schema import engine_setting_decoders
+    global _engine_defaults
+    if _engine_defaults is None:
+        from agnette.agl.runtime.arguments import option_none_raw
+        from agnette.agl.type_schema import engine_setting_decoders
 
-    decoders = engine_setting_decoders({})
-    return {
-        spec.name: _decode_host_value(
-            option_none_raw() if spec.default is None else spec.default,
-            decoders[spec.name],
-            trusted=True,
-        )
-        for spec in ENGINE_KEYS
-        if spec.has_default
-    }
+        decoders = engine_setting_decoders({})
+        _engine_defaults = {
+            spec.name: _decode_host_value(
+                option_none_raw() if spec.default is None else spec.default,
+                decoders[spec.name],
+                trusted=True,
+            )
+            for spec in ENGINE_KEYS
+            if spec.has_default
+        }
+    return _engine_defaults
 
 
 _engine_setting_params: "tuple[HostParamInfo, ...] | None" = None

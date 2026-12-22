@@ -28,16 +28,14 @@ from agnette.config.module_roots import select_stdlib_root
 from agnette.core.path import display_path
 from agnette.packages.model import PackageInfo, owning_package
 from agnette.packages.walk import in_nested_package, iter_module_files
-from tests._package_helpers import package_info, write_installed_package
+from tests._package_helpers import package_info, write_file, write_installed_package
 from tests.agl.module_graph import load_graph
 
 _UNIT = "def placeholder() -> unit = ()\n"
 
 
 def _write(path: Path, source: str = _UNIT) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(source, encoding="utf-8")
-    return path
+    return write_file(path, source)
 
 
 def _package(
@@ -160,9 +158,7 @@ class TestTestTreeWalk:
 
         assert own.exists()
         assert list(iter_module_files(tree)) == kept
-        assert list(iter_module_files(tree, tree / "deep")) == kept[1:]
-        assert list(iter_module_files(tree, tree / "fixture" / "src")) == []
-        assert list(iter_module_files(tree, tree / "absent")) == []
+        assert list(iter_module_files(tree / "absent")) == []
         assert in_nested_package(nested, tree)
         assert not in_nested_package(kept[1], tree)
 

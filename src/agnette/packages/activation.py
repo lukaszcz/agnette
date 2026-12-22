@@ -48,7 +48,13 @@ from agnette.packages.model import (
     is_std_package_name,
     unmet_std_requirement,
 )
-from agnette.packages.store import PackageStore, StoreLayers, context_layers, describe_store
+from agnette.packages.store import (
+    PackageStore,
+    StoreLayers,
+    context_layers,
+    describe_store,
+    project_flag,
+)
 
 
 class PackageActivationError(ValueError):
@@ -1101,7 +1107,7 @@ def missing_tree_error(
 ) -> PackageActivationError:
     """Report a selection of *name* whose store tree is gone, with both remedies."""
 
-    project = " --project" if store.scope is StoreScope.PROJECT else ""
+    project = project_flag(store)
     return PackageActivationError(
         f"package {name!r} version {version} is selected but not installed in the "
         f"{describe_store(store)}; install it again with `agm pkg install{project} SRC` "

@@ -26,7 +26,7 @@ from pathlib import Path
 from agnette.agent.spec import PermissionMode
 from agnette.agl.ir.builtin_nominals import BuiltinNominals, resolve_standard_member_name
 from agnette.agl.ir.reserved_nominals import AGENT_SANDBOX_MEMBERS
-from agnette.agl.runtime.option import none_value, option_text, some_value
+from agnette.agl.runtime.option import option_text, optional_value
 from agnette.agl.semantics.values import BoolValue, RecordValue, TextValue, Value
 from agnette.sandbox.request import Default, DefaultLimit, LimitSpec, SandboxLimits
 
@@ -233,9 +233,7 @@ def _settings_value(path: Path | None, nominals: BuiltinNominals) -> RecordValue
     The spelling is ``Path``'s normalized form, chosen deliberately over
     memoizing the original operand text; see :func:`_decode_settings_file`.
     """
-    if path is None:
-        return none_value(nominals=nominals)
-    return some_value(TextValue(str(path)), nominals=nominals)
+    return optional_value(None if path is None else TextValue(str(path)), nominals=nominals)
 
 
 def _decode_bool(value: Value) -> bool:
