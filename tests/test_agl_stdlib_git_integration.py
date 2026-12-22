@@ -726,6 +726,37 @@ def test_operation_state_is_per_linked_worktree(
     assert out.splitlines() == ["ok"] * 4
 
 
+@pytest.mark.parametrize("comment_char", ["#", ";"])
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_plain_git_commit_concludes_a_conflict_without_git_comments(
+    name: str,
+    comment_char: str,
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scenario = SCENARIOS[name]
+    scenario.setup(tmp_path / "repo", env)
+    repo = tmp_path / "repo"
+    git_run(repo, ["config", "core.commentChar", comment_char], env)
+
+    out = run_git_program(
+        agl_check("started", scenario.start(scenario.ref), CONFLICTED) + _resolve("repo"),
+        tmp_path,
+        monkeypatch,
+        capsys,
+        imports=("std/fs",),
+    )
+    git_run(repo, ["commit", "-q", "--no-edit"], env)
+
+    assert out.splitlines() == ["ok"]
+    message = git_output(repo, ["log", "-1", "--format=%B"], env)
+    assert message != ""
+    assert "Conflicts:" not in message
+    assert not any(line.startswith(comment_char) for line in message.splitlines())
+
+
 def test_conflict_resume_messages_ignore_cleanup_configuration(
     tmp_path: Path,
     env: dict[str, str],
@@ -734,19 +765,23 @@ def test_conflict_resume_messages_ignore_cleanup_configuration(
 ) -> None:
     merge = init_repo(tmp_path / "merge", env)
     conflicting_branches(merge, env)
+    foreign = conflicted_merge(tmp_path / "foreign", env)
     rebase = init_repo(tmp_path / "rebase", env)
     conflicting_branches(rebase, env)
     git_run(rebase, ["checkout", "-q", "other"], env)
-    git_run(rebase, ["commit", "-q", "--amend", "--cleanup=verbatim", "-m", "# topic"], env)
-    for repo in (merge, rebase):
+    for repo in (merge, foreign, rebase):
         git_run(repo, ["config", "commit.cleanup", "verbatim"], env)
 
     out = run_git_program(
         agl_check(
-            "merge", 'git::merge("other", message = Some("# subject"), repo = "merge")', CONFLICTED
+            "merge",
+            'git::merge("other", message = Some("subject\\n# note"), repo = "merge")',
+            CONFLICTED,
         )
         + _resolve("merge")
         + agl_completed("merged", 'git::resume(Merging, "merge")')
+        + _resolve("foreign")
+        + agl_completed("continued", 'git::resume(Merging, "foreign")')
         + agl_check("rebase", 'git::rebase("main", "rebase")', CONFLICTED)
         + _resolve("rebase")
         + agl_completed("rebased", 'git::resume(Rebasing, "rebase")'),
@@ -756,55 +791,37 @@ def test_conflict_resume_messages_ignore_cleanup_configuration(
         imports=("std/fs",),
     )
 
-    assert out.splitlines() == ["ok", git_rev(merge, env), "ok", git_rev(rebase, env)]
-    # Git's conflict comments never reach the message, whatever `commit.cleanup` says.
-    assert git_output(merge, ["log", "-1", "--format=%B"], env) == "# subject"
-    assert git_output(rebase, ["log", "-1", "--format=%B"], env) == "# topic"
+    assert out.splitlines() == [
+        "ok",
+        git_rev(merge, env),
+        git_rev(foreign, env),
+        "ok",
+        git_rev(rebase, env),
+    ]
+    assert git_output(merge, ["log", "-1", "--format=%B"], env) == "subject"
+    assert "#" not in git_output(foreign, ["log", "-1", "--format=%B"], env)
+    assert git_output(rebase, ["log", "-1", "--format=%B"], env) == "theirs"
 
 
-def test_resume_truncates_at_the_scissors_line_and_keeps_foreign_conflict_comments(
+def test_resuming_an_unresolved_apply_backend_rebase_reports_the_conflict(
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    scissors = "# ------------------------ >8 ------------------------"
-    merge = init_repo(tmp_path / "merge", env)
-    conflicting_branches(merge, env)
-    rebase = init_repo(tmp_path / "rebase", env)
-    conflicting_branches(rebase, env)
-    git_run(rebase, ["checkout", "-q", "other"], env)
-    message = f"topic\n{scissors}\ntail"
-    git_run(rebase, ["commit", "-q", "--amend", "--cleanup=verbatim", "-m", message], env)
-    foreign = conflicted_merge(tmp_path / "foreign", env)
-    merge_message = f"subject\\n{scissors}\\ntail"
+    repo = init_repo(tmp_path / "repo", env)
+    conflicting_branches(repo, env)
+    git_run(repo, ["checkout", "-q", "other"], env)
+    git_fails(repo, ["rebase", "--apply", "main"], env)
 
     out = run_git_program(
-        agl_check(
-            "merge",
-            f'git::merge("other", message = Some("{merge_message}"), repo = "merge")',
-            CONFLICTED,
-        )
-        + _resolve("merge")
-        + agl_completed("merged", 'git::resume(Merging, "merge")')
-        + agl_check("rebase", 'git::rebase("main", "rebase")', CONFLICTED)
-        + _resolve("rebase")
-        + agl_completed("rebased", 'git::resume(Rebasing, "rebase")')
-        + _resolve("foreign")
-        + agl_completed("continued", 'git::resume(Merging, "foreign")'),
+        agl_check("again", 'git::resume(Rebasing, "repo")', CONFLICTED),
         tmp_path,
         monkeypatch,
         capsys,
-        imports=("std/fs",),
     )
 
-    assert out.splitlines() == ["ok", git_rev(merge, env), "ok", git_rev(rebase, env)] + [
-        git_rev(foreign, env)
-    ]
-    assert git_output(merge, ["log", "-1", "--format=%B"], env) == "subject"
-    assert git_output(rebase, ["log", "-1", "--format=%B"], env) == "topic"
-    # A merge that `merge` did not start has no scissors line, so git's own comments stay.
-    assert "# Conflicts:" in git_output(foreign, ["log", "-1", "--format=%B"], env)
+    assert out.splitlines() == ["ok"]
 
 
 def test_recorded_resolutions_still_report_conflicts(
