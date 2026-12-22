@@ -72,7 +72,7 @@ from agnette.agl.runtime.processes import (
 )
 from agnette.agl.runtime.request import AgentResponse
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost, SessionHostError
-from agnette.core.process import kill_group, run_capture_result, stop_process
+from agnette.core.process import _MIN_CLEANUP_WAIT, kill_group, run_capture_result, stop_process
 from agnette.core.signals import SignalWakeup, held_signals
 from tests._agl_helpers import unavailable_sandbox_context
 from tests._proc_helpers import (
@@ -1174,6 +1174,44 @@ def _wait_for_exit(info: ProcessInfo) -> None:
     os.waitid(os.P_PID, info.pid, os.WEXITED | os.WNOWAIT)
 
 
+def _settle_with_the_pipe_held(workdir: Path, bounded: bool, killed: bool) -> list[Any]:
+    release = _Gate()
+
+    def child() -> bytes:
+        if os.fork() == 0:
+            # Holds the outcome pipe until released.
+            release.pass_through()
+            os._exit(0)
+        if killed:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return b"done"
+
+    with _host() as host:
+        info = host.fork(child, ())
+        deadline = None
+        if bounded:
+            _wait_for_exit(info)
+            deadline = time.monotonic()
+        index = host.settle_any([info.id], deadline)
+        release.open()
+        return [index, _show(host.outcome(info.id))]
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+@pytest.mark.parametrize("killed", [False, True])
+def test_a_process_has_finished_though_a_descendant_holds_its_pipe(
+    tmp_path: Path, bounded: bool, killed: bool
+) -> None:
+    result = run_callable(
+        _settle_with_the_pipe_held,
+        tmp_path,
+        {"bounded": bounded, "killed": killed},
+        timeout=RUN_TIMEOUT,
+    ).value
+
+    assert result == [0, ["E", None, signal.SIGKILL] if killed else ["D", "done"]]
+
+
 def _settle_any_deadlines(workdir: Path) -> dict[str, Any]:
     gate = _Gate()
     with _host() as host:
@@ -2147,11 +2185,12 @@ def _wait_for_the_exit_unheld(workdir: Path) -> dict[str, Any]:
     interrupts = [signal.SIGINT]
     held: list[bool] = []
 
-    def waitid(*args: Any) -> Any:
-        held.append(signal.SIGINT in signal.pthread_sigmask(signal.SIG_BLOCK, []))
-        if interrupts:
-            os.kill(os.getpid(), interrupts.pop())
-        return real(*args)
+    def waitid(idtype: int, id: int, options: int) -> Any:
+        if not options & os.WNOHANG:
+            held.append(signal.SIGINT in signal.pthread_sigmask(signal.SIG_BLOCK, []))
+            if interrupts:
+                os.kill(os.getpid(), interrupts.pop())
+        return real(idtype, id, options)
 
     with _host() as host:
         info = host.fork(lambda: b"payload", ())
@@ -3661,15 +3700,23 @@ def test_a_terminated_child_ends_its_subprocesses_within_its_grace_period(
 
 
 def _stop_a_process(mark: Path) -> None:
-    """Stop a new process as a session is closed; its cleanup command creates *mark*."""
+    """Stop a new process as a session is closed; create *mark* if there is time left for it."""
     process = subprocess.Popen(["sleep", "600"], start_new_session=True)
-    stop_process(
-        process,
-        isolate_process_group=True,
-        interrupt_cleanup_cmd=["sh", "-c", f"sleep 0.02; echo > {mark}"],
-        cwd=None,
-        env=None,
-    )
+    run = subprocess.run
+
+    def timed(cmd: list[str], *, timeout: float, **kwargs: Any) -> object:
+        if timeout > _MIN_CLEANUP_WAIT:
+            mark.touch()
+        return run(cmd, timeout=timeout, **kwargs)
+
+    with mock.patch.object(subprocess, "run", timed):
+        stop_process(
+            process,
+            isolate_process_group=True,
+            interrupt_cleanup_cmd=["true"],
+            cwd=None,
+            env=None,
+        )
 
 
 class _StopsAtChildExit(ForkParticipant[None]):

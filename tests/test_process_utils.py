@@ -19,6 +19,7 @@ from agnette.core import dry_run
 from agnette.core.process import (
     CapturedOutput,
     capture_or_exit,
+    end_subprocesses_by,
     exit_for_command_failure,
     foreground_or_exit,
     kill_group,
@@ -30,6 +31,7 @@ from agnette.core.process import (
     run_foreground,
     run_subprocess,
     spawn_error_message,
+    stop_process,
     terminate_process,
     terminating_signals_exit,
     terminating_signals_raise_interrupt,
@@ -1021,6 +1023,33 @@ def test_an_interrupt_runs_the_cleanup_command_before_stopping_the_child(
         run(_signalling_child(pid_file, signal.SIGINT), _liveness_record(pid_file, record))
     assert record.read_text(encoding="utf-8") == "alive\n"
     assert _wait_until_dead(int(pid_file.read_text(encoding="utf-8")))
+
+
+def test_a_process_out_of_time_still_runs_the_cleanup_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = subprocess.run
+
+    def unhurried(cmd: list[str], *, timeout: float, **kwargs: Any) -> object:
+        """Stretch the time the command is given, if any, past any load of the machine."""
+        return run(cmd, timeout=timeout * 1000, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", unhurried)
+    record = tmp_path / "record"
+    child = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    end_subprocesses_by(time.monotonic())
+    try:
+        stop_process(
+            child,
+            isolate_process_group=True,
+            interrupt_cleanup_cmd=["sh", "-c", f'echo cleaned > "{record}"'],
+            cwd=None,
+            env=None,
+        )
+    finally:
+        end_subprocesses_by(None)
+    assert record.read_text(encoding="utf-8") == "cleaned\n"
+    assert child.returncode is not None
 
 
 def test_a_cleanup_timeout_warns_and_still_stops_the_child(

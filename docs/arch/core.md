@@ -27,7 +27,7 @@ Subprocess work goes through `core/process.py`: terminal-inheriting, foreground,
 
 ## Startup
 
-A short `agm` run is dominated by startup, so `agm/main.py` installs two process-wide policies before importing the CLI: `core/dataclass_code.py` serves the methods `dataclasses` generates from a per-interpreter cache under `$XDG_CACHE_HOME/agm` (`core/cache.py`), and `core/heap.py` keeps cyclic GC off until AgL evaluation starts.
+`agm/main.py` first opens any standard stream the process was started without (`core/std_streams.py`), before an import can take its descriptor. A short `agm` run is dominated by startup, so it then installs two process-wide policies before importing the CLI: `core/dataclass_code.py` serves the methods `dataclasses` generates from a per-interpreter cache under `$XDG_CACHE_HOME/agm` (`core/cache.py`), and `core/heap.py` keeps cyclic GC off until AgL evaluation starts.
 
 ## HTTP Transport
 
@@ -52,6 +52,6 @@ Package companions run in AgM's own interpreter. `core/pyenv.py` classifies PEP 
 - `src/agnette/core/fs.py`, `toml.py`, `dotenv.py`, `path.py`, `parse.py` — dry-run-aware filesystem, TOML, dotenv writing, path and string-parsing helpers; `record_log.py` — logs shared by processes.
 - `src/agnette/core/http.py` — the HTTP transport seam; `pyenv.py` — interpreter requirements.
 - `src/agnette/core/dry_run.py`, `log.py` — dry-run state and output; trace-log files.
-- `src/agnette/core/dataclass_code.py`, `heap.py`, `cache.py` — startup caches and GC policy; the disposable cache directory.
+- `src/agnette/core/std_streams.py`, `dataclass_code.py`, `heap.py`, `cache.py` — closed standard streams; startup caches and GC policy; the disposable cache directory.
 - `src/agnette/__init__.py` — lifts Python's int digit limit process-wide, since AgL ints are unbounded.
 - `src/agnette/util/` — the pure helpers.

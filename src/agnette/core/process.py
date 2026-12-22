@@ -18,33 +18,12 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 from types import FrameType
-from typing import IO, Literal, NoReturn, TextIO
+from typing import IO, NoReturn, TextIO
 
 from agnette.core import dry_run
 from agnette.core.cleanup import cleanup_on_failure
 from agnette.core.fs import os_error_reason, os_error_text
 from agnette.core.signals import held_signals, start_signal_free
-
-
-def open_closed_standard_streams() -> None:
-    """Open the null device on each of descriptors 0-2 that is closed, with its ``sys`` stream.
-
-    Otherwise a later ``open`` or pipe takes the number, which children then inherit or
-    redirect as a standard stream, and the stream stays ``None``.
-    """
-    streams: tuple[tuple[str, Literal["r", "w"]], ...] = (
-        ("stdin", "r"),
-        ("stdout", "w"),
-        ("stderr", "w"),
-    )
-    for descriptor, (name, mode) in enumerate(streams):
-        try:
-            os.fstat(descriptor)
-        except OSError:
-            # The lowest free descriptor, so this one.
-            os.open(os.devnull, os.O_RDWR)
-            os.set_inheritable(descriptor, True)
-            setattr(sys, name, open(descriptor, mode, errors="replace", closefd=False))
 
 
 def _write_stream(stream: TextIO, data: str) -> None:
@@ -125,7 +104,8 @@ def end_subprocesses_by(deadline: float | None) -> None:
 
     A process that is itself killed after a grace period would otherwise leave behind those it
     is still waiting for. The waits of :func:`stop_process` and its relatives end by *deadline*
-    (``time.monotonic`` seconds), after which they kill at once; ``None`` lifts the bound.
+    (``time.monotonic`` seconds), after which they kill at once, but for the brief run of a
+    cleanup command; ``None`` lifts the bound.
     ``Popen.wait`` may still linger briefly as a ``KeyboardInterrupt`` leaves it.
     """
     global _stop_deadline
@@ -292,6 +272,11 @@ def terminating_signals_exit() -> AbstractContextManager[None]:
     return _terminating_signals_handled_by(_raise_exit)
 
 
+# What a cleanup command gets even when the bound on stopping subprocesses has passed: it must
+# still be issued, as nothing else reaches what it stops.
+_MIN_CLEANUP_WAIT = 0.2
+
+
 def _run_cleanup_command(
     cmd: list[str] | None,
     *,
@@ -301,8 +286,8 @@ def _run_cleanup_command(
     """Run the cleanup command *cmd* silently in *cwd* under *env*; ``None`` runs nothing.
 
     Its output is discarded and its exit status ignored. It is bounded to one second, or less
-    under :func:`end_subprocesses_by`: a timeout prints a warning to stderr and returns, so the
-    caller's stop always follows.
+    under :func:`end_subprocesses_by`, but at least ``_MIN_CLEANUP_WAIT``: a timeout prints a
+    warning to stderr and returns, so the caller's stop always follows.
     """
     if cmd is None:
         return
@@ -315,7 +300,7 @@ def _run_cleanup_command(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
-            timeout=_stop_wait(1),
+            timeout=max(_MIN_CLEANUP_WAIT, _stop_wait(1)),
         )
     except subprocess.TimeoutExpired:
         # A failed stderr write must not mask the original interruption.

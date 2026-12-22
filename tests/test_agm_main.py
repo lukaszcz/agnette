@@ -13,7 +13,7 @@ import pytest
 import agnette.agm.cli
 import agnette.core.dataclass_code as dataclass_code
 from agnette.agm.main import main
-from agnette.core.process import open_closed_standard_streams
+from agnette.core.std_streams import open_closed_standard_streams
 from tests.agl.isolated_runner import run_callable
 
 

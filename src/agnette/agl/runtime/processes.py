@@ -8,8 +8,9 @@ child, so it stays open only as long as the process that owns it.
 
 A child delivers one framed record on a private pipe (tag, length, body), so a truncated
 record is detectable; a complete record wins over the exit status. A child closes its pipe
-only by exiting, so EOF is followed by a reaping. A descendant forked without exec still holds
-the pipe, so after SIGKILL only the child's exit is awaited, not EOF. Waiting drains the pipes
+only by exiting, so EOF is followed by a reaping. A descendant forked without exec (by a
+companion) can hold the pipe past the child's exit, so waits also look for children that have
+exited, whose pipe then holds all they wrote. Waiting drains the pipes
 of all attached children, so a child blocked on a full pipe never stalls behind another wait.
 Signals are held wherever a descriptor or child changes owner (the fork and attach, detach, the
 final kill) and throughout a wait but for its blocking calls (:func:`signal_wakeup`): an
@@ -105,8 +106,9 @@ _CHILD_SHARE = 0.5
 # while its hosts' processes are owed their part, and in all.
 _OWED_SHARE = 1 / 4
 _FINAL_SHARE = 7 / 8
-# Group members can exit without writing to an attached outcome pipe.
-_GROUP_POLL_INTERVAL = 0.05
+# How often a wait looks for what no pipe reports: the exit of a group member, or of a child whose
+# pipe a descendant holds.
+_RECHECK_INTERVAL = 0.05
 # The grace period of this process's hosts, unless given one: a child's share of its parent's.
 _process_grace = TERMINATION_GRACE
 # The write end of the pipe this process delivers its record on, if a host forked it.
@@ -239,8 +241,8 @@ def _leave(exit_code: int, number: int | None) -> NoReturn:
 
 @dataclass(slots=True)
 class _Entry:
-    """An attached child: running until reaped (at its pipe's EOF, or once killed), then
-    holding its outcome.
+    """An attached child: running until reaped (at its pipe's EOF, or once seen to have
+    exited), then holding its outcome.
 
     ``fd`` is ``-1`` once closed. A child at EOF that is not yet reaped keeps ``result``
     ``None`` until a wait completes it, so an interrupt can strike between the two steps.
@@ -292,6 +294,15 @@ def _read_chunk(entry: _Entry) -> bool:
     chunk = os.read(entry.fd, _READ_CHUNK)
     entry.buffer += chunk
     return bool(chunk)
+
+
+def _drain(entry: _Entry) -> None:
+    """Read what *entry*'s pipe holds now into its buffer, if it is open."""
+    if entry.fd >= 0:
+        poller = select.poll()
+        poller.register(entry.fd, select.POLLIN)
+        while poller.poll(0) and _read_chunk(entry):
+            pass
 
 
 def _has_exited(pid: int) -> bool:
@@ -898,11 +909,7 @@ class ProcessHost:
                 if entry.done:
                     continue
                 _await_exit(entry)
-                if entry.fd >= 0:
-                    poller = select.poll()
-                    poller.register(entry.fd, select.POLLIN)
-                    while poller.poll(0) and _read_chunk(entry):
-                        pass
+                _drain(entry)
                 self._reap(entry)
 
     def _entry(self, id: str) -> _Entry:
@@ -915,9 +922,8 @@ class ProcessHost:
         """Read the pipes of all running children until *done*; an interrupt propagates.
 
         With a *deadline* (``time.monotonic`` seconds), it also returns when that has passed,
-        after reading what children that have exited by then left in their pipes.
-        Terminating processes past their deadline are killed meanwhile. Bounded polls recheck
-        groups whose members have no attached outcome pipe.
+        after reaping the children that have exited by then. Terminating processes past their
+        deadline are killed meanwhile. Bounded polls recheck for exits that no pipe reports.
 
         Signals are taken only in the wait's blocking calls (see :func:`signal_wakeup`), where
         any of them wakes it, so a Python handler that raises interrupts the wait at once and
@@ -942,22 +948,26 @@ class ProcessHost:
                     del running[fd]
                 if done():
                     break
-                if deadline is not None and time.monotonic() >= deadline:
-                    ready = [fd for fd, _ in poller.poll(0) if _has_exited(running[fd].pid)]
-                    if not ready:
+                now = time.monotonic()
+                expired = deadline is not None and now >= deadline
+                ready: list[int] = []
+                if not expired:
+                    recheck = now + _RECHECK_INTERVAL
+                    ready = (
+                        wakeup.poll(poller, recheck if deadline is None else min(deadline, recheck))
+                        or []
+                    )
+                finished = [fd for fd in ready if not _read_chunk(running[fd])]
+                if not ready:
+                    finished = [fd for fd, entry in running.items() if _has_exited(entry.pid)]
+                    if expired and not finished:
                         break
-                else:
-                    poll_deadline = deadline
-                    if deadline is not None or self._terminating:
-                        recheck = time.monotonic() + _GROUP_POLL_INTERVAL
-                        poll_deadline = recheck if deadline is None else min(deadline, recheck)
-                    ready = wakeup.poll(poller, poll_deadline) or []
-                for fd in ready:
-                    entry = running[fd]
-                    if not _read_chunk(entry):
-                        poller.unregister(fd)
-                        del running[fd]
-                        self._reap(entry, wakeup.unheld)
+                    for fd in finished:
+                        _drain(running[fd])
+                for fd in finished:
+                    entry = running.pop(fd)
+                    poller.unregister(fd)
+                    self._reap(entry, wakeup.unheld)
 
     def _reap(
         self, entry: _Entry, unheld: Callable[[Callable[[], None]], None] = lambda wait: wait()
