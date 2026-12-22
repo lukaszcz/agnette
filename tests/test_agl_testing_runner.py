@@ -87,22 +87,32 @@ def _drain(fifo: int) -> str:
         data += chunk
 
 
-def _jump_clock(alive: int, announcements: int, seen: list[bytes]) -> None:
-    """Make this process's monotonic clock jump by the limit once *alive* said ``up`` so often."""
+def _jump_clock(alive: int, announcements: int, seen: list[bytes], jumps: int) -> None:
+    """Make this process's monotonic clock jump by the limit once *alive* said ``up`` so often.
+
+    The limit is covered in *jumps* equal steps, one per last announcements.
+    """
     real = time.monotonic
     runner = os.getpid()
     offset = 0.0
 
     def clock() -> float:
         nonlocal offset
-        if os.getpid() == runner and not offset:
+        if os.getpid() == runner and offset < _LIMIT:
             with contextlib.suppress(BlockingIOError):
                 seen.append(os.read(alive, 4096))
-            if b"".join(seen).count(b"up\n") >= announcements:
-                offset = _LIMIT
+            said = b"".join(seen).count(b"up\n")
+            offset = _LIMIT / jumps * max(0, said - announcements + jumps)
         return real() + offset
 
     time.monotonic = clock
+
+
+def _fall_behind() -> None:
+    """Return once a child has exited unreaped, with the clock past every running test's limit."""
+    os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOWAIT)
+    real = time.monotonic
+    time.monotonic = lambda: real() + _LIMIT
 
 
 def _interrupt_removal() -> None:
@@ -144,6 +154,9 @@ def _scenario(
     settings: dict[str, Any],
     release: str | None = None,
     overrun_after: int | None = None,
+    jumps: int = 1,
+    stall: str | None = None,
+    invoked_from: str | None = None,
     sabotage: str | None = None,
 ) -> dict[str, Any]:
     project = workdir / "project"
@@ -178,9 +191,16 @@ def _scenario(
         if verdict.run.test.path[-1] == release:
             with open(os.environ["PING"], "w") as fifo:
                 fifo.write("released")
+        if verdict.run.test.path[-1] == stall:
+            _fall_behind()
 
+    if invoked_from is not None:
+        invoked = workdir / invoked_from
+        invoked.mkdir()
+        os.environ["INVOKED"] = str(invoked)
+        os.chdir(invoked)
     if overrun_after is not None:
-        _jump_clock(alive, overrun_after, seen)
+        _jump_clock(alive, overrun_after, seen, jumps)
     if sabotage == "interrupt-removal":
         _interrupt_removal()
     elif sabotage == "keep-work":
@@ -233,6 +253,9 @@ def _run(
     show_output: bool = False,
     release: str | None = None,
     overrun_after: int | None = None,
+    jumps: int = 1,
+    stall: str | None = None,
+    invoked_from: str | None = None,
     sabotage: str | None = None,
 ) -> dict[str, Any]:
     args = {
@@ -246,6 +269,9 @@ def _run(
         },
         "release": release,
         "overrun_after": overrun_after,
+        "jumps": jumps,
+        "stall": stall,
+        "invoked_from": invoked_from,
         "sabotage": sabotage,
     }
     result: dict[str, Any] = run_callable(_scenario, tmp_path, args, timeout=_RUN_TIMEOUT).value
@@ -859,6 +885,123 @@ def next() -> unit = shows_up()
 
     assert _statuses(result) == {"overruns": "failed", "next": "passed"}
     assert result["order"] == "alone"
+
+
+def test_a_test_that_ended_in_time_passes_however_late_it_is_reaped(tmp_path: Path) -> None:
+    # The second is let go, and ends, while the runner is held up reporting the first.
+    companion = """import os
+
+def waits_to_be_released() -> None:
+    with open(os.environ["PING"]) as fifo:
+        fifo.read()
+"""
+    source = """extern def waits_to_be_released() -> unit
+
+@test
+def first() -> unit = ()
+
+@test
+def second() -> unit = waits_to_be_released()
+"""
+
+    result = _run(
+        tmp_path,
+        {"suite.agl": source, "suite.py": companion},
+        "suite.agl",
+        jobs=2,
+        release="first",
+        stall="first",
+    )
+
+    assert _statuses(result) == {"first": "passed", "second": "passed"}, result["report"]
+    assert result["verdicts"]["second"]["duration"] >= _LIMIT
+
+
+def test_fail_fast_stops_the_run_as_soon_as_a_test_overruns(tmp_path: Path) -> None:
+    # On SIGTERM the overrun test stays until the running one is gone, or says it is not.
+    companion = """import os
+import select
+import signal
+
+def outlasts_the_other() -> None:
+    other = os.open(os.environ["PONG"], os.O_RDONLY | os.O_NONBLOCK)
+
+    def on_term(number: int, frame: object) -> None:
+        gone = select.select([other], [], [], 0.5)[0]
+        with open(os.environ["ORDER"], "w") as order:
+            order.write("gone" if gone else "running")
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, on_term)
+    os.write(os.open(os.environ["ALIVE"], os.O_WRONLY), b"up\\n")
+    os.open(os.environ["PING"], os.O_WRONLY)
+    signal.pause()
+
+def waits_for_the_first() -> None:
+    os.open(os.environ["PING"], os.O_RDONLY)
+
+def runs_on() -> None:
+    os.open(os.environ["PONG"], os.O_WRONLY)
+    os.write(os.open(os.environ["ALIVE"], os.O_WRONLY), b"up\\n")
+    signal.pause()
+"""
+    source = """extern def outlasts_the_other() -> unit
+extern def waits_for_the_first() -> unit
+extern def runs_on() -> unit
+
+@test
+def overruns() -> unit = outlasts_the_other()
+
+@test
+def quick() -> unit = waits_for_the_first()
+
+@test
+def running() -> unit = runs_on()
+
+@test
+def later() -> unit = ()
+"""
+
+    result = _run(
+        tmp_path,
+        {"suite.agl": source, "suite.py": companion},
+        "suite.agl",
+        jobs=2,
+        fail_fast=True,
+        overrun_after=2,
+        jumps=2,
+    )
+
+    assert _statuses(result) == {
+        "overruns": "failed",
+        "quick": "passed",
+        "running": "not run",
+        "later": "not run",
+    }
+    assert result["order"] == "gone"
+
+
+def test_the_tests_do_not_need_the_directory_they_were_invoked_from(tmp_path: Path) -> None:
+    source = """import std/test::*
+
+@test
+def removes-it() -> unit =
+  let _ = exec("rmdir \\"$INVOKED\\"")
+
+@test
+def passes() -> unit = ()
+
+@test
+def fails() -> unit =
+  assert(false, "wrong")
+"""
+
+    result = _run(tmp_path, {"suite.agl": source}, jobs=1, invoked_from="invoked")
+
+    assert _statuses(result) == {"removes-it": "passed", "passes": "passed", "fails": "failed"}
+    kind, text = result["verdicts"]["fails"]["failure"]
+    assert kind == "Reported"
+    assert "wrong" in text
 
 
 def test_a_signal_during_the_removal_of_the_files_leaves_none(tmp_path: Path) -> None:

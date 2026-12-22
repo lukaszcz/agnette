@@ -8,7 +8,6 @@ from collections.abc import Callable
 import click
 import pytest
 
-from agnette.agl.runtime.convert import json_excerpt
 from agnette.util.text import (
     bounded,
     counted,
@@ -171,11 +170,3 @@ class TestKeepIndentedParagraphs:
         text = "Run\nthis.\n   \nExamples:\n  agm exec\n  agm exec tip"
 
         assert _wrapped(text) == "Run this.\n\nExamples:\n  agm exec\n  agm exec tip"
-
-
-def test_an_excerpt_of_a_value_too_deeply_nested_to_spell_says_so() -> None:
-    value: list[object] = []
-    for _ in range(100_000):
-        value = [value]
-
-    assert "nested" in json_excerpt(value)

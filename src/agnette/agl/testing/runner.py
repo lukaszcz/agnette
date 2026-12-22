@@ -19,7 +19,7 @@ import tempfile
 import time
 import traceback
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from enum import Enum
 from functools import partial
@@ -179,7 +179,8 @@ class Verdict:
 
     A failed test has a ``failure``, refused effects in ``blocked``, or both. ``output`` is
     what the test's processes wrote to standard output and error, if kept
-    (:class:`RunSettings`).
+    (:class:`RunSettings`). ``duration`` runs from the fork to the reaping of the test's
+    process, which a runner held up meanwhile (by ``emit``, a stopped process) does late.
     """
 
     run: SelectedTest
@@ -251,6 +252,8 @@ class _Schedule:
         self._emit = emit
         self._host = host
         self._tree = tree
+        # Taken now: a test may remove it, and the ones after it start all the same.
+        self._origin = Path.cwd()
         self._verdicts: dict[int, Verdict] = {}
         self._emitted = 0
         # The tests holding a job: within their deadline, and past it but still ending.
@@ -292,6 +295,7 @@ class _Schedule:
                 self._files[run.file],
                 run,
                 directory,
+                self._origin,
                 self._settings.grace / 2,
             ),
             (),
@@ -311,20 +315,24 @@ class _Schedule:
             if running.started + timeout <= now:
                 self._host.start_termination(id)
                 self._overrun[id] = self._running.pop(id)
+                self._note_failure()
 
     def _finish(self, id: str) -> None:
         """Record the test whose process *id* has finished."""
         overrun = self._overrun.pop(id, None)
         running = overrun or self._running.pop(id)
         duration = self._host.reaped_at(id) - running.started
-        outcome: Outcome | None = None
-        if overrun is None and duration <= self._settings.timeout:
-            outcome = self._host.outcome(id)
+        outcome = None if overrun else self._host.outcome(id)
         # Whatever the test left in its process group goes with it.
         self._host.start_termination(id)
         verdict = self._verdict(running, outcome, duration)
         self._record(running.index, verdict)
-        if self._settings.fail_fast and verdict.status is Status.FAILED:
+        if verdict.status is Status.FAILED:
+            self._note_failure()
+
+    def _note_failure(self) -> None:
+        """Take account of a test known to have failed."""
+        if self._settings.fail_fast:
             self._stopped = True
 
     def _verdict(self, running: _Running, outcome: Outcome | None, duration: float) -> Verdict:
@@ -353,14 +361,13 @@ class _Schedule:
 
 
 def _run_in_child(
-    compiled: _CompiledFile, run: SelectedTest, directory: Path, grace: float
+    compiled: _CompiledFile, run: SelectedTest, directory: Path, origin: Path, grace: float
 ) -> bytes:
     """Run *run* in the forked process it has to itself; return its failure's report, or nothing."""
     _redirect_output(directory / _OUTPUT)
     # Python caches the temporary directory, so set its cache along with ``TMPDIR``.
     tempfile.tempdir = str(directory / "tmp")
     os.environ["TMPDIR"] = tempfile.tempdir
-    origin = Path.cwd()
     try:
         result = compiled.driver.run_test(
             compiled.suite,
@@ -371,8 +378,11 @@ def _run_in_child(
             process_environment=dict(os.environ),
             before_execution=partial(os.chdir, directory / "work"),
         )
-        # The report names files as seen from here.
-        os.chdir(origin)
+        if result.error is None and not result.diagnostics:
+            return b""
+        # The report names files as seen from the invocation directory, if it is still there.
+        with suppress(OSError):
+            os.chdir(origin)
         return _failure_report(result).encode(errors="replace")
     except Exception:
         traceback.print_exc()
@@ -380,7 +390,7 @@ def _run_in_child(
 
 
 def _failure_report(result: RunResult) -> str:
-    """What *result* says went wrong; empty for a test that returned."""
+    """What the failed *result* says went wrong."""
     if result.error is not None:
         return result.error.to_message()
     return "\n".join(format_diagnostic(diagnostic) for diagnostic in result.diagnostics)

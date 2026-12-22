@@ -40,6 +40,7 @@ from agnette.agl.runtime.convert import (
     StrictJsonParseError,
     _decode_scalar,
     decode_value,
+    json_excerpt,
     json_path,
     parse_json_strict,
     validation_message,
@@ -908,3 +909,11 @@ class TestDecodeValueRefDecode:
         """Calling decode_value with the historical 2-arg form still works (defs defaults empty)."""
         schema = ScalarDecode(kind=ScalarKind.INT)
         assert decode_value(schema, 5) == IntValue(5)
+
+
+def test_an_excerpt_of_a_value_too_deeply_nested_to_spell_says_so() -> None:
+    value: list[object] = []
+    for _ in range(100_000):
+        value = [value]
+
+    assert "nested" in json_excerpt(value)
