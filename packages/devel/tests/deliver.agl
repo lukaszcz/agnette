@@ -5,7 +5,7 @@ import std/path as paths
 import std/test::*
 import devel/deliver::*
 import devel/parallel::Checkout
-import devel/review::{Review, default-aspects}
+import devel/review::{Issue, Review, Severity, default-aspects}
 import devel/simplify::{Finding, Report}
 import devel/tests/helpers::*
 
@@ -325,6 +325,20 @@ def work(second: path, call: AgentCall) -> text =
       ""
     | else => unexpected(call)
 
+@doc("""
+  Find a serious issue in every review, however often revised, and do the rest as `clean-up` and
+  `work` do.
+""")
+def never-satisfied(call: AgentCall) -> text =
+  if
+    | call.agent == reviewer and not is-cleanup-review(call) =>
+      "%{Review([Issue(Severity::HIGH, "one.txt:1", "Wrong number")]) as json}"
+    | call.prompt.contains("\"boolean\"") =>
+      fs::write("one.txt", "revised\n")
+      "true"
+    | call.agent == executor => work("two.txt", call)
+    | else => clean-up(call)
+
 @doc("Offer both tasks at every selection, complete or not, and do the rest as `work` does.")
 def orchestrate(second: path, call: AgentCall) -> text =
   if
@@ -373,6 +387,18 @@ scope parallel-delivery
     assert-eq(fs::exists("%{main-dir}/.agent-files"), ignored)
     if ignored =>
       assert-eq(saved-reviews(main-dir), saved-reviews())
+
+  @test
+  @cases([true, false])
+  @doc("A task whose reviews keep finding serious issues is still simplified and committed.")
+  def finishes-a-task-at-the-refinement-limit(simplify: bool) -> unit =
+    init-repo()
+    let calls = fake-agent(never-satisfied)
+    deliver-task("tasks/TASK_1.md", ".", orchestrator, executor, reviewer, reviser, false, 2,
+      false, false, simplify)
+    assert-eq(prompts-of-agent(calls, reviser).select(.contains("\"boolean\"")).size(), 2)
+    assert-clean-at("one.txt")
+    assert-eq(fs::read("one.txt"), if simplify => "clean\n" else => "revised\n")
 
   @test
   def keeps-one-session-to-verify-a-task() -> unit =

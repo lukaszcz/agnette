@@ -100,10 +100,12 @@ scope refine-loop
     assert-sent-issue(calls.all()[1], issue)
 
   @test
-  def gives-up-after-max-steps() -> unit =
-    let calls = script-agent([found(), "true", found(), "true"])
-    assert(raised(fn() => refine-with(2)) is MaxIterationsExceeded)
-    assert-eq(calls.size(), 4)
+  @doc("The loop ends normally at the limit, whatever the last revision found; at 0 it does nothing.")
+  @cases([0, 2])
+  def ends-after-max-steps(max-steps: int) -> unit =
+    let calls = fake-agent(fn(call) => if call.agent == reviewer => found() else => "true")
+    refine-with(max-steps)
+    assert-eq(calls.size(), 2 * max-steps)
 
   @test
   @doc("Each issue is revised by a call of its own, and no call continues a session.")
@@ -204,10 +206,9 @@ end revise-program
 
 scope refine-program
   @test
-  def gives-up-after-eight-steps-by-default() -> unit =
+  def ends-after-eight-steps-by-default() -> unit =
     let calls = fake-agent(fn(call) => if call.agent == reviewer => found() else => "true")
-    assert(raised(fn() => refine-main(scope = "last commit", review-agent = reviewer,
-      revise-agent = reviser)) is MaxIterationsExceeded)
+    refine-main(scope = "last commit", review-agent = reviewer, revise-agent = reviser)
     assert-eq(calls.size(), 16)
 
   @test
@@ -222,8 +223,7 @@ scope refine-program
   @test
   def honours-the-loop-options() -> unit =
     let calls = script-agent([found(), fixed()])
-    assert(raised(fn() => refine-main(scope = "last commit", max-steps = 1, fresh-sessions = true,
-      save-reviews = false)) is MaxIterationsExceeded)
+    refine-main(scope = "last commit", max-steps = 1, fresh-sessions = true, save-reviews = false)
     assert-eq(calls.size(), 2)
     assert-sent(calls.all()[0], [default-aspects])
     assert-sent-issue(calls.all()[1], issue)

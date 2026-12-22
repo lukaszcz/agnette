@@ -104,6 +104,7 @@ agm devel refine "against main"
 
 It reviews, has the revise agent check each issue and fix the valid ones, and repeats until a
 review finds no valid issue of medium or higher severity, for at most `--max-steps` rounds.
+If the last round still found one, it ends with a warning.
 Two more commands improve what is there:
 
 ```bash

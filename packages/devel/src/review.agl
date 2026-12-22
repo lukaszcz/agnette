@@ -98,20 +98,26 @@ def revise-whole-review-prompt(review: text) -> text =
 def Agentic::revise-whole-review(self, review: text) -> bool =
   self.ask(revise-whole-review-prompt(review))
 
+@doc("""
+  Review `scope` for `aspects` and revise it, until a revision finds no valid MEDIUM, HIGH or CRITICAL issue, in at most `max-steps` rounds.
+
+  Warns, and returns normally, if the last round still found one. Saves the reviews if `save-reviews`, and revises each issue in a fresh session if `fresh-sessions`.
+""")
 def refine[R, V]{Agentic[R], Agentic[V]}(scope: text, aspects: text, review-agent: R, revise-agent: V, max-steps: int, fresh-sessions: bool, save-reviews: bool) -> unit =
-  var n: int = 1
-  do[max-steps]
+  var unfinished = false
+  for n in 1 to max-steps do
     log::info-heading "Refine step %{n}"
-    n := n + 1
     let review: Review = review-agent.review(scope, aspects)
     if save-reviews =>
       fs::write(utils::new-path("reviews/review", ".json"), "%{review as json}")
-    let ct =
+    unfinished :=
       if fresh-sessions =>
         revise-agent.revise-review(review)
       else =>
         revise-agent.revise-whole-review("%{review as json}")
-  until not ct
+  until not unfinished
+  if unfinished =>
+    log::warn("Refinement stopped after %{max-steps} steps: the last one still found valid MEDIUM, HIGH or CRITICAL issues")
 
 def refine-tests-prompt() -> text =
   """
@@ -183,7 +189,7 @@ program def revise-main(
 @doc("""
 Refine in a review-revise loop.
 
-Continues while the review finds valid MEDIUM, HIGH, or CRITICAL issues, for at most `max-steps` iterations.
+Continues while the review finds valid MEDIUM, HIGH, or CRITICAL issues, for at most `max-steps` iterations. Warns if the last one still found some.
 
 Examples:
   agm devel refine "against main"
