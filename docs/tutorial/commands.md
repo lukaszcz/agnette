@@ -46,16 +46,21 @@ cd $PROJ_DIR/scripts
 agm pkg init lc
 mv $REPO_DIR/{commit,fix-tests,review}.agl lc/src/
 rm lc/src/main.agl    # the starter program
+mkdir lc/tests        # tests stay outside src/
+mv $REPO_DIR/review-test.agl lc/tests/review.agl
 ```
 
-Delete the other scratch files in `repo/`.
+In `lc/tests/review.agl`, change `import review::*` to `import lc/review::*`; `agm test lc`
+now runs the package's tests. Delete the other scratch files in `repo/`.
 
 ```text
 lc/
 ├── package.toml    the manifest: name "lc", version "0.1.0"
-└── src/            the modules
-    ├── commit.agl
-    ├── fix-tests.agl
+├── src/            the modules
+│   ├── commit.agl
+│   ├── fix-tests.agl
+│   └── review.agl
+└── tests/          the tests
     └── review.agl
 ```
 
@@ -164,8 +169,8 @@ The tables follow the configuration [layers](configuration.md#choose-the-agents)
 As the package grows:
 
 - **Modules.** Each file in `src/` is a module. A function that several commands share goes
-  into its own file: `lc/src/tests.agl` is imported with `import lc/tests`, and its function
-  `run` is called as `tests::run()`, like a function of a standard library module.
+  into its own file: `lc/src/checks.agl` is imported with `import lc/checks`, and its function
+  `run` is called as `checks::run()`, like a function of a standard library module.
 - **Package defaults.** A `[config]` table in `package.toml` ships defaults with the package.
   They rank below the command and group tables of the configuration files, and above `[exec]`.
 - **Distribution.** `agm pkg create lc` writes `lc-0.1.0.agmpkg`, which
