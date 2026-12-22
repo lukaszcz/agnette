@@ -7,6 +7,7 @@ The suite mirrors the architecture: AgL is tested pass by pass plus whole-progra
 - **AgL passes** have their own suites. Scope and typecheck suites build a real `ModuleGraph` (`tests/agl/module_graph.py`); evaluation helpers (`tests/agl/ir_harness.py`) run programs through `PipelineDriver` with fake agents and shells.
 - **AgL corpora** under `tests/agl/` (format: `tests/agl/README.md`): programs with multi-scenario sidecars run through one scenario harness (`tests/agl/scenario_harness.py`), which scripts agents, shells, and HTTP and asserts each scenario's expectations, exact static warnings included. Static rejections, multi-file programs, and package fixtures have their own suites.
 - **Isolated runner** (`tests/agl/isolated_runner.py`) runs a scenario or callable in a fresh single-threaded process, because AgL forking requires a single-threaded process and xdist workers carry a second thread. Runs fork from a preloaded per-worker zygote; a cold subprocess is the fallback and, under `AGM_TEST_NO_ZYGOTE`, the proof that behavior does not depend on inherited state. A scenario can script each forked process by fork path.
+- **The test runner** forks, so its suites and `agm test`'s run through the isolated runner.
 - **Commands** are tested at the CLI boundary; multi-command user workflows live in `tests/test_e2e.py`. The e2e harness runs the checkout's CLI without installation, each invocation in its own process forked from a preloaded launcher that shares its framework with the isolated runner (`tests/_zygote.py`).
 - **Domain and primitives** have unit tests using real archives, manifests, git, filesystem, and loopback HTTP; external boundaries (agents, unavailable tools, remote HTTP) are faked.
 
@@ -16,7 +17,7 @@ Tests assert behavior, never exact help, warning, or error text.
 
 - **Static typing and lint** — strict mypy and ruff, configured in `pyproject.toml`.
 - **Package layering** — `tests/test_agl_dependencies.py` asserts the AgL import contract ([agl/index.md](agl/index.md)) and keeps `core`/`util` below both subsystems.
-- **Startup imports** — `tests/test_startup_imports.py` keeps costly third-party modules out of a trivial `agm` run.
+- **Startup imports** — `tests/test_startup_imports.py` keeps costly third-party modules and the AgL test runner out of a trivial `agm` run.
 - **Coverage** — 100% line and branch coverage of `src/` and `packages/stdlib/src/` via `sys.monitoring` (hence Python 3.14). Isolated children are measured and combined; e2e `agm` processes are not. `packages/sysone`'s companion is not measured.
 - **Command coverage** — every leaf command must be dispatched by an e2e run, observed by `tests/_command_coverage.py`; help and parser rejections do not count.
 - **Documented examples compile** — every `agl` fence under `docs/agl/reference/` and `docs/tutorial/` runs through the static pipeline (`tests/test_agl_doc_snippets.py`).

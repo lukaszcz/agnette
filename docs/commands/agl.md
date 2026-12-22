@@ -1,12 +1,13 @@
 # AgL workflow DSL
 
-Three commands work with AgL sources. The language itself is documented in the
+Four commands work with AgL sources. The language itself is documented in the
 [AgL language reference](../agl/reference/index.md).
 
 | Command | Purpose |
 |---|---|
 | [`agm exec`](#agm-exec) | Run an AgL program from a file, an installed package, or inline source |
 | [`agm check`](#agm-check) | Statically check AgL files without running anything |
+| [`agm test`](#agm-test) | Run the tests written in AgL sources |
 | [`agm repl`](#agm-repl) | Evaluate AgL interactively in a persistent session |
 
 Several sections under `agm exec` also apply to
@@ -1134,6 +1135,119 @@ bad.agl:3:11-24: error: 'undefined-name' is not defined.
 $ echo $?
 1
 ```
+
+## `agm test`
+
+Run [`@test`](../agl/reference/attributes.md#test-and-cases) functions, each in a process of its
+own.
+
+```bash
+agm test                                              # the tests of the package here
+agm test tests/review.agl                             # one file
+agm test tests/review.agl::refine-loop                # one test, or every test of a scope
+agm test 'tests/time.agl::parses-durations[1h]'       # one case
+```
+
+```text
+agm test [-I DIR]... [--no-stdlib] [--warning NAME=LEVEL]... [--jobs N] [--timeout SECONDS]
+         [--fail-fast] [--show-output] [--list] [TARGET...]
+```
+
+A test passes if its function returns. Test assertions come from `std/test`: `assert`,
+`assert-eq`, and `raised`, which returns the exception an action raises.
+
+```agl
+import std/test::*
+
+@test
+@doc("Text splits at every separator.")
+def splits-words() -> unit =
+  assert-eq("a b".split(" "), ["a", "b"])
+  assert(raised(fn() => [1][1]) is IndexError)
+```
+
+### Targets
+
+| Target | Selects |
+|---|---|
+| none | The tests of the package containing the current directory (its `tests/`); an error outside a package |
+| a directory with `package.toml` | The tests under its `tests/` |
+| another directory | The tests of the `.agl` files under it |
+| `FILE.agl` | All tests of the file |
+| `FILE.agl::PATH` | The test, or all tests of the scope, at the declaration path `PATH` |
+| `FILE.agl::PATH[LABEL]` | One case of a test with cases |
+
+- Quote a target with a case label: `[...]` is special to shells.
+- A directory search skips subdirectories that have a `package.toml` of their own, and files
+  without `@test`. Naming a file without `@test` is an error.
+- A test selected by several targets runs once. A target that selects no test fails the run.
+- A case is labelled by its record's `name` field if that is `text`, else its first `text`
+  field; a `text`, `int`, `decimal`, `bool` or fieldless enum value is its own label; any other
+  case is `#N`, its position from 1. Cases sharing a label each get the suffix `#N`. A test
+  whose `@cases` array is empty is an error of its file.
+
+`--list` prints the selected tests and cases, as targets, without running them.
+
+### Module resolution and requirements
+
+Each file has its own module roots, those [`agm check`](#module-resolution_1) gives it, so a
+[test module](../agl/reference/packages.md#test-modules) may import its package's `src/`
+modules, its other test modules and its
+[test dependencies](pkg.md#test-dependencies).
+
+Before compiling a file of a package, `agm test` checks that the packages the file may import
+are available in the versions the manifest requires, and that the package's Python
+requirements are satisfied (for a test module, the test ones too). A file whose requirements
+are unmet fails like one that does not compile. The message of an unmet test dependency names
+`agm pkg install --editable DIR`; that of an unmet Python requirement,
+[`agm pkg sync`](pkg.md#agm-pkg-sync) or that command, whichever repairs it.
+
+### How tests run
+
+All selected files are compiled first, each once. A file that does not compile fails the run
+but not the other files. Tests then run in parallel, in forked processes.
+
+- **Isolation.** Each test initializes the modules afresh, in a fresh, empty working
+  directory with a `TMPDIR` of its own, both removed afterwards. Standard input is empty and
+  the environment is inherited.
+- **Hermetic configuration.** Configuration only locates modules and packages. Engine settings
+  and `@param` parameters have their declared defaults: no config file, manifest `[config]` or
+  environment option applies.
+- **Effects.** `exec` and the filesystem are real. A sandboxed `exec` is confined by the
+  [sandbox settings files](run.md), without the `[run]` configuration. Agent prompts and
+  chats and `std/http` requests are blocked: they raise
+  [`BlockedEffectError`](../agl/reference/exceptions.md#blockedeffecterror) and fail the test
+  even if it catches the exception. Opening, forking, resetting and closing a session sends
+  nothing.
+- **Failure.** A test fails on an uncaught exception, a blocked effect, its timeout, or if its
+  process ends before the function returns (a signal, or `std/os::exit`, even with status 0).
+
+### Options
+
+| Option | Meaning |
+|---|---|
+| `-I DIR`, `--module-path DIR` | As for [`agm exec`](#modules-and-warnings), per file. |
+| `--no-stdlib` | As for [`agm exec`](#modules-and-warnings), per file. |
+| `--warning NAME=LEVEL` | As for [`agm exec`](#modules-and-warnings) (repeatable); a `deny`-level warning is an error. |
+| `--jobs N` | Run `N` tests at a time (default: the CPU count). |
+| `--timeout SECONDS` | Wall-clock limit per test, a positive number (default: 60). A test exceeding it is terminated with the processes it started. |
+| `--fail-fast` | After the first failure, a file that does not compile included, start no more tests and terminate the running ones. |
+| `--show-output` | Show the output of passing tests; failing tests always show theirs. |
+| `--list` | List the selected tests instead of running them. |
+
+### Report and exit codes
+
+One line per test, in selection order, gives its outcome (`PASS`, `FAIL` or `NOT RUN`), name
+and duration. A failure adds the test's `@doc`, the exception or cause, its location, and the
+test's output. A summary ends the report. Files that did not compile are reported first;
+warnings and unmatched targets go to stderr.
+
+| Code | Meaning |
+|------|---------|
+| `0` | Every selected test passed (with `--list`: every file compiled and something was selected) |
+| `1` | A test failed or did not run, a file did not compile, a target matched nothing, or nothing was selected; also an invalid `[warnings]` configuration |
+| `2` | Command-line error, such as an unknown option, an invalid value or a target naming no tests |
+| `128+N` | Terminated by signal `N` (SIGTERM: 143, SIGHUP: 129), after cleanup |
 
 ## `agm repl`
 

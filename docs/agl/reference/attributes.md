@@ -527,7 +527,8 @@ position](bindings-and-scope.md#folded-positions), so it reads no `var`.
 ## `@test` and `@cases`
 
 `@test` marks a function as a test that a host can find and run; `@cases` gives
-it a table of arguments, one run each. Neither changes what the function means:
+it a table of arguments, one run each; [`agm test`](../../commands/agl.md#agm-test) is
+such a host. Neither changes what the function means:
 it is called like any other function, and `agm exec`, `agm check` and the REPL
 treat it as one.
 
@@ -543,7 +544,7 @@ treat it as one.
   position](bindings-and-scope.md#folded-positions), so it reads no `var`, and
   it is resolved in the scope that declares the test, not the test's own
   parameter scope. `@cases` without `@test` is a static error. An empty array is
-  not a static error.
+  not a static error; `agm test` reports it.
 
 ```agl
 record Duration

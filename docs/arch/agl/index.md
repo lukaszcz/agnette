@@ -1,6 +1,6 @@
 # AgL Language Implementation
 
-AgL (Agnette Language) is the statically typed workflow DSL run by AgM; agent and shell calls are ordinary typed expressions. The implementation is a compiler frontend, a typeless execution layer, and a host runtime. `PipelineDriver` drives `agm exec`, `agm check`, and registered package commands; the REPL reuses its passes incrementally, and package validation stops after scope.
+AgL (Agnette Language) is the statically typed workflow DSL run by AgM; agent and shell calls are ordinary typed expressions. The implementation is a compiler frontend, a typeless execution layer, and a host runtime. `PipelineDriver` drives `agm exec`, `agm check`, `agm test`, and registered package commands; the REPL reuses its passes incrementally, and package validation stops after scope.
 
 ## Compilation Pipeline
 
@@ -65,6 +65,7 @@ A **program** is the entry module plus its transitive import and re-export depen
 | Host runtime services and FFI | `src/agnette/agl/runtime/` |
 | Module loading | `src/agnette/agl/modules/` |
 | REPL | `src/agnette/agl/repl/` |
+| Test discovery, selection, runner, report | `src/agnette/agl/testing/` |
 | Highlighting ([highlighting.md](../highlighting.md)) | `src/agnette/agl/highlight/` |
 | Editor navigation (go-to-definition) | `src/agnette/agl/navigation.py` |
 | Pipeline orchestrator and host leaves | `src/agnette/agl/pipeline.py`, `diagnostics.py`, `recursion.py`, `warning_policy.py`, `standard_decoders.py`, `self_validation.py` |

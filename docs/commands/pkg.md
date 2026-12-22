@@ -112,7 +112,8 @@ review-tools/
 - **Imports.** Package modules may import only their own package, packages declared in
   [`[dependencies]`](#dependencies), and `std`. Test modules may also import
   [test dependencies](#test-dependencies), and nothing else may import them
-  ([Test modules](../agl/reference/packages.md#test-modules)).
+  ([Test modules](../agl/reference/packages.md#test-modules)). [`agm test`](agl.md#agm-test)
+  runs their tests.
 - **Tests are not distributed.** Archives and installed copies leave out `tests/` and the
   manifest's `[test]` tables, and neither affects the content hash.
 
@@ -240,7 +241,8 @@ What only the package's [test modules](../agl/reference/packages.md#test-modules
 - **Installing.** An [editable install](#agm-pkg-install) is the development install: it resolves
   the package's `[test.dependencies]`, never those of its dependencies. A requirement on the
   package itself reached through them is met by the package. Other installs ignore
-  `[test.dependencies]`, and neither activation nor a run checks them.
+  `[test.dependencies]`, and neither activation nor a run checks them;
+  [`agm test`](agl.md#module-resolution-and-requirements) does.
 - **Python requirements.** `[test.python]` belongs to an editable package's requirements: every
   sync covering it installs them, including the one [`install`](#agm-pkg-install) and
   [`switch`](#agm-pkg-switch) do. [`check`](#agm-pkg-check) reports the unsatisfied ones.
