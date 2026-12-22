@@ -39,7 +39,13 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 ## Test Context
 
-A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test: its builder passes a session host (`runtime/test_sessions.py`) that fixes each session at opening as fake (in memory) or, while the test allows real agents, as the embedder's (`RealAgents`, given to `PipelineDriver`; `agm.cli_support.real_agents` builds it from host configuration), whose agent configuration likewise applies only while allowed. Blocked effects (by default agent calls and HTTP requests; the shell is real) raise `BlockedEffectError`. An installed handler fakes a kind of effect (the shell's at the `exec` seam, the agent's in the session host), its calls recorded by `std/test` in logs shared with forked processes. The test's session host refuses agent calls, companions (`runtime.tests`) check before reaching a backend. Every refusal is appended to a log shared with forked processes, whether or not the program catches it.
+A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test. Each effect kind is blocked (agents and HTTP by default), real (the shell) or faked by an AgL handler; a running handler sees the defaults. A blocked effect raises `BlockedEffectError` and is logged, caught or not. The seams:
+
+- **Shell** — the evaluator's `exec` (`eval/effects.py`).
+- **Agents** — the test's session host (`runtime/test_sessions.py`), `std/agent::chat` included. A session stays fake (in memory) or real (the embedder's `RealAgents`, from `agm.cli_support.real_agents`) as it was opened.
+- **HTTP** — the `std/http` companion.
+
+The calls a fake receives (recorded by `std/test`) and the refusals are logged in files (`agnette.core.record_log`) shared with forked processes.
 
 ## Code Entry Points
 

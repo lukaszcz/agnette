@@ -16,7 +16,10 @@ export std/errors::{BlockedEffectError}
 @doc("A test assertion failed.")
 exception AssertionError extends Exception
 
-@doc("A function of this module that needs a running test was called outside `agm test`.")
+@doc("""
+  A function of this module or of `std/test-http` that needs a running test was called outside
+  `agm test`.
+""")
 exception OutsideTestError extends Exception
 
 @doc("The calls a fake received, in order of arrival, those of forked processes included.")
@@ -53,9 +56,10 @@ record ShellCall
   sandbox: Option[Sandbox]
 
 @doc("""
-  Run the command in a real shell, faked or not, and return its result.
+  Run the command in a real shell, faked or not, in its sandbox, and return its result.
 
-  Raises `OutsideTestError` outside `agm test`.
+  A non-zero exit is part of the result; other failures raise `ExecError`, as those of `exec`
+  do. Raises `OutsideTestError` outside `agm test`.
 """)
 def ShellCall::run(self) -> ExecResult =
   let timeout = self.timeout.map(fn(seconds) => "%{seconds}s")
@@ -199,8 +203,10 @@ def raised[T](action: () -> T) -> Exception =
 @doc("""
   Answer every agent call with `handler` for the rest of the test, and return the calls.
 
-  Replies are decoded and retried as an agent's are, and no agent runs. Agents and HTTP are
-  blocked while `handler` runs. Raises `OutsideTestError` outside `agm test`.
+  Replaces any earlier agent fake or permission, but a session opened real stays real. Replies
+  are decoded and retried as an agent's are, and an exception `handler` raises is that of the
+  call. While `handler` runs, shell commands are real, and agents and HTTP are blocked. Raises
+  `OutsideTestError` outside `agm test`.
 """)
 def fake-agent(handler: AgentCall -> text) -> Calls[AgentCall] =
   let calls = TestInternals::new-log::[AgentCall]()
@@ -211,8 +217,9 @@ def fake-agent(handler: AgentCall -> text) -> Calls[AgentCall] =
   Answer the agent calls of the rest of the test with `replies`, one each in order, and
   return the calls.
 
-  A call beyond the last reply raises `AssertionError`. Raises `OutsideTestError` outside
-  `agm test`.
+  Replaces any earlier agent fake or permission, as `fake-agent` does. A retry after an
+  unparsable reply takes the next reply. A call beyond the last one raises `AssertionError`.
+  Raises `OutsideTestError` outside `agm test`.
 """)
 def script-agent(replies: array[text]) -> Calls[AgentCall] =
   let calls = TestInternals::new-log::[AgentCall]()
@@ -222,7 +229,9 @@ def script-agent(replies: array[text]) -> Calls[AgentCall] =
 @doc("""
   Answer every shell command with `handler` for the rest of the test, and return the calls.
 
-  Commands run by `handler` are real; agents and HTTP are blocked while it runs. Raises
+  Replaces any earlier shell fake. A result is treated as a real command's: its exit status,
+  output and timeout included. An exception `handler` raises is that of the command. While
+  `handler` runs, commands are real, and agents and HTTP are blocked. Raises
   `OutsideTestError` outside `agm test`.
 """)
 def fake-exec(handler: ShellCall -> ExecResult) -> Calls[ShellCall] =
@@ -234,8 +243,8 @@ def fake-exec(handler: ShellCall -> ExecResult) -> Calls[ShellCall] =
   Answer the shell commands of the rest of the test with `results`, one each in order, and
   return the calls.
 
-  A command beyond the last result raises `AssertionError`. Raises `OutsideTestError` outside
-  `agm test`.
+  Replaces any earlier shell fake. A command beyond the last result raises `AssertionError`.
+  Raises `OutsideTestError` outside `agm test`.
 """)
 def script-exec(results: array[ExecResult]) -> Calls[ShellCall] =
   let calls = TestInternals::new-log::[ShellCall]()

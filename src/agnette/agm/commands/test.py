@@ -6,10 +6,12 @@ own (:mod:`agnette.agl.testing.runner`). Before a file of a package is compiled,
 the requirements its module needs are checked against the packages mounted for it
 and the Python environment; an unmet one fails the file like a compile error.
 
-Host configuration only locates modules and packages: tests are hermetic, so
-``[warnings]`` does not apply either. Each warning and error is reported once. A
-sandboxed ``exec`` is confined by the ordinary sandbox settings files, with an
-empty ``[run]`` configuration.
+Tests are hermetic: host configuration only locates modules and packages, so
+``[warnings]`` does not apply either. The exceptions are the ordinary sandbox
+settings files, which confine every test's sandboxed ``exec`` with an empty
+``[run]`` configuration, and the host's agent and sandbox configuration, which
+applies to the agent calls of a test that allows real agents. Each warning and
+error is reported once.
 
 Exit status: 0 if every selected test passed; 1 if one did not, a file did not
 compile, a target matched nothing, or nothing was selected; 2 for command-line

@@ -573,7 +573,8 @@ code generic over agents and sessions can chat with either.
 The `[agent]` config section supplies defaults for an `AgentClaude`, `AgentCodex`, or `AgentPi`
 field that is `""` — the Pi provider, the model, and the effort (`thinking`) — and the agent's
 sandbox mode. It applies when `agm exec`, `agm repl`, or a package-registered command uses the
-agent (`ask`, `chat`, their Agent methods, or sessions).
+agent (`ask`, `chat`, their Agent methods, or sessions), and under `agm test` to the agents of a
+test that [allows real ones](#effects-in-a-test), which reads it when first needed.
 
 **Tables.** Each CLI has one table level per name field, and each level allows these keys:
 
@@ -1214,15 +1215,36 @@ but not the other files. Tests then run in parallel, in forked processes.
   the environment is inherited.
 - **Hermetic configuration.** Configuration only locates modules and packages. Engine settings
   and `@param` parameters have their declared defaults: no config file, manifest `[config]` or
-  environment option applies, nor does the `[warnings]` table.
-- **Effects.** `exec` and the filesystem are real. A sandboxed `exec` is confined by the
-  [sandbox settings files](run.md), without the `[run]` configuration. Agent prompts and
-  chats and `std/http` requests are blocked: they raise
-  [`BlockedEffectError`](../agl/reference/exceptions.md#blockedeffecterror) and fail the test
-  even if it catches the exception. Opening, forking, resetting and closing a session sends
-  nothing.
+  environment option applies, nor does the `[warnings]` table. The two exceptions are the
+  sandbox settings files, for a sandboxed `exec`, and the agent configuration, for the agents a
+  test allows.
+- **Effects.** See [effects in a test](#effects-in-a-test).
 - **Failure.** A test fails on an uncaught exception, a blocked effect, its timeout, or if its
   process ends before the function returns (a signal, or `std/os::exit`, even with status 0).
+
+### Effects in a test
+
+| Effect | By default | Replaced or allowed with |
+|---|---|---|
+| Shell commands (`exec`, `std/git`) | real | `std/test`: `fake-exec`, `script-exec` |
+| Agent prompts and chats | blocked | `std/test`: `fake-agent`, `script-agent`, `allow-real-agents` |
+| `std/http` requests | blocked | `std/test-http`: `fake-http`, `allow-real-http` |
+
+The sources of `std/test` and `std/test-http` document these functions. A fake is an AgL
+function or a script of replies; the last fake or permission of a kind wins and lasts until
+the test ends.
+
+- A blocked effect raises
+  [`BlockedEffectError`](../agl/reference/exceptions.md#blockedeffecterror) and fails the test
+  even if it catches the exception.
+- Opening, forking, resetting and closing a fake session sends nothing and is not blocked. A
+  session stays fake or real as it was opened; forking a real one runs the agent CLI, and is
+  refused within a handler.
+- After `allow-real-agents`, agent calls use the host's [agent](#agent-defaults) and agent
+  sandbox configuration.
+- A sandboxed `exec` of the test is confined by the [sandbox settings files](run.md), without
+  the `[run]` configuration, whether or not real agents are allowed.
+- Nothing else is intercepted: the filesystem, `std/os` and other companions are real.
 
 ### Options
 

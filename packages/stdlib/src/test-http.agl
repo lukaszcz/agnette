@@ -34,9 +34,11 @@ end HttpInternals
 @doc("""
   Answer every `std/http` request with `handler` for the rest of the test, and return the calls.
 
-  The handler's response is the final one: redirects are not followed. It is received as the
-  request's `receive` mode says, as a real one is. Agents and HTTP are blocked while `handler`
-  runs, and shell commands are real. Raises `OutsideTestError` outside `agm test`.
+  Replaces any earlier HTTP fake or permission. The handler's response is the final one:
+  redirects are not followed. It is received as the request's `receive` mode says, as a real
+  one is, and an exception `handler` raises is that of the request. Agents and HTTP are blocked
+  while `handler` runs, and shell commands are real. Raises `OutsideTestError` outside
+  `agm test`.
 """)
 def fake-http(handler: HttpCall -> Response) -> Calls[HttpCall] =
   let calls = TestInternals::new-log::[HttpCall]()
@@ -44,8 +46,9 @@ def fake-http(handler: HttpCall -> Response) -> Calls[HttpCall] =
   calls
 
 @doc("""
-  Send the `std/http` requests of the rest of the test for real.
+  Send the `std/http` requests of the rest of the test for real, replacing any fake.
 
-  Raises `OutsideTestError` outside `agm test`.
+  Within a handler, this takes effect once the handler returns. Raises `OutsideTestError`
+  outside `agm test`.
 """)
 def allow-real-http() -> unit = TestInternals::allow("http")

@@ -15,6 +15,7 @@ Companions see the host through the temporary `agl` module: the linked program's
 
 - **State.** Companion globals are registry-scoped; `runtime.state` is a per-host-session bag, so concurrent interpreters never share state. Values registered with `close` are closed deterministically when the bag closes, unless kept under `debug`. State is per process: registered fork hooks decide what a forked child inherits.
 - **Services.** `runtime.processes` is the host session's `ProcessHost`, `runtime.trace` writes to the run's trace store ([runtime.md](runtime.md)), and host agent services are scoped to the call (`runtime/host_agents.py`).
+- **Tests.** `runtime.tests` is the running test's `TestContext`, else `None` ([runtime.md](runtime.md)). The parameters and results of the handlers installed there never have types declared by `std/test` or `std/test-http`, so the host needs no knowledge of those modules.
 - Standard-library companions reach the network only through `core.http` ([../../core.md](../../core.md)).
 
 ## Value Boundary
