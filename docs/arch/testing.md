@@ -23,11 +23,11 @@ Tests assert behavior, never exact help, warning, or error text.
 - **Documented examples compile** — every `agl` fence under `docs/agl/reference/` and `docs/tutorial/` runs through the static pipeline (`tests/test_agl_doc_snippets.py`).
 - **Docs build** — strict `mkdocs build` (`just docs-build`), which also validates cross-links.
 - **Grammar conformance** — `tests/test_agl_highlight_conformance.py` compares the portable grammar with the exact lexical tier ([highlighting.md](highlighting.md)).
-- **AgL layout style** — `tools/agl_style.py` formats and checks `.agl` sources, doc fences, and embedded snippets in its `SOURCE_DIRS`; the standard library is the only bundled package covered.
+- **AgL layout style** — `tools/agl_style.py` formats and checks `.agl` sources, doc fences, and embedded snippets in its `SOURCE_DIRS`; of the bundled packages, the standard library and `devel` are covered.
 - **Self-validation** — compiler invariant self-checks, the extern return-type check, and completion's error re-raising are gated by `agnette.agl.self_validation`: on for in-process tests, off in e2e subprocesses and production.
 - **Hermeticity** — autouse fixtures give each test an empty `HOME`, strip inherited AgM context, pin `AGM_STDLIB` to the repository stdlib, and bound git discovery.
 - **No real agents or network** — spawning an agent or sandbox CLI, unscripted HTTP, or a package installer fails the test (`tests/_isolation.py`, `tests/conftest.py`); e2e subprocesses are guarded by `PATH` shims (`tests/test_e2e.py`).
-- **Bundled packages check** — `just check-packages` runs `agm pkg check` and `agm check` over every package in `packages/`.
+- **Bundled packages** — `just check-packages` runs `agm pkg check` and `agm check` over every package in `packages/`, and `agm test` over those with a `tests/` directory (`packages/devel`, tested in AgL).
 - **Dead code** — `tools/vulture_check.py` (`just vulture`); use from tests alone does not count.
 - **Vacuous-assertion guard** — `just test-neutral-tmp`, outside `just check`, reruns with neutrally named temp directories.
 - **Optional mutation gate** — `tools/mutation_check.py` replays the pinned semantic mutants in `tools/mutations.json`, outside `just check`.
