@@ -65,9 +65,16 @@ def _escape_control(character: str) -> str:
 
 
 def escape_controls(value: str) -> str:
-    """Return *value* on one line, its control characters escaped as in a text literal."""
+    """Return *value* on one line, escaped as in a text literal.
+
+    Only control characters (C0, DEL, C1) and the line and paragraph separators
+    are escaped.
+    """
     return "".join(
-        _escape_control(character) if character < " " else character for character in value
+        _escape_control(character)
+        if character < " " or "\x7f" <= character <= "\x9f" or character in "\u2028\u2029"
+        else character
+        for character in value
     )
 
 

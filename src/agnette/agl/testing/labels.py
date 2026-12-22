@@ -27,8 +27,9 @@ def case_labels(values: Sequence[Value], descriptors: ValueDescriptors) -> tuple
     A record is labelled by its ``name`` field if that is a text, else by its
     first text field; a text, int, decimal, bool or fieldless enum value by its
     interpolated rendering; any other case by ``#N``, its position counted from 1.
-    Control characters are escaped as in text literals. Cases sharing a label
-    each get the suffix ``#N``. *descriptors* are those of the values' program.
+    Control characters and line separators are escaped as in text literals. Cases
+    sharing a label each get the suffix ``#N``, repeatedly until all labels
+    differ. *descriptors* are those of the values' program.
     """
     enum_members = {
         variant.member
@@ -41,11 +42,14 @@ def case_labels(values: Sequence[Value], descriptors: ValueDescriptors) -> tuple
             (_label(value, descriptors, enum_members) for value in values), 1
         )
     ]
-    shared = Counter(labels)
-    return tuple(
-        f"{label}#{position}" if shared[label] > 1 else label
-        for position, label in enumerate(labels, 1)
-    )
+    suffixed: set[int] = set()
+    while len(set(labels)) < len(labels):
+        shared = Counter(labels)
+        for index, label in enumerate(labels):
+            if shared[label] > 1 and index not in suffixed:
+                suffixed.add(index)
+                labels[index] = f"{label}#{index + 1}"
+    return tuple(labels)
 
 
 def _label(

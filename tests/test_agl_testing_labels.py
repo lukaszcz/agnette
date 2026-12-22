@@ -115,6 +115,24 @@ def test_shared_labels_get_their_position() -> None:
     assert _labels(*values) == ("1h#1", "5s", "7#3", "1h#4", "7#5")
 
 
+def test_a_label_taken_by_a_suffix_is_suffixed_too() -> None:
+    values = (TextValue("a"), TextValue("a"), TextValue("a#1"))
+
+    assert _labels(*values) == ("a#1", "a#2", "a#1#3")
+
+
+def test_suffixing_repeats_until_every_label_is_unique() -> None:
+    values = (TextValue("a"), TextValue("a"), TextValue("a#1"), TextValue("a#1#3"))
+
+    assert _labels(*values) == ("a#1", "a#2", "a#1#3", "a#1#3#4")
+
+
+def test_line_and_control_characters_beyond_ascii_are_escaped() -> None:
+    value = TextValue("a\x7fb\x85c\x9fd\u2028e\u2029f\xa0")
+
+    assert _labels(value) == ("a\\u007fb\\u0085c\\u009fd\\u2028e\\u2029f\xa0",)
+
+
 def test_control_characters_are_escaped_as_in_text_literals() -> None:
     value = TextValue('a\nb\tc\rd\x00e\\"')
 
