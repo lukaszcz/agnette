@@ -51,6 +51,10 @@ def assert-sent(call: AgentCall, values: array[text]) -> unit =
     assert(call.prompt.contains(value), "Prompt lacks %{value}: %{call.prompt}")
   done
 
+@doc("Return the calls of `agent`, in order.")
+def calls-of(calls: Calls[AgentCall], agent: Agent) -> array[AgentCall] =
+  calls.all().select(fn(call) => call.agent == agent)
+
 @doc("Commit `file` with its conflicts replaced, finishing the merge in progress.")
 def resolve-conflict(file: path = "shared.txt") -> unit =
   commit-file(file, "resolved\n") |> ignore

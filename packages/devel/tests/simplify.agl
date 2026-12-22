@@ -1,0 +1,211 @@
+import std/fs
+import std/git
+import std/test::*
+import devel/simplify::*
+import devel/tests/helpers::*
+
+let reviewer: Agent = AgentCommand("reviewer")
+let reviser: Agent = AgentCommand("reviser")
+
+let reuse-finding = Finding("main.agl:3", "Duplicates a helper", "Call the helper")
+let altitude-finding = Finding("util.agl:7", "Special case in shared code", "Generalize it")
+let report = Report(["Called the helper (main.agl:3)"],
+  [SkippedFinding("Generalize it", "Not worth the change")])
+
+exception ReviewFailed
+
+def findings-for(aspect: Aspect) -> array[Finding] =
+  case aspect of
+    | Reuse => [reuse-finding]
+    | Altitude => [altitude-finding]
+    | _ => []
+
+def review-of(aspect: Aspect) -> AspectFindings = AspectFindings(aspect, findings-for(aspect))
+
+@doc("Return the aspects whose review `call` asks for.")
+def asked-aspects(call: AgentCall) -> array[Aspect] =
+  all-aspects.select(fn(aspect) => call.prompt.contains(aspect.brief()))
+
+@doc("Answer `reviser` with `report`, and a review of one aspect with `findings` for it.")
+def fake-cleanup(findings: Aspect -> array[Finding] = findings-for) -> Calls[AgentCall] =
+  fake-agent(fn(call) =>
+    if call.agent == reviser => "%{report as json}"
+    else => "%{findings(asked-aspects(call)[0]) as json}")
+
+@doc("Check that the reviewer was asked once for each of `aspects` and nothing else, in any order.")
+def assert-reviewed(calls: Calls[AgentCall], aspects: array[Aspect]) -> unit =
+  let asked = calls-of(calls, reviewer).map(asked-aspects)
+  assert-eq(asked.size(), aspects.size())
+  for aspect in aspects do
+    assert(asked.contains([aspect]), "No review of %{aspect}")
+
+scope single-agent
+  @test
+  def finds-cleanups-of-an-aspect() -> unit =
+    let calls = script-agent(["%{[reuse-finding] as json}"])
+    assert-eq(reviewer.find-cleanups("last commit", Reuse, "speed"),
+      AspectFindings(Reuse, [reuse-finding]))
+    assert-sent(calls.all()[0], ["last commit", Reuse.brief(), "speed"])
+
+  @test
+  def applies-the-findings() -> unit =
+    let calls = script-agent(["%{report as json}"])
+    let reviews = [review-of(Reuse), review-of(Altitude)]
+    assert-eq(reviser.apply-cleanups("last commit", reviews, "speed"), report)
+    assert-sent(calls.all()[0], ["last commit", "%{reviews as json}", "speed"])
+end single-agent
+
+record AspectsCase
+  name: text
+  given: array[Aspect]
+  reviewed: array[Aspect]
+
+let every-aspect: array[Aspect] = [Reuse, Simplification, Efficiency, Altitude]
+
+let aspects-cases = [
+  AspectsCase("all", every-aspect, every-aspect),
+  AspectsCase("reordered", [Altitude, Efficiency, Simplification, Reuse], every-aspect),
+  AspectsCase("repeated", [Altitude, Reuse, Altitude, Reuse], [Reuse, Altitude]),
+  AspectsCase("one", [Altitude], [Altitude]),
+]
+
+def clean-up(aspects: array[Aspect] = all-aspects, jobs: int = default-jobs) -> Report =
+  simplify("last commit", aspects, "speed", reviewer, reviser, jobs)
+
+scope workflow
+  @test
+  @doc("The aspects are a set: each is reviewed once, and the findings are applied in one call.")
+  @cases(aspects-cases)
+  def reviews-each-aspect-once(case-data: AspectsCase) -> unit =
+    let calls = fake-cleanup()
+    assert-eq(clean-up(case-data.given), report)
+    assert-reviewed(calls, case-data.reviewed)
+    for call in calls-of(calls, reviewer) do
+      assert-sent(call, ["last commit", "speed"])
+    let applying = calls-of(calls, reviser)
+    assert-eq(applying.size(), 1)
+    assert-eq(calls.all()[calls.size() - 1], applying[0])
+    assert-sent(applying[0],
+      ["last commit", "speed", "%{case-data.reviewed.map(review-of) as json}"])
+
+  @test
+  def applies-the-findings-of-a-single-review() -> unit =
+    let calls = fake-cleanup()
+    assert-eq(clean-up([Efficiency, Altitude]), report)
+    assert-sent(calls-of(calls, reviser)[0], [altitude-finding.problem, altitude-finding.fix])
+
+  @test
+  @cases([every-aspect, []])
+  def applies-nothing-without-findings(aspects: array[Aspect]) -> unit =
+    let calls = fake-cleanup(fn(_) => [])
+    assert-eq(clean-up(aspects), Report([], []))
+    assert-reviewed(calls, aspects)
+    assert-eq(calls.size(), aspects.size())
+
+  @test
+  def applies-nothing-when-a-review-fails() -> unit =
+    let calls = fake-agent(fn(call) =>
+      if asked-aspects(call).contains(Efficiency) => raise ReviewFailed(message = "Review failed")
+      else => "%{[reuse-finding] as json}")
+    assert(raised(fn() => clean-up()) is ReviewFailed)
+    assert-eq(calls-of(calls, reviser), [])
+
+  @test
+  def rejects-a-job-limit-below-one() -> unit =
+    let calls = fake-cleanup()
+    assert(raised(fn() => clean-up(jobs = 0)) is RangeError)
+    assert-eq(calls.size(), 0)
+end workflow
+
+@doc("Make `main` track a new branch `base` at the same commit.")
+def track-base() -> unit =
+  git::branch::create("base")
+  git::branch::set-upstream("main", "base")
+
+def commit-upstream() -> unit =
+  git::checkout("base")
+  ignore(commit-file("upstream.txt", "upstream\n"))
+  git::checkout("main")
+
+def commit-local() -> unit = ignore(commit-file("local.txt", "local\n"))
+
+enum Change
+  | Untracked
+  | Modified
+  | Staged
+
+def make-change(change: Change) -> unit =
+  case change of
+    | Untracked => fs::write("new.txt", "new\n")
+    | Modified => fs::write("README.md", "changed\n")
+    | Staged =>
+      fs::write("new.txt", "new\n")
+      git::add(["new.txt"])
+
+scope default-scope
+  @test
+  @cases([Untracked, Modified, Staged])
+  def is-the-uncommitted-changes(change: Change) -> unit =
+    init-repo()
+    track-base()
+    commit-local()
+    make-change(change)
+    assert(current-changes().contains("uncommitted"))
+
+  @test
+  def is-the-unpushed-commits-of-a-clean-tree() -> unit =
+    init-repo()
+    track-base()
+    commit-local()
+    assert(current-changes().contains("@{upstream}..HEAD"))
+    commit-upstream()
+    assert(current-changes().contains("@{upstream}..HEAD"))
+
+  @test
+  def is-the-last-commit-without-an-upstream() -> unit =
+    init-repo()
+    commit-local()
+    assert(current-changes().contains("last commit"))
+
+  @test
+  def is-the-last-commit-with-nothing-unpushed() -> unit =
+    init-repo()
+    track-base()
+    assert(current-changes().contains("last commit"))
+    commit-upstream()
+    assert(current-changes().contains("last commit"))
+end default-scope
+
+@test
+@cases([Report([], []), Report(["Applied"], []), report])
+def printing-a-report-raises-nothing(case-data: Report) -> unit =
+  case-data.print()
+
+scope program-call
+  @test
+  def reviews-the-current-changes-for-every-aspect() -> unit =
+    init-repo()
+    make-change(Untracked)
+    let calls = fake-cleanup()
+    simplify-main(review-agent = reviewer, revise-agent = reviser)
+    assert-reviewed(calls, all-aspects)
+    assert-eq(calls-of(calls, reviser).size(), 1)
+    for call in calls.all() do
+      assert-sent(call, [current-changes()])
+
+  @test
+  def honours-the-options() -> unit =
+    let calls = fake-cleanup()
+    simplify-main(scope = "against main", focus = "memory", aspects = [Altitude, Reuse],
+      review-agent = reviewer, revise-agent = reviser, jobs = 1)
+    assert-reviewed(calls, [Reuse, Altitude])
+    assert-eq(calls.size(), 3)
+    for call in calls.all() do
+      assert-sent(call, ["against main", "memory"])
+
+  @test
+  def passes-on-the-job-limit() -> unit =
+    let calls = fake-cleanup()
+    assert(raised(fn() => simplify-main(scope = "against main", jobs = 0)) is RangeError)
+    assert-eq(calls.size(), 0)
+end program-call
