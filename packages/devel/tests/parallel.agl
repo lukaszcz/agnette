@@ -7,11 +7,12 @@ import devel/parallel
 import devel/tests/helpers::*
 
 # A FIFO blocks whoever opens one end until the other end is opened: a rendezvous of two jobs.
-def make-fifo(name: text) -> unit = exec("mkfifo %{shell-quote(name)}") |> ignore
+# A parsed target raises on failure, so a rendezvous cannot be skipped silently.
+def make-fifo(name: text) -> unit = exec::[text]("mkfifo %{shell-quote(name)}") |> ignore
 
-def open-to-read(name: text) -> unit = exec(": < %{shell-quote(name)}") |> ignore
+def open-to-read(name: text) -> unit = exec::[text](": < %{shell-quote(name)}") |> ignore
 
-def open-to-write(name: text) -> unit = exec(": > %{shell-quote(name)}") |> ignore
+def open-to-write(name: text) -> unit = exec::[text](": > %{shell-quote(name)}") |> ignore
 
 scope map
   # The first element waits for the last, which starts only once the second was collected.
@@ -130,8 +131,9 @@ scope schedule
       fn(job: int) => released.push(job))
     # A third free worker lets job 2 reach the failing acquisition.
     let limit = if failing == "acquire" => 3 else => 2
-    let error = raised(fn() =>
-      parallel::schedule(limit, worker, 0, offer-or-fail(failing, ?, ?), collect-or-fail(failing, ?, ?, ?)))
+    let next = offer-or-fail(failing, ?, ?)
+    let collect = collect-or-fail(failing, ?, ?, ?)
+    let error = raised(fn() => parallel::schedule(limit, worker, 0, next, collect))
     assert(error is Abort)
     assert-eq(error.message, failing)
     released.sort!(fn(a, b) => a - b)

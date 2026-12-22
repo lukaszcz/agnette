@@ -11,40 +11,37 @@ def assert-chat(calls: Calls[AgentCall], agent: Agent, values: array[text]) -> u
   assert-eq(call.agent, agent)
   assert-sent(call, values.concat(["Build a widget."]))
 
-def describe-the-problem() -> unit = use-editor("echo 'Build a widget.' >> \"$1\"")
+let planner: Agent = AgentClaude("planner")
+
+# Have the user describe the problem in the editor, and the agent answer one call.
+def start-planning() -> Calls[AgentCall] =
+  use-editor("echo 'Build a widget.' >> \"$1\"")
+  script-agent([""])
 
 scope plan-main
   @test
   def chats-about-a-plan-saved-to-the-default-file() -> unit =
-    describe-the-problem()
-    let calls = script-agent([""])
-    let agent: Agent = AgentClaude("planner")
-    plan::plan-main(agent)
-    assert-chat(calls, agent, [".agent-files/PLAN.md"])
+    let calls = start-planning()
+    plan::plan-main(agent = planner)
+    assert-chat(calls, planner, [".agent-files/PLAN.md"])
 
   @test
   def chats-about-a-plan-saved-to-the-given-file() -> unit =
-    describe-the-problem()
-    let calls = script-agent([""])
-    let agent: Agent = AgentClaude("planner")
-    plan::plan-main(agent, file = "docs/widget.md")
-    assert-chat(calls, agent, ["docs/widget.md"])
+    let calls = start-planning()
+    plan::plan-main(agent = planner, file = "docs/widget.md")
+    assert-chat(calls, planner, ["docs/widget.md"])
 end plan-main
 
 scope plan-design
   @test
   def chats-about-a-design-saved-to-the-default-paths() -> unit =
-    describe-the-problem()
-    let calls = script-agent([""])
-    let agent: Agent = AgentClaude("designer")
-    plan::plan-design(agent)
-    assert-chat(calls, agent, [".agent-files/DESIGN.md", ".agent-files/reports"])
+    let calls = start-planning()
+    plan::plan-design(agent = planner)
+    assert-chat(calls, planner, [".agent-files/DESIGN.md", ".agent-files/reports/"])
 
   @test
   def chats-about-a-design-saved-to-the-given-paths() -> unit =
-    describe-the-problem()
-    let calls = script-agent([""])
-    let agent: Agent = AgentClaude("designer")
-    plan::plan-design(agent, file = "docs/widget.md", reports-dir = "docs/research")
-    assert-chat(calls, agent, ["docs/widget.md", "docs/research"])
+    let calls = start-planning()
+    plan::plan-design(agent = planner, file = "docs/widget.md", reports-dir = "docs/research")
+    assert-chat(calls, planner, ["docs/widget.md", "docs/research/"])
 end plan-design

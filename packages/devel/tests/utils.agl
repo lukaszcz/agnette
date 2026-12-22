@@ -1,6 +1,7 @@
 import std/config
 import std/fs
 import std/os::LaunchError
+import std/regex
 import std/session::Session
 import std/test::*
 import devel/utils
@@ -9,9 +10,8 @@ import devel/tests/helpers::*
 @test
 def new-path-is-a-timestamped-agent-file() -> unit =
   let file = utils::new-path("reviews/review", ".json")
-  assert(file.starts-with(".agent-files/reviews/review-"), file)
-  assert(file.ends-with(".json"), file)
-  assert(file.size() > ".agent-files/reviews/review-.json".size(), file)
+  let shape = "^[.]agent-files/reviews/review-[0-9]{8}-[0-9]{6}-[0-9]{6}[.]json$"
+  assert(std/regex::test(shape, file), file)
 
 scope ask-or-chat
   @test
@@ -39,7 +39,7 @@ scope edit-and-chat
     use-editor("echo 'Added by hand.' >> \"$1\"")
     let calls = script-agent([""])
     config::agent.edit-and-chat("The draft.\n")
-    assert-eq(prompts(calls), ["The draft.\nAdded by hand.\n"])
+    assert-eq(calls.all().map(.prompt), ["The draft.\nAdded by hand.\n"])
     assert(calls.all()[0].interactive)
 
   @test
