@@ -231,11 +231,17 @@ def Agentic::select-ready-tasks(self, merged: array[path], in-progress: array[pa
   let started = dict::from-entries(merged.concat(in-progress).map(Pair(?, true)), dict::KeepFirst)
   ready.map(path::absolute).select(fn(task-file: path) => not started.contains(task-file))
 
+@doc("Copy the saved reviews, except those among `skipped`, to `main-dir`.")
+def copy-reviews(main-dir: path, skipped: array[path]) -> unit =
+  for review-file in fs::glob(".agent-files/reviews/*") do
+    if not skipped.contains(review-file) =>
+      fs::copy(review-file, "%{main-dir}/%{review-file}")
+
 @doc("""
   Implement `task-file` in the current worktree, verify it with `verify-agent` if `verify`, refine it
   as `refine-task` does, and commit the result.
 
-  Saved reviews that git does not track are copied to `main-dir`.
+  Saved reviews are copied to `main-dir`: those that git does not track or, if the refinement or the commit fails, all of them.
 """)
 def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agent: Agent, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool, simplify: bool) -> unit =
   log::info-heading("Implementing task %{task-file}")
@@ -245,13 +251,14 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
     let session = session::Session::open(verify-agent)
     exec-agent.revise-until-complete(task-file, fn() => session.verify-worktree-task(task-file)) |> ignore
     session.close()
-  refine-task(task-file, base, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews, simplify)
-  exec-agent.commit()
+  try
+    refine-task(task-file, base, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews, simplify)
+    exec-agent.commit()
+  catch _ =>
+    copy-reviews(main-dir, [])
+    raise
   # A tracked review arrives with the merge, which an untracked copy of it would block.
-  let tracked = git::files([".agent-files/reviews"])
-  for review-file in fs::glob(".agent-files/reviews/*") do
-    if not tracked.contains(review-file) =>
-      fs::copy(review-file, "%{main-dir}/%{review-file}")
+  copy-reviews(main-dir, git::files([".agent-files/reviews"]))
 
 @doc("""
   Merge the branch of a delivered task into the current one, resolving conflicts, and return its task file.

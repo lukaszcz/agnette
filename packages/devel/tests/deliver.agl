@@ -325,6 +325,15 @@ def never-satisfied(call: AgentCall) -> text =
     | call.agent == executor => work("two.txt", call)
     | else => clean-up(call)
 
+@doc("Fail the `stage` (`commit`, once all is staged, or `revision`), and do the rest as `work` does.")
+def fail-at(stage: text, call: AgentCall) -> text =
+  if
+    | stage == "commit" and call.prompt.starts-with("Commit") =>
+      git::add(["."])
+      raise Abort(message = "No commit")
+    | stage == "revision" and call.agent == reviser => raise Abort(message = "No revision")
+    | else => work("two.txt", call)
+
 @doc("Offer both tasks at every selection, complete or not, and do the rest as `work` does.")
 def orchestrate(second: path, call: AgentCall) -> text =
   if
@@ -385,6 +394,21 @@ scope parallel-delivery
     assert-eq(prompts-of-agent(calls, reviser).select(.contains("\"boolean\"")).size(), 2)
     assert-clean-at("one.txt")
     assert-eq(fs::read("one.txt"), if simplify => "clean\n" else => "revised\n")
+
+  @test
+  @cases(["commit", "revision"])
+  @doc("Reviews reach the main repository even if the task is never committed.")
+  def keeps-the-reviews-of-a-task-that-fails(failing: text) -> unit =
+    init-repo()
+    let main-dir = "%{os::temp-dir()}/main"
+    let calls = fake-agent(fail-at(failing, ?))
+    let error = raised(fn() =>
+      deliver-task("tasks/TASK_1.md", main-dir, orchestrator, executor, reviewer, reviser, false, 1,
+        false, true, false))
+    assert-eq(error.message, "No %{failing}")
+    assert-eq(calls.all().last?().unwrap().agent, if failing == "commit" => executor else => reviser)
+    assert-eq(saved-reviews().size(), 1)
+    assert-eq(saved-reviews(main-dir), saved-reviews())
 
   @test
   def keeps-one-session-to-verify-a-task() -> unit =
