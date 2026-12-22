@@ -10,7 +10,9 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
+import functools
 import io
+import itertools
 import json
 import os
 import resource
@@ -70,7 +72,7 @@ from agnette.agl.runtime.processes import (
 )
 from agnette.agl.runtime.request import AgentResponse
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost, SessionHostError
-from agnette.core.process import kill_group
+from agnette.core.process import kill_group, run_capture_result, stop_process
 from agnette.core.signals import SignalWakeup, held_signals
 from tests._agl_helpers import unavailable_sandbox_context
 from tests._proc_helpers import open_fd_count, read_until_signalled, sleep_until_signalled
@@ -3459,3 +3461,342 @@ def test_termination_does_not_wait_for_a_descendant_that_left_the_group(
         "outcome": ["D", "done"] if state == "exited" else ["E", None, signal.SIGKILL],
         "rest": "",
     }
+
+
+def _stubborn_shell(fifo: Path) -> list[str]:
+    """A shell command that ignores SIGTERM, reports its pid on *fifo*, and never ends."""
+    return ["sh", "-c", f"trap '' TERM; echo $$ > {fifo}; exec sleep 600"]
+
+
+def _is_dead(pid: int) -> bool:
+    """Whether *pid* no longer runs: gone, or a zombie its new parent has yet to reap."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return True
+    return stat.rpartition(")")[2].split()[0] == "Z"
+
+
+def _kill_survivors(pids: Sequence[int]) -> int:
+    """How many of *pids* still run; they are killed."""
+    survivors = [pid for pid in pids if not _is_dead(pid)]
+    for pid in survivors:
+        os.kill(pid, signal.SIGKILL)
+    return len(survivors)
+
+
+_STUBBORN_CLEANUP = ["sh", "-c", "trap '' TERM; exec sleep 600"]
+
+
+def _rush_the_clock() -> None:
+    """Make each reading of this process's clock an hour after the last: bounded waits end at once.
+
+    For a forked process that waits for none of its own, as it would kill them at once too.
+    """
+    mock.patch.object(time, "monotonic", itertools.count(step=3600.0).__next__).start()
+
+
+def _terminate_a_child_running_a_shell(workdir: Path, kind: str, grace: float, depth: int) -> int:
+    """Terminate a child whose descendant *depth* forks down waits for stubborn shells.
+
+    Each shell is in a session of its own and has a stubborn cleanup command, as a sandboxed
+    ``exec`` or agent session has. *kind* says which the descendant has: one ``exec``; one, and a
+    forked child running another, of its own host (``forking``) or of a further one, as a test has
+    (``hosting``); or three sessions, stopped only as it exits (``session``). The descendant that
+    forks nothing rushes its clock. Returns how many shells survive.
+    """
+    count = {"exec": 1, "forking": 2, "hosting": 2, "session": 3}[kind]
+    fifos = [workdir / f"shell{index}" for index in range(count)]
+    for fifo in fifos:
+        os.mkfifo(fifo)
+    sessions: list[subprocess.Popen[bytes]] = []
+    # Opened once every session is in `sessions`: a shell can report before its `Popen` returns.
+    opened = _Gate()
+
+    class _ClosesSessions(ForkParticipant[None]):
+        def prepare(self, request: ForkRequest) -> None:
+            pass
+
+        def child_exit(self, disposition: Disposition) -> None:
+            for process in sessions:
+                stop_process(
+                    process,
+                    isolate_process_group=True,
+                    interrupt_cleanup_cmd=_STUBBORN_CLEANUP,
+                    cwd=None,
+                    env=None,
+                )
+
+    with _host(_ClosesSessions(), grace=grace) as host:
+
+        def run(fifo: Path, rush: bool) -> bytes:
+            if rush:
+                _rush_the_clock()
+            run_capture_result(_stubborn_shell(fifo), interrupt_cleanup_cmd=_STUBBORN_CLEANUP)
+            return b""
+
+        def descend(level: int) -> bytes:
+            if level > 1:
+                host.settle(host.fork(functools.partial(descend, level - 1), ()).id)
+                return b""
+            if kind == "session":
+                _rush_the_clock()
+                sessions.extend(
+                    subprocess.Popen(_stubborn_shell(fifo), start_new_session=True)
+                    for fifo in fifos
+                )
+                opened.open()
+                sessions[0].wait()
+            if kind == "exec":
+                return run(fifos[0], True)
+            forks = ProcessHost(grace=grace / 2) if kind == "hosting" else host
+            forks.fork(functools.partial(run, fifos[1], True), ())
+            try:
+                return run(fifos[0], False)
+            finally:
+                if forks is not host:
+                    forks.end(Disposition.TERMINATE)
+
+        info = host.fork(functools.partial(descend, depth), ())
+        shells = [int(fifo.read_text()) for fifo in fifos]
+        if kind == "session":
+            opened.wait()
+        host.terminate(info.id)
+        return _kill_survivors(shells)
+
+
+# Each grace period is shorter than the unbounded waits take. The rushed waits take no time, and
+# the rest leave a loaded machine some margin.
+@pytest.mark.parametrize(
+    ("kind", "grace", "depth"),
+    [
+        ("exec", 1.0, 1),
+        ("forking", 2.0, 1),
+        ("hosting", 2.0, 1),
+        ("session", 6.0, 1),
+        ("session", 16.0, 3),
+    ],
+)
+def test_a_terminated_child_ends_its_subprocesses_within_its_grace_period(
+    tmp_path: Path, kind: str, grace: float, depth: int
+) -> None:
+    survivors = run_callable(
+        _terminate_a_child_running_a_shell,
+        tmp_path,
+        {"kind": kind, "grace": grace, "depth": depth},
+        timeout=RUN_TIMEOUT,
+    ).value
+
+    assert survivors == 0
+
+
+def _stop_a_process(mark: Path) -> None:
+    """Stop a new process as a session is closed; its cleanup command creates *mark*."""
+    process = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    stop_process(
+        process,
+        isolate_process_group=True,
+        interrupt_cleanup_cmd=["sh", "-c", f"sleep 0.02; echo > {mark}"],
+        cwd=None,
+        env=None,
+    )
+
+
+class _StopsAtChildExit(ForkParticipant[None]):
+    def __init__(self, mark: Path) -> None:
+        self.mark = mark
+
+    def prepare(self, request: ForkRequest) -> None:
+        pass
+
+    def child_exit(self, disposition: Disposition) -> None:
+        _stop_a_process(self.mark)
+
+
+def _stop_after_the_forks_took_their_half(workdir: Path, how: str) -> bool:
+    """A terminated child stops a process of its own after its fork has used up its half.
+
+    *how* says when the fork is terminated and the process stopped: both as the child exits
+    (``teardown``), or before that, by leaving a ``scope`` or through ``terminate``.
+    """
+    ready, waiting, release = _Gate(), _Gate(), _Gate()
+    mark = workdir / "cleaned"
+    participants = [_StopsAtChildExit(mark)] if how == "teardown" else []
+    with _host(*participants, grace=2.0) as host:
+
+        def fork_and_wait() -> ProcessInfo:
+            info = host.fork(_stubborn(ready, release), ())
+            ready.wait()
+            waiting.open()
+            return info
+
+        def child() -> bytes:
+            if how == "teardown":
+                fork_and_wait()
+                release.pass_through()
+                return b""
+            try:
+                if how == "scope":
+                    with host.scope():
+                        fork_and_wait()
+                        release.pass_through()
+                else:
+                    info = fork_and_wait()
+                    try:
+                        release.pass_through()
+                    finally:
+                        host.terminate(info.id)
+            finally:
+                _stop_a_process(mark)
+            return b""
+
+        info = host.fork(child, ())
+        waiting.wait()
+        host.terminate(info.id)
+    return mark.exists()
+
+
+def _stop_after_a_survived_interrupt(workdir: Path) -> bool:
+    mark = workdir / "cleaned"
+    # No grace period: what an interrupt leaves of it is over at once.
+    with _host(_StopsAtChildExit(mark), grace=0.0) as host:
+
+        def child() -> bytes:
+            for _ in range(2):
+                with contextlib.suppress(KeyboardInterrupt):
+                    os.kill(os.getpid(), signal.SIGTERM)
+            return b""
+
+        host.settle(host.fork(child, ()).id)
+    return mark.exists()
+
+
+@pytest.mark.parametrize("how", ["teardown", "scope", "terminate"])
+def test_a_child_still_has_time_to_stop_its_subprocesses_after_its_forks_took_their_half(
+    tmp_path: Path, how: str
+) -> None:
+    assert run_callable(
+        _stop_after_the_forks_took_their_half, tmp_path, {"how": how}, timeout=RUN_TIMEOUT
+    ).value
+
+
+def test_a_child_still_has_time_to_stop_its_subprocesses_after_a_survived_interrupt(
+    tmp_path: Path,
+) -> None:
+    assert run_callable(_stop_after_a_survived_interrupt, tmp_path, timeout=RUN_TIMEOUT).value
+
+
+def _leave_a_group_member() -> bytes:
+    subprocess.Popen(["sleep", "600"])
+    return b""
+
+
+def _stop_late_in_a_terminated_child(workdir: Path, case: str) -> bool:
+    """A terminated child stops a process of its own half its grace period after the signal.
+
+    *case* is what else there is: nothing (``alone``); a process of another host of its parent
+    (``another host``); a finished process of its own whose group lives on (``group left``). Or
+    the whole grace period has passed, and the child is signalled ``again``, or a fork made
+    then does the stopping (``fork``).
+    """
+    idle = _Gate()
+    mark = workdir / "cleaned"
+    grace = 40.0
+    with _host(grace=grace) as other, _host(grace=grace) as host:
+        others = [other.fork(idle.wait_then(b""), ())] if case == "another host" else []
+
+        def child() -> bytes:
+            clock, passed = time.monotonic, 0.0
+
+            def interrupt() -> None:
+                with contextlib.suppress(KeyboardInterrupt):
+                    os.kill(os.getpid(), signal.SIGTERM)
+
+            def stop() -> bytes:
+                _stop_a_process(mark)
+                return b""
+
+            with mock.patch.object(time, "monotonic", lambda: clock() + passed):
+                if case == "group left":
+                    left = host.fork(_leave_a_group_member, ())
+                    host.settle(left.id)
+                interrupt()
+                passed = grace if case in ("again", "fork") else grace / 2
+                if case == "again":
+                    interrupt()
+                if case == "fork":
+                    host.settle(host.fork(stop, ()).id)
+                else:
+                    stop()
+            if case == "group left":
+                host.terminate(left.id)
+            return b""
+
+        host.settle(host.fork(child, ()).id)
+        idle.open()
+        for info in others:
+            other.settle(info.id)
+    return mark.exists()
+
+
+@pytest.mark.parametrize(
+    ("case", "stopped"),
+    [
+        ("alone", True),
+        ("another host", True),
+        ("group left", False),
+        ("again", False),
+        ("fork", True),
+    ],
+)
+def test_a_terminated_childs_time_to_stop_subprocesses_runs_from_its_first_signal(
+    tmp_path: Path, case: str, stopped: bool
+) -> None:
+    report = run_callable(
+        _stop_late_in_a_terminated_child, tmp_path, {"case": case}, timeout=RUN_TIMEOUT
+    )
+
+    assert report.value is stopped
+
+
+def _terminate_late_in_a_terminated_child(workdir: Path, own: bool) -> float:
+    """A terminated child, its time all but over, terminates a stubborn process of its own.
+
+    The process is of the child's host (*own*) or of a further one. Returns how long that took.
+    """
+    waiting, release = _Gate(), _Gate()
+    took = workdir / "took"
+    grace = 40.0
+    with _host(grace=grace) as host:
+
+        def child() -> bytes:
+            forks = host if own else ProcessHost(grace=grace / 2)
+            ready = _Gate()
+            info = forks.fork(_stubborn(ready, release), ())
+            ready.wait()
+            with contextlib.suppress(KeyboardInterrupt):
+                waiting.open()
+                release.pass_through()
+            # As if almost the whole grace period had passed.
+            clock = time.monotonic
+            with mock.patch.object(time, "monotonic", lambda: clock() + 0.9 * grace):
+                started = time.perf_counter()
+                forks.start_termination(info.id)
+                forks.terminate(info.id)
+                took.write_text(str(time.perf_counter() - started))
+            return b""
+
+        info = host.fork(child, ())
+        waiting.wait()
+        host.terminate(info.id)
+    return float(took.read_text())
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_terminated_child_cuts_its_late_terminations_short(tmp_path: Path, own: bool) -> None:
+    took = run_callable(
+        _terminate_late_in_a_terminated_child, tmp_path, {"own": own}, timeout=RUN_TIMEOUT
+    ).value
+
+    # The grace period of the child's processes, which a late termination does not get.
+    assert took < 20.0 / 2

@@ -25,9 +25,15 @@ even if CPython skips the terminating frame's handlers. Process groups remain ta
 their leaders are reaped.
 :meth:`ProcessHost.scope` terminates the processes forked inside it when
 left by an exception, and :meth:`ProcessHost.end` settles or terminates all of them. A child
-tears down the same way before it exits, with half its parent's grace period, so it ends its
-own processes within the deadline its parent gives it. Only a SIGKILL that arrives at once (a
-second interrupt, or after the whole grace period) can orphan a child's descendants.
+tears down the same way before it exits, with half its parent's grace period.
+
+Once terminated, a child also bounds its waits for ending other subprocesses
+(:func:`end_subprocesses_by`). While processes of its hosts are owed their part, the bound is a
+quarter of its parent's grace period. Otherwise it is seven eighths, which also caps its own
+terminations. The grace period is a budget, and only terminations and stops of subprocesses are
+bounded by it. Cleanup that outlasts it (several terminations in turn, or a ``finally`` that
+runs a long command or waits for a fork) is killed and can orphan descendants, as can a second
+interrupt.
 
 *Participants* extend the fork with other services' state (see :class:`ForkParticipant`).
 """
@@ -49,6 +55,7 @@ from dataclasses import dataclass, field
 from types import FrameType
 from typing import ClassVar, NamedTuple, NoReturn, TypeAlias, overload
 from uuid import uuid4
+from weakref import WeakSet
 
 from agnette.agl.artifact_storage import finish_prune
 from agnette.agl.runtime.process_records import (
@@ -62,7 +69,7 @@ from agnette.agl.runtime.process_records import (
 )
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 from agnette.core.fs import write_all
-from agnette.core.process import kill_group
+from agnette.core.process import end_subprocesses_by, kill_group
 from agnette.core.signals import (
     SignalMask,
     handled_signals,
@@ -92,10 +99,29 @@ _UNEXPECTED_EXIT = 70
 _TERMINATING = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # Seconds between SIGTERM and SIGKILL when terminating processes.
 TERMINATION_GRACE = 10.0
+# A forked process's grace period, as a share of its parent's.
+_CHILD_SHARE = 0.5
+# Shares of its parent's grace period in which a terminated process ends other subprocesses:
+# while its hosts' processes are owed their part, and in all.
+_OWED_SHARE = 1 / 4
+_FINAL_SHARE = 7 / 8
 # Group members can exit without writing to an attached outcome pipe.
 _GROUP_POLL_INTERVAL = 0.05
 # The write end of the pipe this process delivers its record on, if a host forked it.
 _outcome_fd: int | None = None
+
+
+class _Termination(NamedTuple):
+    """When a forked process was terminated, and its parent's grace period."""
+
+    at: float
+    parent_grace: float
+
+
+# Set from a forked process's terminating signal until its callable has survived it.
+_termination: _Termination | None = None
+# The hosts that forked in this process: a terminated process's runs share one time budget.
+_forking_hosts: WeakSet[ProcessHost] = WeakSet()
 
 
 class ProcessHostError(Exception):
@@ -303,6 +329,28 @@ def _exit_hooks(entered: Sequence[_Prepared], disposition: Disposition) -> None:
     )
 
 
+def _final_deadline() -> float | None:
+    """By when a terminated process must be done ending processes and subprocesses."""
+    if _termination is None:
+        return None
+    return _termination.at + _FINAL_SHARE * _termination.parent_grace
+
+
+def _bound_subprocess_waits() -> None:
+    """Bound a terminated process's waits for its subprocesses other than hosts' processes."""
+    if _termination is None:
+        return
+    owed = any(host._has_processes() for host in list(_forking_hosts))
+    share = _OWED_SHARE if owed else _FINAL_SHARE
+    end_subprocesses_by(_termination.at + share * _termination.parent_grace)
+
+
+def _forget_termination() -> None:
+    global _termination
+    _termination = None
+    end_subprocesses_by(None)
+
+
 class ProcessHost:
     """Forks children and transports their outcomes, for one host session.
 
@@ -428,6 +476,7 @@ class ProcessHost:
             entry = _Entry(uuid4().hex, pid, read_fd, label)
             self._entries[entry.id] = entry
             self._unfinished[entry.id] = entry
+            _forking_hosts.add(self)
             try:
                 os.close(write_fd)
                 try:
@@ -505,6 +554,7 @@ class ProcessHost:
         # First, while signals are held: an interrupt of the child must never find its
         # parent's processes in the table.
         self._enter_child_table(read_fd, write_fd)
+        _forget_termination()
         self._received_signal = None
         # The parent's wakeup pipe is not the child's to write to.
         signal.set_wakeup_fd(-1)
@@ -546,6 +596,8 @@ class ProcessHost:
             record = None
             end, disposition = _ChildEnd(_UNEXPECTED_EXIT, None), Disposition.TERMINATE
         # An interrupt the callable survived is over.
+        if record is not None:
+            _forget_termination()
         self._received_signal = None
         try:
             self._teardown(entered, disposition)
@@ -577,11 +629,12 @@ class ProcessHost:
         The grace period halves, so the child terminates its own processes within the
         deadline its parent gives it.
         """
-        self._grace /= 2
+        self._grace *= _CHILD_SHARE
         inherited = list(self._entries.values())
         self._entries.clear()
         self._unfinished.clear()
         self._terminating.clear()
+        _forking_hosts.clear()
         self._detached.clear()
         for entry in inherited:
             _close_pipe(entry)
@@ -595,6 +648,10 @@ class ProcessHost:
         if self._leaving:
             _leave(128 + number, number)
         self._received_signal = number
+        global _termination
+        if _termination is None:
+            _termination = _Termination(time.monotonic(), self._grace / _CHILD_SHARE)
+            _bound_subprocess_waits()
         raise KeyboardInterrupt
 
     # -- waiting ------------------------------------------------------------
@@ -762,6 +819,13 @@ class ProcessHost:
             self._terminate(targets())
             raise
 
+    def _has_processes(self) -> bool:
+        """Whether anything is left of the attached processes."""
+        for entry in list(self._entries.values()):
+            if not entry.done or _group_exists(entry):
+                return True
+        return False
+
     @staticmethod
     def _all_done(entries: Sequence[_Entry], *, groups: bool = False) -> Callable[[], bool]:
         def done() -> bool:
@@ -781,9 +845,13 @@ class ProcessHost:
         the remaining ones are killed and reaped, and it propagates. The kill is owned by a
         generator: it runs even when CPython skips this frame's handlers.
         """
-        with cleanup_on_failure(functools.partial(self._kill, entries), label="process kill"):
-            targets = self._signal_termination(entries)
-            self._pump(self._all_done(targets, groups=True))
+        try:
+            with cleanup_on_failure(functools.partial(self._kill, entries), label="process kill"):
+                targets = self._signal_termination(entries)
+                self._pump(self._all_done(targets, groups=True))
+        finally:
+            # What was owed to them may be free now.
+            _bound_subprocess_waits()
 
     def _signal_termination(self, entries: Sequence[_Entry]) -> list[_Entry]:
         """Send SIGTERM once to what is left of *entries*, under one new deadline; return that."""
@@ -796,12 +864,16 @@ class ProcessHost:
         return targets
 
     def _kill_overdue(self) -> None:
-        """Kill the terminating processes past their deadline; forget those that are over."""
+        """Kill the terminating processes past their deadline; forget those that are over.
+
+        A terminated process's own deadline (:func:`_final_deadline`) caps theirs.
+        """
         now = time.monotonic()
+        final = _final_deadline()
         overdue = []
         for id, (entry, deadline) in list(self._terminating.items()):
             over = entry.done and not _group_exists(entry)
-            if over or deadline <= now:
+            if over or (deadline if final is None else min(deadline, final)) <= now:
                 del self._terminating[id]
                 if not over:
                     overdue.append(entry)

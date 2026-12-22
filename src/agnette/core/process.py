@@ -116,6 +116,29 @@ def exit_for_command_failure(
     raise SystemExit(returncode)
 
 
+# By when the waits for ending subprocesses must be over (``time.monotonic``), if bounded.
+_stop_deadline: float | None = None
+
+
+def end_subprocesses_by(deadline: float | None) -> None:
+    """Bound how long this process waits for the subprocesses it ends.
+
+    A process that is itself killed after a grace period would otherwise leave behind those it
+    is still waiting for. The waits of :func:`stop_process` and its relatives end by *deadline*
+    (``time.monotonic`` seconds), after which they kill at once; ``None`` lifts the bound.
+    ``Popen.wait`` may still linger briefly as a ``KeyboardInterrupt`` leaves it.
+    """
+    global _stop_deadline
+    _stop_deadline = deadline
+
+
+def _stop_wait(seconds: float) -> float:
+    """How long to wait for an ending subprocess, *seconds* unless the bound is nearer."""
+    if _stop_deadline is None:
+        return seconds
+    return max(0.0, min(seconds, _stop_deadline - time.monotonic()))
+
+
 def terminate_process(process: subprocess.Popen[bytes]) -> None:
     """Terminate *process*, escalating to SIGKILL if it does not exit promptly.
 
@@ -131,7 +154,7 @@ def terminate_process(process: subprocess.Popen[bytes]) -> None:
 
     with cleanup_on_failure(partial(_kill_and_reap_process, process), label="process kill"):
         try:
-            process.wait(timeout=1)
+            process.wait(timeout=_stop_wait(1))
         except subprocess.TimeoutExpired:
             _kill_and_reap_process(process)
 
@@ -179,19 +202,19 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
         # The main process already exited, but other members of its process
         # group may still be alive.  Give them a brief moment to tear down
         # after the SIGTERM we just sent, then SIGKILL any stragglers.
-        _wait_for_process_group_exit(group, grace=0.2)
+        _wait_for_process_group_exit(group, grace=_stop_wait(0.2))
         kill_group(group)
         return
 
     try:
-        process.wait(timeout=1)
+        process.wait(timeout=_stop_wait(1))
     except subprocess.TimeoutExpired:
         _kill_group_and_reap_child(process)
         return
 
     # The main process exited promptly.  Give remaining group members a
     # brief moment to exit as well, then SIGKILL any stragglers.
-    _wait_for_process_group_exit(group, grace=0.2)
+    _wait_for_process_group_exit(group, grace=_stop_wait(0.2))
     kill_group(group)
 
 
@@ -277,8 +300,9 @@ def _run_cleanup_command(
 ) -> None:
     """Run the cleanup command *cmd* silently in *cwd* under *env*; ``None`` runs nothing.
 
-    Its output is discarded and its exit status ignored. It is bounded to one second: a
-    timeout prints a warning to stderr and returns, so the caller's stop always follows.
+    Its output is discarded and its exit status ignored. It is bounded to one second, or less
+    under :func:`end_subprocesses_by`: a timeout prints a warning to stderr and returns, so the
+    caller's stop always follows.
     """
     if cmd is None:
         return
@@ -291,7 +315,7 @@ def _run_cleanup_command(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
-            timeout=1,
+            timeout=_stop_wait(1),
         )
     except subprocess.TimeoutExpired:
         # A failed stderr write must not mask the original interruption.
