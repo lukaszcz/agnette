@@ -25,7 +25,7 @@ The remaining tables address AgL declarations. A **program route** is the select
 | Kind | Precedence (highest first) |
 | --- | --- |
 | Host parameters (program arguments, function and module parameters, engine settings) | CLI > `@opt-env` > program route > `@inherit` > `@config` > manifest `[config]` > declaration route > default |
-| Static-warning levels | source `@allow` > `--warning` (`exec`, `check`, `repl`) > `[warnings]` > catalog default |
+| Static-warning levels | source `@allow` > `--warning` (`exec`, `check`, `repl`) > `[warnings]` > catalog default; `agm test`: no `[warnings]` |
 
 An engine setting takes no `@opt-env` or `@inherit`, and a source write to one outranks every tier from its program point onward. For a call omitting `sandbox`, the agent's `[agent]` `sandbox` ranks between manifest `[config]` and `[exec]` ([agents.md](agents.md)).
 

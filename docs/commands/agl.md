@@ -1199,8 +1199,10 @@ Before compiling a file of a package, `agm test` checks that the packages the fi
 are available in the versions the manifest requires, and that the package's Python
 requirements are satisfied (for a test module, the test ones too). A file whose requirements
 are unmet fails like one that does not compile. The message of an unmet test dependency names
-`agm pkg install --editable DIR`; that of an unmet Python requirement,
-[`agm pkg sync`](pkg.md#agm-pkg-sync) or that command, whichever repairs it.
+`agm pkg install --editable DIR` (with `--project` when the version in effect comes from the
+[project store](pkg.md#project-store), and names the `[packages]` pin holding the package, if
+any); that of an unmet Python requirement, [`agm pkg sync`](pkg.md#agm-pkg-sync) or an install,
+whichever repairs it.
 
 ### How tests run
 
@@ -1212,7 +1214,7 @@ but not the other files. Tests then run in parallel, in forked processes.
   the environment is inherited.
 - **Hermetic configuration.** Configuration only locates modules and packages. Engine settings
   and `@param` parameters have their declared defaults: no config file, manifest `[config]` or
-  environment option applies.
+  environment option applies, nor does the `[warnings]` table.
 - **Effects.** `exec` and the filesystem are real. A sandboxed `exec` is confined by the
   [sandbox settings files](run.md), without the `[run]` configuration. Agent prompts and
   chats and `std/http` requests are blocked: they raise
@@ -1228,7 +1230,7 @@ but not the other files. Tests then run in parallel, in forked processes.
 |---|---|
 | `-I DIR`, `--module-path DIR` | As for [`agm exec`](#modules-and-warnings), per file. |
 | `--no-stdlib` | As for [`agm exec`](#modules-and-warnings), per file. |
-| `--warning NAME=LEVEL` | As for [`agm exec`](#modules-and-warnings) (repeatable); a `deny`-level warning is an error. |
+| `--warning NAME=LEVEL` | Set a warning's level over the default (repeatable); `[warnings]` does not apply. A `deny`-level warning is an error. |
 | `--jobs N` | Run `N` tests at a time (default: the CPU count). |
 | `--timeout SECONDS` | Wall-clock limit per test, a positive number (default: 60). A test exceeding it is terminated with the processes it started. |
 | `--fail-fast` | After the first failure, a file that does not compile included, start no more tests and terminate the running ones. |
@@ -1240,12 +1242,13 @@ but not the other files. Tests then run in parallel, in forked processes.
 One line per test, in selection order, gives its outcome (`PASS`, `FAIL` or `NOT RUN`), name
 and duration. A failure adds the test's `@doc`, the exception or cause, its location, and the
 test's output. A summary ends the report. Files that did not compile are reported first;
-warnings and unmatched targets go to stderr.
+warnings and unmatched targets go to stderr. A warning or error that several files share is
+reported once.
 
 | Code | Meaning |
 |------|---------|
 | `0` | Every selected test passed (with `--list`: every file compiled and something was selected) |
-| `1` | A test failed or did not run, a file did not compile, a target matched nothing, or nothing was selected; also an invalid `[warnings]` configuration |
+| `1` | A test failed or did not run, a file did not compile, a target matched nothing, or nothing was selected |
 | `2` | Command-line error, such as an unknown option, an invalid value or a target naming no tests |
 | `128+N` | Terminated by signal `N` (SIGTERM: 143, SIGHUP: 129), after cleanup |
 

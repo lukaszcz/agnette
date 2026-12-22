@@ -44,7 +44,8 @@ source [`@allow`](#suppression-with-allow) outranks it. A host may let its users
 set it per warning; `agm` reads a [`[warnings]` configuration
 table](../../commands/config.md#warnings) and a `--warning NAME=LEVEL` flag on
 [`exec`, `check`, and `repl`](../../commands/agl.md#diagnostics-and-warnings),
-with the flag winning over the table.
+with the flag winning over the table. [`agm test`](../../commands/agl.md#agm-test) takes the
+flag only.
 
 ## Suppression with `@allow`
 

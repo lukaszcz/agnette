@@ -110,7 +110,8 @@ disk, select the checkout with `agm dep switch`.
 ## Warnings
 
 The `[warnings]` table sets the level of each named static warning for `agm exec`,
-`agm check`, `agm repl` and registered package commands. Each key is a
+`agm check`, `agm repl` and registered package commands ([`agm test`](agl.md#agm-test) is
+hermetic and ignores it). Each key is a
 [warning name](../agl/reference/warnings.md#catalog), and each value is one of:
 
 - `"allow"`: drop the warning;
