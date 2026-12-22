@@ -1,3 +1,4 @@
+import std/agent::Agent
 import std/array
 import std/env::Environ
 import std/errors::Exception
@@ -28,6 +29,18 @@ def Calls::size[C](self) -> int = self.all().size()
 
 @doc("Return the calls.")
 def Calls::all[C](self) -> array[C] = TestInternals::entries(self.log)
+
+@doc("A prompt the code under test sent to an agent.")
+record AgentCall
+  agent: Agent
+  @doc("The prompt as sent: with its format instructions, or the follow-up of a retry.")
+  prompt: text
+  @doc("The session's id; empty for `std/agent::chat` and `Agent::chat`.")
+  session: text
+  @doc("The number of earlier replies to this request that could not be parsed.")
+  attempt: int
+  @doc("Whether this opens the agent's terminal UI, which ignores the reply.")
+  interactive: bool
 
 @doc("A shell command run by the code under test.")
 record ShellCall
@@ -86,6 +99,18 @@ scope TestInternals
     if index >= replies.size() =>
       raise AssertionError(message = "No reply left: the script has %{replies.size()}")
     replies[index]
+
+  @doc("Answer an agent with `handler`, recording the call.")
+  def call-agent(log: text, handler: AgentCall -> text, agent: Agent, prompt: text,
+      session: text, attempt: int, interactive: bool) -> text =
+    let call = AgentCall(agent, prompt, session, attempt, interactive)
+    log-call(log, call)
+    handler(call)
+
+  @doc("Answer an agent with the next of `replies`, recording the call.")
+  def reply-agent(log: text, replies: array[text], agent: Agent, prompt: text,
+      session: text, attempt: int, interactive: bool) -> text =
+    scripted(log, AgentCall(agent, prompt, session, attempt, interactive), replies)
 
   @doc("Describe a shell command, `cwd` made the directory it would run in now.")
   def shell-call(command: text, cwd: Option[path], env: dict[text, text], timeout: Option[decimal],
@@ -170,6 +195,29 @@ def raised[T](action: () -> T) -> Exception =
   case TestInternals::exception-of(action) of
     | Some(value) => value
     | None => raise AssertionError(message = "Expected an exception, but the action returned")
+
+@doc("""
+  Answer every agent call with `handler` for the rest of the test, and return the calls.
+
+  Replies are decoded and retried as an agent's are, and no agent runs. Agents and HTTP are
+  blocked while `handler` runs. Raises `OutsideTestError` outside `agm test`.
+""")
+def fake-agent(handler: AgentCall -> text) -> Calls[AgentCall] =
+  let calls = TestInternals::new-log::[AgentCall]()
+  TestInternals::install("agent", TestInternals::call-agent(calls.log, handler, ?, ?, ?, ?, ?))
+  calls
+
+@doc("""
+  Answer the agent calls of the rest of the test with `replies`, one each in order, and
+  return the calls.
+
+  A call beyond the last reply raises `AssertionError`. Raises `OutsideTestError` outside
+  `agm test`.
+""")
+def script-agent(replies: array[text]) -> Calls[AgentCall] =
+  let calls = TestInternals::new-log::[AgentCall]()
+  TestInternals::install("agent", TestInternals::reply-agent(calls.log, replies, ?, ?, ?, ?, ?))
+  calls
 
 @doc("""
   Answer every shell command with `handler` for the rest of the test, and return the calls.

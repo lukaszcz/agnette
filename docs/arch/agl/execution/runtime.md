@@ -39,7 +39,7 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 ## Test Context
 
-A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test: its builder passes in-memory sessions (`runtime/test_sessions.py`) and no agent resolvers, and blocked effects (by default agent calls and HTTP requests; the shell is real) raise `BlockedEffectError`. An installed handler fakes a kind of effect (the shell's at the `exec` seam), its calls recorded by `std/test` in logs shared with forked processes. The evaluator checks before prompting a session, companions (`runtime.tests`) before reaching a backend. Every refusal is appended to a log shared with forked processes, whether or not the program catches it.
+A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test: its builder passes in-memory sessions (`runtime/test_sessions.py`) and no agent resolvers, and blocked effects (by default agent calls and HTTP requests; the shell is real) raise `BlockedEffectError`. An installed handler fakes a kind of effect (the shell's at the `exec` seam, the agent's in the session host), its calls recorded by `std/test` in logs shared with forked processes. The test's session host refuses agent calls, companions (`runtime.tests`) check before reaching a backend. Every refusal is appended to a log shared with forked processes, whether or not the program catches it.
 
 ## Code Entry Points
 

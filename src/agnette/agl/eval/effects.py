@@ -51,6 +51,7 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.agents import (
     agent_member_name,
     decode_agent_value,
+    run_agent_chat,
 )
 from agnette.agl.runtime.agents import agent_value as encode_agent_value
 from agnette.agl.runtime.codec import OutputSource, ParseResult, violations_summary
@@ -63,6 +64,7 @@ from agnette.agl.runtime.request import (
     AgentCallHostError,
     AgentCancelled,
     AgentRequest,
+    AgentResponse,
     compose_agent_prompt,
     compose_initial_agent_prompt,
     compose_session_corrective_follow_up,
@@ -81,12 +83,14 @@ from agnette.agl.runtime.sandbox_values import (
 )
 from agnette.agl.runtime.serialize import value_to_trace_json_obj
 from agnette.agl.runtime.sessions import (
+    AgentChatHost,
     NativeOutputSessionHost,
     SessionAgentError,
     SessionAskError,
     SessionHostError,
     SessionRequestHost,
     default_session_transport,
+    performing_effect,
     session_error_value,
     with_ephemeral_session,
 )
@@ -315,8 +319,8 @@ class EffectHandlers:
                 HostAgentServices(
                     self._ctx._program.builtin_nominals,
                     self._ctx._resolve_agent_spec,
-                    self._ctx._get_sandbox_context,
                     self.default_agent_sandbox,
+                    self._agent_chat,
                 )
             ),
         ):
@@ -340,6 +344,13 @@ class EffectHandlers:
                 returns=self._expected_return(extern, args) if self_validation_enabled() else None,
                 shapes=self._ctx._program.nominal_shapes,
             )
+
+    def _agent_chat(self, request: AgentRequest) -> AgentResponse:
+        """Run a chat outside any session, on the session host if it takes them."""
+        host = self._ctx._host.sessions
+        if isinstance(host, AgentChatHost):
+            return host.agent_chat(request)
+        return run_agent_chat(request, get_sandbox_context=self._ctx._get_sandbox_context)
 
     def _expected_return(self, extern: ExternFunctionBody, args: Sequence[Value]) -> ExpectedReturn:
         """Return *extern*'s declared result type, its leaves resolved by the call's evidence."""
@@ -622,12 +633,6 @@ class EffectHandlers:
             cast(RecordValue, sandbox_val), self._ctx._program.builtin_nominals
         )
 
-    def _refuse_agent_call(self, location: Location) -> None:
-        """Raise the running test's refusal of an agent call at *location*, if any."""
-        tests = self._ctx._host.tests
-        if tests is not None and (refused := tests.refusal(EffectKind.AGENT, location)) is not None:
-            raise AglRaise(refused)
-
     def _session_error(self, error: SessionHostError) -> NoReturn:
         """Map a host lifecycle failure to the catchable SessionError shape."""
         raise AglRaise(session_error_value(error, self._ctx._program.builtin_nominals)) from error
@@ -799,7 +804,6 @@ class EffectHandlers:
         json_schema: object | None,
     ) -> str:
         """Trace, dispatch, and map one request sent through a session."""
-        self._refuse_agent_call(node.location)
         if self._ctx._trace.path is not None:
             self._ctx._trace.agent_request(
                 agent=self._agent_trace_value(agent_value),
@@ -819,15 +823,16 @@ class EffectHandlers:
         call_info: dict[str, object] | None = None
         try:
             host = self._ctx._host.sessions
-            if isinstance(host, SessionRequestHost):
-                response = host.ask_request(handle, request)
-                raw = response.content
-                metadata = response.metadata
-                call_info = (
-                    response.call_info.to_trace() if response.call_info is not None else None
-                )
-            else:
-                raw = host.ask(handle, request.prompt)
+            with performing_effect(node.location):
+                if isinstance(host, SessionRequestHost):
+                    response = host.ask_request(handle, request)
+                    raw = response.content
+                    metadata = response.metadata
+                    call_info = (
+                        response.call_info.to_trace() if response.call_info is not None else None
+                    )
+                else:
+                    raw = host.ask(handle, request.prompt)
         except SessionAskError as error:
             call_info = error.call_info.to_trace() if error.call_info is not None else None
             if call_info is None:
@@ -1070,13 +1075,13 @@ class EffectHandlers:
         try:
             match node.op:
                 case IrSessionOpKind.CHAT:
-                    self._refuse_agent_call(node.location)
                     self._ctx._trace.session_chat(
                         agent=self._agent_trace_value(agent),
                         prompt=argument,
                         span=self._ctx._user_location(node.location),
                     )
-                    host.chat(handle, argument)
+                    with performing_effect(node.location):
+                        host.chat(handle, argument)
                 case IrSessionOpKind.COMPACT:
                     host.compact(handle, argument)
                 case IrSessionOpKind.RESET:

@@ -1890,7 +1890,10 @@ def _execute_test(
     if test.before_execution is not None:
         test.before_execution()
     host = HostSession(
-        TestSessionHost(), fallback_debug=lambda: False, grace=test.grace, tests=test.context
+        TestSessionHost(test.context),
+        fallback_debug=lambda: False,
+        grace=test.grace,
+        tests=test.context,
     )
     interpreter = IrInterpreter(
         executable,

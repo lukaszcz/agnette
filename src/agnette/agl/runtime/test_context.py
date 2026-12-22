@@ -86,6 +86,11 @@ class TestContext:
         self._user_site = user_site
         self._invoke = invoke
 
+    @property
+    def nominals(self) -> BuiltinNominals:
+        """The running program's builtin type identities; valid once bound."""
+        return self._nominals
+
     def install(self, kind: EffectKind, handler: FunctionValue) -> None:
         """Fake effects of *kind* with *handler*, replacing how they were handled."""
         self._states[kind] = handler

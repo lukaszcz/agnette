@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, NoReturn, Protocol, TypeVar, runtime_checkable
@@ -15,14 +16,17 @@ from agnette.agl.runtime.request import AgentCallHostError, AgentRequest, AgentR
 from agnette.agl.semantics.exceptions import make_builtin_exception
 from agnette.agl.semantics.values import ExceptionValue, TextValue
 from agnette.core.cleanup import preserve_primary_error
+from agnette.util.scoping import ScopedVar
 
 if TYPE_CHECKING:
     from agnette.agent.spec import AgentSpec
     from agnette.agl.ir.builtin_nominals import BuiltinNominals
+    from agnette.agl.ir.ids import Location
     from agnette.agl.runtime.agents import AgentFn
     from agnette.sandbox.request import SandboxLimits
 
 __all__ = [
+    "AgentChatHost",
     "AgentDispatcherSessionHost",
     "NativeOutputSessionHost",
     "SessionAgentError",
@@ -32,11 +36,29 @@ __all__ = [
     "SessionHostError",
     "SessionSnapshot",
     "default_session_transport",
+    "effect_location",
+    "performing_effect",
+    "scoped_ephemeral_session",
     "session_error_value",
     "with_ephemeral_session",
 ]
 
 _T = TypeVar("_T")
+
+_EFFECT_LOCATION: ContextVar["Location"] = ContextVar("agl_session_effect_location")
+
+
+def performing_effect(location: "Location") -> ScopedVar["Location"]:
+    """Publish where the session effect the host is asked to perform is written."""
+    return ScopedVar(_EFFECT_LOCATION, location)
+
+
+def effect_location() -> "Location":
+    """Return the location published by :func:`performing_effect`.
+
+    Valid only within that scope; raises ``LookupError`` outside.
+    """
+    return _EFFECT_LOCATION.get()
 
 
 def default_session_transport(spec: "AgentSpec") -> "SessionTransport":
@@ -155,6 +177,18 @@ class EphemeralSessionHost(Protocol):
     ) -> _T: ...
 
 
+@runtime_checkable
+class AgentChatHost(Protocol):
+    """Optional host seam for a chat outside any session."""
+
+    def agent_chat(self, request: AgentRequest) -> AgentResponse:
+        """Hand the terminal to a fresh conversation of *request*'s agent.
+
+        Raises as ``run_agent_chat`` does.
+        """
+        ...
+
+
 class SessionHost(Protocol):
     """Host-owned lifecycle service addressed by opaque AgL session ids.
 
@@ -270,6 +304,30 @@ def with_ephemeral_session(
             sandbox=sandbox,
             env=env,
         )
+    return scoped_ephemeral_session(
+        host,
+        agent,
+        transport,
+        action,
+        single_prompt=single_prompt,
+        permission_mode=permission_mode,
+        sandbox=sandbox,
+        env=env,
+    )
+
+
+def scoped_ephemeral_session(
+    host: SessionHost,
+    agent: "AgentSpec",
+    transport: str,
+    action: Callable[[str], _T],
+    *,
+    single_prompt: bool = False,
+    permission_mode: PermissionMode = PermissionMode.NONE,
+    sandbox: "SandboxLimits | None" = None,
+    env: dict[str, str],
+) -> _T:
+    """Run *action* between ``open_ephemeral`` and ``close`` on *host*."""
     handle = host.open_ephemeral(
         agent,
         transport,

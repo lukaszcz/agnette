@@ -8,6 +8,7 @@ import textwrap
 from collections.abc import Callable
 from pathlib import Path
 
+from agnette.agent.spec_defaults import AgentSpecResolver
 from agnette.agl import PipelineDriver
 from agnette.agl.pipeline import PreparedProgram, RunError
 from agnette.agl.runtime import test_context
@@ -20,11 +21,14 @@ def run_the_test(
     directory: Path,
     source: str,
     *,
+    resolve_agent_spec: AgentSpecResolver | None = None,
     get_sandbox_context: Callable[[], SandboxContext] = unavailable_sandbox_context,
 ) -> tuple[RunError | None, list[str]]:
     """Run the one test of *source*; return its exception and the refused effect kinds."""
     log = directory / "blocked"
-    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=get_sandbox_context)
+    driver = PipelineDriver(
+        resolve_agent_spec=resolve_agent_spec, get_sandbox_context=get_sandbox_context
+    )
     suite = driver.discover_tests(_prepare(directory, source))
     assert suite.diagnostics == (), suite.diagnostics
     [test] = suite.tests
