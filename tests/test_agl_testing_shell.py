@@ -2,28 +2,26 @@
 
 from __future__ import annotations
 
-import json
 import os
-import textwrap
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from agnette.agl import PipelineDriver
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.ir.ids import FunctionId
-from agnette.agl.pipeline import RunError
 from agnette.agl.runtime import test_context
 from agnette.agl.semantics.values import IrClosureValue, TextValue
-from agnette.core.record_log import read_records
-from agnette.sandbox.prepare import SandboxContext
 from tests._agl_helpers import (
-    agl_roots,
     session_sandbox_context,
-    unavailable_sandbox_context,
     write_sandbox_home,
     write_transparent_sandbox_shims,
+)
+from tests._agl_testing_helpers import (
+    assert_outside_test_error,
+    assert_passes,
+    run_the_test,
+    source_of_test,
 )
 from tests.agl.isolated_runner import run_callable
 
@@ -31,36 +29,13 @@ _HEADER = """import std/test::*
 """
 
 
-def _run(
-    directory: Path,
-    source: str,
-    *,
-    get_sandbox_context: Callable[[], SandboxContext] = unavailable_sandbox_context,
-) -> tuple[RunError | None, list[str]]:
-    """Run the one test of *source*; return its exception and the refused effect kinds."""
-    entry = directory / "entry.agl"
-    entry.write_text(source)
-    log = directory / "blocked"
-    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=get_sandbox_context)
-    prepared = PipelineDriver.prepare_program(source, entry_path=entry, roots=agl_roots(directory))
-    suite = driver.discover_tests(prepared)
-    assert suite.diagnostics == (), suite.diagnostics
-    [test] = suite.tests
-    result = driver.run_test(
-        suite, test, context=test_context.TestContext(log), process_environment=dict(os.environ)
-    )
-    assert result.diagnostics == []
-    return result.error, [json.loads(record)["kind"] for record in read_records(log)]
-
-
 def _check(body: str, *, header: str = "") -> str:
-    """The source of a test running *body* below *header*."""
-    return f"{_HEADER}{header}\n@test\ndef check() -> unit =\n{textwrap.indent(body, '  ')}"
+    """The source of a test running *body* below the module's imports and *header*."""
+    return source_of_test(body, header=f"{_HEADER}{header}")
 
 
 def _passes(directory: Path, body: str, *, header: str = "") -> None:
-    error, refused = _run(directory, _check(body, header=header))
-    assert (error, refused) == (None, []), error
+    assert_passes(directory, _check(body, header=header))
 
 
 @pytest.fixture(autouse=True)
@@ -207,7 +182,7 @@ assert-eq(out, "real for a")
 assert-eq(calls.size(), 1)
 """
 
-    error, refused = _run(tmp_path, _check(body, header=header))
+    error, refused = run_the_test(tmp_path, _check(body, header=header))
 
     assert error is None
     assert refused == ["agent", "http"]
@@ -244,7 +219,7 @@ def check() -> unit =
   assert(false)
 """
 
-    error, _ = _run(tmp_path, source)
+    error, _ = run_the_test(tmp_path, source)
 
     assert error is not None
     assert error.type_name == "AssertionError"
@@ -305,7 +280,7 @@ assert(out.ends-with("{tmp_path.name}"))
 assert-eq(calls.size(), 1)
 """
 
-    error, _ = _run(
+    error, _ = run_the_test(
         tmp_path,
         _check(body, header="import std/sandbox::Sandbox\n"),
         get_sandbox_context=session_sandbox_context(home),
@@ -481,18 +456,5 @@ def test_forked_processes_share_the_call_logs(
     ],
 )
 def test_outside_a_test_the_fakes_raise(call: str, tmp_path: Path) -> None:
-    source = f"""{_HEADER}
-program def main() -> unit =
-  let _ = {call}
-"""
-    entry = tmp_path / "entry.agl"
-    entry.write_text(source)
-    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    prepared = PipelineDriver.prepare_program(source, entry_path=entry, roots=agl_roots(tmp_path))
-
-    result = driver.run_prepared(prepared, select_default_program=True)
-
-    assert result.diagnostics == []
-    assert result.error is not None
-    assert result.error.type_name == "OutsideTestError"
+    assert_outside_test_error(tmp_path, _HEADER, call)
     assert not (tmp_path / "ran").exists()
