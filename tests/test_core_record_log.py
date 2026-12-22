@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -82,28 +84,21 @@ def test_a_record_cut_off_by_a_killed_writer_is_dropped(
     assert read_records(log) == [*whole, b"next"]
 
 
-_LARGE = b"x" * 100_000
+def test_a_reader_waits_for_the_writer_holding_the_log(tmp_path: Path) -> None:
+    log = tmp_path / "log"
+    append_record(log, b"first")
+    seen: list[list[bytes]] = []
+    reader = threading.Thread(target=lambda: seen.append(read_records(log)))
 
+    with log.open("ab", buffering=0) as writer:
+        fcntl.flock(writer, fcntl.LOCK_EX)
+        writer.write((6).to_bytes(8) + b"sec")
+        reader.start()
+        # A reader the lock excludes is alive however long this waits.
+        reader.join(0.1)
+        waiting = reader.is_alive()
+        writer.write(b"ond")
+    reader.join()
 
-def _read_beside_a_writer(workdir: Path) -> list[object]:
-    log = workdir / "log"
-    pid = os.fork()
-    if pid == 0:
-        code = 1
-        try:
-            for _ in range(_RECORDS):
-                append_record(log, _LARGE)
-            code = 0
-        finally:
-            os._exit(code)
-    partial = 0
-    status = None
-    while status is None:
-        ended, result = os.waitpid(pid, os.WNOHANG)
-        status = result if ended else None
-        partial += any(record != _LARGE for record in read_records(log))
-    return [status, partial, len(read_records(log))]
-
-
-def test_a_reader_beside_a_writer_sees_whole_records_only(tmp_path: Path) -> None:
-    assert run_callable(_read_beside_a_writer, tmp_path).value == [0, 0, _RECORDS]
+    assert waiting
+    assert seen == [[b"first", b"second"]]
