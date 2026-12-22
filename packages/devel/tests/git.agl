@@ -1,0 +1,110 @@
+import std/agent::Agent
+import std/config
+import std/fs
+import std/git
+import std/test::*
+import devel/git as agent-git
+import devel/tests/helpers::*
+
+def assert-merged(branch: git::ref) -> unit =
+  assert(git::is-ancestor(branch, "HEAD"), "%{branch} is not merged")
+  assert-eq(git::operation(), None)
+  assert(git::is-clean())
+
+# Answer a merge request by resolving the conflict `diverge` makes.
+def resolver(call: AgentCall) -> text =
+  resolve-conflict()
+  ""
+
+def committer(call: AgentCall) -> text =
+  git::add(["."])
+  git::commit("Commit the changes") |> ignore
+  ""
+
+scope merge
+  @test
+  def fast-forwards-without-an-agent() -> unit =
+    init-repo()
+    git::branch::create("feature")
+    git::checkout("feature")
+    let head = commit-file("feature.txt", "feature\n")
+    git::checkout("main")
+    let calls = script-agent([])
+    config::agent.merge("feature")
+    assert-eq(git::resolve("HEAD"), head)
+    assert-eq(calls.size(), 0)
+
+  @test
+  def commits-a-merge-without-conflicts-without-an-agent() -> unit =
+    init-repo()
+    git::branch::create("feature")
+    git::checkout("feature")
+    commit-file("feature.txt", "feature\n") |> ignore
+    git::checkout("main")
+    commit-file("main.txt", "main\n") |> ignore
+    let calls = script-agent([])
+    config::agent.merge("feature")
+    assert-merged("feature")
+    assert(fs::is-file("feature.txt") and fs::is-file("main.txt"))
+    assert-eq(calls.size(), 0)
+
+  @test
+  @cases([true, false])
+  def has-the-agent-resolve-conflicts(interactive: bool) -> unit =
+    init-repo()
+    diverge("feature")
+    let calls = fake-agent(resolver)
+    config::agent.merge("feature", interactive)
+    assert-merged("feature")
+    assert-eq(calls.all().map(.interactive), [interactive])
+
+  @test
+  def fails-on-an-unknown-ref() -> unit =
+    init-repo()
+    assert(raised(fn() => config::agent.merge("missing")) is git::GitError)
+end merge
+
+scope commit
+  @test
+  def does-nothing-on-a-clean-tree() -> unit =
+    init-repo()
+    let calls = script-agent([])
+    config::agent.commit()
+    assert-eq(calls.size(), 0)
+
+  @test
+  @cases(["untracked", "modified", "staged"])
+  def asks-the-agent-about-uncommitted-changes(change: text) -> unit =
+    init-repo()
+    let file = if change == "untracked" => "new.txt" else => "README.md"
+    fs::write(file, "changed\n")
+    if change == "staged" =>
+      git::add([file])
+    let calls = fake-agent(committer)
+    config::agent.commit()
+    assert(git::is-clean())
+    assert-eq(calls.all().map(.interactive), [false])
+end commit
+
+scope programs
+  @test
+  @cases([true, false])
+  def merge-main-merges-with-the-given-agent(interactive: bool) -> unit =
+    init-repo()
+    diverge("feature")
+    let calls = fake-agent(resolver)
+    let agent: Agent = AgentClaude("merger")
+    agent-git::merge-main(agent, interactive, ref = "feature")
+    assert-merged("feature")
+    assert-eq(calls.all().map(.agent), [agent])
+    assert-eq(calls.all().map(.interactive), [interactive])
+
+  @test
+  def commit-main-commits-with-the-given-agent() -> unit =
+    init-repo()
+    fs::write("new.txt", "new\n")
+    let calls = script-agent([""])
+    let agent: Agent = AgentClaude("committer")
+    agent-git::commit-main(agent)
+    assert-eq(calls.all().map(.agent), [agent])
+end programs

@@ -1,6 +1,7 @@
 @!doc("Fixtures shared by the tests of `devel`.")
 
 import std/env
+import std/exec::shell-quote
 import std/fs
 import std/git
 import std/test::*
@@ -41,3 +42,20 @@ def diverge(branch: git::ref, file: path = "shared.txt") -> unit =
 
 @doc("Return the prompts of `calls`, in order.")
 def prompts(calls: Calls[AgentCall]) -> array[text] = calls.all().map(.prompt)
+
+@doc("Check that the prompt of `call` carries each of `values`.")
+def assert-sent(call: AgentCall, values: array[text]) -> unit =
+  for value in values do
+    assert(call.prompt.contains(value), "Prompt lacks %{value}: %{call.prompt}")
+  done
+
+@doc("Commit `file` with its conflicts replaced, finishing the merge in progress.")
+def resolve-conflict(file: path = "shared.txt") -> unit =
+  commit-file(file, "resolved\n") |> ignore
+
+@doc("Make `std/os::edit` run the shell `script`, which gets the edited file as `$1`.")
+def use-editor(script: text) -> unit =
+  let file = fs::temp-file(".sh")
+  fs::write(file, script)
+  env::setenv("VISUAL", "")
+  env::setenv("EDITOR", "sh %{shell-quote(file)}")
