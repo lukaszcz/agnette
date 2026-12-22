@@ -9,6 +9,7 @@
 - **Decoding.** One host-value decoder serves every surface: `text` crosses verbatim; anything else is strict JSON, else one [AgL value syntax](../../agl/reference/host-environment.md#value-syntax) literal read against the slot's decode schema. `Agent` adds its host shorthand ([agents.md](../agents.md)). Behavior is selected by the decode schema alone, so dispatch cannot drift from the type.
 - **Execution.** `run_prepared` hands the interpreter its seeds: a module seed replaces that binding's initializer, a function seed that parameter's default, and engine seeds set the engine settings. Config-dependent services (agent dispatcher, session host, sandbox context) are built only after preflight succeeds.
 - **Session end.** A run's interpreter owns a `HostSession`, which ends forked processes before closing agent sessions and companion state — settling after a normal end, terminating after any failure, interrupt, or signal — so no forked child outlives the run ([execution/runtime.md](execution/runtime.md)).
+- **Tests.** `discover_tests` compiles a module and lists its `@test` functions with their case labels (`testing/labels.py`); `run_test` runs one on that artifact, on a test's host session ([execution/runtime.md](execution/runtime.md)) with declared defaults for every parameter and setting.
 - **Check only.** `agm check` stops after lowering: it binds no program arguments and imports no companions.
 - **Navigation.** `agm dev definition` runs load, scope, and best-effort typecheck; `agl/navigation.py` then maps a source position to declaration locations from scope side tables, refined by type-check results for type-directed selections. Name occurrences come from the semantic highlighter ([highlighting.md](../highlighting.md)).
 
@@ -36,7 +37,7 @@ Compiler self-checks (checker closure, match artifacts, deep IR validation, FFI 
 
 ## Code Entry Points
 
-- `src/agnette/agl/pipeline.py` — `PipelineDriver`: preparation, discovery, preflight, execution.
+- `src/agnette/agl/pipeline.py` — `PipelineDriver`: preparation, discovery, preflight, execution; `testing/` — test descriptions and labels.
 - `src/agnette/agl/diagnostics.py`, `recursion.py`, `self_validation.py` — host-facing leaves; `warning_policy.py` — levels, `@allow` regions, denial.
 - `src/agnette/agl/navigation.py` — position → declaration locations for editors.
 - `src/agnette/agl/runtime/arguments.py`, `param_resolution.py`, `value_decode.py`, `engine_config.py` — argument binding, host parameter ranking and decoding, host-value decoding, engine settings; `src/agnette/agl/standard_decoders.py` — engine-setting decoders over the standard declarations.

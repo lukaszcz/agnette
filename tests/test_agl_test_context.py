@@ -4,21 +4,17 @@ from __future__ import annotations
 
 import json
 import subprocess
+import textwrap
 from pathlib import Path
 from typing import NoReturn
 
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.eval.ir_interpreter import IrInterpreter
-from agnette.agl.ir.program import ValueDescriptors
-from agnette.agl.pipeline import RunError, exception_value_to_run_error
-from agnette.agl.runtime import test_context, test_sessions
-from agnette.agl.runtime.externs import ExternRegistry
-from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.semantics.exceptions import AglRaise
+from agnette.agl.pipeline import RunError
+from agnette.agl.runtime import test_context
 from agnette.core.record_log import read_records
-from tests._agl_helpers import prepare_inline_code
+from tests._agl_helpers import agl_roots
 from tests._http_helpers import install as install_http
 from tests.agl.ir_harness import write_companion_file
 from tests.agl.isolated_runner import run_callable
@@ -31,44 +27,26 @@ class _Untouchable:
         pytest.fail("a backend process was started in a test")
 
 
-def _run(
-    source: str, log: Path, *, testing: bool = True, entry_path: Path | None = None
-) -> RunError | None:
-    """Run *source* on a test's host session and return its uncaught exception, if any."""
+def _run(body: str, log: Path, *, header: str = "", testing: bool = True) -> RunError | None:
+    """Run *body* below *header* and return its uncaught exception, if any.
+
+    With *testing*, *body* is a test's, run on a test's host session; otherwise a program's.
+    """
+    entry = log.parent / "entry.agl"
+    declaration = "@test\ndef check" if testing else "program def main"
+    source = f"{header}{declaration}() -> unit =\n{textwrap.indent(body, '  ')}"
+    entry.write_text(source)
     driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    prepared = prepare_inline_code(source, entry_path=entry_path)
-    discovery = driver.discover_programs(prepared)
-    [entry] = [program for program in discovery.programs if program.module.is_entry]
-    preflight = driver.preflight_arguments(prepared, entry, compiled=discovery.compiled)
-    executable = preflight.executable
-    assert executable is not None, preflight.result.diagnostics
-    host = HostSession(
-        test_sessions.TestSessionHost(),
-        fallback_debug=lambda: False,
-        tests=test_context.TestContext(log) if testing else None,
-    )
-    # Companions as the driver wires them, which only its own interpreter run does.
-    descriptors = ValueDescriptors.from_program(executable)
-    registry = ExternRegistry()
-    registry.set_nominals(
-        dict(descriptors.nominals),
-        functions=descriptors.functions,
-        exception_field_encodes=descriptors.exception_field_encodes,
-    )
-    for module_id, companion in prepared.companion_paths.items():
-        if companion is not None:
-            registry.load_companion(module_id, companion)
-    interpreter = IrInterpreter(executable, host=host, extern_registry=registry)
-    with host.owned():
-        try:
-            interpreter.run(program_symbol=executable.program_symbols[entry.node_id])
-        except AglRaise as raised:
-            return exception_value_to_run_error(
-                raised.exc,
-                nominals=executable.nominals,
-                exception_field_encodes=executable.exception_field_encodes,
-            )
-    return None
+    prepared = PipelineDriver.prepare_program(source, entry_path=entry, roots=agl_roots(log.parent))
+    if not testing:
+        result = driver.run_prepared(prepared, select_default_program=True)
+    else:
+        suite = driver.discover_tests(prepared)
+        assert suite.diagnostics == ()
+        [test] = suite.tests
+        result = driver.run_test(suite, test, context=test_context.TestContext(log))
+    assert result.diagnostics == []
+    return result.error
 
 
 def _records(log: Path) -> list[dict[str, object]]:
@@ -114,7 +92,7 @@ def test_an_effect_is_refused_and_recorded(
 ) -> None:
     log = tmp_path / "blocked"
 
-    error = _run(f"{imports}print 1\nlet _ = {call}\n", log)
+    error = _run(f"print 1\nlet _ = {call}\n", log, header=imports)
 
     assert error is not None
     assert error.type_name == "BlockedEffectError"
@@ -123,7 +101,8 @@ def test_an_effect_is_refused_and_recorded(
     assert record["message"] == error.fields["message"]
     location = record["location"]
     assert isinstance(location, dict)
-    assert location["line"] == imports.count("\n") + 2
+    lines = (tmp_path / "entry.agl").read_text().splitlines()
+    assert location["line"] == lines.index(f"  let _ = {call}") + 1
 
 
 @pytest.mark.usefixtures("no_backend")
@@ -132,17 +111,15 @@ def test_a_caught_refusal_is_still_recorded(
     kind: str, imports: str, call: str, tmp_path: Path
 ) -> None:
     log = tmp_path / "blocked"
-    source = f"""{imports}def attempt() -> unit =
+    header = f"""{imports}def attempt() -> unit =
   try
     let _ = {call}
   catch BlockedEffectError =>
     print "caught"
 
-attempt()
-attempt()
 """
 
-    assert _run(source, log) is None
+    assert _run("attempt()\nattempt()\n", log, header=header) is None
 
     assert [record["kind"] for record in _records(log)] == [kind, kind]
 
@@ -150,16 +127,17 @@ attempt()
 @pytest.mark.usefixtures("no_backend")
 def test_a_refusal_inside_a_standard_function_is_located_at_the_users_call(tmp_path: Path) -> None:
     log = tmp_path / "blocked"
-    source = """import std/http
+    header = """import std/http
 import std/test::raised
 
 def fetch() -> http::Response = http::get("https://example.invalid/")
 
-let caught = raised(fetch)
+"""
+    body = """let caught = raised(fetch)
 print "%{caught is BlockedEffectError}"
 """
 
-    assert _run(source, log) is None
+    assert _run(body, log, header=header) is None
 
     [record] = _records(log)
     location = record["location"]
@@ -198,7 +176,7 @@ opened.reset()
     assert error.type_name == "SessionError"
 
 
-_PROBE = "extern def probe() -> bool\nprint probe()\n"
+_PROBE = "extern def probe() -> bool\n\n"
 _PROBE_COMPANION = "from agl import runtime\n\ndef probe():\n    return runtime.tests is not None\n"
 
 
@@ -206,11 +184,9 @@ _PROBE_COMPANION = "from agl import runtime\n\ndef probe():\n    return runtime.
 def test_companions_see_the_context_only_in_a_test(
     testing: bool, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    entry = tmp_path / "entry.agl"
-    entry.write_text(_PROBE)
     write_companion_file(tmp_path, "entry", _PROBE_COMPANION)
 
-    error = _run(_PROBE, tmp_path / "blocked", testing=testing, entry_path=entry)
+    error = _run("print probe()\n", tmp_path / "blocked", header=_PROBE, testing=testing)
 
     assert error is None
     assert capsys.readouterr().out == ("true\n" if testing else "false\n")
@@ -231,13 +207,12 @@ def fetch() -> unit =
   catch BlockedEffectError =>
     ()
 
-ps::wait(ps::fork(prompt))
-ps::wait(ps::fork(fetch))
 """
+_FORKS = "ps::wait(ps::fork(prompt))\nps::wait(ps::fork(fetch))\n"
 
 
 def _refuse_in_forks(workdir: Path) -> list[object]:
-    error = _run(_FORKING, workdir / "blocked")
+    error = _run(_FORKS, workdir / "blocked", header=_FORKING)
     return [error is None, [record["kind"] for record in _records(workdir / "blocked")]]
 
 
@@ -254,17 +229,17 @@ def test_a_refusal_is_known_by_name_whatever_is_imported(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    source = f"""{imports}try
+    body = """try
   let _ = ask("hi")
 catch BlockedEffectError =>
   print "caught"
 try
   let _ = ask("hi")
 catch Exception as e =>
-  print "%{{e is BlockedEffectError}}"
+  print "%{e is BlockedEffectError}"
 """
 
-    assert _run(source, tmp_path / "blocked") is None
+    assert _run(body, tmp_path / "blocked", header=imports) is None
 
     assert capsys.readouterr().out == "caught\ntrue\n"
 
@@ -281,14 +256,12 @@ def test_the_shell_is_real_in_a_test(tmp_path: Path, capsys: pytest.CaptureFixtu
 
 @pytest.mark.usefixtures("no_backend")
 def test_std_test_names_the_refusal_too(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    source = """import std/test
-
-try
+    body = """try
   let _ = ask("hi")
 catch Exception as e =>
   print "%{e is std/test::BlockedEffectError}"
 """
 
-    assert _run(source, tmp_path / "blocked") is None
+    assert _run(body, tmp_path / "blocked", header="import std/test\n") is None
 
     assert capsys.readouterr().out == "true\n"

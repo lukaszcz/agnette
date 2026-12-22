@@ -1360,34 +1360,31 @@ class IrInterpreter:
     # Public entry point
     # ------------------------------------------------------------------
 
-    def _program_entry(self, symbol: SymbolId) -> "tuple[FunctionDescriptor, IrFunctionBody]":
-        """Look up a selected ``program def``'s descriptor and body."""
-        descriptor = self._program.functions[self._program.program_functions[symbol]]
+    def _entry(self, function_id: FunctionId) -> "tuple[FunctionDescriptor, IrFunctionBody]":
+        """Look up an entry function's descriptor and body."""
+        descriptor = self._program.functions[function_id]
         return descriptor, cast(IrFunctionBody, descriptor.impl)
 
-    def _program_entry_location(self, symbol: SymbolId) -> Location:
-        return self._program_entry(symbol)[1].body.location
-
-    def _invoke_program(
-        self, symbol: SymbolId, arguments: "tuple[Value | UseDefault, ...]"
+    def _invoke_entry(
+        self, function_id: FunctionId, arguments: "tuple[Value | UseDefault, ...]"
     ) -> Value:
-        """Invoke a selected linked ``program def`` with pre-evaluated arguments.
+        """Invoke an entry function with pre-evaluated arguments.
 
         Reuses :meth:`_resolve_defaults_and_invoke`, the same tail an ordinary
         direct call uses, so the entry point binds exactly like a call to the
         same function descriptor. A depth-limit error (no span of its own) is
-        attributed to the program body's own location here; a body error
+        attributed to the entry body's own location here; a body error
         already carries its innermost failing node's span from :meth:`_eval`.
-        The pushed call site uses the program body's own location -- there is
+        The pushed call site uses the entry body's own location -- there is
         no real caller expression -- so a default or an extern call reached
         only through this entry still has a concrete site to report if the
         whole chain proves to be standard-library code (:meth:`_user_site`).
         """
-        desc, impl = self._program_entry(symbol)
+        desc, impl = self._entry(function_id)
         location = impl.body.location
         try:
             self._check_call_depth(desc)
-            closure_val = self._get_closure_for(desc.function_id)
+            closure_val = self._get_closure_for(function_id)
             return self._resolve_defaults_and_invoke(
                 desc,
                 impl.body,
@@ -1395,7 +1392,7 @@ class IrInterpreter:
                 arguments,
                 lambda value: value,
                 location=location,
-                retain_frame=symbol == self._program.synthetic_main_symbol,
+                retain_frame=desc.is_synthetic_main,
             )
         except AglRaise as exc:
             if exc.span is None:
@@ -1413,17 +1410,17 @@ class IrInterpreter:
     def run(
         self,
         *,
-        program_symbol: SymbolId | None = None,
+        entry: FunctionId | None = None,
         arguments: "tuple[Value | UseDefault, ...]" = (),
     ) -> dict[str, Value]:
         """Execute all modules in order and return the entry module's public bindings.
 
         Iterates over all modules in insertion order (library modules first,
         entry last), executing each module's initializers. When
-        *program_symbol* is provided, invokes that selected ``program def``
-        with *arguments* — its own pre-evaluated parameter values, positionally
-        matching its signature, with ``UseDefault`` in place of an omitted
-        defaulted parameter — before leaving the same managed execution
+        *entry* is provided, invokes that function (a selected ``program def``
+        or a test) with *arguments* — its own pre-evaluated parameter values,
+        positionally matching its signature, with ``UseDefault`` in place of an
+        omitted defaulted parameter — before leaving the same managed execution
         boundary. Arguments are bound after every module initializer has run,
         so a defaulted parameter's default may read module bindings. All
         evaluation runs under the pinned AgL decimal context.
@@ -1458,12 +1455,12 @@ class IrInterpreter:
                                     self._eval_and_record_initializer(mod.module_id, node)
                         finally:
                             self._current_module = previous_module
-                    if program_symbol is not None:
+                    if entry is not None:
                         try:
-                            self._invoke_program(program_symbol, arguments)
+                            self._invoke_entry(entry, arguments)
                         except RecursionError:
                             error = self._recursion_error()
-                            error.span = self._program_entry_location(program_symbol)
+                            error.span = self._entry(entry)[1].body.location
                             raise error from None
                 return self._collect_results()
             except RecursionError:

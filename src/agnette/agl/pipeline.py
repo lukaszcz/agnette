@@ -35,6 +35,9 @@ from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.convert import json_excerpt
 from agnette.agl.runtime.engine_config import EngineSettings, engine_setting_params
+from agnette.agl.runtime.host_session import HostSession
+from agnette.agl.runtime.processes import TERMINATION_GRACE
+from agnette.agl.runtime.test_sessions import TestSessionHost
 from agnette.agl.runtime.types import (
     HostEnvironment,
     HostParamInfo,
@@ -42,6 +45,8 @@ from agnette.agl.runtime.types import (
     ProgramParamInfo,
 )
 from agnette.agl.self_validation import self_validation_enabled
+from agnette.agl.testing.discovery import DiscoveredTest
+from agnette.agl.testing.labels import case_labels
 from agnette.agl.warning_policy import WarningOutcome, WarningPolicy, apply_program_policy
 from agnette.core.cleanup import notes_of
 from agnette.util.graph import reachable_nodes
@@ -54,7 +59,7 @@ if TYPE_CHECKING:
     from agnette.agl.attributes import ProgramOptionSpec
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
     from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
-    from agnette.agl.ir.ids import Location, NominalId, SourceId, SymbolId
+    from agnette.agl.ir.ids import FunctionId, Location, NominalId, SourceId, SymbolId
     from agnette.agl.ir.program import (
         ExecutableProgram,
         NominalDescriptor,
@@ -72,12 +77,13 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.externs import ExternRegistry
     from agnette.agl.runtime.host_settings import HostSettingsPolicy
     from agnette.agl.runtime.sessions import SessionHost
+    from agnette.agl.runtime.test_context import TestContext
     from agnette.agl.scope.program import ResolvedModule, ResolvedProgram
     from agnette.agl.semantics.type_table import TypeTable
     from agnette.agl.semantics.types import Type
-    from agnette.agl.semantics.values import ExceptionValue, Value
+    from agnette.agl.semantics.values import ArrayValue, ExceptionValue, Value
     from agnette.agl.syntax.advisories import SpacedQualifier
-    from agnette.agl.syntax.nodes import FuncDef, Program, TypeAlias
+    from agnette.agl.syntax.nodes import Expr, FuncDef, Program, TypeAlias
     from agnette.agl.syntax.spans import SourceSpan
     from agnette.agl.syntax.types import TypeExpr
     from agnette.agl.typecheck.env import CheckedModule
@@ -109,7 +115,7 @@ class _ExecutableProvenance:
 
     executable: "ExecutableProgram"
     prepared: "PreparedProgram"
-    selected_program: ProgramDeclInfo
+    selected_program: ProgramDeclInfo | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +195,35 @@ class ProgramDiscovery:
 
 
 @dataclass(frozen=True, slots=True)
+class DiscoveredSuite:
+    """Result of ``PipelineDriver.discover_tests``: an entry module's compiled tests.
+
+    ``tests`` lists them in source order; on failure it is empty and
+    ``diagnostics`` says why. The other fields are what ``run_test`` runs:
+    ``functions`` maps each test's declaration path to its function.
+    """
+
+    prepared: "PreparedProgram"
+    tests: tuple[DiscoveredTest, ...]
+    diagnostics: tuple[Diagnostic, ...]
+    warnings: tuple[Diagnostic, ...]
+    compiled: "MatchCompiledProgram | None" = None
+    executable: "ExecutableProgram | None" = None
+    functions: "Mapping[tuple[str, ...], FunctionId]" = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _TestRun:
+    """The test one ``run_test`` call runs, and what runs it."""
+
+    function_id: "FunctionId"
+    case: int | None
+    context: "TestContext"
+    grace: float
+    before_execution: "Callable[[], None] | None"
+
+
+@dataclass(frozen=True, slots=True)
 class ArgumentPreflight:
     """Successful result of ``PipelineDriver.preflight_arguments``.
 
@@ -248,7 +283,7 @@ class ArgumentPreflightFailure:
 
 @dataclass(frozen=True, slots=True)
 class RunOptions:
-    """The execution knobs of one ``run_prepared`` call.
+    """The execution knobs of one ``run_prepared`` or ``run_test`` call.
 
     Threaded unchanged from :meth:`PipelineDriver.run_prepared`, which names
     and documents them, through :meth:`PipelineDriver._run_program` down to
@@ -275,6 +310,7 @@ class RunOptions:
     program_symbol: "SymbolId | None" = None
     select_default_program: bool = False
     arguments: "tuple[Value | UseDefault, ...] | None" = None
+    test: _TestRun | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -611,8 +647,11 @@ class PipelineDriver:
         self,
         executable: "ExecutableProgram",
         resolved: "ResolvedProgram",
-    ) -> ProgramDeclInfo:
-        """Return the program a preflight *executable* was lowered for."""
+    ) -> ProgramDeclInfo | None:
+        """Return the program a preflight *executable* was lowered for.
+
+        ``None`` for an executable lowered for no program, as a test suite's is.
+        """
         if self_validation_enabled() and (
             id(executable) not in self._executable_provenance
             or self._executable_provenance[id(executable)].prepared.resolved is not resolved
@@ -832,26 +871,35 @@ class PipelineDriver:
         )
 
         try:
-            interp = IrInterpreter(
-                executable,
-                agent_dispatcher=host_env.agent_dispatcher,
-                session_host=host_env.session_host,
-                get_sandbox_context=host_env.get_sandbox_context,
-                resolve_agent_spec=host_env.resolve_agent_spec,
-                resolve_agent_sandbox=host_env.resolve_agent_sandbox,
-                strict_json=self._default_strict_json,
-                echo_agent_output=options.echo_agent_output,
-                shell_exec_timeout=self._shell_exec_timeout,
-                trace=trace,
-                max_call_depth=self._default_call_depth_limit,
-                extern_registry=host_env.extern_registry,
-                host_reconfigurer=reconfigurer,
-                builtin_host_settings=interpreter_builtin_settings,
-                param_seeds=options.param_seeds,
-                function_param_seeds=options.function_param_seeds,
-                process_environment=options.process_environment,
-            )
-            entry_bindings = interp.run(program_symbol=program_symbol, arguments=arguments)
+            if options.test is not None:
+                _execute_test(executable, options.test, host_env, options.process_environment)
+                entry_bindings: dict[str, Value] = {}
+            else:
+                interp = IrInterpreter(
+                    executable,
+                    agent_dispatcher=host_env.agent_dispatcher,
+                    session_host=host_env.session_host,
+                    get_sandbox_context=host_env.get_sandbox_context,
+                    resolve_agent_spec=host_env.resolve_agent_spec,
+                    resolve_agent_sandbox=host_env.resolve_agent_sandbox,
+                    strict_json=self._default_strict_json,
+                    echo_agent_output=options.echo_agent_output,
+                    shell_exec_timeout=self._shell_exec_timeout,
+                    trace=trace,
+                    max_call_depth=self._default_call_depth_limit,
+                    extern_registry=host_env.extern_registry,
+                    host_reconfigurer=reconfigurer,
+                    builtin_host_settings=interpreter_builtin_settings,
+                    param_seeds=options.param_seeds,
+                    function_param_seeds=options.function_param_seeds,
+                    process_environment=options.process_environment,
+                )
+                entry_bindings = interp.run(
+                    entry=None
+                    if program_symbol is None
+                    else executable.program_functions[program_symbol],
+                    arguments=arguments,
+                )
         except AglRaise as exc:
             # Uncaught AgL exception (exit code 2 per the CLI contract).
             # ONLY the AgL exception carrier is caught here: an unexpected Python
@@ -1208,6 +1256,63 @@ class PipelineDriver:
             host_params=_declared_param_infos(checked, resolved.graph, aliases),
         )
 
+    def discover_tests(self, prepared: PreparedProgram) -> DiscoveredSuite:
+        """Compile *prepared* and list the tests its entry module declares.
+
+        The suite keeps what :meth:`run_test` runs, so no test compiles anything.
+        """
+        static = self._discover_static(prepared)
+        if static.compiled is None:
+            return DiscoveredSuite(prepared, (), static.diagnostics, static.warnings)
+        result, executable = self._lower_and_record(prepared, None, compiled=static.compiled)
+        if executable is None:
+            return DiscoveredSuite(prepared, (), tuple(result.diagnostics), tuple(result.warnings))
+        tests, functions, diagnostics = _declared_tests(static.compiled.checked, executable)
+        return DiscoveredSuite(
+            prepared,
+            () if diagnostics else tests,
+            diagnostics,
+            tuple(result.warnings),
+            static.compiled,
+            executable,
+            functions,
+        )
+
+    def run_test(
+        self,
+        suite: DiscoveredSuite,
+        test: DiscoveredTest,
+        *,
+        case: int | None = None,
+        context: "TestContext",
+        grace: float = TERMINATION_GRACE,
+        process_environment: "Mapping[str, str] | None" = None,
+        before_execution: "Callable[[], None] | None" = None,
+    ) -> RunResult:
+        """Run *test* of *suite* once, on module state of its own.
+
+        *case* is the index of the case to run, given exactly when the test has
+        cases. The run is hermetic: ``@param`` bindings and engine settings have
+        their declared defaults, and no agent is resolved. *context* decides the
+        test's effects, and *grace* is how long its processes get to end.
+        *before_execution* is called once the companions are loaded, before the
+        modules are initialized.
+        """
+        run = _TestRun(
+            function_id=suite.functions[test.path],
+            case=case,
+            context=context,
+            grace=grace,
+            before_execution=before_execution,
+        )
+        result, _executable = self._run_program(
+            suite.prepared,
+            RunOptions(process_environment=process_environment, test=run),
+            compiled=suite.compiled,
+            executable=suite.executable,
+        )
+        return result
+
     def _wire_externs_or_fail(
         self,
         *,
@@ -1349,16 +1454,17 @@ class PipelineDriver:
     def _lower_and_record(
         self,
         prepared: PreparedProgram,
-        program: ProgramDeclInfo,
+        program: ProgramDeclInfo | None,
         *,
         compiled: "MatchCompiledProgram | None" = None,
     ) -> "tuple[RunResult, ExecutableProgram | None]":
         """Lower *prepared* under ``check_only`` and record the executable's provenance.
 
-        The tail of :meth:`preflight_arguments`: lowers the program, selecting
-        *program*'s module, without executing it, then registers the lowered
-        executable's cache provenance so a later ``run_prepared(executable=...)``
-        call can validate and reuse it instead of lowering a second time.
+        The tail of :meth:`preflight_arguments` and :meth:`discover_tests`: lowers
+        the program, selecting *program*'s module if one is given, without executing
+        it, then registers the lowered executable's cache provenance so a later
+        ``run_prepared(executable=...)`` or ``run_test`` call can validate and reuse
+        it instead of lowering a second time.
         """
         result, executable = self._run_program(
             prepared,
@@ -1662,6 +1768,97 @@ class PipelineDriver:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _case_values(
+    executable: "ExecutableProgram",
+    get_interp: "Callable[[], IrInterpreter]",
+    function_id: "FunctionId",
+) -> "list[Value] | None":
+    """Evaluate the cases of the test *function_id*, or return ``None`` without ``@cases``."""
+    cases = executable.tests[executable.functions[function_id].function_symbol]
+    if cases is None:
+        return None
+    return cast("ArrayValue", get_interp().evaluate_constant(cases)).elements
+
+
+def _declared_tests(
+    checked: "CheckedProgram", executable: "ExecutableProgram"
+) -> """tuple[
+    tuple[DiscoveredTest, ...],
+    Mapping[tuple[str, ...], FunctionId],
+    tuple[Diagnostic, ...],
+]""":
+    """Return the entry module's tests, their functions, and a diagnostic per empty ``@cases``."""
+    from agnette.agl.ir.program import ValueDescriptors
+    from agnette.agl.syntax.nodes import scope_names, static_function_items
+
+    module = checked.modules[checked.entry_id]
+    attributes = module.resolved.attributes
+    by_symbol = {
+        function.function_symbol: function_id
+        for function_id, function in executable.functions.items()
+        if function.module_id == executable.entry_module
+    }
+    # Lowering lists a module's tests in source order.
+    declarations = zip(
+        (
+            item
+            for item in static_function_items(module.resolved.program.body.items)
+            if item.node_id in attributes.tests
+        ),
+        (by_symbol[symbol] for symbol in executable.tests if symbol in by_symbol),
+        strict=True,
+    )
+    descriptors = ValueDescriptors.from_program(executable)
+    get_interp = lazy_interpreter(executable)
+    tests: list[DiscoveredTest] = []
+    functions: dict[tuple[str, ...], FunctionId] = {}
+    diagnostics: list[Diagnostic] = []
+    for item, function_id in declarations:
+        path = (*scope_names(item.scope_path), item.name)
+        values = _case_values(executable, get_interp, function_id)
+        if values is not None and not values:
+            expression = cast("Expr", attributes.tests[item.node_id])
+            diagnostics.append(
+                diagnostic_from_span(f"test {item.name!r} has no cases", expression.span)
+            )
+        functions[path] = function_id
+        tests.append(
+            DiscoveredTest(
+                path=path,
+                span=item.span,
+                doc=attributes.docs.get(item.node_id),
+                case_labels=None if values is None else case_labels(values, descriptors),
+            )
+        )
+    return tuple(tests), functions, tuple(diagnostics)
+
+
+def _execute_test(
+    executable: "ExecutableProgram",
+    test: _TestRun,
+    host_env: HostEnvironment,
+    process_environment: "Mapping[str, str] | None",
+) -> None:
+    """Run *test* on a host session of its own, with every setting at its declared default."""
+    values = _case_values(executable, lazy_interpreter(executable), test.function_id)
+    arguments = () if values is None else (values[cast(int, test.case)],)
+    if test.before_execution is not None:
+        test.before_execution()
+    host = HostSession(
+        TestSessionHost(), fallback_debug=lambda: False, grace=test.grace, tests=test.context
+    )
+    interpreter = IrInterpreter(
+        executable,
+        host=host,
+        get_sandbox_context=host_env.get_sandbox_context,
+        extern_registry=host_env.extern_registry,
+        process_environment=process_environment,
+    )
+    # Served beyond the run, so ending the host still follows the test's settings.
+    with host.serving(interpreter), host.owned():
+        interpreter.run(entry=test.function_id, arguments=arguments)
 
 
 def _select_program_inventory(

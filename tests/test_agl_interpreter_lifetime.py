@@ -119,7 +119,7 @@ def test_owned_host_debug_retains_registers_not_the_completed_interpreter() -> N
     interpreter = IrInterpreter(executable, trace=trace)
     host = interpreter._host
     assert not host.debug()
-    interpreter.run(program_symbol=executable.synthetic_main_symbol)
+    interpreter.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     del interpreter, trace
 
     assert host.debug()
@@ -149,11 +149,11 @@ def test_owned_host_debug_stays_live_after_trace_reconfiguration_rollback() -> N
     interpreter = IrInterpreter(executable, trace=trace, host_reconfigurer=reconfigurer)
     host = interpreter._host
     with pytest.raises(RuntimeError):
-        interpreter.run(program_symbol=executable.synthetic_main_symbol)
+        interpreter.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     assert interpreter.builtin_host_settings["trace"] == BoolValue(False)
     assert interpreter.debug and host.debug()
 
-    interpreter.run(program_symbol=executable.synthetic_main_symbol)
+    interpreter.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     assert not interpreter.debug
     assert not host.debug()
 
@@ -173,7 +173,7 @@ def test_returned_closure_keeps_captures_without_retaining_run_scratch(tmp_path:
     trace = TraceStore(None)
     trace_ref = ref(trace)
     interpreter = IrInterpreter(executable, trace=trace, extern_registry=registry)
-    result = interpreter.run(program_symbol=executable.synthetic_main_symbol)
+    result = interpreter.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     del interpreter, trace
 
     assert result["total"] == IntValue(12)

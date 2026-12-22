@@ -235,7 +235,7 @@ def test_call_depth_guard_ir_only() -> None:
     executable = lower_inline_ir(source)
     interp = IrInterpreter(executable, max_call_depth=10)
     with pytest.raises(AglRaise) as exc_info:
-        interp.run(program_symbol=executable.synthetic_main_symbol)
+        interp.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     exc = exc_info.value.exc
     assert exc.nominal == nominal_id_for(executable, "RecursionError")
     assert exc.fields["message"] == TextValue("Maximum call depth (10) exceeded")
@@ -524,7 +524,7 @@ def test_function_reads_static_root_var() -> None:
     )
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
-    ir = IrInterpreter(executable).run(program_symbol=main_symbol)
+    ir = IrInterpreter(executable).run(entry=executable.program_functions[main_symbol])
     assert ir["result"] == IntValue(0)
 
 
@@ -559,7 +559,7 @@ def test_index_target_static_root_access() -> None:
     )
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
-    ir = IrInterpreter(executable).run(program_symbol=main_symbol)
+    ir = IrInterpreter(executable).run(entry=executable.program_functions[main_symbol])
     assert ir["arr"] == ArrayValue([IntValue(0), IntValue(99), IntValue(0)])
 
 
@@ -586,7 +586,7 @@ def test_assignment_as_function_result_yields_unit() -> None:
     )
     executable = lower_inline_ir(index_source)
     (main_symbol,) = executable.program_functions
-    ir = IrInterpreter(executable).run(program_symbol=main_symbol)
+    ir = IrInterpreter(executable).run(entry=executable.program_functions[main_symbol])
     assert ir["z"] == UnitValue()
 
     # Name-target assignment as the function body / return value.
@@ -600,7 +600,7 @@ def test_assignment_as_function_result_yields_unit() -> None:
     )
     executable2 = lower_inline_ir(name_source)
     (main_symbol2,) = executable2.program_functions
-    ir2 = IrInterpreter(executable2).run(program_symbol=main_symbol2)
+    ir2 = IrInterpreter(executable2).run(entry=executable2.program_functions[main_symbol2])
     assert ir2["z"] == UnitValue()
 
 
@@ -615,7 +615,7 @@ def test_name_target_only_static_root_assignment() -> None:
     )
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
-    ir = IrInterpreter(executable).run(program_symbol=main_symbol)
+    ir = IrInterpreter(executable).run(entry=executable.program_functions[main_symbol])
     assert ir["counter"] == IntValue(5)
 
 
@@ -629,7 +629,9 @@ def test_program_entry_runs_with_supplied_argument() -> None:
     source = "var result = 0\nprogram def main(x: int) -> unit =\n  result := x\n"
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
-    ir = IrInterpreter(executable).run(program_symbol=main_symbol, arguments=(IntValue(7),))
+    ir = IrInterpreter(executable).run(
+        entry=executable.program_functions[main_symbol], arguments=(IntValue(7),)
+    )
     assert ir["result"] == IntValue(7)
 
 
@@ -658,7 +660,7 @@ def test_program_entry_use_default_reads_module_let(tmp_path: Path) -> None:
     executable = lower_program(compiled.compiled, _entry_source_text=source)
     (main_symbol,) = executable.program_functions
     ir = IrInterpreter(executable).run(
-        program_symbol=main_symbol, arguments=(UseDefault(param_index=0),)
+        entry=executable.program_functions[main_symbol], arguments=(UseDefault(param_index=0),)
     )
     assert ir["result"] == IntValue(10)
 
@@ -675,13 +677,16 @@ def test_program_entry_raising_default_propagates_like_a_body_raise() -> None:
     (default_symbol,) = default_executable.program_functions
     with pytest.raises(AglRaise) as default_exc_info:
         IrInterpreter(default_executable).run(
-            program_symbol=default_symbol, arguments=(UseDefault(param_index=0),)
+            entry=default_executable.program_functions[default_symbol],
+            arguments=(UseDefault(param_index=0),),
         )
 
     body_executable = lower_inline_ir(body_source)
     (body_symbol,) = body_executable.program_functions
     with pytest.raises(AglRaise) as body_exc_info:
-        IrInterpreter(body_executable).run(program_symbol=body_symbol, arguments=())
+        IrInterpreter(body_executable).run(
+            entry=body_executable.program_functions[body_symbol], arguments=()
+        )
 
     assert default_exc_info.value.exc.nominal == nominal_id_for(default_executable, "Abort")
     assert default_exc_info.value.span is not None
@@ -694,7 +699,9 @@ def test_program_entry_with_no_parameters_takes_empty_arguments() -> None:
     source = "var result = 0\nprogram def main() -> unit =\n  result := 1\n"
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
-    ir = IrInterpreter(executable).run(program_symbol=main_symbol, arguments=())
+    ir = IrInterpreter(executable).run(
+        entry=executable.program_functions[main_symbol], arguments=()
+    )
     assert ir["result"] == IntValue(1)
 
 
@@ -704,7 +711,9 @@ def test_program_entry_depth_limit_error_carries_entry_span() -> None:
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
     with pytest.raises(AglRaise) as exc_info:
-        IrInterpreter(executable, max_call_depth=0).run(program_symbol=main_symbol, arguments=())
+        IrInterpreter(executable, max_call_depth=0).run(
+            entry=executable.program_functions[main_symbol], arguments=()
+        )
     assert exc_info.value.exc.nominal == nominal_id_for(executable, "RecursionError")
     assert exc_info.value.span is not None
 

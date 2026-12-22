@@ -27,7 +27,7 @@ def test_break_from_large_text_does_not_materialize_characters() -> None:
     program = lower_inline_ir(source, default_stdlib=False)
     interpreter = IrInterpreter(program)
     result, peak = _peak_allocation(
-        lambda: interpreter.run(program_symbol=program.synthetic_main_symbol)
+        lambda: interpreter.run(entry=program.program_functions[program.synthetic_main_symbol])
     )
     assert result["first"] == TextValue("a")
     # Generous room for the evaluator's frames, but not 50,000 character values.

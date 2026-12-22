@@ -60,15 +60,25 @@ def escape_interpolation_triggers(quoted: str) -> str:
     return quoted.replace(INTERP_TRIGGER, ESCAPE_ENCODE[INTERP_TRIGGER])
 
 
+def _escape_control(character: str) -> str:
+    return ESCAPE_ENCODE.get(character) or f"\\u{ord(character):04x}"
+
+
+def escape_controls(value: str) -> str:
+    """Return *value* on one line, its control characters escaped as in a text literal."""
+    return "".join(
+        _escape_control(character) if character < " " else character for character in value
+    )
+
+
 def quote_text(value: str) -> str:
     """Return *value* as a double-quoted AgL text-literal surface form."""
     out: list[str] = []
     for character in value:
-        escaped = ESCAPE_ENCODE.get(character)
-        if escaped is not None and character != INTERP_TRIGGER:
-            out.append(escaped)
-        elif character < " ":
-            out.append(f"\\u{ord(character):04x}")
+        if character < " ":
+            out.append(_escape_control(character))
+        elif character != INTERP_TRIGGER:
+            out.append(ESCAPE_ENCODE.get(character, character))
         else:
             out.append(character)
     return f'"{escape_interpolation_triggers("".join(out))}"'
@@ -273,6 +283,7 @@ __all__ = [
     "HoleOpener",
     "QUOTED_EXPRESSION_OPEN",
     "decode_escape",
+    "escape_controls",
     "hole_opener",
     "identifier_end",
     "is_ascii_digit",

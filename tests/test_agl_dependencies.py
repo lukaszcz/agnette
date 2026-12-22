@@ -538,3 +538,10 @@ def test_the_agl_runtime_loads_no_session_service() -> None:
     result = subprocess.run([sys.executable, "-c", probe], capture_output=True, check=False)
 
     assert result.returncode == 0
+
+
+@pytest.mark.parametrize("module", ["discovery", "labels"])
+def test_the_leaves_of_testing_sit_below_the_pipeline(module: str) -> None:
+    imported = _imports_of_file(AGL_ROOT / "testing" / f"{module}.py")
+
+    assert not {name for name in imported if name.startswith("agnette.agl.pipeline")}

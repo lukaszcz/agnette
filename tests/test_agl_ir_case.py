@@ -470,7 +470,7 @@ program def main() -> unit =
 """
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
-    values = IrInterpreter(executable).run(program_symbol=main_symbol)
+    values = IrInterpreter(executable).run(entry=executable.program_functions[main_symbol])
     assert values["calls"] == IntValue(1)
     assert values["result"] == TextValue("other")
 
