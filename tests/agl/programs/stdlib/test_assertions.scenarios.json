@@ -24,7 +24,7 @@
         "mode": "single-line"
       },
       "expect": {
-        "stdout": "Values differ:\n  expected: 2\n  actual: 3\nValues differ:\n  expected: \"a c\"\n  actual: \"a b\"\n"
+        "stdout": "Values differ:\n  expected: 2\n  actual: 3\nValues differ:\n  expected: \"a c\"\n  actual: \"a b\"\nValues differ:\n  expected: \"a\\nc\"\n  actual: \"a\\nb\"\n"
       }
     },
     {
@@ -62,7 +62,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 79
+          "line": 80
         }
       }
     },
@@ -74,7 +74,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 80
+          "line": 81
         }
       }
     },

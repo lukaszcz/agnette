@@ -43,6 +43,7 @@ def messages() -> unit =
 def single-line() -> unit =
   print message-of(fn() => assert-eq(3, 2))
   print message-of(fn() => assert-eq("a b", "a c"))
+  print message-of(fn() => assert-eq("a\nb", "a\nc"))
 
 def several-lines() -> unit =
   print message-of(fn() => assert-eq([1, 5, 3], [1, 2, 3]))

@@ -4,6 +4,7 @@ import std/fun::ignore
 import std/option::Option
 import std/text
 import std/value
+export std/errors::{BlockedEffectError}
 
 @doc("A test assertion failed.")
 exception AssertionError extends Exception
@@ -58,7 +59,8 @@ end TestInternals
 @doc("""
   Raise `AssertionError` unless `actual` equals `expected`, showing both.
 
-  Values spanning several lines are compared line by line.
+  Values rendered on several lines are compared line by line. A text renders quoted
+  on one line.
 """)
 def assert-eq[T]{Eq[T]}(actual: T, expected: T) -> unit =
   if actual != expected =>
