@@ -84,6 +84,7 @@ def helper() -> unit = ()
 def second-by-name() -> unit = ()
 
 scope outer
+
   scope inner
     @test
     @doc("Nested.")
