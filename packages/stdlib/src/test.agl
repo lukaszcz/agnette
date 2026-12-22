@@ -4,6 +4,8 @@ import std/errors::Exception
 import std/exec::{ExecResult, exec}
 import std/fun::ignore
 import std/option::Option
+import std/os
+import std/path
 import std/path::path
 import std/sandbox::Sandbox
 import std/text
@@ -37,7 +39,11 @@ record ShellCall
   timeout: Option[decimal]
   sandbox: Option[Sandbox]
 
-@doc("Run the command in a real shell, faked or not, and return its result.")
+@doc("""
+  Run the command in a real shell, faked or not, and return its result.
+
+  Raises `OutsideTestError` outside `agm test`.
+""")
 def ShellCall::run(self) -> ExecResult =
   let timeout = self.timeout.map(fn(seconds) => "%{seconds}s")
   TestInternals::suspended(
@@ -65,7 +71,7 @@ scope TestInternals
   @doc("Return the calls of `log`.")
   extern def entries[C](log: text) -> array[C]
 
-  @doc("Run `action` with the fake of `kind` effects suspended.")
+  @doc("Run `action` with the fake of and the permission for `kind` effects suspended.")
   extern def suspended[T](kind: text, action: () -> T) -> T
 
   @doc("Append `call` to `log`.")
@@ -78,17 +84,27 @@ scope TestInternals
       raise AssertionError(message = "No reply left: the script has %{replies.size()}")
     replies[index]
 
+  @doc("Describe a shell command, `cwd` made the directory it would run in now.")
+  def shell-call(command: text, cwd: Option[path], env: dict[text, text], timeout: Option[decimal],
+      sandbox: Option[Sandbox]) -> ShellCall =
+    let directory = case cwd of
+      | Some(value) =>
+        if std/path::is-absolute(value) => value
+        else => std/path::join([std/os::cwd(), value])
+      | None => std/os::cwd()
+    ShellCall(command, directory, env, timeout, sandbox)
+
   @doc("Answer a shell command with `handler`, recording it.")
-  def call-shell(log: text, handler: ShellCall -> ExecResult, command: text, cwd: path,
+  def call-shell(log: text, handler: ShellCall -> ExecResult, command: text, cwd: Option[path],
       env: dict[text, text], timeout: Option[decimal], sandbox: Option[Sandbox]) -> ExecResult =
-    let call = ShellCall(command, cwd, env, timeout, sandbox)
+    let call = shell-call(command, cwd, env, timeout, sandbox)
     log-call(log, call)
     handler(call)
 
   @doc("Answer a shell command with the next of `results`, recording it.")
-  def reply-shell(log: text, results: array[ExecResult], command: text, cwd: path,
+  def reply-shell(log: text, results: array[ExecResult], command: text, cwd: Option[path],
       env: dict[text, text], timeout: Option[decimal], sandbox: Option[Sandbox]) -> ExecResult =
-    scripted(log, ShellCall(command, cwd, env, timeout, sandbox), results)
+    scripted(log, shell-call(command, cwd, env, timeout, sandbox), results)
 
   @doc("Prefix every line with `marker`.")
   def marked(marker: text, lines: array[text]) -> array[text] =

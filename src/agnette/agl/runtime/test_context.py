@@ -96,9 +96,12 @@ class TestContext:
         return None if isinstance(state, EffectState) else state
 
     def call_handler(
-        self, handler: FunctionValue, args: tuple[Value, ...], location: Location
+        self, handler: FunctionValue, args: tuple[Value, ...], location: Location | None = None
     ) -> Value:
-        """Call *handler* for the effect performed at *location*, within :meth:`handling`."""
+        """Call *handler* for an effect, within :meth:`handling`.
+
+        *location* is where the effect is performed; by default, the active extern call.
+        """
         with self.handling():
             return self._invoke(handler, args, location)
 

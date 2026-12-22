@@ -1340,7 +1340,9 @@ class EffectHandlers:
         nominals = self._ctx._program.builtin_nominals
         args = (
             TextValue(cmd),
-            TextValue(str(Path.cwd() if cwd is None else cwd)),
+            none_value(nominals=nominals)
+            if cwd is None
+            else some_value(TextValue(str(cwd)), nominals=nominals),
             DictValue({name: TextValue(value) for name, value in env.items()}),
             none_value(nominals=nominals)
             if timeout is None

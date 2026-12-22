@@ -11,8 +11,11 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import PipelineDriver
+from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
+from agnette.agl.ir.ids import FunctionId
 from agnette.agl.pipeline import RunError
 from agnette.agl.runtime import test_context
+from agnette.agl.semantics.values import IrClosureValue, TextValue
 from agnette.core.record_log import read_records
 from agnette.sandbox.prepare import SandboxContext
 from tests._agl_helpers import (
@@ -86,14 +89,14 @@ assert-eq(call.sandbox, None)
 
 
 def test_a_call_records_every_operand_of_exec(tmp_path: Path) -> None:
-    body = """let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
+    body = f"""let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
 let limits = Sandbox(memory = Some("1G"), swap = None, settings = Some("s.json"), patch = false)
-exec::[unit]("make", env = std/env::Environ({"A": "b"}), cwd = Some("sub"),
+exec::[unit]("make", env = std/env::Environ({{"A": "b"}}), cwd = Some("sub"),
   timeout = Some("1.5m"), sandbox = Some(limits))
 let call = calls.all()[0]
 assert-eq(call.command, "make")
-assert-eq(call.cwd, "sub")
-assert-eq(call.env, {"A": "b"})
+assert-eq(call.cwd, "{tmp_path}/sub")
+assert-eq(call.env, {{"A": "b"}})
 assert-eq(call.timeout, Some(90.0))
 assert(call.sandbox is Some)
 let recorded = call.sandbox.unwrap()
@@ -312,6 +315,75 @@ assert-eq(calls.size(), 1)
     assert (markers / "srt").exists()
 
 
+def test_a_relative_directory_is_recorded_as_the_one_it_names_then(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "other").mkdir()
+    body = f"""let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
+exec::[unit]("pwd -P", cwd = Some("sub"))
+exec::[unit]("pwd -P", cwd = Some("{tmp_path}/other"))
+std/os::chdir("other")
+assert-eq(calls.all().map(.cwd), ["{tmp_path}/sub", "{tmp_path}/other"])
+assert(calls.all()[0].run().stdout.trim().ends-with("/sub"))
+"""
+
+    _passes(tmp_path, body, header="import std/os\n")
+
+
+def test_a_removed_directory_fails_only_a_call_that_needs_it(tmp_path: Path) -> None:
+    (tmp_path / "gone").mkdir()
+    body = f"""std/os::chdir("gone")
+exec::[unit]("rmdir ../gone")
+let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
+exec::[unit]("absolute", cwd = Some("{tmp_path}"))
+let cwds: array[Option[text]] = [None, Some("sub")]
+for cwd in cwds do
+  try
+    exec::[unit]("needs it", cwd = cwd)
+    assert(false, "no error")
+  catch FsError as error =>
+    assert-eq(error.operation, "cwd")
+done
+assert-eq(calls.all().map(.command), ["absolute"])
+"""
+
+    _passes(tmp_path, body, header="import std/fs::FsError\nimport std/os\n")
+
+
+def test_a_directory_that_is_not_text_fails_only_a_call_that_needs_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = os.fsencode(tmp_path) + b"/\xff"
+    os.mkdir(directory)
+    body = f"""let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
+exec::[unit]("absolute", cwd = Some("{tmp_path}"))
+let cwds: array[Option[text]] = [None, Some("sub")]
+for cwd in cwds do
+  try
+    exec::[unit]("needs it", cwd = cwd)
+    assert(false, "no error")
+  catch EncodingError =>
+    ()
+done
+assert-eq(calls.all().map(.command), ["absolute"])
+"""
+    source = _check(body, header="import std/errors::EncodingError\n")
+    monkeypatch.chdir(os.fsdecode(directory))
+
+    assert _run(tmp_path, source) == (None, [])
+
+
+def test_a_handler_is_called_without_a_location(tmp_path: Path) -> None:
+    context = test_context.TestContext(tmp_path / "blocked")
+    handler = IrClosureValue(FunctionId(0), ())
+    context.bind(
+        nominals=NO_BUILTIN_DECLARATIONS,
+        user_site=lambda location: (None, None),
+        invoke=lambda function, args, location: TextValue(f"{location}"),
+    )
+
+    assert context.call_handler(handler, ()) == TextValue("None")
+
+
 _FORKING = """import std/ps
 
 def one(name: text) -> unit =
@@ -368,8 +440,31 @@ assert-eq(mine.size(), 0)
     _passes(workdir, body, header=header)
 
 
+def _directory_changed_in_a_fork(workdir: Path) -> None:
+    (workdir / "sub" / "inner").mkdir(parents=True)
+    header = f"""import std/os
+import std/ps
+
+def elsewhere() -> unit =
+  std/os::chdir("{workdir}/sub")
+  exec::[unit]("pwd -P", cwd = Some("inner"))
+"""
+    body = f"""let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
+ps::wait(ps::fork(elsewhere))
+assert-eq(calls.all()[0].cwd, "{workdir}/sub/inner")
+assert(calls.all()[0].run().stdout.trim().ends-with("/sub/inner"))
+"""
+    _passes(workdir, body, header=header)
+
+
 @pytest.mark.parametrize(
-    "scenario", [_calls_from_forks, _script_shared_by_forks, _fake_installed_in_a_fork]
+    "scenario",
+    [
+        _calls_from_forks,
+        _script_shared_by_forks,
+        _fake_installed_in_a_fork,
+        _directory_changed_in_a_fork,
+    ],
 )
 def test_forked_processes_share_the_call_logs(
     scenario: Callable[[Path], None], tmp_path: Path
