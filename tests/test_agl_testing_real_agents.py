@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import signal
-import sys
 from pathlib import Path
 from typing import NoReturn
 
@@ -26,7 +25,7 @@ from agnette.core.record_log import read_records
 from agnette.sandbox.prepare import SandboxContext
 from tests._agent_cli_helpers import CaptureOutcome, CaptureTransport
 from tests._agl_helpers import agl_roots
-from tests._agl_testing_helpers import run_the_test, source_of_test
+from tests._agl_testing_helpers import fake_claude, run_the_test, source_of_test
 from tests._rpc_helpers import RpcStub, assert_exited
 from tests.agl.isolated_runner import run_callable
 
@@ -35,13 +34,6 @@ _HEADER = "import std/test::*\nimport std/agent\nimport std/config\n"
 _USE_CLAUDE = "std/config::agent := AgentClaude()\n"
 # Without it, a real agent call asks for the sandbox of the hermetic ``std/config::sandbox``.
 _UNSANDBOXED = "".join(f'[agent.{cli}]\nsandbox = "Disabled"\n' for cli in ("claude", "pi"))
-
-_CLAUDE = """#!{python}
-import sys
-print("cli reply")
-with open({log!r}, "a") as log:
-    log.write(" ".join(sys.argv[1:]).replace(chr(10), " ") + chr(10))
-"""
 
 
 @pytest.fixture(autouse=True)
@@ -55,18 +47,6 @@ def _real_agents(directory: Path, config: str = _UNSANDBOXED) -> RealAgents:
     (home / ".agm").mkdir(parents=True, exist_ok=True)
     (home / ".agm" / "config.toml").write_text(config)
     return host_real_agents(ConfigContext(home=home, proj_dir=None, cwd=directory))
-
-
-def _fake_claude(directory: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Put a fake ``claude`` on ``PATH`` and return the log of its arguments."""
-    binaries = directory / "bin"
-    binaries.mkdir()
-    log = directory / "claude.log"
-    claude = binaries / "claude"
-    claude.write_text(_CLAUDE.format(python=sys.executable, log=str(log)))
-    claude.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{binaries}{os.pathsep}{os.environ['PATH']}")
-    return log
 
 
 def _prompts(log: Path) -> list[str]:
@@ -131,7 +111,7 @@ assert-eq(AgentCommand("tool").ask::[int]("count", sandbox = Disabled, parse-err
 
 
 def test_chats_reach_the_agent_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    log = _fake_claude(tmp_path, monkeypatch)
+    log = fake_claude(tmp_path, monkeypatch)
 
     _passes(
         tmp_path,
@@ -243,7 +223,7 @@ def test_the_last_of_fake_and_allow_decides_calls_outside_sessions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cli = _cli(monkeypatch, "one", "two")
-    log = _fake_claude(tmp_path, monkeypatch)
+    log = fake_claude(tmp_path, monkeypatch)
 
     _passes(
         tmp_path,
@@ -299,7 +279,7 @@ assert-eq([faked, after, kept], ["faked", "one", "two"])
 def test_within_a_handler_real_sessions_are_refused_where_they_are_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    log = _fake_claude(tmp_path, monkeypatch)
+    log = fake_claude(tmp_path, monkeypatch)
     header = """import std/ps
 
 def answer(session: Session, call: AgentCall) -> text =
@@ -344,7 +324,7 @@ def answer(session: Session, call: AgentCall) -> text =
 """
     with pytest.MonkeyPatch.context() as patch:
         patch.chdir(workdir)
-        log = _fake_claude(workdir, patch)
+        log = fake_claude(workdir, patch)
         cli = _cli(patch, "one")
 
         outcome = _run(

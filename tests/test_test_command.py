@@ -22,6 +22,7 @@ import agnette.agm.cli as cli
 import agnette.agm.cli_support.args as cli_args
 import agnette.agm.commands.test as test_command
 from tests._agl_helpers import write_sandbox_home
+from tests._agl_testing_helpers import fake_claude
 from tests._package_helpers import write_installed_package
 from tests.agl.isolated_runner import run_callable
 
@@ -414,6 +415,29 @@ def test_a_sandboxed_exec_is_confined_by_the_settings_files_and_ignores_run_conf
     ran = _forking(tmp_path)
 
     assert ran.code == 0, ran
+
+
+def test_allowed_agents_are_the_configured_ones(
+    tmp_path: Path, home: Path, demo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = fake_claude(tmp_path, monkeypatch)
+    _write(
+        home / ".agm" / "config.toml",
+        '[agent.claude]\nsandbox = "Disabled"\nmodel = "configured"\n',
+    )
+    _write(
+        demo / "tests" / "a.agl",
+        "import std/test::*\n"
+        "@test\n"
+        "def asks() -> unit =\n"
+        "  allow-real-agents()\n"
+        '  assert-eq(AgentClaude().ask::[text]("hello"), "cli reply\\n")\n',
+    )
+
+    ran = _forking(tmp_path)
+
+    assert ran.code == 0, ran
+    assert "--model configured" in calls.read_text()
 
 
 _USES_LIB = (

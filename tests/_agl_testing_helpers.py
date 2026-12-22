@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import textwrap
 from collections.abc import Callable
 from pathlib import Path
+
+import pytest
 
 from agnette.agent.spec_defaults import AgentSpecResolver
 from agnette.agl import PipelineDriver
@@ -17,6 +20,13 @@ from agnette.agl.runtime.test_sessions import RealAgents
 from agnette.core.record_log import read_records
 from agnette.sandbox.prepare import SandboxContext
 from tests._agl_helpers import agl_roots, unavailable_sandbox_context
+
+_CLAUDE = """#!{python}
+import sys
+print("cli reply")
+with open({log!r}, "a") as log:
+    log.write(" ".join(sys.argv[1:]).replace(chr(10), " ") + chr(10))
+"""
 
 
 def run_the_test(
@@ -70,6 +80,18 @@ program def main() -> unit =
     assert result.diagnostics == []
     assert result.error is not None
     assert result.error.type_name == "OutsideTestError"
+
+
+def fake_claude(directory: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Put a fake ``claude`` on ``PATH`` and return the log of its arguments."""
+    binaries = directory / "bin"
+    binaries.mkdir()
+    log = directory / "claude.log"
+    claude = binaries / "claude"
+    claude.write_text(_CLAUDE.format(python=sys.executable, log=str(log)))
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{binaries}{os.pathsep}{os.environ['PATH']}")
+    return log
 
 
 def _prepare(directory: Path, source: str) -> PreparedProgram:

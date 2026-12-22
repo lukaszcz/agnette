@@ -42,6 +42,7 @@ from agnette.agm.cli_support.exec_roots import (
     print_warnings,
     try_effective_exec_roots,
 )
+from agnette.agm.cli_support.real_agents import host_real_agents
 from agnette.agm.parser import exit_with_usage_error
 from agnette.config.context import ConfigContext, current_config_context
 from agnette.config.general import default_run_config
@@ -87,6 +88,8 @@ def run(args: TestArgs, *, warning_policy: "WarningPolicy | None" = None) -> Non
         run_config=default_run_config(),
     )
 
+    real_agents = host_real_agents(context)
+
     # Each file has its own roots, so their warnings repeat.
     reported: set[str] = set()
 
@@ -110,6 +113,7 @@ def run(args: TestArgs, *, warning_policy: "WarningPolicy | None" = None) -> Non
                 get_sandbox_context=lambda: sandbox,
                 resolve_agent_spec=None,
                 warning_policy=warning_policy,
+                real_agents=real_agents,
             ),
             prepare_rooted_entry(file, source, roots=roots, no_stdlib=args.no_stdlib),
         )
