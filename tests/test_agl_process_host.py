@@ -2533,6 +2533,42 @@ def test_a_started_termination_is_completed_by_later_waits_unless_abandoned(
     }
 
 
+def _wait_late_for_a_started_termination(workdir: Path, how: str) -> dict[str, Any]:
+    """Start a termination and, as its deadline nears, wait for it through *how*."""
+    ready, release, termed = _Gate(), _Gate(), _Gate()
+    grace = 40.0
+    with _host(grace=grace) as host:
+        info = host.fork(_stubborn(ready, release, termed), ())
+        ready.wait()
+        host.start_termination(info.id)
+        termed.wait()
+        clock = time.monotonic
+        with mock.patch.object(time, "monotonic", lambda: clock() + grace - 0.25):
+            started = time.perf_counter()
+            if how == "terminate":
+                host.terminate(info.id)
+            else:
+                host.end(Disposition.TERMINATE)
+            elapsed = time.perf_counter() - started
+        outcome = _show(host.outcome(info.id))
+    os.close(termed.write_fd)
+    return {"outcome": outcome, "sigterms": 1 + len(os.read(termed.read_fd, 16)), "took": elapsed}
+
+
+@pytest.mark.parametrize("how", ["terminate", "end"])
+def test_waiting_for_a_started_termination_keeps_its_signal_and_deadline(
+    tmp_path: Path, how: str
+) -> None:
+    report = run_callable(
+        _wait_late_for_a_started_termination, tmp_path, {"how": how}, timeout=RUN_TIMEOUT
+    ).value
+
+    assert report["outcome"] == ["E", None, signal.SIGKILL]
+    assert report["sigterms"] == 1
+    # A new deadline would be a whole grace period away.
+    assert report["took"] < 20.0
+
+
 def _host_session_grace(workdir: Path) -> dict[str, Any]:
     ready, gate = _Gate(), _Gate()
     host = HostSession(AgentDispatcherSessionHost(None), fallback_debug=lambda: False, grace=0.2)
