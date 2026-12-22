@@ -1,0 +1,43 @@
+@!doc("Fixtures shared by the tests of `devel`.")
+
+import std/env
+import std/fs
+import std/git
+import std/test::*
+
+@doc("""
+  Make the working directory a git repository on branch `main` with one commit.
+
+  Identity and signing are set in the repository, and git reads no other configuration for the
+  rest of the test.
+""")
+def init-repo() -> unit =
+  # An inherited repository location, as git hooks set, would redirect git away from here.
+  for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"] do
+    if env::hasenv(name) =>
+      env::unsetenv(name)
+  env::setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+  env::setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+  git::init(branch = Some("main"))
+  git::config::set("user.name", "Test")
+  git::config::set("user.email", "test@example.com")
+  git::config::set("commit.gpgsign", "false")
+  commit-file("README.md", "# Test repository\n") |> ignore
+
+@doc("Write `content` to `file`, commit it, and return the commit.")
+def commit-file(file: path, content: text) -> git::ref =
+  fs::write(file, content)
+  git::add([file])
+  git::commit("Change %{file}")
+
+@doc("Commit on a new branch `branch` and on the current one so that merging `branch` conflicts in `file`.")
+def diverge(branch: git::ref, file: path = "shared.txt") -> unit =
+  let base = git::branch::current().unwrap()
+  git::branch::create(branch)
+  git::checkout(branch)
+  commit-file(file, "theirs\n") |> ignore
+  git::checkout(base)
+  commit-file(file, "ours\n") |> ignore
+
+@doc("Return the prompts of `calls`, in order.")
+def prompts(calls: Calls[AgentCall]) -> array[text] = calls.all().map(.prompt)
