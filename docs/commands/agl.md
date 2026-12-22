@@ -518,7 +518,9 @@ the response for transport; the AgL result type is unchanged.
 
 - Pi, custom commands, unconstrained `json`, open dictionaries, and records with defaulted fields
   use schema instructions in the prompt.
-- All responses retain AgL validation and configured parse retries.
+- The agent may ignore the requested schema, so every response is validated by AgL. One that
+  does not match, including one without the envelope, gets the configured parse retries; a retry
+  spells the schema out in the prompt.
 - Text and unit results do not request a native schema.
 
 **Selecting the agent.** `ask` takes a typed `Agent` value as `agent`. Without one it uses the

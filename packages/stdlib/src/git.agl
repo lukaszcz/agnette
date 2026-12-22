@@ -594,6 +594,19 @@ scope GitInternals
   def no-rerere-staging() -> array[text] = ["-c", "rerere.autoUpdate=false"]
 
   @doc("""
+    Strip git's comments from the message of the commit in progress, so that a plain
+    `git commit --no-edit`, which keeps them, can conclude it too.
+  """)
+  def strip-message-comments(repo: path) -> unit =
+    let message = absolute-git-path(repo, "MERGE_MSG")
+    # A rebase using the apply backend has no such file.
+    if exists(message) =>
+      let file = shell-join([message])
+      let argv = scoped(repo, ["stripspace", "--strip-comments"])
+      let command = "text=$(git %{shell-join(argv)} < %{file}) && printf '%s\\n' \"$text\" > %{file}"
+      let _ = check(argv, exec(command, env = environment()))
+
+  @doc("""
     Run git with `args` for the operation `op` and classify the result.
 
     Exit 0 is `Completed` when `resuming`; otherwise `UpToDate` when `HEAD` did not move,
@@ -621,6 +634,7 @@ scope GitInternals
     else =>
       let paths = unmerged(repo)
       if not paths.is-empty() and fresh and operation(repo) == Some(op) =>
+        strip-message-comments(repo)
         Conflicted(paths)
       else =>
         fail-in(repo, pinned, res)
@@ -643,16 +657,15 @@ scope GitInternals
       outcome(op, repo, args, None, false)
 
   @doc("""
-    The configuration that git commands of `op` are run with, in place of the user's.
+    The configuration that replaying commits with `op`, or continuing `op`, overrides.
 
-    A merge or rebase commits with `commit.cleanup=scissors`: with no editing, that cleans up
-    whitespace, keeps `#` lines, and drops everything from git's scissors line on. The sequencer of
-    a cherry-pick or revert forces its own cleanup. A revert gets no `revert.reference` title.
+    Continuing a merge or rebase strips comments from the message, as the sequencer of a
+    cherry-pick or revert does anyway. A revert gets no `revert.reference` title.
   """)
   def config-of(op: Operation) -> array[text] =
     case op of
-      | Merging => ["-c", "commit.cleanup=scissors"]
-      | Rebasing => ["-c", "commit.cleanup=scissors"]
+      | Merging => ["-c", "commit.cleanup=strip"]
+      | Rebasing => ["-c", "commit.cleanup=strip"]
       | CherryPicking => []
       | Reverting => ["-c", "revert.reference=false"]
 
@@ -1239,12 +1252,11 @@ def clean(paths: array[path] = [], directories: bool = true, ignored: bool = fal
 
   `ff` says whether to fast-forward when possible (`Allow`), only fast-forward (`Only`), or always
   create a merge commit (`Never`); `message` is the merge commit's message, with whitespace cleaned
-  up. Its `#` lines are kept, also by `resume(Merging)` after a conflict. Fast-forward,
-  commit/squash, autostash and log-summary behavior is pinned against local configuration, including
-  `branch.<name>.mergeOptions`.
+  up. Fast-forward, commit/squash, autostash and log-summary behavior is pinned against local
+  configuration, including `branch.<name>.mergeOptions`.
 
-  A conflict leaves the merge in progress: resolve the paths, `add` them, and `resume(Merging)`, or
-  `abort(Merging)`.
+  A conflict leaves the merge in progress and drops `#` lines from its message: resolve the paths,
+  `add` them, and `resume(Merging)` or commit in any other way, or `abort(Merging)`.
 
   Raises `GitError` when `target` names no commit, `Only` cannot fast-forward, or git refuses, as
   for local changes the merge would overwrite or an operation already in progress. An error after
@@ -1257,7 +1269,7 @@ def merge(target: ref, ff: FastForward = Allow, message: Option[text] = None,
     | Only => "--ff-only"
     | Never => "--no-ff"
   var args = ["merge", "--no-edit", "--no-log", "--no-autostash", "--commit", "--no-squash",
-              "--cleanup=scissors", mode]
+              "--cleanup=whitespace", mode]
   message.each(fn(value: text) => args.concat!(["-m", value]))
   args.concat!(["--end-of-options", target])
   GitInternals::outcome(Merging, repo, args, Some(target), false)
@@ -1266,19 +1278,19 @@ def merge(target: ref, ff: FastForward = Allow, message: Option[text] = None,
   Replay the commits of the current branch that `onto` lacks on top of the commit `onto` names.
 
   Commits already in `onto` are dropped, and merge commits are flattened. Replayed messages get
-  whitespace cleanup and keep their `#` lines. A conflict leaves the rebase in progress: resolve
-  the paths, `add` them, and `resume(Rebasing)`, or `abort(Rebasing)`. Local configuration of
-  autostashing, the backend, ref updating, merge rebasing and message cleanup is overridden.
+  whitespace cleanup. A conflict leaves the rebase in progress: resolve the paths, `add` them, and
+  `resume(Rebasing)`, or `abort(Rebasing)`. Local configuration of autostashing, the backend, ref
+  updating, merge rebasing and message cleanup is overridden.
 
   Raises `GitError` when `onto` names no commit or git refuses, as for local changes or an operation
   already in progress. An error after the rebase started, as for an untracked file a replayed commit
   would overwrite, may leave it in progress; see `operation`.
 """)
 def rebase(onto: ref, repo: path = ".") -> Outcome =
-  let pins = ["-c", "rebase.updateRefs=false", "-c", "rebase.rebaseMerges=false"]
+  let pins = ["-c", "rebase.updateRefs=false", "-c", "rebase.rebaseMerges=false",
+              "-c", "commit.cleanup=whitespace"]
   let flags = ["rebase", "-q", "--merge", "--no-autostash", "--end-of-options", onto]
-  let args = pins.concat(GitInternals::config-of(Rebasing)).concat(flags)
-  GitInternals::outcome(Rebasing, repo, args, Some(onto), false)
+  GitInternals::outcome(Rebasing, repo, pins.concat(flags), Some(onto), false)
 
 @doc("""
   Apply the changes of `commits`, in order, as new commits on the current branch.
@@ -1355,10 +1367,7 @@ def abort(operation: Operation, repo: path = ".") -> unit =
   Returns `Completed` once it finishes, or `Conflicted` when paths are still unresolved or the next
   commit conflicts. A rebase drops a commit that the resolution emptied.
 
-  The message of a merge or rebase commit is whitespace-cleaned, keeping its `#` lines whatever
-  `commit.cleanup` says, but truncated at git's scissors line:
-  `# ------------------------ >8 ------------------------`. A merge that `merge` did not start
-  keeps the `# Conflicts:` comment lines git added.
+  The messages of the commits it makes lose their `#` lines, whatever `commit.cleanup` says.
 
   Raises `GitError` when `operation` is not in progress or git refuses, as for a cherry-pick or
   revert commit emptied by the resolution, which stays in progress to `abort`. `CherryPicking` and

@@ -622,7 +622,7 @@ agent still has the earlier prompts and replies:
 
 | The call's session | A retry sends |
 | ------------------ | ------------- |
-| continues a conversation: the default session, every explicit session, and every explicit-agent ask except through an `AgentCommand` without `%{SESSION_ID}` | a short follow-up containing only a category-based validation summary and a reminder to return valid JSON |
+| continues a conversation: the default session, every explicit session, and every explicit-agent ask except through an `AgentCommand` without `%{SESSION_ID}` | a short follow-up containing only a category-based validation summary, the JSON Schema if the first prompt did not spell it out, and a reminder to return valid JSON |
 | cannot continue: an explicit-agent ask through an `AgentCommand` without `%{SESSION_ID}` | the complete prompt again: the original prompt, its format instructions, the failed response, the validation summary, and the reminder |
 
 `%{SESSION_ID}` is the placeholder through which an `AgentCommand` command

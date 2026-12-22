@@ -38,7 +38,12 @@ from agnette.agent.session.protocol import (
     unsupported_operation,
 )
 from agnette.agent.spec import AgentClaude, AgentCodex, AgentCommand, AgentPi
-from agnette.agent.stream import ClaudeOutputStream, CodexOutputStream, decode_claude_stream_json
+from agnette.agent.stream import (
+    ClaudeOutputStream,
+    CodexOutputStream,
+    claude_schema_unmet,
+    decode_claude_stream_json,
+)
 from agnette.agent.transport import (
     AgentCallInfo,
     AgentOutputCallback,
@@ -165,6 +170,7 @@ class _CliPromptBackend(SandboxFixture):
         stdout_finalizer: Callable[[], None] | None = None,
         decode_stdout: Callable[[str], str] | None = None,
         reported_failure: Callable[[str], _ReportedFailure | None] | None = None,
+        schema_unmet: Callable[[str], bool] | None = None,
         stdout_to_file: bool = False,
         output_schema: str | None = None,
         interactive: bool = False,
@@ -172,8 +178,10 @@ class _CliPromptBackend(SandboxFixture):
         """Run one prepared prompt and translate process failures for sessions.
 
         *reported_failure* reads the failure an agent reported on stdout before
-        exiting nonzero; it replaces the stderr tail when present. *interactive*
-        hands the terminal to the agent, capturing nothing.
+        exiting nonzero; it replaces the stderr tail when present. *schema_unmet*
+        recognizes a nonzero exit that only reports an answer not matching
+        *output_schema*, which is decoded as a reply. *interactive* hands the
+        terminal to the agent, capturing nothing.
         """
         permission_mode = self._settings.permission_mode
         temp_files: list[Path] = []
@@ -235,7 +243,12 @@ class _CliPromptBackend(SandboxFixture):
                 ) from exc
             if stdout_finalizer is not None:
                 stdout_finalizer()
-            if failure := prompt_run_result_error(result):
+            failure = prompt_run_result_error(result)
+            if failure and not (
+                schema_unmet is not None
+                and failure.cause == "nonzero_exit"
+                and schema_unmet(result.stdout.text_or_note("agent output")[0])
+            ):
                 reported = (
                     reported_failure(result.stdout.text_or_note("agent output")[0])
                     if reported_failure is not None and failure.cause == "nonzero_exit"
@@ -403,6 +416,11 @@ class _SessionIdCliBackend(_CliPromptBackend, Generic[_SessionAgentT], ABC):
                     partial(_decode_claude_reply, structured=request.output_schema is not None)
                     if isinstance(session.agent, AgentClaude)
                     and (stdout_stream is not None or request.output_schema is not None)
+                    else None
+                ),
+                schema_unmet=(
+                    claude_schema_unmet
+                    if isinstance(session.agent, AgentClaude) and request.output_schema is not None
                     else None
                 ),
                 output_schema=request.output_schema,
@@ -652,16 +670,12 @@ class CodexCliSessionBackend(_CliPromptBackend):
             ) from exc
         if starting:
             session.session_id = turn.thread_id
-        if request.output_schema is not None:
-            try:
-                reply = unwrap_native_output(turn.reply)
-            except ValueError as exc:
-                raise _codex_ask_error(
-                    response, "protocol_failure", _ReportedFailure(str(exc))
-                ) from exc
-        else:
-            reply = turn.reply
-        return replace(response, content=reply)
+        return replace(
+            response,
+            content=(
+                turn.reply if request.output_schema is None else unwrap_native_output(turn.reply)
+            ),
+        )
 
     def chat(self, prompt: str) -> None:
         """Resume the thread in Codex's terminal UI.

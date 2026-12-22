@@ -7,7 +7,6 @@ from typing import cast
 
 from agnette.agent.spec import AgentClaude, AgentCodex, AgentSpec
 from agnette.util.decimal import reject_json_constant
-from agnette.util.text import quoted_excerpt
 from agnette.util.unicode import json_object_unique, loads_json
 
 
@@ -75,22 +74,21 @@ def _adapt(schema: dict[str, object]) -> dict[str, object] | None:
     return result
 
 
-def json_field(output: str, field: str) -> str:
-    """Extract a top-level JSON field without rounding numbers."""
+def json_field(output: str, field: str) -> str | None:
+    """Extract a top-level JSON field without rounding numbers.
+
+    Returns ``None`` when *output* is not an object holding *field*; raises
+    ``ValueError`` when it is not valid JSON or repeats a member name.
+    """
     # Leave numeric range validation to AgL so it can retry invalid answers.
-    try:
-        value = loads_json(
-            output,
-            parse_float=str,
-            parse_constant=reject_json_constant,
-            object_pairs_hook=json_object_unique,
-        )
-    except json.JSONDecodeError as exc:
-        raise ValueError(
-            f"Native structured output is not valid JSON ({exc.msg}): {quoted_excerpt(output)}"
-        ) from exc
+    value = loads_json(
+        output,
+        parse_float=str,
+        parse_constant=reject_json_constant,
+        object_pairs_hook=json_object_unique,
+    )
     if not isinstance(value, dict) or field not in value:
-        raise ValueError(f"Native structured output has no {field} field")
+        return None
     decoder = json.JSONDecoder()
     position = output.index("{") + 1
     while True:
@@ -105,5 +103,13 @@ def json_field(output: str, field: str) -> str:
 
 
 def unwrap_native_output(output: str) -> str:
-    """Extract the native response envelope."""
-    return json_field(output, "result")
+    """Extract the value from the native response envelope.
+
+    Agents do not always honour the requested schema: output without a valid
+    envelope is returned unchanged, for AgL to validate and retry.
+    """
+    try:
+        value = json_field(output, "result")
+    except ValueError:
+        return output
+    return output if value is None else value
