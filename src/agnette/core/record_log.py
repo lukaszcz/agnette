@@ -1,20 +1,22 @@
 """Append-only logs of length-framed records, shared by forked processes.
 
-A record a killed writer left incomplete is not part of its log.
+A header holds the number of records and the size of their frames, which follow it.
+Appending writes it last, so a record a killed writer left incomplete is not part of its log.
 """
 
 from __future__ import annotations
 
 import fcntl
 import os
-from collections.abc import Iterator
 from pathlib import Path
-from typing import BinaryIO
 
-__all__ = ["append_record", "read_records"]
+from agnette.core.fs import write_all
 
-# Bytes of the big-endian length that precedes each record.
-_LENGTH_SIZE = 8
+__all__ = ["append_record", "count_records", "read_records"]
+
+# Bytes of each big-endian number: the two of the header, and the length opening each frame.
+_NUMBER_SIZE = 8
+_HEADER_SIZE = 2 * _NUMBER_SIZE
 
 
 def append_record(path: Path, record: bytes) -> int:
@@ -23,40 +25,42 @@ def append_record(path: Path, record: bytes) -> int:
     The log is opened anew for every record: a lock on a descriptor inherited through a
     fork would not exclude the other process.
     """
-    with path.open("a+b") as log:
+    log = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    try:
         fcntl.flock(log, fcntl.LOCK_EX)
-        index = end = 0
-        for start, length in _complete_records(log):
-            index += 1
-            end = start + length
-        log.truncate(end)
-        log.write(len(record).to_bytes(_LENGTH_SIZE) + record)
-    return index
+        count, size = _read_header(log)
+        os.lseek(log, _HEADER_SIZE + size, os.SEEK_SET)
+        write_all(log, len(record).to_bytes(_NUMBER_SIZE), record)
+        header = (count + 1, size + _NUMBER_SIZE + len(record))
+        os.pwrite(log, b"".join(number.to_bytes(_NUMBER_SIZE) for number in header), 0)
+    finally:
+        os.close(log)
+    return count
 
 
 def read_records(path: Path) -> list[bytes]:
     """Return the records of the log at *path* in order; a missing log has none."""
-    records: list[bytes] = []
     try:
         with path.open("rb") as log:
             fcntl.flock(log, fcntl.LOCK_SH)
-            for start, length in _complete_records(log):
-                log.seek(start)
-                records.append(log.read(length))
+            count, _ = _read_header(log.fileno())
+            log.seek(_HEADER_SIZE)
+            return [log.read(int.from_bytes(log.read(_NUMBER_SIZE))) for _ in range(count)]
     except FileNotFoundError:
-        pass
-    return records
+        return []
 
 
-def _complete_records(log: BinaryIO) -> Iterator[tuple[int, int]]:
-    """Yield the offset and length of every complete record's payload, reading headers only."""
-    size = os.fstat(log.fileno()).st_size
-    end = 0
-    while end + _LENGTH_SIZE <= size:
-        log.seek(end)
-        length = int.from_bytes(log.read(_LENGTH_SIZE))
-        start = end + _LENGTH_SIZE
-        end = start + length
-        if end > size:
-            return
-        yield start, length
+def count_records(path: Path) -> int:
+    """Return the number of records of the log at *path*; a missing log has none."""
+    try:
+        with path.open("rb") as log:
+            fcntl.flock(log, fcntl.LOCK_SH)
+            return _read_header(log.fileno())[0]
+    except FileNotFoundError:
+        return 0
+
+
+def _read_header(log: int) -> tuple[int, int]:
+    """Return the number of records of *log* and the size of their frames, 0 if never written."""
+    header = os.pread(log, _HEADER_SIZE, 0)
+    return int.from_bytes(header[:_NUMBER_SIZE]), int.from_bytes(header[_NUMBER_SIZE:])

@@ -11,7 +11,7 @@ from agl import AglException, array, nominals, runtime, transfer
 from agnette.agl.runtime.boundary import decode_boundary_value
 from agnette.agl.runtime.test_context import EffectKind, TestContext
 from agnette.agl.semantics.values import FunctionValue
-from agnette.core.record_log import append_record, read_records
+from agnette.core.record_log import append_record, count_records, read_records
 
 Calls = nominals.std.test.Calls
 OutsideTestError = nominals.std.test.OutsideTestError
@@ -40,6 +40,10 @@ def new_log() -> object:
 
 def append(log: str, call: object) -> int:
     return append_record(Path(log), transfer.dumps(call))
+
+
+def count(log: str) -> int:
+    return count_records(Path(log))
 
 
 def entries(log: str) -> object:

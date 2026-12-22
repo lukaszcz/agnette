@@ -28,7 +28,7 @@ record Calls[C]
   log: text
 
 @doc("Return the number of calls.")
-def Calls::size[C](self) -> int = self.all().size()
+def Calls::size[C](self) -> int = TestInternals::count(self.log)
 
 @doc("Return the calls.")
 def Calls::all[C](self) -> array[C] = TestInternals::entries(self.log)
@@ -87,6 +87,9 @@ scope TestInternals
 
   @doc("Append `call` to `log` and return its index.")
   extern def append[C](log: text, call: C) -> int
+
+  @doc("Return the number of calls of `log`.")
+  extern def count(log: text) -> int
 
   @doc("Return the calls of `log`.")
   extern def entries[C](log: text) -> array[C]

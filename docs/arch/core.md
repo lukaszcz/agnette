@@ -23,7 +23,7 @@ Subprocess work goes through `core/process.py`: terminal-inheriting, foreground,
 
 ## Record Logs
 
-`core/record_log.py` appends length-framed records to a file under an exclusive lock, so forked processes can share one log.
+`core/record_log.py` appends length-framed records to a file under an exclusive lock, so forked processes can share one log; a header makes appending and counting independent of its length.
 
 ## Startup
 
