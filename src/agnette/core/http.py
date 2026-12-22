@@ -22,13 +22,14 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, cast
-from urllib.parse import urlsplit
+from typing import Literal, Protocol, cast
+from urllib.parse import parse_qsl, urlsplit
 
 import requests
 import requests.auth
 import requests.cookies
 import requests.exceptions
+import requests.structures
 import requests.utils
 import urllib3.exceptions
 
@@ -101,6 +102,34 @@ _TEXT_CHARSETS: frozenset[str] = frozenset(
         "ascii",
     }
 )
+
+
+class _Received(Protocol):
+    """What receiving a body reads of a ``requests.Response``."""
+
+    @property
+    def status_code(self) -> int: ...
+    @property
+    def headers(self) -> Mapping[str, str]: ...
+    @property
+    def url(self) -> str: ...
+    @property
+    def content(self) -> bytes: ...
+    def iter_content(self, chunk_size: int) -> Iterator[bytes]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _Reply:
+    """A response decided locally, its body at hand."""
+
+    status_code: int
+    headers: Mapping[str, str]
+    url: str
+    content: bytes
+
+    def iter_content(self, chunk_size: int) -> Iterator[bytes]:
+        for start in range(0, len(self.content), chunk_size):
+            yield self.content[start : start + chunk_size]
 
 
 class _NoNetrcAuth(requests.auth.AuthBase):
@@ -313,7 +342,7 @@ def resolve_charset(content_type: str | None) -> str:
     return charset.strip("'")
 
 
-def _response_headers(response: requests.Response) -> dict[str, str]:
+def _response_headers(response: _Received) -> dict[str, str]:
     """Lowercase *response*'s header names; ``requests`` already joins repeats with ``", "``."""
     return {name.lower(): value for name, value in response.headers.items()}
 
@@ -375,34 +404,10 @@ def perform(
     streamed. A caller bounding the connect phase by something other than the
     transport's own timeout releases that bound here.
     """
-    _validate_method(spec.method)
-    headers = _headers_for(spec)
-    _validate_headers(headers)
-    rendered_cookies = _validate_cookies(spec.cookies)
-    existing_cookies = "; ".join(
-        headers.pop(name) for name in tuple(headers) if name.lower() == "cookie"
-    )
-    if existing_cookies:
-        headers["Cookie"] = existing_cookies
-    if rendered_cookies:
-        headers["Cookie"] = (
-            f"{existing_cookies}; {rendered_cookies}" if existing_cookies else rendered_cookies
-        )
-    caller_cookie_header = headers.get("Cookie", "")
-    timeout = None if spec.timeout_seconds is None else (spec.timeout_seconds, spec.timeout_seconds)
     started = time.monotonic()
+    prepared, _ = _prepare(session, spec)
+    timeout = None if spec.timeout_seconds is None else (spec.timeout_seconds, spec.timeout_seconds)
     try:
-        request = requests.Request(
-            method=spec.method,
-            url=spec.url,
-            params=spec.params,
-            headers=headers,
-            data=spec.body,
-            auth=spec.auth if isinstance(spec.auth, tuple) else None,
-        )
-        prepared = session.prepare_request(request)
-        prepared.method = spec.method
-        session.track_caller_cookies(prepared, caller_cookie_header)
         settings = session.merge_environment_settings(prepared.url, {}, True, spec.verify_tls, None)
         with _insecure_warning_suppressed(spec.verify_tls):
             response = session.send(
@@ -438,6 +443,103 @@ def perform(
     )
 
 
+def _prepare(
+    session: _Session, spec: RequestSpec
+) -> tuple[requests.PreparedRequest, dict[str, str]]:
+    """Check *spec* and prepare it; return the request and the headers *spec* gives it."""
+    _validate_method(spec.method)
+    headers = _headers_for(spec)
+    _validate_headers(headers)
+    rendered_cookies = _validate_cookies(spec.cookies)
+    existing_cookies = "; ".join(
+        headers.pop(name) for name in tuple(headers) if name.lower() == "cookie"
+    )
+    if existing_cookies:
+        headers["Cookie"] = existing_cookies
+    if rendered_cookies:
+        headers["Cookie"] = (
+            f"{existing_cookies}; {rendered_cookies}" if existing_cookies else rendered_cookies
+        )
+    try:
+        request = requests.Request(
+            method=spec.method,
+            url=spec.url,
+            params=spec.params,
+            headers=headers,
+            data=spec.body,
+            auth=spec.auth if isinstance(spec.auth, tuple) else None,
+        )
+        prepared = session.prepare_request(request)
+        session.get_adapter(prepared.url)  # rejects a scheme nothing can send
+    except requests.exceptions.RequestException as exc:
+        raise _classify(exc, session) from exc
+    prepared.method = spec.method
+    session.track_caller_cookies(prepared, headers.get("Cookie", ""))
+    return prepared, headers
+
+
+@dataclass(frozen=True, slots=True)
+class OutgoingRequest:
+    """What :func:`perform` would send: the given headers and the whole query."""
+
+    headers: dict[str, str]
+    params: list[tuple[str, str]]
+
+
+def outgoing(session: _Session, spec: RequestSpec) -> OutgoingRequest:
+    """Describe *spec* without sending it, raising as :func:`perform` does for an invalid one.
+
+    Header names are lowercased.
+    """
+    prepared, headers = _prepare(session, spec)
+    query = urlsplit(prepared.url).query
+    return OutgoingRequest(
+        headers={name.lower(): value for name, value in headers.items()},
+        params=parse_qsl(query, keep_blank_values=True),
+    )
+
+
+def receive_reply(
+    spec: RequestSpec,
+    *,
+    status: int,
+    headers: Mapping[str, str],
+    text: str,
+    url: str,
+    method: str,
+    cookies: dict[str, str],
+    elapsed: float,
+) -> StreamedResponse:
+    """Receive a response decided locally as :func:`perform` receives one from a server.
+
+    Header names are lowercase. *text* travels in the charset *headers* declare, or in UTF-8 when
+    that cannot carry it.
+    """
+    response = _Reply(
+        status, requests.structures.CaseInsensitiveDict(headers), url, _encode(text, headers)
+    )
+    body = _consume(response, spec.receive, method)
+    return StreamedResponse(
+        status=status,
+        headers=_response_headers(response),
+        text=body.text,
+        body_bytes=body.byte_count,
+        url=url,
+        method=method,
+        cookies=cookies,
+        elapsed=elapsed,
+        body_sha256=body.sha256,
+    )
+
+
+def _encode(text: str, headers: Mapping[str, str]) -> bytes:
+    """Encode *text* in the charset lowercase *headers* declare, else in UTF-8."""
+    try:
+        return text.encode(resolve_charset(headers.get("content-type")))
+    except (LookupError, ValueError):
+        return text.encode("utf-8")
+
+
 def _headers_for(spec: RequestSpec) -> dict[str, str]:
     """Merge the content type and a string-rendered auth into *spec*'s headers."""
     headers = dict(spec.headers)
@@ -457,7 +559,7 @@ class _Body:
     sha256: str = ""
 
 
-def _consume(response: requests.Response, receive: ReceiveSpec, method: str) -> _Body:
+def _consume(response: _Received, receive: ReceiveSpec, method: str) -> _Body:
     """Stream *response*'s body per *receive*.
 
     A ``HEAD`` response body is never read, regardless of *receive*: a server
@@ -487,7 +589,7 @@ def _consume(response: requests.Response, receive: ReceiveSpec, method: str) -> 
     return _Body(text=text, byte_count=len(data))
 
 
-def _save(response: requests.Response, receive: Save) -> _Body:
+def _save(response: _Received, receive: Save) -> _Body:
     """Stream *response*'s body to *receive*'s path, digesting and capping it as it goes.
 
     The cap is enforced on the way in, so the atomic write is abandoned --

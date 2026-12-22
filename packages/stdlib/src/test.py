@@ -30,6 +30,10 @@ def install(kind: str, handler: object) -> None:
     _tests().install(EffectKind(kind), function)
 
 
+def allow(kind: str) -> None:
+    _tests().allow(EffectKind(kind))
+
+
 def new_log() -> object:
     return Calls(log=str(_tests().new_log()))
 

@@ -61,6 +61,9 @@ scope TestInternals
   @doc("Fake effects of `kind` with `handler` until the test ends.")
   extern def install[H](kind: text, handler: H) -> unit
 
+  @doc("Perform effects of `kind` for real until the test ends.")
+  extern def allow(kind: text) -> unit
+
   @extern-name("new_log")
   @doc("Create the empty log of one fake.")
   extern def new-log[C]() -> Calls[C]

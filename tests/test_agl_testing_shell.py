@@ -344,7 +344,7 @@ assert-eq(calls.all().map(.command), ["absolute"])
     source = _check(body, header="import std/errors::EncodingError\n")
     monkeypatch.chdir(os.fsdecode(directory))
 
-    assert _run(tmp_path, source) == (None, [])
+    assert run_the_test(tmp_path, source) == (None, [])
 
 
 def test_a_handler_is_called_without_a_location(tmp_path: Path) -> None:

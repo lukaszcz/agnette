@@ -90,6 +90,10 @@ class TestContext:
         """Fake effects of *kind* with *handler*, replacing how they were handled."""
         self._states[kind] = handler
 
+    def allow(self, kind: EffectKind) -> None:
+        """Let effects of *kind* through, replacing how they were handled."""
+        self._states[kind] = EffectState.REAL
+
     def handler(self, kind: EffectKind) -> FunctionValue | None:
         """Return the handler faking effects of *kind* now, if one does."""
         state = self._state(kind)
