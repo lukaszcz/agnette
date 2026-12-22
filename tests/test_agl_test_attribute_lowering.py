@@ -140,42 +140,60 @@ def test_an_empty_case_array_is_accepted(tmp_path: Path) -> None:
     assert _elements(executable, "check") == []
 
 
-@pytest.mark.parametrize(
-    ("replacement", "expected"),
-    [
-        ("def check(n: int) -> unit = ()\n", None),
-        ("@test\ndef check() -> unit = ()\n", None),
-        ("@test\n@cases([3])\ndef check(n: int) -> unit = ()\n", [IntValue(3)]),
-    ],
-)
-def test_a_warm_module_cache_follows_a_change_of_test_attributes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    replacement: str,
-    expected: list[Value] | None,
-) -> None:
-    original = "@test\n@cases([1, 2])\ndef check(n: int) -> unit = ()\n"
-    served: list[object] = []
+@pytest.fixture
+def served(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Record every entry the lowered-module cache serves, with no artifact retained yet."""
+    entries: list[object] = []
     load = module_cache.load
 
     def spy(key: bytes) -> object:
-        served.append(loaded := load(key))
-        return loaded
+        entries.append(entry := load(key))
+        return entry
 
     monkeypatch.setattr(module_cache, "load", spy)
     artifact_cache.clear_retained_artifacts()
-    assert _elements(_lower(tmp_path, original), "check") == [IntValue(1), IntValue(2)]
+    return entries
 
+
+def _lower_warm(tmp_path: Path, library: str, served: list[object]) -> ExecutableProgram:
+    """Lower *library* cold, then again from the disk cache alone."""
+    _lower(tmp_path, library)
     artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
     served.clear()
-    assert _elements(_lower(tmp_path, original), "check") == [IntValue(1), IntValue(2)]
-    assert any(loaded is not None for loaded in served)
+    executable = _lower(tmp_path, library)
+    assert any(entry is not None for entry in served)
+    return executable
+
+
+def test_a_warm_module_cache_keeps_case_values_at_the_parameter_type(
+    tmp_path: Path, served: list[object]
+) -> None:
+    library = "let ints = [1, 2]\n\n@test\n@cases(ints)\ndef check(n: decimal) -> unit = ()\n"
+
+    values = _elements(_lower_warm(tmp_path, library, served), "check")
+
+    assert [type(value) for value in values] == [DecimalValue, DecimalValue]
+    assert values == [DecimalValue(Decimal(1)), DecimalValue(Decimal(2))]
+
+
+@pytest.mark.parametrize(
+    ("replacement", "expected"),
+    [
+        ("def check(n: int) -> unit = ()\n", {}),
+        ("@test\ndef check() -> unit = ()\n", {"check": None}),
+        ("@test\n@cases([3])\ndef check(n: int) -> unit = ()\n", {"check": [IntValue(3)]}),
+    ],
+)
+def test_a_warm_module_cache_follows_a_change_of_test_attributes(
+    tmp_path: Path, served: list[object], replacement: str, expected: dict[str, list[Value] | None]
+) -> None:
+    original = "@test\n@cases([1, 2])\ndef check(n: int) -> unit = ()\n"
+    warm = _lower_warm(tmp_path, original, served)
+    assert _elements(warm, "check") == [IntValue(1), IntValue(2)]
 
     changed = _lower(tmp_path, replacement)
 
-    if expected is not None:
-        assert _elements(changed, "check") == expected
-    elif replacement.startswith("@test"):
-        assert _tests(changed) == {"check": None}
-    else:
-        assert _tests(changed) == {}
+    assert {
+        name: None if cases is None else _evaluate(changed, cases)
+        for name, cases in _tests(changed).items()
+    } == expected

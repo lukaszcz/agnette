@@ -18,7 +18,7 @@ from agnette.packages.discipline import (
     validate_archive_package,
     validate_package,
 )
-from agnette.packages.layout import MODULE_TREE_DIRNAME
+from agnette.packages.layout import MODULE_TREE_DIRNAME, TEST_TREE_DIRNAME
 from agnette.packages.manifest import (
     CommandSpec,
     DependencySpec,
@@ -99,6 +99,15 @@ class TestPackageDiscipline:
 
         with pytest.raises(DisciplineError, match="main.agl"):
             validate_package(package)
+
+    def test_accepts_a_test_in_the_test_tree(self, tmp_path: Path) -> None:
+        package = _custom_package(tmp_path)
+        (package.module_root / "main.agl").write_text("def value() -> int = 1\n")
+        tests = package.root / TEST_TREE_DIRNAME
+        tests.mkdir()
+        (tests / "checks.agl").write_text("@test\ndef check() -> unit = ()\n")
+
+        validate_package(package, include_tests=True)
 
     def test_rejects_a_test_in_an_archived_module(self) -> None:
         modules = {f"{MODULE_TREE_DIRNAME}/main.agl": "@test\ndef check() -> unit = ()\n"}
