@@ -6,14 +6,15 @@ import contextlib
 import json
 import os
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from enum import Enum, StrEnum
 from pathlib import Path
 from typing import TypedDict, cast
 
 from agnette.agl.ir.builtin_nominals import BuiltinNominals
-from agnette.agl.ir.ids import Location
+from agnette.agl.ir.ids import Location, SourceId
+from agnette.agl.ir.program import SourceFile
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.boundary import AglException
 from agnette.agl.runtime.externs import active_call_location
@@ -69,7 +70,7 @@ _REFUSALS = {
 class RefusalSite(TypedDict):
     """Where a refused effect was performed."""
 
-    module: str
+    source: str  # the display name of its source file
     line: int
     column: int  # 1-based
 
@@ -96,6 +97,7 @@ class TestContext:
     """
 
     _nominals: BuiltinNominals
+    _sources: Mapping[SourceId, SourceFile]
     _user_site: Callable[[Location | None], tuple[Location | None, ModuleId | None]]
     _invoke: Callable[[FunctionValue, tuple[Value, ...], Location | None], Value]
 
@@ -108,11 +110,13 @@ class TestContext:
         self,
         *,
         nominals: BuiltinNominals,
+        sources: Mapping[SourceId, SourceFile],
         user_site: Callable[[Location | None], tuple[Location | None, ModuleId | None]],
         invoke: Callable[[FunctionValue, tuple[Value, ...], Location | None], Value],
     ) -> None:
-        """Take the running program's exception identities, location attribution and calls."""
+        """Take the running program's exception identities, sources, call sites and calls."""
         self._nominals = nominals
+        self._sources = sources
         self._user_site = user_site
         self._invoke = invoke
 
@@ -193,11 +197,15 @@ class TestContext:
 
         *location* is where the effect is performed; by default, the active extern call.
         """
-        site, module = self._user_site(location or active_call_location())
+        site, _ = self._user_site(location or active_call_location())
         place: RefusalSite | None = (
             None
-            if site is None or module is None
-            else {"module": module.display(), "line": site.start_line, "column": site.start_col}
+            if site is None
+            else {
+                "source": self._sources[site.source_id].display_name,
+                "line": site.start_line,
+                "column": site.start_col,
+            }
         )
         record: Refusal = {"kind": kind, "message": message, "location": place}
         append_record(self._blocked_log, json.dumps(record).encode())

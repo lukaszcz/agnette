@@ -352,6 +352,7 @@ def test_a_handler_is_called_without_a_location(tmp_path: Path) -> None:
     handler = IrClosureValue(FunctionId(0), ())
     context.bind(
         nominals=NO_BUILTIN_DECLARATIONS,
+        sources={},
         user_site=lambda location: (None, None),
         invoke=lambda function, args, location: TextValue(f"{location}"),
     )

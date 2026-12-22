@@ -10,6 +10,7 @@ import contextlib
 import errno
 import io
 import os
+import re
 import select
 import shutil
 import signal
@@ -877,6 +878,6 @@ def test_a_blocked_effect_is_placed_as_exceptions_are(tmp_path: Path, module: st
 
     report = _run(tmp_path, files, "suite.agl")["report"]
 
-    blocked = next(line for line in report.splitlines() if "blocked effect" in line)
-    assert ("suite.agl:2:" if module == "entry" else "helper:2:") in blocked
-    assert "<entry>" not in blocked
+    raised, blocked = (line for line in report.splitlines() if "is blocked" in line)
+    [place] = re.findall(r"\S+\.agl:2:\d+", raised)
+    assert place in blocked

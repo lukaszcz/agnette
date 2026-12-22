@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.diagnostics import Diagnostic
-from agnette.agl.modules.ids import ENTRY_DISPLAY
 from agnette.agl.runtime.process_records import Ended, Failed
 from agnette.agl.runtime.test_context import EffectKind, Refusal, RefusalSite
 from agnette.agl.syntax.spans import SourceSpan
@@ -135,19 +134,19 @@ def test_refused_effects_are_listed_with_their_locations(project: Path) -> None:
         Refusal(
             kind=EffectKind.AGENT,
             message="no agents",
-            location=RefusalSite(module="helper", line=4, column=9),
+            location=RefusalSite(source=str(project / "helper.agl"), line=4, column=9),
         ),
         Refusal(
             kind=EffectKind.SHELL,
             message="no commands",
-            location=RefusalSite(module=ENTRY_DISPLAY, line=2, column=3),
+            location=RefusalSite(source=str(project / "a.agl"), line=2, column=3),
         ),
         Refusal(kind=EffectKind.HTTP, message="no requests", location=None),
     )
 
     text = _report(Verdict(_run(project / "a.agl"), Status.FAILED, 0.1, blocked=blocked))
 
-    assert "no agents" in text and "helper:4:9" in text
+    assert "no agents" in text and "helper.agl:4:9" in text and str(project) not in text
     assert "no commands" in text and "a.agl:2:3" in text
     assert "no requests" in text
 

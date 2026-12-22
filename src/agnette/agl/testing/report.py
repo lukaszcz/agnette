@@ -5,10 +5,10 @@ from __future__ import annotations
 import shlex
 from collections import Counter
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TextIO
 
 from agnette.agl.diagnostics import format_diagnostic
-from agnette.agl.modules.ids import ENTRY_DISPLAY
 from agnette.agl.testing.runner import (
     Compilation,
     Failure,
@@ -100,10 +100,8 @@ class TextReport:
             for refusal in verdict.blocked:
                 text = f"blocked effect: {refusal['message']}"
                 if (site := refusal["location"]) is not None:
-                    module = site["module"]
-                    if module == ENTRY_DISPLAY:
-                        module = display_path(verdict.run.file)
-                    text += f" (at {module}:{site['line']}:{site['column']})"
+                    source = display_path(Path(site["source"]))
+                    text += f" (at {source}:{site['line']}:{site['column']})"
                 lines.extend(_indented(text))
         if verdict.output:
             lines.append(f"{_INDENT}output:")

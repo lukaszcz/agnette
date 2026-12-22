@@ -482,6 +482,7 @@ class IrInterpreter:
         if self._host.tests is not None:
             self._host.tests.bind(
                 nominals=program.builtin_nominals,
+                sources=program.sources,
                 user_site=self._user_site,
                 invoke=self._invoke_crossed_function,
             )
