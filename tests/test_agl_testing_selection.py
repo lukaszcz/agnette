@@ -87,11 +87,32 @@ class TestFiles:
             ),
         )
         _write(root / "dir" / "helper.agl", "def helper() -> unit = ()\n")
-        _write(root / "dir" / "program.agl", "@test\nprogram def main() -> unit = ()\n")
-        _write(root / "dir" / "record.agl", "@test\nrecord R\n  x: int\n")
+        _write(root / "dir" / "documented.agl", '@doc("@test")\ndef test() -> unit = ()\n')
         _write(root / "dir" / "notes.txt")
 
         assert _files(root, "dir") == kept
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "@test\nprogram def main() -> unit = ()\n",
+            "@test\nextern def f() -> unit\n",
+            "@test\nrecord R\n  x: int\n",
+            "record R\n  @test\n  x: int\n",
+            "def f(@test x: int) -> unit = ()\n",
+            "trait Show[T]\n  @test\n  def show(x: T) -> text\n",
+            'instance Show[int]\n  @test\n  def show(x: int) -> text = ""\n',
+            "scope s\n  @test\n  let x = 1\nend s\n",
+            "def f() -> unit =\n  @test\n  let x = 1\n  ()\n",
+            "@!test\ndef f() -> unit = ()\n",
+        ],
+    )
+    def test_misplaced_test_is_kept_to_be_reported(self, root: Path, source: str) -> None:
+        file = _write(root / "dir" / "a.agl", source)
+        _write(root / "dir" / "a.py", "")
+
+        assert _files(root, "dir") == (file,)
+        assert _files(root, "dir/a.agl") == (file,)
 
     def test_directory_files_are_ordered_by_path(self, root: Path) -> None:
         nested = _write(root / "dir" / "a" / "z.agl")

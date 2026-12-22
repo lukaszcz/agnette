@@ -107,7 +107,6 @@ from agnette.agl.zones import ParamZone
 from agnette.util.text import one_of, quoted
 
 __all__ = [
-    "declares_test",
     "module_allow_regions",
     "module_allowed_names",
     "recognize_attributes",
@@ -266,28 +265,18 @@ def recognize_program_registration(
     )
 
 
-def declares_test(node: FuncDef) -> bool:
-    """Whether *node* is a ``def`` form ``@test`` admits and carries it.
-
-    Whether *node* is a method, which also rules a test out, is the caller's to say.
-    """
-    return _function_target(node) in BUILTIN_ATTRIBUTES[TEST_ATTRIBUTE].targets and any(
-        attribute.name == TEST_ATTRIBUTE for attribute in node.attributes
-    )
-
-
 def resolvable_case_expression(node: FuncDef) -> Expr | None:
     """Return the ``@cases`` expression of *node* for scope to resolve, if it has one.
 
-    ``None`` unless *node* is a ``def`` form ``@cases`` admits,
-    :func:`declares_test`, and carries ``@cases`` once with exactly one positional argument.
+    ``None`` unless *node* is a ``def`` form ``@cases`` admits, carries
+    ``@test``, and carries ``@cases`` once with exactly one positional argument.
     Whether *node* is a method, which also rules a test out, is the caller's to
     say. A ``@cases`` this rejects is left for recognition to report, ahead of
     anything wrong with the names in it.
     """
     if _function_target(node) not in BUILTIN_ATTRIBUTES[CASES_ATTRIBUTE].targets:
         return None
-    if not declares_test(node):
+    if all(attribute.name != TEST_ATTRIBUTE for attribute in node.attributes):
         return None
     match [attribute for attribute in node.attributes if attribute.name == CASES_ATTRIBUTE]:
         case [Attribute(args=(expression,), keyed_args=())]:

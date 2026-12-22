@@ -10,11 +10,12 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from agnette.agl.attributes import TEST_ATTRIBUTE
 from agnette.agl.diagnostics import AglError
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.modules.loader import load_parsed_module
-from agnette.agl.scope.attributes import declares_test
-from agnette.agl.syntax.nodes import FuncDef, static_items
+from agnette.agl.syntax.nodes import Attribute
+from agnette.agl.syntax.visitor import walk
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.core import fs
 from agnette.core.path import display_path
@@ -72,11 +73,11 @@ def resolve_targets(
     """Resolve the command-line targets *texts* to the files they name.
 
     Without any, the tests of the package at *package_root* (the one containing *cwd*)
-    are the target. A directory names the files under it that declare a test or do not
+    are the target. A directory names the files under it that carry ``@test`` or do not
     parse, in path order; a package directory, those under its ``tests/``.
 
     Raises ``TargetError`` for no target outside a package, a malformed target, a target
-    that is neither a directory nor an ``.agl`` file, and a named file without tests.
+    that is neither a directory nor an ``.agl`` file, and a named file without ``@test``.
     """
     if texts:
         return tuple(_resolve(text, cwd) for text in texts)
@@ -163,12 +164,20 @@ def _search(directory: Path) -> tuple[Path, ...]:
 
 
 def _may_hold_tests(file: Path) -> bool:
-    """Whether *file* declares a test, or does not load so that compiling it must say why."""
+    """Whether compiling *file* is needed to find its tests or to report what is wrong with it.
+
+    So it is when the file does not load, or anything in it carries ``@test``, misplaced
+    or not.
+    """
     try:
         program = load_parsed_module(ENTRY_ID, file.resolve()).program
     except AglError:
         return True
-    return any(
-        isinstance(item, FuncDef) and declares_test(item)
-        for item in static_items(program.body.items)
-    )
+    marked: list[Attribute] = []
+
+    def collect(node: object) -> None:
+        if isinstance(node, Attribute) and node.name == TEST_ATTRIBUTE:
+            marked.append(node)
+
+    walk(program, collect)
+    return bool(marked)
