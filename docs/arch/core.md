@@ -19,7 +19,7 @@ Subprocess work goes through `core/process.py`: terminal-inheriting, foreground,
 
 ## Filesystem, TOML, and Dotenv I/O
 
-`core/fs.py` is the dry-run-aware filesystem interface. `toml.py` reads through the stdlib parser and edits round-trip, so updating one key preserves the rest of a file. `dotenv.py` writes dotenv files (reads live in `env.py`). Its atomic writes go through one byte-writer, shared with streamed destinations such as HTTP downloads.
+`core/fs.py` is the dry-run-aware filesystem interface. `toml.py` reads through the stdlib parser and edits round-trip, so updating one key preserves the rest of a file; its one config loader also expands environment references ([config.md](config.md)). `dotenv.py` writes dotenv files (reads live in `env.py`). Its atomic writes go through one byte-writer, shared with streamed destinations such as HTTP downloads.
 
 ## Record Logs
 
@@ -43,7 +43,7 @@ Package companions run in AgM's own interpreter. `core/pyenv.py` classifies PEP 
 
 ## Generic Utilities
 
-`util/` is a dependency-free leaf usable from any layer: graph algorithms, Unicode scalar-text rules, message wording, the AgL identifier grammar, `%{name}` interpolation, a conservative POSIX shell quote-state scan, `ContextVar` scoping, a safe recursion-limit raise, and the pinned AgL decimal context.
+`util/` is a dependency-free leaf usable from any layer: graph algorithms, Unicode scalar-text rules, message wording, the AgL identifier grammar, `%{name}` interpolation, `$NAME` environment references, a conservative POSIX shell quote-state scan, `ContextVar` scoping, a safe recursion-limit raise, and the pinned AgL decimal context.
 
 ## Code Entry Points
 

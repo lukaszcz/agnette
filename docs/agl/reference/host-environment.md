@@ -226,8 +226,12 @@ by-point = { "Point(x = 1, y = 2)" = "a" }
       (else the invocation directory when that path does not exist; a package
       manifest's against its package root, likewise), a CLI or environment
       value against the invocation directory.
-    - A configured value also expands `%{VAR}` and a leading `~`, as a
-      path-valued config field does.
+    - A configured value also expands a leading `~`, as a path-valued config
+      field does.
+
+Every string in a config file, whatever its parameter's type, first expands
+`$VAR` and `${VAR}`, to the value `%${VAR}` has in the program
+([Environment variables](../../commands/config.md#environment-variables)).
 
 ### Unicode
 

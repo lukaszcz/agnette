@@ -1745,6 +1745,18 @@ def test_an_edited_editable_source_command_is_seen_by_a_later_read(tmp_path: Pat
     assert "tools review" not in commands
 
 
+def test_package_pins_follow_the_environment_they_expand_from(tmp_path: Path) -> None:
+    config_dir = tmp_path / ".agm"
+    config_dir.mkdir()
+    (config_dir / "config.toml").write_text('[packages]\nalpha = "$ALPHA"\n', encoding="utf-8")
+
+    for version in ("1.0.0", "2.0.0"):
+        pins = load_package_pins(
+            home=tmp_path / "home", proj_dir=None, cwd=tmp_path, env={"ALPHA": version}
+        )
+        assert pins == {"alpha": semver.Version.parse(version)}
+
+
 def test_package_pins_are_read_again_after_their_config_layer_changes(tmp_path: Path) -> None:
     project = tmp_path / "project"
     config = project / "config"

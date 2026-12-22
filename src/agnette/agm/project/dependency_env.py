@@ -25,12 +25,13 @@ from agnette.core.toml import (
     TomlFileError,
     dumps_toml,
     empty_toml_doc,
+    load_config_toml,
     load_toml_doc,
-    load_toml_file,
     parse_toml_doc,
     set_toml_table_value,
     toml_dict,
 )
+from agnette.util.env_refs import escape_env_refs
 
 
 def current_config_branch(
@@ -71,9 +72,7 @@ def read_deps_table(config_file: Path) -> dict[str, str]:
     Raises ``OSError`` or :exc:`~agnette.core.toml.TomlFileError` if the file is
     unreadable or malformed, consistent with ``load_dependency_toml_env``.
     """
-    if not config_file.is_file():
-        return {}
-    deps_table = toml_dict(load_toml_file(config_file).get("deps"))
+    deps_table = toml_dict(load_config_toml(config_file).get("deps"))
     result: dict[str, str] = {}
     for dep_name, dep_branch in deps_table.items():
         if isinstance(dep_branch, str) and dep_branch:
@@ -126,7 +125,7 @@ def _set_toml_deps_value(content: str, dep_name: str, dep_branch: str) -> str:
     """Set *dep_name* = *dep_branch* in ``[deps]``, preserving formatting and comments."""
 
     doc = parse_toml_doc(content) if content.strip() else empty_toml_doc()
-    set_toml_table_value(doc, "deps", dep_name, dep_branch)
+    set_toml_table_value(doc, "deps", dep_name, escape_env_refs(dep_branch))
     return dumps_toml(doc)
 
 
@@ -134,7 +133,7 @@ def _set_toml_project_name(content: str, name: str) -> str:
     """Set ``name`` in ``[project]``, preserving formatting and comments."""
 
     doc = parse_toml_doc(content) if content.strip() else empty_toml_doc()
-    set_toml_table_value(doc, "project", "name", name)
+    set_toml_table_value(doc, "project", "name", escape_env_refs(name))
     return dumps_toml(doc)
 
 
@@ -289,7 +288,7 @@ def _edit_dependency_entries(
         if replacement is None:
             del deps_table[dep_name]
         else:
-            deps_table[dep_name] = replacement
+            deps_table[dep_name] = escape_env_refs(replacement)
         write_text(config_file, dumps_toml(doc), encoding="utf-8")
         changed.append(config_file)
     return changed

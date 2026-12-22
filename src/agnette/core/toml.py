@@ -8,13 +8,15 @@ place, preserving its formatting (:func:`parse_toml_doc`).
 
 from __future__ import annotations
 
+import os
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from agnette.util.decimal import parse_json_decimal
+from agnette.util.env_refs import expand_env_refs
 
 if TYPE_CHECKING:
     from tomlkit.items import Table
@@ -105,6 +107,31 @@ def load_toml_doc(path: Path) -> TOMLDocument:
 def load_toml_file(path: Path) -> TomlDict:
     """Load the TOML file at *path* as plain data (:func:`parse_toml`)."""
     return _load(path, parse_toml)
+
+
+def load_config_toml(path: Path, env: Mapping[str, str] | None = None) -> TomlDict:
+    """Read, parse and expand the TOML file at *path* that holds configuration.
+
+    The one loader of config values, whether of a ``config.toml`` or of a ``package.toml``'s
+    ``[config]``. Environment references in string values, including array elements and values
+    in nested tables but not keys, are expanded from *env*, by default the process environment
+    (:func:`~agnette.util.env_refs.expand_env_refs`). An absent file is empty; any other
+    failure raises like :func:`load_toml_file`.
+    """
+    if not path.is_file():
+        return {}
+    return toml_dict(_expand_strings(load_toml_file(path), os.environ if env is None else env))
+
+
+def _expand_strings(value: object, variables: Mapping[str, str]) -> object:
+    """Return the TOML *value* with every string value in it expanded from *variables*."""
+    if isinstance(value, str):
+        return expand_env_refs(value, variables)
+    if isinstance(value, list):
+        return [_expand_strings(item, variables) for item in value]
+    if isinstance(value, dict):
+        return {key: _expand_strings(item, variables) for key, item in toml_dict(value).items()}
+    return value
 
 
 def _get_or_create_table(doc: TOMLDocument, table_name: str) -> Table:

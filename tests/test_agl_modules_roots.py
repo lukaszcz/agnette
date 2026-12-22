@@ -518,12 +518,12 @@ class TestAssembleRoots:
         assert lib_a.resolve() in rs.roots
         assert lib_b.resolve() in rs.roots
 
-    def test_configured_escaped_percent_hole_survives_single_interpolation_pass(
+    def test_configured_escaped_env_reference_is_expanded_only_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Regression: a ``\\%{...}`` escape in ``[modules] roots`` is resolved to a
-        literal ``%{...}`` by :func:`load_module_roots` alone.  ``assemble_roots``
-        must not interpolate the already-resolved value a second time, or the
+        """Regression: a ``\\$NAME`` escape in ``[modules] roots`` is resolved to a
+        literal ``$NAME`` by :func:`load_module_roots` alone.  ``assemble_roots``
+        must not expand the already-resolved value a second time, or the
         escape is defeated and the wrong directory is searched.
         """
         from agnette.config.module_roots import load_module_roots
@@ -532,11 +532,11 @@ class TestAssembleRoots:
         home = tmp_path / "home"
         config_dir = home / ".agm"
         config_dir.mkdir(parents=True)
-        (config_dir / "config.toml").write_text('[modules]\nroots = ["\\\\%{TEAM}/lib"]\n')
+        (config_dir / "config.toml").write_text('[modules]\nroots = ["\\\\$TEAM/lib"]\n')
 
         # The literally-named directory the escape is meant to preserve, and the
-        # directory a wrongful second interpolation pass would resolve to instead.
-        literal_root = config_dir / "%{TEAM}" / "lib"
+        # directory a wrongful second expansion would resolve to instead.
+        literal_root = config_dir / "$TEAM" / "lib"
         literal_root.mkdir(parents=True)
         wrongly_expanded_root = config_dir / "alpha" / "lib"
         wrongly_expanded_root.mkdir(parents=True)
@@ -556,24 +556,24 @@ class TestAssembleRoots:
         assert literal_root.resolve() in rs.roots
         assert wrongly_expanded_root.resolve() not in rs.roots
 
-    def test_configured_env_value_containing_percent_hole_not_expanded_twice(
+    def test_configured_env_value_containing_a_reference_not_expanded_twice(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Regression: when an env value substituted into ``[modules] roots`` by
-        :func:`load_module_roots` itself contains ``%{...}`` syntax, that syntax
+        :func:`load_module_roots` itself contains ``$NAME`` syntax, that syntax
         must remain literal — ``assemble_roots`` must not scan and expand it
         again against the environment.
         """
         from agnette.config.module_roots import load_module_roots
 
-        monkeypatch.setenv("LIB_BASE", str(tmp_path / "srv" / "%{TEAM}"))
+        monkeypatch.setenv("LIB_BASE", str(tmp_path / "srv" / "$TEAM"))
         monkeypatch.setenv("TEAM", "core")
         home = tmp_path / "home"
         config_dir = home / ".agm"
         config_dir.mkdir(parents=True)
-        (config_dir / "config.toml").write_text('[modules]\nroots = ["%{LIB_BASE}/agl"]\n')
+        (config_dir / "config.toml").write_text('[modules]\nroots = ["$LIB_BASE/agl"]\n')
 
-        literal_root = tmp_path / "srv" / "%{TEAM}" / "agl"
+        literal_root = tmp_path / "srv" / "$TEAM" / "agl"
         literal_root.mkdir(parents=True)
         wrongly_expanded_root = tmp_path / "srv" / "core" / "agl"
         wrongly_expanded_root.mkdir(parents=True)

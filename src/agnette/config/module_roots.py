@@ -24,7 +24,6 @@ A wrong-typed value is an error; an entry naming no directory, a warning.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,9 +33,8 @@ from agnette.config.claims import key_origin
 from agnette.config.general import (
     ConfigKeyError,
     closed_table,
-    config_file_candidates,
     invalid_config_value,
-    load_config_file,
+    load_config_layers,
 )
 from agnette.config.home import agm_home_dir, expand_env_root
 from agnette.core.env import resolve_env
@@ -44,7 +42,6 @@ from agnette.packages.stdlib import StdlibResolutionError as StdlibResolutionErr
 from agnette.packages.stdlib import StdlibSelection, select_std_package
 from agnette.packages.stdlib import StdlibVersionMismatchError as StdlibVersionMismatchError
 from agnette.packages.store import global_store
-from agnette.util.interp import interp_preserving
 
 
 @dataclass(frozen=True)
@@ -95,11 +92,8 @@ def load_module_roots(
     extra: list[tuple[str, Path]] = []
     missing: list[str] = []
 
-    for config_path in config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd):
-        if not config_path.is_file():
-            continue
+    for config_path, raw in load_config_layers(home=home, proj_dir=proj_dir, cwd=cwd):
         origin_dir = config_path.parent
-        raw = load_config_file(config_path)
         try:
             table = closed_table(raw.get("modules"), ("modules",), ("lib_root", "roots"))
             lib_root_raw = _text_entry(table.get("lib_root"), "lib_root")
@@ -112,10 +106,10 @@ def load_module_roots(
             raise
 
         if lib_root_raw:
-            lib_root = (interp_preserving(lib_root_raw, os.environ)[0], origin_dir)
+            lib_root = (lib_root_raw, origin_dir)
             lib_root_file = config_path
         for item in filter(None, roots):
-            entry = (interp_preserving(item, os.environ)[0], origin_dir)
+            entry = (item, origin_dir)
             extra.append(entry)
             missing.extend(_missing_root_warning(entry, "roots", config_path))
 

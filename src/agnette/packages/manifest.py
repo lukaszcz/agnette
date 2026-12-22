@@ -93,6 +93,7 @@ class PackageManifest:
     python_dependencies: tuple[str, ...] = ()
     test_dependencies: dict[str, DependencySpec] = field(default_factory=dict)
     test_python_dependencies: tuple[str, ...] = ()
+    #: ``[config]`` as written, for distribution; ``PackageInfo.config`` loads its effective values.
     config: TomlDict = field(default_factory=dict)
     unknown_fields: tuple[UnknownField, ...] = ()
 

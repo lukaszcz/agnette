@@ -19,6 +19,7 @@ from agnette.config.general import (
     config_file_candidates,
     load_merged_config,
 )
+from agnette.core.env import resolve_env
 from agnette.core.fs import mkdir, write_text_atomic
 from agnette.core.path import display_path
 from agnette.core.toml import (
@@ -338,14 +339,15 @@ def load_package_pins(
     deliberately lenient during general configuration loading.
 
     The config layers are parsed once per invocation and memoized on their
-    content; the pins themselves are returned as a fresh mapping.
+    content and the environment their strings expand from; the pins themselves
+    are returned as a fresh mapping.
     """
 
     candidates = tuple(config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd, env=env))
     return dict(
         context_cached(
             ("package-pins", candidates),
-            content_stamp(candidates),
+            (content_stamp(candidates), frozenset(resolve_env(env).items())),
             lambda: _read_package_pins(home=home, proj_dir=proj_dir, cwd=cwd, env=env),
         )
     )

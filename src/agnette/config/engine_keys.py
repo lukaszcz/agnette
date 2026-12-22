@@ -56,7 +56,7 @@ class EngineKeySpec:
     key whose ``name`` is that register. ``enables_register`` marks a key whose
     ``Some`` value implies the switch is on. ``is_path`` marks a key whose
     value is a filesystem path (``HostParamInfo.is_path``), so the declaration-route
-    resolver interpolates, expands and anchors it like any other path parameter.
+    resolver expands ``~`` in and anchors it like any other path parameter.
     ``non_negative`` marks an ``INT`` key whose negative value every surface rejects.
     """
 

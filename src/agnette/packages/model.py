@@ -12,6 +12,7 @@ import semver
 from agnette.agl.modules.errors import AmbiguousModule
 from agnette.agl.modules.ids import ModuleId
 from agnette.core import fs
+from agnette.core.toml import TomlDict, load_config_toml, toml_dict
 from agnette.packages.layout import MODULE_TREE_DIRNAME, TEST_TREE_DIRNAME, StoreScope
 from agnette.packages.manifest import (
     DependencySpec,
@@ -131,6 +132,11 @@ class PackageInfo:
         """The scope of :attr:`store`, ``None`` without one."""
 
         return None if self.store is None else self.store.scope
+
+    def config(self) -> TomlDict:
+        """Load the manifest's ``[config]`` values in effect (:func:`load_config_toml`)."""
+
+        return toml_dict(load_config_toml(self.root / "package.toml").get("config"))
 
     @classmethod
     def live_source(cls, root: Path, *, accepted: bool = False) -> PackageInfo:
