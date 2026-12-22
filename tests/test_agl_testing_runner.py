@@ -803,6 +803,51 @@ def later() -> unit =
     assert result["verdicts"]["later"]["duration"] < _LIMIT
 
 
+def test_an_overrun_test_holds_its_job_until_it_has_ended(tmp_path: Path) -> None:
+    # On SIGTERM it gives the next test a moment to show up before it ends.
+    companion = """import os
+import select
+import signal
+
+def looks_for_another() -> None:
+    ping = os.open(os.environ["PING"], os.O_RDONLY | os.O_NONBLOCK)
+
+    def on_term(number: int, frame: object) -> None:
+        met = select.select([ping], [], [], 0.5)[0]
+        with open(os.environ["ORDER"], "w") as order:
+            order.write("together" if met else "alone")
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, on_term)
+    os.write(os.open(os.environ["ALIVE"], os.O_WRONLY), b"up\\n")
+    signal.pause()
+
+def shows_up() -> None:
+    # Opened for both, it never blocks.
+    os.write(os.open(os.environ["PING"], os.O_RDWR), b"here")
+"""
+    source = """extern def looks_for_another() -> unit
+extern def shows_up() -> unit
+
+@test
+def overruns() -> unit = looks_for_another()
+
+@test
+def next() -> unit = shows_up()
+"""
+
+    result = _run(
+        tmp_path,
+        {"suite.agl": source, "suite.py": companion},
+        "suite.agl",
+        jobs=1,
+        overrun_after=1,
+    )
+
+    assert _statuses(result) == {"overruns": "failed", "next": "passed"}
+    assert result["order"] == "alone"
+
+
 def test_a_signal_during_the_removal_of_the_files_leaves_none(tmp_path: Path) -> None:
     source = "@test\ndef t() -> unit = ()\n"
 

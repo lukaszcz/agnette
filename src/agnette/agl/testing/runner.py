@@ -253,7 +253,7 @@ class _Schedule:
         self._tree = tree
         self._verdicts: dict[int, Verdict] = {}
         self._emitted = 0
-        # The tests holding a job, and those past their deadline that are still ending.
+        # The tests holding a job: within their deadline, and past it but still ending.
         self._running: dict[str, _Running] = {}
         self._overrun: dict[str, _Running] = {}
         self._started = 0
@@ -265,7 +265,7 @@ class _Schedule:
                 self._host.start_termination(*self._running)
                 self._running.clear()
             else:
-                while len(self._running) < self._settings.jobs and self._started < len(self._runs):
+                while self._has_free_job() and self._started < len(self._runs):
                     self._start()
             if not (self._running or self._overrun):
                 break
@@ -274,6 +274,9 @@ class _Schedule:
             if index not in self._verdicts:
                 self._record(index, Verdict(run, Status.NOT_RUN))
         return tuple(self._verdicts[index] for index in range(len(self._runs)))
+
+    def _has_free_job(self) -> bool:
+        return len(self._running) + len(self._overrun) < self._settings.jobs
 
     def _start(self) -> None:
         index = self._started
