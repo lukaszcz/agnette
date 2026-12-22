@@ -1227,6 +1227,41 @@ def test_settle_any_gives_up_at_its_deadline_but_not_on_finished_processes(
     }
 
 
+def _settle_any_signalled_while_reaping(workdir: Path) -> int | None:
+    """A handled signal lands as a child is reaped, in a wait whose deadline then passes."""
+    gate = _Gate()
+    signal.signal(signal.SIGUSR1, lambda number, frame: None)
+    with _host() as host:
+        fast = host.fork(lambda: b"fast", ())
+        slow = host.fork(gate.wait_then(b"slow"), ())
+        clock, await_exit = time.monotonic, processes._await_exit
+        late = 0.0
+
+        def signalled(entry: Any) -> None:
+            nonlocal late
+            await_exit(entry)
+            os.kill(os.getpid(), signal.SIGUSR1)
+            late = 2 * RUN_TIMEOUT
+
+        with (
+            mock.patch.object(time, "monotonic", lambda: clock() + late),
+            mock.patch.object(processes, "_await_exit", signalled),
+        ):
+            result = host.settle_any([slow.id], time.monotonic() + RUN_TIMEOUT)
+        assert host.settle_any([fast.id]) == 0
+        gate.open()
+        host.settle(slow.id)
+    return result
+
+
+def test_a_handled_signal_as_a_child_is_reaped_does_not_break_a_wait_with_a_deadline(
+    tmp_path: Path,
+) -> None:
+    result = run_callable(_settle_any_signalled_while_reaping, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert result is None
+
+
 def _many_descriptors(workdir: Path) -> list[Any]:
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 4096), hard))

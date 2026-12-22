@@ -135,7 +135,7 @@ class SignalWakeup:
         """Poll *poller* and the pipe until *deadline* (``time.monotonic``, ``None``: none).
 
         Returns the ready fds other than the pipe (none after a signal), or ``None`` once
-        *deadline* has passed.
+        *deadline* has passed. *poller* is left with the fds it had.
         """
         timeout = None
         if deadline is not None:
@@ -145,7 +145,11 @@ class SignalWakeup:
             timeout = math.ceil(remaining * 1000)
         if self.fd is not None:
             poller.register(self.fd, select.POLLIN)
-        polled = self.unheld(functools.partial(poller.poll, timeout))
+        try:
+            polled = self.unheld(functools.partial(poller.poll, timeout))
+        finally:
+            if self.fd is not None:
+                poller.unregister(self.fd)
         return [fd for fd, _ in polled if not self._consume(fd)]
 
     def _consume(self, fd: int) -> bool:
