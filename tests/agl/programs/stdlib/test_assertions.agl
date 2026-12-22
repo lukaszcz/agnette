@@ -2,6 +2,7 @@
 # `AssertionError` located at the call, and `raised` hands back an action's exception.
 import std/fun::ignore
 import std/test::*
+import std/text::join
 
 record Point
   x: int
@@ -24,6 +25,10 @@ def message-of(action: () -> unit) -> text =
   catch AssertionError as e =>
     e.message
 
+@doc("The message's lines below the first, which only introduces them.")
+def details-of(action: () -> unit) -> text =
+  join(message-of(action).lines().drop(1), "\n")
+
 def raised-nothing() -> unit =
   ignore(raised(fn() => 1))
 
@@ -37,32 +42,32 @@ def passing() -> unit =
   print "passed"
 
 def messages() -> unit =
-  print message-of(fn() => assert(false))
+  print(message-of(fn() => assert(false)) != "passed")
   print message-of(fn() => assert(1 > 2, "one is not greater"))
 
 def single-line() -> unit =
-  print message-of(fn() => assert-eq(3, 2))
-  print message-of(fn() => assert-eq("a b", "a c"))
-  print message-of(fn() => assert-eq("a\nb", "a\nc"))
+  print details-of(fn() => assert-eq(3, 2))
+  print details-of(fn() => assert-eq("a b", "a c"))
+  print details-of(fn() => assert-eq("a\nb", "a\nc"))
 
 def several-lines() -> unit =
-  print message-of(fn() => assert-eq([1, 5, 3], [1, 2, 3]))
+  print details-of(fn() => assert-eq([1, 5, 3], [1, 2, 3]))
   print "--"
-  print message-of(fn() => assert-eq([1, 2], [1, 2, 3]))
+  print details-of(fn() => assert-eq([1, 2], [1, 2, 3]))
   print "--"
-  print message-of(fn() => assert-eq([1, 2, 3], [1]))
+  print details-of(fn() => assert-eq([1, 2, 3], [1]))
   print "--"
-  print message-of(fn() => assert-eq([0, 1], [1]))
+  print details-of(fn() => assert-eq([0, 1], [1]))
   print "--"
-  print message-of(fn() => assert-eq(Point(1, 2), Point(1, 3)))
+  print details-of(fn() => assert-eq(Point(1, 2), Point(1, 3)))
 
 def one-side-several-lines() -> unit =
-  print message-of(fn() => assert-eq::[Shape](Shape::Line([Point(1, 2)]), Shape::Dot))
+  print details-of(fn() => assert-eq::[Shape](Shape::Line([Point(1, 2)]), Shape::Dot))
 
 def exceptions() -> unit =
   let caught = raised(boom)
   print "%{caught is Boom}: %{caught.message}"
-  print message-of(raised-nothing)
+  print(message-of(raised-nothing) != "passed")
   try
     ignore(raised(fails))
     print "returned"

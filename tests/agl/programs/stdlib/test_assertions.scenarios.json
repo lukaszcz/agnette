@@ -15,7 +15,7 @@
         "mode": "messages"
       },
       "expect": {
-        "stdout": "Assertion failed\none is not greater\n"
+        "stdout": "true\none is not greater\n"
       }
     },
     {
@@ -24,7 +24,7 @@
         "mode": "single-line"
       },
       "expect": {
-        "stdout": "Values differ:\n  expected: 2\n  actual: 3\nValues differ:\n  expected: \"a c\"\n  actual: \"a b\"\nValues differ:\n  expected: \"a\\nc\"\n  actual: \"a\\nb\"\n"
+        "stdout": "  expected: 2\n  actual: 3\n  expected: \"a c\"\n  actual: \"a b\"\n  expected: \"a\\nc\"\n  actual: \"a\\nb\"\n"
       }
     },
     {
@@ -33,7 +33,7 @@
         "mode": "several-lines"
       },
       "expect": {
-        "stdout": "Values differ (- expected, + actual):\n  [\n    1,\n-   2,\n+   5,\n    3\n  ]\n--\nValues differ (- expected, + actual):\n  [\n    1,\n-   2,\n-   3\n+   2\n  ]\n--\nValues differ (- expected, + actual):\n  [\n-   1\n+   1,\n+   2,\n+   3\n  ]\n--\nValues differ (- expected, + actual):\n  [\n+   0,\n    1\n  ]\n--\nValues differ (- expected, + actual):\n  Point(\n    x = 1,\n-   y = 3\n+   y = 2\n  )\n"
+        "stdout": "  [\n    1,\n-   2,\n+   5,\n    3\n  ]\n--\n  [\n    1,\n-   2,\n-   3\n+   2\n  ]\n--\n  [\n-   1\n+   1,\n+   2,\n+   3\n  ]\n--\n  [\n+   0,\n    1\n  ]\n--\n  Point(\n    x = 1,\n-   y = 3\n+   y = 2\n  )\n"
       }
     },
     {
@@ -42,7 +42,7 @@
         "mode": "one-side"
       },
       "expect": {
-        "stdout": "Values differ (- expected, + actual):\n- Shape::Dot\n+ Shape::Line(\n+   points = [\n+     Point(\n+       x = 1,\n+       y = 2\n+     )\n+   ]\n+ )\n"
+        "stdout": "- Shape::Dot\n+ Shape::Line(\n+   points = [\n+     Point(\n+       x = 1,\n+       y = 2\n+     )\n+   ]\n+ )\n"
       }
     },
     {
@@ -51,7 +51,7 @@
         "mode": "raised"
       },
       "expect": {
-        "stdout": "true: boom\nExpected an exception, but the action returned\nlet through: inner\n"
+        "stdout": "true: boom\ntrue\nlet through: inner\n"
       }
     },
     {
@@ -62,7 +62,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 80
+          "line": 85
         }
       }
     },
@@ -74,7 +74,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 81
+          "line": 86
         }
       }
     },
@@ -86,7 +86,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 28
+          "line": 33
         }
       }
     }

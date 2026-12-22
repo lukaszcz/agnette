@@ -866,7 +866,7 @@
   "tests/agl/programs/stdlib/sandbox.agl": "dfb43f2e1055bbf2e8f944e05bfdec46d8cb955164a77fb6c4447e229f7f4f41",
   "tests/agl/programs/stdlib/shell_quoting.agl": "5031016c1bd767f1e35b7f9cb30739c4981fa52cdb2c04db06b86f7cc08af4b6",
   "tests/agl/programs/stdlib/split_modules_without_prelude.agl": "7a1124a3e03c25f9810e92191e56c600a00f612faddf6aa97d4e20683fcad51c",
-  "tests/agl/programs/stdlib/test_assertions.agl": "249f5d4159b9399301876a8b8af0891739075179c3f1f2f2830f418c394ca3e4",
+  "tests/agl/programs/stdlib/test_assertions.agl": "9ec76d0186faa3d2629df3feb54715c10ec0e2b24475a5470a5c6e19d4b536d4",
   "tests/agl/programs/stdlib/text.agl": "73b0e0fb95add4df94fdfda907757bfe32f8e9f33fd03eadeee1c66afbc8f6d3",
   "tests/agl/programs/stdlib/text_builder.agl": "6162ebbd8e657acffb769b2ecacb3f01f8711a17979f2be942fb3c9aa82d4d92",
   "tests/agl/programs/stdlib/text_helpers.agl": "58cf9b956baddfbbb0a46b94dcf93c9e1925fa3905ba24e9efe07a5d2a037093",
