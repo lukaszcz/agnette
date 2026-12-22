@@ -416,6 +416,15 @@ def test_stdio_is_flushed_before_the_fork_and_at_child_exit(tmp_path: Path) -> N
     assert result.stdout == "before-child-tail"
 
 
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_stream_closed_at_startup_is_not_flushed(
+    monkeypatch: pytest.MonkeyPatch, stream: str
+) -> None:
+    monkeypatch.setattr(sys, stream, None)
+
+    StdioFlushParticipant().prepare(ForkRequest(()))
+
+
 # ---------------------------------------------------------------------------
 # Thread check and fork refusal
 # ---------------------------------------------------------------------------

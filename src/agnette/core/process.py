@@ -18,12 +18,33 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 from types import FrameType
-from typing import IO, NoReturn, TextIO
+from typing import IO, Literal, NoReturn, TextIO
 
 from agnette.core import dry_run
 from agnette.core.cleanup import cleanup_on_failure
 from agnette.core.fs import os_error_reason, os_error_text
 from agnette.core.signals import held_signals, start_signal_free
+
+
+def open_closed_standard_streams() -> None:
+    """Open the null device on each of descriptors 0-2 that is closed, with its ``sys`` stream.
+
+    Otherwise a later ``open`` or pipe takes the number, which children then inherit or
+    redirect as a standard stream, and the stream stays ``None``.
+    """
+    streams: tuple[tuple[str, Literal["r", "w"]], ...] = (
+        ("stdin", "r"),
+        ("stdout", "w"),
+        ("stderr", "w"),
+    )
+    for descriptor, (name, mode) in enumerate(streams):
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            # The lowest free descriptor, so this one.
+            os.open(os.devnull, os.O_RDWR)
+            os.set_inheritable(descriptor, True)
+            setattr(sys, name, open(descriptor, mode, errors="replace", closefd=False))
 
 
 def _write_stream(stream: TextIO, data: str) -> None:
