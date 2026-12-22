@@ -1,0 +1,403 @@
+"""Shell fakes and call logs: ``fake-exec``, ``script-exec`` and ``ShellCall::run``."""
+
+from __future__ import annotations
+
+import json
+import os
+import textwrap
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from agnette.agl import PipelineDriver
+from agnette.agl.pipeline import RunError
+from agnette.agl.runtime import test_context
+from agnette.core.record_log import read_records
+from agnette.sandbox.prepare import SandboxContext
+from tests._agl_helpers import (
+    agl_roots,
+    session_sandbox_context,
+    unavailable_sandbox_context,
+    write_sandbox_home,
+    write_transparent_sandbox_shims,
+)
+from tests.agl.isolated_runner import run_callable
+
+_HEADER = """import std/test::*
+"""
+
+
+def _run(
+    directory: Path,
+    source: str,
+    *,
+    get_sandbox_context: Callable[[], SandboxContext] = unavailable_sandbox_context,
+) -> tuple[RunError | None, list[str]]:
+    """Run the one test of *source*; return its exception and the refused effect kinds."""
+    entry = directory / "entry.agl"
+    entry.write_text(source)
+    log = directory / "blocked"
+    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=get_sandbox_context)
+    prepared = PipelineDriver.prepare_program(source, entry_path=entry, roots=agl_roots(directory))
+    suite = driver.discover_tests(prepared)
+    assert suite.diagnostics == (), suite.diagnostics
+    [test] = suite.tests
+    result = driver.run_test(
+        suite, test, context=test_context.TestContext(log), process_environment=dict(os.environ)
+    )
+    assert result.diagnostics == []
+    return result.error, [json.loads(record)["kind"] for record in read_records(log)]
+
+
+def _check(body: str, *, header: str = "") -> str:
+    """The source of a test running *body* below *header*."""
+    return f"{_HEADER}{header}\n@test\ndef check() -> unit =\n{textwrap.indent(body, '  ')}"
+
+
+def _passes(directory: Path, body: str, *, header: str = "") -> None:
+    error, refused = _run(directory, _check(body, header=header))
+    assert (error, refused) == (None, []), error
+
+
+@pytest.fixture(autouse=True)
+def _work_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+
+def test_a_faked_command_is_not_run_and_its_call_is_returned(tmp_path: Path) -> None:
+    body = f"""let calls = fake-exec(fn(call) =>
+  ExecResult("faked %{{call.command}}", 0, "", false))
+assert-eq(calls.size(), 0)
+let out: text = exec "touch ran"
+assert-eq(out, "faked touch ran")
+assert-eq(calls.size(), 1)
+let call = calls.all()[0]
+assert-eq(call.command, "touch ran")
+assert-eq(call.cwd, "{tmp_path}")
+assert-eq(call.env["PATH"], std/env::getenv("PATH"))
+assert-eq(call.timeout, None)
+assert-eq(call.sandbox, None)
+"""
+
+    _passes(tmp_path, body, header="import std/env\n")
+
+    assert not (tmp_path / "ran").exists()
+
+
+def test_a_call_records_every_operand_of_exec(tmp_path: Path) -> None:
+    body = """let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
+let limits = Sandbox(memory = Some("1G"), swap = None, settings = Some("s.json"), patch = false)
+exec::[unit]("make", env = std/env::Environ({"A": "b"}), cwd = Some("sub"),
+  timeout = Some("1.5m"), sandbox = Some(limits))
+let call = calls.all()[0]
+assert-eq(call.command, "make")
+assert-eq(call.cwd, "sub")
+assert-eq(call.env, {"A": "b"})
+assert-eq(call.timeout, Some(90.0))
+assert(call.sandbox is Some)
+let recorded = call.sandbox.unwrap()
+assert(recorded.memory is Some)
+assert(recorded.swap is None)
+assert-eq(recorded.settings, Some("s.json"))
+assert(not recorded.patch)
+exec::[unit]("make", sandbox = Some(Sandbox()))
+let defaults = calls.all()[1].sandbox.unwrap()
+assert(defaults.memory is Default)
+assert(defaults.swap is Default)
+"""
+
+    _passes(tmp_path, body, header="import std/env\nimport std/sandbox::Sandbox\n")
+
+
+def test_a_faked_result_is_decoded_as_a_real_one(tmp_path: Path) -> None:
+    body = """let calls = fake-exec(fn(call) =>
+  if call.command == "fails" => ExecResult("out\\n", 3, "err\\n", false)
+  else => ExecResult("[1, 2]\\n", 0, "", false))
+let numbers: array[int] = exec "list"
+assert-eq(numbers, [1, 2])
+let printed: text = exec "list"
+assert-eq(printed, "[1, 2]")
+let whole = exec "list"
+assert-eq(whole.stdout, "[1, 2]\\n")
+let failed = exec "fails"
+assert-eq(failed.exit-code, 3)
+assert-eq(failed.stderr, "err\\n")
+try
+  let out: text = exec "fails"
+  assert(false)
+catch ExecError as error =>
+  assert-eq(error.exit-code, 3)
+  assert-eq(error.stdout, "out")
+  assert-eq(error.stderr, "err")
+  assert(not error.timed-out)
+"""
+
+    _passes(tmp_path, body)
+
+
+def test_a_retry_after_unparsable_output_calls_the_handler_again(tmp_path: Path) -> None:
+    body = """var replies = ["nonsense", "7"]
+let calls = fake-exec(fn(_) => ExecResult(replies.remove-at(0), 0, "", false))
+let number: int = exec("count", parse-error-retries = 1)
+assert-eq(number, 7)
+assert-eq(calls.size(), 2)
+"""
+
+    _passes(tmp_path, body)
+
+
+def test_a_faked_timeout_raises_exec_error(tmp_path: Path) -> None:
+    body = """let calls = fake-exec(fn(_) => ExecResult("partial", -9, "", true))
+try
+  exec::[unit]("slow")
+  assert(false)
+catch ExecError as error =>
+  assert(error.timed-out)
+  assert-eq(error.exit-code, -9)
+  assert-eq(error.stdout, "partial")
+"""
+
+    _passes(tmp_path, body)
+
+
+def test_the_last_fake_wins_and_replaced_calls_are_kept(tmp_path: Path) -> None:
+    body = """let first = fake-exec(fn(_) => ExecResult("1", 0, "", false))
+let a: text = exec "a"
+let second = fake-exec(fn(_) => ExecResult("2", 0, "", false))
+let b: text = exec "b"
+assert-eq([a, b], ["1", "2"])
+assert-eq(first.all().map(.command), ["a"])
+assert-eq(second.all().map(.command), ["b"])
+let third = script-exec([ExecResult("3", 0, "", false)])
+let c: text = exec "c"
+assert-eq(c, "3")
+assert-eq(third.size(), 1)
+assert-eq(second.size(), 1)
+"""
+
+    _passes(tmp_path, body)
+
+
+def test_a_call_is_recorded_when_the_handler_raises(tmp_path: Path) -> None:
+    body = """let calls = fake-exec(fn(_) => raise Abort(message = "no"))
+assert(raised(fn() => exec "a") is Abort)
+assert-eq(calls.all().map(.command), ["a"])
+"""
+
+    _passes(tmp_path, body, header="import std/errors::Abort\n")
+
+
+def test_a_handler_reaches_the_real_shell_and_no_agent_or_http(tmp_path: Path) -> None:
+    header = """import std/http
+
+def answer(call: ShellCall) -> ExecResult =
+  let real: text = exec "printf real"
+  let prompted = raised(fn() => ask("hi"))
+  let fetched = raised(fn() => http::get("https://example.invalid/"))
+  assert(prompted is BlockedEffectError and fetched is BlockedEffectError)
+  ExecResult("%{real} for %{call.command}", 0, "", false)
+"""
+    body = """let calls = fake-exec(answer)
+let out: text = exec "a"
+assert-eq(out, "real for a")
+assert-eq(calls.size(), 1)
+"""
+
+    error, refused = _run(tmp_path, _check(body, header=header))
+
+    assert error is None
+    assert refused == ["agent", "http"]
+
+
+def test_a_fake_installed_by_a_handler_applies_afterwards(tmp_path: Path) -> None:
+    header = """
+def answer(call: ShellCall) -> ExecResult =
+  let later = fake-exec(fn(_) => ExecResult("later", 0, "", false))
+  let real: text = exec "printf now"
+  ExecResult(real, 0, "", false)
+"""
+    body = """let calls = fake-exec(answer)
+let first: text = exec "a"
+let second: text = exec "b"
+assert-eq([first, second], ["now", "later"])
+assert-eq(calls.size(), 1)
+"""
+
+    _passes(tmp_path, body, header=header)
+
+
+def test_a_script_replies_in_order_and_fails_once_exhausted(tmp_path: Path) -> None:
+    source = f"""{_HEADER}
+@test
+def check() -> unit =
+  let calls = script-exec([ExecResult("1", 0, "", false), ExecResult("2", 1, "", false)])
+  let first: text = exec "a"
+  let second = exec "b"
+  assert-eq(first, "1")
+  assert-eq(second.exit-code, 1)
+  assert-eq(calls.all().map(.command), ["a", "b"])
+  let third: text = exec "c"
+  assert(false)
+"""
+
+    error, _ = _run(tmp_path, source)
+
+    assert error is not None
+    assert error.type_name == "AssertionError"
+    assert "2" in str(error.fields["message"])
+    assert error.line == source.splitlines().index('  let third: text = exec "c"') + 1
+
+
+def test_a_git_function_runs_against_a_fake(tmp_path: Path) -> None:
+    body = """let calls = fake-exec(fn(_) => ExecResult("/repo\\n", 0, "", false))
+assert-eq(git::root(), "/repo")
+assert(calls.all()[0].command.starts-with("git "))
+assert-eq(calls.all()[0].env["GIT_TERMINAL_PROMPT"], "0")
+"""
+
+    _passes(tmp_path, body, header="import std/git\n")
+
+
+def test_run_forwards_the_call_to_the_real_shell(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    body = """let calls = fake-exec(fn(call) =>
+  if call.command == "faked" => ExecResult("faked", 0, "", false) else => call.run())
+let out: text = exec("printenv A; pwd -P",
+  env = std/env::environ.extended({"A": "forwarded"}), cwd = Some("sub"))
+assert(out.starts-with("forwarded\\n") and out.ends-with("/sub"))
+let kept: text = exec "faked"
+assert-eq(kept, "faked")
+let late = raised(fn() => exec("sleep 30", timeout = Some("0.05")))
+assert(late is ExecError)
+assert-eq(calls.size(), 3)
+"""
+
+    _passes(tmp_path, body, header="import std/env\n")
+
+
+def test_run_works_outside_a_handler_and_leaves_the_fake_installed(tmp_path: Path) -> None:
+    body = """let calls = fake-exec(fn(_) => ExecResult("faked", 0, "", false))
+let built = ShellCall("printf real", ".", std/env::environ.vars, None, None)
+assert-eq(built.run().stdout, "real")
+let out: text = exec "a"
+assert-eq(out, "faked")
+assert-eq(calls.size(), 1)
+"""
+
+    _passes(tmp_path, body, header="import std/env\n")
+
+
+def test_run_forwards_a_sandboxed_command_to_the_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    write_sandbox_home(home)
+    bin_dir, markers = tmp_path / "bin", tmp_path / "markers"
+    write_transparent_sandbox_shims(bin_dir, log_dir=markers)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    body = f"""let calls = fake-exec(fn(call) => call.run())
+let out: text = exec("pwd", sandbox = Some(Sandbox(memory = None, swap = None)))
+assert(out.ends-with("{tmp_path.name}"))
+assert-eq(calls.size(), 1)
+"""
+
+    error, _ = _run(
+        tmp_path,
+        _check(body, header="import std/sandbox::Sandbox\n"),
+        get_sandbox_context=session_sandbox_context(home),
+    )
+
+    assert error is None
+    assert (markers / "srt").exists()
+
+
+_FORKING = """import std/ps
+
+def one(name: text) -> unit =
+  let out: text = exec "%{name}"
+  ()
+
+def numbered(name: text) -> text = exec "%{name}"
+"""
+
+
+def _calls_from_forks(workdir: Path) -> None:
+    body = """let calls = fake-exec(fn(call) => ExecResult(call.command, 0, "", false))
+let waited = ps::wait-all(["a", "b", "c"].map(fn(name) => ps::fork(fn() => one(name))))
+one("d")
+let commands = calls.all().map(.command)
+assert-eq(commands.size(), 4)
+assert(["a", "b", "c"].all(fn(name) => commands.contains(name)))
+assert-eq(commands[3], "d")
+"""
+    _passes(workdir, body, header=_FORKING)
+
+
+def _script_shared_by_forks(workdir: Path) -> None:
+    body = """let calls = script-exec([
+  ExecResult("1", 0, "", false),
+  ExecResult("2", 0, "", false),
+  ExecResult("3", 0, "", false),
+])
+let replies = ps::wait-all(["a", "b", "c"].map(fn(name) => ps::fork(fn() => numbered(name))))
+assert(["1", "2", "3"].all(fn(reply) => replies.contains(reply)))
+assert-eq(calls.size(), 3)
+try
+  let extra = numbered("d")
+  assert(false, "no error")
+catch AssertionError as error =>
+  assert(error.message.contains("3"))
+"""
+    _passes(workdir, body, header=_FORKING)
+
+
+def _fake_installed_in_a_fork(workdir: Path) -> None:
+    header = """import std/ps
+
+def faked() -> array[text] =
+  let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
+  exec::[unit]("child")
+  calls.all().map(.command)
+"""
+    body = """let mine = fake-exec(fn(_) => ExecResult("", 0, "", false))
+let theirs = ps::wait(ps::fork(faked))
+assert-eq(theirs, ["child"])
+assert-eq(mine.size(), 0)
+"""
+    _passes(workdir, body, header=header)
+
+
+@pytest.mark.parametrize(
+    "scenario", [_calls_from_forks, _script_shared_by_forks, _fake_installed_in_a_fork]
+)
+def test_forked_processes_share_the_call_logs(
+    scenario: Callable[[Path], None], tmp_path: Path
+) -> None:
+    run_callable(scenario, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'fake-exec(fn(_) => ExecResult("", 0, "", false))',
+        "script-exec([])",
+        'ShellCall("touch ran", ".", {}, None, None).run()',
+    ],
+)
+def test_outside_a_test_the_fakes_raise(call: str, tmp_path: Path) -> None:
+    source = f"""{_HEADER}
+program def main() -> unit =
+  let _ = {call}
+"""
+    entry = tmp_path / "entry.agl"
+    entry.write_text(source)
+    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    prepared = PipelineDriver.prepare_program(source, entry_path=entry, roots=agl_roots(tmp_path))
+
+    result = driver.run_prepared(prepared, select_default_program=True)
+
+    assert result.diagnostics == []
+    assert result.error is not None
+    assert result.error.type_name == "OutsideTestError"
+    assert not (tmp_path / "ran").exists()

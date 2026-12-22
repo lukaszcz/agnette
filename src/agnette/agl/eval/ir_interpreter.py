@@ -480,7 +480,11 @@ class IrInterpreter:
         )
         self._get_sandbox_context = get_sandbox_context
         if self._host.tests is not None:
-            self._host.tests.bind(nominals=program.builtin_nominals, user_site=self._user_site)
+            self._host.tests.bind(
+                nominals=program.builtin_nominals,
+                user_site=self._user_site,
+                invoke=self._invoke_crossed_function,
+            )
         self._resolve_agent_spec = resolve_agent_spec
         # Dropped by a source ``sandbox`` write, which outranks it from then on.
         self._resolve_agent_sandbox = resolve_agent_sandbox
@@ -1144,29 +1148,32 @@ class IrInterpreter:
         fields = self._program.nominals[constructor.nominal].fields
         return self._make_record(constructor.nominal, dict(zip(fields, values, strict=True)))
 
-    def _invoke_crossed_function(self, function: FunctionValue, args: tuple[Value, ...]) -> Value:
-        """Re-enter this interpreter to execute an AgL callback from an extern.
+    def _invoke_crossed_function(
+        self,
+        function: FunctionValue,
+        args: tuple[Value, ...],
+        location: Location | None = None,
+    ) -> Value:
+        """Re-enter this interpreter to execute an AgL function value for the host.
 
-        A constructor builds its record. A closure's callback has no AgL call
-        site of its own -- it is invoked directly by the companion holding it,
-        not through an ``IrCall`` node -- so it is entered at the enclosing
-        active call's raw location (the outer call that handed the companion
-        this closure, ``None`` outside any active call). That location belongs
-        to the module current during the callback, so :meth:`_user_site`
-        resolves it like any other call site.
+        A constructor builds its record. A closure called this way has no AgL call
+        site of its own -- it is not invoked through an ``IrCall`` node -- so it is
+        entered at *location*, by default the enclosing active extern call's raw
+        location (the outer call that handed the companion this closure, ``None``
+        outside any active call). That location belongs to the module current during
+        the call, so :meth:`_user_site` resolves it like any other call site.
         """
         if isinstance(function, ConstructorValue):
             return self._construct(function, args)
         desc = self._program.functions[function.function_id]
+        site = location or active_call_location()
         match desc.impl:
             case ExternFunctionBody() as extern:
-                return self._effects.eval_extern_call(
-                    desc.module_id, extern, args, location=active_call_location()
-                )
+                return self._effects.eval_extern_call(desc.module_id, extern, args, location=site)
             case IrFunctionBody(body=body):
                 self._check_call_depth(desc)
                 previous_module = self._enter_call(
-                    desc.module_id, active_call_location(), dispatcher=desc.is_dispatcher
+                    desc.module_id, site, dispatcher=desc.is_dispatcher
                 )
                 try:
                     return self._bind_and_invoke(desc, body, function, list(args))

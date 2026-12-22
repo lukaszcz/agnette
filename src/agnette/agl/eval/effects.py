@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, ContextManager, Literal, NoReturn, Protocol, assert_never, cast
 
@@ -88,7 +90,7 @@ from agnette.agl.runtime.sessions import (
     session_error_value,
     with_ephemeral_session,
 )
-from agnette.agl.runtime.test_context import EffectKind
+from agnette.agl.runtime.test_context import EffectKind, TestContext
 from agnette.agl.runtime.trace import TraceStore
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
@@ -108,7 +110,7 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.core.process import CapturedOutput
+from agnette.core.process import CapturedOutput, ProcessCaptureResult
 from agnette.sandbox.backend import SANDBOX_PREPARATION_ERRORS
 from agnette.sandbox.profile import profile_name_for_shell
 from agnette.sandbox.request import (
@@ -1271,7 +1273,7 @@ class EffectHandlers:
         )
         self._raise_exec_error(prefixed, command=cmd, exit_code=-1, stdout="", stderr=prefixed)
 
-    def _run_exec_shell(
+    def _spawn_exec_shell(
         self,
         cmd: str,
         env: dict[str, str],
@@ -1279,18 +1281,14 @@ class EffectHandlers:
         timeout: float | None,
         spec: SandboxSpec | None,
         location: Location,
-    ) -> tuple[CapturedOutput, CapturedOutput, int | None]:
-        """Run *cmd* via the shell; raise ``ExecError`` on spawn failure, sandbox
-        preparation failure, or timeout.
+    ) -> ProcessCaptureResult:
+        """Run *cmd* in a shell process and return what it did.
 
-        Returns ``(stdout, stderr, returncode)`` — a non-zero exit code is NOT
-        raised here so that the structured-exec path can treat it as data.
-        Streams are returned undecoded: each caller decodes exactly the streams
-        it turns into an AgL value. When *spec* is given, the command runs
-        under the sandbox library: its prepared argv/env/cwd replace the plain
-        ``sh -c`` invocation, and the prepared command is closed in
-        ``finally``. A preparation failure is reported exactly like a spawn
-        failure — exit code -1, no process ever started.
+        When *spec* is given, the command runs under the sandbox library: its
+        prepared argv/env/cwd replace the plain ``sh -c`` invocation, and the
+        prepared command is closed in ``finally``. A preparation failure raises
+        ``ExecError`` exactly like a spawn failure — exit code -1, no process
+        ever started.
         """
         from agnette.core.process import run_capture_result
 
@@ -1316,7 +1314,7 @@ class EffectHandlers:
             interrupt_cleanup_cmd = prepared.interrupt_cleanup_cmd
 
         try:
-            result = run_capture_result(
+            return run_capture_result(
                 argv,
                 idle_timeout=timeout,
                 cwd=run_cwd,
@@ -1326,6 +1324,73 @@ class EffectHandlers:
         finally:
             if prepared is not None:
                 prepared.close()
+
+    def _fake_exec_shell(
+        self,
+        tests: TestContext,
+        handler: FunctionValue,
+        cmd: str,
+        env: dict[str, str],
+        cwd: Path | None,
+        timeout: float | None,
+        sandbox: RecordValue,
+        location: Location,
+    ) -> ProcessCaptureResult:
+        """Return what *handler* answers for *cmd* as the outcome of a process."""
+        nominals = self._ctx._program.builtin_nominals
+        args = (
+            TextValue(cmd),
+            TextValue(str(Path.cwd() if cwd is None else cwd)),
+            DictValue({name: TextValue(value) for name, value in env.items()}),
+            none_value(nominals=nominals)
+            if timeout is None
+            else some_value(DecimalValue(Decimal(str(timeout))), nominals=nominals),
+            sandbox,
+        )
+        started = time.monotonic()
+        answer = cast(RecordValue, tests.call_handler(handler, args, location)).fields
+        stdout, stderr = (
+            CapturedOutput(
+                cast(TextValue, answer[name]).value.encode(),
+                truncated=False,
+            )
+            for name in ("stdout", "stderr")
+        )
+        return ProcessCaptureResult(
+            returncode=cast(IntValue, answer["exit-code"]).value,
+            stdout=stdout,
+            stderr=stderr,
+            elapsed=time.monotonic() - started,
+            timed_out=cast(BoolValue, answer["timed-out"]).value,
+            spawn_error=None,
+        )
+
+    def _run_exec_shell(
+        self,
+        cmd: str,
+        env: dict[str, str],
+        cwd: Path | None,
+        timeout: float | None,
+        sandbox: RecordValue,
+        spec: SandboxSpec | None,
+        location: Location,
+    ) -> tuple[CapturedOutput, CapturedOutput, int | None]:
+        """Run *cmd*, or have the running test's shell fake answer for it; raise
+        ``ExecError`` on spawn failure, sandbox preparation failure, or timeout.
+
+        Returns ``(stdout, stderr, returncode)`` — a non-zero exit code is NOT
+        raised here so that the structured-exec path can treat it as data.
+        Streams are returned undecoded: each caller decodes exactly the streams
+        it turns into an AgL value.
+        """
+        tests = self._ctx._host.tests
+        handler = None if tests is None else tests.handler(EffectKind.SHELL)
+        if tests is None or handler is None:
+            result = self._spawn_exec_shell(cmd, env, cwd, timeout, spec, location)
+        else:
+            result = self._fake_exec_shell(
+                tests, handler, cmd, env, cwd, timeout, sandbox, location
+            )
         if result.spawn_error is not None:
             spawn_error = str(result.spawn_error)
             self._ctx._trace.exec_command(
@@ -1405,7 +1470,7 @@ class EffectHandlers:
 
         # Run shell once (raises on spawn error or timeout).
         stdout, stderr, returncode = self._run_exec_shell(
-            cmd, env, cwd, timeout, spec, node.location
+            cmd, env, cwd, timeout, sandbox_value, spec, node.location
         )
 
         # 3. Structured exec: return ExecResult regardless of exit code
@@ -1458,7 +1523,7 @@ class EffectHandlers:
                 # ``PreparedSandboxCommand`` (temp settings, scope name) for
                 # each spawn, never reused across attempts.
                 stdout2, stderr2, rc2 = self._run_exec_shell(
-                    cmd, env, cwd, timeout, spec, node.location
+                    cmd, env, cwd, timeout, sandbox_value, spec, node.location
                 )
                 if rc2 is not None and rc2 != 0:
                     self._raise_nonzero_exit_error(cmd, rc2, stdout2, stderr2)

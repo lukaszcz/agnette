@@ -1,9 +1,13 @@
-"""Which effects a test may perform, and the record of those it was refused."""
+"""Which effects a test may perform or fakes, and the files it records them in."""
 
 from __future__ import annotations
 
+import contextlib
 import json
-from collections.abc import Callable
+import os
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from enum import Enum, StrEnum
 from pathlib import Path
 
@@ -13,7 +17,7 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.boundary import AglException
 from agnette.agl.runtime.externs import active_call_location
 from agnette.agl.semantics.exceptions import make_builtin_exception
-from agnette.agl.semantics.values import ExceptionValue
+from agnette.agl.semantics.values import ExceptionValue, FunctionValue, Value
 from agnette.core.record_log import append_record
 
 __all__ = ["EffectKind", "EffectState", "TestContext", "refuse_in_companion"]
@@ -28,11 +32,18 @@ class EffectKind(StrEnum):
 
 
 class EffectState(Enum):
-    """What happens to an effect of one kind."""
+    """What happens to an effect of one kind that no handler fakes."""
 
     BLOCKED = "blocked"
     REAL = "real"
 
+
+# The states no handler or test has changed, which also hold while a handler runs.
+_UNFAKED = {
+    EffectKind.AGENT: EffectState.BLOCKED,
+    EffectKind.SHELL: EffectState.REAL,
+    EffectKind.HTTP: EffectState.BLOCKED,
+}
 
 _REFUSALS = {
     EffectKind.AGENT: (
@@ -47,31 +58,77 @@ _REFUSALS = {
 
 
 class TestContext:
-    """One test's effect states and its log of refused effects.
+    """One test's effect states, its log of refused effects, and its call logs.
 
-    The interpreter running the test binds itself before any effect.
+    An effect is blocked, real, or faked by the handler installed for its kind. The
+    interpreter running the test binds itself before any effect. All logs lie beside
+    *blocked_log*, in a directory the test's processes share.
     """
 
     _nominals: BuiltinNominals
     _user_site: Callable[[Location | None], tuple[Location | None, ModuleId | None]]
+    _invoke: Callable[[FunctionValue, tuple[Value, ...], Location | None], Value]
 
     def __init__(self, blocked_log: Path) -> None:
         self._blocked_log = blocked_log
-        self._states = {
-            EffectKind.AGENT: EffectState.BLOCKED,
-            EffectKind.SHELL: EffectState.REAL,
-            EffectKind.HTTP: EffectState.BLOCKED,
-        }
+        self._states: dict[EffectKind, EffectState | FunctionValue] = dict(_UNFAKED)
+        self._suspended: frozenset[EffectKind] = frozenset()
 
     def bind(
         self,
         *,
         nominals: BuiltinNominals,
         user_site: Callable[[Location | None], tuple[Location | None, ModuleId | None]],
+        invoke: Callable[[FunctionValue, tuple[Value, ...], Location | None], Value],
     ) -> None:
-        """Take the running program's exception identities and location attribution."""
+        """Take the running program's exception identities, location attribution and calls."""
         self._nominals = nominals
         self._user_site = user_site
+        self._invoke = invoke
+
+    def install(self, kind: EffectKind, handler: FunctionValue) -> None:
+        """Fake effects of *kind* with *handler*, replacing how they were handled."""
+        self._states[kind] = handler
+
+    def handler(self, kind: EffectKind) -> FunctionValue | None:
+        """Return the handler faking effects of *kind* now, if one does."""
+        state = self._state(kind)
+        return None if isinstance(state, EffectState) else state
+
+    def call_handler(
+        self, handler: FunctionValue, args: tuple[Value, ...], location: Location
+    ) -> Value:
+        """Call *handler* for the effect performed at *location*, within :meth:`handling`."""
+        with self.handling():
+            return self._invoke(handler, args, location)
+
+    def handling(self) -> contextlib.AbstractContextManager[None]:
+        """Suspend every fake and permission while a handler runs."""
+        return self.suspended(*EffectKind)
+
+    @contextmanager
+    def suspended(self, *kinds: EffectKind) -> Iterator[None]:
+        """Treat effects of *kinds* as if no handler or permission had ever applied to them.
+
+        What is installed meanwhile takes effect afterwards.
+        """
+        previous = self._suspended
+        self._suspended = previous.union(kinds)
+        try:
+            yield
+        finally:
+            self._suspended = previous
+
+    def new_log(self) -> Path:
+        """Create an empty call log of its own, whichever process of the test asks."""
+        descriptor, path = tempfile.mkstemp(
+            prefix=f"{self._blocked_log.name}.calls-", dir=self._blocked_log.parent
+        )
+        os.close(descriptor)
+        return Path(path)
+
+    def _state(self, kind: EffectKind) -> EffectState | FunctionValue:
+        return _UNFAKED[kind] if kind in self._suspended else self._states[kind]
 
     def refusal(self, kind: EffectKind, location: Location | None = None) -> ExceptionValue | None:
         """Return the ``BlockedEffectError`` to raise for an effect of *kind*, after logging it.
@@ -79,7 +136,7 @@ class TestContext:
         *location* is where the effect is performed; by default, the active extern call.
         ``None`` means the effect may go ahead.
         """
-        if self._states[kind] is not EffectState.BLOCKED:
+        if self._state(kind) is not EffectState.BLOCKED:
             return None
         message = _REFUSALS[kind]
         site, module = self._user_site(location or active_call_location())

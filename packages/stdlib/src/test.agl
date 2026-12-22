@@ -1,7 +1,11 @@
 import std/array
+import std/env::Environ
 import std/errors::Exception
+import std/exec::{ExecResult, exec}
 import std/fun::ignore
 import std/option::Option
+import std/path::path
+import std/sandbox::Sandbox
 import std/text
 import std/value
 export std/errors::{BlockedEffectError}
@@ -9,12 +13,83 @@ export std/errors::{BlockedEffectError}
 @doc("A test assertion failed.")
 exception AssertionError extends Exception
 
+@doc("A function of this module that needs a running test was called outside `agm test`.")
+exception OutsideTestError extends Exception
+
+@doc("The calls a fake received, in order of arrival, those of forked processes included.")
+@opaque
+record Calls[C]
+  log: text
+
+@doc("Return the number of calls.")
+def Calls::size[C](self) -> int = self.all().size()
+
+@doc("Return the calls.")
+def Calls::all[C](self) -> array[C] = TestInternals::entries(self.log)
+
+@doc("A shell command run by the code under test.")
+record ShellCall
+  command: text
+  @doc("The directory the command would run in.")
+  cwd: path
+  env: dict[text, text]
+  @doc("The idle timeout in seconds.")
+  timeout: Option[decimal]
+  sandbox: Option[Sandbox]
+
+@doc("Run the command in a real shell, faked or not, and return its result.")
+def ShellCall::run(self) -> ExecResult =
+  let timeout = self.timeout.map(fn(seconds) => "%{seconds}s")
+  TestInternals::suspended(
+    "shell",
+    fn() =>
+      exec(self.command, env = Environ(self.env), cwd = Some(self.cwd), timeout = timeout,
+        sandbox = self.sandbox))
+
 @doc("Raise `AssertionError` with `message` unless `condition` holds.")
 def assert(condition: bool, message: text = "Assertion failed") -> unit =
   if not condition =>
     raise AssertionError(message = message)
 
 scope TestInternals
+  @doc("Fake effects of `kind` with `handler` until the test ends.")
+  extern def install[H](kind: text, handler: H) -> unit
+
+  @extern-name("new_log")
+  @doc("Create the empty log of one fake.")
+  extern def new-log[C]() -> Calls[C]
+
+  @doc("Append `call` to `log` and return its index.")
+  extern def append[C](log: text, call: C) -> int
+
+  @doc("Return the calls of `log`.")
+  extern def entries[C](log: text) -> array[C]
+
+  @doc("Run `action` with the fake of `kind` effects suspended.")
+  extern def suspended[T](kind: text, action: () -> T) -> T
+
+  @doc("Append `call` to `log`.")
+  def log-call[C](log: text, call: C) -> unit = ignore(append(log, call))
+
+  @doc("Append `call` to `log` and return the reply at its index.")
+  def scripted[C, R](log: text, call: C, replies: array[R]) -> R =
+    let index = append(log, call)
+    if index >= replies.size() =>
+      raise AssertionError(message = "No reply left: the script has %{replies.size()}")
+    replies[index]
+
+  @doc("Answer a shell command with `handler`, recording it.")
+  def call-shell(log: text, handler: ShellCall -> ExecResult, command: text, cwd: path,
+      env: dict[text, text], timeout: Option[decimal], sandbox: Option[Sandbox]) -> ExecResult =
+    let call = ShellCall(command, cwd, env, timeout, sandbox)
+    log-call(log, call)
+    handler(call)
+
+  @doc("Answer a shell command with the next of `results`, recording it.")
+  def reply-shell(log: text, results: array[ExecResult], command: text, cwd: path,
+      env: dict[text, text], timeout: Option[decimal], sandbox: Option[Sandbox]) -> ExecResult =
+    scripted(log, ShellCall(command, cwd, env, timeout, sandbox), results)
+
   @doc("Prefix every line with `marker`.")
   def marked(marker: text, lines: array[text]) -> array[text] =
     lines.map(fn(line) => "%{marker}%{line}")
@@ -76,3 +151,26 @@ def raised[T](action: () -> T) -> Exception =
   case TestInternals::exception-of(action) of
     | Some(value) => value
     | None => raise AssertionError(message = "Expected an exception, but the action returned")
+
+@doc("""
+  Answer every shell command with `handler` for the rest of the test, and return the calls.
+
+  Commands run by `handler` are real; agents and HTTP are blocked while it runs. Raises
+  `OutsideTestError` outside `agm test`.
+""")
+def fake-exec(handler: ShellCall -> ExecResult) -> Calls[ShellCall] =
+  let calls = TestInternals::new-log::[ShellCall]()
+  TestInternals::install("shell", TestInternals::call-shell(calls.log, handler, ?, ?, ?, ?, ?))
+  calls
+
+@doc("""
+  Answer the shell commands of the rest of the test with `results`, one each in order, and
+  return the calls.
+
+  A command beyond the last result raises `AssertionError`. Raises `OutsideTestError` outside
+  `agm test`.
+""")
+def script-exec(results: array[ExecResult]) -> Calls[ShellCall] =
+  let calls = TestInternals::new-log::[ShellCall]()
+  TestInternals::install("shell", TestInternals::reply-shell(calls.log, results, ?, ?, ?, ?, ?))
+  calls
