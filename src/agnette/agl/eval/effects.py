@@ -1037,7 +1037,9 @@ class EffectHandlers:
             if isinstance(host, NativeOutputSessionHost) and isinstance(
                 output_contract, JsonContractRequest
             ):
-                request.native_output_schema = host.output_schema(spec, output_contract.json_schema)
+                request.native_output_schema = host.output_schema(
+                    handle, spec, output_contract.json_schema
+                )
             request.prompt = self._compose_session_prompt(
                 request, continues=snapshot.continues_conversation
             )
@@ -1095,7 +1097,8 @@ class EffectHandlers:
                     with performing_effect(node.location):
                         host.chat(handle, argument)
                 case IrSessionOpKind.COMPACT:
-                    host.compact(handle, argument)
+                    with performing_effect(node.location):
+                        host.compact(handle, argument)
                 case IrSessionOpKind.RESET:
                     host.reset(handle)
                 case IrSessionOpKind.SET_NAME:
@@ -1105,7 +1108,9 @@ class EffectHandlers:
                 case IrSessionOpKind.FORK:
                     # Fork inherits the parent's already-embedded sandbox
                     # value verbatim: no decode/re-encode round trip needed.
-                    return self._session_value(host.fork(handle), agent, transport, sandbox)
+                    with performing_effect(node.location):
+                        forked = host.fork(handle)
+                    return self._session_value(forked, agent, transport, sandbox)
                 case IrSessionOpKind.STATS:
                     stats = host.stats(handle)
                     declared = self._ctx._program.builtin_nominals.resolve("SessionStats")

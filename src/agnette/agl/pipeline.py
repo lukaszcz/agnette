@@ -79,6 +79,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.host_settings import HostSettingsPolicy
     from agnette.agl.runtime.sessions import SessionHost
     from agnette.agl.runtime.test_context import TestContext
+    from agnette.agl.runtime.test_sessions import RealAgents
     from agnette.agl.scope.program import ResolvedModule, ResolvedProgram
     from agnette.agl.semantics.type_table import TypeTable
     from agnette.agl.semantics.types import Type
@@ -220,6 +221,8 @@ class _TestRun:
     function_id: "FunctionId"
     case: int | None
     context: "TestContext"
+    agents: "RealAgents | None"
+    decoders: "Mapping[str, ParamDecoder]"
     grace: float
     before_execution: "Callable[[], None] | None"
 
@@ -547,6 +550,9 @@ class PipelineDriver:
         The static-warning levels (``None``: the catalog defaults). Applied per
         invocation after type checking: a denied warning is a static error, so
         nothing is lowered or run.
+    real_agents : RealAgents or None
+        What a test run by :meth:`run_test` reaches once it allows real agents
+        (``None``: no real agents, so its sessions stay fake).
     """
 
     def __init__(
@@ -562,7 +568,9 @@ class PipelineDriver:
         resolve_agent_spec: "AgentSpecResolver | None",
         resolve_agent_sandbox: "AgentSandboxResolver | None" = None,
         warning_policy: WarningPolicy | None = None,
+        real_agents: "RealAgents | None" = None,
     ) -> None:
+        self._real_agents = real_agents
         self._default_strict_json = default_strict_json
         self._agent_dispatcher = agent_dispatcher
         self._session_host = session_host
@@ -1296,19 +1304,26 @@ class PipelineDriver:
         the case to run, given exactly when the test has cases. ``@param``
         bindings and engine settings have their declared defaults, and no agent
         is resolved; a sandboxed ``exec`` uses the driver's sandbox context.
-        *context* decides the test's effects, and *grace* is how long its
-        processes get to end. ``exec`` and companions see *process_environment*,
-        which is empty when ``None``. *before_execution* is called once the
-        companions are loaded, before the modules are initialized.
+        While the test allows real agents, this driver's ``real_agents`` resolves
+        and sandboxes their calls. *context* decides the test's effects, and
+        *grace* is how long its processes get to end. ``exec`` and companions see
+        *process_environment*, which is empty when ``None``. *before_execution*
+        is called once the companions are loaded, before the modules are
+        initialized.
 
         The result is ``ok`` for a passing test, carries ``error`` for an
         exception that escaped it, and ``diagnostics`` when it could not be run.
         ``SystemExit`` from the test propagates.
         """
+        from agnette.agl.standard_decoders import StandardEngineDecoders
+
+        resolved = cast("ResolvedProgram", suite.prepared.resolved)
         run = _TestRun(
             function_id=suite.functions[test.path],
             case=case,
             context=context,
+            agents=self._real_agents,
+            decoders=StandardEngineDecoders(resolved.modules, suite.prepared.roots),
             grace=grace,
             before_execution=before_execution,
         )
@@ -1889,8 +1904,9 @@ def _execute_test(
     arguments = () if values is None else (values[cast(int, test.case)],)
     if test.before_execution is not None:
         test.before_execution()
+    sessions = TestSessionHost(test.context, test.agents, test.decoders)
     host = HostSession(
-        TestSessionHost(test.context),
+        sessions,
         fallback_debug=lambda: False,
         grace=test.grace,
         tests=test.context,
@@ -1899,6 +1915,8 @@ def _execute_test(
         executable,
         host=host,
         get_sandbox_context=host_env.get_sandbox_context,
+        resolve_agent_spec=sessions.resolve_agent_spec,
+        resolve_agent_sandbox=sessions.resolve_agent_sandbox,
         extern_registry=host_env.extern_registry,
         process_environment=process_environment,
     )

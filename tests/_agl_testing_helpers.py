@@ -13,6 +13,7 @@ from agnette.agl import PipelineDriver
 from agnette.agl.pipeline import PreparedProgram, RunError
 from agnette.agl.runtime import test_context
 from agnette.agl.runtime.engine_config import AgentSandboxResolver
+from agnette.agl.runtime.test_sessions import RealAgents
 from agnette.core.record_log import read_records
 from agnette.sandbox.prepare import SandboxContext
 from tests._agl_helpers import agl_roots, unavailable_sandbox_context
@@ -25,6 +26,7 @@ def run_the_test(
     resolve_agent_spec: AgentSpecResolver | None = None,
     resolve_agent_sandbox: AgentSandboxResolver | None = None,
     get_sandbox_context: Callable[[], SandboxContext] = unavailable_sandbox_context,
+    real_agents: RealAgents | None = None,
 ) -> tuple[RunError | None, list[str]]:
     """Run the one test of *source*; return its exception and the refused effect kinds."""
     log = directory / "blocked"
@@ -32,6 +34,7 @@ def run_the_test(
         resolve_agent_spec=resolve_agent_spec,
         resolve_agent_sandbox=resolve_agent_sandbox,
         get_sandbox_context=get_sandbox_context,
+        real_agents=real_agents,
     )
     suite = driver.discover_tests(_prepare(directory, source))
     assert suite.diagnostics == (), suite.diagnostics

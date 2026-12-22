@@ -39,7 +39,7 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 ## Test Context
 
-A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test: its builder passes in-memory sessions (`runtime/test_sessions.py`) and no agent resolvers, and blocked effects (by default agent calls and HTTP requests; the shell is real) raise `BlockedEffectError`. An installed handler fakes a kind of effect (the shell's at the `exec` seam, the agent's in the session host), its calls recorded by `std/test` in logs shared with forked processes. The test's session host refuses agent calls, companions (`runtime.tests`) check before reaching a backend. Every refusal is appended to a log shared with forked processes, whether or not the program catches it.
+A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test: its builder passes a session host (`runtime/test_sessions.py`) that fixes each session at opening as fake (in memory) or, while the test allows real agents, as the embedder's (`RealAgents`, given to `PipelineDriver`; `agm.cli_support.real_agents` builds it from host configuration), whose agent configuration likewise applies only while allowed. Blocked effects (by default agent calls and HTTP requests; the shell is real) raise `BlockedEffectError`. An installed handler fakes a kind of effect (the shell's at the `exec` seam, the agent's in the session host), its calls recorded by `std/test` in logs shared with forked processes. The test's session host refuses agent calls, companions (`runtime.tests`) check before reaching a backend. Every refusal is appended to a log shared with forked processes, whether or not the program catches it.
 
 ## Code Entry Points
 
@@ -48,5 +48,5 @@ A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test: i
 - `src/agnette/agl/runtime/codec.py`, `convert.py`, `render.py`, `serialize.py`, `descriptors.py`, `accepted_values.py`, `messages.py` — output parsing, conversion, rendering, JSON serialization, descriptor composition, the accepted-value cache, shared error wording.
 - `src/agnette/agl/runtime/trace.py`, `host_settings.py`, `types.py`, `option.py` — tracing, live settings, host types, `Option` construction.
 - `src/agnette/agl/runtime/processes.py`, `process_records.py`, `fork_participants.py`, `host_session.py` — processes, outcome records, fork participants, and shared service ownership.
-- `src/agnette/agl/runtime/test_context.py`, `test_sessions.py` — effect control and sessions of tests.
+- `src/agnette/agl/runtime/test_context.py`, `test_sessions.py` — effect control and fake or real sessions of tests.
 - `src/agnette/agl/runtime/externs.py`, `boundary.py` — the FFI ([ffi.md](ffi.md)); `host_fs.py`, `host_text.py` — helpers shared by standard-library companions.

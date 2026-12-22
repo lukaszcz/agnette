@@ -241,3 +241,13 @@ def script-exec(results: array[ExecResult]) -> Calls[ShellCall] =
   let calls = TestInternals::new-log::[ShellCall]()
   TestInternals::install("shell", TestInternals::reply-shell(calls.log, results, ?, ?, ?, ?, ?))
   calls
+
+@doc("""
+  Let the agent calls of the rest of the test reach real agents, replacing any fake.
+
+  The host's agent and sandbox configuration then applies to them. A session stays real or
+  fake as it was opened: one opened before this call raises `BlockedEffectError`, unless a
+  fake answers it. Within a handler, this takes effect once the handler returns. Raises
+  `OutsideTestError` outside `agm test`.
+""")
+def allow-real-agents() -> unit = TestInternals::allow("agent")

@@ -40,7 +40,6 @@ __all__ = [
     "from_backend_error",
     "effect_location",
     "performing_effect",
-    "scoped_ephemeral_session",
     "session_error_value",
     "with_ephemeral_session",
 ]
@@ -165,7 +164,7 @@ class SessionRequestHost(Protocol):
 class NativeOutputSessionHost(Protocol):
     """Optional host seam for native response schemas."""
 
-    def output_schema(self, agent: "AgentSpec", schema: str) -> str | None: ...
+    def output_schema(self, handle: str, agent: "AgentSpec", schema: str) -> str | None: ...
 
 
 @runtime_checkable
@@ -312,30 +311,6 @@ def with_ephemeral_session(
             sandbox=sandbox,
             env=env,
         )
-    return scoped_ephemeral_session(
-        host,
-        agent,
-        transport,
-        action,
-        single_prompt=single_prompt,
-        permission_mode=permission_mode,
-        sandbox=sandbox,
-        env=env,
-    )
-
-
-def scoped_ephemeral_session(
-    host: SessionHost,
-    agent: "AgentSpec",
-    transport: str,
-    action: Callable[[str], _T],
-    *,
-    single_prompt: bool = False,
-    permission_mode: PermissionMode = PermissionMode.NONE,
-    sandbox: "SandboxLimits | None" = None,
-    env: dict[str, str],
-) -> _T:
-    """Run *action* between ``open_ephemeral`` and ``close`` on *host*."""
     handle = host.open_ephemeral(
         agent,
         transport,

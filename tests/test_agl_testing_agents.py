@@ -547,7 +547,9 @@ assert-eq(calls.size(), 0)
 
 
 @pytest.mark.parametrize(
-    "call", ['fake-agent(fn(_) => "")', "script-agent([])"], ids=["fake", "script"]
+    "call",
+    ['fake-agent(fn(_) => "")', "script-agent([])", "allow-real-agents()"],
+    ids=["fake", "script", "allow"],
 )
-def test_outside_a_test_the_fakes_raise(call: str, tmp_path: Path) -> None:
+def test_outside_a_test_the_agent_controls_raise(call: str, tmp_path: Path) -> None:
     assert_outside_test_error(tmp_path, _IMPORT, call)

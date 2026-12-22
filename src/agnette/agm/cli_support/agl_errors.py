@@ -33,13 +33,18 @@ def exit_for_agl_exception(error: BaseException) -> None:
         message = f"AgL exception: {error}"
         exit_code = 2
     elif isinstance(error, ConfigFileError):
-        message = f"error: {error}"
-        exit_code = 1
+        exit_for_config_file_error(error)
     else:
         return
 
     print(message, file=sys.stderr)
     raise SystemExit(exit_code) from None
+
+
+def exit_for_config_file_error(error: ConfigFileError) -> NoReturn:
+    """Report *error*, an unusable config file; exit 1."""
+    print(f"error: {error}", file=sys.stderr)
+    raise SystemExit(1) from error
 
 
 def exit_for_config_key_error(error: ConfigKeyError) -> NoReturn:

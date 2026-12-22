@@ -99,6 +99,10 @@ class TestContext:
         """Let effects of *kind* through, replacing how they were handled."""
         self._states[kind] = EffectState.REAL
 
+    def allows(self, kind: EffectKind) -> bool:
+        """Whether effects of *kind* are real now."""
+        return self._state(kind) is EffectState.REAL
+
     def handler(self, kind: EffectKind) -> FunctionValue | None:
         """Return the handler faking effects of *kind* now, if one does."""
         state = self._state(kind)
@@ -150,7 +154,15 @@ class TestContext:
         """
         if self._state(kind) is not EffectState.BLOCKED:
             return None
-        message = _REFUSALS[kind]
+        return self.refuse(kind, _REFUSALS[kind], location)
+
+    def refuse(
+        self, kind: EffectKind, message: str, location: Location | None = None
+    ) -> ExceptionValue:
+        """Log an effect of *kind* as refused and return its ``BlockedEffectError``.
+
+        *location* is where the effect is performed; by default, the active extern call.
+        """
         site, module = self._user_site(location or active_call_location())
         place = (
             None
