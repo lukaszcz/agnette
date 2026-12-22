@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from enum import Enum, StrEnum
 from pathlib import Path
+from typing import TypedDict, cast
 
 from agnette.agl.ir.builtin_nominals import BuiltinNominals
 from agnette.agl.ir.ids import Location
@@ -18,9 +19,17 @@ from agnette.agl.runtime.boundary import AglException
 from agnette.agl.runtime.externs import active_call_location
 from agnette.agl.semantics.exceptions import make_builtin_exception
 from agnette.agl.semantics.values import ExceptionValue, FunctionValue, Value
-from agnette.core.record_log import append_record
+from agnette.core.record_log import append_record, read_records
 
-__all__ = ["EffectKind", "EffectState", "TestContext", "refuse_in_companion"]
+__all__ = [
+    "EffectKind",
+    "EffectState",
+    "Refusal",
+    "RefusalSite",
+    "TestContext",
+    "read_refusals",
+    "refuse_in_companion",
+]
 
 
 class EffectKind(StrEnum):
@@ -55,6 +64,50 @@ _REFUSALS = {
         "or allow it with std/test-http::allow-real-http"
     ),
 }
+
+
+@dataclass(frozen=True, slots=True)
+class RefusalSite:
+    """Where a refused effect was performed."""
+
+    module: str
+    line: int
+    column: int  # 1-based
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    """One refused effect, as logged."""
+
+    kind: EffectKind
+    message: str
+    location: RefusalSite | None
+
+
+class _SiteRecord(TypedDict):
+    module: str
+    line: int
+    column: int
+
+
+class _Record(TypedDict):
+    kind: str
+    message: str
+    location: _SiteRecord | None
+
+
+def _refusal(record: _Record) -> Refusal:
+    site = record["location"]
+    return Refusal(
+        EffectKind(record["kind"]),
+        record["message"],
+        None if site is None else RefusalSite(site["module"], site["line"], site["column"]),
+    )
+
+
+def read_refusals(blocked_log: Path) -> tuple[Refusal, ...]:
+    """The effects a :class:`TestContext` logging to *blocked_log* refused, in order."""
+    return tuple(_refusal(cast("_Record", json.loads(r))) for r in read_records(blocked_log))
 
 
 class TestContext:
@@ -164,12 +217,12 @@ class TestContext:
         *location* is where the effect is performed; by default, the active extern call.
         """
         site, module = self._user_site(location or active_call_location())
-        place = (
+        place: _SiteRecord | None = (
             None
             if site is None or module is None
             else {"module": module.display(), "line": site.start_line, "column": site.start_col}
         )
-        record = {"kind": kind, "message": message, "location": place}
+        record: _Record = {"kind": kind, "message": message, "location": place}
         append_record(self._blocked_log, json.dumps(record).encode())
         return make_builtin_exception("BlockedEffectError", message, nominals=self._nominals)
 

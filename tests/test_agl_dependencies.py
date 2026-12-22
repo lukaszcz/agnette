@@ -270,6 +270,16 @@ def test_internal_imports_resolve_relative_and_namespace_imports(
     assert _imported_modules(SRC_ROOT / "agnette/core/dotenv.py", node) == expected
 
 
+def test_the_testing_framework_does_not_import_the_manager() -> None:
+    violations = [
+        (path, module)
+        for path, module in _agnette_imports("testing")
+        if _is_allowed(module, ("agnette.agm",))
+    ]
+
+    assert violations == []
+
+
 @pytest.mark.parametrize("package", ("core", "util"))
 def test_shared_primitives_do_not_import_manager_or_language(package: str) -> None:
     """Keep shared primitives below both application subsystems."""
