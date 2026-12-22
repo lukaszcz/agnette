@@ -238,13 +238,16 @@ What only the package's [test modules](../agl/reference/packages.md#test-modules
   only. When the file run or checked is a test module, its package's test `path` dependencies
   are mounted from the checkout too.
 - **Installing.** An [editable install](#agm-pkg-install) is the development install: it resolves
-  the package's `[test.dependencies]`, never those of its dependencies, and installs
-  `[test.python]` with `[python]`. Other installs ignore both, and running or activating a
-  package never requires its test dependencies.
-- **At run time.** A run that would import a test module's companion while a `[test.python]`
-  requirement is unsatisfied fails before running, like a [`[python]`](#python) one. The repair
-  is [`sync`](#agm-pkg-sync) when a sync covers the editable package, else
-  `agm pkg install --editable <root>`.
+  the package's `[test.dependencies]`, never those of its dependencies. A requirement on the
+  package itself reached through them is met by the package. Other installs ignore
+  `[test.dependencies]`, and neither activation nor a run checks them.
+- **Python requirements.** `[test.python]` belongs to an editable package's requirements: every
+  sync covering it installs them, including the one [`install`](#agm-pkg-install) and
+  [`switch`](#agm-pkg-switch) do. [`check`](#agm-pkg-check) reports the unsatisfied ones.
+- **At run time.** `[test.python]` is needed only for the companions of test modules. A run that
+  would import one while a requirement is unsatisfied fails before running, like a
+  [`[python]`](#python) one. The repair is [`sync`](#agm-pkg-sync) when a sync covers the
+  editable package, else `agm pkg install --editable <root>`.
 
 ### `[commands]`
 
@@ -549,7 +552,9 @@ Creates `DIR` when missing and writes `package.toml` (with no dependencies) plus
 agm pkg check [DIR]
 ```
 
-Validates a package without modifying anything — the same diagnostics `install` reports.
+Validates a package without modifying anything. It reports the diagnostics `install` does and,
+unlike `install` and `create`, also validates the test modules. For a package that has them, it
+type-checks the package and checks match exhaustiveness, `src/` included.
 
 **What is validated.** `check` scans the module tree for `@command`-registered programs, merges
 them with `[commands]`, then validates:
@@ -570,10 +575,10 @@ resolve from the store, then a `path`; a `url` counts as satisfiable and is not 
 package's own [`[test.dependencies]`](#test-dependencies) must be satisfiable too, but not
 those of its dependencies.
 
-**Python requirements.** Each `[python]` requirement AgM's interpreter environment does not
-satisfy is reported with its status (as [`info`](#agm-pkg-info) shows it) and fails the check;
-`check` never installs it — `sync` does, once the package is active. `[test.python]`
-requirements are not checked.
+**Python requirements.** Each `[python]` or `[test.python]` requirement AgM's interpreter
+environment does not satisfy is reported with its status (as [`info`](#agm-pkg-info) shows it)
+and fails the check; `check` never installs it — `sync` does, once the package is active (as an
+editable one, for `[test.python]`).
 
 **`@inherit` addresses.** An [`@inherit`](../agl/reference/attributes.md#inherit) address must
 start with a command or alias path that runs a program and that the package or a declared
@@ -595,10 +600,10 @@ Validates the package's *distribution*, then writes a deterministic archive and 
 | `-o FILE`, `--output FILE` | Archive path. Default: `<name>-<version>.agmpkg` beside `DIR` |
 | `--dry-run` | Validate and report the archive path without writing it |
 
-- **Validation** is [`check`](#agm-pkg-check)'s without the test modules, run on the
-  distribution after merging the module tree's `@command` registrations into the manifest. The
-  archived manifest already carries that merged command table. `[python]` requirements are not
-  checked, and test dependencies are not needed.
+- **Validation** is [`check`](#agm-pkg-check)'s without the test modules and the static check,
+  run on the distribution after merging the module tree's `@command` registrations into the
+  manifest. The archived manifest already carries that merged command table. `[python]`
+  requirements are not checked, and test dependencies are not needed.
 - **Exclusions.** The distribution excludes the top-level `tests/` directory, hidden paths, VCS
   and cache directories, `.agmpkg` files, and anything matched by `.gitignore` files; a
   resource excluded this way fails creation. The archived manifest has no `[test]` tables.
@@ -627,9 +632,9 @@ An install proceeds in this order:
    declared `path` (installed alongside), then a `url` (fetched and hash-verified; never in
    `--dry-run`). With `--editable`, the closure includes the
    [`[test.dependencies]`](#test-dependencies) of `SRC` itself.
-2. **Validate**, as [`check`](#agm-pkg-check) does, leaving the test modules out. From a directory source it first merges the
-   module tree's `@command` registrations into the manifest, so the stored package carries one
-   complete command table.
+2. **Validate**, as [`check`](#agm-pkg-check) does, but skipping the test modules and the static
+   check. From a directory source it first merges the module tree's `@command` registrations
+   into the manifest, so the stored package carries one complete command table.
 3. **Store** the distribution in `<AgM-home>/packages/<name>/<version>/` (with `--project`, the
    [project store](#project-store)) with a SHA-256 `RECORD`. Versions are kept side by side, one
    per identity (build metadata included, as [above](#package)).
@@ -766,9 +771,10 @@ Restores Python requirements in AgM's interpreter environment.
 - **Coverage.** A global sync covers the global index's selection (store or editable packages)
   and the global-store packages that `[packages]` pins from the install-prefix and AgM home
   config layers select ([Version pins](#version-pins)).
-- **When something is unsatisfied.** When some requirement (`[python]`, or an editable
-  package's `[test.python]`) of a covered package is unsatisfied, the union of every covered package's requirements is installed exactly as
-  [`install`](#agm-pkg-install) does, and each requirement needing installation is listed.
+- **When something is unsatisfied.** When some requirement (`[python]`, or an editable package's
+  `[test.python]`) of a covered package is unsatisfied, the union of every covered package's
+  requirements is installed exactly as [`install`](#agm-pkg-install) does, and each requirement
+  needing installation is listed.
 - **Otherwise** it reports that all are satisfied and runs no installer.
 - **Nothing is uninstalled.**
 - **Failure.** An installer failure exits non-zero.

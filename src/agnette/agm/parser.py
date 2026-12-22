@@ -554,8 +554,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
 
         Validate the package in DIR (default: the current directory): manifest,
         module-tree discipline, registered program references, test modules in
-        tests/ with [test.dependencies], and [python] requirements, which are
-        reported, not installed (see agm pkg sync).
+        tests/ with [test.dependencies], and [python] and [test.python]
+        requirements, which are reported, not installed (see agm pkg sync).
     """),
     ("pkg", "create"): textwrap.dedent("""\
         agm pkg create [-o FILE] [--dry-run] [DIR]

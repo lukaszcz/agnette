@@ -192,9 +192,9 @@ program def main() -> unit =
   print(fs::read(prompt))
 ```
 
-An [`extern def`](ffi.md) companion is the `.py` sibling of its module inside
-`src/` or `tests/`; there is no separate declaration for it. The third-party Python distributions a companion imports
-are declared as PEP 508 requirements in the manifest:
+An [`extern def`](ffi.md) companion is the `.py` sibling of its module inside `src/` or
+`tests/`; there is no separate declaration for it. The third-party Python distributions a
+companion imports are declared as PEP 508 requirements in the manifest:
 
 ```toml
 [python]
@@ -217,6 +217,7 @@ An import from a package module that reaches outside its package, its declared
 dependencies, and the standard library is a visibility error naming the
 undeclared package, and an import of a test module by a module that may not see
 it names that module. A package with no `src/` module tree or with `src/tests`,
-a command that names no valid `program def` or is registered in a test module,
-and a literal resource with no target are reported by package validation before
-anything runs. All of these are static errors.
+a command that names no valid `program def`, and a literal resource with no
+target are reported by package validation before anything runs. A command
+registered in a test module is reported by `agm pkg check` only. All of these
+are static errors.

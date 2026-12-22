@@ -12,7 +12,7 @@ A source directory ships as its *distribution*: the normalized manifest, without
 
 ## Install and Uninstall
 
-- **Development install.** An editable install also resolves the installed directory's own `[test.dependencies]`, and every sync adds the `[test.python]` of packages that are not store trees. Activation and runs never require either.
+- **Development install.** An editable install also resolves the installed directory's own `[test.dependencies]` (a requirement on it reached through them is met by itself); activation and runs never check them. `[test.python]` is among the requirements of every package that is not a store tree, in every sync; a run needs them only for test modules' companions.
 - **Transaction.** Installation resolves the dependency closure, stages the distribution beside its final path, verifies it, and publishes by atomic rename. A store lock serializes store and index changes; a failure before activation rolls back; dry runs validate without persisting.
 - **Activation gates.** Before activation is published, command shadowing is checked and the Python requirements of the store's selection are synced as one union (`python_deps.py`): a global store syncs into AgM's interpreter, a project store rebuilds its overlay.
 - **One target store.** Every operation targets one store (`--project` selects the project store). A project operation sees the global selection beneath it for dependency satisfaction; a global operation never sees project stores. `std` is global-only.

@@ -9,7 +9,7 @@ A package is a portable, versioned AgL module collection: a `package.toml` manif
 - **Origin.** A package is *installed* (an immutable store tree) or *local* (a development checkout or editable selection); this decides whether its warnings are reported ([agl/hosting.md](agl/hosting.md)).
 - **Development packages** are live checkouts found as the nearest ancestor `package.toml` of the entry file (or working directory); discovery mounts the checkout and its path dependencies, and the rest come from the active selection.
 - **Import visibility** is enforced by the AgL module loader ([agl/modules.md](agl/modules.md)): a package module may import only its own package, its declared dependencies, and the standard library.
-- **Test modules** are the files of the test tree (`PackageInfo.is_test_module`, whatever their id). Only they see `[test.dependencies]` or may be imported by their package's test modules; no other package module may import them.
+- **Test modules** are the files of the test tree (`PackageInfo.is_test_module`, whatever their id). Only they see `[test.dependencies]`, and among package modules only their own package's test modules may import them.
 - **Manifest `[config]`** holds package-author defaults for programs the package owns, keyed by root and by registered command paths ([config.md](config.md)).
 - **Python requirements** are checked against, and installed into, AgM's own interpreter — for project-store packages, a per-project overlay instead ([package-store.md](package-store.md)); an unsatisfied one fails a run before its companions import (`[test.python]`: the companions of test modules).
 

@@ -77,7 +77,8 @@ may resolve to the same companion name.
   begins. In a REPL session a companion is imported once until `:reset`.
 - Missing companions, missing callables, import failures, and unsatisfied
   [`[python]` requirements](packages.md#resources-and-companions) of the owning
-  package are load-time diagnostics.
+  package (for a [test module](packages.md#test-modules)'s companion, its
+  `[test.python]` ones too) are load-time diagnostics.
 
 ### The `agl` module
 
