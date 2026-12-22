@@ -238,8 +238,7 @@ def copy-reviews(main-dir: path, skipped: array[path]) -> unit =
       fs::copy(review-file, "%{main-dir}/%{review-file}")
 
 @doc("""
-  Implement `task-file` in the current worktree, verify it with `verify-agent` if `verify`, refine it
-  as `refine-task` does, and commit the result.
+  Implement `task-file` in the current worktree, verify it with `verify-agent` if `verify`, refine it as `refine-task` does, and commit the result.
 
   Saved reviews are copied to `main-dir`: those that git does not track or, if the refinement or the commit fails, all of them.
 """)

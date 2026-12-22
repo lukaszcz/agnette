@@ -100,8 +100,6 @@ def Agentic::revise-whole-review(self, review: text) -> bool =
 
 @doc("""
   Review `scope` for `aspects` and revise it, until a revision finds no valid MEDIUM, HIGH or CRITICAL issue, in at most `max-steps` rounds.
-
-  Warns, and returns normally, if the last round still found one. Saves the reviews if `save-reviews`, and revises each issue in a fresh session if `fresh-sessions`.
 """)
 def refine[R, V]{Agentic[R], Agentic[V]}(scope: text, aspects: text, review-agent: R, revise-agent: V, max-steps: int, fresh-sessions: bool, save-reviews: bool) -> unit =
   var unfinished = false
