@@ -1,0 +1,522 @@
+import std/fs
+import std/git
+import std/os
+import std/path as paths
+import std/test::*
+import devel/deliver::*
+import devel/parallel::Checkout
+import devel/review::{Review, default-aspects}
+import devel/simplify::{Finding, Report}
+import devel/tests/helpers::*
+
+let orchestrator: Agent = AgentClaude("orchestrator")
+let executor: Agent = AgentClaude("executor")
+let reviewer: Agent = AgentClaude("reviewer")
+let reviser: Agent = AgentClaude("reviser")
+
+def verdict(result: VerifyResult) -> text = "%{result as json}"
+def complete(next-task: Option[path] = None) -> text = verdict(Complete(next-task))
+def incomplete(reason: text) -> text = verdict(Incomplete(reason))
+def next-reply(task: Option[path]) -> text = "%{task as json}"
+
+@doc("Write the file named after the task that `prompt` asks to implement, and commit it.")
+def implement(prompt: text) -> unit =
+  let file = if prompt.contains("TASK_1.md") => "one.txt" else => "two.txt"
+  commit-file(file, "done\n") |> ignore
+
+def commit-all() -> unit =
+  git::add(["."])
+  git::commit("Commit the changes") |> ignore
+
+def assert-clean-at(file: path) -> unit =
+  assert(fs::is-file(file), "%{file} is missing")
+  assert(git::is-clean())
+
+def task-file(n: int) -> path = paths::absolute("tasks/TASK_%{n}.md")
+
+def unexpected(call: AgentCall) -> text =
+  raise AssertionError(message = "Unexpected call of %{call.agent}: %{call.prompt}")
+
+scope task-creation
+  @test
+  @cases([true, false])
+  def make-tasks-main-asks-for-task-files(interactive: bool) -> unit =
+    let calls = script-agent([""])
+    make-tasks-main(plan-file = "PLAN.md", tasks-dir = "work/tasks", agent = orchestrator,
+      instructions = "Keep tasks small", interactive = interactive)
+    assert-eq(calls.all().map(.interactive), [interactive])
+    assert-sent(calls.all()[0], ["PLAN.md", "work/tasks", "Keep tasks small"])
+
+  @test
+  def make-tasks-main-uses-the-default-directory() -> unit =
+    let calls = script-agent([""])
+    make-tasks-main(plan-file = "PLAN.md", agent = orchestrator)
+    assert-sent(calls.all()[0], [default-tasks-dir])
+end task-creation
+
+def prompts-of(calls: Calls[AgentCall]) -> array[text] = calls.all().map(.prompt)
+
+def prompts-of-agent(calls: Calls[AgentCall], agent: Agent) -> array[text] =
+  calls-of(calls, agent).map(.prompt)
+
+scope single-session-implementation
+  @test
+  @cases([true, false])
+  def implement-tasks-main-passes-the-options(interactive: bool) -> unit =
+    let calls = script-agent([""])
+    implement-tasks-main(agent = executor, plan-file = "PLAN.md", tasks-dir = "work/tasks",
+      impl-model = "small-model", review-model = "large-model", jobs = 7, interactive = interactive)
+    assert-eq(calls.all().map(.agent), [executor])
+    assert-eq(calls.all().map(.interactive), [interactive])
+    assert-sent(calls.all()[0], ["PLAN.md", "work/tasks", "small-model", "large-model", "7"])
+
+  @test
+  @cases([true, false])
+  def implement-plan-main-creates-the-tasks-first(interactive: bool) -> unit =
+    let calls = script-agent(["", ""])
+    implement-plan-main(agent = executor, plan-file = "PLAN.md", tasks-dir = "work/tasks",
+      impl-model = "small-model", review-model = "large-model", jobs = 7, interactive = interactive,
+      instructions = "Keep tasks small")
+    assert-eq(calls.all().map(.interactive), [false, interactive])
+    assert-sent(calls.all()[0], ["PLAN.md", "work/tasks", "Keep tasks small"])
+    assert-sent(calls.all()[1], ["PLAN.md", "work/tasks", "small-model", "large-model", "7"])
+
+  @test
+  @doc("Only a positive number of jobs asks for parallel subagents.")
+  def asks-for-parallel-subagents() -> unit =
+    let calls = script-agent(["", "", ""])
+    for jobs in [-1, 0, 1] do
+      implement-tasks-main(agent = executor, jobs = jobs)
+    done
+    let sent = prompts-of(calls)
+    assert-eq(sent[0], sent[1])
+    assert(sent[1] != sent[2])
+end single-session-implementation
+
+scope task-selection
+  @test
+  @cases([Some("tasks/TASK_2.md"), None])
+  def returns-the-next-task(next-task: Option[path]) -> unit =
+    let calls = script-agent([next-reply(next-task)])
+    assert-eq(orchestrator.select-next-task(Some("tasks/TASK_1.md"), "tasks"), next-task)
+    assert-sent(calls.all()[0], ["tasks/TASK_1.md", "tasks/PROGRESS.md"])
+
+  @test
+  @doc("Ready tasks are made absolute, and the merged and running ones are left out.")
+  def leaves-out-started-tasks() -> unit =
+    let ready = ["tasks/TASK_1.md", task-file(2), "tasks/TASK_3.md"]
+    let calls = script-agent(["%{ready as json}"])
+    let selected =
+      orchestrator.select-ready-tasks([task-file(4), task-file(1)], [task-file(2)], "tasks")
+    assert-eq(selected, [task-file(3)])
+    assert-sent(calls.all()[0], [task-file(1), task-file(2)])
+end task-selection
+
+scope verification
+  @test
+  def returns-the-verdict() -> unit =
+    let calls = script-agent([incomplete("No tests")])
+    let result = orchestrator.verify-task("tasks/TASK_1.md", "tasks")
+    assert-eq(result, Incomplete("No tests"))
+    assert-sent(calls.all()[0], ["tasks/TASK_1.md", "tasks/PROGRESS.md"])
+
+  @test
+  def returns-the-verdict-on-a-worktree() -> unit =
+    let calls = script-agent([complete()])
+    let result = orchestrator.verify-worktree-task("tasks/TASK_1.md")
+    assert-eq(result, Complete(None))
+    assert-sent(calls.all()[0], ["tasks/TASK_1.md"])
+
+  @test
+  def does-not-revise-a-complete-task() -> unit =
+    let calls = script-agent([])
+    let verify: () -> VerifyResult = fn() => Complete(Some("tasks/TASK_2.md"))
+    assert-eq(executor.revise-until-complete("tasks/TASK_1.md", verify), Some("tasks/TASK_2.md"))
+    assert-eq(calls.size(), 0)
+
+  @test
+  def revises-until-complete() -> unit =
+    let calls = script-agent(["", ""])
+    let verdicts: array[VerifyResult] = [
+      Incomplete("No tests"),
+      Incomplete("No docs"),
+      Complete(None),
+    ]
+    let verify = fn() => verdicts.remove-at(0)
+    assert-eq(executor.revise-until-complete("tasks/TASK_1.md", verify), None)
+    assert-eq(calls.size(), 2)
+    assert-sent(calls.all()[0], ["tasks/TASK_1.md", "No tests"])
+    assert-sent(calls.all()[1], ["tasks/TASK_1.md", "No docs"])
+end verification
+
+let finding = Finding("one.txt:1", "Needless line", "Drop it")
+
+def is-cleanup-review(call: AgentCall) -> bool = call.prompt.contains("\"problem\"")
+
+@doc("Review without findings.")
+def quiet-review(call: AgentCall) -> text =
+  if
+    | is-cleanup-review(call) => "[]"
+    | call.prompt.contains("\"severity\"") => "%{Review([]) as json}"
+    | else => unexpected(call)
+
+@doc("Review without findings, and find no serious issue to revise.")
+def refine-quietly(call: AgentCall) -> text =
+  if
+    | call.agent == reviewer => quiet-review(call)
+    | call.prompt.contains("\"boolean\"") => "false"
+    | else => unexpected(call)
+
+@doc("Find one cleanup, apply it, and commit it when asked.")
+def clean-up(call: AgentCall) -> text =
+  if
+    | call.agent == reviewer and is-cleanup-review(call) => "%{[finding] as json}"
+    | call.prompt.contains("\"applied\"") =>
+      fs::write("one.txt", "clean\n")
+      "%{Report(["Dropped the line"], []) as json}"
+    | call.prompt.contains("Commit") =>
+      commit-all()
+      ""
+    | else => unexpected(call)
+
+def refine-since(base: git::ref, max-refine-steps: int, simplify: bool) -> unit =
+  refine-task("tasks/TASK_1.md", base, reviewer, reviser, max-refine-steps, false, false, simplify)
+
+scope refinement
+  @test
+  def does-nothing-unless-asked() -> unit =
+    let calls = script-agent([])
+    refine-since("HEAD", 0, false)
+    assert-eq(calls.size(), 0)
+
+  @test
+  def reviews-the-changes-of-the-task() -> unit =
+    let calls = fake-agent(refine-quietly)
+    refine-since("abc123", 1, false)
+    assert-eq(calls.all().map(.agent), [reviewer, reviser])
+    assert-sent(calls.all()[0], ["abc123", "tasks/TASK_1.md"])
+
+  @test
+  def applies-nothing-without-cleanups() -> unit =
+    let calls = fake-agent(quiet-review)
+    refine-since("abc123", 0, true)
+    assert-eq(calls.all().map(.agent), [reviewer, reviewer, reviewer, reviewer])
+    for call in calls.all() do
+      assert-sent(call, ["abc123", "tasks/TASK_1.md"])
+    done
+
+  @test
+  def commits-the-applied-cleanups() -> unit =
+    init-repo()
+    let base = commit-file("one.txt", "done\n")
+    let calls = fake-agent(clean-up)
+    refine-since(base, 0, true)
+    assert-eq(calls-of(calls, reviser).size(), 2)
+    assert-sent(calls-of(calls, reviser)[0], ["Needless line"])
+    assert(git::resolve("HEAD") != base)
+    assert-eq(fs::read("one.txt"), "clean\n")
+    assert(git::is-clean())
+
+  @test
+  def commits-nothing-when-every-cleanup-is-skipped() -> unit =
+    let calls = fake-agent(fn(call) =>
+      if call.agent == reviewer => "%{[finding] as json}" else => "%{Report([], []) as json}")
+    refine-since("abc123", 0, true)
+    assert-eq(calls-of(calls, reviser).size(), 1)
+end refinement
+
+def deliver-sequentially(verify: bool) -> unit =
+  orchestrator.deliver-plan("PLAN.md", "tasks", executor, reviewer, reviser, verify, 0, false,
+    false, false)
+
+scope sequential-delivery
+  @test
+  @doc("The verifier's verdict sends the task back and names the next one.")
+  def delivers-a-verified-task() -> unit =
+    init-repo()
+    let calls = script-agent([
+      next-reply(Some("tasks/TASK_1.md")),
+      "",
+      incomplete("No tests"),
+      "",
+      complete(),
+    ])
+    deliver-sequentially(true)
+    let agents = calls.all().map(.agent)
+    assert-eq(agents, [orchestrator, executor, orchestrator, executor, orchestrator])
+    assert-sent(calls.all()[1], ["tasks/TASK_1.md"])
+    assert-sent(calls.all()[3], ["tasks/TASK_1.md", "No tests"])
+
+  @test
+  def selects-the-next-task-without-verification() -> unit =
+    init-repo()
+    let calls = script-agent([
+      next-reply(Some("tasks/TASK_1.md")),
+      "",
+      next-reply(Some("tasks/TASK_2.md")),
+      "",
+      next-reply(None),
+    ])
+    deliver-sequentially(false)
+    let agents = calls.all().map(.agent)
+    assert-eq(agents, [orchestrator, executor, orchestrator, executor, orchestrator])
+    assert-sent(calls.all()[2], ["tasks/TASK_1.md"])
+    assert-sent(calls.all()[3], ["tasks/TASK_2.md"])
+    assert-sent(calls.all()[4], ["tasks/TASK_2.md"])
+end sequential-delivery
+
+def task-branch() -> Checkout[path] = Checkout("tasks/TASK_1.md", "feature", "unused")
+
+# Answer a merge request by resolving the conflict `diverge` makes.
+def resolver(call: AgentCall) -> text =
+  resolve-conflict()
+  ""
+
+scope task-merging
+  @test
+  def merges-the-task-branch() -> unit =
+    init-repo()
+    git::branch::create("feature")
+    git::checkout("feature")
+    commit-file("one.txt", "done\n") |> ignore
+    git::checkout("main")
+    let calls = script-agent([])
+    assert-eq(executor.merge-task(task-branch()), "tasks/TASK_1.md")
+    assert-clean-at("one.txt")
+    assert-eq(calls.size(), 0)
+
+  @test
+  def has-conflicts-resolved() -> unit =
+    init-repo()
+    diverge("feature")
+    let calls = fake-agent(resolver)
+    assert-eq(executor.merge-task(task-branch()), "tasks/TASK_1.md")
+    assert(git::is-ancestor("feature", "HEAD"))
+    assert-eq(calls.all().map(.interactive), [false])
+
+  @test
+  def aborts-on-an-unfinished-merge() -> unit =
+    init-repo()
+    diverge("feature")
+    ignore(script-agent([""]))
+    assert(raised(fn() => executor.merge-task(task-branch())) is Abort)
+    assert(not git::is-ancestor("feature", "HEAD"))
+end task-merging
+
+@doc("""
+  Implement a task by committing its file, `second` for the second task; commit, merge, review and
+  revise when asked, finding nothing wrong.
+""")
+def work(second: path, call: AgentCall) -> text =
+  if
+    | call.agent == reviewer => quiet-review(call)
+    | call.agent == reviser => refine-quietly(call)
+    | call.prompt.contains("TASK_1.md") =>
+      commit-file("one.txt", "one\n") |> ignore
+      ""
+    | call.prompt.contains("TASK_2.md") =>
+      commit-file(second, "two\n") |> ignore
+      ""
+    | call.prompt.contains("conflicts") =>
+      resolve-conflict(second)
+      ""
+    | call.prompt.contains("Commit") =>
+      commit-all()
+      ""
+    | else => unexpected(call)
+
+@doc("Offer both tasks at every selection, complete or not, and do the rest as `work` does.")
+def orchestrate(second: path, call: AgentCall) -> text =
+  if
+    | call.agent != orchestrator => work(second, call)
+    | call.prompt.contains("next-task-file") => complete()
+    | call.prompt.contains("PROGRESS.md") => "%{["tasks/TASK_1.md", "tasks/TASK_2.md"] as json}"
+    | else => unexpected(call)
+
+@doc("Keep the task files, and the saved reviews if `reviews`, out of every work tree's status.")
+def ignore-working-files(reviews: bool = true) -> unit =
+  let agent-files = if reviews => ".agent-files/\n" else => ""
+  fs::write(".git/info/exclude", "tasks/\n" ++ agent-files)
+
+def saved-reviews(dir: path = ".") -> array[path] = fs::glob(".agent-files/reviews/*", dir)
+
+record ParallelCase
+  name: text
+  ignored: bool
+  simplify: bool
+  second: path
+  reviews: int
+  merges: int
+
+let parallel-cases = [
+  ParallelCase("ignored reviews", true, false, "two.txt", 2, 0),
+  ParallelCase("tracked reviews, cleanups and a conflict", false, true, "one.txt", 10, 1),
+]
+
+scope parallel-delivery
+  @test
+  @cases([true, false])
+  @doc("Reviews are copied to the main repository unless the task's commit carries them.")
+  def delivers-a-task-in-the-current-worktree(ignored: bool) -> unit =
+    init-repo()
+    ignore-working-files(ignored)
+    let main-dir = "%{os::temp-dir()}/main"
+    let base = git::resolve("HEAD")
+    let calls = fake-agent(work("two.txt", ?))
+    deliver-task("tasks/TASK_1.md", main-dir, orchestrator, executor, reviewer, reviser, false, 1,
+      false, true, false)
+    let commits = if ignored => [] else => [executor]
+    assert-eq(calls.all().map(.agent), [executor, reviewer, reviser].concat(commits))
+    assert-sent(calls.all()[1], [base])
+    assert-clean-at("one.txt")
+    assert-eq(saved-reviews().size(), 1)
+    assert-eq(fs::exists("%{main-dir}/.agent-files"), ignored)
+    if ignored =>
+      assert-eq(saved-reviews(main-dir), saved-reviews())
+
+  @test
+  def keeps-one-session-to-verify-a-task() -> unit =
+    init-repo()
+    let calls = script-agent(["", incomplete("No tests"), "", complete()])
+    deliver-task("tasks/TASK_1.md", ".", orchestrator, executor, reviewer, reviser, true, 0,
+      false, false, false)
+    assert-eq(calls.all().map(.agent), [executor, orchestrator, executor, orchestrator])
+    assert-eq(calls.all()[1].session, calls.all()[3].session)
+    assert-sent(calls.all()[2], ["No tests"])
+
+  @test
+  @cases(parallel-cases)
+  def delivers-independent-tasks-in-worktrees(case-data: ParallelCase) -> unit =
+    init-repo()
+    ignore-working-files(case-data.ignored)
+    fs::write("tasks/PROGRESS.md", "")
+    let base = git::resolve("HEAD")
+    let calls = fake-agent(orchestrate(case-data.second, ?))
+    deliver-main(plan-file = "PLAN.md", tasks-dir = "tasks", agent = orchestrator,
+      exec-agent = executor, review-agent = reviewer, revise-agent = reviser,
+      max-refine-steps = 1, save-reviews = true, simplify = case-data.simplify, jobs = 2)
+
+    assert-clean-at("one.txt")
+    assert-clean-at(case-data.second)
+    assert-eq(git::worktree::list().size(), 1)
+    assert-eq(git::branch::list().map(.name), ["main"])
+    assert-eq(saved-reviews().size(), 2)
+
+    let executed = prompts-of-agent(calls, executor)
+    for n in [1, 2] do
+      assert-eq(executed.select(.contains(task-file(n))).size(), 1)
+    done
+    assert-eq(executed.select(.contains("conflicts")).size(), case-data.merges)
+    assert-eq(calls-of(calls, reviewer).size(), case-data.reviews)
+    for call in calls-of(calls, reviewer) do
+      assert-sent(call, [base])
+    done
+    # One selection at first and one after each merge; one verification per task.
+    let orchestrated = prompts-of-agent(calls, orchestrator)
+    let selections = orchestrated.select(fn(prompt) => not prompt.contains("next-task-file"))
+    assert-eq(orchestrated.size(), 5)
+    assert-eq(selections.size(), 3)
+    # After the first merge one task is merged and the other running.
+    for n in [1, 2] do
+      assert(selections[1].contains(task-file(n)))
+    done
+end parallel-delivery
+
+def deliver(jobs: int = 1) -> unit =
+  deliver-main(plan-file = "PLAN.md", tasks-dir = "tasks", agent = orchestrator,
+    exec-agent = executor, review-agent = reviewer, revise-agent = reviser, jobs = jobs)
+
+@doc("Select TASK_1, implement and verify it, and find nothing to simplify.")
+def deliver-one(call: AgentCall) -> text =
+  if
+    | call.agent == reviewer and is-cleanup-review(call) => "[]"
+    | call.agent == executor and call.prompt.contains("TASK_1.md") =>
+      commit-file("one.txt", "one\n") |> ignore
+      ""
+    | call.agent == orchestrator and call.prompt.contains("next-task-file") => complete()
+    | call.agent == orchestrator and call.prompt.contains("PROGRESS.md") =>
+      next-reply(Some("tasks/TASK_1.md"))
+    | else => unexpected(call)
+
+@doc("Deliver TASK_1 with no serious issues and no cleanups, whichever agent is asked.")
+def deliver-quietly(call: AgentCall) -> text =
+  if
+    | is-cleanup-review(call) => "[]"
+    | call.prompt.contains("\"severity\"") => "%{Review([]) as json}"
+    | call.prompt.contains("\"boolean\"") => "false"
+    | call.prompt.contains("next-task-file") => complete()
+    | call.prompt.contains("PROGRESS.md") => next-reply(Some("tasks/TASK_1.md"))
+    | call.prompt.contains("TASK_1.md") => ""
+    | else => unexpected(call)
+
+scope delivery-program
+  @test
+  @cases([0, -1])
+  def rejects-jobs-below-one(jobs: int) -> unit =
+    let calls = script-agent([])
+    assert(raised(fn() => deliver(jobs)) is RangeError)
+    assert-eq(calls.size(), 0)
+
+  @test
+  @cases([true, false])
+  def creates-missing-task-files(has-directory: bool) -> unit =
+    if has-directory =>
+      fs::mkdir("tasks")
+    let calls = script-agent(["", next-reply(None)])
+    deliver()
+    assert-eq(calls.all().map(.agent), [orchestrator, orchestrator])
+    assert-sent(calls.all()[0], ["PLAN.md", "tasks"])
+    assert(calls.all()[0].session != calls.all()[1].session)
+
+  @test
+  def keeps-existing-task-files() -> unit =
+    fs::write("tasks/PROGRESS.md", "")
+    let calls = script-agent([next-reply(None)])
+    deliver()
+    assert-eq(calls.size(), 1)
+
+  @test
+  @doc("Verification and simplification are on, and the orchestrator keeps one session.")
+  def delivers-a-task-to-the-end() -> unit =
+    init-repo()
+    fs::write("tasks/PROGRESS.md", "")
+    ignore-working-files()
+    let base = git::resolve("HEAD")
+    let calls = fake-agent(deliver-one)
+    deliver()
+    assert-clean-at("one.txt")
+    let selected = calls-of(calls, orchestrator)
+    assert-eq(selected.size(), 2)
+    assert-eq(selected[0].session, selected[1].session)
+    assert-eq(calls-of(calls, executor).size(), 1)
+    assert-eq(calls-of(calls, reviewer).size(), 4)
+    for call in calls-of(calls, reviewer) do
+      assert-sent(call, [base])
+    done
+
+  @test
+  def reviews-each-task-and-saves-the-review() -> unit =
+    init-repo()
+    fs::write("tasks/PROGRESS.md", "")
+    ignore-working-files()
+    let calls = fake-agent(deliver-quietly)
+    deliver-main(plan-file = "PLAN.md", tasks-dir = "tasks", agent = orchestrator,
+      review-agent = reviewer, max-refine-steps = 1, save-reviews = true, simplify = false)
+    assert-eq(saved-reviews().size(), 1)
+    let review = calls-of(calls, reviewer)[0]
+    # The task file is named in the scope, and again among the aspects.
+    assert-sent(review, [default-aspects])
+    assert-eq(review.prompt.split("tasks/TASK_1.md").size(), 3)
+
+  @test
+  def uses-one-agent-for-every-role-by-default() -> unit =
+    init-repo()
+    fs::write("tasks/PROGRESS.md", "")
+    let calls = fake-agent(deliver-quietly)
+    deliver-main(plan-file = "PLAN.md", tasks-dir = "tasks", agent = orchestrator,
+      max-refine-steps = 1)
+    # Selection, implementation, verification, one review and revision, and four cleanup reviews.
+    assert-eq(calls.size(), 9)
+    assert-eq(calls-of(calls, orchestrator).size(), 9)
+    assert(not fs::exists(".agent-files/reviews"))
+end delivery-program
