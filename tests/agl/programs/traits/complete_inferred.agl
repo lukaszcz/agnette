@@ -1,0 +1,48 @@
+# Generic functions, methods, function values and lambdas offer their caller's `Complete`
+# without a written entry.
+record Branch
+  name: text
+
+instance Complete[Branch]
+  def completions(prefix) = [prefix ++ "main"]
+
+record Holder[T]
+  value: T
+
+def Holder::offered[T](self, prefix: text) -> array[text] = completions::[T](prefix)
+def array[E]::offered(self, prefix: text) -> array[text] = completions::[E](prefix)
+
+def offered[T](prefix: text) -> array[text] = completions::[T](prefix)
+def optional[T](prefix: text) -> array[text] = completions::[Optional[T]](prefix)
+def nested[T](prefix: text) -> array[text] = completions::[Option[Option[T]]](prefix)
+def relayed[T](prefix: text) -> array[text] = offered::[T](prefix)
+def held[T](x: T) -> array[text] = Holder(x).offered("held ")
+def listed[T](x: T) -> array[text] = [x].offered("listed ")
+
+def as-value[T]() -> array[text] =
+  let f: (text) -> array[text] = offered::[T]
+  f("value ")
+
+def as-lambda[T]() -> array[text] =
+  let f = fn(prefix: text) => fn() => completions::[T](prefix)
+  f("lambda ")()
+
+# A default runs in the callee, so what it offers is a need of the function.
+def defaulted[T](found: array[text] = completions::[T]("default ")) -> array[text] = found
+
+# Both traits, for one type parameter.
+def both[T](x: T) -> array[text] = completions::[T](show(x))
+
+program def main() -> unit =
+  let b = Branch("x")
+  print(offered::[Branch]("a/"))
+  print(optional::[Branch](""))
+  print(nested::[Branch](""))
+  print(relayed::[Branch]("r/"))
+  print(held(b))
+  print(listed(b))
+  print(as-value::[Branch]())
+  print(as-lambda::[Branch]())
+  print(defaulted::[Branch]())
+  print(both(b))
+  print(relayed::[bool]("t"))

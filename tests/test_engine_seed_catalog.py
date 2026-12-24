@@ -17,8 +17,11 @@ from agnette.agl.runtime.arguments import option_none_raw
 from agnette.agl.runtime.engine_config import (
     decode_engine_raw,
     engine_default_settings,
+    engine_setting_params,
 )
 from agnette.agl.runtime.option import option_payload
+from agnette.agl.semantics.completion import derived_candidates
+from agnette.agl.semantics.type_table import create_seeded_type_table
 from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, RecordValue, TextValue
 from agnette.agl.type_schema import engine_setting_decoders
 from agnette.config.engine_keys import (
@@ -353,3 +356,11 @@ def test_derived_trace_is_set_when_trace_or_a_trace_file_is_configured(
 
 def test_trace_stays_absent_when_neither_trace_nor_trace_file_is_configured_anywhere() -> None:
     assert "trace" not in programless_seeds()
+
+
+def test_engine_candidates_are_those_derived_from_the_setting_types() -> None:
+    table = create_seeded_type_table({})
+
+    assert [param.candidates for param in engine_setting_params()] == [
+        derived_candidates(param.type, table) for param in engine_setting_params()
+    ]

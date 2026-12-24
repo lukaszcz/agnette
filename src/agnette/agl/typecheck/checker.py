@@ -1883,8 +1883,8 @@ class _Checker:
     def _implied_evidence(self, caller: NeedNode | None, need: ImpliedEv) -> EvidenceTerm:
         """Record that *caller* needs *need* and return the evidence naming it.
 
-        Code whose own evidence parameters are all written (trait members, instances) renders
-        the derived way instead.
+        Code whose own evidence parameters are all written (trait members, instances) takes
+        the derived evidence instead.
         """
         if caller is None or need.type_var not in caller.type_params:
             if need.kind is TypeNeed.TERM:

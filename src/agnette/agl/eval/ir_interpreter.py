@@ -194,7 +194,6 @@ from agnette.agl.semantics.arithmetic import (
     int_to_decimal,
     signal_kind_for,
 )
-from agnette.agl.semantics.completion import matching_candidates, optional_candidates
 from agnette.agl.semantics.copying import deep_copy_value, shallow_copy_value
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
 from agnette.agl.semantics.exceptions import AglRaise
@@ -232,6 +231,7 @@ from agnette.config.engine_keys import (
 from agnette.core.heap import resume_collection
 from agnette.util.decimal import AGL_DECIMAL_CONTEXT, integral_to_int
 from agnette.util.recursion import raised_recursion_limit
+from agnette.util.text import matching_candidates
 
 if TYPE_CHECKING:
     from agnette.agent.spec_defaults import AgentSpecResolver
@@ -820,6 +820,8 @@ class IrInterpreter:
         member = complete.fields.get("completions")
         if member is not None:
             return self._invoke_crossed_function(cast(FunctionValue, member), (prefix,), location)
+        from agnette.agl.semantics.completion import optional_candidates
+
         candidates = cast(ArrayValue, complete.fields[DERIVED_CANDIDATES_SLOT])
         own = tuple(cast(TextValue, candidate).value for candidate in candidates.elements)
         payload = cast("TraitValue | None", complete.fields.get(DERIVED_PAYLOAD_SLOT))

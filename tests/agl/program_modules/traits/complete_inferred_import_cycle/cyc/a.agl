@@ -1,0 +1,3 @@
+import cyc/b::*
+def offered-a[T](prefix: text, n: int) =
+  if n == 0 => completions::[T]("a:" ++ prefix) else => offered-b::[T](prefix, n - 1)

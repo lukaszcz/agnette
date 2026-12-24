@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_code_offers_its_callers_completions",
+      "expect": {
+        "stdout": "[\"a/main\"]\n[\"main\", \"default\"]\n[]\n[\"r/main\"]\n[\"held main\"]\n[\"listed main\"]\n[\"value main\"]\n[\"lambda main\"]\n[\"default main\"]\n[\"Branch(name = \\\"x\\\")main\"]\n[\"true\"]\n"
+      }
+    }
+  ]
+}

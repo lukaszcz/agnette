@@ -16,12 +16,12 @@ from agnette.agl.semantics.types import (
     is_standard_option_enum,
     is_standard_optional_enum,
 )
+from agnette.util.text import matching_candidates
 
 __all__ = [
     "DerivedCompletion",
     "derived_candidates",
     "derived_completion",
-    "matching_candidates",
     "optional_candidates",
     "optional_value_type",
 ]
@@ -99,12 +99,3 @@ def optional_candidates(
     if value is None:
         return ()
     return (*(v for v in value if v not in own), *matching_candidates(own, prefix))
-
-
-def matching_candidates(candidates: Iterable[str], prefix: str) -> tuple[str, ...]:
-    """Return the *candidates* starting with *prefix* and holding no line break."""
-    return tuple(
-        candidate
-        for candidate in candidates
-        if candidate.startswith(prefix) and "\n" not in candidate and "\r" not in candidate
-    )

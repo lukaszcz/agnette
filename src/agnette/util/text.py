@@ -23,6 +23,7 @@ __all__ = [
     "first_paragraph",
     "format_description_column",
     "keep_indented_paragraphs",
+    "matching_candidates",
     "normalize_newlines",
     "one_of",
     "quoted",
@@ -178,3 +179,12 @@ def quoted_tail(text: str, *, limit: int = EXCERPT_LIMIT) -> str:
     earlier = len(text) - limit
     cut = "" if earlier <= 0 else f"({earlier} characters before) "
     return f"{cut}{visible_text(json.dumps(text[-limit:], ensure_ascii=False))}"
+
+
+def matching_candidates(candidates: Iterable[str], prefix: str) -> tuple[str, ...]:
+    """Return the *candidates* starting with *prefix* and holding no line break."""
+    return tuple(
+        candidate
+        for candidate in candidates
+        if candidate.startswith(prefix) and "\n" not in candidate and "\r" not in candidate
+    )

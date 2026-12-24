@@ -1428,5 +1428,22 @@ class TestDerivedValueCompletion:
     def test_an_engine_setting(self, command: list[str], flag: str, expected: list[str]) -> None:
         assert _completion_values([*command, flag], "") == expected
 
+    @pytest.mark.parametrize(
+        ("flag", "type_name"), [("--agent", "Agent"), ("--sandbox", "AgentSandbox")]
+    )
+    def test_an_engine_setting_spells_values_as_the_library_does(
+        self, tmp_path: Path, flag: str, type_name: str
+    ) -> None:
+        program = tmp_path / "library.agl"
+        program.write_text(
+            f"import std/agent\nprogram def main(value: std/agent::{type_name}) -> unit = ()\n",
+            encoding="utf-8",
+        )
+
+        declared = _completion_values(["exec", str(program), "--value"], "")
+
+        assert declared
+        assert _completion_values(["exec", flag], "") == declared
+
     def test_an_engine_setting_beside_a_program(self, program: str) -> None:
         assert _completion_values(["exec", program, "--sandbox"], "n") == ["none", "native"]

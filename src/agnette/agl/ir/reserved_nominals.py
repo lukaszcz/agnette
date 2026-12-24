@@ -42,10 +42,12 @@ from __future__ import annotations
 
 import types
 from collections.abc import Mapping
+from types import MappingProxyType
 
 from agnette.agl.builtin_traits import BuiltinTrait
 
 __all__ = [
+    "AGENT_SANDBOX_ALIASES",
     "AGENT_SANDBOX_MEMBERS",
     "NO_DECL_ID",
     "RESERVED_ALIAS_IDS",
@@ -131,6 +133,11 @@ RESERVED_NOMINAL_IDS: Mapping[str, int] = types.MappingProxyType(
 #: boundary (``runtime/sandbox_values.py``) resolve members against, so
 #: neither spells the list out itself.
 AGENT_SANDBOX_MEMBERS: tuple[str, ...] = ("Disabled", "Native", "Sandbox")
+
+#: The ``@name`` spellings the standard library declares for those members.
+AGENT_SANDBOX_ALIASES: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"Disabled": ("none",), "Native": ("native", "auto")}
+)
 
 #: Stable fallback identities for members of host-known enums. This range is
 #: disjoint from parser node ids and the top-level reserved identities, except

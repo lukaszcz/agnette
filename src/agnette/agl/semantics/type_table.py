@@ -83,6 +83,7 @@ from agnette.agl.ir.cast_plans import CastAction, cast_plan
 from agnette.agl.ir.contracts import DecodeSource
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.reserved_nominals import (
+    AGENT_SANDBOX_ALIASES,
     NO_DECL_ID,
     RESERVED_TRAIT_IDS,
     require_reserved_enum_member_id,
@@ -3917,12 +3918,21 @@ _SESSION_TRANSPORT_DEF, _SESSION_TRANSPORT_MEMBER_DEFS = _builtin_enum_defs(
 # (mirroring how ``Optional`` reuses ``Option``'s ``Some``/``None``): the
 # value IS a ``Sandbox`` record, so a ``Sandbox`` constructed on its own
 # widens into an ``AgentSandbox`` slot with no rewrapping.
+
+
+def _agent_sandbox_spellings(member: str) -> ExternalName:
+    """Return the ``@name`` spellings of ``AgentSandbox``'s *member*."""
+    name, *extra_names = AGENT_SANDBOX_ALIASES[member]
+    return ExternalName(name=name, extra_names=tuple(extra_names))
+
+
 _AGENT_SANDBOX_DISABLED_DEF = TypeDef(
     kind="record",
     name="Disabled",
     module_id=RESERVED_ID,
     scope_path=("AgentSandbox",),
     decl_node_id=require_reserved_enum_member_id("AgentSandbox", "Disabled"),
+    external_name=_agent_sandbox_spellings("Disabled"),
 )
 _AGENT_SANDBOX_NATIVE_DEF = TypeDef(
     kind="record",
@@ -3930,6 +3940,7 @@ _AGENT_SANDBOX_NATIVE_DEF = TypeDef(
     module_id=RESERVED_ID,
     scope_path=("AgentSandbox",),
     decl_node_id=require_reserved_enum_member_id("AgentSandbox", "Native"),
+    external_name=_agent_sandbox_spellings("Native"),
 )
 _AGENT_SANDBOX_MEMBER_DEFS = (_AGENT_SANDBOX_DISABLED_DEF, _AGENT_SANDBOX_NATIVE_DEF)
 _AGENT_SANDBOX_DEF = TypeDef(

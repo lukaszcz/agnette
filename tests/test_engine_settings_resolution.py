@@ -309,11 +309,10 @@ class TestStandardEngineDecoders:
 
         assert native == decode_engine_raw("sandbox", "Native", decoders["sandbox"])
 
-    def test_roots_without_a_standard_library_leave_the_declared_names(self) -> None:
+    def test_roots_without_a_standard_library_keep_the_seeded_names(self) -> None:
         decoders = StandardEngineDecoders({}, RootSet(roots=frozenset()))
 
         assert set(decoders) == ENGINE_KEY_NAMES
         assert len(decoders) == len(ENGINE_KEY_NAMES)
         decode_engine_raw("sandbox", "Native", decoders["sandbox"])
-        with pytest.raises(ValueError):
-            decode_engine_raw("sandbox", "native", decoders["sandbox"])
+        decode_engine_raw("sandbox", "native", decoders["sandbox"])

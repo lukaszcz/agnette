@@ -1,0 +1,15 @@
+# Needs cross the modules of an import cycle.
+import cyc/a::*
+import cyc/b::*
+
+record Branch
+  name: text
+
+instance Complete[Branch]
+  def completions(prefix) = [prefix]
+
+def offered[T](prefix: text) -> array[text] = offered-b::[T](prefix, 0)
+
+program def main() -> unit =
+  print(offered::[Branch]("x"))
+  print(offered-a::[Branch]("y", 1))

@@ -20,13 +20,13 @@ from agnette.agl.parser.errors import AglSyntaxError
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.scope.symbols import AglScopeError
-from agnette.agl.semantics.completion import matching_candidates
 from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import IntType, TextType, TraitType, TypeVarType
 from agnette.agl.semantics.values import ArrayValue, TextValue
 from agnette.agl.typecheck import builtin_contracts
 from agnette.agl.typecheck.env import AglTypeError, FunctionSignature, ParamSpec
 from agnette.agl.zones import ParamZone
+from agnette.util.text import matching_candidates
 from tests._agl_helpers import REPO_STDLIB_ROOT, run_inline_code
 from tests.agl.ir_harness import evaluate_ir_with_externs
 from tests.agl.module_graph import resolve_and_check_inline_program_ast
@@ -449,11 +449,11 @@ enum Keyword
         ('completions::[Option[Option[Box[int]]]]("")', []),
         ('given::[Box[bool]]("t")', ["box", "t", "true"]),
         ('given::[Color]("R")', ["Red"]),
-        ('bare::[Color]("R")', []),
+        ('bare::[Color]("R")', ["Red"]),
         ('optional::[Box[int]]("d")', ["box", "d", "default"]),
         ('optional::[Color]("R")', ["Red"]),
         ('optional::[Option[Color]]("")', []),
-        ('unconstrained::[Color]("R")', []),
+        ('unconstrained::[Color]("R")', ["Red"]),
         ('arrays::[Box[int]]("")', []),
         ('completions::[Keyword]("")', ["default", "Other"]),
         ('completions::[Optional[Keyword]]("")', ["Other", "default"]),

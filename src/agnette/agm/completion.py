@@ -632,13 +632,14 @@ def _value_candidates(param: ProgramParamInfo | HostParamInfo, incomplete: str) 
     """Complete *incomplete* as a value of *param*: paths, setting durations, candidates."""
     from agnette.agl.runtime.types import HostParamInfo, HostParamKind
     from agnette.agl.semantics.types import is_duration_type, is_path_type
+    from agnette.util.text import matching_candidates
 
     if is_path_type(param.type):
         return path_candidates(incomplete)
     setting = isinstance(param, HostParamInfo) and param.kind is HostParamKind.ENGINE
     if setting and is_duration_type(param.type):
         return duration_candidates(incomplete)
-    return [value for value in param.candidates if value.startswith(incomplete)]
+    return list(matching_candidates(param.candidates, incomplete))
 
 
 def program_value_completion_options(program_command: ProgramCommand | None) -> list[TyperOption]:

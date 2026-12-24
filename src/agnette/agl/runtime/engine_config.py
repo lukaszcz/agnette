@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, TypeAlias, cast
 
-from agnette.agent.spec import AGENT_SPECS
+from agnette.agent.spec import AGENT_SPECS, NATIVE_AGENT_SPECS
 from agnette.agl.diagnostics import Diagnostic, diagnostic_from_span
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS, BuiltinNominals
 from agnette.agl.ir.builtin_vars import is_engine_builtin_var_key
-from agnette.agl.ir.reserved_nominals import AGENT_SANDBOX_MEMBERS
+from agnette.agl.ir.reserved_nominals import AGENT_SANDBOX_ALIASES, AGENT_SANDBOX_MEMBERS
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.messages import invalid_value_message
@@ -224,6 +224,25 @@ def engine_default_settings() -> "Mapping[str, Value]":
 _engine_setting_params: "tuple[HostParamInfo, ...] | None" = None
 
 
+def _engine_key_candidates(kind: EngineKeyKind) -> tuple[str, ...]:
+    """Return the completion candidates of an engine key *kind*.
+
+    Those derived from its type, listed here so that completion needs no type table; an
+    agent's are the members constructible without arguments.
+    """
+    if kind is EngineKeyKind.BOOL:
+        return ("true", "false")
+    if kind is EngineKeyKind.AGENT:
+        return tuple(spec.__name__ for spec in NATIVE_AGENT_SPECS)
+    if kind is EngineKeyKind.AGENT_SANDBOX:
+        return tuple(
+            spelling
+            for member in AGENT_SANDBOX_MEMBERS
+            for spelling in AGENT_SANDBOX_ALIASES.get(member, (member,))
+        )
+    return ()
+
+
 def engine_setting_params() -> "tuple[HostParamInfo, ...]":
     """Return every engine setting as a host parameter, in catalog order.
 
@@ -234,18 +253,14 @@ def engine_setting_params() -> "tuple[HostParamInfo, ...]":
     if _engine_setting_params is None:
         from agnette.agl.attributes import ProgramOptionSpec
         from agnette.agl.runtime.types import HostParamInfo
-        from agnette.agl.semantics.completion import derived_candidates
         from agnette.agl.semantics.engine_keys import ENGINE_KEY_TYPES
-        from agnette.agl.semantics.type_table import create_seeded_type_table
-
-        table = create_seeded_type_table({})
 
         _engine_setting_params = tuple(
             HostParamInfo.engine_setting(
                 spec.name,
                 ENGINE_KEY_TYPES[spec.name],
                 ProgramOptionSpec(name=spec.name, metavar=spec.metavar, doc=spec.doc),
-                candidates=derived_candidates(ENGINE_KEY_TYPES[spec.name], table),
+                candidates=_engine_key_candidates(spec.kind),
                 config_option_text=spec.name in OPTION_ENGINE_KEYS,
             )
             for spec in ENGINE_KEYS

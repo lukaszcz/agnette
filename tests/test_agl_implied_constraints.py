@@ -1,4 +1,4 @@
-"""Hidden ``Show`` evidence of generic functions, across compilations."""
+"""Hidden ``Show`` and ``Complete`` evidence of generic functions, across compilations."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import pytest
 from agnette.agl import artifact_cache
 from agnette.agl.ir.program import IrFunctionBody
 from agnette.agl.pipeline import PipelineDriver
-from agnette.agl.semantics.values import TextValue
+from agnette.agl.semantics.values import ArrayValue, TextValue
 from tests._agl_helpers import agl_roots, run_inline_code
 from tests.agl.ir_harness import compile_checked_module, lower_compiled_module
 from tests.agl.module_graph import resolve_and_check_inline_entry
@@ -22,6 +22,9 @@ def same[T](x: T) -> T = x
 def boxed[T](x: T) -> array[T] = [same(x)]
 def shown[T](x: T) -> text = show(x)
 def relayed[A, B](a: A, b: B) -> text = shown(b)
+def offered[T]() -> array[text] = completions::[T]("")
+def optional[T]() -> array[text] = completions::[Option[T]]("")
+def listed[T]() -> array[text] = completions::[array[T]]("")
 """
     program = lower_compiled_module(
         compile_checked_module(resolve_and_check_inline_entry(source)), source_text=source
@@ -33,12 +36,16 @@ def relayed[A, B](a: A, b: B) -> text = shown(b)
         if isinstance(function.impl, IrFunctionBody)
     }
 
-    assert {name: counts[name] for name in ("same", "boxed", "shown", "relayed")} == {
+    expected = {
         "same": 0,
         "boxed": 0,
         "shown": 1,
         "relayed": 1,
+        "offered": 1,
+        "optional": 1,
+        "listed": 0,
     }
+    assert {name: counts[name] for name in expected} == expected
 
 
 def test_needs_of_a_cached_module_reach_a_new_importer(
@@ -114,3 +121,45 @@ def test_editing_a_library_body_moves_its_needs_to_callers_and_back(
 
         assert result.ok, result.diagnostics
         assert capsys.readouterr().out == expected
+
+
+def test_completion_needs_of_a_cached_module_reach_a_new_importer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "lib.agl").write_text(
+        'def offered[T]() -> array[text] = completions::[T]("")\n'
+        'def optional[T]() -> array[text] = completions::[Optional[T]]("")\n'
+    )
+    roots = agl_roots(tmp_path)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    declarations = (
+        'import lib::*\nrecord R\ninstance Complete[R]\n  def completions(prefix) = ["r"]\n'
+    )
+
+    artifact_cache.clear_retained_artifacts()
+    for call, expected in (
+        ("offered::[R]()", '["r"]\n'),
+        ("optional::[R]()", '["r", "default"]\n'),
+    ):
+        result = run_inline_code(runtime, f"{declarations}print({call})\n", roots=roots)
+        assert result.ok, result.diagnostics
+        assert capsys.readouterr().out == expected
+        artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
+
+
+def test_a_completion_instance_entered_later_applies_to_later_calls() -> None:
+    session = open_session()
+    for entry in (
+        "record R\n  n: int",
+        'def offered[T]() -> array[text] = completions::[T]("")',
+        "def outer[T]() -> array[text] = offered::[T]()",
+    ):
+        assert session.eval_entry(entry).ok, entry
+
+    derived = session.eval_entry("outer::[R]()")
+    assert session.eval_entry('instance Complete[R]\n  def completions(prefix) = ["r"]').ok
+    custom = session.eval_entry("outer::[R]()")
+
+    assert derived.value == ArrayValue([])
+    assert custom.value == ArrayValue([TextValue("r")])
