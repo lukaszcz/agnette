@@ -69,8 +69,8 @@ def read_duration(value: str) -> decimal.Decimal:
             "expected a number of seconds, or a number with unit s, m or h, such as 30, 10m or 2h",
         )
     amount = decimal.Decimal(match.group(1))
-    factor = _UNIT_SECONDS.get(match.group(2))
-    if factor is None:
+    factor = _UNIT_SECONDS.get(match.group(2), 1)
+    if factor == 1:
         if not decimal_in_range(amount):
             problem = _TOO_LONG if amount > 1 else "duration is too small"
             raise InvalidTimeoutError(value, problem)

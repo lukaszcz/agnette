@@ -61,9 +61,10 @@ class TestReadDuration:
         with pytest.raises(ValueError, match="too long"):
             read_duration("9" * 1_000_001 + unit)
 
-    def test_an_amount_below_the_decimal_range_is_a_failed_reading(self) -> None:
+    @pytest.mark.parametrize("unit", ["", "s"])
+    def test_an_amount_below_the_decimal_range_is_a_failed_reading(self, unit: str) -> None:
         with pytest.raises(ValueError, match="too small"):
-            read_duration("0." + "0" * 1_000_030 + "1")
+            read_duration("0." + "0" * 1_000_030 + "1" + unit)
 
 
 class TestParsePositiveTimeout:
