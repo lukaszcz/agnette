@@ -14,7 +14,6 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, ContextManager, Literal, NoReturn, Protocol, assert_never, cast
 
@@ -1363,7 +1362,7 @@ class EffectHandlers:
         cmd: str,
         env: dict[str, str],
         cwd: Path | None,
-        timeout: float | None,
+        timeout: RecordValue,
         sandbox: RecordValue,
         location: Location,
     ) -> ProcessCaptureResult:
@@ -1373,10 +1372,7 @@ class EffectHandlers:
             TextValue(cmd),
             optional_value(None if cwd is None else TextValue(str(cwd)), nominals=nominals),
             DictValue({name: TextValue(value) for name, value in env.items()}),
-            optional_value(
-                None if timeout is None else DecimalValue(Decimal(str(timeout))),
-                nominals=nominals,
-            ),
+            timeout,
             sandbox,
         )
         started = time.monotonic()
@@ -1403,6 +1399,7 @@ class EffectHandlers:
         env: dict[str, str],
         cwd: Path | None,
         timeout: float | None,
+        timeout_value: RecordValue,
         sandbox: RecordValue,
         spec: SandboxSpec | None,
         location: Location,
@@ -1421,7 +1418,7 @@ class EffectHandlers:
             result = self._spawn_exec_shell(cmd, env, cwd, timeout, spec, location)
         else:
             result = self._fake_exec_shell(
-                policy, handler, cmd, env, cwd, timeout, sandbox, location
+                policy, handler, cmd, env, cwd, timeout_value, sandbox, location
             )
         if result.spawn_error is not None:
             spawn_error = str(result.spawn_error)
@@ -1483,6 +1480,7 @@ class EffectHandlers:
         cwd_value = cast(RecordValue, self._ctx._eval(node.cwd))
         cwd_text = option_text(cwd_value, nominals=nominals)
         timeout_value = self._ctx._eval(node.timeout)
+        assert isinstance(timeout_value, RecordValue)
         sandbox_value = self._ctx._eval(node.sandbox)
         assert isinstance(sandbox_value, RecordValue)
         operands = self._eval_output_operands(node)
@@ -1502,7 +1500,7 @@ class EffectHandlers:
 
         # Run shell once (raises on spawn error or timeout).
         stdout, stderr, returncode = self._run_exec_shell(
-            cmd, env, cwd, timeout, sandbox_value, spec, node.location
+            cmd, env, cwd, timeout, timeout_value, sandbox_value, spec, node.location
         )
 
         # 3. Structured exec: return ExecResult regardless of exit code
@@ -1555,7 +1553,7 @@ class EffectHandlers:
                 # ``PreparedSandboxCommand`` (temp settings, scope name) for
                 # each spawn, never reused across attempts.
                 stdout2, stderr2, rc2 = self._run_exec_shell(
-                    cmd, env, cwd, timeout, sandbox_value, spec, node.location
+                    cmd, env, cwd, timeout, timeout_value, sandbox_value, spec, node.location
                 )
                 if rc2 is not None and rc2 != 0:
                     self._raise_nonzero_exit_error(cmd, rc2, stdout2, stderr2)

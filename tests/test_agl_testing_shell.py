@@ -87,6 +87,15 @@ assert(defaults.swap is Default)
     _passes(tmp_path, body, header="import std/env\nimport std/sandbox::Sandbox\n")
 
 
+def test_a_call_records_the_timeout_it_was_given(tmp_path: Path) -> None:
+    body = """let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
+exec::[unit]("make", timeout = Some(minute / 7))
+assert-eq(calls.all()[0].timeout, Some(minute / 7))
+"""
+
+    _passes(tmp_path, body, header="import std/time::minute\n")
+
+
 def test_a_faked_result_is_decoded_as_a_real_one(tmp_path: Path) -> None:
     body = """let calls = fake-exec(fn(call) =>
   if call.command == "fails" => ExecResult("out\\n", 3, "err\\n", false)
