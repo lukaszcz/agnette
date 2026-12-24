@@ -29,10 +29,11 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     contains_inference_var,
-    iter_type_with_alias_args,
+    iter_distinct_types,
     map_type_parts,
     prepend_aliases,
     substitute,
+    transform_type,
     type_children,
     with_aliases,
 )
@@ -118,6 +119,64 @@ class InferenceError(AglError):
     ) -> None:
         super().__init__(message, span=span, related=related)
         self.origins = origins
+
+
+def _drop_cyclic_aliases(typ: Type, variable: InferenceVarType) -> Type:
+    """Return *typ* without the aliases, at any depth, whose arguments mention *variable*."""
+    if not contains_inference_var(typ):
+        return typ
+    # Ids of rebuilt nodes mentioning *variable*; ``transform_type`` keeps each one alive.
+    mentioning: set[int] = set()
+
+    def drop(node: Type) -> Type:
+        kept = tuple(
+            ref for ref in node.aliases if not any(id(arg) in mentioning for arg in ref.type_args)
+        )
+        if len(kept) != len(node.aliases):
+            node = with_aliases(node, kept)
+        if node == variable or any(
+            id(part) in mentioning
+            for part in (*type_children(node), *(arg for ref in kept for arg in ref.type_args))
+        ):
+            mentioning.add(id(node))
+        return node
+
+    return transform_type(typ, drop)
+
+
+class _Zonk:
+    """The memoised walk of :meth:`InferenceEngine.zonk`, compressing the *solutions* it crosses.
+
+    An object rather than a recursive closure, which would be left to the garbage collector.
+    """
+
+    __slots__ = ("_done", "_find", "_solutions")
+
+    def __init__(
+        self,
+        find: Callable[[InferenceVarType], InferenceVarType],
+        solutions: dict[InferenceVarType, Type],
+    ) -> None:
+        self._find = find
+        self._solutions = solutions
+        # Retains each node, so that the id of a replaced solution is not reused.
+        self._done: dict[int, tuple[Type, Type]] = {}
+
+    def __call__(self, node: Type) -> Type:
+        known = self._done.get(id(node))
+        if known is not None:
+            return known[1]
+        result = map_type_parts(node, self)
+        if isinstance(result, InferenceVarType):
+            root = self._find(result)
+            solution = self._solutions.get(root)
+            if solution is not None:
+                solved = self._solutions[root] = self(solution)
+                result = prepend_aliases(solved, result.aliases)
+            elif result != root:
+                result = prepend_aliases(root, result.aliases)
+        self._done[id(node)] = node, result
+        return result
 
 
 class InferenceEngine:
@@ -222,17 +281,12 @@ class InferenceEngine:
 
         Only a flexible variable is replaced wholesale, so a function or nominal
         keeps its kind. The solution is reached through the variable's aliases.
+        A subterm shared in *typ* stays shared in the result.
         """
-        parts = map_type_parts(typ, self.zonk)
-        if not isinstance(parts, InferenceVarType):
-            return parts
-        root = self._find(parts)
-        solution = self._solution.get(root)
-        if solution is None:
-            return prepend_aliases(root, parts.aliases)
-        zonked = self.zonk(solution)
-        self._solution[root] = zonked
-        return prepend_aliases(zonked, parts.aliases)
+        # A checked type without variables is already final; the answer is cached.
+        if not contains_inference_var(typ):
+            return typ
+        return _Zonk(self._find, self._solution)(typ)
 
     def is_solved(self, variable: InferenceVarType) -> bool:
         """Return whether ``variable`` has a fully resolved final solution."""
@@ -427,7 +481,7 @@ class InferenceEngine:
         if self._occurs(variable, typ):
             evidence = self._merge_evidence(self._evidence[variable], self._evidence_in(typ))
             self._raise_infinite(variable, typ, origin, evidence)
-        self._solution[variable] = typ
+        self._solution[variable] = _drop_cyclic_aliases(typ, variable)
         self._add_evidence(variable, origin, binding=True)
 
     def _merge(
@@ -640,6 +694,6 @@ class InferenceEngine:
     def _unresolved_variables(self, typ: Type) -> frozenset[InferenceVarType]:
         return frozenset(
             node
-            for node in iter_type_with_alias_args(self.zonk(typ))
+            for node in iter_distinct_types(self.zonk(typ), alias_args=True)
             if isinstance(node, InferenceVarType)
         )

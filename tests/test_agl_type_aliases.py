@@ -43,7 +43,12 @@ from agnette.agl.semantics.types import (
     with_aliases,
 )
 from agnette.agl.syntax.spans import SourceId, SourceSpan
-from agnette.agl.typecheck.inference import ConstraintRole, InferenceEngine, InferenceError
+from agnette.agl.typecheck.inference import (
+    ConstraintOrigin,
+    ConstraintRole,
+    InferenceEngine,
+    InferenceError,
+)
 
 
 def _ref(name: str, *type_args: Type, decl_id: int = 1) -> AliasRef:
@@ -91,6 +96,12 @@ def _span() -> SourceSpan:
 def _solve(engine: InferenceEngine, variable: InferenceVarType, typ: Type) -> None:
     origin = engine.origin(_span(), role=ConstraintRole.FUNCTION_ARGUMENT, subject="f")
     engine.unify(variable, typ, origin)
+
+
+def _requirement(engine: InferenceEngine) -> ConstraintOrigin:
+    return engine.origin(
+        _span(), role=ConstraintRole.FUNCTION_ARGUMENT, subject="f", type_param="T"
+    )
 
 
 # A rebuild takes the sample built with the returned "before" argument to the one with "after".
@@ -187,10 +198,7 @@ class TestReplacingVariables:
     def test_requirements_cover_variables_in_alias_arguments(self) -> None:
         engine = InferenceEngine()
         variable = engine.fresh()
-        origin = engine.origin(
-            _span(), role=ConstraintRole.FUNCTION_ARGUMENT, subject="f", type_param="T"
-        )
-        engine.require_solved(_aliased(variable, _ref("Id", variable)), origin)
+        engine.require_solved(_aliased(variable, _ref("Id", variable)), _requirement(engine))
 
         with pytest.raises(InferenceError):
             engine.check_requirements(_aliased(TextType(), _ref("Phantom", variable)))
@@ -309,6 +317,20 @@ CASES: list[tuple[str, Type, Type, bool, Type]] = [
     ("alias-arguments-differ", _tagged(IntType()), _tagged(TEXT), False, TEXT),
     ("shared-subterms", _doubled(S), _doubled(P), True, _doubled(P)),
     ("shared-siblings", _doubled(P), _doubled(R), False, _doubled(TEXT)),
+    (
+        "shared-arguments",
+        _tagged(_doubled(S)),
+        _tagged(_doubled(P)),
+        True,
+        _tagged(_doubled(P)),
+    ),
+    (
+        "shared-argument-siblings",
+        _tagged(_doubled(P)),
+        _tagged(_doubled(R)),
+        False,
+        _tagged(_doubled(TEXT)),
+    ),
 ]
 
 
@@ -360,3 +382,77 @@ def test_identity_requires_structural_equality() -> None:
 )
 def test_same_identity(left: Type, right: Type, same: bool) -> None:
     assert same_identity(left, right) is same
+
+
+def _nested(leaf: Type, depth: int = 40) -> Type:
+    """``L[L[…L[leaf]]]`` for ``type L[T] = array[T]``: each argument is also a child."""
+    for _ in range(depth):
+        leaf = _aliased(ArrayType(leaf), _ref("L", leaf))
+    return leaf
+
+
+def test_traversals_are_linear_in_nested_alias_applications() -> None:
+    engine = InferenceEngine()
+    variable = engine.fresh()
+    typ = _nested(TypeVarType("T"))
+    flexible = substitute(typ, {"T": variable})
+    pool = TypePool()
+
+    assert contains_inference_var(flexible)
+    assert not contains_inference_var(typ)
+    assert same_identity(transform_type(typ, lambda node: node), typ)
+    assert same_identity(reroot_type(typ, ("A",)), typ)
+    assert same_identity(engine.zonk(flexible), flexible)
+    _solve(engine, variable, IntType())
+    solved = engine.zonk(flexible)
+    assert same_identity(solved, _nested(IntType()))
+    [argument] = solved.aliases[0].type_args
+    assert argument is type_children(solved)[0]
+    engine.require_solved(variable, _requirement(engine))
+    engine.check_requirements(flexible)
+    assert pool.intern(typ) is pool.intern(_nested(TypeVarType("T")))
+    assert same_identity(expand_aliases(solved), expand_aliases(_nested(IntType())))
+    assert convertible(solved, _nested(IntType()))
+    assert same_identity(join_aliases(solved, _nested(IntType())), solved)
+
+
+class TestCyclicAliasArguments:
+    """A solution never mentions its own variable, also not through an alias argument."""
+
+    def test_direct(self) -> None:
+        engine = InferenceEngine()
+        variable = engine.fresh()
+
+        _solve(engine, variable, _aliased(TEXT, PATH, _ref("Ph", variable)))
+
+        assert same_identity(engine.zonk(variable), P)
+
+    def test_through_another_variable(self) -> None:
+        engine = InferenceEngine()
+        first, second = engine.fresh(), engine.fresh()
+        _solve(engine, first, _aliased(TEXT, _ref("Ph", second)))
+
+        _solve(engine, second, ArrayType(first))
+
+        assert same_identity(engine.zonk(second), ArrayType(TEXT))
+        assert same_identity(engine.zonk(first), _aliased(TEXT, _ref("Ph", ArrayType(TEXT))))
+
+    def test_from_context(self) -> None:
+        engine = InferenceEngine()
+        variable = engine.fresh()
+        origin = engine.origin(_span(), role=ConstraintRole.EXPECTED_RESULT, subject="f")
+        context = ArrayType(_aliased(TEXT, _ref("Ph", variable)))
+
+        engine.complete_from_context(variable, ArrayType(context), origin)
+
+        assert same_identity(engine.zonk(variable), ArrayType(ArrayType(TEXT)))
+
+    def test_keeps_outer_aliases_once_inner_ones_are_dropped(self) -> None:
+        engine = InferenceEngine()
+        variable = engine.fresh()
+        inner = _aliased(TEXT, _ref("Ph", variable))
+
+        _solve(engine, variable, _aliased(ArrayType(inner), _ref("L", inner)))
+
+        expected = _aliased(ArrayType(TEXT), _ref("L", TEXT))
+        assert same_identity(engine.zonk(variable), expected)

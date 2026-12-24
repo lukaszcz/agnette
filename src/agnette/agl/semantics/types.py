@@ -58,9 +58,10 @@ import enum as _enum
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from itertools import count
+from itertools import count, starmap
+from operator import is_
 from threading import Lock
-from typing import TypeGuard, assert_never, overload
+from typing import Literal, TypeGuard, assert_never, overload
 
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, reserved_nominal_id
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
@@ -712,20 +713,11 @@ def iter_type(t: Type) -> Iterator[Type]:
         yield from iter_type(child)
 
 
-def iter_type_with_alias_args(t: Type) -> Iterator[Type]:
-    """Like :func:`iter_type`, also entering the type arguments of every alias."""
-    yield t
-    for child in type_children(t):
-        yield from iter_type_with_alias_args(child)
-    for ref in t.aliases:
-        for arg in ref.type_args:
-            yield from iter_type_with_alias_args(arg)
-
-
-def iter_distinct_types(t: Type) -> Iterator[Type]:
+def iter_distinct_types(t: Type, *, alias_args: bool = False) -> Iterator[Type]:
     """Yield *t* and every nested structural type, each distinct object once.
 
     Linear in the shared-subterm graph where :func:`iter_type` is linear in the tree it unfolds to.
+    With *alias_args*, also enter the type arguments of every alias.
     """
     seen: set[int] = set()
     pending = [t]
@@ -735,6 +727,9 @@ def iter_distinct_types(t: Type) -> Iterator[Type]:
             seen.add(id(node))
             yield node
             pending.extend(type_children(node))
+            if alias_args:
+                for ref in node.aliases:
+                    pending.extend(ref.type_args)
 
 
 def iter_nominal_types(t: Type) -> Iterator[RecordType | EnumType | ExceptionType]:
@@ -809,7 +804,7 @@ def prepend_aliases[T: Type](t: T, outer: tuple[AliasRef, ...]) -> T:
 
 def _map_ref(ref: AliasRef, f: Callable[[Type], Type]) -> AliasRef:
     args = tuple(map(f, ref.type_args))
-    if all(new is old for new, old in zip(args, ref.type_args, strict=True)):
+    if all(map(is_, args, ref.type_args)):
         return ref
     return replace(ref, type_args=args)
 
@@ -820,15 +815,36 @@ def map_type_parts(t: Type, f: Callable[[Type], Type]) -> Type:
     ``map`` adds no frame, so a recursive *f* spends two per level of *t*.
     """
     children = type_children(t)
+    if not children and not t.aliases:
+        return t
     mapped = tuple(map(f, children))
     result = t
-    if any(new is not old for new, old in zip(mapped, children, strict=True)):
+    if not all(map(is_, mapped, children)):
         result = replace_type_children(t, mapped)
     if t.aliases:
         refs = tuple(_map_ref(ref, f) for ref in t.aliases)
-        if any(new is not old for new, old in zip(refs, t.aliases, strict=True)):
+        if not all(map(is_, refs, t.aliases)):
             result = with_aliases(result, refs)
     return result
+
+
+class _BottomUp:
+    """Apply *step* bottom-up to every node, alias arguments included, each distinct object once.
+
+    A recursive closure would be a reference cycle, left to the garbage collector.
+    """
+
+    __slots__ = ("_done", "_step")
+
+    def __init__(self, step: Callable[[Type], Type]) -> None:
+        self._step = step
+        self._done: dict[int, Type] = {}
+
+    def __call__(self, node: Type) -> Type:
+        known = self._done.get(id(node))
+        if known is None:
+            known = self._done[id(node)] = self._step(map_type_parts(node, self))
+        return known
 
 
 @dataclass(frozen=True, slots=True)
@@ -851,15 +867,15 @@ class TypePool:
         if known is not None:
             return known[1]
         children = tuple(self.intern(child) for child in type_children(t))
-        refs = tuple(_map_ref(ref, self.intern) for ref in t.aliases)
+        refs = tuple(_map_ref(ref, self.intern) for ref in t.aliases) if t.aliases else ()
         # Shallow keys hash the node's shape and the identities of its canonical parts.
         blank = replace_type_children(t, tuple(UnitType() for _ in children))
         shape = (
             blank,
             tuple(id(child) for child in children),
-            tuple(
-                (_alias_declaration(ref), tuple(id(arg) for arg in ref.type_args)) for ref in refs
-            ),
+            tuple((_alias_declaration(ref), tuple(map(id, ref.type_args))) for ref in refs)
+            if refs
+            else (),
         )
         interned = self._by_shape.get(shape)
         if interned is None:
@@ -876,13 +892,10 @@ class TypePool:
 def transform_type(t: Type, transform: Callable[[Type], Type]) -> Type:
     """Recursively rebuild *t*, applying ``transform`` bottom-up to every node.
 
-    Alias arguments are transformed too.
+    Alias arguments are transformed too. A subterm shared in *t* is transformed
+    once and stays shared in the result.
     """
-
-    def rebuild(node: Type) -> Type:
-        return transform(map_type_parts(node, rebuild))
-
-    return rebuild(t)
+    return _BottomUp(transform)(t)
 
 
 def _reserved_or_absent(name: str) -> int:
@@ -1025,41 +1038,78 @@ def _alias_declaration(ref: AliasRef) -> tuple[object, ...]:
     return (ref.name, ref.module_id, ref.scope_path, ref.decl_id)
 
 
-def _chains_agree(left: Type, right: Type, *, exact: bool) -> bool:
-    """Whether the types are structurally equal and, at every position, one alias chain is a
-    suffix of the other (equals it, if *exact*).
+class _Matcher:
+    """A memoised comparison for structural equality and, unless *chains* are ignored, at
+    every position one alias chain being a suffix of the other (equal to it, if exact).
 
-    Entries match if they name one declaration and their arguments agree the same way.
+    Chain entries match if they name one declaration and their arguments compare the same way.
     """
-    # Pairs already entered: any failure ends the whole walk, so revisits succeed.
-    entered: set[tuple[int, int]] = set()
 
-    def agree(a: Type, b: Type) -> bool:
-        if a is b or (id(a), id(b)) in entered:
+    __slots__ = ("_chains", "_known")
+
+    def __init__(self, chains: Literal["ignored", "suffix", "exact"]) -> None:
+        self._chains = chains
+        self._known: dict[tuple[int, int], bool] = {}
+
+    def __call__(self, a: Type, b: Type) -> bool:
+        if a is b:
             return True
-        entered.add((id(a), id(b)))
-        pairs = child_pairs(a, b)
-        if pairs is None or (exact and len(a.aliases) != len(b.aliases)):
-            return False
-        for x, y in zip(reversed(a.aliases), reversed(b.aliases)):
-            if _alias_declaration(x) != _alias_declaration(y) or not all(
-                map(agree, x.type_args, y.type_args)
-            ):
-                return False
-        return all(agree(x, y) for x, y in pairs)
+        result = self._known.get((id(a), id(b)))
+        if result is None:
+            pairs = child_pairs(a, b)
+            result = self._known[id(a), id(b)] = (
+                pairs is not None
+                and (self._chains == "ignored" or self._chains_agree(a.aliases, b.aliases))
+                and all(starmap(self, pairs))
+            )
+        return result
 
-    return agree(left, right)
+    def _chains_agree(self, a: tuple[AliasRef, ...], b: tuple[AliasRef, ...]) -> bool:
+        if self._chains == "exact" and len(a) != len(b):
+            return False
+        return all(
+            _alias_declaration(x) == _alias_declaration(y)
+            and all(map(self, x.type_args, y.type_args))
+            for x, y in zip(reversed(a), reversed(b))
+        )
 
 
 def same_identity(left: Type, right: Type) -> bool:
     """Whether the types are structurally equal with equal aliases at every position."""
-    return _chains_agree(left, right, exact=True)
+    return _Matcher("exact")(left, right)
 
 
 def convertible(left: Type, right: Type) -> bool:
     """Whether the types are structurally equal and, at every position, one is defined from
     the other: chains are aligned from the target end and one is a suffix of the other."""
-    return _chains_agree(left, right, exact=False)
+    return _Matcher("suffix")(left, right)
+
+
+class _Joiner:
+    """The memoised walk of :func:`join_aliases`."""
+
+    __slots__ = ("_joined", "_same_structure")
+
+    def __init__(self) -> None:
+        self._joined: dict[tuple[int, int], Type] = {}
+        self._same_structure = _Matcher("ignored")
+
+    def __call__(self, a: Type, b: Type) -> Type:
+        if a is b:
+            return a
+        known = self._joined.get((id(a), id(b)))
+        if known is None:
+            common: list[AliasRef] = []
+            for x, y in zip(reversed(a.aliases), reversed(b.aliases)):
+                if _alias_declaration(x) != _alias_declaration(y) or not all(
+                    map(self._same_structure, x.type_args, y.type_args)
+                ):
+                    break
+                common.append(replace(x, type_args=tuple(map(self, x.type_args, y.type_args))))
+            children = tuple(map(self, type_children(a), type_children(b)))
+            known = with_aliases(replace_type_children(a, children), tuple(reversed(common)))
+            self._joined[id(a), id(b)] = known
+        return known
 
 
 def join_aliases(left: Type, right: Type) -> Type:
@@ -1068,39 +1118,16 @@ def join_aliases(left: Type, right: Type) -> Type:
     Each position keeps the longest common chain suffix, joining the arguments of
     matching entries: those naming one declaration with structurally equal arguments.
     """
-    joined: dict[tuple[int, int], Type] = {}
+    return _Joiner()(left, right)
 
-    def join(a: Type, b: Type) -> Type:
-        if a is b:
-            return a
-        known = joined.get((id(a), id(b)))
-        if known is None:
-            common: list[AliasRef] = []
-            for x, y in zip(reversed(a.aliases), reversed(b.aliases)):
-                if _alias_declaration(x) != _alias_declaration(y) or x.type_args != y.type_args:
-                    break
-                common.append(replace(x, type_args=tuple(map(join, x.type_args, y.type_args))))
-            children = tuple(map(join, type_children(a), type_children(b)))
-            known = with_aliases(replace_type_children(a, children), tuple(reversed(common)))
-            joined[id(a), id(b)] = known
-        return known
 
-    return join(left, right)
+def _unaliased(node: Type) -> Type:
+    return with_aliases(node, ()) if node.aliases else node
 
 
 def expand_aliases(t: Type) -> Type:
     """Return *t* without aliases at any depth."""
-    expanded: dict[int, Type] = {}
-
-    def expand(node: Type) -> Type:
-        known = expanded.get(id(node))
-        if known is None:
-            children = tuple(map(expand, type_children(node)))
-            known = with_aliases(replace_type_children(node, children), ())
-            expanded[id(node)] = known
-        return known
-
-    return expand(t)
+    return _BottomUp(_unaliased)(t)
 
 
 # ---------------------------------------------------------------------------
@@ -1144,20 +1171,15 @@ def substitute(t: Type, subst: Mapping[str, Type]) -> Type:
     is reached through the variable's aliases, whose arguments are substituted too.
     A subterm shared in *t* is rewritten once and stays shared in the result.
     """
-    rewritten: dict[int, Type] = {}
 
     def replace_rigid(node: Type) -> Type:
-        known = rewritten.get(id(node))
-        if known is None:
-            known = map_type_parts(node, replace_rigid)
-            if isinstance(known, TypeVarType):
-                replacement = subst.get(known.name)
-                if replacement is not None:
-                    known = prepend_aliases(replacement, known.aliases)
-            rewritten[id(node)] = known
-        return known
+        if isinstance(node, TypeVarType):
+            replacement = subst.get(node.name)
+            if replacement is not None:
+                return prepend_aliases(replacement, node.aliases)
+        return node
 
-    return replace_rigid(t)
+    return _BottomUp(replace_rigid)(t)
 
 
 def contains_type_var(t: Type) -> bool:
@@ -1199,7 +1221,9 @@ def contains_inference_var(t: Type) -> bool:
         if cached is not None:
             _INFERENCE_VARIABLE_CACHE.move_to_end(key)
             return cached[1]
-        result = any(isinstance(node, InferenceVarType) for node in iter_type_with_alias_args(t))
+        result = any(
+            isinstance(node, InferenceVarType) for node in iter_distinct_types(t, alias_args=True)
+        )
         # Retaining the handle prevents identity reuse while its result is cached.
         _INFERENCE_VARIABLE_CACHE[key] = (t, result)
         if len(_INFERENCE_VARIABLE_CACHE) > 8192:
