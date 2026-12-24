@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agnette.agl.modules.ids import ModuleId
+from agnette.core.path import expand_home
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.model import (
     STD_PACKAGE_NAME,
@@ -170,13 +171,13 @@ def _tree_root(tree: ModuleTree) -> Path:
 
 def _canonicalize(path: Path) -> Path:
     """Expand user (~), make absolute, and resolve symlinks/relative components."""
-    expanded = Path(os.path.expanduser(str(path)))
+    expanded = Path(expand_home(str(path)))
     return expanded.resolve()
 
 
 def root_path(raw: str, base: Path) -> Path:
     """Return the configured or ``-I`` root *raw*, user-expanded and anchored at *base*."""
-    path = Path(os.path.expanduser(raw))
+    path = Path(expand_home(raw))
     return path if path.is_absolute() else base / path
 
 

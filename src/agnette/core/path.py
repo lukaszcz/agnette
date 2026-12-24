@@ -61,7 +61,7 @@ def path_candidates(incomplete: str) -> list[str]:
 
     typed_dir = incomplete[: incomplete.rfind("/") + 1]
     prefix = incomplete[len(typed_dir) :]
-    listed = os.path.expanduser(typed_dir) if typed_dir.startswith("~/") else typed_dir
+    listed = expand_home(typed_dir) if typed_dir.startswith("~/") else typed_dir
     try:
         candidates = [
             f"{typed_dir}{entry.name}{'/' if entry.is_dir() else ''}"
