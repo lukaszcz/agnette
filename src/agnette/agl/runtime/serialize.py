@@ -79,6 +79,7 @@ from agnette.agl.semantics.values import (
     RecordValue,
     TextValue,
     TraitValue,
+    TypeTermValue,
     UnitValue,
     Value,
 )
@@ -647,6 +648,8 @@ def value_to_json_obj(
         raise AglNonDataValue("function")
     if isinstance(value, DescriptorValue):
         raise AglNonDataValue("type descriptor")
+    if isinstance(value, TypeTermValue):
+        raise AglNonDataValue("type term")
     if isinstance(value, TraitValue):
         raise AglNonDataValue("trait value")
     assert_never(value)  # pragma: no cover
@@ -735,6 +738,8 @@ def _trace_value(
         return non_data_marker("iterator")
     if isinstance(value, DescriptorValue):
         return non_data_marker("type descriptor")
+    if isinstance(value, TypeTermValue):
+        return non_data_marker("type term")
     if isinstance(value, TraitValue):
         return non_data_marker("trait value")
     assert_never(value)  # pragma: no cover

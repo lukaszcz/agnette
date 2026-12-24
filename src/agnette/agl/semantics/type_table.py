@@ -3753,6 +3753,55 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
             assert_never(unreachable)
 
 
+def is_generic_cast(source: Type, target: Type, table: TypeTable) -> bool:
+    """Whether the cast from *source* to *target* is decided by the actual types at run time.
+
+    That is, the two mention type variables, and either *target* is ``json`` or both are
+    compound, some instantiation makes the cast valid, and what it does under the rigid
+    variables (:func:`cast_classification`) need not hold under every instantiation.
+    """
+    names = free_type_vars(source) | free_type_vars(target)
+    if not names:
+        return False
+    if isinstance(target, JsonType):
+        # ``text`` stands for every data type: it is ``Hashable``, so it fills any ``dict`` key.
+        if not is_json_convertible(substitute(source, dict.fromkeys(names, TextType())), table):
+            return False
+    elif not (
+        isinstance(source, _COMPOUND_TYPES)
+        and isinstance(target, _COMPOUND_TYPES)
+        and _may_coincide(source, target, names, table)
+    ):
+        return False
+    return cast_classification(source, target, table) not in (
+        CastKind.TOTAL_NOOP,
+        CastKind.IDENTITY_UPCAST,
+        CastKind.TOTAL_RENDER,
+    )
+
+
+_COMPOUND_TYPES = (ArrayType, DictType, RecordType, EnumType, ExceptionType)
+
+
+def _may_coincide(source: Type, target: Type, names: frozenset[str], table: TypeTable) -> bool:
+    """Whether some types for the variables *names* give a value of *source* the type *target*.
+
+    The two unify, or some member records of two enum or record sides do.
+    """
+    # One variable per name, shared by the two sides.
+    subst: dict[str, Type] = {name: InferenceVarType() for name in names}
+    source, target = substitute(source, subst), substitute(target, subst)
+
+    def members(typ: Type) -> Iterable[Type]:
+        if isinstance(typ, EnumType):
+            return table.enum_members(typ)
+        return (typ,) if isinstance(typ, RecordType) else ()
+
+    return types_can_unify(source, target) or any(
+        types_can_unify(left, right) for left in members(source) for right in members(target)
+    )
+
+
 def parse_classification(target: Type, table: TypeTable) -> CastKind:
     """Classify a ``std/value::parse``/``try-parse`` conversion from text to *target*.
 

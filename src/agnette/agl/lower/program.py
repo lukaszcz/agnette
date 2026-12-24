@@ -696,6 +696,9 @@ def lower_program(
         type_descriptors=dict(link.descriptor_tables.descriptors),
         descriptor_templates=dict(link.descriptor_tables.templates),
         nominal_shapes=dict(link.descriptor_tables.shapes),
+        nominal_facts={
+            nominal: shape_builder.world.facts[nominal] for nominal in link.descriptor_tables.shapes
+        },
         builtin_nominals=link.builtin_nominals,
         builtin_var_declarations=builtin_var_declarations,
         exception_field_encodes=dict(link.exception_field_encodes),

@@ -1,0 +1,49 @@
+# A generic cast that the actual types do not allow raises `CastError`, naming them, and `as?`
+# gives `None`.
+type Path = text
+
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+record Callback
+  run: int -> int
+
+instance Show[Callback]
+  def show(self) =
+    print("showing")
+    "<callback>"
+
+def narrow[T](s: Option[T]) -> Option[int] = s as Option[int]
+def some[T](s: Option[T]) -> Option::Some[int] = s as Option::Some[int]
+def narrow?[T](s: Option[T]) -> bool =
+  case s as? Option[int] of
+    | Option::Some(_) => true
+    | Option::None => false
+def encoded[T](s: T) -> json = s as json
+def encoded?[T](s: T) -> bool =
+  case s as? json of
+    | Option::Some(_) => true
+    | Option::None => false
+
+def twice(x: int) -> int = 2 * x
+
+def report(e: CastError) -> unit =
+  print(e.source-type ++ " -> " ++ e.target-type ++ ": " ++ e.raw)
+
+program def main() -> unit =
+  try print(narrow(Some("x"))) catch CastError as e => report(e)
+  try print(narrow::[Path](Some("p"))) catch CastError as e => report(e)
+  try print(some::[int](None)) catch CastError as e => report(e)
+  print([narrow?(Some("x")), narrow?(Some(1))])
+  try print(encoded(twice)) catch CastError as e => report(e)
+  try print(encoded(())) catch CastError as e => report(e)
+  try print(encoded([twice])) catch CastError as e => report(e)
+  try print(encoded(Callback(twice))) catch CastError as e => report(e)
+  print(encoded?(Callback(twice)))
+  print([encoded?(twice), encoded?(1)])
+  try print(some(Some(Celsius(3)))) catch CastError as e => report(e)
+  try print(encoded(Celsius(4))) catch CastError as e => report(e)
+  try print(narrow(Some(Celsius(5)))) catch CastError as e => report(e)

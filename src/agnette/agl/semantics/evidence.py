@@ -8,11 +8,14 @@ non-erased entries; lowering turns the terms into operands.
 - :class:`GivenEv` is evidence the enclosing declaration received: a constraint entry,
   reached through ``path`` through ``TraitDef.supertraits``.
 - :class:`ImpliedEv` is evidence the enclosing function received without a written entry,
-  for one of its type parameters. A function's hidden entries follow its written ones, in
-  the order of :func:`implied_order`.
+  for one of its type parameters: an implied trait's behaviour, or its type term. A
+  function's hidden entries follow its written ones, in the order of :func:`implied_order`.
 - :class:`DecodableEv` is a type descriptor: the closed *type*, or a template over the type
   variables it mentions, whose descriptors ``args`` supply (one per variable of
   :func:`type_var_leaves`).
+- :class:`TermEv` is a type term, a template over the type variables of a type, whose terms
+  ``args`` supply (one per variable of :func:`type_var_leaves`); a type descriptor supplies
+  a term too. :class:`RigidTermEv` is the term of a variable no evidence names.
 - :class:`DerivedEv` is the derived behaviour of a builtin trait with members, on a type
   no instance matches, with the evidence ``args`` for the type's variables.
 - :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
@@ -23,6 +26,7 @@ non-erased entries; lowering turns the terms into operands.
 
 from __future__ import annotations
 
+import enum
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
@@ -40,6 +44,10 @@ from agnette.agl.semantics.types import TraitType, Type, TypeVarType, same_ident
 
 __all__ = [
     "DecodableEv",
+    "term_evidence",
+    "TypeNeed",
+    "TermEv",
+    "RigidTermEv",
     "DerivedEv",
     "EvidenceTerm",
     "ExplicitEv",
@@ -71,8 +79,18 @@ class GivenEv:
     path: tuple[SuperStep, ...] = ()
 
 
-#: What hidden evidence provides for a type parameter: the behaviour of an implied trait.
-type NeedKind = BuiltinTrait
+class TypeNeed(enum.Enum):
+    """A need for a type parameter other than a trait's behaviour."""
+
+    TERM = "term"  # the term of the type it stands for
+
+
+#: What hidden evidence provides for a type parameter: the behaviour of an implied trait,
+#: or its type term.
+type NeedKind = BuiltinTrait | TypeNeed
+
+#: Every kind, in the order of hidden entries.
+_NEED_KINDS: tuple[NeedKind, ...] = (*BuiltinTrait, *TypeNeed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +126,18 @@ class DecodableEv(_TypedEv):
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class TermEv(_TypedEv):
+    """A type's term, composed from the terms *args* of its type-variable leaves."""
+
+
+@dataclass(frozen=True, slots=True)
+class RigidTermEv:
+    """The term of a type variable whose actual type is unknown: it stands for itself."""
+
+    type_var: str
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class DerivedEv(_TypedEv):
     """The derived behaviour of *trait* on *type*, composed from the evidence *args*."""
 
@@ -132,7 +162,19 @@ class InstanceEv:
     args: tuple[EvidenceTerm, ...] = ()
 
 
-EvidenceTerm = GivenEv | ImpliedEv | DecodableEv | DerivedEv | ExplicitEv | InstanceEv
+EvidenceTerm = (
+    GivenEv | ImpliedEv | DecodableEv | TermEv | RigidTermEv | DerivedEv | ExplicitEv | InstanceEv
+)
+
+
+def term_evidence(typ: Type, leaf: Callable[[str], EvidenceTerm]) -> EvidenceTerm:
+    """Return the evidence of *typ*'s term, *leaf* giving that of each of its type variables.
+
+    A bare type variable, not reached through an alias, is its leaf's evidence itself.
+    """
+    if isinstance(typ, TypeVarType) and not typ.aliases:
+        return leaf(typ.name)
+    return TermEv(typ, tuple(leaf(name) for name in type_var_leaves(typ)))
 
 
 def implied_order(
@@ -142,7 +184,7 @@ def implied_order(
     return tuple(
         need
         for name in type_params
-        for kind in BuiltinTrait
+        for kind in _NEED_KINDS
         if (need := ImpliedEv(kind, name)) in needs
     )
 
@@ -157,7 +199,7 @@ def walk_evidence(terms: Iterable[EvidenceTerm]) -> Iterator[EvidenceTerm]:
                 continue
             seen[id(term)] = term
             yield term
-            if isinstance(term, (DecodableEv, DerivedEv, InstanceEv)):
+            if isinstance(term, (DecodableEv, TermEv, DerivedEv, InstanceEv)):
                 pending.append(iter(term.args))
                 break
         else:

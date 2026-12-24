@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_casts_match_concrete_casts",
+      "expect": {
+        "stdout": "Option::Some(value = 1)\ntrue\ntrue\nOption::Some(value = 2)\nOption::Some(value = \"m\")\n[true, false, false]\nnone\n[\n  1,\n  2\n]\nnone\n[\n  4\n]\n{\n  \"a\": 1\n}\nnone\n42\ntrue\n1.5\n\"42\"\n7\n{\"k\": 1}\n[1, 2]\n{\"a\": {\"x\": 1, \"y\": 2}}\n{\"level\": 3}\n{\"$case\": \"Dark\"}\n{\"$case\": \"Some\", \"value\": [{\"$case\": \"Some\", \"value\": 1}, {\"$case\": \"None\"}]}\n\"t\" [\n  \"t\"\n]\n[[[1]]]\n[\"a\", {\"x\": 0, \"y\": 0}]\n[1]\n[5, [5], 5]\n{\"value\": 1}\n[1]\n"
+      }
+    }
+  ]
+}

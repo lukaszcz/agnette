@@ -29,15 +29,22 @@ from agnette.agl.eval.arith import (
     sub,
     value_eq,
 )
-from agnette.agl.eval.conversions import AglCastConversion, run_convert, run_decode
+from agnette.agl.eval.conversions import (
+    AglCastConversion,
+    run_convert,
+    run_decode,
+    run_encode,
+)
 from agnette.agl.eval.effects import EffectHandlers
 from agnette.agl.eval.indexing import AglIndexOutOfRange, AglMissingKey, index_get, index_set
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.ir.builtin_vars import BuiltinVarKey, builtin_var_key, is_engine_builtin_var_key
+from agnette.agl.ir.cast_plans import CastAction, CastPlan, cast_plan
 from agnette.agl.ir.contracts import (
     ConversionFailureMode,
     JsonContractRequest,
     TextContractRequest,
+    TypeDescriptor,
 )
 from agnette.agl.ir.ids import FunctionId, Location, NominalId, SymbolId
 from agnette.agl.ir.nodes import (
@@ -74,6 +81,7 @@ from agnette.agl.ir.nodes import (
     IrField,
     IrFieldSet,
     IrFunctionParam,
+    IrGenericCast,
     IrIf,
     IrIndex,
     IrIndexSet,
@@ -114,6 +122,7 @@ from agnette.agl.ir.nodes import (
     IrTemplateValue,
     IrTry,
     IrTypeDescriptor,
+    IrTypeTerm,
     IrUpdateRecord,
     UseDefault,
 )
@@ -135,11 +144,12 @@ from agnette.agl.ir.program import (
     nominal_conforms,
 )
 from agnette.agl.ir.static_keys import FunctionParamKey, StaticBindingKey
+from agnette.agl.ir.type_terms import NominalWorld, render_term, substitute_params
 from agnette.agl.modules.ids import STD_CONFIG_ID, STD_ENV_ID, ModuleId
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.codec import OutputSource, ParseResult, parse_contract_output
 from agnette.agl.runtime.convert import DefaultResolver
-from agnette.agl.runtime.descriptors import DescriptorComposer, NoWireFormError
+from agnette.agl.runtime.descriptors import DescriptorComposer, EncodePlans, NoWireFormError
 from agnette.agl.runtime.engine_config import (
     EngineRangeError,
     engine_default_settings,
@@ -191,6 +201,7 @@ from agnette.agl.semantics.values import (
     RecordValue,
     TextValue,
     TraitValue,
+    TypeTermValue,
     Value,
 )
 from agnette.config.engine_keys import (
@@ -425,6 +436,12 @@ class IrInterpreter:
             source_id for source_id, source in program.sources.items() if source.is_standard_library
         )
         self._descriptors = ValueDescriptors.from_program(program)
+        self._nominal_world = NominalWorld(program.nominal_shapes, program.nominal_facts)
+        # Memos of type terms and generic casts.
+        self._descriptor_terms: dict[TypeDescriptor, TypeTermValue] = {}
+        self._type_terms: dict[tuple[object, ...], TypeTermValue] = {}
+        self._cast_plans: dict[tuple[TypeTermValue, TypeTermValue], CastPlan] = {}
+        self._encode_plans = EncodePlans(program.nominal_shapes)
         self._derived_evidence: dict[NominalId, TraitValue] = {}
         self._descriptor_composer = DescriptorComposer(
             program.descriptor_templates, program.nominal_shapes
@@ -780,30 +797,51 @@ class IrInterpreter:
             raise self._cyclic_failure()
 
     def _eval_conversion(self, node: IrConvert | IrDecode) -> Value:
-        """Evaluate a cast, mapping its failure per the node's ``failure_mode``."""
-        failure_mode = node.failure_mode
+        """Evaluate a cast to a statically known kind of target."""
         source_value = self._eval(node.value)
         if isinstance(node, IrConvert):
             target_label = node.target_label
+            convert = partial(
+                run_convert,
+                node,
+                source_value,
+                self._descriptors,
+                default_resolver=self.default_for_field,
+            )
         else:
             target = cast(DescriptorValue, self._eval(node.descriptor)).descriptor
             target_label = target.label
+            convert = partial(
+                run_decode,
+                node,
+                source_value,
+                target,
+                self._descriptors,
+                default_resolver=self.default_for_field,
+            )
+
+        def non_data(exc: AglNonDataValue) -> AglCastConversion:
+            return AglCastConversion(
+                str(exc),
+                source_label=node.source_label,
+                target_label=target_label,
+                raw=self._cast_raw(source_value),
+            )
+
+        return self._run_cast(node.failure_mode, convert, non_data)
+
+    def _run_cast(
+        self,
+        failure_mode: ConversionFailureMode,
+        convert: Callable[[], Value],
+        non_data: Callable[[AglNonDataValue], AglCastConversion],
+    ) -> Value:
+        """Run *convert*, mapping its failures per *failure_mode*.
+
+        *non_data* builds the failure of a value with no JSON form.
+        """
         try:
-            if isinstance(node, IrConvert):
-                converted = run_convert(
-                    node,
-                    source_value,
-                    self._descriptors,
-                    default_resolver=self.default_for_field,
-                )
-            else:
-                converted = run_decode(
-                    node,
-                    source_value,
-                    target,
-                    self._descriptors,
-                    default_resolver=self.default_for_field,
-                )
+            converted = convert()
         except AglCastConversion as exc:
             return self._on_cast_failure(failure_mode, exc)
         except AglCyclicValue:
@@ -815,15 +853,7 @@ class IrInterpreter:
         except AglNonDataValue as exc:
             # `as json` on a runtime exception subtype whose own
             # field has no JSON form fails like any other cast.
-            return self._on_cast_failure(
-                failure_mode,
-                AglCastConversion(
-                    str(exc),
-                    source_label=node.source_label,
-                    target_label=target_label,
-                    raw=self._cast_raw(source_value),
-                ),
-            )
+            return self._on_cast_failure(failure_mode, non_data(exc))
         except AglArithmeticSignal as exc:
             # `as decimal` on an int too large for the pinned
             # context (``WIDEN_INT_TO_DECIMAL``) mirrors the cycle
@@ -835,6 +865,91 @@ class IrInterpreter:
         if failure_mode is ConversionFailureMode.RETURN_OPTION:
             return self._option_some(converted)
         return converted
+
+    def _eval_type_term(self, node: IrTypeTerm) -> TypeTermValue:
+        """Evaluate a type term, composed once per node and leaves."""
+        leaves: list[TypeTermValue] = []
+        for arg in node.args:
+            leaf = self._eval(arg)
+            if isinstance(leaf, DescriptorValue):
+                leaf = self._descriptor_term(leaf.descriptor)
+            leaves.append(cast(TypeTermValue, leaf))
+        key = (id(node), *leaves)
+        value = self._type_terms.get(key)
+        if value is None:
+            value = self._type_terms[key] = TypeTermValue(
+                substitute_params(node.term, tuple(leaf.term for leaf in leaves)),
+                substitute_params(node.display, tuple(leaf.display for leaf in leaves)),
+            )
+        return value
+
+    def _descriptor_term(self, descriptor: TypeDescriptor) -> TypeTermValue:
+        """Return the term value *descriptor* contains."""
+        value = self._descriptor_terms.get(descriptor)
+        if value is None:
+            value = self._descriptor_terms[descriptor] = TypeTermValue(
+                descriptor.term, descriptor.display
+            )
+        return value
+
+    def _eval_generic_cast(self, node: IrGenericCast) -> Value:
+        """Evaluate a cast planned by the actual source and target terms."""
+        value = self._eval(node.value)
+        source = cast(TypeTermValue, self._eval(node.source))
+        target = cast(TypeTermValue, self._eval(node.target))
+        plan = self._cast_plans.get((source, target))
+        if plan is None:
+            plan = self._cast_plans[source, target] = cast_plan(
+                source.term, target.term, self._nominal_world
+            )
+
+        def failure(reason: str) -> AglCastConversion:
+            shapes = self._program.nominal_shapes
+            return AglCastConversion(
+                reason,
+                source_label=render_term(source.display, shapes),
+                target_label=render_term(target.display, shapes),
+                # A conversion test discards it, so no custom ``show`` runs for one.
+                raw=""
+                if node.failure_mode is ConversionFailureMode.RETURN_OPTION
+                else self._shown_raw(node, value),
+            )
+
+        def convert() -> Value:
+            match plan.action:
+                case CastAction.KEEP:
+                    return value
+                case CastAction.ENCODE:
+                    encode = self._encode_plans.of(source.term)
+                    return run_encode(encode, value, self._descriptors)
+                case CastAction.CHECK:
+                    nominal = cast("RecordValue | ExceptionValue", value).nominal
+                    if self._conforms(value, plan.nominals):
+                        return value
+                    found = self._program.nominals[nominal].display_name
+                    raise failure(f"the value is a '{found}'")
+                case CastAction.NONE:
+                    raise failure("there is no such cast")
+                case _:  # pragma: no cover
+                    raise AssertionError(f"compiler bug: generic cast planned {plan.action}")
+
+        return self._run_cast(node.failure_mode, convert, lambda exc: failure(str(exc)))
+
+    def _shown_raw(self, node: IrGenericCast, value: Value) -> str:
+        """Render the value of a failed generic cast by its ``Show`` evidence."""
+        show = cast(TraitValue, self._eval(node.show)).fields.get("show")
+        if show is None:
+            return self._cast_raw(value)
+        shown = self._invoke_crossed_function(cast(FunctionValue, show), (value,), node.location)
+        return cast(TextValue, shown).value
+
+    def _conforms(self, value: Value, nominals: tuple[NominalId, ...]) -> bool:
+        """Whether *value*, a record or exception, is one of *nominals* or descends from one."""
+        nominal = cast("RecordValue | ExceptionValue", value).nominal
+        return nominal in nominals or (
+            isinstance(value, ExceptionValue)
+            and nominal_conforms(self._program.nominals, value.nominal, nominals)
+        )
 
     def _on_cast_failure(
         self, failure_mode: ConversionFailureMode, exc: AglCastConversion
@@ -1808,11 +1923,7 @@ class IrInterpreter:
                     target_label=target_label,
                 ):
                     value = cast("RecordValue | ExceptionValue", self._eval(val_expr))
-                    matched = value.nominal in nominals or (
-                        isinstance(value, ExceptionValue)
-                        and nominal_conforms(self._program.nominals, value.nominal, nominals)
-                    )
-                    if matched:
+                    if self._conforms(value, nominals):
                         return self._option_some(value) if test_only else value
                     if test_only:
                         return self._option_none()
@@ -1997,6 +2108,12 @@ class IrInterpreter:
                             node.function_id, node.arguments, node.location
                         )
                     return self._execute_indirect_call(node.callee, node.arguments, node.location)
+
+                case IrTypeTerm():
+                    return self._eval_type_term(node)
+
+                case IrGenericCast():
+                    return self._eval_generic_cast(node)
 
                 case IrTypeDescriptor(descriptor_id=descriptor_id):
                     return DescriptorValue(self._program.type_descriptors[descriptor_id])

@@ -75,6 +75,7 @@ from agnette.agl.ir.nodes import (
     IrField,
     IrFieldSet,
     IrFunctionParam,
+    IrGenericCast,
     IrIf,
     IrIfBranch,
     IrIndex,
@@ -116,6 +117,7 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
+    IrTypeTerm,
     IrUpdateRecord,
     UseDefault,
 )
@@ -142,6 +144,7 @@ from agnette.agl.ir.program import (
     SymbolDescriptor,
 )
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
+from agnette.agl.ir.type_terms import OpaqueTerm
 from agnette.agl.lower.coercions import compile_coercion
 from agnette.agl.lower.conversions import (
     ConversionCastKind,
@@ -188,6 +191,8 @@ from agnette.agl.semantics.evidence import (
     GivenEv,
     ImpliedEv,
     InstanceEv,
+    RigidTermEv,
+    TermEv,
     evidence_entries,
     evidence_reads,
     instance_decls,
@@ -484,7 +489,11 @@ type _EvidenceKey = int | ImpliedEv
 
 
 type _InstanceShape = tuple[
-    int, tuple[int | GivenEv | ImpliedEv | DecodableEv | DerivedEv | ExplicitEv, ...]
+    int,
+    tuple[
+        int | GivenEv | ImpliedEv | DecodableEv | TermEv | RigidTermEv | DerivedEv | ExplicitEv,
+        ...,
+    ],
 ]
 
 
@@ -1020,7 +1029,17 @@ class _Lowerer:
         composed descriptor can fail.
         """
         if isinstance(
-            operand, (GivenEv, ImpliedEv, ExplicitEv, DecodableEv, DerivedEv, InstanceEv)
+            operand,
+            (
+                GivenEv,
+                ImpliedEv,
+                ExplicitEv,
+                DecodableEv,
+                TermEv,
+                RigidTermEv,
+                DerivedEv,
+                InstanceEv,
+            ),
         ):
             return any(
                 self._evidence_node_is_observable(term) for term in walk_evidence((operand,))
@@ -1038,7 +1057,7 @@ class _Lowerer:
 
     def _evidence_node_is_observable(self, term: EvidenceTerm) -> bool:
         """Whether the evidence node itself is observable, independently of its operands."""
-        if isinstance(term, (GivenEv, ImpliedEv, DerivedEv)):
+        if isinstance(term, (GivenEv, ImpliedEv, TermEv, RigidTermEv, DerivedEv)):
             return False
         if isinstance(term, ExplicitEv):
             return self._is_observable(self._explicit_entries[term.entry])
@@ -1090,6 +1109,9 @@ class _Lowerer:
                 value = IrLoad(location=location, symbol=self._evidence_env[current])
             elif isinstance(current, ExplicitEv):
                 value = self.lower_expr(self._explicit_entries[current.entry])
+            elif isinstance(current, RigidTermEv):
+                leaf = OpaqueTerm(current.type_var)
+                value = IrTypeTerm(location=location, term=leaf, display=leaf, args=())
             elif isinstance(current, DerivedEv):
                 trait = self._type_table.builtin_trait(current.trait)
                 value = IrDerivedEvidence(location=location, nominal=NominalId(trait.decl_id))
@@ -1098,6 +1120,12 @@ class _Lowerer:
                 del operands[offset:]
                 if isinstance(current, InstanceEv):
                     value = self._build_instance_evidence(current, args, location)
+                elif isinstance(current, TermEv):
+                    value = self._descriptors.term_operand(
+                        current.type,
+                        dict(zip(type_var_leaves(current.type), args, strict=True)),
+                        location,
+                    )
                 else:
                     leaves = {
                         TypeVarType(name): arg
@@ -2369,6 +2397,21 @@ class _Lowerer:
                 inner = self.lower_expr(operand)
                 if spec.kind is CastKind.IDENTITY_UPCAST and not test_only:
                     return inner
+                failure_mode = (
+                    ConversionFailureMode.RETURN_OPTION
+                    if test_only
+                    else ConversionFailureMode.RAISE_CAST_ERROR
+                )
+                if spec.kind is CastKind.GENERIC:
+                    show, source_term, target_term = self._evidence_operands(nid, span)
+                    return IrGenericCast(
+                        location=self._loc(span),
+                        value=inner,
+                        source=source_term,
+                        target=target_term,
+                        show=show,
+                        failure_mode=failure_mode,
+                    )
                 if spec.kind is CastKind.NOMINAL_DOWNCAST:
                     return IrNominalCast(
                         location=self._loc(span),
@@ -2385,11 +2428,7 @@ class _Lowerer:
                     spec.kind,
                     span,
                     node_id=nid,
-                    failure_mode=(
-                        ConversionFailureMode.RETURN_OPTION
-                        if test_only
-                        else ConversionFailureMode.RAISE_CAST_ERROR
-                    ),
+                    failure_mode=failure_mode,
                 )
 
             case IsTest(expr=operand, negated=negated, span=span, node_id=nid):

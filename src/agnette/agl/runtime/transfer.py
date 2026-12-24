@@ -18,6 +18,7 @@ on first visit, which preserves internal sharing and cycles. A body is
 - ``("A", refs)`` array; ``("D", [(key, value)])`` dict, in insertion order;
 - ``("R" | "E" | "T", nominal, [(field, ref)])`` record, exception or trait value;
 - ``("K", nominal)`` constructor; ``("V", descriptor)`` descriptor evidence;
+- ``("Y", term, display)`` type-term evidence;
 - ``("F", function, [(symbol, ref)])`` closure; ``("C", ref)`` cell; ``("J", json_ref)`` json value;
 - ``("jl", json_refs)`` and ``("jd", [(key, json_ref)])`` json list and object.
 
@@ -70,6 +71,7 @@ from agnette.agl.semantics.values import (
     RecordValue,
     TextValue,
     TraitValue,
+    TypeTermValue,
     UnitValue,
     Value,
 )
@@ -181,6 +183,8 @@ class _Flattener:
             return "T", node.nominal.value, self._fields(node.fields)
         if isinstance(node, DescriptorValue):
             return "V", node.descriptor
+        if isinstance(node, TypeTermValue):
+            return "Y", node.term, node.display
         if isinstance(node, ConstructorValue):
             return "K", node.nominal.value
         if isinstance(node, IrClosureValue):
@@ -207,6 +211,9 @@ _SHELLS: dict[str, Callable[[tuple[object, ...]], object]] = {
     "E": lambda entry: ExceptionValue(NominalId(cast("int", entry[1])), {}),
     "T": lambda entry: TraitValue(NominalId(cast("int", entry[1])), {}),
     "V": lambda entry: DescriptorValue(cast("contracts.TypeDescriptor", entry[1])),
+    "Y": lambda entry: TypeTermValue(
+        cast("type_terms.TypeTerm", entry[1]), cast("type_terms.TypeTerm", entry[2])
+    ),
     "K": lambda entry: ConstructorValue(NominalId(cast("int", entry[1]))),
     "C": lambda entry: Cell(UNIT_VALUE),
     "jl": lambda entry: [],

@@ -13,7 +13,8 @@ A type with type-variable leaves has no concrete derivation. It becomes a
 ``DescriptorTemplate`` over the same term languages, composed at run time from its
 leaves' descriptors (``runtime.descriptors``). ``DescriptorRegistry`` is the lowering-time
 table: it registers descriptors, templates and the shapes they need once per program, and
-builds the operands that read them.
+builds the operands that read them. It also builds type-term operands, whose shapes it
+publishes alike.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from enum import Enum
 
 from agnette.agl.ir.contracts import TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, Location
-from agnette.agl.ir.nodes import IrComposeDescriptor, IrExpr, IrTypeDescriptor
+from agnette.agl.ir.nodes import IrComposeDescriptor, IrExpr, IrTypeDescriptor, IrTypeTerm
 from agnette.agl.ir.program import DescriptorTables
 from agnette.agl.ir.type_terms import DescriptorTemplate, TypeTerm, share_display
 from agnette.agl.ir.validate import InvalidIrError
@@ -178,6 +179,23 @@ class DescriptorRegistry:
             )
             cached = self._templates[memo] = (key, tuple(leaves))
         return cached
+
+    def term_operand(
+        self, target: Type, leaves: Mapping[str, IrExpr], location: Location
+    ) -> IrTypeTerm:
+        """Return the operand evaluating to *target*'s term.
+
+        *leaves* gives the operand of every type variable of *target*, those only alias
+        arguments mention included, which only the display term names.
+        """
+        term, names = self.term(target)
+        names = (*names, *(name for name in leaves if name not in names))
+        return IrTypeTerm(
+            location=location,
+            term=term,
+            display=self.display(target, term, names),
+            args=tuple(leaves[name] for name in names),
+        )
 
     def operand(
         self, target: Type, evidence: Mapping[TypeVarType, IrExpr], location: Location

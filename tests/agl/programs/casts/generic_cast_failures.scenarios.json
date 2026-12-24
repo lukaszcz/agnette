@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "failures_name_actual_types",
+      "expect": {
+        "stdout": "std/option::Option[text] -> std/option::Option[int]: Option::Some(value = \"x\")\nstd/option::Option[Path] -> std/option::Option[int]: Option::Some(value = \"p\")\nstd/option::Option[int] -> std/option::Option::Some[int]: Option::None\n[false, true]\nint -> int -> json: <function: int -> int>\nunit -> json: ()\narray[int -> int] -> json: [<function: int -> int>]\nshowing\nCallback -> json: <callback>\nfalse\n[false, true]\nstd/option::Option[Celsius] -> std/option::Option::Some[int]: Option::Some(value = Celsius(degrees = 3))\n{\"degrees\": 4}\nstd/option::Option[Celsius] -> std/option::Option[int]: Option::Some(value = Celsius(degrees = 5))\n"
+      }
+    }
+  ]
+}

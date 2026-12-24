@@ -1784,6 +1784,7 @@ class CastKind(_enum.Enum):
     IDENTITY_UPCAST = "IDENTITY_UPCAST"  # member record → containing enum; exception → ancestor
     NOMINAL_DOWNCAST = "NOMINAL_DOWNCAST"  # enum → member/overlapping enum; exception → descendant
     FALLIBLE = "FALLIBLE"  # runtime-fallible conversion
+    GENERIC = "GENERIC"  # decided at run time, by the types the type variables stand for
     STATIC_ERROR = "STATIC_ERROR"  # statically impossible — raise AglTypeError
 
 

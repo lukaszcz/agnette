@@ -148,6 +148,7 @@ from agnette.agl.ir.nodes import (
     IrExpr,
     IrField,
     IrFieldSet,
+    IrGenericCast,
     IrIf,
     IrIndex,
     IrIndexSet,
@@ -189,6 +190,7 @@ from agnette.agl.ir.nodes import (
     IrTemplateValue,
     IrTry,
     IrTypeDescriptor,
+    IrTypeTerm,
     IrUpdateRecord,
     UseDefault,
     is_canonical_literal_scalar,
@@ -843,7 +845,7 @@ def _leading_operand_count(
         )
     if not ctx.deep:
         return evidence
-    operands = (IrTypeDescriptor, IrComposeDescriptor, IrLoad, IrField)
+    operands = (IrTypeDescriptor, IrComposeDescriptor, IrTypeTerm, IrLoad, IrField)
     if len(arguments) != len(fn_desc.params):
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r} has {len(arguments)}"
@@ -1295,6 +1297,21 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                     raise InvalidIrError("IrNominalCast requires at least one nominal")
                 _check_downcast_nominals(nominals, ctx)
             _validate_expr(val, ctx)
+
+        case IrTypeTerm(term=term, display=display, args=args):
+            _validate_location(node.location, ctx)
+            for leaf in args:
+                _validate_expr(leaf, ctx)
+            if ctx.deep:
+                _check_term(term, len(args), ctx)
+                _check_term(display, len(args), ctx, display=True)
+
+        case IrGenericCast(value=val, source=source, target=target, show=show):
+            _validate_location(node.location, ctx)
+            _validate_expr(val, ctx)
+            _validate_expr(source, ctx)
+            _validate_expr(target, ctx)
+            _validate_expr(show, ctx)
 
         case IrNominalIs(nominal=nominal, value=val):
             _validate_location(node.location, ctx)
@@ -2019,7 +2036,12 @@ def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:
 
 
 def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> None:
-    """Deep tier: templates are well formed and shapes' terms, members and bases are shaped."""
+    """Deep tier: templates are well formed, shapes' terms, members and bases are shaped and
+    every shaped nominal has facts.
+    """
+    missing = program.nominal_shapes.keys() - program.nominal_facts.keys()
+    if missing:
+        raise InvalidIrError(f"nominals {sorted(n.value for n in missing)!r} lack facts")
     for template in program.descriptor_templates.values():
         if set(param_indices(template.term)) != set(range(template.arity)) or isinstance(
             template.display, ParamTerm

@@ -26,7 +26,7 @@ from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder, TypeDes
 from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import IrExpr, IrFunctionParam, IrMakeClosure
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
-from agnette.agl.ir.type_terms import DescriptorTemplate, NominalShape, TypeTerm
+from agnette.agl.ir.type_terms import DescriptorTemplate, NominalFacts, NominalShape, TypeTerm
 from agnette.agl.modules.ids import ModuleId, spell_scope_path
 from agnette.agl.zones import ParamZone
 
@@ -512,6 +512,8 @@ class ExecutableProgram:
         operands name them.
       ``nominal_shapes`` — the ``NominalShape`` of every nominal reachable from a descriptor
         or template term, which composition derives from.
+      ``nominal_facts`` — the ``NominalFacts`` of every nominal in ``nominal_shapes``, which
+        generic casts plan by. They depend on the whole program, so linking computes them.
       ``builtin_nominals`` — bare built-in type name -> the ``NominalId`` a
         host mints for it (see ``agnette.agl.ir.builtin_nominals``), built during
         lowering from the program's ``builtin`` declarations. Defaults to
@@ -560,6 +562,7 @@ class ExecutableProgram:
     type_descriptors: dict[DescriptorId, TypeDescriptor] = field(default_factory=dict)
     descriptor_templates: dict[DescriptorId, DescriptorTemplate] = field(default_factory=dict)
     nominal_shapes: dict[NominalId, NominalShape] = field(default_factory=dict)
+    nominal_facts: dict[NominalId, NominalFacts] = field(default_factory=dict)
     builtin_nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
     builtin_var_declarations: frozenset[BuiltinVarKey] = frozenset()
     exception_field_encodes: dict[NominalId, tuple[ExceptionFieldEncode, ...]] = field(

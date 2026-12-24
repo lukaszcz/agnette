@@ -53,7 +53,7 @@ from agnette.agl.semantics.values import (
     Value,
 )
 
-__all__ = ["AglCastConversion", "run_convert", "run_decode"]
+__all__ = ["AglCastConversion", "run_convert", "run_decode", "run_encode"]
 
 #: Decode recipe of ``int``, which a ``decimal`` narrowing validates against.
 _INT_RECIPE = DecodeRecipe(
@@ -93,13 +93,7 @@ def run_convert(
     """
     conversion = node.conversion
     if isinstance(conversion, JsonEncoding):
-        return JsonValue(
-            encode_value(
-                EncodePlan(conversion.encode, conversion.definitions),
-                value,
-                descriptors.exception_field_encodes,
-            )
-        )
+        return run_encode(EncodePlan(conversion.encode, conversion.definitions), value, descriptors)
     match conversion:
         case ConversionStrategy.NOOP:
             return value
@@ -119,6 +113,11 @@ def run_convert(
             return TextValue(render_value(value, descriptors))
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
+
+
+def run_encode(plan: EncodePlan, value: Value, descriptors: ValueDescriptors) -> JsonValue:
+    """Encode *value* as ``json`` per *plan*, propagating the serializer's sentinels."""
+    return JsonValue(encode_value(plan, value, descriptors.exception_field_encodes))
 
 
 def run_decode(

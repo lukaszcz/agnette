@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from agnette.agl.ir.contracts import TypeDescriptor
+from agnette.agl.ir.contracts import EncodePlan, TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, NominalId
 from agnette.agl.ir.type_terms import (
     DescriptorTemplate,
@@ -22,9 +22,13 @@ from agnette.agl.ir.type_terms import (
     TypeTerm,
     substitute_params,
 )
-from agnette.agl.type_derivation import NoWireFormError, derive_descriptor
+from agnette.agl.type_derivation import (
+    NoWireFormError,
+    derive_descriptor,
+    derive_template_encode_plan,
+)
 
-__all__ = ["DescriptorComposer", "NoWireFormError"]
+__all__ = ["DescriptorComposer", "EncodePlans", "NoWireFormError"]
 
 
 class DescriptorComposer:
@@ -60,3 +64,18 @@ class DescriptorComposer:
             )
             self._memo[key] = descriptor
         return descriptor
+
+
+class EncodePlans:
+    """The ``json`` encode plans of a run's types, derived once per type term."""
+
+    def __init__(self, shapes: Mapping[NominalId, NominalShape]) -> None:
+        self._shapes = shapes
+        self._memo: dict[TypeTerm, EncodePlan] = {}
+
+    def of(self, term: TypeTerm) -> EncodePlan:
+        """Return the plan encoding values of the closed, json-convertible type *term*."""
+        plan = self._memo.get(term)
+        if plan is None:
+            plan = self._memo[term] = derive_template_encode_plan(term, self._shapes)
+        return plan

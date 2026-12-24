@@ -98,10 +98,15 @@ from agnette.agl.semantics.evidence import (
     DerivedEv,
     EvidenceTerm,
     ExplicitEv,
+    GivenEv,
     ImpliedEv,
+    RigidTermEv,
+    TypeNeed,
     evidence_term,
     source_names_evidence,
     takes_evidence,
+    term_evidence,
+    type_var_leaves,
 )
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
@@ -133,6 +138,7 @@ from agnette.agl.semantics.type_table import (
     has_widening_sources,
     is_assignable_in,
     is_extern_keyable,
+    is_generic_cast,
     json_cast_hint,
     no_builtin_given,
     qualified_decl_name,
@@ -1868,12 +1874,16 @@ class _Checker:
         the derived way instead.
         """
         if caller is None or need.type_var not in caller.type_params:
+            if need.kind is TypeNeed.TERM:
+                return RigidTermEv(need.type_var)
             return DerivedEv(TypeVarType(need.type_var), trait=need.kind)
         caller.needs[need] = None
         return need
 
     def implied_evidence(self, use: GenericUse, need: ImpliedEv) -> EvidenceTerm:
-        """Solve the callee's *need* at *use*: implied traits hold for every type."""
+        """Solve the callee's *need* at *use*: every type has a term and every implied trait."""
+        if need.kind is TypeNeed.TERM:
+            return self._term_evidence(use.type_args[need.type_var], use.givens, use.caller)
         table = self._env.type_table
         goal = table.builtin_trait(need.kind, (use.type_args[need.type_var],))
         solved = solve_goal(goal, table, use.givens)
@@ -1883,6 +1893,35 @@ class _Checker:
         )
         assert term is not None
         return term
+
+    def _decodable_given(self, type_var: str, givens: Givens) -> GivenEv | None:
+        """The given that makes *type_var* ``Decodable``, if any; its descriptor has its term."""
+        table = self._env.type_table
+        goal = table.builtin_trait(BuiltinTrait.DECODABLE, (TypeVarType(type_var),))
+        solved = solve_goal(goal, table, givens)
+        if isinstance(solved, Solved) and solved.given is not None:
+            return GivenEv(solved.given.entry, solved.given.path)
+        return None
+
+    def _term_evidence(self, typ: Type, givens: Givens, caller: NeedNode | None) -> EvidenceTerm:
+        """Return the evidence of *typ*'s term in *caller* under *givens*, recording its needs."""
+
+        def leaf(name: str) -> EvidenceTerm:
+            given = self._decodable_given(name, givens)
+            return given or self._implied_evidence(caller, ImpliedEv(TypeNeed.TERM, name))
+
+        return term_evidence(typ, leaf)
+
+    def _has_terms(self, types: Iterable[Type]) -> bool:
+        """Whether the code being checked can name the term of every type variable of *types*."""
+        givens = self._zonk_givens(self._current_givens)
+        caller = self._need_node
+        return all(
+            (caller is not None and name in caller.type_params)
+            or self._decodable_given(name, givens) is not None
+            for typ in types
+            for name in type_var_leaves(typ)
+        )
 
     def complete_evidence(self, node_id: int, terms: Iterable[EvidenceTerm]) -> None:
         """Append the callee's hidden *terms* to the evidence at *node_id*."""
@@ -3763,7 +3802,14 @@ class _Checker:
         target_type = self._env.resolve_type_expr(
             node.target_type, span=node.span, type_vars=self._current_type_vars
         )
-        kind = self._check_convertible(source_type, target_type, node.span, exprs=(node.expr,))
+        table = self._env.type_table
+        if is_generic_cast(source_type, target_type, table) and self._has_terms(
+            (source_type, target_type)
+        ):
+            kind = CastKind.GENERIC
+            self._record_generic_cast_evidence(node, source_type, target_type)
+        else:
+            kind = self._check_convertible(source_type, target_type, node.span, exprs=(node.expr,))
         if kind == CastKind.FALLIBLE and decode_source_of(source_type) is not None:
             self._require_builtin_trait(
                 BuiltinTrait.DECODABLE,
@@ -3776,6 +3822,20 @@ class _Checker:
         if not node.test_only:
             return target_type
         return self._env.type_table.option_handle(target_type)
+
+    def _record_generic_cast_evidence(self, node: Cast, source: Type, target: Type) -> None:
+        """Record a generic cast's evidence: the source's ``Show``, then both types' terms.
+
+        ``Show`` renders the value of a failed cast.
+        """
+        self._require_builtin_trait(
+            BuiltinTrait.SHOW, (source,), node_id=node.node_id, span=node.span, subject="A cast"
+        )
+        givens = self._zonk_givens(self._current_givens)
+        for slot, typ in enumerate((source, target), start=1):
+            self._record_evidence(
+                node.node_id, slot, self._term_evidence(typ, givens, self._need_node)
+            )
 
     def _check_convertible(
         self,

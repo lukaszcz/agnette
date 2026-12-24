@@ -28,6 +28,7 @@ from typing import TypeAlias
 
 from agnette.agl.ir.contracts import TypeDescriptor
 from agnette.agl.ir.ids import FunctionId, NominalId, SymbolId
+from agnette.agl.ir.type_terms import TypeTerm
 from agnette.util.decimal import compare_numbers
 
 # ---------------------------------------------------------------------------
@@ -708,6 +709,24 @@ class DescriptorValue:
     descriptor: TypeDescriptor
 
 
+@dataclass(frozen=True, slots=True)
+class TypeTermValue:
+    """A type's term and display term, read by generic casts.
+
+    Opaque non-data, like :class:`DescriptorValue`. The hash is computed once.
+    """
+
+    term: TypeTerm
+    display: TypeTerm
+    _hash: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_hash", hash((self.term, self.display)))
+
+    def __hash__(self) -> int:
+        return self._hash
+
+
 # ---------------------------------------------------------------------------
 # Broad runtime value union
 # ---------------------------------------------------------------------------
@@ -728,6 +747,7 @@ ObservableValue: TypeAlias = (
     | ConstructorValue
     | IrClosureValue
     | DescriptorValue
+    | TypeTermValue
 )
 
 Value: TypeAlias = ObservableValue | IteratorValue
@@ -766,6 +786,7 @@ __all__ = [
     "Cell",
     "ConstructorValue",
     "DescriptorValue",
+    "TypeTermValue",
     "DecimalValue",
     "DictValue",
     "ExceptionValue",

@@ -41,6 +41,7 @@ from agnette.agl.semantics.values import (
     RecordValue,
     TextValue,
     TraitValue,
+    TypeTermValue,
     UnitValue,
     Value,
 )
@@ -234,6 +235,9 @@ def _render(
 
     if isinstance(value, DescriptorValue):
         raise AglNonDataValue("type descriptor")
+
+    if isinstance(value, TypeTermValue):
+        raise AglNonDataValue("type term")
 
     assert_never(value)  # pragma: no cover
 

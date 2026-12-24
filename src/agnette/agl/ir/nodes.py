@@ -46,6 +46,7 @@ from agnette.agl.ir.operations import (
     MutableIndexKind,
     NumericKind,
 )
+from agnette.agl.ir.type_terms import TypeTerm
 
 __all__ = [
     "IrAnd",
@@ -115,6 +116,8 @@ __all__ = [
     "IrReturn",
     "IrRenderValue",
     "IrDerivedEvidence",
+    "IrGenericCast",
+    "IrTypeTerm",
     "IrRenderTemplate",
     "IrSequence",
     "IrTypeDescriptor",
@@ -1174,6 +1177,40 @@ class IrComposeDescriptor:
 
 
 @dataclass(frozen=True, slots=True)
+class IrTypeTerm:
+    """IR operand: a type's term, composed from the terms of its parameter leaves.
+
+    ``term`` and its display term ``display`` have a parameter leaf ``i`` for each
+    ``args[i]``, which evaluates to a type term or descriptor. Evaluates to an opaque
+    ``TypeTermValue``; it never fails. Unlike a descriptor, a term exists for every type.
+    """
+
+    location: Location
+    term: TypeTerm
+    display: TypeTerm
+    args: "tuple[IrExpr, ...]"
+
+
+@dataclass(frozen=True, slots=True)
+class IrGenericCast:
+    """IR cast whose conversion the actual types decide at run time.
+
+    Evaluates ``value``, then ``source`` and ``target``, operands evaluating to type terms,
+    and converts as ``ir.cast_plans.cast_plan`` of the two chooses, which is what the cast
+    written with those types does. ``show``, evaluated only when the cast fails, is the
+    source type's ``Show`` evidence, which renders the value in the error. ``failure_mode``
+    is as for ``IrConvert``.
+    """
+
+    location: Location
+    value: "IrExpr"
+    source: "IrExpr"
+    target: "IrExpr"
+    show: "IrExpr"
+    failure_mode: ConversionFailureMode
+
+
+@dataclass(frozen=True, slots=True)
 class IrSessionDefault:
     """IR host-op: obtain the lazily managed default session.
 
@@ -1371,6 +1408,8 @@ IrExpr = (
     | IrPrint
     | IrRenderValue
     | IrDerivedEvidence
+    | IrTypeTerm
+    | IrGenericCast
     | IrCopyValue
     | IrAsk
     | IrAskRequest
