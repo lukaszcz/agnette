@@ -888,7 +888,7 @@ def _validate_manifest_engine_leaf(
 ) -> object:
     """Decode one manifest ``[config]`` engine leaf as a config table does, raising ``ValueError``.
 
-    Unlike a config file, which reads a non-scalar ``Option[text]`` value as absent, a manifest
+    Unlike a config file, which reads a non-scalar optional-string setting as absent, a manifest
     rejects a value that is neither a string nor a number.
     """
     from agnette.config.engine_keys import TEXT_OPTION_ENGINE_KEYS

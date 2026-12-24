@@ -454,7 +454,7 @@ def validate_engine_value(
 
     The one post-decode rule shared by host decoding (CLI, config tables,
     manifest, ``@config``) and a runtime source write: a present
-    ``Option[text]`` must not be blank, ``timeout`` must be a positive duration
+    optional-string setting must not be blank, ``timeout`` must be a positive duration
     (:func:`timeout_seconds`), and a non-negative key must not be
     negative (:class:`EngineRangeError`). *nominals* is the table that stamped
     *value*'s ``Option`` identity.

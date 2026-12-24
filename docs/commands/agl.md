@@ -279,8 +279,9 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
   (`PATH`, `REF`), also as the `T` of `Option[T]` or `Optional[T]`; an alias of the whole optional
   type shows its own name. `@opt-metavar` replaces the placeholder.
 - **`path` parameters.** A `path` parameter — `path`, `Option[path]`, `Optional[path]`, or an
-  alias of one — takes its value as the matching `text` form does. Shell completion offers filesystem paths for its value (`--x <TAB>`,
-  `-x <TAB>`, `--x=<TAB>`) and for its positional slot.
+  alias of one — takes its value as the matching `text` form does. Shell completion offers
+  filesystem paths for its value (`--x <TAB>`, `-x <TAB>`, `--x=<TAB>`) and for its positional
+  slot.
 - **`enum` parameters.** A parameter of an `enum` type — or `Option[E]` / `Optional[E]` of one —
   completes its value spellings (a member's `@name` when present) after `--x`, `-x`, and `--x=`,
   and in its positional slot.

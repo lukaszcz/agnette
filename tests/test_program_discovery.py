@@ -49,6 +49,8 @@ class TestProgramDeclarationDiscovery:
             "  aliased: location,\n"
             "  optional-alias: maybe-location,\n"
             "  generic-alias: same[path],\n"
+            "  nested: Option[Option[path]],\n"
+            "  wrapped-twice: Option[maybe-location],\n"
             "  words: text,\n"
             "  text-alias: label,\n"
             "  many: array[path],\n"
@@ -65,6 +67,8 @@ class TestProgramDeclarationDiscovery:
             "aliased": True,
             "optional-alias": True,
             "generic-alias": True,
+            "nested": False,
+            "wrapped-twice": False,
             "words": False,
             "text-alias": False,
             "many": False,
