@@ -365,6 +365,9 @@ class TestAliasHeads:
         head = _head(DictType(A, A))
 
         assert match_head(head, ("A",), _head(DictType(IntType(), TextType()))) is None
+        # No run of the second occurrence agrees with the first.
+        twice = _head(DictType(A, _id(A)))
+        assert match_head(twice, ("A",), _head(DictType(TextType(), _id(_id(IntType()))))) is None
 
     def test_a_goal_never_gains_an_alias(self) -> None:
         name = _named("Name", IntType())
