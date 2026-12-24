@@ -1,0 +1,32 @@
+# Generic casts whose types come from `Decodable` constraints or alias arguments, and casts
+# reached from a contextual instance.
+record Reading
+  degrees: int
+
+type Celsius = Reading
+type Tagged[T] = int
+
+def listed[T]{Decodable[T]}(xs: array[T]) -> json = xs as json
+def as-ints[T]{Decodable[T]}(x: Option[T]) -> Option[int] = x as Option[int]
+def forwarded[T]{Decodable[T]}(x: T) -> json = listed([x])
+
+def untagged[T](x: Option[Tagged[T]]) -> Option[int] = x as Option[int]
+
+def narrowed[T](s: Option[T]) -> Option::Some[T] = s as Option::Some[T]
+
+trait Describe[A]
+  def describe(x: A) -> unit
+
+record Box[T]
+  value: T
+
+instance[T] Describe[Box[T]]
+  def describe(x) = print(narrowed(Some(x.value)))
+
+program def main() -> unit =
+  print(listed([Celsius(degrees = 1)]))
+  print(forwarded(Celsius(degrees = 2)))
+  print(as-ints(Some(3)))
+  try print(as-ints(Some("three"))) catch CastError as e => print(e.message)
+  print(untagged::[text](Some(4)))
+  describe(Box(value = 5))

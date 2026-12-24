@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "givens_and_instances",
+      "expect": {
+        "stdout": "[{\"degrees\": 1}]\n[{\"degrees\": 2}]\nOption::Some(value = 3)\nCannot cast 'std/option::Option[text]' to 'std/option::Option[int]': the value is a 'Option::Some'\nOption::Some(value = 4)\nOption::Some(value = 5)\n"
+      }
+    }
+  ]
+}

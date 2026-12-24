@@ -115,6 +115,7 @@ _TRANSFER_CLASSES = (
     type_terms.OpaqueTerm,
     type_terms.TraitTerm,
     type_terms.UnknownTerm,
+    type_terms.AliasTerm,
 )
 _TRANSFER_CLASS_BY_NAME = {(cls.__module__, cls.__qualname__): cls for cls in _TRANSFER_CLASSES}
 

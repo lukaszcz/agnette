@@ -315,11 +315,10 @@ Every other operation that depends on what `T` is, is a static error:
 - field access (`x.foo`) or indexing (`x[0]`),
 - `is` / `is not`,
 - decoding into `T` with `parse`, `try-parse`, `as`, or `as?` — unless a
-  constraint block provides [`Decodable`](#decodable-type-parameters) for `T`,
-- conversion with `as json`, under any constraint
-  ([Convertibility to `json`](types.md#convertibility-to-json)): a type
-  parameter is data only as far as its constraints say
-  ([Data and non-data types](types.md#data-and-non-data-types)).
+  constraint block provides [`Decodable`](#decodable-type-parameters) for `T`.
+
+The exceptions are `as json` and casts between compound types, which
+[the actual types decide](#casts-of-generic-types).
 
 <!-- agl-check: error -->
 ```agl
@@ -620,6 +619,40 @@ and otherwise raises `CastError`, or yields `None` under `as?`. A cast or
 its descriptor is built: at the `parse` or cast that decodes into it, or at the
 call, or the creation of the function value, that passes it to a callee.
 
+### Casts of generic types
+
+A generic `def`, and each lambda in it, may cast
+
+- any value whose type mentions its type parameters to `json`, provided the
+  type would convert if every parameter were data
+  ([Convertibility to `json`](types.md#convertibility-to-json)); and
+- between compound types (`array`, `dict`, record, enum, exception) that some
+  types for the parameters would make castable.
+
+Such a cast gives what the same cast gives at the actual type arguments, which
+the function receives implicitly. No constraint is needed. A cast that would be
+a static error at those types raises [`CastError`](exceptions.md#casterror)
+naming both, or yields `None` under `as?`.
+
+```agl
+def to-json[T](items: array[T]) -> json = items as json
+
+def as-ints[T](value: Option[T]) -> Option[int] = value as Option[int]
+
+program def main() -> unit =
+  print(to-json([1, 2]))     # [1, 2]
+  print(as-ints(Some(1)))    # Option::Some(value = 1)
+  try
+    print(as-ints(Some("one")))
+  catch CastError as e =>
+    print(e.message)
+```
+
+A cast that needs no types, such as `as text` or an upcast, takes none. Trait
+and instance members have no run-time types for their own or their instance's
+type parameters: casts there treat them as distinct opaque types, as do the
+generic functions they call with them.
+
 ## Invariance
 
 Type arguments are **invariant**: an applied type matches another only when
@@ -774,13 +807,14 @@ def request[T]{Decodable[T]}(agent: Agent, prompt: text) -> AgentRequest =
 
 ## Erasure
 
-Generics add **no run-time type information**: one generic body, and one
-generic constructor, serves every instantiation, and there is no reflection
-over a value's type arguments at run time.
+Generics attach **no run-time type information** to values: one generic body,
+and one generic constructor, serves every instantiation, and there is no
+reflection over a value's type arguments.
 
-Constraint evidence is the exception: a user-trait entry's value, and a
-`Decodable` entry's type descriptor, is passed to the generic body at run
-time, as an implicit leading argument, so the body can use it. It is data the
+Evidence is what a generic body does receive: a user-trait entry's value, a
+`Decodable` entry's type descriptor, and the types a
+[cast of generic types](#casts-of-generic-types) depends on are passed at run
+time, as implicit leading arguments, so the body can use them. It is data the
 caller supplies, not information read from a value. `Eq` and `Hashable`
 entries pass nothing: they are decided from the type alone
 ([Builtin traits](traits.md#builtin-traits)).

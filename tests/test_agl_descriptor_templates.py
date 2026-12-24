@@ -43,6 +43,7 @@ from agnette.agl.ir.type_terms import (
     EnumShape,
     ExceptionShape,
     NominalDisplay,
+    NominalFacts,
     NominalShape,
     NominalTerm,
     ParamTerm,
@@ -519,6 +520,7 @@ def _program(initializers: tuple[IrExpr, ...], tables: DescriptorTables) -> Exec
         type_descriptors=dict(tables.descriptors),
         descriptor_templates=dict(tables.templates),
         nominal_shapes=dict(tables.shapes),
+        nominal_facts=dict.fromkeys(tables.shapes, NominalFacts(True, True, True, ())),
     )
 
 

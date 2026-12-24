@@ -1,0 +1,11 @@
+{
+  "scenarios": [
+    {
+      "name": "forked_closures_keep_types",
+      "isolated": true,
+      "expect": {
+        "stdout": "{\"degrees\": 3}\n"
+      }
+    }
+  ]
+}

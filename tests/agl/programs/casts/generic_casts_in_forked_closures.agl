@@ -1,0 +1,14 @@
+# A closure returned by a forked process keeps the types its generic casts use.
+import std/ps
+
+record Reading
+  degrees: int
+
+type Celsius = Reading
+
+def encoder[T](x: T) -> () -> json = fn() => x as json
+
+program def main() -> unit =
+  let child = ps::fork(fn() => encoder::[Celsius](Celsius(degrees = 3)))
+  let encode = ps::wait(child)
+  print(encode())

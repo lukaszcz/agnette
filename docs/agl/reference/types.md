@@ -1198,9 +1198,9 @@ reachable from it:
 So `array[R] as json`, `dict[text, array[R]] as json`, and a recursive
 `record Node(tag: int, children: array[Node])` all convert exactly as `R`
 does, and a record with a `unit` or function field is a static error. A
-**free type variable never converts**: `T as json`, `array[T] as json`, and
-`Box[T] as json` are static errors inside a generic `def`, even under a
-`Decodable` constraint: that supplies a decoding descriptor, not an encoding.
+type that mentions **type variables** converts when it would with every variable
+bound to data: inside a generic `def`, the actual types then decide the cast
+([Casts of generic types](generics.md#casts-of-generic-types)).
 
 ### Nominal types `as json` — structural encoding
 
