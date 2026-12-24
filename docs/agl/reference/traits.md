@@ -268,8 +268,11 @@ have no zones.
 
 An instance is declared in the module that declares its trait, or that declares
 a type occurring as the head type of one of its arguments: a record, enum,
-exception or trait type. Built-in types, function types, `unit` and type
-parameters have no module, so only the trait's module may give them instances.
+exception or trait type, or a [type alias](types.md#type-aliases). An argument
+written through an alias belongs to the module of the outermost alias, not to that
+of the type the alias names; an alias of the whole trait application does not
+matter. Built-in types, function types, `unit` and type parameters have no module,
+so only the trait's module may give them instances.
 Scope regions do not matter, and a program's entry file and the REPL entries are
 one module. A package's tests are not a home for its types.
 
@@ -284,7 +287,11 @@ The header is checked:
   and variables) and mentions no variable more often than the head does;
 - a context entry that another entry provides as a supertrait is redundant;
 - no two instances of the program have heads that unify, that is, whose variables
-  could be chosen to make the heads equal.
+  could be chosen to make the heads equal. Aliases count: `Display[int]` and
+  `Display[Count]` for `type Count = int` are two heads, and `Display[T]` unifies
+  with both.
+
+The first two checks read the head with its aliases expanded.
 
 ### Instance blocks
 
@@ -325,10 +332,12 @@ trait with supertraits, the context of an instance, and a `_` in explicit eviden
 1. By the enclosing declaration's givens, when one provides it. A goal reached through two
    supertrait paths is ambiguous.
 2. By an instance whose head the goal matches, among all instances of the program. A goal
-   matches a head when substituting the instance's type parameters makes them equal; the
-   goal's own type variables are constants, so the goal `Display[T]` for a parameter `T`
-   matches only `instance[A] Display[A]`, not `Display[int]`. The one match is applied, and the
-   entries of its context are goals solved the same way.
+   matches a head when substituting the instance's type parameters makes them equal, after
+   expanding aliases of the goal where the head does not write them
+   ([aliases](#aliases-in-goals)); the goal's own type variables are constants, so the goal
+   `Display[T]` for a parameter `T` matches only `instance[A] Display[A]`, not
+   `Display[int]`. The match that expands least is applied, and the entries of its context
+   are goals solved the same way.
 3. By derivation, for a [`Show`](#show) goal that no instance head matches. A matching
    instance whose context fails is an error. A function's own unconstrained `T` is not
    derived: its caller supplies it
@@ -352,6 +361,47 @@ program def main() -> unit =
 ```
 
 Here `display([[1]])` uses the array instance twice and the `int` instance once.
+
+#### Aliases in goals
+
+A goal is matched as written first. Failing that, the aliases in its arguments are expanded
+one step at a time, down to the types they are defined from, and the matching instance
+needing the least expansion is used:
+
+```agl
+trait Display[A]
+  def display(self) -> text
+
+type Count = int
+type Total = Count
+
+instance Display[int]
+  def display(self) = "%{self}"
+
+instance Display[Count]
+  def display(self) = "%{self} items"
+
+program def main() -> unit =
+  let total: Total = 3
+  print(total.display())
+  print([total][0].display())
+  print((total + 1).display())
+```
+
+The first two calls use the `Count` instance; `total + 1` is an `int`, so the third uses the
+`int` one.
+
+- Expansion only removes aliases: an instance for `Display[Count]` does not apply to an `int`.
+- A type parameter of a head stands for the argument as written, aliases included, and so do
+  the goals of the instance's context. One occurring several times stands for the closest
+  common type of its arguments.
+- Two matches neither of which expands at least as little as the other in every position are
+  ambiguous: with instances for `Display[Pair[Count, int]]` and `Display[Pair[int, Count]]`,
+  a goal for `Pair[Count, Count]` is an error.
+- Givens compete with instances in the same way, and win when both need the same expansion.
+  Givens of `Eq`, `Hashable` and `Decodable` ignore aliases.
+- [Trait types](#trait-types) are exact: `Display[Count]` and `Display[int]` are different
+  types.
 
 A goal that fails is an error:
 

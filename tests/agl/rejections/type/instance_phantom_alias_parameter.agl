@@ -1,0 +1,10 @@
+type Phantom[T] = int
+
+trait Label[A]
+  def label(self) -> text
+
+instance[T] Label[Phantom[T]]
+  def label(self) = "phantom"
+
+program def main() -> unit =
+  print("unreachable")

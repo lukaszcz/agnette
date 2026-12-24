@@ -2,8 +2,10 @@
 
 An instance's context may only mention trait applications that are smaller than its
 head, with no variable occurring more often than in the head, so resolution terminates.
-Two instances whose heads unify (after renaming their variables apart) overlap. A goal
-is matched against a head one way: only the head's own parameters are bound.
+Two instances whose heads unify (after renaming their variables apart), aliases included,
+overlap. A goal is matched against a head one way: only the head's own parameters are
+bound, and the head so instantiated is the goal with none, some or all of its aliases
+expanded (:func:`~agnette.agl.semantics.types.expands_to`).
 """
 
 from __future__ import annotations
@@ -11,16 +13,23 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from itertools import starmap
 
 from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import (
+    AliasRef,
     TraitType,
     Type,
     TypeVarType,
+    alias_declaration,
+    child_pairs,
+    expands_to,
     free_type_vars,
     iter_type,
-    match_type_template,
+    join_aliases,
+    substitute,
     types_can_unify,
+    with_aliases,
 )
 
 __all__ = [
@@ -81,10 +90,14 @@ def heads_overlap(left: TraitType, right: TraitType) -> bool:
     """Whether some trait application is an instance of both *left* and *right*.
 
     The heads' type variables are renamed apart first, so a variable of one never
-    stands for a variable of the other.
+    stands for a variable of the other. An alias of the whole application is ignored.
     """
     return types_can_unify(
-        left, right, left_params=free_type_vars(left), right_params=free_type_vars(right)
+        with_aliases(left, ()),
+        with_aliases(right, ()),
+        left_params=free_type_vars(left),
+        right_params=free_type_vars(right),
+        exact_aliases=True,
     )
 
 
@@ -101,16 +114,73 @@ def heads_equivalent(
     )
 
 
+def _behind(chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]) -> int | None:
+    """How many of *aliases* lead up to and include the first run naming those of *chain*."""
+    wanted = tuple(map(alias_declaration, chain))
+    found = tuple(map(alias_declaration, aliases))
+    return next(
+        (
+            start + len(wanted)
+            for start in range(len(found) - len(wanted) + 1)
+            if found[start : start + len(wanted)] == wanted
+        ),
+        None,
+    )
+
+
+def _match(
+    patterns: Sequence[Type], actuals: Sequence[Type], parameters: Collection[str]
+) -> dict[str, Type] | None:
+    """Bind *parameters* so that each pattern is its actual type with some aliases expanded.
+
+    A variable of an actual type is a constant. A parameter stands for the type as written;
+    one occurring several times, for the closest common ancestor of the types it meets.
+    """
+    bindings: dict[str, Type] = {}
+
+    def bind(pattern: Type, actual: Type) -> bool:
+        if isinstance(pattern, TypeVarType) and pattern.name in parameters:
+            depth = _behind(pattern.aliases, actual.aliases)
+            if depth is None:
+                return False
+            bound = with_aliases(actual, actual.aliases[depth:])
+            previous = bindings.setdefault(pattern.name, bound)
+            if previous != bound:
+                return False
+            bindings[pattern.name] = join_aliases(previous, bound)
+            return True
+        pairs = child_pairs(pattern, actual)
+        if pairs is None:
+            return False
+        for written, met in zip(reversed(pattern.aliases), reversed(actual.aliases)):
+            if alias_declaration(written) == alias_declaration(met):
+                pairs.extend(zip(written.type_args, met.type_args))
+        return all(starmap(bind, pairs))
+
+    if not all(map(bind, patterns, actuals)):
+        return None
+    # A join may leave fewer aliases than one occurrence wrote: check the instantiation.
+    if not all(
+        expands_to(actual, substitute(pattern, bindings))
+        for pattern, actual in zip(patterns, actuals)
+    ):
+        return None
+    return bindings
+
+
 def match_head(
     head: TraitType, parameters: Collection[str], goal: TraitType
 ) -> dict[str, Type] | None:
-    """Return what *parameters* stand for when *head* is the trait application *goal*, if it is.
+    """Return what *parameters* stand for when *head* applies to the trait application *goal*.
 
     One-way matching: a variable of *goal* is a constant, equal only to itself, so
     ``Show[A]`` for a rigid ``A`` matches ``instance[B] Show[B]`` but not ``Show[int]``.
+    The instantiated head is *goal* with none, some or all of its aliases expanded; an
+    alias of the whole application is ignored.
     """
-    match = match_type_template(head, goal, parameters, require_all_bound=False)
-    return None if match is None else dict(match.bindings)
+    if child_pairs(head, goal) is None:
+        return None
+    return _match(head.type_args, goal.type_args, parameters)
 
 
 def head_covers_receiver(
@@ -125,4 +195,4 @@ def head_covers_receiver(
     template = head.type_args[0]
     if unknowns:
         return types_can_unify(template, receiver, left_params=parameters)
-    return match_type_template(template, receiver, parameters, require_all_bound=False) is not None
+    return _match((template,), (receiver,), parameters) is not None

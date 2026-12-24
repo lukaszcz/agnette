@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING, NamedTuple, cast
 
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import DeclarationKey
 from agnette.agl.semantics.persistent import PersistentDict
@@ -1000,12 +1001,28 @@ def first_redundant_entry(
     )
 
 
+def _on_the_variable(application: TraitType, table: TypeTable) -> TraitType:
+    """Constrain the variable itself where a ``Decodable`` entry names it through an alias.
+
+    Its evidence describes the type under the name the caller uses for it.
+    """
+    argument = application.type_args[0]
+    if table.builtin_trait_kind(application) is not BuiltinTrait.DECODABLE or not isinstance(
+        argument, TypeVarType
+    ):
+        return application
+    return replace(application, type_args=(TypeVarType(argument.name),))
+
+
 def resolve_constraint_entries(
     env: TypeEnvironment, constraints: Sequence[Constraint], type_vars: frozenset[str]
 ) -> tuple[ConstraintSpec, ...]:
     """Resolve the written entries in order, rejecting duplicate applications."""
-    applications = env.resolve_trait_applications(
-        (constraint.trait for constraint in constraints), type_vars=type_vars
+    applications = (
+        _on_the_variable(application, env.type_table)
+        for application in env.resolve_trait_applications(
+            (constraint.trait for constraint in constraints), type_vars=type_vars
+        )
     )
     return tuple(
         ConstraintSpec(application, constraint.name)

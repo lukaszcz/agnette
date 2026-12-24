@@ -1,0 +1,19 @@
+# Each instance expands a different half of the pair, so neither needs less expansion.
+type Name = text
+
+record Pair[X, Y]
+  first: X
+  second: Y
+
+trait Label[A]
+  def label(self) -> text
+
+instance Label[Pair[Name, text]]
+  def label(self) = "first"
+
+instance second: Label[Pair[text, Name]]
+  def label(self) = "second"
+
+program def main() -> unit =
+  let pair: Pair[Name, Name] = Pair(first = "a", second = "b")
+  print(pair.label())

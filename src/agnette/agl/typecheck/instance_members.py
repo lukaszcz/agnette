@@ -17,7 +17,7 @@ from agnette.agl.semantics.type_table import (
     TraitMember,
     qualified_decl_name,
 )
-from agnette.agl.semantics.types import Type, TypeVarType, substitute
+from agnette.agl.semantics.types import Type, TypeVarType, same_identity, substitute
 from agnette.agl.syntax.nodes import FuncDef
 from agnette.agl.syntax.nodes import InstanceDef as InstanceBlock
 from agnette.agl.syntax.spans import SourceSpan
@@ -164,7 +164,7 @@ def _require_annotation(
 ) -> None:
     """Require the written type *annotation* to be *expected*, the trait member's own."""
     written = env.resolve_type_expr(annotation, span=span, type_vars=rigid)
-    if written != expected:
+    if not same_identity(written, expected):
         raise AglTypeError(
             f"The annotation '{written!r}' in the {where} must be '{expected!r}', "
             "the type the trait member gives it.",

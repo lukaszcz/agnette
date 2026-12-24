@@ -1,0 +1,13 @@
+type Name = text
+
+trait Label[A]
+  def label(self) -> text
+
+instance Label[Name]
+  def label(self) = "one"
+
+instance other: Label[Name]
+  def label(self) = "two"
+
+program def main() -> unit =
+  print("unreachable")

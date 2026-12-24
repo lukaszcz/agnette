@@ -24,7 +24,7 @@ non-erased entries; lowering turns the terms into operands.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.traits import (
@@ -36,7 +36,7 @@ from agnette.agl.semantics.traits import (
     type_var_leaves,
 )
 from agnette.agl.semantics.type_table import TypeTable
-from agnette.agl.semantics.types import TraitType, Type, TypeVarType
+from agnette.agl.semantics.types import TraitType, Type, TypeVarType, same_identity
 
 __all__ = [
     "DecodableEv",
@@ -83,21 +83,38 @@ class ImpliedEv:
     type_var: str
 
 
-@dataclass(frozen=True, slots=True)
-class DecodableEv:
+@dataclass(frozen=True, slots=True, eq=False)
+class _TypedEv:
+    """Evidence naming a type, whose aliases distinguish it."""
+
+    type: Type
+    args: tuple[EvidenceTerm, ...] = ()
+
+    def _key(self) -> tuple[object, ...]:
+        return (type(self), self.args)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _TypedEv):
+            return NotImplemented
+        return self._key() == other._key() and same_identity(self.type, other.type)
+
+    def __hash__(self) -> int:
+        return hash((self._key(), self.type))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class DecodableEv(_TypedEv):
     """A type's descriptor, composed from the descriptors *args* of its type-variable leaves."""
 
-    type: Type
-    args: tuple[EvidenceTerm, ...] = ()
 
-
-@dataclass(frozen=True, slots=True)
-class DerivedEv:
+@dataclass(frozen=True, slots=True, eq=False)
+class DerivedEv(_TypedEv):
     """The derived behaviour of *trait* on *type*, composed from the evidence *args*."""
 
-    trait: BuiltinTrait
-    type: Type
-    args: tuple[EvidenceTerm, ...] = ()
+    trait: BuiltinTrait = field(kw_only=True)
+
+    def _key(self) -> tuple[object, ...]:
+        return (type(self), self.args, self.trait)
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,7 +273,7 @@ def evidence_term(
             else:
                 kind = table.builtin_trait_kind(composed)
                 assert kind is not None
-                term = DerivedEv(kind, composed.type_args[0], tuple(args))
+                term = DerivedEv(composed.type_args[0], tuple(args), trait=kind)
             pending.pop()
             if not pending:
                 return term
@@ -288,7 +305,7 @@ def _leaf_evidence(
     if kind is not None and kind.has_members:
         if isinstance(typ, TypeVarType):
             return implied(ImpliedEv(kind, typ.name))
-        return DerivedEv(kind, typ)
+        return DerivedEv(typ, trait=kind)
     leaves = []
     for name in type_var_leaves(typ):
         leaf = solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens)

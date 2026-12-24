@@ -1,0 +1,11 @@
+# Contexts are compared with the head's shape, aliases expanded.
+type List[T] = array[T]
+
+trait Label[A]
+  def label(self) -> text
+
+instance[T]{Label[array[T]]} Label[List[T]]
+  def label(self) = "list"
+
+program def main() -> unit =
+  print("unreachable")

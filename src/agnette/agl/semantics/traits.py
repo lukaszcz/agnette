@@ -18,15 +18,17 @@ needs, and :func:`solve_goal` resolves it in the order below:
    be finite. The checker explains a failed builtin goal through
    :func:`builtin_goal_obstacle`. A trait that accepts instances is derived last instead
    (``Show``, which every type has);
-3. the givens, by exact match on the arguments. A builtin trait takes the first
-   given in entry order providing it (``Show`` evidence may differ between them);
-   two distinct paths to a user trait (a supertrait diamond) are an ambiguity;
-4. the instances of a trait that accepts them, by one-way matching of their heads
-   (:func:`~agnette.agl.semantics.instances.match_head`). Exactly one solves the goal
-   if its context goals, solved the same way, are. None is no solution, several an
-   ambiguity: overlap is never resolved by specificity. Givens come first, so a
-   declaration's own constraint beats an instance. A builtin trait that accepts instances is
-   derived only when no instance matches.
+3. for a trait that accepts no instances, the givens, ignoring aliases;
+4. else the givens and the instances, competing. A given provides the goal, and an
+   instance's head matches it (:func:`~agnette.agl.semantics.instances.match_head`), with
+   none, some or all of its aliases expanded; the candidate needing the least expansion
+   solves it, and candidates none of which needs the least are an ambiguity. A given wins
+   against an instance needing as much, so a declaration's own constraint beats an
+   instance. A builtin trait takes the first such given in entry order (``Show`` evidence
+   may differ between them); two distinct paths to a user trait (a supertrait diamond)
+   are an ambiguity. An instance solves the goal if its context goals, solved the same
+   way with the types the head bound, are. A builtin trait that accepts instances is
+   derived only when no candidate matches.
 
 :func:`goal_may_hold` is the same resolution for a caller that may defer on
 unknown arguments. A builtin trait is the declaration the table indexes for it
@@ -71,6 +73,7 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     UnitType,
     contains_inference_var,
+    expands_to,
     free_type_vars,
     match_type_template,
     spell_bounded,
@@ -326,19 +329,42 @@ def _reachable_subtraits(
     return set(reachable_from(targets, lambda decl_id: subtraits.get(decl_id, ())))
 
 
+def _ignores_aliases(goal: TraitType, table: TypeTable) -> bool:
+    """Whether *goal*'s trait is derived from structure alone: one accepting no instances."""
+    kind = table.builtin_trait_kind(goal)
+    return kind is not None and not kind.accepts_instances
+
+
+def _any_application(application: TraitType) -> bool:
+    return True
+
+
+def _expands(source: tuple[Type, ...], expansion: tuple[Type, ...]) -> bool:
+    """Whether the trait arguments *expansion* are *source* with some aliases expanded."""
+    return all(map(expands_to, source, expansion))
+
+
 def _closure(
     given: Given,
     definitions: Mapping[DeclId, TraitDef],
     targets: set[DeclId] | TraitType,
     relevant: set[DeclId],
+    accepts: Callable[[TraitType], bool] | None = None,
 ) -> tuple[Given, ...]:
-    """Return up to two paths per application, targeting declarations or an exact goal."""
+    """Return up to two paths per application, targeting declarations or a goal.
+
+    A goal is targeted by the applications structurally equal to it that *accepts* takes,
+    by default those equal to it.
+    """
     if given.trait.decl_id not in relevant:
         return ()
     exact = targets if isinstance(targets, TraitType) else None
     target_ids = {targets.decl_id} if isinstance(targets, TraitType) else targets
+    if accepts is None and exact is not None:
+        accepts = exact.__eq__
+    pool = TypePool()
     found: list[Given] = []
-    counts: dict[tuple[DeclId, tuple[Type, ...]], int] = {}
+    counts: dict[tuple[DeclId, tuple[Type | InternedTypeId, ...]], int] = {}
     can_reach = (
         _argument_filter(exact.decl_id, exact.type_args, definitions, relevant)
         if exact is not None
@@ -379,15 +405,15 @@ def _closure(
         # Discarded arguments cannot change which paths provide the exact goal.
         indices = needed(application.decl_id) if needed is not None else None
         args = application.type_args
-        key = application.decl_id, args if indices is None else tuple(args[i] for i in indices)
+        if indices is not None:
+            args = tuple(args[i] for i in indices)
+        key = application.decl_id, tuple(map(pool.exact_key, args))
         count = counts.get(key, 0)
         if count == 2:
             continue
         counts[key] = count + 1
-        if application.decl_id in target_ids:
+        if application.decl_id in target_ids and (accepts is None or accepts(application)):
             found.append(Given(application, given.entry, projection))
-            if exact is not None and len(found) == 2:
-                break
         pending.append(edges(application, projection))
     return tuple(found)
 
@@ -414,12 +440,18 @@ def entailed_entries(
     pairs: list[tuple[int, int]] = []
     for decl_id, targets in entries.items():
         relevant = _reachable_subtraits((decl_id,), subtraits)
-        for source in relevant - {decl_id}:
-            for entry in entries.get(source, ()):
-                given = Given(constraints[entry].trait, entry)
-                for index in targets:
-                    for _ in _closure(given, definitions, constraints[index].trait, relevant):
-                        pairs.append((entry, index))
+        sources = relevant - {decl_id}
+        for index in targets:
+            goal = constraints[index].trait
+            ignoring = _ignores_aliases(goal, table)
+            accepts = _any_application if ignoring else None
+            # Entries on one derived trait may differ in aliases alone.
+            for source in (*sources, decl_id) if ignoring else sources:
+                for entry in entries.get(source, ()):
+                    given = Given(constraints[entry].trait, entry)
+                    if entry != index:
+                        for _ in _closure(given, definitions, goal, relevant, accepts):
+                            pairs.append((entry, index))
     return tuple((index, entry) for entry, index in sorted(pairs))
 
 
@@ -457,12 +489,14 @@ class Unsolved:
 
     ``goal`` is the goal that failed: a context goal of an instance, when that is what
     failed, then ``via`` is the chain of instances from the original goal down to it.
-    ``candidates`` are the instances that matched, when they are what is ambiguous.
+    ``candidates`` are the instances and ``constraints`` the givens' applications that
+    matched, when they are what is ambiguous.
     """
 
     failure: GoalFailure
     goal: TraitType
     candidates: tuple[InstanceDef, ...] = ()
+    constraints: tuple[TraitType, ...] = ()
     via: tuple[InstanceDef, ...] = ()
 
 
@@ -561,7 +595,8 @@ def _derives(
         if isinstance(argument, UnitType):
             return True
         if isinstance(argument, TypeVarType):
-            return False
+            # One reached through an alias is described under that name, from the variable's.
+            return bool(argument.aliases) and oracle(TypeVarType(argument.name), kind)
     return satisfies(argument, kind, table, oracle, allow_inference=allow_inference) and (
         kind is not BuiltinTrait.DECODABLE
         or (
@@ -577,12 +612,23 @@ def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:
 
 
 def _providing(goal: TraitType, givens: Givens, table: TypeTable) -> tuple[Given, ...]:
-    """Return the paths spelling *goal*, up to two per entry."""
+    """Return the paths providing *goal*, up to two per entry and application.
+
+    A provided application is *goal* with none, some or all of its aliases expanded; aliases
+    are ignored for a trait derived from structure.
+    """
     definitions = table.traits_by_id()
     subtraits = _subtraits_index((given.trait.decl_id for given in givens.entries), definitions)
     relevant = _reachable_subtraits((goal.decl_id,), subtraits)
+    ignoring = _ignores_aliases(goal, table)
+
+    def accepts(application: TraitType) -> bool:
+        return ignoring or _expands(goal.type_args, application.type_args)
+
     return tuple(
-        match for given in givens.entries for match in _closure(given, definitions, goal, relevant)
+        match
+        for given in givens.entries
+        for match in _closure(given, definitions, goal, relevant, accepts)
     )
 
 
@@ -622,15 +668,14 @@ def _solve_goal(
             goal.type_args[0], kind, table, _given_oracle(givens, table)
         )
 
-    if not instantiable and derives():
-        return DERIVED
-    matches = _providing(goal, givens, table)
-    if matches:
-        if len(matches) > 1 and kind is None:
-            return Unsolved(GoalFailure.AMBIGUOUS, goal)
-        return Solved(min(matches, key=_given_order))
-    if instantiable:
-        if (solved := _solve_by_instance(goal, table, givens, within, memo)) is not None:
+    if not instantiable:
+        if derives():
+            return DERIVED
+        provided = _providing(goal, givens, table)
+        if provided:
+            return Solved(min(provided, key=_given_order))
+    else:
+        if (solved := _solve_by_candidate(goal, table, givens, within, memo)) is not None:
             return solved
         if derives():
             return _derived_solution(goal, kind, table, givens, within, memo)
@@ -666,24 +711,66 @@ def _derived_solution(
     return Solved(None, derived=tuple(parts))
 
 
-def _solve_by_instance(
+type _Candidate = tuple[tuple[Type, ...], Given | tuple[InstanceDef, dict[str, Type]]]
+
+
+def _least_expanded(candidates: Sequence[_Candidate]) -> list[_Candidate]:
+    """Return the candidates than which no other needs strictly less expansion of the goal."""
+    return [
+        (arguments, found)
+        for arguments, found in candidates
+        if not any(
+            _expands(other, arguments) and not _expands(arguments, other) for other, _ in candidates
+        )
+    ]
+
+
+def _best_candidate(
+    goal: TraitType, table: TypeTable, givens: Givens, within: Container[ModuleId] | None
+) -> Solved | Unsolved | tuple[InstanceDef, dict[str, Type]] | None:
+    """Pick the given or instance needing the least expansion of *goal*; ``None`` if none does.
+
+    A given solves the goal outright; an instance comes with the head's bindings.
+    """
+    candidates: list[_Candidate] = [
+        (given.trait.type_args, given) for given in _providing(goal, givens, table)
+    ]
+    candidates.extend(
+        (substitute(instance.head, bindings).type_args, (instance, bindings))
+        for instance in _candidates(table, goal.decl_id, within)
+        if (bindings := match_head(instance.head, instance.type_params, goal)) is not None
+    )
+    if not candidates:
+        return None
+    least = _least_expanded(candidates)
+    provided = [found for _, found in least if isinstance(found, Given)]
+    instances = [found for _, found in least if not isinstance(found, Given)]
+    # Several left standing may agree on the expansion, or be incomparable.
+    if all(_expands(least[0][0], arguments) for arguments, _ in least):
+        if provided and (table.builtin_trait_kind(goal) is not None or len(provided) == 1):
+            return Solved(min(provided, key=_given_order))
+        if not provided and len(instances) == 1:
+            return instances[0]
+    return Unsolved(
+        GoalFailure.AMBIGUOUS,
+        goal,
+        candidates=tuple(instance for instance, _ in instances),
+        constraints=tuple(given.trait for given in provided),
+    )
+
+
+def _solve_by_candidate(
     goal: TraitType,
     table: TypeTable,
     givens: Givens,
     within: Container[ModuleId] | None,
     memo: dict[TraitType, Solved],
 ) -> Solved | Unsolved | None:
-    """Solve *goal* by the one instance whose head matches it; ``None`` if none does."""
-    matched = [
-        (instance, bindings)
-        for instance in _candidates(table, goal.decl_id, within)
-        if (bindings := match_head(instance.head, instance.type_params, goal)) is not None
-    ]
-    if not matched:
-        return None
-    if len(matched) > 1:
-        return Unsolved(GoalFailure.AMBIGUOUS, goal, candidates=tuple(i for i, _ in matched))
-    instance, bindings = matched[0]
+    """Solve *goal* by its best candidate, and an instance's context goals; ``None`` without one."""
+    best = _best_candidate(goal, table, givens, within)
+    if not isinstance(best, tuple):
+        return best
+    instance, bindings = best
     context = []
     for spec in instance.context:
         required = substitute(spec.trait, bindings)
@@ -712,7 +799,8 @@ def _given_covers_receiver(
     definitions = table.traits_by_id()
     can_reach = _argument_filter(target, (receiver,), definitions, unknowns=unknowns)
     needed = _argument_dependencies(target, (0,), definitions)
-    seen: set[tuple[DeclId, tuple[Type, ...]]] = set()
+    seen: set[tuple[DeclId, tuple[Type | InternedTypeId, ...]]] = set()
+    pool = TypePool()
 
     type Receiver = tuple[DeclId, tuple[Type, ...], tuple[int, ...]]
 
@@ -738,7 +826,7 @@ def _given_covers_receiver(
             pending.pop()
             continue
         decl_id, args, indices = item
-        key = decl_id, args
+        key = decl_id, tuple(map(pool.exact_key, args))
         if key in seen:
             continue
         seen.add(key)
@@ -747,7 +835,9 @@ def _given_covers_receiver(
         if not can_reach(decl_id, subst.items()):
             continue
         if decl_id == target:
-            return True
+            if unknowns or expands_to(receiver, args[0]):
+                return True
+            continue
         pending.append(edges(decl_id, subst))
     return False
 
@@ -773,10 +863,10 @@ def trait_applicability(
     kind = definition.builtin
     instantiable = kind is None or kind.accepts_instances
     if instantiable:
-        for unknowns, applicability in (
-            (False, Applicability.DEFINITELY),
-            (True, Applicability.POSSIBLY),
-        ):
+        passes = [(False, Applicability.DEFINITELY)]
+        if contains_inference_var(receiver):
+            passes.append((True, Applicability.POSSIBLY))
+        for unknowns, applicability in passes:
             if any(
                 head_covers_receiver(
                     instance.head, instance.type_params, receiver, unknowns=unknowns

@@ -1,0 +1,11 @@
+# An alias's instance is not the instance of the type it names.
+type Name = text
+
+trait Label[A]
+  def label(self) -> text
+
+instance Label[Name]
+  def label(self) = "name"
+
+program def main() -> unit =
+  print("plain".label())

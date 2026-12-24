@@ -206,13 +206,24 @@ class TestReplacingVariables:
             engine.check_requirements(_aliased(TextType(), _ref("Phantom", variable)))
 
 
-@pytest.mark.parametrize("variant", get_args(Type), ids=lambda v: v.__name__)
+@pytest.mark.parametrize(
+    "variant",
+    [variant for variant in get_args(Type) if variant is not TraitType],
+    ids=lambda v: v.__name__,
+)
 def test_equality_and_hashing_ignore_aliases(variant: type) -> None:
     sample = _samples(InferenceVarType())[variant](IntType())
     bare = expand_aliases(sample)
 
     assert sample == bare
     assert hash(sample) == hash(bare)
+
+
+def test_trait_types_distinguish_aliases_in_their_arguments() -> None:
+    sample = _samples(InferenceVarType())[TraitType](IntType())
+
+    assert sample != expand_aliases(sample)
+    assert sample == with_aliases(sample, (_ref("Id", sample),))
 
 
 def test_inference_variables_keep_their_identity_when_aliased() -> None:

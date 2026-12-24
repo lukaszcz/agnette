@@ -1,0 +1,16 @@
+type Name = text
+
+record Pair[X, Y]
+  first: X
+  second: Y
+
+trait Join[A, B]
+  def join(self, other: B) -> text
+
+def joined[T]{Join[Pair[Name, text], T], Join[Pair[text, Name], T]}(
+  pair: Pair[Name, Name], other: T
+) -> text =
+  Join::join(pair, other)
+
+program def main() -> unit =
+  print("unreachable")

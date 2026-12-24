@@ -1,0 +1,10 @@
+# Trait types are exact: an alias in an argument makes another type.
+type Name = text
+
+trait Label[A]
+  def label(self, other: A) -> text
+
+program def main() -> unit =
+  let named: Label[Name] = Label(label = fn(x: Name, other: Name) => x)
+  let plain: Label[text] = named
+  print(plain.label("a", "b"))

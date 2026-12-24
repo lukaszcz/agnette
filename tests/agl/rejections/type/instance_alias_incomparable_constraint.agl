@@ -1,0 +1,21 @@
+# A constraint and an instance, neither needing less expansion than the other.
+type Name = text
+
+record Pair[X, Y]
+  first: X
+  second: Y
+
+trait Label[A]
+  def label(self) -> text
+
+trait Join[A, B]
+  def join(self, other: B) -> text
+
+instance[B] Join[Pair[Name, text], B]
+  def join(self, other) = "instance"
+
+def joined[T]{Join[Pair[text, Name], T]}(pair: Pair[Name, Name], other: T) -> text =
+  Join::join(pair, other)
+
+program def main() -> unit =
+  print("unreachable")

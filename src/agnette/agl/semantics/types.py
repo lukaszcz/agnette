@@ -369,6 +369,14 @@ class TraitType(_Aliased):
     scope_path: tuple[str, ...] = ()
     decl_id: int = NO_DECL_ID
 
+    def __eq__(self, other: object) -> bool:
+        """Trait types are exact: their arguments are equal in aliases too."""
+        if not isinstance(other, TraitType):
+            return NotImplemented
+        return _nominal_identity(self) == _nominal_identity(other) and all(
+            map(same_identity, self.type_args, other.type_args)
+        )
+
     @property
     def kind(self) -> str:
         return "trait"
@@ -595,11 +603,14 @@ def types_can_unify(
     *,
     left_params: Collection[str] = (),
     right_params: Collection[str] = (),
+    exact_aliases: bool = False,
 ) -> bool:
     """Test structural equality under local assignments to inference variables.
 
     Declared parameters are freshened apart on each side; other rigid variables
-    remain constants. No assignments escape the test.
+    remain constants. No assignments escape the test. With *exact_aliases*, equality
+    includes aliases at every position, a variable reached through aliases standing
+    for what is behind them.
     """
     if left_params:
         left = substitute(left, {name: InferenceVarType() for name in left_params})
@@ -609,23 +620,48 @@ def types_can_unify(
 
     def resolve(part: Type) -> Type:
         while isinstance(part, InferenceVarType) and part in bindings:
-            part = bindings[part]
+            part = prepend_aliases(bindings[part], part.aliases)
         return part
 
     def occurs(variable: InferenceVarType, part: Type) -> bool:
         part = resolve(part)
-        return part == variable or any(occurs(variable, child) for child in type_children(part))
+        arguments = [arg for ref in part.aliases if exact_aliases for arg in ref.type_args]
+        return part == variable or any(
+            occurs(variable, child) for child in (*type_children(part), *arguments)
+        )
+
+    def unify_chains(a: tuple[AliasRef, ...], b: tuple[AliasRef, ...]) -> bool:
+        return len(a) == len(b) and all(
+            alias_declaration(x) == alias_declaration(y)
+            and all(map(unify, x.type_args, y.type_args))
+            for x, y in zip(a, b)
+        )
+
+    def behind(chain: tuple[AliasRef, ...], part: Type) -> Type | None:
+        """What *part* is behind the outer aliases *chain*, if it starts with them."""
+        if not exact_aliases:
+            return part
+        if not unify_chains(chain, part.aliases[: len(chain)]):
+            return None
+        return with_aliases(part, part.aliases[len(chain) :])
 
     def unify(a: Type, b: Type) -> bool:
         a, b = resolve(a), resolve(b)
-        if a == b:
+        if same_identity(a, b) if exact_aliases else a == b:
             return True
         for variable, other in ((a, b), (b, a)):
             if isinstance(variable, InferenceVarType):
-                if occurs(variable, other):
+                rest = behind(variable.aliases, other)
+                if rest is None:
+                    continue
+                if rest == variable:
+                    return not (exact_aliases and rest.aliases)
+                if occurs(variable, rest):
                     return False
-                bindings[variable] = other
+                bindings[variable] = rest
                 return True
+        if exact_aliases and not unify_chains(a.aliases, b.aliases):
+            return False
         pairs = child_pairs(a, b)
         return pairs is not None and all(unify(x, y) for x, y in pairs)
 
@@ -925,7 +961,7 @@ class TypePool:
         shape = (
             blank,
             tuple(id(child) for child in children),
-            tuple((_alias_declaration(ref), tuple(map(id, ref.type_args))) for ref in refs)
+            tuple((alias_declaration(ref), tuple(map(id, ref.type_args))) for ref in refs)
             if refs
             else (),
         )
@@ -1119,21 +1155,23 @@ def is_assignable(value_type: Type, target_type: Type) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _alias_declaration(ref: AliasRef) -> tuple[object, ...]:
+def alias_declaration(ref: AliasRef) -> tuple[object, ...]:
     """What names *ref*'s declaration; a builtin alias is one in whichever module declares it."""
     return (ref.name, ref.decl_id)
 
 
 class _Matcher:
-    """A memoised comparison for structural equality and, unless *chains* are ignored, at
-    every position one alias chain being a suffix of the other (equal to it, if exact).
+    """A memoised comparison of structural equality and, unless *chains* are ignored, of the
+    alias chains at every position, aligned from the target end: one is a suffix of the other
+    ("suffix"), the second of the first ("expansion"), or they are equal ("exact").
 
     Chain entries match if they name one declaration and their arguments compare the same way.
+    Trait types are exact, so their arguments are compared "exact" unless chains are ignored.
     """
 
     __slots__ = ("_chains", "_known")
 
-    def __init__(self, chains: Literal["ignored", "suffix", "exact"]) -> None:
+    def __init__(self, chains: Literal["ignored", "suffix", "expansion", "exact"]) -> None:
         self._chains = chains
         self._known: dict[tuple[int, int], bool] = {}
 
@@ -1143,18 +1181,23 @@ class _Matcher:
         result = self._known.get((id(a), id(b)))
         if result is None:
             pairs = child_pairs(a, b)
+            of = self
+            if isinstance(a, TraitType) and self._chains in ("suffix", "expansion"):
+                of = _Matcher("exact")
             result = self._known[id(a), id(b)] = (
                 pairs is not None
                 and (self._chains == "ignored" or self._chains_agree(a.aliases, b.aliases))
-                and all(starmap(self, pairs))
+                and all(starmap(of, pairs))
             )
         return result
 
     def _chains_agree(self, a: tuple[AliasRef, ...], b: tuple[AliasRef, ...]) -> bool:
-        if self._chains == "exact" and len(a) != len(b):
+        if (self._chains == "exact" and len(a) != len(b)) or (
+            self._chains == "expansion" and len(b) > len(a)
+        ):
             return False
         return all(
-            _alias_declaration(x) == _alias_declaration(y)
+            alias_declaration(x) == alias_declaration(y)
             and all(map(self, x.type_args, y.type_args))
             for x, y in zip(reversed(a), reversed(b))
         )
@@ -1169,6 +1212,11 @@ def convertible(left: Type, right: Type) -> bool:
     """Whether the types are structurally equal and, at every position, one is defined from
     the other: chains are aligned from the target end and one is a suffix of the other."""
     return _Matcher("suffix")(left, right)
+
+
+def expands_to(source: Type, expansion: Type) -> bool:
+    """Whether *expansion* is *source* with none, some or all of its aliases expanded."""
+    return _Matcher("expansion")(source, expansion)
 
 
 class _Joiner:
@@ -1187,7 +1235,7 @@ class _Joiner:
         if known is None:
             common: list[AliasRef] = []
             for x, y in zip(reversed(a.aliases), reversed(b.aliases)):
-                if _alias_declaration(x) != _alias_declaration(y) or not all(
+                if alias_declaration(x) != alias_declaration(y) or not all(
                     map(self._same_structure, x.type_args, y.type_args)
                 ):
                     break
@@ -1501,7 +1549,7 @@ def is_path_type(type_: Type) -> bool:
     builtin ``path`` alias.
     """
     declaration = (PATH_TYPE_NAME, RESERVED_ALIAS_IDS[PATH_TYPE_NAME])
-    return any(_alias_declaration(ref) == declaration for ref in strip_option(type_).aliases)
+    return any(alias_declaration(ref) == declaration for ref in strip_option(type_).aliases)
 
 
 def is_negatable_host_type(type_: Type) -> bool:

@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "the_closest_alias_with_an_instance_supplies_it",
+     "expect": {"stdout": "text p\ntext n\nref r\nref b\nref b\nref b\ntext n\n[ref b]\nrefs ref r\nlist text n\nbox ref b\nref r\ngiven r, given b, text p\nquiet n, ref b\nloud b\n"}}
+  ]
+}

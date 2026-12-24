@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "a_type_and_its_alias_have_their_own_instances",
+     "expect": {"stdout": "num 1\nint 2\n"}}
+  ]
+}

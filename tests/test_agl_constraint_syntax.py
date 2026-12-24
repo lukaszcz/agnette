@@ -341,8 +341,8 @@ class TestResolvedTraitApplications:
         ],
     )
     def test_alias_equivalent_entry_is_rejected(self, declaration: str) -> None:
-        prefix = "trait Tag[A]\ntype Wrapped[A] = array[A]\n"
-        duplicate = "Tag[Wrapped[A]]"
+        prefix = "trait Tag[A]\ntype Tagged[A] = Tag[array[A]]\n"
+        duplicate = "Tagged[A]"
         line = declaration.format(second=duplicate)
         with pytest.raises(AglTypeError) as exc_info:
             resolve_and_check_entry(prefix + line, default_stdlib=False)
@@ -350,8 +350,12 @@ class TestResolvedTraitApplications:
         assert span is not None
         assert (span.start_line, span.start_col) == (3, line.index(duplicate) + 1)
 
-        distinct = declaration.format(second="Tag[Wrapped[array[A]]]")
-        resolve_and_check_entry(prefix + distinct, default_stdlib=False)
+        # An alias in an argument makes another trait type.
+        for distinct in ("Tagged[array[A]]", "Tag[Listed[A]]"):
+            resolve_and_check_entry(
+                prefix + "type Listed[A] = array[A]\n" + declaration.format(second=distinct),
+                default_stdlib=False,
+            )
 
 
 class TestConstraintEntryRejections:

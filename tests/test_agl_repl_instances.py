@@ -440,26 +440,29 @@ def test_a_redeclared_unnamed_instance_replaces_the_earlier_one_in_resolution() 
 
 
 @pytest.mark.parametrize(
-    ("setup", "respelled"),
+    ("setup", "original", "respelled"),
     [
-        pytest.param(("type Whole = int",), "Show[Whole]", id="alias"),
-        pytest.param(("scope K\n  type N = int\nend K",), "Show[K::N]", id="qualified"),
-        pytest.param(("scope K\n  type N = int\nend K", "use K::N"), "Show[N]", id="use"),
+        pytest.param(("type Spelled = Show[int]",), "Show[int]", "Spelled", id="trait-alias"),
+        pytest.param(
+            ("scope K\n  type N = int\nend K", "use K::N"), "Show[K::N]", "Show[N]", id="use"
+        ),
     ],
 )
 def test_an_unnamed_instance_redeclared_under_another_spelling_supersedes_the_earlier_one(
-    setup: tuple[str, ...], respelled: str
+    setup: tuple[str, ...], original: str, respelled: str
 ) -> None:
     s = _session_with_show()
     assert s.eval_entry(_SHOW_USE).ok
     for entry in setup:
         assert s.eval_entry(entry).ok
-    assert s.eval_entry('instance Show[int]\n  def show(x) = "a"').ok
+    assert s.eval_entry(f'instance {original}\n  def show(x) = "a"').ok
 
     redeclared = s.eval_entry(f'instance {respelled}\n  def show(x) = "b"')
 
     assert redeclared.ok, redeclared.diagnostics
-    assert s.eval_entry("show-it(1)").value == TextValue("b")
+    head = original.removeprefix("Show[").removesuffix("]")
+    assert s.eval_entry(f"let probe: {head} = 1").ok
+    assert s.eval_entry("show-it(probe)").value == TextValue("b")
 
 
 def test_an_unnamed_instance_redeclared_with_renamed_parameters_supersedes_the_earlier_one() -> (
@@ -506,10 +509,10 @@ def test_an_instance_supersedes_a_retained_one_of_an_equivalent_head(
 ) -> None:
     s = _session_with_show()
     assert s.eval_entry(_SHOW_USE).ok
-    assert s.eval_entry("type Whole = int").ok
+    assert s.eval_entry("type Spelled = Show[int]").ok
     assert s.eval_entry(earlier).ok
 
-    superseding = s.eval_entry(later.replace("Show[int]", "Show[Whole]"))
+    superseding = s.eval_entry(later.replace("Show[int]", "Spelled"))
 
     assert superseding.ok, superseding.diagnostics
     assert s.eval_entry("show-it(1)").value == TextValue("later")
@@ -549,14 +552,14 @@ def test_a_more_general_overlapping_instance_is_still_an_overlap_in_the_repl() -
 def test_a_failed_respelled_redeclaration_keeps_the_earlier_unnamed_instance() -> None:
     s = _session_with_show()
     assert s.eval_entry(_SHOW_USE).ok
-    assert s.eval_entry("type Whole = int").ok
+    assert s.eval_entry("type Spelled = Show[int]").ok
     assert s.eval_entry('instance Show[int]\n  def show(x) = "a"').ok
 
-    failed = s.eval_entry('let boom = [1][9]\ninstance Show[Whole]\n  def show(x) = "b"')
+    failed = s.eval_entry('let boom = [1][9]\ninstance Spelled\n  def show(x) = "b"')
 
     assert not failed.ok
     assert s.eval_entry("show-it(1)").value == TextValue("a")
-    assert s.eval_entry('instance Show[Whole]\n  def show(x) = "c"').ok
+    assert s.eval_entry('instance Spelled\n  def show(x) = "c"').ok
     assert s.eval_entry("show-it(1)").value == TextValue("c")
 
 
@@ -761,3 +764,22 @@ def test_shared_evidence_follows_a_redeclared_instance_of_its_term() -> None:
 
     assert s.eval_entry("f()").value == TextValue("[i1]")
     assert s.eval_entry("show([1])").value == TextValue("[new1]")
+
+
+def test_an_instance_for_an_alias_leaves_the_one_for_its_target() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_INT).ok
+    assert s.eval_entry("type Num = int").ok
+    declared = s.eval_entry('instance Show[Num]\n  def show(x) = "n%{x}"')
+
+    assert declared.ok, declared.diagnostics
+    assert s.eval_entry("let n: Num = 1").ok
+    assert s.eval_entry("Show::show(n)").value == TextValue("n1")
+    assert s.eval_entry("Show::show(2)").value == TextValue("i2")
+
+    # One for the same alias supersedes it, however the head spells the alias.
+    assert s.eval_entry("type Same[T] = T").ok
+    replaced = s.eval_entry('instance Show[Num]\n  def show(x) = "m%{x}"')
+    assert replaced.ok, replaced.diagnostics
+    assert s.eval_entry("Show::show(n)").value == TextValue("m1")
+    assert s.eval_entry("Show::show(2)").value == TextValue("i2")

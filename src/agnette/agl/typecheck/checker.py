@@ -646,9 +646,15 @@ def _goal_failure_message(
         return f"{needs}, {_builtin_goal_detail(failed, failure, table, givens)}"
     repair = site.value
     if failure is GoalFailure.AMBIGUOUS:
+        constraints = ", ".join(f"'{trait!r}'" for trait in unsolved.constraints)
         if unsolved.candidates:
             names = _declaration_names(unsolved.candidates, reader)
-            return f"{needs}, which is ambiguous: several instances match: {names}; {repair}."
+            matching = f"instances match: {names}"
+            if constraints:
+                matching = f"instances and constraints match: {names}, {constraints}"
+            return f"{needs}, which is ambiguous: several {matching}; {repair}."
+        if len(set(unsolved.constraints)) > 1:
+            return f"{needs}, which is ambiguous: several constraints match: {constraints}."
         return f"{needs}, which the givens provide along several supertrait paths; {repair}."
     detail = f"but no instance matches '{failed!r}'"
     if site is _GoalSite.INSTANCE:
@@ -1862,7 +1868,7 @@ class _Checker:
         the derived way instead.
         """
         if caller is None or need.type_var not in caller.type_params:
-            return DerivedEv(need.kind, TypeVarType(need.type_var))
+            return DerivedEv(TypeVarType(need.type_var), trait=need.kind)
         caller.needs[need] = None
         return need
 

@@ -1,0 +1,85 @@
+# An alias has its own instances; without one, the closest alias of its chain that has one
+# supplies it.
+type Name = text
+type Ref = Name
+type Branch = Ref
+type Refs = array[Ref]
+type Id[T] = T
+type List[T] = array[T]
+
+record Box[T]
+  item: T
+
+trait Label[A]
+  def label(self) -> text
+
+instance Label[text]
+  def label(self) = "text %{self}"
+
+instance Label[Ref]
+  def label(self) = "ref %{self}"
+
+instance[T]{Label[T]} Label[array[T]]
+  def label(self) = "[" ++ self[0].label() ++ "]"
+
+instance Label[Refs]
+  def label(self) = "refs " ++ self[0].label()
+
+instance[T]{Label[T]} Label[List[T]]
+  def label(self) = "list " ++ self[0].label()
+
+instance[T]{Label[T]} Label[Box[T]]
+  def label(self) = "box " ++ self.item.label()
+
+def generic[T]{Label[T]}(value: T) -> text = value.label()
+
+def named[T]{given: Label[T]}(value: T) -> text = given.label(value)
+
+# A trait of two types, to constrain a type beside a parameter.
+trait Join[A, B]
+  def join(self, other: B) -> text
+
+instance[B] Join[Ref, B]
+  def join(self, other) = "ref %{self}"
+
+instance[B] Join[text, B]
+  def join(self, other) = "text %{self}"
+
+# A constraint replaces the instance of its own type and of the aliases of that type only.
+def constrained[T]{Join[Ref, T]}(tag: T, ref: Ref, branch: Branch, plain: text) -> text =
+  Join::join(ref, tag) ++ ", " ++ Join::join(branch, tag) ++ ", " ++ Join::join(plain, tag)
+
+# A constraint on the target serves an alias that has no closer instance.
+def by-target[T]{Join[text, T]}(tag: T, name: Name, branch: Branch) -> text =
+  Join::join(name, tag) ++ ", " ++ Join::join(branch, tag)
+
+program def main() -> unit =
+  let shout: Join[Ref, int] = Join(join = fn(x: Ref, other: int) => "given %{x}")
+  let whisper: Join[text, int] = Join(join = fn(x: text, other: int) => "quiet %{x}")
+  let loud: Label[Ref] = Label(label = fn(x: Ref) => "loud %{x}")
+  let plain = "p"
+  let name: Name = "n"
+  let ref: Ref = "r"
+  let branch: Branch = "b"
+  # As written, the target, and two levels of a chain of three.
+  print(plain.label())
+  print(name.label())
+  print(ref.label())
+  print(branch.label())
+  print(Label::label(branch))
+  print(generic(branch))
+  print(named(name))
+  # Aliases nested in containers reach the instances of their context.
+  let branches: array[Branch] = [branch]
+  let refs: Refs = [ref]
+  let names: List[Name] = [name]
+  print(branches.label())
+  print(refs.label())
+  print(names.label())
+  print(Box(item = branch).label())
+  let boxed: Id[Ref] = ref
+  print(boxed.label())
+  print(constrained::{shout}(1, ref, branch, plain))
+  print(by-target::{whisper}(2, name, branch))
+  # A trait value is of the exact type it names.
+  print(loud.label(branch))

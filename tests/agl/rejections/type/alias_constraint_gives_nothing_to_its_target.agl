@@ -1,0 +1,10 @@
+# A constraint on an alias does not make the type it names have the trait.
+type Name = text
+
+trait Join[A, B]
+  def join(self, other: B) -> text
+
+def joined[T]{Join[Name, T]}(plain: text, other: T) -> text = plain.join(other)
+
+program def main() -> unit =
+  print("unreachable")

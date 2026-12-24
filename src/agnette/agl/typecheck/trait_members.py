@@ -22,8 +22,8 @@ from agnette.agl.semantics.types import (
     FunctionType,
     TraitType,
     TypeVarType,
-    free_type_vars,
     fresh_type_var,
+    iter_distinct_types,
     substitute,
 )
 from agnette.agl.syntax.nodes import FuncDef, scope_names, static_trait_items
@@ -181,7 +181,11 @@ def trait_member_fields(
     """
     trait = env.type_table.traits_by_id()[owner.decl_id]
     arguments = dict(zip(trait.type_params, owner.type_args, strict=True))
-    taken = free_type_vars(owner)
+    taken = {
+        part.name
+        for part in iter_distinct_types(owner, alias_args=True)
+        if isinstance(part, TypeVarType)
+    }
     fields: dict[str, tuple[FunctionType, MemberScheme | None]] = {}
     for member in trait.members:
         signature = env.member_signature(member)

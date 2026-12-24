@@ -1420,8 +1420,10 @@ a [redeclared type](#repl-type-redeclaration):
 - **Redeclaring an instance.** An instance declaration supersedes an earlier
   declaration of the same name, whatever its kind. It also supersedes an
   earlier instance, named or unnamed, for the same trait and head, in any
-  scope, however the head is spelled (through an alias, a `use`, or a qualified
-  name) and whatever its type parameters are called. A more general instance
+  scope, however the head is spelled (through a `use`, a qualified name, or an
+  alias of the whole trait application) and whatever its type parameters are
+  called. An alias in an argument makes a
+  [different head](traits.md#aliases-in-goals). A more general instance
   whose head only overlaps an earlier one is an overlap error, as in a file.
 - **Superseded instances.** A superseded instance is not a candidate for
   implicit resolution; code that already resolved to it keeps it, and a

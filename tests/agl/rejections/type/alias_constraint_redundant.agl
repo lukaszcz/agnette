@@ -1,0 +1,7 @@
+# Aliases do not distinguish the entries of a trait derived from structure.
+type Id[T] = T
+
+def both[T]{Eq[T], Eq[Id[T]]}(x: T) -> bool = x == x
+
+program def main() -> unit =
+  print("unreachable")

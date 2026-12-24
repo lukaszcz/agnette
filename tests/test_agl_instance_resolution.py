@@ -4,10 +4,20 @@ from __future__ import annotations
 
 from itertools import count
 
+import pytest
+
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
-from agnette.agl.semantics.evidence import InstanceEv, evidence_term, instance_decls, instance_reads
-from agnette.agl.semantics.instances import head_covers_receiver, match_head
+from agnette.agl.semantics.evidence import (
+    DecodableEv,
+    DerivedEv,
+    GivenEv,
+    InstanceEv,
+    evidence_term,
+    instance_decls,
+    instance_reads,
+)
+from agnette.agl.semantics.instances import head_covers_receiver, heads_overlap, match_head
 from agnette.agl.semantics.traits import (
     DERIVED,
     NO_GIVENS,
@@ -37,6 +47,7 @@ from agnette.agl.semantics.types import (
     TraitType,
     Type,
     TypeVarType,
+    same_identity,
     with_aliases,
 )
 from agnette.agl.typecheck.instances import applies_to_distinct_variables, head_home
@@ -290,3 +301,87 @@ class TestWholeTypeHeads:
         assert applies_to_distinct_variables(TextType())
         assert not applies_to_distinct_variables(ArrayType(IntType()))
         assert not applies_to_distinct_variables(A)
+
+
+def _ref(name: str, *args: Type) -> AliasRef:
+    declarations = ("Id", "Name", "Other")
+    return AliasRef(name, ENTRY_ID, (), 8000 + declarations.index(name), args)
+
+
+def _id(argument: Type) -> Type:
+    """*argument* reached through ``type Id[T] = T``."""
+    return with_aliases(argument, (_ref("Id", argument), *argument.aliases))
+
+
+def _named(name: str, argument: Type) -> Type:
+    return with_aliases(argument, (_ref(name), *argument.aliases))
+
+
+def _head(argument: Type) -> TraitType:
+    return TraitType("Tr", (argument,))
+
+
+class TestAliasHeads:
+    @pytest.mark.parametrize(
+        ("left", "right", "overlapping"),
+        [
+            (_id(A), _id(B), True),
+            (_id(A), IntType(), False),
+            (_id(A), _id(IntType()), True),
+            (A, _id(IntType()), True),
+            (_id(A), _named("Other", IntType()), False),
+            (_named("Name", IntType()), _named("Name", IntType()), True),
+            (_named("Name", IntType()), _named("Other", IntType()), False),
+            (ArrayType(_named("Name", IntType())), ArrayType(IntType()), False),
+            (DictType(A, A), DictType(B, B), True),
+            (DictType(A, A), DictType(B, _id(B)), False),
+            (DictType(A, A), DictType(IntType(), _named("Name", IntType())), False),
+        ],
+    )
+    def test_heads_overlap_only_with_matching_aliases(
+        self, left: Type, right: Type, overlapping: bool
+    ) -> None:
+        assert heads_overlap(_head(left), _head(right)) is overlapping
+        assert heads_overlap(_head(right), _head(left)) is overlapping
+
+    def test_a_variable_written_through_an_alias_stands_for_what_is_behind_it(self) -> None:
+        head = _head(_id(A))
+
+        assert match_head(head, ("A",), _head(_id(IntType()))) == {"A": IntType()}
+        assert match_head(head, ("A",), _head(_named("Name", _id(IntType())))) == {"A": IntType()}
+        assert match_head(head, ("A",), _head(IntType())) is None
+
+    def test_a_repeated_variable_stands_for_the_common_ancestor(self) -> None:
+        head = _head(DictType(A, A))
+        name = _named("Name", IntType())
+
+        aliased = match_head(head, ("A",), _head(DictType(name, name)))
+        mixed = match_head(head, ("A",), _head(DictType(name, IntType())))
+
+        assert aliased is not None and same_identity(aliased["A"], name)
+        assert mixed is not None and same_identity(mixed["A"], IntType())
+
+    def test_a_goal_never_gains_an_alias(self) -> None:
+        name = _named("Name", IntType())
+
+        assert match_head(_head(name), (), _head(IntType())) is None
+        assert match_head(_head(IntType()), (), _head(name)) == {}
+        assert not head_covers_receiver(_head(name), (), IntType())
+        assert head_covers_receiver(_head(name), (), _named("Other", name))
+
+    def test_trait_types_in_arguments_are_exact(self) -> None:
+        name = _named("Name", IntType())
+
+        assert _head(name) != _head(IntType())
+        assert _head(name) != IntType()
+        assert match_head(_head(_head(IntType())), (), _head(_head(name))) is None
+
+
+def test_evidence_naming_a_type_is_distinguished_by_its_aliases() -> None:
+    name = _named("Name", IntType())
+
+    assert DecodableEv(name) == DecodableEv(name)
+    assert hash(DecodableEv(name)) == hash(DecodableEv(name))
+    assert DecodableEv(name) != DecodableEv(IntType())
+    assert DerivedEv(name, trait=BuiltinTrait.SHOW) != DecodableEv(name)
+    assert DecodableEv(name) != GivenEv(0)

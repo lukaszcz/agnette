@@ -29,6 +29,7 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     UnitType,
     free_type_vars,
+    with_aliases,
 )
 from agnette.agl.syntax.nodes import (
     FuncDef,
@@ -49,22 +50,29 @@ from agnette.agl.typecheck.function_inference import resolve_constraints
 def head_home(typ: Type, table: TypeTable) -> ModuleId | None:
     """The module whose instances may name *typ* in their head, ``None`` if it has none.
 
-    A nominal or trait type's is the module declaring it, so only those of a user or
-    standard-library declaration have one.
+    It is the module declaring the outermost alias *typ* is reached through, else the one
+    declaring a nominal or trait type, so only those of a user or standard-library
+    declaration have one.
     """
-    if not isinstance(typ, (RecordType, EnumType, ExceptionType, TraitType)):
-        return None
-    module = typ.module_id
-    if isinstance(typ, TraitType):
+    if typ.aliases:
+        module = typ.aliases[0].module_id
+    elif isinstance(typ, TraitType):
         module = table.trait_source_key(typ.decl_id)[0]
+    elif isinstance(typ, (RecordType, EnumType, ExceptionType)):
+        module = typ.module_id
+    else:
+        return None
     return None if module.is_reserved else module
 
 
 def _require_home(
     head: TraitType, mid: ModuleId, table: TypeTable, name: str, span: SourceSpan
 ) -> None:
-    """Reject an instance declared in neither its trait's module nor a head type's."""
-    homes = [head_home(part, table) for part in (head, *head.type_args)]
+    """Reject an instance declared in neither its trait's module nor a head type's.
+
+    An alias of the whole trait application gives no home.
+    """
+    homes = [head_home(part, table) for part in (with_aliases(head, ()), *head.type_args)]
     if mid in homes:
         return
     modules = " or ".join(sorted({f"'{home.display()}'" for home in homes if home}))

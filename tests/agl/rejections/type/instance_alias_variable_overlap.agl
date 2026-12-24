@@ -1,0 +1,14 @@
+# A variable stands for any type, an alias too.
+type Name = text
+
+trait Label[A]
+  def label(self) -> text
+
+instance Label[Name]
+  def label(self) = "name"
+
+instance[T] Label[T]
+  def label(self) = "any"
+
+program def main() -> unit =
+  print("unreachable")

@@ -1,0 +1,38 @@
+# Evidence that carries a type names the alias it is for, also in generic code.
+type Id[T] = T
+type Count = int
+type Total = int
+
+record Box[T]
+  item: T
+
+trait Read[A]
+  def read(self, source: json) -> text
+
+instance[T]{Decodable[T]} Read[Box[T]]
+  def read(self, source) =
+    try
+      let parsed = source as T
+      "ok"
+    catch CastError as error => error.target-type
+
+def through-alias[T]{Decodable[T]}(source: json) -> text =
+  try
+    let parsed = source as Id[T]
+    "ok"
+  catch CastError as error => error.target-type
+
+def declared-through-alias[T]{Decodable[Id[T]]}(source: json) -> text =
+  try
+    let parsed = source as T
+    "ok"
+  catch CastError as error => error.target-type
+
+program def main() -> unit =
+  let bad: json = "x"
+  let count: Box[Count] = Box(item = 1)
+  let total: Box[Total] = Box(item = 2)
+  print(count.read(bad))
+  print(total.read(bad))
+  print(through-alias::[Count](bad))
+  print(declared-through-alias::[Total](bad))
