@@ -59,6 +59,8 @@ def make-box[T](value: T) -> Box[T] = Box(value = value)
 def print-box-value(value: int) -> unit = print::[int](value)
 
 def decode-box[T]{Decodable[T]}(source: text) -> Box[T] = Box(value = parse::[T](source))
+
+def show-box[T](box: Box[T]) -> text = show(box.value)
 """
 
 _ALIAS_SRC = """\
