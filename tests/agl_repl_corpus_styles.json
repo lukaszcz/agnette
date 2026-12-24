@@ -421,6 +421,7 @@
   "tests/agl/programs/casts/generic_casts_by_actual_types.agl": "dc04fbd6c9029ed14684ce969ad93b513b1bf4b8ac1971821802fc5c73754429",
   "tests/agl/programs/casts/generic_casts_from_givens_and_instances.agl": "84e4f89ed7d690ad817e98aa1bce8e46f8800655bd6dbb896f0131e32d8a3722",
   "tests/agl/programs/casts/generic_casts_in_forked_closures.agl": "5b7c024fe81197c03258207ea8c7ba4ab36d17c19983f3fab35614acff86661a",
+  "tests/agl/programs/casts/generic_casts_without_return_types.agl": "c7c9bdde02fd5dec4cdbe3496d595553a1900e3e853a19b8bb49e6d6b4884046",
   "tests/agl/programs/casts/json_parse.agl": "ad0fbc46c5289719e24952f0277966136502196eff748c9dd7a0672a27225dd9",
   "tests/agl/programs/casts/json_surrogates.agl": "8d37ca11400eaf5d5d405471bced15b9d9699782e0df6f23c0a957af8e6af734",
   "tests/agl/programs/casts/json_to_record_enum.agl": "3dc042713974e750404da21082ca088fc70fca418ae6d5c580eb04b0d5d34472",

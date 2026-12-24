@@ -1,0 +1,20 @@
+# Generic casts in functions, methods and lambdas whose return type is inferred.
+record Holder[T]
+  value: T
+
+def encoded[T](x: T) = x as json
+def forwarded[T](x: T) = encoded([x])
+def Holder::json-value[T](self) = self.value as json
+def as-ints[T](x: array[T]) = x as? array[int]
+
+def later[T](x: T) =
+  let encode = fn() => x as json
+  encode
+
+program def main() -> unit =
+  print(encoded(1))
+  print(forwarded("two"))
+  print(Holder(value = [3]).json-value())
+  print(as-ints([4]))
+  print(as-ints(["five"]))
+  print(later(true)())

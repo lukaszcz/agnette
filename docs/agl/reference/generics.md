@@ -650,8 +650,8 @@ program def main() -> unit =
 
 A cast that needs no types, such as `as text` or an upcast, takes none. Trait
 and instance members have no run-time types for their own or their instance's
-type parameters: casts there treat them as distinct opaque types, as do the
-generic functions they call with them.
+type parameters, unless `Decodable` is given for them: casts there treat them as
+distinct opaque types, as do the generic functions they call with them.
 
 ## Invariance
 

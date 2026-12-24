@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "inferred_return_types",
+      "expect": {
+        "stdout": "1\n[\"two\"]\n[3]\nOption::Some(value = [4])\nOption::None\ntrue\n"
+      }
+    }
+  ]
+}

@@ -820,26 +820,23 @@ class IrInterpreter:
                 default_resolver=self.default_for_field,
             )
 
-        def non_data(exc: AglNonDataValue) -> AglCastConversion:
-            return AglCastConversion(
-                str(exc),
-                source_label=node.source_label,
-                target_label=target_label,
-                raw=self._cast_raw(source_value),
-            )
+        def convert_data() -> Value:
+            try:
+                return convert()
+            except AglNonDataValue as exc:
+                # `as json` on a runtime exception subtype whose own
+                # field has no JSON form fails like any other cast.
+                raise AglCastConversion(
+                    str(exc),
+                    source_label=node.source_label,
+                    target_label=target_label,
+                    raw=self._cast_raw(source_value),
+                ) from exc
 
-        return self._run_cast(node.failure_mode, convert, non_data)
+        return self._run_cast(node.failure_mode, convert_data)
 
-    def _run_cast(
-        self,
-        failure_mode: ConversionFailureMode,
-        convert: Callable[[], Value],
-        non_data: Callable[[AglNonDataValue], AglCastConversion],
-    ) -> Value:
-        """Run *convert*, mapping its failures per *failure_mode*.
-
-        *non_data* builds the failure of a value with no JSON form.
-        """
+    def _run_cast(self, failure_mode: ConversionFailureMode, convert: Callable[[], Value]) -> Value:
+        """Run *convert*, mapping its failures per *failure_mode*."""
         try:
             converted = convert()
         except AglCastConversion as exc:
@@ -850,10 +847,6 @@ class IrInterpreter:
             if failure_mode is ConversionFailureMode.RETURN_OPTION:
                 return self._option_none()
             raise self._cyclic_failure()
-        except AglNonDataValue as exc:
-            # `as json` on a runtime exception subtype whose own
-            # field has no JSON form fails like any other cast.
-            return self._on_cast_failure(failure_mode, non_data(exc))
         except AglArithmeticSignal as exc:
             # `as decimal` on an int too large for the pinned
             # context (``WIDEN_INT_TO_DECIMAL``) mirrors the cycle
@@ -933,7 +926,7 @@ class IrInterpreter:
                 case _:  # pragma: no cover
                     raise AssertionError(f"compiler bug: generic cast planned {plan.action}")
 
-        return self._run_cast(node.failure_mode, convert, lambda exc: failure(str(exc)))
+        return self._run_cast(node.failure_mode, convert)
 
     def _shown_raw(self, node: IrGenericCast, value: Value) -> str:
         """Render the value of a failed generic cast by its ``Show`` evidence."""

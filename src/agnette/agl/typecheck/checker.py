@@ -2138,7 +2138,10 @@ class _Checker:
         candidate.result_nodes.update(item.node_id for item in result_positions(body))
         self._candidate = candidate
         try:
-            with self._declaration_scope(signature.type_params, signature.constraints):
+            with (
+                self._need_scope(node.node_id, signature.type_params),
+                self._declaration_scope(signature.type_params, signature.constraints),
+            ):
                 self._bind_named_constraints(node.constraints, signature.constraints)
                 for param, spec in zip(node.params, signature.params, strict=True):
                     self._env.set_binding_type(param.node_id, spec.type)
