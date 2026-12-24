@@ -9,8 +9,16 @@ import pytest
 
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.repl import ReplSession
+from agnette.agl.repl import session as repl_session
 from agnette.agl.semantics.values import IntValue
 from agnette.agl.typecheck import program as typecheck_program
+
+
+@pytest.fixture(autouse=True)
+def fresh_library_image() -> None:
+    """Sessions here build their own library image, not one outliving an earlier test's caches."""
+    repl_session._bootstrap_cache.clear()
+
 
 _CHAIN = {
     "lib2": "import lib\ndef g() -> int = lib::f()\n",

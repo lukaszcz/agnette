@@ -1917,6 +1917,7 @@
   "tests/agl/rejections/type/json_cast_exception_with_non_data_descendant.agl": "916182a0e3ec61f16335d052b17e2ba4baff2aee22109db3fd27fce50a81e1df",
   "tests/agl/rejections/type/json_cast_record_with_unit_field.agl": "fee82f9b9849804b227ca2a25550b1dc9748659af3b58fe1b03eac0c17d49bcd",
   "tests/agl/rejections/type/json_cast_type_var_function.agl": "47eac734fca626910adbcf8403be2da187dbab8d40f8233fea69fb9445134e26",
+  "tests/agl/rejections/type/json_cast_type_var_trait_member.agl": "2e97145654bd640b3ad92f67c38a17853b675b05bae4791a277dc697d58f2b87",
   "tests/agl/rejections/type/json_cast_unbounded_growing_recursion.agl": "304e759e46644a347834d4462fcbdacbfe39581cde2f1be045dbafac357e28c5",
   "tests/agl/rejections/type/leading_dot_without_receiver_context.agl": "b5b909a0339ddad967475bacde8e05af67f4d48197c0f12d28dbea366c85ad2f",
   "tests/agl/rejections/type/let_type_mismatch.agl": "967b184bf553267ccb26f8b7a336272942537f66e7b23791345cde951b06a65c",
