@@ -174,7 +174,7 @@ RESERVED_ENUM_MEMBER_IDS: Mapping[tuple[str, str], int] = types.MappingProxyType
 
 #: Declaration identity of each builtin alias (mirrors semantics.types.BUILTIN_ALIAS_TARGETS).
 RESERVED_ALIAS_IDS: Mapping[str, int] = types.MappingProxyType(
-    {name: -2000 - index for index, name in enumerate(("path",))}
+    {name: -2000 - index for index, name in enumerate(("path", "duration"))}
 )
 
 #: Declaration identity of each builtin trait's one ``TraitDef``, in enum order.

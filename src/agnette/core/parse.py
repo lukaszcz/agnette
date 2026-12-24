@@ -6,6 +6,11 @@ import decimal
 import re
 from threading import TIMEOUT_MAX
 
+from agnette.util.decimal import AGL_DECIMAL_CONTEXT
+
+_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
+_TOO_LONG = "duration is too long"
+
 
 def format_timeout(seconds: float | decimal.Decimal) -> str:
     """Render parsed seconds in syntax accepted by :func:`parse_timeout`."""
@@ -38,18 +43,21 @@ class InvalidTimeoutError(ValueError):
         self.problem = problem
 
 
-def parse_timeout(value: str) -> float:
-    """Parse a human-readable timeout string into seconds.
+def read_duration(value: str) -> decimal.Decimal:
+    """Read a duration as its exact number of seconds, in AgL's decimal context.
 
     Supports plain numbers (treated as seconds) and durations with
     suffixes: ``s`` (seconds), ``m`` (minutes), ``h`` (hours).
 
     Examples::
 
-        parse_timeout("30")    -> 30.0
-        parse_timeout("30s")   -> 30.0
-        parse_timeout("10m")   -> 600.0
-        parse_timeout("2h")    -> 7200.0
+        read_duration("30")    -> Decimal("30")
+        read_duration("30s")   -> Decimal("30")
+        read_duration("10m")   -> Decimal("600")
+        read_duration("2h")    -> Decimal("7200")
+
+    Raises:
+        InvalidTimeoutError: *value* is not such text, or its seconds overflow.
     """
     match = re.fullmatch(r"(\d+(?:\.\d+)?)(s|m|h)?", value.strip())
     if match is None:
@@ -57,19 +65,22 @@ def parse_timeout(value: str) -> float:
             value,
             "expected a number of seconds, or a number with unit s, m or h, such as 30, 10m or 2h",
         )
-    amount = float(match.group(1))
-    unit: str = match.group(2) or ""
-    if unit == "m":
-        return amount * 60
-    if unit == "h":
-        return amount * 3600
-    return amount
+    unit: str = match.group(2) or "s"
+    try:
+        return AGL_DECIMAL_CONTEXT.multiply(decimal.Decimal(match.group(1)), _UNIT_SECONDS[unit])
+    except decimal.Overflow as exc:
+        raise InvalidTimeoutError(value, _TOO_LONG) from exc
+
+
+def parse_timeout(value: str) -> float:
+    """:func:`read_duration` as the ``float`` that thread and process waits take."""
+    return float(read_duration(value))
 
 
 def parse_positive_timeout(value: str) -> float:
     """:func:`parse_timeout` restricted to a positive delay a thread wait can represent."""
     seconds = parse_timeout(value)
     if not 0 < seconds <= TIMEOUT_MAX:
-        problem = "expected a positive duration" if seconds <= 0 else "duration is too long"
+        problem = "expected a positive duration" if seconds <= 0 else _TOO_LONG
         raise InvalidTimeoutError(value, problem)
     return seconds

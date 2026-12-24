@@ -979,19 +979,26 @@ An alias of an enum is a transparent owner of its members. With
   (`type T2 = text` makes `T2::size` mean `text::size`), but methods are
   declared on the builtin directly (`def text::shout(self)`).
 
-### The builtin alias `path`
+### Builtin aliases
 
-`builtin type path = text` is the one builtin alias: `path` is `text`, naming a
-filesystem location, so `Box[path]` and `Box[text]` are one type.
+There are two builtin aliases, which the standard library declares and the
+prelude forwards:
 
-- **Declaration.** The standard library declares it and the prelude forwards
-  it. Where no declaration of `path` is visible, as under `--no-stdlib`, `path`
-  still denotes `text`, while a visible declaration of that name takes
-  precedence.
-- **Host presentation.** A host presents a program parameter annotated `path`,
-  `Option[path]`, `Optional[path]`, or an alias of one as a filesystem location
-  ([Host environment](host-environment.md#program-arguments)); any other
-  annotation, including a non-builtin alias named `path`, is ordinary `text`.
+| Declaration | Module | Meaning |
+|---|---|---|
+| `builtin type path = text` | `std/path` | A filesystem location. |
+| `builtin type duration = decimal` | `std/time` | A length of time in seconds. |
+
+Each is its target, so `Box[path]` and `Box[text]` are one type.
+
+- **Declaration.** Where no declaration of one is visible, as under
+  `--no-stdlib`, its name still denotes its target, while a visible declaration
+  of that name takes precedence.
+- **Host presentation of `path`.** A host presents a program parameter
+  annotated `path`, `Option[path]`, `Optional[path]`, or an alias of one as a
+  filesystem location ([Host
+  environment](host-environment.md#program-arguments)); any other annotation,
+  including a non-builtin alias named `path`, is ordinary `text`.
 
 ## Declaration validity
 

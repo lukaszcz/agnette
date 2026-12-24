@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import sys
 import time
+from decimal import Decimal
 
 import pytest
 
-from agnette.core.parse import parse_positive_timeout, parse_timeout
+from agnette.core.parse import parse_positive_timeout, parse_timeout, read_duration
 from agnette.core.process import run_capture_result
 
 # ---------------------------------------------------------------------------
@@ -49,6 +50,24 @@ class TestParseTimeout:
         assert parse_timeout("0h") == 0.0
 
 
+class TestReadDuration:
+    @pytest.mark.parametrize(
+        ("value", "seconds"),
+        [("0.1s", "0.1"), ("1.5h", "5400"), ("0.1m", "6"), (" 30 ", "30")],
+    )
+    def test_seconds_are_exact(self, value: str, seconds: str) -> None:
+        assert read_duration(value) == Decimal(seconds)
+
+    @pytest.mark.parametrize("value", ["soon", "-5", ".5", "1e3", "5M"])
+    def test_other_text_is_no_duration(self, value: str) -> None:
+        with pytest.raises(ValueError, match="expected a number"):
+            read_duration(value)
+
+    def test_overflow_is_a_failed_reading(self) -> None:
+        with pytest.raises(ValueError, match="too long"):
+            read_duration("9" * 1_000_001)
+
+
 class TestParsePositiveTimeout:
     def test_positive_duration_is_seconds(self) -> None:
         assert parse_positive_timeout("1.5m") == 90.0
@@ -60,6 +79,7 @@ class TestParsePositiveTimeout:
             ("0h", "positive"),
             ("99999999999999999999", "too long"),
             ("9" * 400, "too long"),
+            ("9" * 1_000_001, "too long"),
             ("soon", "expected a number"),
         ],
     )

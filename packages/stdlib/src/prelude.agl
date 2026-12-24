@@ -19,5 +19,5 @@ export std/exec
 export std/package
 export std/path::{path}
 export std/url::{url}
-export std/time::{time}
+export std/time::{time, duration}
 export std/env::{getenv}

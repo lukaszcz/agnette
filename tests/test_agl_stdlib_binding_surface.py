@@ -27,6 +27,7 @@ from tests.agl.module_graph import resolve_and_check_inline_entry
 # deliberate public-surface change.
 EXPECTED_STDLIB_BINDING_SURFACE = {
     "math": frozenset({"pi", "e"}),
+    "time": frozenset({"second", "minute", "hour"}),
     "log": frozenset({"level"}),
     "http": frozenset({"timeout"}),
 }

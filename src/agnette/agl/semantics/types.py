@@ -1561,10 +1561,15 @@ BUILTIN_PRELUDE_TYPE_NAMES: frozenset[str] = frozenset(BUILTIN_PRELUDE_TYPES)
 
 # The filesystem-location alias: transparent ``text`` that hosts present as a path.
 PATH_TYPE_NAME = "path"
+# The length-of-time alias: ``decimal`` seconds.
+DURATION_TYPE_NAME = "duration"
 
 # Every ``builtin type`` alias the host knows, with the target it must declare.
 # A name no declaration reaches still resolves to its target.
-BUILTIN_ALIAS_TARGETS: Mapping[str, Type] = {PATH_TYPE_NAME: TextType()}
+BUILTIN_ALIAS_TARGETS: Mapping[str, Type] = {
+    PATH_TYPE_NAME: TextType(),
+    DURATION_TYPE_NAME: DecimalType(),
+}
 
 #: Each builtin alias as a type, for where no declaration is loaded.
 BUILTIN_ALIAS_TYPES: Mapping[str, Type] = {

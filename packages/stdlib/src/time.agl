@@ -4,6 +4,13 @@ import std/option::Option
 @doc("Unix epoch seconds, including fractional seconds. A transparent alias of `decimal`.")
 type time = decimal
 
+@doc("A length of time in seconds.")
+builtin type duration = decimal
+
+let second: duration = 1
+let minute: duration = 60
+let hour: duration = 3600
+
 exception TimeParseError extends Exception
   raw: text
 
