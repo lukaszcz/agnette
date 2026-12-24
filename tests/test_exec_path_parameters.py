@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import pwd
 from pathlib import Path
@@ -222,4 +223,6 @@ def test_without_the_standard_library_a_configured_path_is_plain_text(
     )
 
     assert capsys.readouterr().out == ""
-    assert (home / "t.jsonl").read_text() != ""
+    records = [json.loads(line) for line in (home / "t.jsonl").read_text().splitlines()]
+    (start,) = (record for record in records if record["kind"] == "run_start")
+    assert start["arguments"]["p"] == "~/x"

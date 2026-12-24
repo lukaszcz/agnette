@@ -992,8 +992,8 @@ class TestContractTypeTree:
         (call,) = _extern_calls(program, "query")
         operand = call.arguments[0]
         assert isinstance(operand, IrTypeDescriptor)
-        ints = [key for key, d in program.type_descriptors.items() if d.label == "int"]
-        assert ints == [operand.descriptor_id]
+        assert sorted(d.label for d in program.type_descriptors.values()) == ["int", "path"]
+        assert program.type_descriptors[operand.descriptor_id].label == "int"
 
     def test_inline_member_fields_carry_docs(self, tmp_path: Path) -> None:
         program = _lower(

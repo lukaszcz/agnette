@@ -2732,6 +2732,50 @@ def test_manifest_trace_file_existing_in_the_package_is_anchored_to_the_package(
     assert not (workdir / "package.log").exists()
 
 
+@pytest.mark.parametrize(
+    ("table", "type_", "exists"),
+    [
+        ("config", "path", True),
+        ("config", "path", False),
+        ("config", "Option[path]", True),
+        ("config", "Option[path]", False),
+        ("config.devel", "path", True),
+        ("user", "path", True),
+    ],
+)
+def test_registered_command_anchors_a_configured_path_at_the_file_setting_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table: str, type_: str, exists: bool
+) -> None:
+    """The package root for its manifest, the config directory for a user's group table."""
+    home = tmp_path / "home"
+    root = tmp_path / "tools"
+    manifest = "" if table == "user" else f'[{table}]\ndata = "data.txt"\n'
+    _write_manifest_config_package(root, manifest)
+    (root / MODULE_TREE_DIRNAME / "main.agl").write_text(
+        f"program def main(data: {type_}) -> unit =\n  print(render(data, pretty = false))\n",
+        encoding="utf-8",
+    )
+    installed = install_directory(root, home=home, editable=True)
+    monkeypatch.setenv("HOME", str(home))
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+    defining = installed.root
+    if table == "user":
+        defining = home / ".agm"
+        (defining / "config.toml").write_text('[devel]\ndata = "data.txt"\n', encoding="utf-8")
+    if exists:
+        (defining / "data.txt").write_text("", encoding="utf-8")
+
+    result = invoke(CliRunner(), ["devel", "review"])
+
+    shown = f'"{(defining if exists else workdir).resolve() / "data.txt"}"'
+    assert result.exit_code == 0
+    assert result.output == (
+        f"{shown}\n" if type_ == "path" else f"Option::Some(value = {shown})\n"
+    )
+
+
 def test_engine_setting_precedence_from_exec_through_manifest_to_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

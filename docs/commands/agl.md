@@ -284,15 +284,12 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
 - **`path` parameters.** A `path` parameter — `path`, `Option[path]`, `Optional[path]`, or an
   alias of one — expands a leading `~` in its value, also on the command line and from
   `@opt-env` ([Reading paths](../agl/reference/types.md#reading-paths)), as `--trace-file` does.
-  Shell completion offers filesystem paths for its value (`--x <TAB>`, `-x <TAB>`, `--x=<TAB>`) and for its positional
-  slot.
+  Shell completion offers filesystem paths for its value (`--x <TAB>`, `-x <TAB>`,
+  `--x=<TAB>`) and for its positional slot.
 - **Other values.** A `bool` completes `true` and `false`, an `enum` its members that need no
   arguments (a member's `@name` when present), `Option[T]` and `Optional[T]` what `T` does
   (`Optional` also `default`), and any other type nothing. Candidates follow `--x`, `-x`, and
   `--x=`, and fill the positional slot.
-
-Completion works alike under `agm exec FILE`, a registered package command, and for engine
-settings (`--agent`, `--sandbox`, …).
 
 Completion works alike under `agm exec FILE`, a registered package command, and for engine
 settings (`--agent`, `--sandbox`, …).
