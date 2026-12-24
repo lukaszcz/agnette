@@ -526,18 +526,27 @@ scope Z
     def inner(self) -> text
 end Z
 
+record Flag
+  on: bool
+
+record Label
+  text: text
+
+record Wrap[A]
+  item: A
+
 instance Z::Inner[int]
   def inner(self) = "z"
 
-instance kit::Show[bool]
+instance kit::Show[Flag]
   def show(self) = "b"
 
 scope Region
-  instance kit::Show[text]
+  instance kit::Show[Label]
     def show(self) = self
 end Region
 
-instance[A]{kit::Show[A]} kit::Show[array[A]]
+instance[A]{kit::Show[A]} kit::Show[Wrap[A]]
   def show(self) = "a"
 
 program def main() -> unit = print("")
@@ -566,11 +575,14 @@ def test_definitions_resolve_instance_members_of_qualified_heads(
 def test_definitions_resolve_instance_members_through_aliases(nav_dir: Path, result: str) -> None:
     files = {
         "kit.agl": "trait Show[A]\n  def show(self) -> text\n",
-        "aliases.agl": "import kit\ntype IntShow = kit::Show[int]\n",
+        "aliases.agl": "import kit\ntype Shows[A] = kit::Show[A]\n",
         "main.agl": f"""\
 import aliases
 
-type ShowInt = aliases::IntShow
+record Item
+  n: int
+
+type ShowInt = aliases::Shows[Item]
 
 instance ShowInt
   def show(self) = {result}
@@ -690,7 +702,10 @@ end zone
 
 def zone::loose(self: int) -> int = self
 
-instance[A]{Display[A]} Display[array[A]]
+record Wrap[A]
+  item: A
+
+instance[A]{Display[A]} Display[Wrap[A]]
   def display(self) = "a"
 
 program def main() -> unit =
@@ -748,7 +763,7 @@ program def main() -> unit =
         ("decls.agl", "ev: T[T]", 4, "decls.agl", "trait T[T]", 6),
         ("decls.agl", "ev: T[T]", 6, "decls.agl", "preserve[T]", 9),
         ("decls.agl", "Named[T]}", 6, "decls.agl", "label[T]", 6),
-        ("client.agl", "Display[array[A]]", 14, "client.agl", "instance[A]", 9),
+        ("client.agl", "Display[Wrap[A]]", 13, "client.agl", "instance[A]", 9),
         ("client.agl", "{Display[A]}", 9, "client.agl", "instance[A]", 9),
         # A builtin receiver's parameter is bound in its head.
         ("decls.agl", "-> V = self", 3, "decls.agl", "dict[_, V]", 8),

@@ -1,0 +1,7 @@
+import tags::*
+
+record Item
+  id: int
+
+instance Tag[Item]
+  def tag(x) = "right%{x.id}"

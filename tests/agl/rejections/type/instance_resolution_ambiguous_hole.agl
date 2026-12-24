@@ -1,6 +1,0 @@
-import kit
-import rival
-
-def present[A]{kit::Display[A]}(x: A) -> text = kit::display(x)
-
-def main() -> text = present::{_}(1)

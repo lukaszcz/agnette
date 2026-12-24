@@ -120,7 +120,6 @@ from agnette.agl.semantics.traits import (
 from agnette.agl.semantics.type_table import (
     OPTION_TYPE_DEF,
     DeclId,
-    DeclKey,
     InstanceDef,
     MethodDef,
     TypeDef,
@@ -315,7 +314,7 @@ from agnette.agl.typecheck.inference import (
     InferenceError,
 )
 from agnette.agl.typecheck.instance_members import instance_member_signatures
-from agnette.agl.typecheck.instances import prepare_module_instances
+from agnette.agl.typecheck.instances import prepare_module_instances, validate_instances
 from agnette.agl.typecheck.member_evidence import initialization_bindings
 from agnette.agl.typecheck.references import compute_references
 from agnette.agl.typecheck.trait_members import (
@@ -622,7 +621,7 @@ def _goal_failure_message(
     reader: Reader,
     callee: _GoalCallee | None,
     spell_types: _SiteTypeSpeller,
-    visible: Container[DeclKey],
+    within: Container[ModuleId] | None,
 ) -> str:
     """Describe why *goal* has no solution at the operation named *subject*.
 
@@ -630,7 +629,7 @@ def _goal_failure_message(
     instances in ``unsolved.via``, which the message then names. A builtin trait's goal
     is repaired by constraining the checked declaration's own type parameters. A user
     trait's goal can also be repaired by explicit evidence, given as *site* allows. It is
-    solved by a constraint or a visible instance; an instance block's supertrait has no
+    solved by a constraint or an instance; an instance block's supertrait has no
     enclosing constraint to add, so a missing one is repaired by declaring its instance.
     """
     failure = unsolved.failure
@@ -645,14 +644,12 @@ def _goal_failure_message(
     if failure is GoalFailure.AMBIGUOUS:
         if unsolved.candidates:
             names = _declaration_names(unsolved.candidates, reader)
-            return (
-                f"{needs}, which is ambiguous: several visible instances match: {names}; {repair}."
-            )
+            return f"{needs}, which is ambiguous: several instances match: {names}; {repair}."
         return f"{needs}, which the givens provide along several supertrait paths; {repair}."
     detail = f"but no instance matches '{failed!r}'"
     if site is _GoalSite.INSTANCE:
         return f"{needs}, {detail}; declare an instance of it."
-    widening = _enum_widening_hint(goal, callee, table, givens, spell_types, visible)
+    widening = _enum_widening_hint(goal, callee, table, givens, spell_types, within)
     if free_type_vars(failed):
         written = _written_at_site((failed,), table, spell_types)
         hint = (
@@ -670,7 +667,7 @@ def _enum_widening_hint(
     table: TypeTable,
     givens: Givens,
     spell_types: _SiteTypeSpeller,
-    visible: Container[DeclKey],
+    within: Container[ModuleId] | None,
 ) -> str:
     """Advise instantiating the callee at the enum of a member record the failed *goal* holds for.
 
@@ -679,7 +676,7 @@ def _enum_widening_hint(
     directly one of the callee's type parameters. The advice is the complete explicit list
     ``callee::[…]`` when every other type argument is known and nameable, else a description.
     """
-    widenings = owning_enum_widenings(goal, table, givens, visible) if callee else ()
+    widenings = owning_enum_widenings(goal, table, givens, within) if callee else ()
     if callee is None or not widenings:
         return ""
     index, member, enum = widenings[0]
@@ -2977,7 +2974,7 @@ class _Checker:
         """Solve one goal, or raise its (framed) error; record the evidence it takes."""
         table = self._env.type_table
         goal = slotted.goal
-        result = solve_goal(goal, table, givens, self._resolved.reachable_declarations)
+        result = solve_goal(goal, table, givens)
         if isinstance(result, Unsolved):
             error = AglTypeError(
                 _goal_failure_message(
@@ -2990,7 +2987,7 @@ class _Checker:
                     reader=self._reader(),
                     callee=slotted.callee,
                     spell_types=partial(self._env.spell_types_at, node_id=node_id),
-                    visible=self._resolved.reachable_declarations,
+                    within=self._env.instance_modules,
                 ),
                 span=span,
                 related=self._declaration_related(result.candidates),
@@ -6342,7 +6339,7 @@ class _Checker:
         referencing it (:meth:`_prefer_declaring_enum`), on this and the trait level.
         A trait value's own members come first. When the own level finds nothing,
         the trait level applies: a method of a trait that applies to the receiver
-        (:meth:`_applicable_trait_methods`) — by a given or a visible instance for a user
+        (:meth:`_applicable_trait_methods`) — by a given or an instance for a user
         trait, by derivation for a builtin one — selected on the receiver itself or, for a
         member record, widened to an owning enum.
         """
@@ -6462,9 +6459,7 @@ class _Checker:
         givens = self._zonk_givens(self._current_givens)
 
         def applicability(trait: DeclId, receiver: Type) -> Applicability:
-            return trait_applicability(
-                trait, receiver, table, givens, self._resolved.reachable_declarations
-            )
+            return trait_applicability(trait, receiver, table, givens, self._env.instance_modules)
 
         def selections(method: MethodDef) -> tuple[_SelectedMethod, ...]:
             trait = _owning_trait(method)
@@ -8373,6 +8368,12 @@ def _check_module_bodies(
             reject_member_name_clashes(
                 ((module_id, trait) for trait in static_trait_items(resolved.program.body.items)),
                 env.type_table,
+            )
+            validate_instances(
+                {module_id: resolved},
+                {module_id: env},
+                env.type_table,
+                {key: ref.decl_span for key, ref in resolved.declarations.items()},
             )
         if infer_candidates:
             inferred_records = infer_module_component_candidates(

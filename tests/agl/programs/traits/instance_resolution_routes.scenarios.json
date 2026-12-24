@@ -9,8 +9,8 @@
     {"name": "instance_bodies_resolve_in_their_declaring_module", "module_roots": ["program_modules/traits/instance_resolution"],
      "params": {"mode": "instance-bodies"},
      "expect": {"stdout": "texts say text x base1\n"}},
-    {"name": "orphan_instances_through_a_re_export", "module_roots": ["program_modules/traits/instance_resolution"],
-     "params": {"mode": "orphan"},
+    {"name": "instances_of_a_module_not_imported", "module_roots": ["program_modules/traits/instance_resolution"],
+     "params": {"mode": "unimported"},
      "expect": {"stdout": "circle3\ncircle4circle4\n[circle5]\n"}}
   ]
 }

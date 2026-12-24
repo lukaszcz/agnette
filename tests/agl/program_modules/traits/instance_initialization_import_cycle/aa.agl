@@ -3,9 +3,6 @@ import zz::*
 trait Root[A]
   def root(x: A) -> text
 
-trait Base[A] extends Root[A]
-  def base(x: A) -> text
-
 trait Sub[A] extends Base[A]
   def sub(x: A) -> text
 

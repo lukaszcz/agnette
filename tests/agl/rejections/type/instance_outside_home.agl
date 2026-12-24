@@ -1,0 +1,5 @@
+import kit
+import shapes
+
+instance kit::Display[array[shapes::Circle]]
+  def display(x) = "circles"

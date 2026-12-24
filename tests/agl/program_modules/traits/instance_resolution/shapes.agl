@@ -1,2 +1,7 @@
+import kit::*
+
 record Circle
   radius: int
+
+instance Display[Circle]
+  def display(x) = "circle%{x.radius}"

@@ -167,8 +167,9 @@ def test_an_interrupted_import_can_replace_an_overlapping_instance(
         'instance Display[int]\n  def display(x) = "i%{x}"\n'
     )
     worker = tmp_path / "worker.agl"
+    record = "import kit::*\nrecord Box[T]\n  value: T\n"
     worker.write_text(
-        'import kit::*\ninstance[A] Display[array[A]]\n  def display(x) = "old"\nlet pending = 0\n'
+        record + 'instance[A] Display[Box[A]]\n  def display(x) = "old"\nlet pending = 0\n'
     )
     s = repl_session_with_root(tmp_path)
     original = IrInterpreter._eval_and_record_initializer
@@ -189,11 +190,41 @@ def test_an_interrupted_import_can_replace_an_overlapping_instance(
         assert not s.eval_entry("import worker").ok
     assert interrupted
 
-    worker.write_text('import kit::*\ninstance Display[array[int]]\n  def display(x) = "new"\n')
-    retried = s.eval_entry("import kit::*\nimport worker\ndisplay(1) ++ display([1])")
+    worker.write_text(record + 'instance Display[Box[int]]\n  def display(x) = "new"\n')
+    retried = s.eval_entry(
+        "import kit::*\nimport worker\ndisplay(1) ++ display(worker::Box(value = 1))"
+    )
 
     assert retried.ok, retried.diagnostics
     assert retried.value == TextValue("i1new")
+
+
+def test_a_later_instance_of_one_head_replaces_an_earlier_one_in_any_scope() -> None:
+    s = _session_with_show()
+    assert s.eval_entry(_SHOW_INT).ok
+
+    replaced = s.eval_entry('scope Kit\n  instance Show[int]\n    def show(x) = "kit"\nend Kit')
+
+    assert replaced.ok, replaced.diagnostics
+    assert s.eval_entry("show(1)").value == TextValue("kit")
+
+
+def test_an_imported_instance_overlapping_an_earlier_entry_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "convs.agl").write_text("trait Conv[A, B]\n  def conv(x: A, y: B) -> text\n")
+    (tmp_path / "targets.agl").write_text(
+        "import convs::*\nrecord Y\n  value: int\n"
+        'instance[A] Conv[A, Y]\n  def conv(x, y) = "to Y"\n'
+    )
+    s = repl_session_with_root(tmp_path)
+    assert s.eval_entry("import convs::*").ok
+    assert s.eval_entry("record Mine\n  value: int").ok
+    assert s.eval_entry('instance[B] Conv[Mine, B]\n  def conv(x, y) = "from Mine"').ok
+
+    rejected = s.eval_entry("import targets")
+
+    assert not rejected.ok
+    assert rejected.diagnostics
+    assert s.eval_entry("conv(Mine(value = 1), 2)").value == TextValue("from Mine")
 
 
 def test_an_instance_value_reading_itself_is_rejected() -> None:

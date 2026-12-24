@@ -1184,7 +1184,6 @@ class _Resolver(ModuleSources):
                 if ref.module_id != RESERVED_ID and ref.kind in {
                     BinderKind.function_binding,
                     BinderKind.constructor_binding,
-                    BinderKind.instance_binding,
                 }:
                     reachable.add((ref.module_id, ref.scope_path, ref.name))
         return frozenset(reachable)
@@ -2198,7 +2197,7 @@ class _Resolver(ModuleSources):
         """Define each collected root named instance as a value binding.
 
         Reuses the ref :meth:`_register_declaration` built into ``_declarations``. An
-        unnamed instance is reached by route only and binds no name.
+        unnamed instance binds no name.
         """
         for item in chain[InstanceDeclaration](
             self._root_declaration_items(InstanceDef),

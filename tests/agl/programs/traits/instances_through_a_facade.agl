@@ -1,0 +1,9 @@
+# A facade re-exports two modules that each declare an instance of one trait, written alike,
+# for a type of their own.
+import tags::*
+import left
+import facade
+
+program def main() -> unit =
+  print(tag(left::Item(id = 1)))
+  print(tag(facade::Item(id = 2)))

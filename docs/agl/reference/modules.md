@@ -504,34 +504,6 @@ identity.
   including when either side is re-exported.
 - Type declarations keep their legal same-named, type-owned namespaces.
 
-### Instance visibility
-
-An [instance](traits.md#instances) is reached by the import route of its module,
-not by name:
-
-| Declaration | Instances of `k` it makes visible or forwards |
-| --- | --- |
-| any import of `k`: `import k`, `import k::*`, `import k::Show`, `import k as q` | every instance, named and unnamed |
-| `import k hiding si` | all but the named instance `si` |
-| `use` | none added, none removed |
-| `export k` | every instance |
-| `export k hiding si` | all but the named instance `si` |
-| `export k::{Show}` | none |
-| `export k::{si}` | the named instance `si` only |
-
-- **Imports.** Any import of a module makes every instance of it, named and
-  unnamed, visible. `use` neither adds nor removes any.
-- **Hiding.** `hiding` removes a named instance by its name; an unnamed
-  instance cannot be hidden and is visible whenever its module is.
-- **Exports.** A plain `export k` forwards the instances of `k`. A brace tail
-  forwards only the declarations it selects. A facade that re-exports a module
-  without forwarding the module itself (`export k::{Show}`) therefore does not
-  carry its instances, so an importer of the facade sees only those another
-  route provides.
-- **Resolution.** An instance is a candidate of [implicit
-  resolution](traits.md#instance-resolution) wherever it is visible, whichever
-  module declares its type or trait.
-
 ## Prelude
 
 The prelude is the module `std/prelude`, whose names — `print`, `Some`, and

@@ -1,8 +1,0 @@
-import kit::*
-import shapes::*
-
-# An orphan: neither the trait's module nor the type's.
-instance Display[Circle]
-  def display(x) = "circle%{x.radius}"
-
-def circle-note() -> text = "note"

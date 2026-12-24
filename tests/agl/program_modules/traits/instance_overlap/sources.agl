@@ -1,0 +1,7 @@
+import convs::*
+
+record X
+  value: int
+
+instance[B] Conv[X, B]
+  def conv(x, y) = "from X"

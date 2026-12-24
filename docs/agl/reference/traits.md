@@ -140,7 +140,7 @@ A member is reached
 
 Whichever spelling is used, the call needs evidence of the member's trait: a call
 `show(1)` needs a `Show[int]` that a [given](generics.md#constraint-blocks) of the
-enclosing declaration, a visible instance
+enclosing declaration, an instance
 ([instance resolution](#instance-resolution)) or
 [explicit evidence](generics.md#explicit-evidence) provides, and is a type error
 while none does. On a trait value, the value itself is the evidence.
@@ -264,13 +264,24 @@ namespace of its scope; an unnamed one cannot be named. `@doc` and `@allow` are
 the only attributes an instance, an instance member, or a parameter of an
 instance member takes; parameters of instance members have no zones.
 
+An instance is declared in the module that declares its trait, or that declares
+a type occurring as the head type of one of its arguments: a record, enum,
+exception or trait type. Built-in types, function types, `unit` and type
+parameters have no module, so only the trait's module may give them instances.
+Scope regions do not matter, and a program's entry file and the REPL entries are
+one module. A package's tests are not a home for its types.
+
+Every instance of a loaded module applies program-wide: `import`, `use`,
+`hiding` and `export` do not affect it. A named instance's name is an ordinary
+declaration, which they select like any other.
+
 The header is checked:
 
 - every type parameter occurs in the head;
 - every context entry is strictly smaller than the head (fewer type constructors
   and variables) and mentions no variable more often than the head does;
 - a context entry that another entry provides as a supertrait is redundant;
-- no two instances of one module have heads that unify, that is, whose variables
+- no two instances of the program have heads that unify, that is, whose variables
   could be chosen to make the heads equal.
 
 ### Instance blocks
@@ -295,7 +306,7 @@ A member body sees the instance's context entries as givens, and its own constra
 entries as givens of the member.
 
 Every supertrait entry of the head is resolved where the instance is declared, from the
-instance's context, a visible instance ([instance resolution](#instance-resolution)), or by
+instance's context, an instance ([instance resolution](#instance-resolution)), or by
 derivation of a builtin trait, and stored in the value; an unprovided supertrait is an error.
 
 An `instance def` value is checked against its head under the instance's context
@@ -310,9 +321,7 @@ instance, and a `_` in explicit evidence `::{_}`. It is solved in order:
 
 1. By the enclosing declaration's givens, when one provides it. A goal reached through two
    supertrait paths is ambiguous.
-2. By an instance whose head the goal matches. The candidates are the instances visible
-   from the module of the use site, [by import route](modules.md#instance-visibility),
-   plus the module's own. A goal matches a head when substituting the instance's type
+2. By an instance whose head the goal matches, among all instances of the program. A goal matches a head when substituting the instance's type
    parameters makes them equal; the goal's own type variables are constants, so the goal
    `Show[T]` for a parameter `T` matches only `instance[A] Show[A]`, not `Show[int]`.
    The one match is applied, and the entries of its context are goals solved the same way.
@@ -343,8 +352,6 @@ A goal that fails is an error:
   enclosing declaration, the error suggests adding it to the declaration's
   constraint block, so that callers supply it; the call is otherwise fixed with
   `::{…}`.
-- Several instances match: the error lists their declarations; pass the one to
-  use with `::{…}`.
 - Its type is still unknown when the call is complete: annotate, or write the
   type arguments `::[…]` or the evidence `::{…}`.
 
@@ -376,9 +383,6 @@ function references and instance references: calls and effects are rejected, and
 value that reads itself is a static error. A lambda it holds, and the member bodies of a block
 instance, are not evaluated until called, so they may name any instance or binding of the
 module, itself and later ones included.
-
-An instance is exported with its module; [instance visibility](modules.md#instance-visibility)
-follows the import route.
 
 ## Trait types
 
@@ -594,8 +598,8 @@ value's members ([Member calls](#member-calls)).
   given a derived method `Eq::same`);
 - a constraint of the enclosing declaration, or a supertrait of one, has `R` as its first
   argument, or
-- an [instance](#instances) visible from the using module has `R` as the first argument of
-  its head. A parameterised head covers every instantiation (`instance[A]{Show[A]}
+- an [instance](#instances) declared in the using module or a module it depends on has `R`
+  as the first argument of its head (every loaded instance, in the entry file and the REPL). A parameterised head covers every instantiation (`instance[A]{Show[A]}
   Show[array[A]]` applies to `array[int]`).
 
 **Candidates.** The candidates are the self-members and the derived methods named `f`
@@ -614,8 +618,7 @@ over its enum's, and one generic instance covering both selects the record.
 
 **No applicable trait.** When there are visible candidates but none of their traits
 applies to `R`, the call is an error: there is no instance of the trait for `R`, which a
-constraint, an instance reached by an import route, or a qualified call with explicit
-evidence supplies. A method that exists only in a declaration not reachable here is
+constraint, an instance, or a qualified call with explicit evidence supplies. A method that exists only in a declaration not reachable here is
 reported as not visible. Without visible candidates, a type variable has no fields or
 methods.
 
@@ -627,7 +630,7 @@ receiver must be annotated. When several traits could apply but not all certainl
 receiver must be annotated too.
 
 **The trait goal.** The method's trait goal is resolved like any constraint: by a given
-of the declaration, also through a supertrait (`y.show()` above), by the visible
+of the declaration, also through a supertrait (`y.show()` above), by the
 instance matching it, or by explicit evidence. Every argument of the goal must be known:
 a trait argument that no call argument, expected type or evidence fixes is an error.
 

@@ -258,8 +258,9 @@ def test_a_repl_session_can_extend_an_imported_trait_from_the_disk_cache(
         with _expect_disk_cache_hit(cache_home, "checked"):
             eval_ok(session, "import kit::*")
         eval_ok(session, "let saved-labels = labels")
-        eval_ok(session, 'instance Namer[bool]\n  def name(x) = "b"')
-        result = eval_ok(session, "saved-labels() ++ label(true)")
+        eval_ok(session, "record Flag\n  on: bool")
+        eval_ok(session, 'instance Namer[Flag]\n  def name(x) = "b"')
+        result = eval_ok(session, "saved-labels() ++ label(Flag(on = true))")
     finally:
         session.close()
 

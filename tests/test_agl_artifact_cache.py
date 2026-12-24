@@ -1542,3 +1542,56 @@ def test_persisted_match_sites_are_not_served_without_their_checked_module(
     artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
 
     assert artifact_cache.retained_match_sites(retainable) == {}
+
+
+_UNRELATED_INSTANCE_CASES = {
+    # Another enum of the record, with its own instance.
+    "owning-enum": {
+        "base": (
+            "trait Tr[A]\n  def m(self) -> text\n"
+            "record R\n  v: int\n"
+            "enum E\n  | ::R\n  | Other\n"
+            'instance Tr[E]\n  def m(self) = "E"\n'
+        ),
+        "user": "import base::*\ndef run() -> text = R(v = 1).m()\n",
+        "extra": (
+            'import base::*\nenum F\n  | base::R\n  | Extra\ninstance Tr[F]\n  def m(self) = "F"\n'
+        ),
+    },
+    # Another trait's instance for the receiver's type, naming a type of its own.
+    "other-trait": {
+        "base": (
+            "trait Conv[A, B]\n  def conv(self) -> text\n"
+            "trait Plain[A]\n  def conv(self) -> text\n"
+            'instance Plain[int]\n  def conv(self) = "E"\n'
+        ),
+        "user": "import base::*\ndef run() -> text = 5.conv()\n",
+        "extra": (
+            'import base::*\nrecord T\n  v: int\ninstance Conv[int, T]\n  def conv(self) = "F"\n'
+        ),
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "modules", _UNRELATED_INSTANCE_CASES.values(), ids=_UNRELATED_INSTANCE_CASES
+)
+def test_an_unrelated_modules_instances_select_no_method_cold_or_warm(
+    tmp_path: Path, modules: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name, source in modules.items():
+        write_module_file(tmp_path, name, source)
+    roots = agl_roots(tmp_path)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    both = "import user\nimport extra\nprint(user::run())\n"
+
+    artifact_cache.clear_retained_artifacts()
+    cold = run_inline_code(runtime, both, roots=roots)
+    assert cold.ok, cold.diagnostics
+    assert capsys.readouterr().out == "E\n"
+
+    artifact_cache.clear_retained_artifacts()
+    assert run_inline_code(runtime, "import user\nprint(user::run())\n", roots=roots).ok
+    warm = run_inline_code(runtime, both, roots=roots)
+    assert warm.ok, warm.diagnostics
+    assert capsys.readouterr().out == "E\nE\n"

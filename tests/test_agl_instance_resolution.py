@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from itertools import count
 
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.semantics.evidence import InstanceEv, evidence_term, instance_decls, instance_reads
 from agnette.agl.semantics.instances import head_covers_receiver, match_head
@@ -17,7 +18,13 @@ from agnette.agl.semantics.traits import (
     givens_of,
     solve_goal,
 )
-from agnette.agl.semantics.type_table import InstanceDef, TraitDef, TypeTable
+from agnette.agl.semantics.type_table import (
+    InstanceDef,
+    TraitBinding,
+    TraitDef,
+    TypeTable,
+    create_seeded_type_table,
+)
 from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
@@ -29,6 +36,7 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
 )
+from agnette.agl.typecheck.instances import head_home
 
 A, B = TypeVarType("A"), TypeVarType("B")
 _IDS = count(9000)
@@ -73,10 +81,6 @@ def _instance(
     )
     table.register_instance(instance)
     return instance
-
-
-def _visible(*instances: InstanceDef) -> frozenset[tuple[ModuleId, tuple[str, ...], str]]:
-    return frozenset(i.declaration_key for i in instances)
 
 
 class TestMatchHead:
@@ -127,26 +131,19 @@ class TestHeadCoversReceiver:
 
 
 class TestSolvingByInstance:
-    def test_the_one_visible_matching_instance_solves_a_goal(self) -> None:
+    def test_the_one_matching_instance_solves_a_goal(self) -> None:
         table = TypeTable()
         show = _trait(table, "Show")
         instance = _instance(table, show, IntType())
-        solved = solve_goal(show.handle((IntType(),)), table, NO_GIVENS, _visible(instance))
+        solved = solve_goal(show.handle((IntType(),)), table, NO_GIVENS)
         assert solved == Solved(None, InstanceUse(instance, ()))
-
-    def test_an_invisible_instance_does_not_count(self) -> None:
-        table = TypeTable()
-        show = _trait(table, "Show")
-        _instance(table, show, IntType())
-        result = solve_goal(show.handle((IntType(),)), table, NO_GIVENS)
-        assert isinstance(result, Unsolved) and result.failure is GoalFailure.UNSATISFIED
 
     def test_several_matches_are_ambiguous_and_name_their_candidates(self) -> None:
         table = TypeTable()
         show = _trait(table, "Show")
         first = _instance(table, show, IntType())
         second = _instance(table, show, A, params=("A",), module=_OTHER)
-        result = solve_goal(show.handle((IntType(),)), table, NO_GIVENS, _visible(first, second))
+        result = solve_goal(show.handle((IntType(),)), table, NO_GIVENS)
         assert isinstance(result, Unsolved)
         assert result.failure is GoalFailure.AMBIGUOUS
         assert result.candidates == (first, second)
@@ -154,10 +151,10 @@ class TestSolvingByInstance:
     def test_a_context_goal_is_solved_recursively(self) -> None:
         table = TypeTable()
         show = _trait(table, "Show")
-        base = _instance(table, show, IntType())
+        _instance(table, show, IntType())
         wrapper = _instance(table, show, ArrayType(A), params=("A",), context=(show.handle((A,)),))
         goal = show.handle((ArrayType(ArrayType(IntType())),))
-        solved = solve_goal(goal, table, NO_GIVENS, _visible(base, wrapper))
+        solved = solve_goal(goal, table, NO_GIVENS)
         assert isinstance(solved, Solved) and solved.instance is not None
         assert solved.instance.instance == wrapper
         ((inner_goal, inner),) = solved.instance.context
@@ -168,9 +165,7 @@ class TestSolvingByInstance:
         table = TypeTable()
         show = _trait(table, "Show")
         wrapper = _instance(table, show, ArrayType(A), params=("A",), context=(show.handle((A,)),))
-        result = solve_goal(
-            show.handle((ArrayType(BoolType()),)), table, NO_GIVENS, _visible(wrapper)
-        )
+        result = solve_goal(show.handle((ArrayType(BoolType()),)), table, NO_GIVENS)
         assert isinstance(result, Unsolved)
         assert result.goal == show.handle((BoolType(),))
         assert result.via == (wrapper,)
@@ -178,17 +173,17 @@ class TestSolvingByInstance:
     def test_a_given_wins_over_an_instance(self) -> None:
         table = TypeTable()
         show = _trait(table, "Show")
-        instance = _instance(table, show, A, params=("A",))
+        _instance(table, show, A, params=("A",))
         givens = givens_of([ConstraintSpec(show.handle((B,)))], table)
-        solved = solve_goal(show.handle((B,)), table, givens, _visible(instance))
+        solved = solve_goal(show.handle((B,)), table, givens)
         assert isinstance(solved, Solved)
         assert solved.given is not None and solved.instance is None
 
     def test_a_rigid_variable_is_solved_only_by_a_general_instance(self) -> None:
         table = TypeTable()
         show = _trait(table, "Show")
-        specific = _instance(table, show, IntType())
-        result = solve_goal(show.handle((B,)), table, NO_GIVENS, _visible(specific))
+        _instance(table, show, IntType())
+        result = solve_goal(show.handle((B,)), table, NO_GIVENS)
         assert isinstance(result, Unsolved) and result.failure is GoalFailure.UNSATISFIED
 
 
@@ -198,7 +193,7 @@ def test_an_instance_solution_becomes_nested_instance_evidence() -> None:
     base = _instance(table, show, IntType())
     wrapper = _instance(table, show, ArrayType(A), params=("A",), context=(show.handle((A,)),))
     goal = show.handle((ArrayType(IntType()),))
-    solved = solve_goal(goal, table, NO_GIVENS, _visible(base, wrapper))
+    solved = solve_goal(goal, table, NO_GIVENS)
     assert isinstance(solved, Solved)
     term = evidence_term(goal, solved, table, NO_GIVENS)
     assert term == InstanceEv(wrapper.decl_node_id, (InstanceEv(base.decl_node_id, ()),))
@@ -221,7 +216,7 @@ def test_diamond_contexts_share_solutions_and_evidence() -> None:
         )
     ]
     goal = p.handle((ArrayType(ArrayType(IntType())),))
-    solved = solve_goal(goal, table, NO_GIVENS, _visible(*instances))
+    solved = solve_goal(goal, table, NO_GIVENS)
     assert isinstance(solved, Solved) and solved.instance is not None
     (_, left), (_, right) = solved.instance.context
     assert left.instance is not None and right.instance is not None
@@ -236,3 +231,13 @@ def test_diamond_contexts_share_solutions_and_evidence() -> None:
     assert all(a is b for a, b in zip(left_term.args, right_term.args, strict=True))
     p_base, p_array, q_base, q_array = (instance.decl_node_id for instance in instances)
     assert list(instance_decls((term,))) == [p_array, p_array, p_base, q_base, q_array]
+
+
+def test_a_builtin_traits_home_is_the_module_declaring_it() -> None:
+    table = create_seeded_type_table()
+    equality = table.builtin_trait(BuiltinTrait.EQ, (IntType(),))
+    assert head_home(equality, table) is None
+
+    table.bind_builtin_trait(TraitBinding(next(_IDS), (_OTHER, (), "Eq"), BuiltinTrait.EQ))
+
+    assert head_home(equality, table) == _OTHER

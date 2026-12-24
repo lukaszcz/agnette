@@ -1,0 +1,3 @@
+import kit hiding show-text
+
+def main() -> text = kit::show-text.display("a")

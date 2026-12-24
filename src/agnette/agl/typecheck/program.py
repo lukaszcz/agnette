@@ -193,6 +193,7 @@ from agnette.agl.typecheck.function_inference import (
     register_method_header,
     resolve_function_header,
 )
+from agnette.agl.typecheck.instances import validate_instances
 from agnette.agl.typecheck.member_evidence import initialization_bindings
 from agnette.agl.typecheck.trait_members import (
     declared_signature_record,
@@ -1126,6 +1127,7 @@ def _prepare_module_environment(
     entry_seed_env: TypeEnvironment | None = None,
     declared_seed: DeclaredHeaderSeed | None = None,
     retired_member_scopes: frozenset[ScopePath] = frozenset(),
+    instance_modules: frozenset[ModuleId] | None = None,
 ) -> TypeEnvironment:
     """Build one module's environment before program-wide candidate discovery.
 
@@ -1165,6 +1167,7 @@ def _prepare_module_environment(
         owner_declarations=resolved.owner_declarations,
         type_speller=type_speller,
         top_level_type_speller=top_level_type_speller,
+        instance_modules=instance_modules,
     )
 
     # Seed from the REPL session type env first (for the entry module in REPL
@@ -1520,6 +1523,11 @@ def _prepare_modules(
                 None if entry_seed_env is not None and mid == program.entry_id else declared_seed
             ),
             retired_member_scopes=program.retired_member_scopes,
+            instance_modules=(
+                None
+                if mid == program.entry_id
+                else frozenset(m.module_id for m in resolved.graph.dependency_closures()[mid])
+            ),
         )
 
     declaration_spans = _declaration_spans(program)
@@ -1582,6 +1590,12 @@ def _prepare_modules(
             raise
         # Retained owners carry no spans: report what a whole-program check does.
         validate_method_declaration_collisions(all_modules, shared_type_table)
+    validate_instances(
+        {mid: program.modules[mid].resolved for mid in ordered_mids},
+        module_envs,
+        shared_type_table,
+        declaration_spans,
+    )
 
     # The prepared modules' candidates are closed: publish them like a
     # dependency SCC's below, by node id only, as none is declared here.

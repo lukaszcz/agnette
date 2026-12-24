@@ -7,5 +7,12 @@ trait Label[A]
 instance Display[int]
   def display(x) = "base%{x}"
 
+instance show-text: Display[text]
+  def display(x) = "text " ++ x
+
+# The body resolves where it is declared, whatever its users see.
+instance Label[text]
+  def label(x) = "texts say " ++ display(x) ++ " " ++ display(1)
+
 instance[A]{Display[A]} Display[array[A]]
   def display(x) = "[" ++ x.map(fn(e) => display(e)).foldl("", fn(acc, s) => acc ++ s) ++ "]"

@@ -1,8 +1,8 @@
 trait Display[A]
   def display(x: A) -> text
 
-record Box[T]
-  value: T
+instance Display[text]
+  def display(x) = "'" ++ x ++ "'"
 
 instance Display[int]
   def display(x) = "%{x}"

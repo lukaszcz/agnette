@@ -392,6 +392,9 @@ def _compute_local_exports(self_id: ModuleId, program: Program) -> dict[NameAtom
         if isinstance(item, ScopedDeclaration):
             if isinstance(item, FuncDef) and item.is_synthetic:
                 continue
+            # An unnamed instance's key is no name: it applies program-wide, not by export.
+            if isinstance(item, InstanceDeclaration) and item.name is None:
+                continue
             atom = _item_atom(item, scope_path)
             result[atom] = (self_id, atom)
             if isinstance(item, EnumDef):

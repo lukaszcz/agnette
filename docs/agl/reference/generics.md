@@ -396,7 +396,7 @@ them:
 | --- | --- | --- | --- |
 | Lets the body | compare: `==`, `!=`, `in` | decode: `parse`, `try-parse`, `as`, `as?`, `ask` and `exec` targets | call the trait's members |
 | Evidence | none at run time | the type's wire descriptor | a trait value |
-| A caller satisfies it with | a type that [qualifies](#which-types-are-eq-and-hashable), or its own given | a type with a wire form, or its own given | its own given, a visible instance, or [explicit evidence](#explicit-evidence) |
+| A caller satisfies it with | a type that [qualifies](#which-types-are-eq-and-hashable), or its own given | a type with a wire form, or its own given | its own given, an instance, or [explicit evidence](#explicit-evidence) |
 | Entry may be named | no | no | yes |
 | [`::{…}`](#explicit-evidence) entry | must be `_` | must be `_` | an expression, or `_` |
 
@@ -436,7 +436,7 @@ Inside a declaration with a constraint block, a goal is solved in this order:
    to it (`xs.map(show)`) resolves through the givens, and a call of a generic
    function whose own entries a given spells passes the given on (`display(x)`
    in `twice` above). A given also provides its trait's supertraits.
-2. **By a visible instance**, for a user-trait goal no given provides
+2. **By an instance**, for a user-trait goal no given provides
    ([instance resolution](traits.md#instance-resolution)). A builtin-trait
    goal has no instances: it is derived from the type, using the givens for
    the type parameters it mentions.
@@ -446,7 +446,7 @@ givens provide along two different supertrait paths. A builtin trait's
 evidence is determined by the type, so any path serves.
 
 The caller of a function with a user-trait entry supplies the value by
-forwarding its own given, by a visible instance, or with
+forwarding its own given, by an instance, or with
 [explicit evidence](#explicit-evidence).
 
 #### Where a constraint is checked

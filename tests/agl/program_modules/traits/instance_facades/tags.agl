@@ -1,0 +1,2 @@
+trait Tag[A]
+  def tag(x: A) -> text

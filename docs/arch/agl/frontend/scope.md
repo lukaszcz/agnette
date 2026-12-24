@@ -22,7 +22,7 @@ Resolution runs in three phases over all modules: prepare (placement, declaratio
 - Each type path has one owner (`scope/type_owners.py`): an enum owns its inline members, an alias the member table its target selects. Enum members (constructors) and trait members (functions) are injected as bare names wherever a spelling of their owner is reachable.
 - Scope owns declaration spelling: it finds the shortest verified spelling of a constructor or type at a site, used for ambiguity repairs, match witnesses, and type suggestions.
 - Bare pattern and `is` spellings keep every visible constructor for typecheck to select from the matched nominal type; qualified ones are decided like values.
-- An instance is a value binding handled by the generic declaration machinery under a syntactic declaration name (`scope/instance_keys.py`), so exports and routes never wait for resolution. Any import route reaches every instance of the module; `hiding` removes only named ones.
+- An instance is a value binding handled by the generic declaration machinery under a syntactic declaration name (`scope/instance_keys.py`), so scope never waits for resolution. Only named instances are exported: every instance of a loaded module applies program-wide.
 
 ## Imports and `use`
 

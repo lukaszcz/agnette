@@ -1,12 +1,9 @@
-# An instance is a candidate where its module is reached by an import route: any module a
-# program (or a module it imports) imports, including an orphan instance and one forwarded by
-# a re-export. The outermost concrete site decides what a generic function's goal resolves to,
-# while a goal over a closed type in a function body resolves in the function's own module.
+# Every instance of a loaded module is a candidate, whether or not this module imports it:
+# `shapes` is reached only through `make`. A goal of a generic function is decided where it
+# is instantiated, while a goal over a closed type resolves in the function's own module.
 import kit
-import texts
 import generic
-import shapes
-import facade
+import make
 
 program def main(mode: text) -> unit =
   if
@@ -21,6 +18,6 @@ program def main(mode: text) -> unit =
     | mode == "instance-bodies" =>
         print(generic::labelled("x"))
     | else =>
-        print(kit::display(shapes::Circle(radius = 3)))
-        print(generic::twice(shapes::Circle(radius = 4)))
-        print(kit::display([shapes::Circle(radius = 5)]))
+        print(kit::display(make::circle(3)))
+        print(generic::twice(make::circle(4)))
+        print(kit::display([make::circle(5)]))

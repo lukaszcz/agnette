@@ -1,4 +1,4 @@
-"""Instance declarations in scope: keys, exports, route visibility, hiding and attributes."""
+"""Instance declarations in scope: keys, exports and attributes."""
 
 from __future__ import annotations
 
@@ -31,9 +31,6 @@ scope Kit
   instance def show-kit: Show[text] = Show(show = fn (x: text) => x)
 end Kit
 """
-_NAMED_TEXT = (_LIB_ID, (), "show-text")
-_UNNAMED_INT = (_LIB_ID, (), "instance Show[int]")
-_UNNAMED_SCOPED = (_LIB_ID, ("Kit",), "instance Show[bool]")
 
 
 def _resolve(tmp_path: Path, entry: str) -> ResolvedProgram:
@@ -41,10 +38,6 @@ def _resolve(tmp_path: Path, entry: str) -> ResolvedProgram:
         tmp_path, {"entry": entry, "lib": _LIB}, default_stdlib=False
     )
     return resolve_program(graph)
-
-
-def _reachable(tmp_path: Path, entry: str) -> frozenset[tuple[ModuleId, tuple[str, ...], str]]:
-    return frozenset(_resolve(tmp_path, entry).modules[ENTRY_ID].resolved.reachable_declarations)
 
 
 def _rejection(tmp_path: Path, source: str) -> AglError:
@@ -81,12 +74,10 @@ def test_every_instance_is_declared_as_an_instance_binding(tmp_path: Path) -> No
     assert lib.resolved.declarations[(_LIB_ID, (), "show-text")].decl_node_id in instances
 
 
-def test_every_instance_is_exported(tmp_path: Path) -> None:
+def test_only_named_instances_are_exported(tmp_path: Path) -> None:
     lib = _resolve(tmp_path, "import lib\n()").modules[_LIB_ID]
     named = {"show-text", "show-dict", ("Kit", "show-kit")}
-    exported = set(lib.exports)
-    assert named <= exported
-    assert len(exported) >= len(named) + len(_unnamed(lib))
+    assert set(lib.exports) == named | {"Show", ("Show", "show")}
 
 
 _SPELLINGS = [
@@ -136,35 +127,6 @@ def test_a_spelling_does_not_expand_aliases(tmp_path: Path) -> None:
     source = "import lib\nuse lib::Show\ntype Num = int\ninstance Show[Num]\ninstance Show[int]\n"
     keys = list(_unnamed(_resolve(tmp_path, source).modules[ENTRY_ID]).values())
     assert keys == ["instance Show[Num]", "instance Show[int]"]
-
-
-@pytest.mark.parametrize(
-    "header", ["import lib", "import lib::*", "import lib::Show", "import lib as other"]
-)
-def test_an_import_route_reaches_every_instance_of_the_module(tmp_path: Path, header: str) -> None:
-    reachable = _reachable(tmp_path, f"{header}\n()")
-    assert {_UNNAMED_INT, _NAMED_TEXT, _UNNAMED_SCOPED} <= reachable
-
-
-def test_a_module_that_is_not_imported_reaches_no_instance(tmp_path: Path) -> None:
-    assert not any(key[0] == _LIB_ID for key in _reachable(tmp_path, "()"))
-
-
-def test_hiding_removes_a_named_instance_and_leaves_the_unnamed_ones(tmp_path: Path) -> None:
-    reachable = _reachable(tmp_path, "import lib hiding show-text\n()")
-    assert _NAMED_TEXT not in reachable
-    assert {_UNNAMED_INT, _UNNAMED_SCOPED} <= reachable
-
-
-def test_use_does_not_change_which_instances_are_reachable(tmp_path: Path) -> None:
-    plain = _reachable(tmp_path, "import lib\n()")
-    assert _reachable(tmp_path, "import lib\nuse lib::*\n()") == plain
-    assert _reachable(tmp_path, "import lib\nuse lib::show-text\n()") == plain
-
-
-def test_a_local_instance_is_reachable_where_it_is_declared(tmp_path: Path) -> None:
-    source = "trait Show[A]\n  def show(x: A) -> text\n\ninstance Show[int]\n()"
-    assert (ENTRY_ID, (), "instance Show[int]") in _reachable(tmp_path, source)
 
 
 def test_walking_an_instance_visits_its_scope_head_members_and_value(tmp_path: Path) -> None:

@@ -1401,11 +1401,10 @@ a [redeclared type](#repl-type-redeclaration):
   keeps extending the old one.
 - **Redeclaring an instance.** An instance declaration supersedes an earlier
   declaration of the same name, whatever its kind. It also supersedes an
-  earlier instance, named or unnamed, declared in the same scope for the same
-  trait and head, however the head is spelled (through an alias, a `use`, or a
-  qualified name) and whatever its type parameters are called. A more general
-  instance whose head only overlaps an earlier one is an overlap error, as in
-  a file.
+  earlier instance, named or unnamed, for the same trait and head, in any
+  scope, however the head is spelled (through an alias, a `use`, or a qualified
+  name) and whatever its type parameters are called. A more general instance
+  whose head only overlaps an earlier one is an overlap error, as in a file.
 - **Superseded instances.** A superseded instance is not a candidate for
   implicit resolution; code that already resolved to it keeps it, and a
   superseded named instance is still usable as a value under its name.

@@ -1,4 +1,0 @@
-import kit
-import rival
-
-def main() -> text = kit::display(1)

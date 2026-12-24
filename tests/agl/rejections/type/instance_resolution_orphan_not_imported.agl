@@ -1,4 +1,0 @@
-import kit
-import shapes
-
-def main() -> text = kit::display(shapes::Circle(radius = 1))

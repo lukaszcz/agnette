@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "like_spelled_instances_are_not_exported", "module_roots": ["program_modules/traits/instance_facades"],
+     "expect": {"stdout": "left1\nright2\n"}}
+  ]
+}

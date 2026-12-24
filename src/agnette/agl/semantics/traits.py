@@ -20,7 +20,7 @@ needs, and :func:`solve_goal` resolves it in the order below:
 3. the givens, by exact match on the arguments. A builtin trait's evidence is
    erased or determined by the type, so any path to it solves the goal; two
    distinct paths to a user trait (a supertrait diamond) are an ambiguity;
-4. the visible instances of a user trait, by one-way matching of their heads
+4. the instances of a user trait, by one-way matching of their heads
    (:func:`~agnette.agl.semantics.instances.match_head`). Exactly one solves the goal
    if its context goals, solved the same way, are. None is no solution, several an
    ambiguity: overlap is never resolved by specificity. Givens come first, so a
@@ -41,13 +41,13 @@ from dataclasses import dataclass, replace
 from typing import cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.modules.ids import ModuleId
 from agnette.agl.semantics.instances import head_covers_receiver, match_head
 from agnette.agl.semantics.type_table import (
     BuiltinGiven,
     ConstraintSpec,
     DataProperty,
     DeclId,
-    DeclKey,
     InstanceDef,
     MutableField,
     NonDataField,
@@ -451,7 +451,7 @@ class Unsolved:
 
     ``goal`` is the goal that failed: a context goal of an instance, when that is what
     failed, then ``via`` is the chain of instances from the original goal down to it.
-    ``candidates`` are the visible instances that matched, when they are what is ambiguous.
+    ``candidates`` are the instances that matched, when they are what is ambiguous.
     """
 
     failure: GoalFailure
@@ -577,25 +577,30 @@ def _providing(goal: TraitType, givens: Givens, table: TypeTable) -> tuple[Given
     )
 
 
-def solve_goal(
-    goal: TraitType,
-    table: TypeTable,
-    givens: Givens,
-    visible: Container[DeclKey] = frozenset(),
-) -> Solved | Unsolved:
-    """Resolve *goal* against the builtin derivation, *givens* and the *visible* instances.
+def solve_goal(goal: TraitType, table: TypeTable, givens: Givens) -> Solved | Unsolved:
+    """Resolve *goal* against the builtin derivation, *givens* and the instances.
 
-    *visible* are the declaration keys of the instances that are candidates (see the module
-    docstring). Context solutions are shared within this resolution only.
+    See the module docstring. Context solutions are shared within this resolution only.
     """
-    return _solve_goal(goal, table, givens, visible, {})
+    return _solve_goal(goal, table, givens, None, {})
+
+
+def _candidates(
+    table: TypeTable, trait: DeclId, within: Container[ModuleId] | None
+) -> Iterator[InstanceDef]:
+    """Iterate *trait*'s instances declared in the modules *within*, all for ``None``."""
+    return (
+        instance
+        for instance in table.instances_of(trait)
+        if within is None or instance.module_id in within
+    )
 
 
 def _solve_goal(
     goal: TraitType,
     table: TypeTable,
     givens: Givens,
-    visible: Container[DeclKey],
+    within: Container[ModuleId] | None,
     memo: dict[TraitType, Solved],
 ) -> Solved | Unsolved:
     if any(contains_inference_var(arg) for arg in goal.type_args):
@@ -611,22 +616,21 @@ def _solve_goal(
         return Solved(min(matches, key=_given_order))
     if kind is not None:
         return Unsolved(GoalFailure.UNSATISFIED, goal)
-    return _solve_by_instance(goal, table, givens, visible, memo)
+    return _solve_by_instance(goal, table, givens, within, memo)
 
 
 def _solve_by_instance(
     goal: TraitType,
     table: TypeTable,
     givens: Givens,
-    visible: Container[DeclKey],
+    within: Container[ModuleId] | None,
     memo: dict[TraitType, Solved],
 ) -> Solved | Unsolved:
-    """Solve the user-trait *goal* by the one visible instance whose head matches it."""
+    """Solve the user-trait *goal* by the one instance whose head matches it."""
     matched = [
         (instance, bindings)
-        for instance in table.instances_of(goal.decl_id)
-        if instance.declaration_key in visible
-        and (bindings := match_head(instance.head, instance.type_params, goal)) is not None
+        for instance in _candidates(table, goal.decl_id, within)
+        if (bindings := match_head(instance.head, instance.type_params, goal)) is not None
     ]
     if not matched:
         return Unsolved(GoalFailure.UNSATISFIED, goal)
@@ -638,7 +642,7 @@ def _solve_by_instance(
         required = substitute(spec.trait, bindings)
         result = memo.get(required)
         if result is None:
-            resolved = _solve_goal(required, table, givens, visible, memo)
+            resolved = _solve_goal(required, table, givens, within, memo)
             if isinstance(resolved, Unsolved):
                 return replace(resolved, via=(instance, *resolved.via))
             memo[required] = result = resolved
@@ -706,15 +710,16 @@ def trait_applicability(
     receiver: Type,
     table: TypeTable,
     givens: Givens,
-    visible: Container[DeclKey],
+    within: Container[ModuleId] | None,
 ) -> Applicability:
     """Whether the trait *trait* applies to *receiver*, the receiver of its methods.
 
     A builtin trait applies when its goal is solved, or possibly when its structure
     or a given could satisfy it once the receiver's unknowns are fixed. A user trait
-    applies when a given, supertrait closure included, or a visible instance has *receiver*
-    as the first argument of its trait application. If matching requires solving
-    inference variables in *receiver*, the trait applies only possibly.
+    applies when a given, supertrait closure included, or an instance declared in the
+    modules *within* (all for ``None``) has *receiver* as the first argument of its trait
+    application. If matching requires solving inference variables in *receiver*, the
+    trait applies only possibly.
     """
 
     definition = table.traits_by_id()[trait]
@@ -735,15 +740,14 @@ def trait_applicability(
     ):
         if any(
             head_covers_receiver(instance.head, instance.type_params, receiver, unknowns=unknowns)
-            for instance in table.instances_of(trait)
-            if instance.declaration_key in visible
+            for instance in _candidates(table, trait, within)
         ) or _given_covers_receiver(trait, receiver, givens, table, unknowns=unknowns):
             return applicability
     return Applicability.NO
 
 
 def owning_enum_widenings(
-    goal: TraitType, table: TypeTable, givens: Givens, visible: Container[DeclKey]
+    goal: TraitType, table: TypeTable, givens: Givens, within: Container[ModuleId] | None
 ) -> tuple[tuple[int, RecordType, EnumType], ...]:
     """Return the enum member records among *goal*'s arguments with an owning enum that solves it.
 
@@ -752,7 +756,8 @@ def owning_enum_widenings(
     A trait goal is solved at the type a function is instantiated at, so a member record
     argument does not borrow an instance or a given of its enum: instantiating at that enum
     instead is what makes the goal hold. Only a nameable enum (current, with nameable
-    arguments) whose parameters the member fixes is offered.
+    arguments) whose parameters the member fixes is offered, solved with the instances
+    declared in the modules *within* (all for ``None``).
     """
     widenings = []
     for index, argument in enumerate(goal.type_args):
@@ -767,9 +772,8 @@ def owning_enum_widenings(
             if not table.is_nameable(widened):
                 continue
             type_args = (*goal.type_args[:index], widened, *goal.type_args[index + 1 :])
-            if isinstance(
-                solve_goal(replace(goal, type_args=type_args), table, givens, visible), Solved
-            ):
+            widened_goal = replace(goal, type_args=type_args)
+            if isinstance(_solve_goal(widened_goal, table, givens, within, {}), Solved):
                 widenings.append((index, argument, widened))
     return tuple(widenings)
 

@@ -1,4 +1,7 @@
 import aa::*
 
+trait Base[A] extends Root[A]
+  def base(x: A) -> text
+
 instance Base[int]
   def base(x) = root(x)

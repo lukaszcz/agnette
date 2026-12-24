@@ -1,15 +1,7 @@
-# `hiding` removes a named instance from the route, leaving the module's other instances; a
-# facade that forwards a module with `hiding` does the same for its importers. Two modules'
-# instances for one goal would be ambiguous, so hiding the rival is what makes the goal resolve.
-import kit
-import rival hiding rival-int
+# `hiding` removes a named instance's name; the instance still applies.
+import kit hiding show-text
 import generic
-import quiet
 
-program def main(mode: text) -> unit =
-  if
-    | mode == "hidden-name" =>
-        print(kit::display(1))
-        print(generic::twice(2))
-    | else =>
-        print(generic::labelled(true))
+program def main() -> unit =
+  print(kit::display("a"))
+  print(generic::twice("b"))

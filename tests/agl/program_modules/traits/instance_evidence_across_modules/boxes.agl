@@ -1,9 +1,9 @@
 import shows::*
 
+record Box[T]
+  value: T
+
 instance[A]{Display[A]} Display[Box[A]]
   def display(x) = "Box(" ++ display(x.value) ++ ")"
-
-instance Display[text]
-  def display(x) = "'" ++ x ++ "'"
 
 def show-boxes(xs: array[Box[array[int]]]) -> text = display(xs)

@@ -1240,7 +1240,10 @@ class TypeEnvironment:
         owner_declarations: Mapping[int, TypeSelection] | None = None,
         type_speller: Speller | None = None,
         top_level_type_speller: TopLevelSpeller | None = None,
+        instance_modules: frozenset[ModuleId] | None = None,
     ) -> None:
+        # The modules whose instances may select a method or be advised, all when ``None``.
+        self.instance_modules = instance_modules
         # Shared nominal type-declaration table (dual-write target alongside
         # ``_types``): defaults to a fresh table seeded with built-in prelude
         # defs; program context passes one shared instance across per-module envs.

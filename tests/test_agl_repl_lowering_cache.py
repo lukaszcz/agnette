@@ -269,9 +269,10 @@ def test_resource_cache_hit_revalidates_and_tracks_the_resource_root(tmp_path: P
         pytest.param(
             "trait Score[A]\n  def score(x: A) -> int\ninstance Score[int]\n  def score(x) = x\n",
             "use dependency::Score\n"
-            "instance[A]{Score[A]} Score[array[A]]\n  def score(x) = 0\n"
+            "record Wrap[T]\n  value: T\n"
+            "instance[A]{Score[A]} Score[Wrap[A]]\n  def score(x) = 0\n"
             "def checked-id[A]{Score[A]}(x: A) -> A = x\n"
-            "def answer() -> int = checked-id([42])[0]\n",
+            "def answer() -> int = checked-id(Wrap(value = 42)).value\n",
             id="nested-implicit-evidence",
         ),
     ],
@@ -311,8 +312,9 @@ def test_dependency_retry_handles_are_part_of_the_cache_context(
             id="constructor",
         ),
         pytest.param(
-            "instance scorer: dependency::Score[int]\n  def offset(x) = x\n",
-            "worker::scorer.score(2)",
+            "record Box\n  n: int\n"
+            "instance scorer: dependency::Score[Box]\n  def offset(x) = x.n\n",
+            "worker::scorer.score(worker::Box(n = 2))",
             id="block-instance",
         ),
     ],
