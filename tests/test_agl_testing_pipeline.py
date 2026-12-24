@@ -476,7 +476,6 @@ def _end_with_a_lingering_child(workdir: Path, *, ending: str) -> dict[str, obje
 
     def run() -> bytes:
         exit_code, error = None, None
-        started = time.monotonic()
         try:
             result = driver.run_test(
                 suite,
@@ -488,7 +487,8 @@ def _end_with_a_lingering_child(workdir: Path, *, ending: str) -> dict[str, obje
         else:
             assert result.error is not None
             error = result.error.type_name
-        elapsed = time.monotonic() - started
+        # Since the test wrote the pid, just before ending: set-up time is load-dependent.
+        elapsed = time.time() - pid.stat().st_mtime
         return json.dumps(
             {
                 "exit": exit_code,
