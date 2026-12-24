@@ -55,6 +55,14 @@ def make-tasks-prompt(plan-file: path, tasks-dir: path, instructions: text = "")
 def Agentic::make-tasks(self, plan-file: path, tasks-dir: path, instructions: text = "", interactive: bool = false) -> unit =
   self.ask-or-chat(make-tasks-prompt(plan-file, tasks-dir, instructions), interactive)
 
+def progress-file(tasks-dir: path) -> path = "%{tasks-dir}/PROGRESS.md"
+
+@doc("Make the tasks to be implemented next. Raises `Abort` if that leaves no `PROGRESS.md`.")
+def Agentic::prepare-tasks(self, plan-file: path, tasks-dir: path, instructions: text = "") -> unit =
+  self.make-tasks(plan-file, tasks-dir, instructions)
+  if not fs::is-file(progress-file(tasks-dir)) =>
+    raise Abort(message = "Task creation did not produce %{progress-file(tasks-dir)}")
+
 def implement-task-prompt(task-file: path, incomplete-reason: Option[text]) -> text =
   let reason =
     case incomplete-reason of
@@ -383,9 +391,9 @@ program def deliver-main(
   log::info("orchestrator: %{agent}")
   log::info("executor: %{exec-agent}")
   log::info("jobs: %{jobs}")
-  if not fs::is-file("%{tasks-dir}/PROGRESS.md") =>
+  if not fs::is-file(progress-file(tasks-dir)) =>
     log::info-heading("Preparing task files")
-    agent.make-tasks(plan-file, tasks-dir)
+    agent.prepare-tasks(plan-file, tasks-dir)
   let session = session::Session::open(agent)
   if jobs == 1 =>
     session.deliver-plan(plan-file, tasks-dir, exec-agent, review-agent, revise-agent, verify, max-refine-steps, fresh-revise-sessions, save-reviews, simplify)
@@ -434,8 +442,5 @@ program def implement-plan-main(
   @doc("Extra instructions for task creation.")
   instructions: text = ""
 ) -> unit =
-  agent.make-tasks(plan-file, tasks-dir, instructions)
-  let progress-file = "%{tasks-dir}/PROGRESS.md"
-  if not fs::is-file(progress-file) =>
-    raise Abort(message = "Task creation did not produce %{progress-file}")
+  agent.prepare-tasks(plan-file, tasks-dir, instructions)
   agent.implement-tasks(plan-file, tasks-dir, impl-model, review-model, jobs, interactive)
