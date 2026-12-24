@@ -144,7 +144,7 @@ class HostReading:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        traceback: "TracebackType | None",
+        traceback: TracebackType | None,
     ) -> None:
         self._exit.__exit__(exc_type, exc, traceback)
 
