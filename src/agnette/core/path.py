@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from agnette.util.unicode import surrogate_index
+
 
 def is_portable_relative_path(value: str) -> bool:
     """Whether *value* is a safe, canonical, portable POSIX-relative path.
@@ -52,21 +54,26 @@ def path_candidates(incomplete: str) -> list[str]:
 
     The directory part of *incomplete* is kept as typed; a leading ``~/`` lists
     the home directory. Directories end in ``/``. Names starting with ``.`` are
-    listed only once the typed name does, and names containing a line break never.
-    A directory that is missing or cannot be read gives nothing.
+    listed only once the typed name does. Only candidates a shell can take are
+    returned: no line break, encodable as UTF-8. A directory that is missing or
+    cannot be read gives nothing.
     """
 
     typed_dir = incomplete[: incomplete.rfind("/") + 1]
     prefix = incomplete[len(typed_dir) :]
     listed = os.path.expanduser(typed_dir) if typed_dir.startswith("~/") else typed_dir
     try:
-        return sorted(
+        candidates = [
             f"{typed_dir}{entry.name}{'/' if entry.is_dir() else ''}"
             for entry in Path(listed).iterdir()
             if entry.name.startswith(prefix)
             and (prefix.startswith(".") or not entry.name.startswith("."))
-            and "\n" not in entry.name
-            and "\r" not in entry.name
-        )
-    except OSError:
+        ]
+    except (OSError, ValueError):
         return []
+    return sorted(filter(_shell_takes, candidates))
+
+
+def _shell_takes(candidate: str) -> bool:
+    """Whether *candidate* survives the line-based, UTF-8 completion protocol."""
+    return "\n" not in candidate and "\r" not in candidate and surrogate_index(candidate) is None

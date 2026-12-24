@@ -20,6 +20,7 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
 from tests._exec_helpers import use_home
+from tests._fs_helpers import make_undecodable_file
 from tests._git_helpers import git_run, init_repo
 from tests._package_helpers import install_directory, write_installed_package
 
@@ -196,6 +197,11 @@ class TestPathCompletionSurfaces:
         self, args: list[str], incomplete: str, expected: list[str]
     ) -> None:
         assert _completion_values(args, incomplete) == expected
+
+    def test_skips_a_name_that_is_not_utf8(self, tmp_path: Path) -> None:
+        make_undecodable_file(tmp_path, b"bad\xff")
+
+        assert _completion_values(["config", "cp"], "") == ["home/"]
 
 
 class TestExecPathParameterCompletion:

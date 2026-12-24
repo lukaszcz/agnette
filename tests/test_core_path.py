@@ -9,6 +9,7 @@ import pytest
 
 from agnette.core.path import display_path, is_portable_relative_path, path_candidates
 from tests._exec_helpers import use_home
+from tests._fs_helpers import make_undecodable_file
 
 
 @pytest.mark.parametrize(
@@ -153,3 +154,16 @@ class TestPathCandidates:
         (work / f"s{break_}plit").write_text("")
 
         assert path_candidates("s") == ["setup.cfg", "src/"]
+
+    def test_drops_candidates_under_a_directory_with_a_line_break(self, work: Path) -> None:
+        (work / "x\ny" / "in").mkdir(parents=True)
+
+        assert path_candidates("x\ny/") == []
+
+    def test_drops_names_that_are_not_utf8(self, work: Path) -> None:
+        make_undecodable_file(work, b"s\xff")
+
+        assert path_candidates("s") == ["setup.cfg", "src/"]
+
+    def test_directory_with_a_nul_gives_nothing(self, work: Path) -> None:
+        assert path_candidates("a\0b/") == []
