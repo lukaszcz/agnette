@@ -12,13 +12,22 @@ from agnette.agl.semantics.instances import (
     heads_equivalent,
     heads_overlap,
 )
-from agnette.agl.semantics.type_table import DeclKey, InstanceDef, TypeTable
+from agnette.agl.semantics.type_table import ConstraintSpec, DeclKey, InstanceDef, TypeTable
 from agnette.agl.semantics.types import (
+    ArrayType,
+    BoolType,
+    DecimalType,
+    DictType,
     EnumType,
     ExceptionType,
+    IntType,
+    JsonType,
     RecordType,
+    TextType,
     TraitType,
     Type,
+    TypeVarType,
+    UnitType,
     free_type_vars,
 )
 from agnette.agl.syntax.nodes import (
@@ -66,13 +75,79 @@ def _require_home(
     )
 
 
+def applies_to_distinct_variables(typ: Type) -> bool:
+    """Whether *typ* is a whole declared type: a type or alias applied to distinct variables.
+
+    Built-in types count, a container applying to its element (and key) types.
+    """
+    if typ.aliases:
+        arguments = typ.aliases[0].type_args
+    else:
+        match typ:
+            case RecordType() | EnumType() | TraitType():
+                arguments = typ.type_args
+            case ArrayType():
+                arguments = (typ.elem,)
+            case DictType():
+                arguments = (typ.key, typ.value)
+            case (
+                ExceptionType()
+                | TextType()
+                | JsonType()
+                | BoolType()
+                | IntType()
+                | DecimalType()
+                | UnitType()
+            ):
+                arguments = ()
+            case _:
+                return False
+    names = {argument.name for argument in arguments if isinstance(argument, TypeVarType)}
+    return len(names) == len(arguments)
+
+
+def _check_whole_type_instance(
+    head: TraitType,
+    context: tuple[ConstraintSpec, ...],
+    item: InstanceDeclaration,
+    table: TypeTable,
+    name: str,
+) -> None:
+    """Reject an instance of a builtin trait that is not for every value of one declared type.
+
+    Its head applies the trait to whole types, and an implied trait's context names only
+    implied traits, which every type has.
+    """
+    for argument in head.type_args:
+        if not applies_to_distinct_variables(argument):
+            raise AglTypeError(
+                f"The head '{head!r}' of '{name}' must apply its trait to a type applied to "
+                f"distinct type parameters, not '{argument!r}'; declare a type alias for a "
+                "specific application and give the instance to that.",
+                span=item.head.span,
+            )
+    trait = table.builtin_trait_kind(head)
+    assert trait is not None
+    if not trait.implied:
+        return
+    for constraint, spec in zip(item.constraints, context, strict=True):
+        kind = table.builtin_trait_kind(spec.trait)
+        if kind is None or not kind.implied:
+            raise AglTypeError(
+                f"The context '{spec.trait!r}' of '{name}' is not allowed: every type has "
+                f"'{trait.value}', so its instances may only require traits every type has.",
+                span=constraint.span,
+            )
+
+
 def instance_header(env: TypeEnvironment, mid: ModuleId, item: InstanceDeclaration) -> InstanceDef:
     """Resolve *item*'s head and context, rejecting an ill-formed instance.
 
     Diagnostics refer to it by :func:`~agnette.agl.scope.instance_keys.display_name`.
 
     The head is the application of a user trait, or of a builtin one that accepts instances,
-    with every type parameter occurring in it, and *mid* is the home of the trait or of one of
+    with every type parameter occurring in it (a builtin one's obeys
+    :func:`_check_whole_type_instance`), and *mid* is the home of the trait or of one of
     its arguments (:func:`head_home`). The
     context obeys the Paterson conditions against the head, which guarantees that resolving
     an instance's context terminates.
@@ -99,6 +174,8 @@ def instance_header(env: TypeEnvironment, mid: ModuleId, item: InstanceDeclarati
         )
     _require_home(head, mid, env.type_table, name, item.head.span)
     context = resolve_constraints(env, name, item.constraints, type_vars)
+    if builtin is not None:
+        _check_whole_type_instance(head, context, item, env.type_table, name)
     violation = first_paterson_violation(head, context)
     if violation is not None:
         entry = context[violation.entry].trait

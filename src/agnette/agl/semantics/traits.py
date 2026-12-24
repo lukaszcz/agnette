@@ -16,7 +16,8 @@ needs, and :func:`solve_goal` resolves it in the order below:
    ``Decodable`` adds three predicates (:func:`_derives`) around it: a whole
    ``unit`` is accepted, every free type variable must be ``Decodable``, and the schema must
    be finite. The checker explains a failed builtin goal through
-   :func:`builtin_goal_obstacle`;
+   :func:`builtin_goal_obstacle`. A trait that accepts instances is derived last instead
+   (``Show``, which every type has);
 3. the givens, by exact match on the arguments. A builtin trait's evidence is
    erased or determined by the type, so any path to it solves the goal; two
    distinct paths to a user trait (a supertrait diamond) are an ambiguity;
@@ -545,10 +546,13 @@ def _derives(
 ) -> bool:
     """Whether *kind* can be derived from *argument* under the oracle's givens.
 
+    An implied trait holds for every type.
     ``Decodable`` is :func:`~agnette.agl.semantics.type_table.satisfies` plus the rules that
     are not per-leaf. A bare type variable needs a given so its ``GivenEv`` is recorded.
     Even phantom arguments' variables must be ``Decodable``, and the schema must be finite.
     """
+    if kind.implied:
+        return not isinstance(argument, TypeVarType) or derives_unconstrained_variable(kind)
     if kind is BuiltinTrait.DECODABLE:
         if isinstance(argument, UnitType):
             return True
@@ -561,6 +565,14 @@ def _derives(
             and table.has_finite_schema(argument)
         )
     )
+
+
+def derives_unconstrained_variable(kind: BuiltinTrait) -> bool:
+    """Whether *kind* is derived for a type variable that no given constrains.
+
+    It is for ``Show``: generic code renders such a value the derived way.
+    """
+    return kind is BuiltinTrait.SHOW
 
 
 def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:

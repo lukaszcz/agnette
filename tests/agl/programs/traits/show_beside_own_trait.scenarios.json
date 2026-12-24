@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "own_members_come_before_the_builtin_ones",
+     "expect": {"stdout": "displayed 1\nLabel(name = \"a\")\n[displayed 2]\nPoint(x = 3)Point(x = 3)\ndisplayed 4\nPoint(x = 5)\n"}}
+  ]
+}

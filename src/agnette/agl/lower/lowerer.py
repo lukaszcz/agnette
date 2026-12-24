@@ -68,6 +68,7 @@ from agnette.agl.ir.nodes import (
     IrConvert,
     IrCopyValue,
     IrDecode,
+    IrDerivedEvidence,
     IrDirectCall,
     IrExec,
     IrExpr,
@@ -132,6 +133,7 @@ from agnette.agl.ir.operations import (
 )
 from agnette.agl.ir.program import (
     DescriptorTables,
+    EvidenceCallable,
     ExternFunctionBody,
     FunctionDescriptor,
     IrFunctionBody,
@@ -180,6 +182,7 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.semantics.evidence import (
     DecodableEv,
+    DerivedEv,
     EvidenceTerm,
     ExplicitEv,
     GivenEv,
@@ -475,7 +478,7 @@ class InitializerOrigin:
     is_function: bool
 
 
-type _InstanceShape = tuple[int, tuple[int | GivenEv | DecodableEv | ExplicitEv, ...]]
+type _InstanceShape = tuple[int, tuple[int | GivenEv | DecodableEv | DerivedEv | ExplicitEv, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1004,7 +1007,7 @@ class _Lowerer:
         on prior assignments, an explicit entry is as observable as its expression, and a
         composed descriptor can fail.
         """
-        if isinstance(operand, (GivenEv, ExplicitEv, DecodableEv, InstanceEv)):
+        if isinstance(operand, (GivenEv, ExplicitEv, DecodableEv, DerivedEv, InstanceEv)):
             return any(
                 self._evidence_node_is_observable(term) for term in walk_evidence((operand,))
             )
@@ -1021,7 +1024,7 @@ class _Lowerer:
 
     def _evidence_node_is_observable(self, term: EvidenceTerm) -> bool:
         """Whether the evidence node itself is observable, independently of its operands."""
-        if isinstance(term, GivenEv):
+        if isinstance(term, (GivenEv, DerivedEv)):
             return False
         if isinstance(term, ExplicitEv):
             return self._is_observable(self._explicit_entries[term.entry])
@@ -1071,6 +1074,9 @@ class _Lowerer:
                 )
             elif isinstance(current, ExplicitEv):
                 value = self.lower_expr(self._explicit_entries[current.entry])
+            elif isinstance(current, DerivedEv):
+                trait = self._type_table.builtin_trait(current.trait)
+                value = IrDerivedEvidence(location=location, nominal=NominalId(trait.decl_id))
             elif offset is not None:
                 args = tuple(operands[offset:])
                 del operands[offset:]
@@ -1918,6 +1924,13 @@ class _Lowerer:
             )
 
         evidence = tuple(evidence_env)
+        loc = self._loc(funcdef.span)
+        traits = ((entry, constraints[entry].trait) for entry in evidence)
+        callables = tuple(
+            self._show_callable(operand, trait, evidence_env[entry], funcdef.span)
+            for operand, (entry, trait) in enumerate(traits)
+            if self._type_table.builtin_trait_kind(trait) is BuiltinTrait.SHOW
+        )
         result, leaf_names = self._descriptors.term(signature.result)
         desc = FunctionDescriptor(
             function_id=fn_id,
@@ -1933,15 +1946,35 @@ class _Lowerer:
                     _decodable_operand(signature.constraints, evidence, name, self._type_table)
                     for name in leaf_names
                 ),
+                callables=callables,
             ),
             param_labels=param_labels,
             result_label=result_label,
         )
         self._link.functions[fn_id] = desc
 
-        loc = self._loc(funcdef.span)
         closure_ir = IrMakeClosure(location=loc, function_id=fn_id, captures=())
         return IrBind(location=loc, symbol=fn_sym, value=closure_ir)
+
+    def _show_callable(
+        self, operand: int, trait: TraitType, evidence: SymbolId, span: SourceSpan
+    ) -> EvidenceCallable:
+        """Build the function an extern receives for its ``Show`` entry *trait* at *operand*."""
+        loc = self._loc(span)
+        closure = self._make_partial_closure(
+            FunctionType(params=trait.type_args, result=TextType()),
+            span,
+            (IrCapture(symbol=evidence, by_cell=False),),
+            lambda params: self._lower_slot_call(
+                loc,
+                IrLoad(location=loc, symbol=evidence),
+                NominalId(trait.decl_id),
+                "show",
+                (IrLoad(location=loc, symbol=params[0]),),
+            ),
+            is_dispatcher=True,
+        )
+        return EvidenceCallable(operand=operand, closure=closure)
 
     def _lower_lambda(
         self,
@@ -3886,18 +3919,30 @@ class _Lowerer:
             location, evidence[0], nominal, name, (*evidence[1:], *supplied)
         )
 
-    @staticmethod
     def _lower_slot_call(
+        self,
         location: Location,
         trait_value: IrExpr,
         nominal: NominalId,
         member: str,
         arguments: tuple[IrExpr, ...],
-    ) -> IrIndirectCall:
+    ) -> IrExpr:
         """Build the call of *member*'s implementation slot of *trait_value*.
 
-        *arguments* are the member's own evidence, then its arguments.
+        *arguments* are the member's own evidence, then its arguments. Derived ``Show``
+        evidence has no slot, so ``show`` is the render node reading the evidence.
         """
+        trait = self._type_table.traits_by_id()[nominal.value]
+        if trait.builtin is BuiltinTrait.SHOW:
+            [value] = arguments
+            single_line = IrConstBool(location=location, value=False)
+            return IrRenderValue(
+                location=location,
+                value=value,
+                pretty=single_line,
+                quote_strings=single_line,
+                evidence=trait_value,
+            )
         return IrIndirectCall(
             location=location,
             callee=IrField(location=location, value=trait_value, nominal=nominal, field=member),

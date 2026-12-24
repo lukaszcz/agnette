@@ -10,6 +10,8 @@ non-erased entries; lowering turns the terms into operands.
 - :class:`DecodableEv` is a type descriptor: the closed *type*, or a template over the type
   variables it mentions, whose descriptors ``args`` supply (one per variable of
   :func:`type_var_leaves`).
+- :class:`DerivedEv` is the derived behaviour of a builtin trait with members, on a type
+  no instance matches.
 - :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
 - :class:`InstanceEv` is the trait value of an instance, resolved implicitly or named as a
   value: the instance's declaration and the evidence its context takes, one term per
@@ -35,6 +37,7 @@ from agnette.agl.semantics.types import TraitType, Type, TypeVarType, free_type_
 
 __all__ = [
     "DecodableEv",
+    "DerivedEv",
     "EvidenceTerm",
     "ExplicitEv",
     "GivenEv",
@@ -70,6 +73,15 @@ class DecodableEv:
 
 
 @dataclass(frozen=True, slots=True)
+class DerivedEv:
+    """The derived behaviour of *trait* on *type*, composed from the evidence *args*."""
+
+    trait: BuiltinTrait
+    type: Type
+    args: tuple[EvidenceTerm, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ExplicitEv:
     """The trait value of the explicit evidence entry whose expression has node id *entry*."""
 
@@ -84,7 +96,7 @@ class InstanceEv:
     args: tuple[EvidenceTerm, ...] = ()
 
 
-EvidenceTerm = GivenEv | DecodableEv | ExplicitEv | InstanceEv
+EvidenceTerm = GivenEv | DecodableEv | DerivedEv | ExplicitEv | InstanceEv
 
 
 def type_var_leaves(typ: Type) -> tuple[str, ...]:
@@ -102,7 +114,7 @@ def walk_evidence(terms: Iterable[EvidenceTerm]) -> Iterator[EvidenceTerm]:
                 continue
             seen[id(term)] = term
             yield term
-            if isinstance(term, (DecodableEv, InstanceEv)):
+            if isinstance(term, (DecodableEv, DerivedEv, InstanceEv)):
                 pending.append(iter(term.args))
                 break
         else:
@@ -168,7 +180,8 @@ def evidence_term(
 
     An instance is its declaration applied to the evidence of its context goals. A given solves
     the goal by itself. A derived ``Decodable`` is the type's descriptor, built
-    from the givens that supply each of its type-variable leaves. An instance use shared
+    from the givens that supply each of its type-variable leaves; a derived trait with members
+    is a :class:`DerivedEv`. An instance use shared
     between contexts yields one :class:`InstanceEv`, shared by identity, so the term is a DAG
     and never unfolds into a tree.
     """
@@ -204,10 +217,13 @@ def evidence_term(
 
 def _leaf_evidence(
     goal: TraitType, solved: Solved, table: TypeTable, givens: Givens
-) -> GivenEv | DecodableEv:
+) -> GivenEv | DecodableEv | DerivedEv:
     if solved.given is not None:
         return GivenEv(solved.given.entry, solved.given.path)
     typ = goal.type_args[0]
+    kind = table.builtin_trait_kind(goal)
+    if kind is not None and kind.has_members:
+        return DerivedEv(kind, typ)
     leaves = []
     for name in type_var_leaves(typ):
         leaf = solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens)

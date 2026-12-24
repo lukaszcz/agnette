@@ -1,0 +1,15 @@
+# An own trait named `Show` wins the bare name, but does not hide the builtin trait's dot
+# method where the own trait has no instance.
+trait Show[A]
+  def show(self) -> text
+
+record Point
+  x: int
+
+instance Show[int]
+  def show(self) = "own int"
+
+program def main() -> unit =
+  print(1.show())
+  print(Point(2).show())
+  print(show(3))

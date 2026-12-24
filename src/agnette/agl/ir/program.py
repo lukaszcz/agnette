@@ -24,7 +24,7 @@ from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS, BuiltinNomi
 from agnette.agl.ir.builtin_vars import BuiltinVarKey
 from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder, TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SourceId, SymbolId
-from agnette.agl.ir.nodes import IrExpr, IrFunctionParam
+from agnette.agl.ir.nodes import IrExpr, IrFunctionParam, IrMakeClosure
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
 from agnette.agl.ir.type_terms import DescriptorTemplate, NominalShape, TypeTerm
 from agnette.agl.modules.ids import ModuleId, spell_scope_path
@@ -35,6 +35,7 @@ __all__ = [
     "DescriptorTables",
     "ExecutableProgram",
     "ExternFunctionBody",
+    "EvidenceCallable",
     "FunctionDescriptor",
     "FunctionImpl",
     "IrFunctionBody",
@@ -273,6 +274,17 @@ class IrFunctionBody:
 
 
 @dataclass(frozen=True, slots=True)
+class EvidenceCallable:
+    """An evidence operand a companion receives as a callable instead of as a value.
+
+    ``closure`` makes the callable; its one capture is the operand's parameter.
+    """
+
+    operand: int
+    closure: IrMakeClosure
+
+
+@dataclass(frozen=True, slots=True)
 class ExternFunctionBody:
     """``extern def`` implementation: crosses into a companion Python module.
 
@@ -285,7 +297,8 @@ class ExternFunctionBody:
     ``evidence_count``  — number of evidence operands, one per non-erased constraint entry;
                           every direct call leads with that many (descriptor operands or
                           loads of evidence) before the declared parameters' arguments, and
-                          the companion receives the descriptors first. They bind to the
+                          the companion receives the evidence first: descriptors, and for
+                          each of ``callables`` a ``value -> str`` function. They bind to the
                           leading parameters, so defaults can read them. Value occurrences
                           with evidence eta-expand around a direct call, so the raw closure
                           is never loaded or called indirectly.
@@ -302,6 +315,7 @@ class ExternFunctionBody:
     evidence_count: int
     result: TypeTerm
     result_leaves: tuple[int | None, ...]
+    callables: tuple[EvidenceCallable, ...] = ()
 
 
 FunctionImpl = IrFunctionBody | ExternFunctionBody

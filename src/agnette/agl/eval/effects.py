@@ -114,6 +114,7 @@ from agnette.agl.semantics.values import (
     ExceptionValue,
     FunctionValue,
     IntValue,
+    IrClosureValue,
     JsonValue,
     RecordValue,
     TextValue,
@@ -316,6 +317,14 @@ class EffectHandlers:
         reads it (a trace record is written), never unconditionally by this call.
         """
         fn = self._ctx._extern_registry.resolve(module_id, extern.companion_name)
+        if extern.callables:
+            args = list(args)
+            for adapted in extern.callables:
+                [capture] = adapted.closure.captures
+                args[adapted.operand] = IrClosureValue(
+                    function_id=adapted.closure.function_id,
+                    captures=((capture.symbol, args[adapted.operand]),),
+                )
         from agnette.agl.runtime.host_agents import HostAgentServices, active_agent_services
 
         with (

@@ -1,0 +1,25 @@
+# A user trait's `show` and a derived method of `Show` stand beside the builtin trait: the
+# builtin's members are considered last, so neither is ever ambiguous with it.
+trait Display[A]
+  def show(self) -> text
+
+record Point
+  x: int
+
+record Label
+  name: text
+
+instance Display[Point]
+  def show(self) = "displayed %{self.x}"
+
+def Show::twice(self) -> text = self.show() ++ self.show()
+
+def Display::bracket(self) -> text = "[" ++ self.show() ++ "]"
+
+program def main() -> unit =
+  print(Point(1).show())
+  print(Label("a").show())
+  print(Point(2).bracket())
+  print(Point(3).twice())
+  print(Display::show(Point(4)))
+  print(Show::show(Point(5)))

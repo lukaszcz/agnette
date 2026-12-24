@@ -6,13 +6,13 @@ a type, a [constraint](#constraint-entries) requires one of a type parameter, an
 [trait value](#trait-values) holds one function per member.
 
 ```agl
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
 
-instance Show[int]
-  def show(self) = "#%{self}"
+instance Display[int]
+  def display(self) = "#%{self}"
 
-def twice[A]{Show[A]}(x: A) -> text = x.show() ++ show(x)
+def twice[A]{Display[A]}(x: A) -> text = x.display() ++ display(x)
 
 program def main() -> unit = print(twice(7))
 ```
@@ -45,8 +45,8 @@ error, and a trait at the module root cannot take a [reserved type
 name](types.md#declaration-validity).
 
 A trait opens a same-named scope that holds its members and the declarations
-written at its path: `def Show::describe(x: int) -> text` declares an ordinary
-function reached as `Show::describe`, and a `def Show::f(self, …)` a
+written at its path: `def Display::describe(x: int) -> text` declares an ordinary
+function reached as `Display::describe`, and a `def Display::f(self, …)` a
 [derived method](#derived-methods).
 
 In the REPL, redeclaring a trait or an instance follows the
@@ -55,9 +55,9 @@ In the REPL, redeclaring a trait or an instance follows the
 ## Members
 
 ```agl
-trait Show[A]
+trait Display[A]
   @doc("Renders a value.")
-  def show(self) -> text
+  def display(self) -> text
   def join[B](self, sep: B) -> text
 ```
 
@@ -82,7 +82,7 @@ its own, whose first constraint is its trait.
 - **Body.** A member may have a [default body](#default-bodies).
 
 A `builtin trait` declares exactly the members of the host-known trait it names; `Eq`,
-`Hashable` and `Decodable` have none.
+`Hashable` and `Decodable` have none, and [`Show`](#show) has `show`.
 
 ### The `self` parameter
 
@@ -132,19 +132,19 @@ A leading `self` marks a receiver in three kinds of declaration:
 
 A member is reached
 
-- by its path, `Show::show(x)`;
-- by its bare name, `show(x)`, wherever its trait is reached: declared in the
-  scope, imported (`import k::Show`, `import k::*`), brought by `use`, or renamed;
-- by dot notation: `x.show()` for a [self-member](#the-self-parameter)
-  ([Trait methods](#trait-methods)), and `s.show(x)` on a
+- by its path, `Display::display(x)`;
+- by its bare name, `display(x)`, wherever its trait is reached: declared in the
+  scope, imported (`import k::Display`, `import k::*`), brought by `use`, or renamed;
+- by dot notation: `x.display()` for a [self-member](#the-self-parameter)
+  ([Trait methods](#trait-methods)), and `s.display(x)` on a
   [trait value](#trait-values) `s`.
 
 Whichever spelling is used, the call needs evidence of the member's trait: a call
-`show(1)` needs a `Show[int]` that a [given](generics.md#constraint-blocks) of the
+`display(1)` needs a `Display[int]` that a [given](generics.md#constraint-blocks) of the
 enclosing declaration, an instance
 ([instance resolution](#instance-resolution)) or
 [explicit evidence](generics.md#explicit-evidence) provides, and is a type error
-while none does. On a trait value, the value itself is the evidence.
+while none does; [`Show`](#show) is also derived. On a trait value, the value itself is the evidence.
 
 The bare name is injected by the same rules as
 [enum members](scopes.md#injected-enum-members): an own declaration of the name
@@ -155,7 +155,7 @@ member, which is then reached as `Trait::name` or by dot notation:
 - a built-in call or type (`ask`, `print`, `Abort`, `ExecResult`): the bare name
   keeps meaning the built-in function or constructor;
 - a declaration of that name beside the trait: where a module declares
-  `trait Show[A]` with a member `show` and a function `show`, bare `show` is the
+  `trait Display[A]` with a member `display` and a function `display`, bare `display` is the
   function, in that module and wherever it is imported.
 
 ### Member names
@@ -195,18 +195,18 @@ a name is valid for one exactly when it is valid for the other:
 ### Default bodies
 
 ```agl
-trait Show[A]
-  def show(self) -> text
-  def show-twice(self, sep: text = "|") -> text = self.show() ++ sep ++ self.show()
+trait Display[A]
+  def display(self) -> text
+  def display-twice(self, sep: text = "|") -> text = self.display() ++ sep ++ self.display()
 
-instance Show[int]
-  def show(self) = "#%{self}"
+instance Display[int]
+  def display(self) = "#%{self}"
 
-def bracket(prefix: text) -> Show[int] = Show(show = fn(x: int) => prefix ++ "%{x}")
+def bracket(prefix: text) -> Display[int] = Display(display = fn(x: int) => prefix ++ "%{x}")
 
 program def main() -> unit =
-  print(1.show-twice())
-  print(bracket("<").show-twice(1))
+  print(1.display-twice())
+  print(bracket("<").display-twice(1))
 ```
 
 A member declared with `= body` has a default body. An
@@ -224,25 +224,25 @@ module's bindings wherever the trait is constructed.
 ## Instances
 
 ```agl
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
 
 record Box[T]
   value: T
 
-instance Show[int]
-  def show(self) = "%{self}"
+instance Display[int]
+  def display(self) = "%{self}"
 
-instance[A]{Show[A]} Show[array[A]]
-  def show(self) = "[" ++ self[0].show() ++ "]"
+instance[A]{Display[A]} Display[array[A]]
+  def display(self) = "[" ++ self[0].display() ++ "]"
 
-instance show-box[B]{s: Show[B]}: Show[Box[B]]
-  def show(self) = "Box(" ++ s.show(self.value) ++ ")"
+instance display-box[B]{s: Display[B]}: Display[Box[B]]
+  def display(self) = "Box(" ++ s.display(self.value) ++ ")"
 
-instance def show-text: Show[text] = Show(show = fn(x: text) => x)
+instance def display-text: Display[text] = Display(display = fn(x: text) => x)
 
 program def main() -> unit =
-  print show-box::{show-text}.show(Box(value = "a"))
+  print display-box::{display-text}.display(Box(value = "a"))
 ```
 
 An instance declares that a type provides a trait. It is a root declaration of a
@@ -259,8 +259,8 @@ module or scope region; it is not allowed inside a nested block. Forms:
   definitions, `def member(params) -> result = body`. A member's own type parameters
   and constraint block follow its name.
 
-`Head` is an application of a user trait, possibly through a type alias; a builtin
-trait has no user instances. A named instance is a declaration in the value
+`Head` is an application of a user trait or of [`Show`](#show), possibly through a type
+alias; `Eq`, `Hashable` and `Decodable` have no user instances. A named instance is a declaration in the value
 namespace of its scope; an unnamed one cannot be named. `@doc` and `@allow` are
 the only attributes an instance, an instance member, or a parameter of an
 instance member takes; parameters of instance members have no zones.
@@ -315,37 +315,39 @@ entries as givens.
 
 ### Instance resolution
 
-A goal for a user trait `Show[T]` arises where a call, a trait constructor or an
-instance needs the evidence of a trait application: a call of a function with `{Show[T]}`
-or of a member (`show(x)`), a construction of a trait with supertraits, the context of an
+A goal for a user trait `Display[T]`, or for [`Show`](#show), arises where a call, a trait constructor or an
+instance needs the evidence of a trait application: a call of a function with `{Display[T]}`
+or of a member (`display(x)`), a construction of a trait with supertraits, the context of an
 instance, and a `_` in explicit evidence `::{_}`. It is solved in order:
 
 1. By the enclosing declaration's givens, when one provides it. A goal reached through two
    supertrait paths is ambiguous.
 2. By an instance whose head the goal matches, among all instances of the program. A goal
    matches a head when substituting the instance's type parameters makes them equal; the
-   goal's own type variables are constants, so the goal `Show[T]` for a parameter `T`
-   matches only `instance[A] Show[A]`, not `Show[int]`. The one match is applied, and the
+   goal's own type variables are constants, so the goal `Display[T]` for a parameter `T`
+   matches only `instance[A] Display[A]`, not `Display[int]`. The one match is applied, and the
    entries of its context are goals solved the same way.
+3. By derivation, for a [`Show`](#show) goal that no instance head matches. A matching
+   instance whose context fails is an error.
 
 ```agl
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
 
-instance Show[int]
-  def show(self) = "%{self}"
+instance Display[int]
+  def display(self) = "%{self}"
 
-instance[A]{Show[A]} Show[array[A]]
-  def show(self) = "[" ++ show(self[0]) ++ "]"
+instance[A]{Display[A]} Display[array[A]]
+  def display(self) = "[" ++ display(self[0]) ++ "]"
 
-def twice[A]{Show[A]}(x: A) -> text = show(x) ++ show(x)
+def twice[A]{Display[A]}(x: A) -> text = display(x) ++ display(x)
 
 program def main() -> unit =
-  print(show([[1]]))
+  print(display([[1]]))
   print(twice(2))
 ```
 
-Here `show([[1]])` uses the array instance twice and the `int` instance once.
+Here `display([[1]])` uses the array instance twice and the `int` instance once.
 
 A goal that fails is an error:
 
@@ -367,11 +369,11 @@ constraint: the evidence travels with each call and is never found again by a ca
 ### Instances as values
 
 A named instance is also a value in its scope. A context-free one has the type of its
-head, so `show-int.show(1)` and `let s: Show[int] = show-int` read it. One with a
+head, so `display-int.display(1)` and `let s: Display[int] = display-int` read it. One with a
 context is referenced like a generic function value without value parameters: its
 context entries come from the givens in scope, or from explicit evidence
-`show-box::{show-int}`, and its type parameters from the expected type or from explicit
-type arguments `show-box::[int]::{show-int}`. A reference without a providable
+`display-box::{display-int}`, and its type parameters from the expected type or from explicit
+type arguments `display-box::[int]::{display-int}`. A reference without a providable
 context is an error. An unnamed instance has no name to refer to it by.
 
 A context-free instance is built when its module initialises, after the instances and
@@ -388,7 +390,7 @@ module, itself and later ones included.
 
 ## Trait types
 
-A trait is valid in any type position: `def f(x: Show[int])`, a field, an
+A trait is valid in any type position: `def f(x: Display[int])`, a field, an
 element type. The type is a non-data handle. It is never `Eq`, `Hashable` or
 `Decodable`, and `case`, `is`, `with`, `as` and `==` on a value of it are
 errors. A trait takes its full parameter list as a type.
@@ -396,23 +398,23 @@ errors. A trait takes its full parameter list as a type.
 ## Trait values
 
 ```agl
-trait Show[A]
-  def show(self, width: int = 0) -> text
+trait Display[A]
+  def display(self, width: int = 0) -> text
 
-def int-shower(prefix: text) -> Show[int] =
-  Show(show = fn(x: int, width: int) => prefix ++ "%{x}")
+def int-shower(prefix: text) -> Display[int] =
+  Display(display = fn(x: int, width: int) => prefix ++ "%{x}")
 
 program def main() -> unit =
   let s = int-shower("n=")
-  print(s.show(1))
-  print([1, 2].map(fn(i) => s.show(i)))
+  print(s.display(1))
+  print([1, 2].map(fn(i) => s.display(i)))
 ```
 
 A trait value holds one function per member.
 An [instance](#instances-as-values) is one; the trait's constructor builds one by
 hand.
 
-A trait value is an opaque handle: it renders as `<Show>` wherever it occurs,
+A trait value is an opaque handle: it renders as `<Display>` wherever it occurs,
 type arguments erased, `copy` and `shallow-copy` return it as is, and it has no
 equality and no JSON form. It crosses the [extern boundary](ffi.md) as an opaque
 handle that decodes back to the identical value.
@@ -429,15 +431,15 @@ types a lambda's omitted parameters.
 - A member with type parameters or constraints of its own is supplied as
   [described below](#polymorphic-members).
 - A trait without members is built by `Marker()` or the bare `Marker`.
-- An alias of a trait constructs like a record alias (`type IntShow = Show[int]`,
-  then `IntShow(show = …)`), and an applied owner (`Show[int]::Show(…)`) supplies
+- An alias of a trait constructs like a record alias (`type IntShow = Display[int]`,
+  then `IntShow(display = …)`), and an applied owner (`Display[int]::Display(…)`) supplies
   the type arguments exactly as for a record, so it admits no further ones.
 - A trait constructor is never a pattern or an `is` candidate. A built-in trait
-  has no constructor.
+  without members has no constructor.
 
 As a value the constructor is the bare name where an expected type fixes the
-parameters (`let make: ((int) -> text) -> Show[int] = Show`), or `Show::[int]`
-with explicit type arguments; `Show(show = ?)` is a partial application.
+parameters (`let make: ((int) -> text) -> Display[int] = Display`), or `Display::[int]`
+with explicit type arguments; `Display(display = ?)` is a partial application.
 
 The constructor of a trait with supertraits takes the evidence of each, as a
 constraint on the constructor: from the enclosing declaration's givens, or by
@@ -451,7 +453,7 @@ generic function value does.
 supertraits, with the member's declared header: named arguments, zones and
 parameter defaults apply, and defaults run at each call that omits them. `s` is the
 evidence, not an argument: a [self-member](#the-self-parameter) takes its `self`
-as an ordinary first argument, `s.show(1)`.
+as an ordinary first argument, `s.display(1)`.
 
 `s.m` without a call is an ordinary function value of the member's full parameter
 list that keeps `s`, and `s.m(1, ?)` a partial application of it. A member with
@@ -494,25 +496,25 @@ them.
 ### Derived methods
 
 ```agl
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
 
-instance Show[int]
-  def show(self) = "#%{self}"
+instance Display[int]
+  def display(self) = "#%{self}"
 
-def Show::shout(self) -> text = self.show() ++ "!"
+def Display::shout(self) -> text = self.display() ++ "!"
 
-def Show::framed(self, left: text = "<", right: text = ">") -> text =
-  left ++ show(self) ++ right
+def Display::framed(self, left: text = "<", right: text = ">") -> text =
+  left ++ display(self) ++ right
 
-def Show::banner(message: text) -> text = "== " ++ message ++ " =="
+def Display::banner(message: text) -> text = "== " ++ message ++ " =="
 
-def loud[A]{Show[A]}(x: A) -> text = x.shout() ++ x.framed(right = "]")
+def loud[A]{Display[A]}(x: A) -> text = x.shout() ++ x.framed(right = "]")
 
 program def main() -> unit =
   print(loud(7))
-  print(Show::shout(8))
-  print(Show::banner("hi"))
+  print(Display::shout(8))
+  print(Display::banner("hi"))
 ```
 
 `def Trait::f(self, …)` declares a **derived method** of `Trait`: a function with an
@@ -559,7 +561,7 @@ program def main() -> unit =
 ```
 
 A derived method is not injected as a bare name: it is called with dot notation or
-by its qualified path, `Show::shout(x)`, as a function whose type parameters are
+by its qualified path, `Display::shout(x)`, as a function whose type parameters are
 `Self`, those it binds, and its own, in that order, and whose first constraint entry
 is the trait. Its declaration is visible where a method's is
 ([Method selection](functions.md#method-selection)): where its module is reached by an import route.
@@ -567,22 +569,22 @@ is the trait. Its declaration is visible where a method's is
 ### Dot selection
 
 ```agl
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
   def pad(self, width: int = 4) -> text
 
-trait Ord[A] extends Show[A]
+trait Ord[A] extends Display[A]
   def compare(self, other: A) -> int
 
-instance Show[int]
-  def show(self) = "#%{self}"
+instance Display[int]
+  def display(self) = "#%{self}"
   def pad(self, width) = "%{self}:%{width}"
 
 instance Ord[int]
   def compare(self, other) = self - other
 
 def largest[A]{Ord[A]}(x: A, y: A) -> text =
-  if x.compare(y) > 0 => x.pad(2) | else => y.show()
+  if x.compare(y) > 0 => x.pad(2) | else => y.display()
 
 program def main() -> unit =
   print(largest(3, 9))
@@ -594,6 +596,7 @@ value's members ([Member calls](#member-calls)).
 
 **Applicable traits.** For a receiver whose type is `R`, a trait applies when
 
+- the trait is [`Show`](#show), which every type has,
 - the trait is a builtin trait (`Eq`, `Hashable`, `Decodable`) that holds for `R` by
   derivation, by its structure or, for a type variable inside `R`, by a constraint of the
   enclosing declaration (`1.same(1)`, or `x.same(x)` for `x: array[A]` under `{Eq[A]}`,
@@ -602,15 +605,21 @@ value's members ([Member calls](#member-calls)).
   argument, or
 - an [instance](#instances) declared in the using module or a module it depends on has `R`
   as the first argument of its head (every loaded instance, in the entry file and the
-  REPL). A parameterised head covers every instantiation (`instance[A]{Show[A]}
-  Show[array[A]]` applies to `array[int]`).
+  REPL). A parameterised head covers every instantiation (`instance[A]{Display[A]}
+  Display[array[A]]` applies to `array[int]`).
 
 **Candidates.** The candidates are the self-members and the derived methods named `f`
 of the applicable traits that are visible: a derived method where its declaration is
 reached by an import route, a self-member where its trait is. Exactly one candidate is
-selected, and a qualified call (`Show::shout(x)`) selects one. Several are ambiguous:
+selected, and a qualified call (`Display::shout(x)`) selects one. Several are ambiguous:
 two traits, two routes to differently declared methods, or one trait applying to several
 owning enums.
+
+**`Show` comes last.** The methods of [`Show`](#show), its derived methods included
+(`def Show::f(self)`), are candidates only when the receiver has no own method and no other
+trait's method of that name applies. A trait of your own named `Show` does not hide the
+builtin one's method: `x.show()` on a receiver your trait does not apply to selects the
+builtin.
 
 **Enum member receivers.** The receiver is seen first as itself; for an enum member
 record, when the trait does not apply to the record, it is then seen as each owning enum,
@@ -633,7 +642,7 @@ receiver must be annotated. When several traits could apply but not all certainl
 receiver must be annotated too.
 
 **The trait goal.** The method's trait goal is resolved like any constraint: by a given
-of the declaration, also through a supertrait (`y.show()` above), by the
+of the declaration, also through a supertrait (`y.display()` above), by the
 instance matching it, or by explicit evidence. Every argument of the goal must be known:
 a trait argument that no call argument, expected type or evidence fixes is an error.
 
@@ -649,34 +658,34 @@ A concrete receiver reaches the same methods through instances, and its own meth
 win:
 
 ```agl
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
 
 record Point
   x: int
 
-instance Show[int]
-  def show(self) = "#%{self}"
+instance Display[int]
+  def display(self) = "#%{self}"
 
-instance[A]{Show[A]} Show[array[A]]
-  def show(self) = "%{self.map(.show())}"
+instance[A]{Display[A]} Display[array[A]]
+  def display(self) = "%{self.map(.display())}"
 
-instance Show[Point]
-  def show(self) = "(%{self.x})"
+instance Display[Point]
+  def display(self) = "(%{self.x})"
 
-def Show::shout(self) -> text = self.show() ++ "!"
+def Display::shout(self) -> text = self.display() ++ "!"
 
-def Point::show(self) -> text = "own"
+def Point::display(self) -> text = "own"
 
 program def main() -> unit =
   let p = Point(x = 1)
   print([1, 2].shout())
-  print(p.show())
+  print(p.display())
   print(p.shout())
 ```
 
-`p.show()` selects the record's own method; `p.shout()` has no own candidate, so the
-trait level selects `Show::shout` through the instance for `Point`.
+`p.display()` selects the record's own method; `p.shout()` has no own candidate, so the
+trait level selects `Display::shout` through the instance for `Point`.
 
 ## Supertraits
 
@@ -709,13 +718,14 @@ unambiguously.
 
 ## Builtin traits
 
-The host-known traits `Eq`, `Hashable`, and `Decodable` are available bare
+The host-known traits `Eq`, `Hashable`, `Decodable`, and `Show` are available bare
 through the prelude. Their declarations are in `packages/stdlib/src/value.agl`.
 
 A `builtin trait` declaration is identified by its bare name, wherever it is
 declared: the name must be that of a host-known trait, and the declaration must
 match it in parameter count and in the traits its `extends` list resolves to,
-however they are spelled. A builtin trait is declared once per program. All three
+however they are spelled, and in its members. A builtin trait is declared once per
+program. All four
 may appear in a [constraint block](generics.md#constraint-blocks).
 
 `Eq` and `Hashable` are decided from the type alone and cost nothing at run
@@ -732,6 +742,40 @@ value, partial application, or bound method value captures it when made, and
 An `extern def`'s companion receives it as a
 [type descriptor](ffi.md#type-descriptors).
 
+### Show
+
+```agl
+record Point
+  x: int
+
+instance Show[Point]
+  def show(self) = "(%{self.x})"
+
+record Box[T]
+  item: T
+
+instance[T]{Show[T]} Show[Box[T]]
+  def show(self) = "[" ++ self.item.show() ++ "]"
+
+def label[T]{Show[T]}(value: T) -> text = "<" ++ show(value) ++ ">"
+
+program def main() -> unit =
+  print(label(Box(item = Point(x = 1))))
+  print([1, 2].show())
+```
+
+Every type is `Show`. Its member `show` returns the result of the type's
+[instance](#instances) where there is one, and otherwise the value as
+`render(value, pretty = false, quote-strings = false)` writes it. It is called, passed as
+evidence and built into [trait values](#trait-values) like any trait's member.
+
+An instance of `Show` is for every value of one declared type:
+
+- each argument of its head is a declared type applied to distinct type parameters
+  (`Show[Box[T]]`, not `Show[Box[int]]`);
+- its context names only `Show`;
+- a built-in type has no module, so only the module declaring `Show` gives it an instance.
+
 ## Constraint entries
 
 Each entry of a `{…}` constraint block is resolved as a trait application by
@@ -743,6 +787,7 @@ trait works: `Eq[T]`, `value::Eq[T]`, or a renamed import
 Entries are rejected when they name a non-trait, have the wrong number of type
 arguments, repeat, or mention no type parameter of the declaration. A trait may be
 applied to any type over the declaration's parameters (`{Eq[array[T]]}`), and a
-goal is solved by the entry that spells it exactly. A user-trait entry may be named
-(`{shower: Show[T]}`). An `extern def` or `builtin def` may name builtin traits
+goal is solved by the entry that spells it exactly. An entry of a user trait or of
+`Show` may be named (`{shower: Display[T]}`). A written `{Show[T]}` entry is never
+redundant or unnecessary, although every type has `Show`. An `extern def` or `builtin def` may name builtin traits
 only.

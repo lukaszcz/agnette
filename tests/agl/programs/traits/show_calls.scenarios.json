@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "show_is_callable_for_every_type",
+     "expect": {"stdout": "(1,2)\n(3,4)\nred\ngreen\nLight::Red\n(5,6)\nbroken wheel\n[(7,8)]\n[[1]]\n[a]\nPlain(name = \"p\")\ntext\n[1, 2]\ntrue\n1true {\"k\": 1.5}\n[Plain(name = \"r\")]\n<function: int -> int>\n()\n"}}
+  ]
+}

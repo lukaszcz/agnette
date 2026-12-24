@@ -48,7 +48,10 @@ from agnette.agl.semantics.types import (
     EnumType,
     ExceptionType,
     RecordType,
+    TextType,
+    TraitType,
     Type,
+    TypeVarType,
     reroot_type,
     transform_type,
 )
@@ -62,7 +65,7 @@ from agnette.agl.syntax.nodes import (
     static_type_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.typecheck.env import AglTypeError, FunctionSignature
+from agnette.agl.typecheck.env import AglTypeError, FunctionSignature, ParamSpec
 from agnette.agl.zones import ParamZone
 
 
@@ -316,7 +319,16 @@ def _constraints_match(
 
 #: The members each builtin trait with members declares, by name, as their signatures: over
 #: the trait's parameters, led by the constraint on the trait itself. None has a default body.
-BUILTIN_TRAIT_MEMBERS: dict[BuiltinTrait, Mapping[str, FunctionSignature]] = {}
+BUILTIN_TRAIT_MEMBERS: dict[BuiltinTrait, Mapping[str, FunctionSignature]] = {
+    BuiltinTrait.SHOW: {
+        "show": FunctionSignature(
+            params=(ParamSpec("self", TypeVarType("A"), ParamZone.POSITIONAL_ONLY, False),),
+            result=TextType(),
+            type_params=("A",),
+            constraints=(ConstraintSpec(TraitType(BuiltinTrait.SHOW.value, (TypeVarType("A"),))),),
+        )
+    }
+}
 
 
 def check_trait_type_params(

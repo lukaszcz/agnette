@@ -811,6 +811,11 @@ def from_yaml(target, source):
 - **Position.** The descriptors lead the companion's arguments, one per
   `Decodable` entry in block order, before the receiver and the declared
   arguments.
+- **`Show` entries.** A [`Show[T]`](traits.md#show) entry passes, in its place
+  among the descriptors, a function taking a value of the type and returning its
+  text as `show` does: `lines(show_item, items)` for
+  `extern def lines[T]{Show[T]}(items: array[T]) -> text`. Without the entry
+  nothing is passed for it.
 - **Other entries.** `Eq` and `Hashable` entries pass nothing. An extern's
   constraint block may name only builtin traits, never a user trait.
 - **No source form.** There is no attribute to write and no AgL value for a

@@ -114,6 +114,7 @@ __all__ = [
     "IrRaise",
     "IrReturn",
     "IrRenderValue",
+    "IrDerivedEvidence",
     "IrRenderTemplate",
     "IrSequence",
     "IrTypeDescriptor",
@@ -1040,6 +1041,14 @@ class IrIndirectCall:
 
 
 @dataclass(frozen=True, slots=True)
+class IrDerivedEvidence:
+    """The trait value of a trait's derived behaviour: one without members, shared."""
+
+    location: Location
+    nominal: NominalId
+
+
+@dataclass(frozen=True, slots=True)
 class IrPrint:
     """IR host-op: ``print(value)`` — render *value* and write a line to stdout.
 
@@ -1053,12 +1062,17 @@ class IrPrint:
 
 @dataclass(frozen=True, slots=True)
 class IrRenderValue:
-    """IR host-op: ``render(value)`` — render *value* to a text value."""
+    """IR host-op: ``render(value)`` — render *value* to a text value.
+
+    With ``evidence``, a ``Show`` trait value evaluated before *value*, the ``show`` member it
+    holds produces the text instead; derived evidence holds none.
+    """
 
     location: Location
     value: "IrExpr"
     pretty: "IrExpr | None" = None
     quote_strings: "IrExpr | None" = None
+    evidence: "IrExpr | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1356,6 +1370,7 @@ IrExpr = (
     | IrComposeDescriptor
     | IrPrint
     | IrRenderValue
+    | IrDerivedEvidence
     | IrCopyValue
     | IrAsk
     | IrAskRequest

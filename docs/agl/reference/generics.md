@@ -200,7 +200,7 @@ argument and result equalities connect occurrences.
 - **Divergence fixes nothing.** A divergent argument such as `raise …`
   constrains nothing, so `id(raise Abort(message = "x"))` needs result context
   or explicit type arguments.
-- **Unknown types.** Diagnostics show a type not yet known as `_`, as in
+- **Unknown types.** Diagnostics display a type not yet known as `_`, as in
   `array[_]`; `_` cannot be written as a type.
 - **Explicit arguments.** The `::[…]` suffix supplies type arguments, one per
   declared type parameter, in declaration order. On a callee it forms a typed
@@ -339,7 +339,7 @@ descriptors](ffi.md#type-descriptors)).
 
 A **constraint block** `{…}` after a function's type parameters states which
 [traits](traits.md) the function needs of them. Each **entry** applies a trait
-— builtin (`Eq`, `Hashable`, `Decodable`) or user-declared — to a type over
+— builtin (`Eq`, `Hashable`, `Decodable`, `Show`) or user-declared — to a type over
 those parameters:
 
 ```agl
@@ -392,13 +392,13 @@ goal is solved by the entry that spells it exactly, so that entry provides
 The two kinds of entry differ in what they carry and how a caller satisfies
 them:
 
-| | `Eq[T]`, `Hashable[T]` | `Decodable[T]` | User trait, `Show[T]` |
-| --- | --- | --- | --- |
-| Lets the body | compare: `==`, `!=`, `in` | decode: `parse`, `try-parse`, `as`, `as?`, `ask` and `exec` targets | call the trait's members |
-| Evidence | none at run time | the type's wire descriptor | a trait value |
-| A caller satisfies it with | a type that [qualifies](#which-types-are-eq-and-hashable), or its own given | a type with a wire form, or its own given | its own given, an instance, or [explicit evidence](#explicit-evidence) |
-| Entry may be named | no | no | yes |
-| [`::{…}`](#explicit-evidence) entry | must be `_` | must be `_` | an expression, or `_` |
+| | `Eq[T]`, `Hashable[T]` | `Decodable[T]` | `Show[T]` | User trait, `Display[T]` |
+| --- | --- | --- | --- | --- |
+| Lets the body | compare: `==`, `!=`, `in` | decode: `parse`, `try-parse`, `as`, `as?`, `ask` and `exec` targets | call `show` | call the trait's members |
+| Evidence | none at run time | the type's wire descriptor | a trait value | a trait value |
+| A caller satisfies it with | a type that [qualifies](#which-types-are-eq-and-hashable), or its own given | a type with a wire form, or its own given | any type: its own given, an instance, explicit evidence, or derivation | its own given, an instance, or [explicit evidence](#explicit-evidence) |
+| Entry may be named | no | no | yes | yes |
+| [`::{…}`](#explicit-evidence) entry | must be `_` | must be `_` | an expression, or `_` | an expression, or `_` |
 
 **`Eq` and `Hashable` entries.** `Hashable` extends `Eq`, so a `Hashable`
 entry also provides `Eq`. An entry lifts the strict-parametricity restriction
@@ -416,34 +416,36 @@ type, with its supertraits, and its body calls the trait's
 [members](traits.md#calling-a-member) through it:
 
 ```agl
-trait Show[A]
-  def show(x: A) -> text
+trait Display[A]
+  def display(x: A) -> text
 
-def display[A]{Show[A]}(x: A) -> text = show(x)
-def twice[A]{Show[A]}(x: A) -> text = display(x) ++ display(x)
+def describe[A]{Display[A]}(x: A) -> text = display(x)
+def twice[A]{Display[A]}(x: A) -> text = describe(x) ++ describe(x)
 ```
 
-**Named entries.** A user-trait entry may be named, `{shower: Show[T]}`: the
-name is a value of `Show[T]` in the declaration's body and parameter defaults,
-and it cannot repeat a parameter's or another entry's name. An entry of a
-builtin trait cannot be named.
+**Named entries.** A user-trait entry may be named, `{shower: Display[T]}`: the
+name is a value of `Display[T]` in the declaration's body and parameter defaults,
+and it cannot repeat a parameter's or another entry's name. A
+[`Show`](traits.md#show) entry may be named too; one of `Eq`, `Hashable` or
+`Decodable` cannot.
 
 #### Givens and goals
 
 Inside a declaration with a constraint block, a goal is solved in this order:
 
-1. **By a given.** A bare call of a trait's member (`show(x)`) or a reference
-   to it (`xs.map(show)`) resolves through the givens, and a call of a generic
-   function whose own entries a given spells passes the given on (`display(x)`
+1. **By a given.** A bare call of a trait's member (`display(x)`) or a reference
+   to it (`xs.map(display)`) resolves through the givens, and a call of a generic
+   function whose own entries a given spells passes the given on (`describe(x)`
    in `twice` above). A given also provides its trait's supertraits.
-2. **By an instance**, for a user-trait goal no given provides
-   ([instance resolution](traits.md#instance-resolution)). A builtin-trait
-   goal has no instances: it is derived from the type, using the givens for
-   the type parameters it mentions.
+2. **By an instance**, for a user-trait or `Show` goal no given provides
+   ([instance resolution](traits.md#instance-resolution)).
+3. **By derivation**, for a builtin trait: from the type, using the givens for
+   the type parameters it mentions. A [`Show`](traits.md#show) goal that no
+   instance matches is always derived.
 
-A goal that neither solves is a static error. So is a user-trait goal the
-givens provide along two different supertrait paths. A builtin trait's
-evidence is determined by the type, so any path serves.
+A goal that none solves is a static error. So is a user-trait goal the
+givens provide along two different supertrait paths; for a builtin trait the
+first given providing it serves.
 
 The caller of a function with a user-trait entry supplies the value by
 forwarding its own given, by an instance, or with
@@ -493,26 +495,26 @@ hand, instead of leaving it to the caller's givens and visible
 [instances](traits.md#instance-resolution):
 
 ```agl
-trait Show[A]
-  def show(x: A) -> text
+trait Display[A]
+  def display(x: A) -> text
 
 record Item
   name: text
 
-def int-shower(tag: text) -> Show[int] = Show(show = fn(x: int) => tag ++ "%{x}")
-def text-shower(tag: text) -> Show[text] = Show(show = fn(x: text) => tag ++ x)
+def int-shower(tag: text) -> Display[int] = Display(display = fn(x: int) => tag ++ "%{x}")
+def text-shower(tag: text) -> Display[text] = Display(display = fn(x: text) => tag ++ x)
 
-def combine[A, B]{Show[A], Show[B]}(a: A, b: B) -> text = show(a) ++ show(b)
-def Item::label[T]{Show[T]}(self, x: T) -> text = self.name ++ show(x)
+def combine[A, B]{Display[A], Display[B]}(a: A, b: B) -> text = display(a) ++ display(b)
+def Item::label[T]{Display[T]}(self, x: T) -> text = self.name ++ display(x)
 
-def partly[B]{Show[B]}(b: B) -> text =
+def partly[B]{Display[B]}(b: B) -> text =
   combine::[int, B]::{int-shower("a"), _}(1, b)   # _ resolves from partly's given
 
 program def main() -> unit =
   print combine::{int-shower("a"), text-shower("b")}(1, "x")
   print partly::{text-shower("b")}("x")
   let f = combine::{int-shower("a"), text-shower("b")}        # a function value
-  print show::{int-shower("c")}(2)                            # a trait member's own trait is first
+  print display::{int-shower("c")}(2)                            # a trait member's own trait is first
   print Item("n").label::{int-shower("d")}(3)                 # a method call
 ```
 
@@ -522,13 +524,14 @@ program def main() -> unit =
   trait member's own trait comes first, as does the implicit trait entry of a
   [derived method](traits.md#dot-selection).
 - **Entry values.** Each entry is an expression whose value is a trait value
-  of exactly the entry's trait, or `_` to leave that entry to resolution. A
-  builtin trait's entry must be `_`, since its evidence is derived.
+  of exactly the entry's trait, or `_` to leave that entry to resolution. An
+  `Eq`, `Hashable` or `Decodable` entry must be `_`, since its evidence is
+  derived.
 - **Precedence.** Explicit evidence takes precedence over the givens and
   instances.
 - **Checking and inference.** Entries are checked against the constraints with
   any explicit type arguments substituted. They also take part in inference:
-  an entry of type `Show[int]` fixes the parameter it spells to `int`.
+  an entry of type `Display[int]` fixes the parameter it spells to `int`.
 - **Errors.** A count other than the callee's, or `::{…}` on a callee with no
   constraints, is a static error.
 - **Supertrait ambiguity.** An explicit entry settles a

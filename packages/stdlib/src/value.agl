@@ -23,6 +23,14 @@ builtin trait Hashable[A] extends Eq[A]
 builtin trait Decodable[A]
 
 @doc("""
+  Types that can be shown as text. Every type is one: by its own instance, or else as `render`
+  writes it on one line, leaving a top-level string unquoted.
+""")
+builtin trait Show[A]
+  @doc("Return the value as text.")
+  def show(self) -> text
+
+@doc("""
   Render a value as AgL text; `pretty` puts structured values on indented lines and
   `quote-strings` quotes a top-level `text` or `json` string.
 

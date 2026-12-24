@@ -1,0 +1,6 @@
+record Pair[A, B]
+  first: A
+  second: B
+
+instance[T] Show[Pair[T, T]]
+  def show(self) = "pair"

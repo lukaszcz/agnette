@@ -9,40 +9,40 @@ from agnette.agl.semantics.values import IntValue, TextValue
 from tests._agl_helpers import repl_session_with_root
 from tests.test_agl_repl_session import open_session
 
-_SHOW = "trait Show[A]\n  def show(self) -> text"
-_SHOW_INT = 'instance Show[int]\n  def show(self) = "i%{self}"'
-_SHOUT = 'def Show::shout(self) -> text = self.show() ++ "!"'
-_LOUD = "def loud[A]{Show[A]}(x: A) -> text = x.shout()"
+_DISPLAY = "trait Display[A]\n  def display(self) -> text"
+_DISPLAY_INT = 'instance Display[int]\n  def display(self) = "i%{self}"'
+_SHOUT = 'def Display::shout(self) -> text = self.display() ++ "!"'
+_LOUD = "def loud[A]{Display[A]}(x: A) -> text = x.shout()"
 
 
-def _session_with_show() -> ReplSession:
+def _session_with_display() -> ReplSession:
     session = open_session()
-    assert session.eval_entry(_SHOW).ok
-    assert session.eval_entry(_SHOW_INT).ok
+    assert session.eval_entry(_DISPLAY).ok
+    assert session.eval_entry(_DISPLAY_INT).ok
     return session
 
 
 def test_a_derived_method_and_its_caller_are_declared_in_later_entries() -> None:
-    s = _session_with_show()
+    s = _session_with_display()
 
     method = s.eval_entry(_SHOUT)
     caller = s.eval_entry(_LOUD)
     called = s.eval_entry("loud(4)")
-    members = s.eval_entry("def shown[A]{Show[A]}(x: A) -> text = x.show()")
+    members = s.eval_entry("def displayn[A]{Display[A]}(x: A) -> text = x.display()")
 
     assert method.ok, method.diagnostics
     assert caller.ok, caller.diagnostics
     assert called.value == TextValue("i4!")
     assert members.ok, members.diagnostics
-    assert s.eval_entry("shown(5)").value == TextValue("i5")
+    assert s.eval_entry("displayn(5)").value == TextValue("i5")
 
 
 def test_a_redeclared_derived_method_supersedes_the_earlier_one() -> None:
-    s = _session_with_show()
+    s = _session_with_display()
     assert s.eval_entry(_SHOUT).ok
     assert s.eval_entry(_LOUD).ok
 
-    redeclared = s.eval_entry('def Show::shout(self) -> text = "new"')
+    redeclared = s.eval_entry('def Display::shout(self) -> text = "new"')
     refreshed = s.eval_entry(_LOUD)
 
     assert redeclared.ok, redeclared.diagnostics
@@ -51,9 +51,9 @@ def test_a_redeclared_derived_method_supersedes_the_earlier_one() -> None:
 
 
 def test_a_failing_derived_method_entry_leaves_no_declaration() -> None:
-    s = _session_with_show()
+    s = _session_with_display()
 
-    failed = s.eval_entry("def Show::shout(self) -> text = 1")
+    failed = s.eval_entry("def Display::shout(self) -> text = 1")
     method = s.eval_entry(_SHOUT)
     caller = s.eval_entry(_LOUD)
 
@@ -64,10 +64,10 @@ def test_a_failing_derived_method_entry_leaves_no_declaration() -> None:
 
 
 def test_a_redeclared_trait_does_not_inherit_the_derived_methods_of_the_old_one() -> None:
-    s = _session_with_show()
+    s = _session_with_display()
     assert s.eval_entry(_SHOUT).ok
 
-    redeclared = s.eval_entry(_SHOW)
+    redeclared = s.eval_entry(_DISPLAY)
     caller = s.eval_entry(_LOUD)
 
     assert redeclared.ok, redeclared.diagnostics
@@ -75,47 +75,47 @@ def test_a_redeclared_trait_does_not_inherit_the_derived_methods_of_the_old_one(
 
 
 def test_a_constraint_alias_keeps_its_trait_after_redeclaration() -> None:
-    s = _session_with_show()
-    assert s.eval_entry("type Alias[A] = Show[A]").ok
-    assert s.eval_entry("trait Show[A]").ok
+    s = _session_with_display()
+    assert s.eval_entry("type Alias[A] = Display[A]").ok
+    assert s.eval_entry("trait Display[A]").ok
 
-    declared = s.eval_entry("def shown[A]{given: Alias[A]}(x: A) -> text = given.show(x)")
+    declared = s.eval_entry("def displayn[A]{given: Alias[A]}(x: A) -> text = given.display(x)")
 
     assert declared.ok, declared.diagnostics
-    assert s.eval_entry("shown(4)").value == TextValue("i4")
+    assert s.eval_entry("displayn(4)").value == TextValue("i4")
 
 
 def test_a_trait_method_reaches_a_concrete_receiver_through_a_later_instance() -> None:
     s = open_session()
-    assert s.eval_entry(_SHOW).ok
+    assert s.eval_entry(_DISPLAY).ok
     assert s.eval_entry(_SHOUT).ok
 
     before = s.eval_entry("4.shout()")
-    declared = s.eval_entry(_SHOW_INT)
+    declared = s.eval_entry(_DISPLAY_INT)
     after = s.eval_entry("4.shout()")
 
     assert not before.ok
     assert declared.ok, declared.diagnostics
     assert after.value == TextValue("i4!")
-    assert s.eval_entry("4.show()").value == TextValue("i4")
+    assert s.eval_entry("4.display()").value == TextValue("i4")
 
 
 def test_a_redeclared_instance_supersedes_the_earlier_one_for_dot_calls() -> None:
-    s = _session_with_show()
+    s = _session_with_display()
     assert s.eval_entry(_SHOUT).ok
     assert s.eval_entry("let n = 4").ok
 
-    redeclared = s.eval_entry('instance Show[int]\n  def show(self) = "new"')
+    redeclared = s.eval_entry('instance Display[int]\n  def display(self) = "new"')
 
     assert redeclared.ok, redeclared.diagnostics
     assert s.eval_entry("n.shout()").value == TextValue("new!")
 
 
 def test_a_redeclared_trait_hides_the_methods_of_the_old_one_from_concrete_receivers() -> None:
-    s = _session_with_show()
+    s = _session_with_display()
     assert s.eval_entry(_SHOUT).ok
-    assert s.eval_entry(_SHOW).ok
-    assert s.eval_entry(_SHOW_INT).ok
+    assert s.eval_entry(_DISPLAY).ok
+    assert s.eval_entry(_DISPLAY_INT).ok
 
     called = s.eval_entry("4.shout()")
 
@@ -125,36 +125,36 @@ def test_a_redeclared_trait_hides_the_methods_of_the_old_one_from_concrete_recei
 def test_a_redeclared_trait_hides_its_methods_from_concrete_receivers_without_new_instances() -> (
     None
 ):
-    s = _session_with_show()
+    s = _session_with_display()
     assert s.eval_entry(_SHOUT).ok
-    assert s.eval_entry("def g[A]{Show[A]}(x: A) -> text = show(x)").ok
+    assert s.eval_entry("def g[A]{Display[A]}(x: A) -> text = display(x)").ok
     assert s.eval_entry("4.shout()").ok
 
-    assert s.eval_entry("trait Show[A]\n  def other(self) -> text").ok
+    assert s.eval_entry("trait Display[A]\n  def other(self) -> text").ok
 
     assert not s.eval_entry("4.shout()").ok
-    assert not s.eval_entry("1.show()").ok
+    assert not s.eval_entry("1.display()").ok
     assert s.eval_entry("g(1)").value == TextValue("i1")
 
 
 def test_a_record_replacing_a_trait_hides_its_methods_from_concrete_receivers() -> None:
-    s = _session_with_show()
+    s = _session_with_display()
     assert s.eval_entry(_SHOUT).ok
     assert s.eval_entry("def retained(x: int) -> text = x.shout()").ok
     assert s.eval_entry("4.shout()").value == TextValue("i4!")
 
-    record = "record Show\n  value: int"
+    record = "record Display\n  value: int"
     assert s.eval_entry(f"let boom = [1][9]\n{record}").error is not None
     assert s.eval_entry("4.shout()").value == TextValue("i4!")
 
     assert s.eval_entry(record).ok
     assert not s.eval_entry("4.shout()").ok
-    assert not s.eval_entry("4.show()").ok
+    assert not s.eval_entry("4.display()").ok
     assert s.eval_entry("retained(4)").value == TextValue("i4!")
 
-    assert s.eval_entry(_SHOW).ok
-    assert s.eval_entry(_SHOW_INT).ok
-    assert s.eval_entry("4.show()").value == TextValue("i4")
+    assert s.eval_entry(_DISPLAY).ok
+    assert s.eval_entry(_DISPLAY_INT).ok
+    assert s.eval_entry("4.display()").value == TextValue("i4")
     assert not s.eval_entry("4.shout()").ok
 
 
@@ -221,7 +221,7 @@ def test_a_constructor_pattern_through_an_alias_rejects_a_redeclared_nested_reco
 def test_a_failed_entry_declaring_a_trait_leaves_its_methods_unselectable() -> None:
     s = open_session()
 
-    failed = s.eval_entry(f'{_SHOW}\n  def extra(self) -> text\nlet n: int = "x"')
+    failed = s.eval_entry(f'{_DISPLAY}\n  def extra(self) -> text\nlet n: int = "x"')
     called = s.eval_entry("4.extra()")
 
     assert not failed.ok
@@ -258,10 +258,10 @@ def test_trait_dispatchers_survive_an_import_initializer_failure(tmp_path: Path)
 
 def test_a_method_of_a_redeclared_trait_is_selected_only_from_the_new_one() -> None:
     s = open_session()
-    assert s.eval_entry(_SHOW).ok
-    assert s.eval_entry(_SHOW_INT).ok
-    assert s.eval_entry("trait Show[A]\n  def other(self) -> text").ok
+    assert s.eval_entry(_DISPLAY).ok
+    assert s.eval_entry(_DISPLAY_INT).ok
+    assert s.eval_entry("trait Display[A]\n  def other(self) -> text").ok
 
-    old = s.eval_entry("4.show()")
+    old = s.eval_entry("4.display()")
 
     assert not old.ok

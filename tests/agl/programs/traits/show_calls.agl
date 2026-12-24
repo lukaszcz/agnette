@@ -1,0 +1,64 @@
+# Every type can be shown: bare, dotted, qualified and as a function value. An instance
+# replaces the derived text for its own type only.
+record Point
+  x: int
+  y: int
+
+enum Light
+  | Red
+  | Green
+
+exception Broken extends Exception
+  part: text
+
+record Box[T]
+  item: T
+
+record Plain
+  name: text
+
+instance Show[Point]
+  def show(self) = "(%{self.x},%{self.y})"
+
+instance Show[Light]
+  def show(self) =
+    case self of
+      | Red() => "red"
+      | Green() => "green"
+
+instance Show[Broken]
+  def show(self) = "broken %{self.part}"
+
+instance[T]{Show[T]} Show[Box[T]]
+  def show(self) = "[" ++ self.item.show() ++ "]"
+
+def apply[T](f: T -> text, value: T) -> text = f(value)
+
+def generic[T](value: T) -> text = show(value)
+
+def written[T]{Show[T]}(value: T) -> text = value.show()
+
+program def main() -> unit =
+  print(show(Point(1, 2)))
+  print(Point(3, 4).show())
+  let red: Light = Red()
+  let green: Light = Green()
+  print(Show::show(red))
+  print(apply(show, green))
+  # A member record shown as itself has its own text, not its enum's.
+  print(show(Red()))
+  let bound = Point(5, 6).show
+  print(bound())
+  print(Broken("wheel", message = "m").show())
+  print(Box(Point(7, 8)).show())
+  print(Box(Box(1)).show())
+  print(written(Box("a")))
+  print(written(Plain("p")))
+  # Derived text is that of a one-line, unquoted rendering.
+  print(show("text"))
+  print(show([1, 2]))
+  print(show(Plain("q")) == render(Plain("q"), pretty = false, quote-strings = false))
+  print(1.show() ++ true.show() ++ " " ++ {"k": 1.5}.show())
+  print(generic([Plain("r")]))
+  print(show(fn(x: int) => x))
+  print(show(()))

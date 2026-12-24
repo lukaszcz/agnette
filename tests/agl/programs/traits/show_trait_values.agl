@@ -1,0 +1,41 @@
+# `Show` evidence is an ordinary trait value: written and named constraint entries,
+# `::{…}`, trait constructors and derived values, through instances or derivation.
+record Point
+  x: int
+
+instance show-point: Show[Point]
+  def show(self) = "point %{self.x}"
+
+trait Pretty[A] extends Show[A]
+  def pretty(self) -> text = "<" ++ self.show() ++ ">"
+
+instance Pretty[Point]
+
+instance Pretty[bool]
+
+def use[T]{Show[T]}(value: T) -> text = show(value)
+
+def named[T]{s: Show[T]}(value: T) -> text = s.show(value)
+
+def both[T]{Show[T], p: Pretty[T]}(value: T) -> text = show(value) ++ " " ++ p.pretty(value)
+
+def values[T](s: Show[T], value: T) -> text =
+  let f = s.show
+  f(value) ++ " " ++ render(s)
+
+program def main() -> unit =
+  let loud: Show[int] = Show(show = fn(n) => "%{n}!")
+  print(use(Point(1)))
+  print(use::{loud}(2))
+  print(use::{show-point}(Point(3)))
+  print(named(Point(4)))
+  print(named(5))
+  print(named::{loud}(6))
+  print(show-point.show(Point(7)))
+  print(values(show-point, Point(8)))
+  print(values(loud, 9))
+  let derived: Show[int] = Show(show = fn(n) => "#%{n}")
+  print(values(derived, 10))
+  print(both(Point(11)))
+  print(both::{_, _}(true))
+  print(Point(12).pretty())

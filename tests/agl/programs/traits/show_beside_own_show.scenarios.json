@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "the_builtin_dot_method_remains",
+     "expect": {"stdout": "own int\nPoint(x = 2)\nown int\n"}}
+  ]
+}

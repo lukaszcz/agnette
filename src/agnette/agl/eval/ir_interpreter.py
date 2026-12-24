@@ -67,6 +67,7 @@ from agnette.agl.ir.nodes import (
     IrConvert,
     IrCopyValue,
     IrDecode,
+    IrDerivedEvidence,
     IrDirectCall,
     IrExec,
     IrExpr,
@@ -424,6 +425,7 @@ class IrInterpreter:
             source_id for source_id, source in program.sources.items() if source.is_standard_library
         )
         self._descriptors = ValueDescriptors.from_program(program)
+        self._derived_evidence: dict[NominalId, TraitValue] = {}
         self._descriptor_composer = DescriptorComposer(
             program.descriptor_templates, program.nominal_shapes
         )
@@ -2026,7 +2028,16 @@ class IrInterpreter:
                     value=val_expr,
                     pretty=pretty_expr,
                     quote_strings=quote_strings_expr,
+                    evidence=evidence_expr,
                 ):
+                    if evidence_expr is not None:
+                        show = cast(TraitValue, self._eval(evidence_expr)).fields.get("show")
+                        if show is not None:
+                            return self._invoke_crossed_function(
+                                cast(FunctionValue, show),
+                                (self._eval(val_expr),),
+                                node.location,
+                            )
                     pretty = (
                         cast(BoolValue, self._eval(pretty_expr)).value
                         if pretty_expr is not None
@@ -2042,6 +2053,12 @@ class IrInterpreter:
                             self._eval(val_expr), pretty=pretty, quote_strings=quote_strings
                         )
                     )
+
+                case IrDerivedEvidence(nominal=nominal):
+                    derived = self._derived_evidence.get(nominal)
+                    if derived is None:
+                        derived = self._derived_evidence[nominal] = TraitValue(nominal=nominal)
+                    return derived
 
                 case IrCopyValue(kind=kind, value=val_expr):
                     value = self._eval(val_expr)

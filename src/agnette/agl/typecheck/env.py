@@ -58,7 +58,7 @@ from agnette.agl.scope.type_names import (
 )
 from agnette.agl.scope.type_owners import beneath
 from agnette.agl.self_validation import self_validation_enabled
-from agnette.agl.semantics.evidence import DecodableEv, EvidenceTerm
+from agnette.agl.semantics.evidence import DecodableEv, DerivedEv, EvidenceTerm
 from agnette.agl.semantics.instances import heads_overlap
 from agnette.agl.semantics.persistent import PersistentDict
 from agnette.agl.semantics.traits import ConstraintSpec
@@ -772,7 +772,7 @@ def assert_checked_output_closed(
                 term.type
                 for terms in evidence.values()
                 for term in terms
-                if isinstance(term, DecodableEv)
+                if isinstance(term, (DecodableEv, DerivedEv))
             ),
             *(signature.result for signature in function_signatures.values()),
             *(

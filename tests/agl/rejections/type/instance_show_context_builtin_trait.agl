@@ -1,0 +1,5 @@
+record Box[T]
+  item: T
+
+instance[T]{Decodable[T]} Show[Box[T]]
+  def show(self) = "box"

@@ -142,6 +142,7 @@ from agnette.agl.ir.nodes import (
     IrConvert,
     IrCopyValue,
     IrDecode,
+    IrDerivedEvidence,
     IrDirectCall,
     IrExec,
     IrExpr,
@@ -848,7 +849,9 @@ def _leading_operand_count(
             f" arguments but the function has {len(fn_desc.params)} parameters"
         )
     if isinstance(impl, ExternFunctionBody) and not all(
-        isinstance(arg, operands) for arg in arguments[:evidence]
+        isinstance(arg, operands)
+        for index, arg in enumerate(arguments[:evidence])
+        if all(adapted.operand != index for adapted in impl.callables)
     ):
         raise InvalidIrError(
             f"IrDirectCall to function_id={fn_id!r}: each of its {evidence}"
@@ -1417,9 +1420,18 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
             _validate_location(node.location, ctx)
             _validate_expr(val, ctx)
 
-        case IrRenderValue(value=val, pretty=pretty, quote_strings=quote_strings):
+        case IrDerivedEvidence(nominal=nominal):
+            _validate_location(node.location, ctx)
+            if ctx.deep:
+                _check_record_nominal(nominal, ctx, "IrDerivedEvidence")
+
+        case IrRenderValue(
+            value=val, pretty=pretty, quote_strings=quote_strings, evidence=evidence
+        ):
             _validate_location(node.location, ctx)
             _validate_expr(val, ctx)
+            if evidence is not None:
+                _validate_expr(evidence, ctx)
             if pretty is not None:
                 _validate_expr(pretty, ctx)
             if quote_strings is not None:
@@ -1985,7 +1997,7 @@ def _check_term(term: TypeTerm, arity: int | None, ctx: _Context, *, display: bo
 
 
 def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:
-    """Deep tier: an extern's result is well formed and its leaves name evidence operands."""
+    """Deep tier: an extern's result is well formed; its leaves and callables name operands."""
     _check_term(extern.result, len(extern.result_leaves), ctx)
     for operand in extern.result_leaves:
         if operand is not None and operand >= extern.evidence_count:
@@ -1993,6 +2005,13 @@ def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:
                 f"extern {extern.name!r} resolves a result leaf by operand {operand}"
                 f" but takes {extern.evidence_count} evidence operands"
             )
+    for adapted in extern.callables:
+        if adapted.operand >= extern.evidence_count:
+            raise InvalidIrError(
+                f"extern {extern.name!r} adapts operand {adapted.operand}"
+                f" but takes {extern.evidence_count} evidence operands"
+            )
+        _validate_expr(adapted.closure, ctx)
 
 
 def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> None:

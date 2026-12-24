@@ -1,0 +1,3 @@
+# Built-in types have no module of their own, so only the trait's module gives them instances.
+instance Show[int]
+  def show(self) = "int"

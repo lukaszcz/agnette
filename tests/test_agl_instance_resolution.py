@@ -9,6 +9,7 @@ from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.semantics.evidence import InstanceEv, evidence_term, instance_decls, instance_reads
 from agnette.agl.semantics.instances import head_covers_receiver, match_head
 from agnette.agl.semantics.traits import (
+    DERIVED,
     NO_GIVENS,
     ConstraintSpec,
     GoalFailure,
@@ -26,6 +27,7 @@ from agnette.agl.semantics.type_table import (
     create_seeded_type_table,
 )
 from agnette.agl.semantics.types import (
+    AliasRef,
     ArrayType,
     BoolType,
     DictType,
@@ -35,8 +37,9 @@ from agnette.agl.semantics.types import (
     TraitType,
     Type,
     TypeVarType,
+    with_aliases,
 )
-from agnette.agl.typecheck.instances import head_home
+from agnette.agl.typecheck.instances import applies_to_distinct_variables, head_home
 
 A, B = TypeVarType("A"), TypeVarType("B")
 _IDS = count(9000)
@@ -241,3 +244,43 @@ def test_a_builtin_traits_home_is_the_module_declaring_it() -> None:
     table.bind_builtin_trait(TraitBinding(next(_IDS), (_OTHER, (), "Eq"), BuiltinTrait.EQ))
 
     assert head_home(equality, table) == _OTHER
+
+
+class TestDerivedLast:
+    """A trait every type has: derivation answers only where no instance does."""
+
+    def test_a_type_without_an_instance_is_derived(self) -> None:
+        table = create_seeded_type_table()
+        goal = table.builtin_trait(BuiltinTrait.SHOW, (ArrayType(IntType()),))
+        assert solve_goal(goal, table, NO_GIVENS) == DERIVED
+
+    def test_an_instance_whose_context_fails_is_not_derived(self) -> None:
+        table = create_seeded_type_table()
+        show = table.traits_by_id()[table.builtin_trait(BuiltinTrait.SHOW).decl_id]
+        named = _trait(table, "Named")
+        _instance(table, show, ArrayType(A), params=("A",), context=(named.handle((A,)),))
+
+        solved = solve_goal(show.handle((ArrayType(IntType()),)), table, NO_GIVENS)
+
+        assert isinstance(solved, Unsolved)
+
+
+class TestWholeTypeHeads:
+    """A builtin trait's instance is for every value of one declared type."""
+
+    @staticmethod
+    def _through_alias(*arguments: Type) -> Type:
+        alias = AliasRef("Boxes", ENTRY_ID, (), 1, arguments)
+        return with_aliases(ArrayType(ArrayType(IntType())), (alias,))
+
+    def test_an_alias_answers_for_the_arguments_it_is_applied_to(self) -> None:
+        assert applies_to_distinct_variables(self._through_alias())
+        assert applies_to_distinct_variables(self._through_alias(A, B))
+        assert not applies_to_distinct_variables(self._through_alias(A, A))
+        assert not applies_to_distinct_variables(self._through_alias(IntType()))
+
+    def test_without_an_alias_the_type_answers(self) -> None:
+        assert applies_to_distinct_variables(DictType(A, B))
+        assert applies_to_distinct_variables(TextType())
+        assert not applies_to_distinct_variables(ArrayType(IntType()))
+        assert not applies_to_distinct_variables(A)

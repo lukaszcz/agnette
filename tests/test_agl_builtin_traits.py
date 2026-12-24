@@ -21,7 +21,7 @@ def test_builtin_trait_is_spelled_by_its_name(trait: BuiltinTrait) -> None:
     assert BuiltinTrait.named(trait.value) is trait
 
 
-@pytest.mark.parametrize("name", ["Show", "eq", ""])
+@pytest.mark.parametrize("name", ["show", "eq", ""])
 def test_unknown_name_is_no_builtin_trait(name: str) -> None:
     assert BuiltinTrait.named(name) is None
 

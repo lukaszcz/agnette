@@ -1,0 +1,8 @@
+trait Named[A]
+  def name(self) -> text
+
+record Box[T]
+  item: T
+
+instance[T]{Named[T]} Show[Box[T]]
+  def show(self) = self.item.name()

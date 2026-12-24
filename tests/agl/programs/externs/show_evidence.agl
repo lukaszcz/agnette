@@ -1,0 +1,24 @@
+# A written `Show[T]` entry hands the companion a callable rendering a `T`: through the
+# caller's instance or the derived text.
+record Point
+  x: int
+
+instance Show[Point]
+  def show(self) = "point %{self.x}"
+
+extern def lines[T]{Show[T]}(values: array[T]) -> text
+
+extern def pair[K, V]{Show[K], s: Show[V], Decodable[K]}(key: K, value: V) -> text
+
+extern def plain[T](value: T) -> int
+
+def relay[T]{Show[T]}(values: array[T]) -> text = lines(values)
+
+program def main() -> unit =
+  print(lines([Point(1), Point(2)]))
+  print(relay([Point(3)]))
+  print(lines(["a", "b"]))
+  print(pair(1, Point(4)))
+  let f: array[int] -> text = lines
+  print(f([5]))
+  print(plain(Point(6)))

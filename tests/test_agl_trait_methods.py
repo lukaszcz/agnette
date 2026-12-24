@@ -13,8 +13,8 @@ from agnette.agl.typecheck.env import AglTypeError, CheckedModule
 from tests.agl.module_graph import check_resolved, resolve_and_check_entry, resolve_inline_entry
 
 _TRAITS = """\
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
   def label(x: A) -> text
 
 trait Convert[A, B]
@@ -50,20 +50,20 @@ def _selection(checked: CheckedModule, field: str) -> MethodDef:
 
 
 def test_a_derived_method_scheme_leads_with_self_and_the_trait() -> None:
-    checked = _checked("def Show::shout(self, times: int) -> text = self.show()\n")
+    checked = _checked("def Display::shout(self, times: int) -> text = self.display()\n")
 
     (method,) = checked.type_env.type_table.derived_methods(
-        _trait(checked, "Show").decl_id, "shout"
+        _trait(checked, "Display").decl_id, "shout"
     )
     signature = checked.type_env.function_signature_of(method.decl_node_id)
 
-    assert method.scope_path == ("Show",)
+    assert method.scope_path == ("Display",)
     assert method.receiver_type_param_arity == 1
-    assert method.trait_owner == _trait(checked, "Show").decl_id
+    assert method.trait_owner == _trait(checked, "Display").decl_id
     assert signature.type_params == ("Self",)
     assert signature.params[0].type == TypeVarType("Self")
     assert [spec.trait.type_args for spec in signature.constraints] == [(TypeVarType("Self"),)]
-    assert signature.constraints[0].trait.name == "Show"
+    assert signature.constraints[0].trait.name == "Display"
 
 
 def test_a_derived_method_binds_the_other_trait_parameters_positionally() -> None:
@@ -95,32 +95,35 @@ def test_a_wildcard_slot_is_a_private_parameter_of_the_trait_entry() -> None:
 
 def test_a_module_checked_alone_registers_its_derived_methods() -> None:
     checked = check_resolved(
-        resolve_inline_entry(_TRAITS + "def Show::shout(self) -> text = self.show()\n")
+        resolve_inline_entry(_TRAITS + "def Display::shout(self) -> text = self.display()\n")
     )
 
-    methods = checked.type_env.type_table.derived_methods(_trait(checked, "Show").decl_id, "shout")
+    methods = checked.type_env.type_table.derived_methods(
+        _trait(checked, "Display").decl_id, "shout"
+    )
 
     assert [method.name for method in methods] == ["shout"]
 
 
 def test_a_derived_method_without_self_is_no_method() -> None:
-    checked = _checked("def Show::banner(text: text) -> text = text\n")
+    checked = _checked("def Display::banner(text: text) -> text = text\n")
 
     assert (
-        checked.type_env.type_table.derived_methods(_trait(checked, "Show").decl_id, "banner") == ()
+        checked.type_env.type_table.derived_methods(_trait(checked, "Display").decl_id, "banner")
+        == ()
     )
 
 
-@pytest.mark.parametrize("name", ["shout", "show"])
+@pytest.mark.parametrize("name", ["shout", "display"])
 def test_dot_selection_on_a_type_variable_publishes_the_trait_method(name: str) -> None:
     checked = _checked(
-        "def Show::shout(self) -> text = self.show()\n"
-        f"def go[A]{{Show[A]}}(x: A) -> text = x.{name}()\n"
+        "def Display::shout(self) -> text = self.display()\n"
+        f"def go[A]{{Display[A]}}(x: A) -> text = x.{name}()\n"
     )
 
     method = _selection(checked, name)
 
-    assert method.scope_path == ("Show",)
+    assert method.scope_path == ("Display",)
     assert method.name == name
     assert method.receiver_type_param_arity == 1
     assert method.signature.params[0] == TypeVarType("Self" if name == "shout" else "A")
@@ -158,11 +161,11 @@ def test_uniform_or_annotated_generic_recursion_in_a_derived_method_is_accepted(
 
 def test_a_supertrait_method_is_selected_through_a_subtrait_given() -> None:
     checked = _checked(
-        "trait Ord[A] extends Show[A]\n  def compare(self, other: A) -> int\n"
-        "def go[A]{Ord[A]}(x: A) -> text = x.show()\n"
+        "trait Ord[A] extends Display[A]\n  def compare(self, other: A) -> int\n"
+        "def go[A]{Ord[A]}(x: A) -> text = x.display()\n"
     )
 
-    assert _selection(checked, "show").scope_path == ("Show",)
+    assert _selection(checked, "display").scope_path == ("Display",)
 
 
 @pytest.mark.parametrize(
@@ -184,15 +187,15 @@ def test_an_unsolved_wildcard_slot_is_reported_without_its_private_name() -> Non
     assert "__method_type_slot" not in str(raised.value)
 
 
-_SHOWN_TRAIT = """\
-trait Show[A]
-  def show(self) -> text
+_DISPLAYN_TRAIT = """\
+trait Display[A]
+  def display(self) -> text
 
 """
 
-_SHOWN = """\
-instance Show[int]
-  def show(self) = "i"
+_DISPLAYN = """\
+instance Display[int]
+  def display(self) = "i"
 
 record Point
   x: int
@@ -201,49 +204,49 @@ enum Shape
   | Circle(r: int)
   | Square(side: int)
 
-instance Show[Shape]
-  def show(self) = "shape"
+instance Display[Shape]
+  def display(self) = "shape"
 
-def Show::shout(self) -> text = self.show()
+def Display::shout(self) -> text = self.display()
 """
 
 
-@pytest.mark.parametrize("name", ["shout", "show"])
+@pytest.mark.parametrize("name", ["shout", "display"])
 def test_dot_selection_on_a_concrete_receiver_publishes_the_trait_method(name: str) -> None:
-    checked = _checked_shown(_SHOWN + f"def go(x: int) -> text = x.{name}()\n")
+    checked = _checked_displayn(_DISPLAYN + f"def go(x: int) -> text = x.{name}()\n")
 
     method = _selection(checked, name)
 
-    assert method.trait_owner == _trait(checked, "Show").decl_id
+    assert method.trait_owner == _trait(checked, "Display").decl_id
     assert method.name == name
 
 
 def test_a_member_record_widens_to_the_enum_with_the_instance() -> None:
-    checked = _checked_shown(_SHOWN + "def go(c: Shape::Circle) -> text = c.show()\n")
+    checked = _checked_displayn(_DISPLAYN + "def go(c: Shape::Circle) -> text = c.display()\n")
 
-    assert _selection(checked, "show").trait_owner == _trait(checked, "Show").decl_id
+    assert _selection(checked, "display").trait_owner == _trait(checked, "Display").decl_id
 
 
 def test_a_receiver_without_an_instance_names_the_trait_and_the_type() -> None:
     with pytest.raises(AglTypeError) as raised:
-        _checked_shown(_SHOWN + "def go(p: Point) -> text = p.show()\n")
+        _checked_displayn(_DISPLAYN + "def go(p: Point) -> text = p.display()\n")
 
     message = str(raised.value)
-    assert all(needle in message for needle in ("no instance", "Show", "Point"))
+    assert all(needle in message for needle in ("no instance", "Display", "Point"))
 
 
 def test_an_instance_head_must_match_the_receivers_type_not_only_its_constructor() -> None:
     with pytest.raises(AglTypeError):
-        _checked_shown(_SHOWN + "def go(xs: array[text]) -> text = xs.show()\n")
+        _checked_displayn(_DISPLAYN + "def go(xs: array[text]) -> text = xs.display()\n")
 
 
 def test_a_polymorphic_instance_head_applies_to_every_instantiation() -> None:
-    checked = _checked_shown(
-        _SHOWN + 'instance[A]{Show[A]} Show[array[A]]\n  def show(self) = "a"\n'
-        "def go(xs: array[int]) -> text = xs.show()\n"
+    checked = _checked_displayn(
+        _DISPLAYN + 'instance[A]{Display[A]} Display[array[A]]\n  def display(self) = "a"\n'
+        "def go(xs: array[int]) -> text = xs.display()\n"
     )
 
-    assert _selection(checked, "show").trait_owner == _trait(checked, "Show").decl_id
+    assert _selection(checked, "display").trait_owner == _trait(checked, "Display").decl_id
 
 
 def test_dot_selection_respects_a_shared_receiver_inference_variable() -> None:
@@ -276,5 +279,5 @@ def go() -> int = empty_pair().pick(Pair([1], [2]))
     assert _selection(checked, "pick").trait_owner == _trait(checked, "Same").decl_id
 
 
-def _checked_shown(source: str) -> CheckedModule:
-    return resolve_and_check_entry(_SHOWN_TRAIT + source)
+def _checked_displayn(source: str) -> CheckedModule:
+    return resolve_and_check_entry(_DISPLAYN_TRAIT + source)

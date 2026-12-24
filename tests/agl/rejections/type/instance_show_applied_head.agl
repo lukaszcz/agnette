@@ -1,0 +1,6 @@
+# A `Show` instance is for every value of a declared type, not one application of it.
+record Box[T]
+  item: T
+
+instance Show[Box[int]]
+  def show(self) = "box"

@@ -6223,7 +6223,8 @@ class _Checker:
         the trait level applies: a method of a trait that applies to the receiver
         (:meth:`_applicable_trait_methods`) — by a given or an instance for a user
         trait, by derivation for a builtin one — selected on the receiver itself or, for a
-        member record, widened to an owning enum.
+        member record, widened to an owning enum. Implied traits form a last level
+        (:meth:`_select_trait_methods`).
         """
         if isinstance(obj_type, TraitType):
             member = self._select_trait_member(obj_type, name, span)
@@ -6263,11 +6264,7 @@ class _Checker:
         # No visible candidate on the own level: the trait level may still apply.
         trait_candidates = self._trait_methods_named(name)
         visible_trait_methods = self._visible_methods(trait_candidates)
-        applicable = self._prefer_declaring_enum(
-            obj_type,
-            self._applicable_trait_methods(obj_type, visible_trait_methods),
-            _widening_enum_id,
-        )
+        applicable = self._select_trait_methods(obj_type, visible_trait_methods)
         if len(applicable) == 1:
             return applicable[0]
         if applicable and not all(selected.definite for selected in applicable):
@@ -6314,6 +6311,32 @@ class _Checker:
         if self._applicable_trait_methods(obj_type, hidden):
             raise not_visible
         raise _no_member(obj_type, name, span)
+
+    def _select_trait_methods(
+        self, obj_type: Type, methods: tuple[MethodDef, ...]
+    ) -> tuple[_SelectedMethod, ...]:
+        """Select the trait *methods* applying to *obj_type*, an implied trait's last.
+
+        A method of an implied trait is considered only when no other one applies.
+        """
+        table = self._env.type_table
+        traits = table.traits_by_id()
+
+        def implied(method: MethodDef) -> bool:
+            kind = traits[_owning_trait(method)].builtin
+            return kind is not None and kind.implied
+
+        for level in (False, True):
+            selected = self._prefer_declaring_enum(
+                obj_type,
+                self._applicable_trait_methods(
+                    obj_type, tuple(method for method in methods if implied(method) is level)
+                ),
+                _widening_enum_id,
+            )
+            if selected:
+                break
+        return selected
 
     def _trait_methods_named(self, name: str) -> tuple[MethodDef, ...]:
         """Return every method named *name* of a current trait: derived and self-members alike."""
