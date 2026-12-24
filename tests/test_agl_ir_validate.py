@@ -76,6 +76,7 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
+    IrTypeTerm,
     IrTypeDescriptor,
     UseDefault,
 )
@@ -104,6 +105,7 @@ from agnette.agl.ir.type_terms import (
     RecordShape,
     ScalarTerm,
     TypeTerm,
+    UnitTerm,
     UnknownTerm,
 )
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
@@ -3060,3 +3062,9 @@ class TestValidatedModules:
 
         with pytest.raises(InvalidIrError, match="function_symbol"):
             validate_ir(program, validated_modules=frozenset({MOD_B}))
+
+
+@pytest.mark.parametrize("deep", [False, True])
+def test_type_term_with_known_leaves_is_valid(deep: bool) -> None:
+    unit = UnitTerm()
+    validate_ir(_make_program(initializers=(IrTypeTerm(LOC, unit, unit, (_int(),)),)), deep=deep)

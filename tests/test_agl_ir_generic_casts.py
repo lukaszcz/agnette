@@ -51,7 +51,6 @@ def test_functions_without_generic_casts_take_no_type_terms() -> None:
 def test_type_terms_must_be_well_formed(term: NominalTerm | ParamTerm) -> None:
     program = lower_ir(_GENERIC)
     (node, *_) = program_nodes(program, IrTypeTerm)
-    validate_ir(program, deep=False)
     validate_ir(program, deep=True)
     object.__setattr__(node, "term", term)
 
