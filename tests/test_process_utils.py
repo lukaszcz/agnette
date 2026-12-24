@@ -40,26 +40,11 @@ from tests._proc_helpers import (
     SLEEP_UNTIL_SIGNALLED_SNIPPET,
     process_alive,
     signal_when_sleeping_script,
+    wait_for_path,
+    wait_until,
+    wait_until_dead,
 )
-
-
-def _wait_until_dead(pid: int, *, timeout: float = 5.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not process_alive(pid):
-            return True
-        time.sleep(0.01)
-    return False
-
-
-def _wait_for_file(path: Path, *, timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if path.exists():
-            return
-        time.sleep(0.005)
-    raise AssertionError(f"{path.name} was never created")
-
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 
 # ---------------------------------------------------------------------------
 # exit_for_command_failure / spawn_error_message
@@ -286,9 +271,9 @@ class TestTerminateProcess:
 
 
 def test_kill_group_signals_a_group_by_id_and_reports_whether_it_existed() -> None:
-    proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    proc = subprocess.Popen(["sleep", str(OUTLIVES_DEADLOCK)], start_new_session=True)
     assert kill_group(proc.pid)
-    proc.wait(timeout=5)
+    proc.wait(timeout=DEADLOCK_TIMEOUT)
     assert not kill_group(proc.pid)
 
 
@@ -442,7 +427,10 @@ class TestKillProcessGroup:
     def test_sends_sigkill_to_group_when_process_already_exited(self, tmp_path: Path) -> None:
         """When the main process has already exited, still kill orphaned group members."""
         child_pid_file = tmp_path / "child.pid"
-        script = '#!/bin/bash\n(sleep 30) &\nprintf "%s\\n" "$!" > "' + str(child_pid_file) + '"\n'
+        script = (
+            f"#!/bin/bash\n(sleep {OUTLIVES_DEADLOCK}) &\n"
+            f'printf "%s\\n" "$!" > "{child_pid_file}"\n'
+        )
         script_file = tmp_path / "parent.sh"
         script_file.write_text(script)
         script_file.chmod(script_file.stat().st_mode | 0o111)
@@ -464,7 +452,7 @@ class TestKillProcessGroup:
         try:
             kill_process_group(proc)
 
-            assert _wait_until_dead(child_pid), "orphaned group member survived teardown"
+            wait_until_dead(child_pid)
         finally:
             try:
                 os.kill(child_pid, signal.SIGKILL)
@@ -486,7 +474,7 @@ class TestKillProcessGroup:
             "import os, signal, sys, time\n"
             "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
             "open(sys.argv[1], 'w').close()\n"
-            "time.sleep(60)\n"
+            f"time.sleep({OUTLIVES_DEADLOCK})\n"
         )
         leader_source = (
             "import os, signal, subprocess, sys, time\n"
@@ -516,7 +504,7 @@ class TestKillProcessGroup:
         try:
             # Once the leader is ready its SIGTERM handler is installed and the
             # straggler is already ignoring SIGTERM — no timing assumptions left.
-            _wait_for_file(leader_ready)
+            wait_for_path(leader_ready)
             child_pid = int(child_pid_file.read_text().strip())
             assert proc.poll() is None
             assert process_alive(child_pid)
@@ -524,7 +512,7 @@ class TestKillProcessGroup:
             kill_process_group(proc)
 
             assert not process_alive(proc.pid)
-            assert _wait_until_dead(child_pid), "straggler survived process-group teardown"
+            wait_until_dead(child_pid)
         finally:
             for pid in (child_pid, proc.pid):
                 if pid > 0:
@@ -848,34 +836,42 @@ class TestRunCaptureResultCapturedBytes:
             result.stdout.text()
         assert exc_info.value.start == 2
 
-    def test_truncated_stream_drops_only_incomplete_trailing_sequence(self) -> None:
+    def test_truncated_stream_drops_only_incomplete_trailing_sequence(
+        self, pass_time: Callable[[float], None]
+    ) -> None:
         script = (
-            "import sys, time\n"
-            "print('initial')\n"
-            "sys.stdout.flush()\n"
-            'sys.stdout.buffer.write(b"\\xc3")\n'
-            "sys.stdout.buffer.flush()\n"
-            "time.sleep(60)\n"
+            f'import os, time\nos.write(1, b"initial\\n\\xc3")\ntime.sleep({OUTLIVES_DEADLOCK})\n'
         )
         result = run_capture_result(
             [sys.executable, "-c", script],
-            idle_timeout=0.3,
+            stdout_callback=lambda _text: pass_time(DEADLOCK_TIMEOUT),
+            idle_timeout=DEADLOCK_TIMEOUT,
         )
         assert result.timed_out is True
         assert result.stdout.truncated is True
         assert result.stdout.text() == "initial\n"
 
-    def test_completed_stream_remains_untruncated_after_an_idle_timeout(self) -> None:
+    def test_completed_stream_remains_untruncated_after_an_idle_timeout(
+        self, pass_time: Callable[[float], None]
+    ) -> None:
         script = (
-            "import os, sys, time\n"
-            'sys.stdout.buffer.write(b"\\xc3")\n'
-            "sys.stdout.buffer.flush()\n"
-            "os.close(sys.stdout.fileno())\n"
-            "time.sleep(60)\n"
+            "import os, time\n"
+            'os.write(1, b"\\xc3")\n'
+            "os.close(1)\n"
+            'os.write(2, b"closed")\n'
+            f"time.sleep({OUTLIVES_DEADLOCK})\n"
         )
+        threads = threading.active_count()
+
+        def idle_once_stdout_is_read(_text: str) -> None:
+            # Only the reader of stderr is left.
+            wait_until(lambda: threading.active_count() == threads + 1, "stdout's reader is done")
+            pass_time(DEADLOCK_TIMEOUT)
+
         result = run_capture_result(
             [sys.executable, "-c", script],
-            idle_timeout=0.3,
+            stderr_callback=idle_once_stdout_is_read,
+            idle_timeout=DEADLOCK_TIMEOUT,
         )
 
         assert result.timed_out is True
@@ -950,7 +946,7 @@ class TestTerminationSignalsReachCleanup:
 
     @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
     def test_a_registered_cleanup_command_receives_a_termination_signal(
-        self, tmp_path: Path, signum: signal.Signals
+        self, tmp_path: Path, unhurried_cleanup: None, signum: signal.Signals
     ) -> None:
         pid_file, record = tmp_path / "pid", tmp_path / "record"
         with pytest.raises(KeyboardInterrupt):
@@ -959,7 +955,7 @@ class TestTerminationSignalsReachCleanup:
                 interrupt_cleanup_cmd=_liveness_record(pid_file, record),
             )
         assert record.read_text(encoding="utf-8") == "alive\n"
-        assert _wait_until_dead(int(pid_file.read_text(encoding="utf-8")))
+        wait_until_dead(int(pid_file.read_text(encoding="utf-8")))
 
     @pytest.mark.parametrize("cleanup", [None, ["true"]])
     def test_termination_signals_are_caught_only_for_a_cleanup_command(
@@ -988,7 +984,7 @@ def _signalling_child(pid_file: Path, signum: int) -> list[str]:
         "-c",
         f'echo $$ > "{pid_file}"\n'
         + signal_when_sleeping_script(os.getpid(), signum)
-        + "exec sleep 60\n",
+        + f"exec sleep {OUTLIVES_DEADLOCK}\n",
     ]
 
 
@@ -1015,26 +1011,22 @@ _INTERRUPTIBLE_RUNS = [
 
 @pytest.mark.parametrize("run", _INTERRUPTIBLE_RUNS)
 def test_an_interrupt_runs_the_cleanup_command_before_stopping_the_child(
-    tmp_path: Path, default_sigint: None, run: Callable[[list[str], list[str]], object]
+    tmp_path: Path,
+    default_sigint: None,
+    unhurried_cleanup: None,
+    run: Callable[[list[str], list[str]], object],
 ) -> None:
     """Whoever interrupted us may SIGKILL before teardown ends: cleanup must get out first."""
     pid_file, record = tmp_path / "pid", tmp_path / "record"
     with pytest.raises(KeyboardInterrupt):
         run(_signalling_child(pid_file, signal.SIGINT), _liveness_record(pid_file, record))
     assert record.read_text(encoding="utf-8") == "alive\n"
-    assert _wait_until_dead(int(pid_file.read_text(encoding="utf-8")))
+    wait_until_dead(int(pid_file.read_text(encoding="utf-8")))
 
 
 def test_a_process_out_of_time_still_runs_the_cleanup_command(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, unhurried_cleanup: None
 ) -> None:
-    run = subprocess.run
-
-    def unhurried(cmd: list[str], *, timeout: float, **kwargs: Any) -> object:
-        """Stretch the time the command is given, if any, past any load of the machine."""
-        return run(cmd, timeout=timeout * 1000, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", unhurried)
     record = tmp_path / "record"
     child = subprocess.Popen(["sleep", "60"], start_new_session=True)
     end_subprocesses_by(time.monotonic())
@@ -1073,4 +1065,4 @@ def test_a_cleanup_timeout_warns_and_still_stops_the_child(
             interrupt_cleanup_cmd=cleanup,
         )
     assert scope in capsys.readouterr().err
-    assert _wait_until_dead(int(pid_file.read_text(encoding="utf-8")))
+    wait_until_dead(int(pid_file.read_text(encoding="utf-8")))

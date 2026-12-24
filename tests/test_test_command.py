@@ -26,9 +26,8 @@ from agnette.agl.syntax.spans import SourceId
 from tests._agl_helpers import write_sandbox_home
 from tests._agl_testing_helpers import fake_claude
 from tests._package_helpers import write_file, write_installed_package
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.isolated_runner import run_callable
-
-_RUN_TIMEOUT = 90.0
 
 _PASSING = """\
 import std/test::*
@@ -101,7 +100,7 @@ def _forking(tmp_path: Path, *argv: str) -> Ran:
         _scenario,
         workdir,
         {"argv": list(argv), "cwd": os.getcwd()},
-        timeout=_RUN_TIMEOUT,
+        timeout=DEADLOCK_TIMEOUT,
     )
     code, out, err = result.value
     return Ran(code, out, err)
@@ -687,7 +686,9 @@ def test_closed_standard_descriptors_do_not_disturb_a_run(demo: Path, closing: s
     )
     command = [sys.executable, "-c", "from agnette.agm.main import main; main()", "test"]
 
-    ran = subprocess.run(["sh", "-c", f'exec "$@" {closing}', "sh", *command], timeout=_RUN_TIMEOUT)
+    ran = subprocess.run(
+        ["sh", "-c", f'exec "$@" {closing}', "sh", *command], timeout=DEADLOCK_TIMEOUT
+    )
 
     assert ran.returncode == 0
 

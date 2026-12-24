@@ -19,6 +19,7 @@ from agnette.agl.runtime.externs import (
 )
 from agnette.agl.semantics.values import IntValue, IrClosureValue, Value
 from tests._agl_helpers import ANY_RETURN
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.ir_harness import (
     evaluate_ir_raises_with_externs,
     evaluate_ir_with_externs,
@@ -171,7 +172,7 @@ def test_shared_registry_keeps_interpreter_callback_windows_independent() -> Non
             )
         )
         worker.start()
-        assert second_started.wait(timeout=5)
+        assert second_started.wait(timeout=DEADLOCK_TIMEOUT)
         first_result = first_proxy(2)
         worker.join()
         return first_result

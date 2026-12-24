@@ -31,6 +31,7 @@ from agnette.packages.record import RECORD_NAME, read_record, write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
 from tests._package_helpers import install_directory, write_installed_package
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _STD = semver.Version.parse(AGM_VERSION)
@@ -566,7 +567,7 @@ def _prime(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _change_ctime(path: Path, step: Callable[[], object]) -> None:
     """Run *step* until it has moved *path*'s ctime, which a coarse clock may not at first."""
     before = path.lstat().st_ctime_ns
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + DEADLOCK_TIMEOUT
     while True:
         step()
         if path.lstat().st_ctime_ns != before:

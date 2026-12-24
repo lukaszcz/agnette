@@ -11,6 +11,7 @@ import coverage
 import pytest
 
 from tests._coverage_signals import make_coverage_signal_safe
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 
 def _poll() -> None:
@@ -37,7 +38,7 @@ def test_a_handler_interrupting_the_lock_holder_takes_the_lock(
 
     def handler(*_: object) -> None:
         for lock in (collector.data_lock, tracer.lock):
-            taken.append(lock.acquire(timeout=5))
+            taken.append(lock.acquire(timeout=DEADLOCK_TIMEOUT))
             lock.release()
 
     previous = signal.signal(signal.SIGUSR1, handler)

@@ -49,7 +49,8 @@ from tests._git_helpers import clone_with_fork_remote
 from tests._help_helpers import assert_lists_execution_options, execution_options_is_last
 from tests._http_helpers import loopback_server
 from tests._package_helpers import write_installed_package, write_python_package
-from tests._proc_helpers import wait_for_path
+from tests._proc_helpers import wait_for_path, wait_until
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.conftest import InstallerGuard
 
 
@@ -521,14 +522,14 @@ def run_agm(
                     start_new_session=True,
                 ) as child:
                     try:
-                        child.communicate(input, timeout=_agm_zygote.COMMAND_TIMEOUT)
+                        child.communicate(input, timeout=DEADLOCK_TIMEOUT)
                     except subprocess.TimeoutExpired:
                         _zygote.kill_process_tree(child.pid)
                         child.communicate()
                         out.seek(0)
                         err.seek(0)
                         raise subprocess.TimeoutExpired(
-                            argv, _agm_zygote.COMMAND_TIMEOUT, out.read(), err.read()
+                            argv, DEADLOCK_TIMEOUT, out.read(), err.read()
                         ) from None
                 out.seek(0)
                 err.seek(0)
@@ -623,14 +624,9 @@ def _install_fake_tmux(bin_dir: Path, log_path: Path, env: dict[str, str]) -> No
     env["TMUX_LOG"] = str(log_path)
 
 
-_wait_for_path = wait_for_path
-
-
 def _assert_pid_gone(pid: int) -> None:
-    # Process killing is asynchronous: the kernel may need a moment to reap the child, and
-    # signal delivery and reaping can be slow under heavy parallel test load. The poll
-    # returns as soon as the process is gone, so the deadline only bounds a real leak.
-    deadline = time.monotonic() + 30
+    # Process killing is asynchronous: the kernel may need a moment to reap the child.
+    deadline = time.monotonic() + DEADLOCK_TIMEOUT
     while time.monotonic() < deadline:
         try:
             os.kill(pid, 0)
@@ -649,7 +645,7 @@ def _assert_pid_gone(pid: int) -> None:
 
 def _interrupt_agm_process(process: subprocess.Popen[str], *, child_pid: int) -> None:
     os.kill(process.pid, signal.SIGINT)
-    stdout, stderr = process.communicate(timeout=60)
+    stdout, stderr = process.communicate(timeout=DEADLOCK_TIMEOUT)
 
     assert process.returncode == 130
     assert "Interrupted" in stderr
@@ -5035,7 +5031,7 @@ class TestSandbox:
                 f'child_pid_file="{child_pid_file}"\n'
                 f'ready_file="{ready_file}"\n'
                 # A leaked child must not hold the CLI's output pipes open.
-                "sleep 30 >/dev/null 2>&1 &\n"
+                f"sleep {OUTLIVES_DEADLOCK} >/dev/null 2>&1 &\n"
                 'child_pid="$!"\n'
                 'printf "%s\\n" "$child_pid" > "$child_pid_file"\n'
                 'printf "ready\\n" > "$ready_file"\n'
@@ -5059,13 +5055,13 @@ class TestSandbox:
 
         child_pid: int | None = None
         try:
-            _wait_for_path(ready_file)
+            wait_for_path(ready_file)
             child_pid = int(child_pid_file.read_text().strip())
             _interrupt_agm_process(process, child_pid=child_pid)
         finally:
             if process.poll() is None:
                 process.kill()
-                process.communicate(timeout=60)
+                process.communicate(timeout=DEADLOCK_TIMEOUT)
             if child_pid is not None:
                 try:
                     os.kill(child_pid, signal.SIGKILL)
@@ -5088,7 +5084,7 @@ class TestSandbox:
                 f'child_pid_file="{child_pid_file}"\n'
                 f'ready_file="{ready_file}"\n'
                 # A leaked child must not hold the CLI's output pipes open.
-                "sleep 30 >/dev/null 2>&1 &\n"
+                f"sleep {OUTLIVES_DEADLOCK} >/dev/null 2>&1 &\n"
                 'child_pid="$!"\n'
                 'printf "%s\\n" "$child_pid" > "$child_pid_file"\n'
                 'printf "ready\\n" > "$ready_file"\n'
@@ -5112,13 +5108,13 @@ class TestSandbox:
 
         child_pid: int | None = None
         try:
-            _wait_for_path(ready_file)
+            wait_for_path(ready_file)
             child_pid = int(child_pid_file.read_text().strip())
             _interrupt_agm_process(process, child_pid=child_pid)
         finally:
             if process.poll() is None:
                 process.kill()
-                process.communicate(timeout=60)
+                process.communicate(timeout=DEADLOCK_TIMEOUT)
             if child_pid is not None:
                 try:
                     os.kill(child_pid, signal.SIGKILL)
@@ -5183,7 +5179,7 @@ class TestOpen:
         assert "-s proj/feat/x" in log
         assert (project / "worktrees" / "feat/x" / "x.txt").exists()
         assert (project / "worktrees" / "feat/x").is_dir()
-        _wait_for_path(project / "worktrees" / "feat/x" / ".setup-ran")
+        wait_for_path(project / "worktrees" / "feat/x" / ".setup-ran")
         assert "Detached tmux session proj/feat/x created" in result.stdout
         assert "true" not in result.stdout
 
@@ -5242,7 +5238,7 @@ class TestOpen:
         assert log.index(str(wrapper)) < log.index("agm workspace setup")
         assert ".agent-files" not in log
         assert "-s proj/feat/test" in log
-        _wait_for_path(project / "worktrees" / "feat/test" / ".setup-ran")
+        wait_for_path(project / "worktrees" / "feat/test" / ".setup-ran")
         assert "Detached tmux session proj/feat/test created" in result.stdout
         assert "true" not in result.stdout
         assert "cannot stat" not in result.stderr
@@ -5321,7 +5317,7 @@ class TestOpen:
             capture_output=True,
             text=True,
             check=True,
-            timeout=10,
+            timeout=DEADLOCK_TIMEOUT,
         )
         assert str(expected_dep_path) in result.stdout
 
@@ -5354,7 +5350,7 @@ class TestOpen:
             capture_output=True,
             text=True,
             check=True,
-            timeout=10,
+            timeout=DEADLOCK_TIMEOUT,
         )
         assert str(expected_dep_path) in result.stdout
 
@@ -5392,7 +5388,7 @@ class TestOpen:
         result = run_agm(["open", "-d", "feat/detached"], env=env, cwd=str(project))
 
         assert (project / "worktrees" / "feat/detached").is_dir()
-        _wait_for_path(project / "worktrees" / "feat/detached" / ".setup-ran")
+        wait_for_path(project / "worktrees" / "feat/detached" / ".setup-ran")
         log = tmux_log.read_text()
         assert "-dP" in log
         assert "send-keys" in log
@@ -5659,7 +5655,7 @@ class TestOpen:
             capture_output=True,
             text=True,
             check=True,
-            timeout=10,
+            timeout=DEADLOCK_TIMEOUT,
         )
         assert (project / "env-sourced").exists()
 
@@ -5693,7 +5689,7 @@ class TestOpen:
             capture_output=True,
             text=True,
             check=True,
-            timeout=10,
+            timeout=DEADLOCK_TIMEOUT,
         )
         assert f"{project}/hold" in result.stdout
 
@@ -5728,7 +5724,7 @@ class TestOpen:
             capture_output=True,
             text=True,
             check=True,
-            timeout=10,
+            timeout=DEADLOCK_TIMEOUT,
         )
         assert f"branch:loaded repo:{workspace}" in result.stdout
 
@@ -8863,10 +8859,10 @@ def await-file(path: text) -> unit =
     time::sleep(0.01)
   done
 """,
-        """\
+        f"""\
 def hold(ready: text) -> unit =
   fs::write(ready, "")
-  for _ in 1 to 12000 do
+  for _ in 1 to {OUTLIVES_DEADLOCK * 100} do
     time::sleep(0.01)
   done
 """,
@@ -8896,23 +8892,17 @@ def _ps_program(root: Path, main: str, *definitions: str) -> str:
 
 def _wait_for_text(path: Path, text: str) -> None:
     """Wait until the file *path* contains *text*."""
-    deadline = time.monotonic() + 30
-    while text not in (path.read_text() if path.exists() else ""):
-        assert time.monotonic() < deadline, f"{text!r} never appeared in {path}"
-        time.sleep(0.02)
+    wait_until(lambda: path.exists() and text in path.read_text(), f"{text!r} is in {path}")
 
 
 def _holder_pids(root: Path, names: list[str]) -> dict[str, int]:
     """Wait until holders *names* run and their pids are recorded, and return the pids."""
     pids: dict[str, int] = {}
     for name in names:
-        _wait_for_path(root / f"{name}.ready")
+        wait_for_path(root / f"{name}.ready")
         pid_file = root / f"{name}.pid"
-        deadline = time.monotonic() + 30
         # The pid is complete once its line is.
-        while not (pid_file.exists() and pid_file.read_text().endswith("\n")):
-            assert time.monotonic() < deadline, f"no pid recorded for {name}"
-            time.sleep(0.01)
+        _wait_for_text(pid_file, "\n")
         pids[name] = int(pid_file.read_text())
     return pids
 
@@ -8936,7 +8926,7 @@ def _assert_pid_alive(pid: int) -> None:
 def _stop_process(process: subprocess.Popen[str]) -> None:
     if process.poll() is None:
         process.kill()
-    process.wait(timeout=60)
+    process.wait(timeout=DEADLOCK_TIMEOUT)
 
 
 class TestExecCommand:
@@ -8966,7 +8956,7 @@ class TestExecCommand:
             input="user reply\n",
             text=True,
             capture_output=True,
-            timeout=30,
+            timeout=DEADLOCK_TIMEOUT,
         )
 
         assert completed.returncode == 0, completed.stderr
@@ -8986,7 +8976,7 @@ class TestExecCommand:
             "program def main() -> unit =\n"
             "  let dir = fs::temp-dir()\n"
             f'  fs::write("{ready}", dir)\n'
-            '  let _: text = exec("sleep 30")\n'
+            f'  let _: text = exec("sleep {OUTLIVES_DEADLOCK}")\n'
         )
 
         process = subprocess.Popen(
@@ -8998,14 +8988,14 @@ class TestExecCommand:
             cwd=tmp_path,
         )
         try:
-            _wait_for_path(ready)
+            wait_for_path(ready)
             assert Path(ready.read_text()).is_dir()
             process.send_signal(signal.SIGTERM)
-            _stdout, stderr = process.communicate(timeout=60)
+            _stdout, stderr = process.communicate(timeout=DEADLOCK_TIMEOUT)
         finally:
             if process.poll() is None:
                 process.kill()
-                process.communicate(timeout=60)
+                process.communicate(timeout=DEADLOCK_TIMEOUT)
 
         assert process.returncode == 128 + signal.SIGTERM
         assert "Traceback" not in stderr
@@ -9549,7 +9539,7 @@ class TestExecCommand:
         try:
             pids = _holder_pids(root, ["a", "b", "d"])
             process.send_signal(signal.SIGINT)
-            process.wait(timeout=60)
+            process.wait(timeout=DEADLOCK_TIMEOUT)
             assert process.returncode == 130
             _assert_pid_gone(pids["a"])
             _assert_pid_gone(pids["b"])
@@ -9883,7 +9873,7 @@ class TestReplCommand:
             _assert_pid_alive(pids["detached"])
             process.stdin.write(ending)
             process.stdin.close()
-            process.wait(timeout=60)
+            process.wait(timeout=DEADLOCK_TIMEOUT)
             assert process.returncode == 0
             _assert_pid_gone(pids["earlier"])
             _assert_pid_alive(pids["detached"])

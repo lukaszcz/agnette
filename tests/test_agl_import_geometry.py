@@ -32,6 +32,7 @@ from agnette.agl.scope.imports import (
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.syntax.nodes import ImportDecl, ImportItem, ScopeSegment
 from tests._agl_helpers import dummy_span
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.ir_harness import make_file_graph_from_files
 
 _MODULE = ModuleId.from_path("pkg/lib")
@@ -140,8 +141,8 @@ class _PausedSurface(Mapping[NameAtom, QName]):
         return len(self.members)
 
     def __eq__(self, other: object) -> bool:
-        self.barrier.wait(timeout=30)
-        self.barrier.wait(timeout=30)
+        self.barrier.wait(timeout=DEADLOCK_TIMEOUT)
+        self.barrier.wait(timeout=DEADLOCK_TIMEOUT)
         return self.members == other
 
 
@@ -153,7 +154,7 @@ def test_concurrent_build_can_change_cache_during_surface_validation(interferenc
     paused = _PausedSurface(exports, barrier)
     with ThreadPoolExecutor(max_workers=1) as executor:
         pending = executor.submit(_build, _decl(2), paused)
-        barrier.wait(timeout=30)
+        barrier.wait(timeout=DEADLOCK_TIMEOUT)
         try:
             if interference == "eviction":
                 modules = frozenset(
@@ -168,8 +169,8 @@ def test_concurrent_build_can_change_cache_during_surface_validation(interferenc
             else:
                 _build(_decl(3), {"new": (_MODULE, "new")})
         finally:
-            barrier.wait(timeout=30)
-        current = pending.result(timeout=30)
+            barrier.wait(timeout=DEADLOCK_TIMEOUT)
+        current = pending.result(timeout=DEADLOCK_TIMEOUT)
     assert current.contributions[_MODULE].members is first.contributions[_MODULE].members
     assert qualifier_member_ways(current, ("lib",), "member") == {
         (_MODULE, "member"): frozenset({ImportWay(2)})

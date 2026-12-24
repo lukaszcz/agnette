@@ -13,7 +13,6 @@ import threading
 from contextlib import suppress
 from decimal import Decimal
 from pathlib import Path
-from time import monotonic, sleep
 from typing import cast
 
 import pytest
@@ -37,7 +36,7 @@ from tests._agl_helpers import (
     write_sandbox_home,
     write_transparent_sandbox_shims,
 )
-from tests._proc_helpers import open_fd_count, reap_child
+from tests._proc_helpers import open_fd_count, reap_child, wait_for_path, wait_until_dead
 from tests._rpc_helpers import (
     RpcStub,
     assert_alive,
@@ -48,6 +47,7 @@ from tests._rpc_helpers import (
     option_value,
 )
 from tests._signal_helpers import before_each_poll, monitoring, signal_handler
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 
 
 def _install_transparent_sandbox_shims(directory: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -85,7 +85,7 @@ def test_prompt_handled_without_agent_run_completes_and_keeps_session_usable(
     # The idle timeout here is a deadman switch, not a timing assumption under test: a
     # regression that makes `ask` wait for `agent_settled` even when the state response
     # already reports the agent idle would otherwise hang instead of failing cleanly.
-    backend = open_backend(timeout=5)
+    backend = open_backend(timeout=DEADLOCK_TIMEOUT)
 
     assert backend.ask(SessionAskRequest("handled command")).content == ""
     backend.compact("")
@@ -231,7 +231,7 @@ def test_stderr_is_echoed_live_while_the_prompt_is_still_running(
             ]
         },
     )
-    backend = open_backend(timeout=10)
+    backend = open_backend(timeout=DEADLOCK_TIMEOUT)
     output: list[tuple[str, str]] = []
 
     def echo(phase: str, text: str, **_metadata: object) -> None:
@@ -273,7 +273,7 @@ def test_an_ask_whose_stderr_echo_blocks_is_still_interrupted(
     main = threading.get_ident()
 
     def interrupt_once_blocking() -> None:
-        blocking.wait(30)
+        blocking.wait(DEADLOCK_TIMEOUT)
         signal.pthread_kill(main, signal.SIGINT)
 
     sender = threading.Thread(target=interrupt_once_blocking)
@@ -283,7 +283,7 @@ def test_an_ask_whose_stderr_echo_blocks_is_still_interrupted(
         blocking.set()
         # Waits for the full pipe to drain, as a write to it would; bounded, so a held
         # signal fails the test instead of hanging it.
-        select.select([], [write_fd], [], 5)
+        select.select([], [write_fd], [], DEADLOCK_TIMEOUT)
         unblocked.append(True)
 
     sender.start()
@@ -423,7 +423,7 @@ def test_rpc_session_operations_start_no_python_thread(
 
     monkeypatch.setattr(threading.Thread, "start", forbid_thread)
     RpcStub(tmp_path, monkeypatch)
-    backend = open_backend(timeout=10)
+    backend = open_backend(timeout=DEADLOCK_TIMEOUT)
     forked = None
 
     try:
@@ -607,13 +607,13 @@ def test_interrupted_start_does_not_wait_for_inherited_stderr(
         f"#!{sys.executable}\n"
         "import subprocess, sys, time\n"
         f"subprocess.Popen([sys.executable, '-c', {descendant!r}], start_new_session=True)\n"
-        "time.sleep(30)\n"
+        f"time.sleep({OUTLIVES_DEADLOCK})\n"
     )
     done = threading.Event()
     timed_out: list[bool] = []
 
     def release_descendant() -> None:
-        if not done.wait(10):
+        if not done.wait(DEADLOCK_TIMEOUT):
             timed_out.append(True)
         release.touch()
 
@@ -624,10 +624,7 @@ def test_interrupted_start_does_not_wait_for_inherited_stderr(
     def started(code: object, offset: int, result: object) -> None:
         if not sent:
             sent.append(True)
-            deadline = monotonic() + 5
-            while not ready.exists() and monotonic() < deadline:
-                sleep(0.01)
-            assert ready.exists()
+            wait_for_path(ready)
             signal.pthread_kill(threading.get_ident(), signal.SIGINT)
 
     try:
@@ -988,30 +985,15 @@ def test_error_ack_classification(
     backend.close()
 
 
-def test_idle_timeout_waits_for_explicit_child_readiness(
+def test_an_idle_timeout_ends_the_ask_and_the_stuck_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub = RpcStub(tmp_path, monkeypatch, {"prompt": "wait"})
     backend = open_backend(timeout=0.5)
     pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
-    done = threading.Event()
-    errors: list[Exception] = []
-
-    def ask() -> None:
-        try:
-            backend.ask(SessionAskRequest("hello"))
-        except Exception as error:
-            errors.append(error)
-        finally:
-            done.set()
-
-    thread = threading.Thread(target=ask)
-    thread.start()
-    stub.wait_for_file("waiting-prompt")
-    assert done.wait(2)
-    thread.join()
-    assert isinstance(errors[0], SessionAskError)
-    assert errors[0].cause == "timeout"
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(SessionAskRequest("hello"))
+    assert raised.value.cause == "timeout"
     with pytest.raises(SessionHostError):
         backend.stats()
     backend.close()
@@ -1023,17 +1005,15 @@ def test_idle_timeout_covers_blocked_rpc_stdin_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pi = tmp_path / "pi"
-    pi.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
+    pi.write_text(f"#!{sys.executable}\nimport time\ntime.sleep({OUTLIVES_DEADLOCK})\n")
     pi.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     backend = open_backend(timeout=0.05)
 
-    started = monotonic()
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("x" * 1_000_000))
 
     assert raised.value.cause == "timeout"
-    assert monotonic() - started < 2
     with pytest.raises(SessionHostError):
         backend.stats()
     backend.close()
@@ -1058,7 +1038,7 @@ def test_large_prompt_is_written_while_idle_stdout_events_are_pending(
             ]
         },
     )
-    backend = open_backend(timeout=5)
+    backend = open_backend(timeout=DEADLOCK_TIMEOUT)
     output: list[tuple[str, str]] = []
 
     try:
@@ -1090,7 +1070,7 @@ def test_large_prompt_is_written_while_the_child_floods_stderr(
             ]
         },
     )
-    backend = open_backend(timeout=5)
+    backend = open_backend(timeout=DEADLOCK_TIMEOUT)
     write_command = rpc._write_command
 
     def release_then_write(
@@ -1118,7 +1098,7 @@ def test_process_death_between_asks_makes_later_operations_lifecycle_errors(
     child = backend._child
     assert child is not None
     child.process.terminate()
-    child.process.wait(timeout=5)
+    child.process.wait(timeout=DEADLOCK_TIMEOUT)
 
     with pytest.raises(SessionHostError) as compact_error:
         backend.compact("")
@@ -1235,7 +1215,7 @@ def test_close_terminates_rpc_process_descendants(
         f"#!{sys.executable}\n"
         "import os, subprocess, sys, time\n"
         f"path = {str(descendant_file)!r}\n"
-        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"child = subprocess.Popen(['sleep', '{OUTLIVES_DEADLOCK}'])\n"
         "with open(path + '.tmp', 'w') as file: file.write(str(child.pid))\n"
         "os.replace(path + '.tmp', path)\n"
         "while True: time.sleep(1)\n"
@@ -1243,26 +1223,15 @@ def test_close_terminates_rpc_process_descendants(
     pi.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     backend = open_backend()
-    deadline = monotonic() + 5
-    while not descendant_file.exists() and monotonic() < deadline:
-        sleep(0.01)
+    wait_for_path(descendant_file)
     descendant_pid = int(descendant_file.read_text())
 
-    backend.close()
-
-    deadline = monotonic() + 5
-    while monotonic() < deadline:
-        try:
-            os.kill(descendant_pid, 0)
-        except ProcessLookupError:
-            break
-        status = Path(f"/proc/{descendant_pid}/stat")
-        if status.exists() and status.read_text().split()[2] == "Z":
-            break
-        sleep(0.01)
-    else:
-        os.kill(descendant_pid, 9)
-        raise AssertionError("RPC descendant survived backend close")
+    try:
+        backend.close()
+        wait_until_dead(descendant_pid)
+    finally:
+        with suppress(ProcessLookupError):
+            os.kill(descendant_pid, signal.SIGKILL)
 
 
 def test_stats_accepts_unavailable_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

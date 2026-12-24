@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import sys
-import time
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
 from agnette.core.parse import parse_positive_timeout, parse_timeout
 from agnette.core.process import run_capture_result
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 
 # ---------------------------------------------------------------------------
 # parse_timeout
@@ -76,46 +78,60 @@ class TestParsePositiveTimeout:
 
 class TestIdleTimeout:
     def test_fast_command_completes_within_timeout(self) -> None:
-        result = run_capture_result([sys.executable, "-c", "print('hello')"], idle_timeout=30)
+        result = run_capture_result(
+            [sys.executable, "-c", "print('hello')"], idle_timeout=DEADLOCK_TIMEOUT
+        )
         assert result.returncode == 0
         assert result.timed_out is False
         assert result.stdout.text().strip() == "hello"
 
-    def test_idle_timeout_kills_silent_process(self) -> None:
-        """A process that produces no output for the timeout period gets killed."""
-        script = "import time\ntime.sleep(60)\n"  # Would hang forever
-        start = time.monotonic()
-        result = run_capture_result([sys.executable, "-c", script], idle_timeout=0.5)
-        elapsed = time.monotonic() - start
+    @pytest.mark.parametrize("idle_timeout", [0, 0.2])
+    def test_a_silent_child_is_killed(self, idle_timeout: float) -> None:
+        script = f"import time; time.sleep({OUTLIVES_DEADLOCK})"
+        result = run_capture_result([sys.executable, "-c", script], idle_timeout=idle_timeout)
         assert result.timed_out is True
-        # Should be killed quickly, not after 60 seconds
-        assert elapsed < 5
+        assert result.elapsed >= idle_timeout
 
-    def test_process_that_keeps_producing_output_survives_timeout(self) -> None:
+    def test_process_that_keeps_producing_output_survives_timeout(
+        self, tmp_path: Path, pass_time: Callable[[float], None]
+    ) -> None:
         """Output resets the idle window, so a run longer than the window survives."""
         script = (
-            "import time, sys\n"
-            "for i in range(12):\n"
-            "    print(f'chunk {i}')\n"
-            "    sys.stdout.flush()\n"
-            "    time.sleep(0.25)\n"
+            "import pathlib, sys, time\n"
+            "for name in 'abcd':\n"
+            "    print(name, flush=True)\n"
+            "    while not pathlib.Path(sys.argv[1], name).exists(): time.sleep(0.01)\n"
         )
-        # The run outlasts the window twice over, while each gap is a sixth of it.
-        started = time.monotonic()
-        result = run_capture_result([sys.executable, "-c", script], idle_timeout=1.5)
-        assert time.monotonic() - started > 1.5
-        assert result.returncode == 0
-        assert result.timed_out is False
-        assert result.stdout.text() == "".join(f"chunk {i}\n" for i in range(12))
 
-    def test_idle_timeout_kills_after_output_stops(self) -> None:
+        def acknowledge_late(text: str) -> None:
+            pass_time(3 * DEADLOCK_TIMEOUT)
+            (tmp_path / text.strip()).touch()
+
+        result = run_capture_result(
+            [sys.executable, "-c", script, str(tmp_path)],
+            stdout_callback=acknowledge_late,
+            idle_timeout=4 * DEADLOCK_TIMEOUT,
+        )
+        assert (result.returncode, result.timed_out) == (0, False)
+        assert result.stdout.text() == "a\nb\nc\nd\n"
+
+    def test_idle_timeout_kills_after_output_stops(
+        self, pass_time: Callable[[float], None]
+    ) -> None:
         """Process that outputs then goes silent should be killed after timeout."""
-        script = "import time, sys\nprint('initial output')\nsys.stdout.flush()\ntime.sleep(60)\n"
-        start = time.monotonic()
-        result = run_capture_result([sys.executable, "-c", script], idle_timeout=0.5)
-        elapsed = time.monotonic() - start
+        script = f"import time; print('initial', flush=True); time.sleep({OUTLIVES_DEADLOCK})"
+        result = run_capture_result(
+            [sys.executable, "-c", script],
+            stdout_callback=lambda _text: pass_time(DEADLOCK_TIMEOUT),
+            idle_timeout=DEADLOCK_TIMEOUT,
+        )
         assert result.timed_out is True
-        assert elapsed < 5
+        assert result.stdout.data == b"initial\n"
+
+    def test_idle_timeout_remains_active_after_output_streams_close(self) -> None:
+        script = f"import os, time; os.close(1); os.close(2); time.sleep({OUTLIVES_DEADLOCK})"
+        result = run_capture_result([sys.executable, "-c", script], idle_timeout=0.2)
+        assert result.timed_out is True
 
 
 # ---------------------------------------------------------------------------

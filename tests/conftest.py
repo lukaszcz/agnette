@@ -8,12 +8,15 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
+from typing import Any
 
 import pytest
 from xdist.workermanage import WorkerController
@@ -387,6 +390,31 @@ def default_sigint() -> Generator[None, None, None]:
         yield
     finally:
         signal.signal(signal.SIGINT, previous)
+
+
+@pytest.fixture()
+def pass_time(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Let seconds pass at once for the timeouts of `agnette.core.process`."""
+    passed = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal passed
+        passed += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + passed, sleep=time.sleep)
+    monkeypatch.setattr(process, "time", clock)
+    return advance
+
+
+@pytest.fixture()
+def unhurried_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stretch the time a cleanup command is given, if any, past any load of the machine."""
+    run = subprocess.run
+
+    def unhurried(cmd: list[str], *, timeout: float, **kwargs: Any) -> object:
+        return run(cmd, timeout=timeout * 1000, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", unhurried)
 
 
 @pytest.fixture(autouse=True)

@@ -20,6 +20,7 @@ from agnette.agl.ir.program import ExecutableProgram
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.semantics.values import IntValue
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.ir_harness import lower_ir
 
 _STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
@@ -160,7 +161,7 @@ def test_random_state_is_isolated_between_concurrent_real_interpreters(tmp_path:
         "results = {}\n"
         "def checkpoint():\n"
         "    if barrier is not None:\n"
-        "        barrier.wait(timeout=5)\n"
+        f"        barrier.wait(timeout={DEADLOCK_TIMEOUT})\n"
         "def report(seed, first, second):\n"
         "    results[seed] = (first, second)\n",
     )

@@ -1,4 +1,4 @@
-"""Small test deadlines for regressions whose failure mode is nontermination."""
+"""Test deadlines for regressions whose failure mode is nontermination."""
 
 from __future__ import annotations
 
@@ -6,6 +6,18 @@ import signal
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import FrameType
+
+DEADLOCK_TIMEOUT = 300.0
+"""Seconds to wait for something that always comes unless the code under test is stuck.
+
+Only a deadlock may reach it: a loaded or briefly stalled machine must not, however slow.
+"""
+
+OUTLIVES_DEADLOCK = 600
+"""Seconds a process sleeps that a test expects to be killed.
+
+Longer than `DEADLOCK_TIMEOUT`, so that no wait for its end takes its own exit for the kill.
+"""
 
 
 class DeadlineExceeded(BaseException):

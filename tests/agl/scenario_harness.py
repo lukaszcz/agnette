@@ -68,6 +68,7 @@ from tests._http_helpers import FakeHttp, fake_session
 from tests._jev_helpers import install_jev_transport, jev_roots
 from tests._package_helpers import package_info
 from tests._process_helpers import FakeShell
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 AGL_DIR = Path(__file__).parent
 PROGRAMS_DIR = AGL_DIR / "programs"
@@ -1399,7 +1400,6 @@ def _dotted(path: tuple[int, ...]) -> str:
     return ".".join(map(str, path))
 
 
-_REPORT_TIMEOUT = 30.0
 # Seconds between SIGTERM and SIGKILL in a scenario's process host. Scripted children terminate
 # at once, so the production grace only decides the outcome when the machine starves a child for
 # that long: it would then die by SIGKILL, not SIGTERM, and never report. Generous, since a
@@ -1442,7 +1442,7 @@ def _await_reports(reports: Path, paths: Collection[str], timeout: float) -> Non
 
 
 def assert_forks_reported(
-    sections: dict[str, dict[str, Any]], reports: Path, timeout: float = _REPORT_TIMEOUT
+    sections: dict[str, dict[str, Any]], reports: Path, timeout: float = DEADLOCK_TIMEOUT
 ) -> None:
     """Every scripted fork path was forked and reports, and every process that reported passed.
 

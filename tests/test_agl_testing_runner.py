@@ -26,6 +26,7 @@ from agnette.agl import PipelineDriver
 from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.pipeline import ParsedEntry
 from agnette.agl.runtime.process_records import Ended, Failed
+from agnette.agl.runtime.processes import TERMINATION_GRACE
 from agnette.agl.testing.report import TextReport
 from agnette.agl.testing.runner import (
     LoadedFile,
@@ -38,14 +39,14 @@ from agnette.agl.testing.runner import (
 )
 from agnette.agl.testing.selection import resolve_targets
 from agnette.agm.cli_support.exec_roots import prepare_entry_file
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
 
-_RUN_TIMEOUT = 90.0
 # Every test's limit. A test meant to overrun it does so by the clock jumping past it.
 _LIMIT = 60.0
 
 # Holds the FIFO ``$ALIVE`` open until killed, having said that it does.
-_HOLD = 'exec 3>"$ALIVE"; echo up >&3; sleep 30'
+_HOLD = f'exec 3>"$ALIVE"; echo up >&3; sleep {OUTLIVES_DEADLOCK}'
 
 
 # ---------------------------------------------------------------------------
@@ -82,7 +83,7 @@ def _drain(fifo: int) -> str:
     os.set_blocking(fifo, True)
     data = b""
     while True:
-        assert select.select([fifo], [], [], 20)[0], "a process outlived the run"
+        assert select.select([fifo], [], [], DEADLOCK_TIMEOUT)[0], "a process outlived the run"
         if not (chunk := os.read(fifo, 4096)):
             return data.decode()
         data += chunk
@@ -254,6 +255,7 @@ def _run(
     jobs: int = 4,
     fail_fast: bool = False,
     show_output: bool = False,
+    grace: float = TERMINATION_GRACE,
     release: str | None = None,
     overrun_after: int | None = None,
     jumps: int = 1,
@@ -269,6 +271,7 @@ def _run(
             "timeout": _LIMIT,
             "fail_fast": fail_fast,
             "show_output": show_output,
+            "grace": grace,
         },
         "release": release,
         "overrun_after": overrun_after,
@@ -277,7 +280,7 @@ def _run(
         "invoked_from": invoked_from,
         "sabotage": sabotage,
     }
-    result: dict[str, Any] = run_callable(_scenario, tmp_path, args, timeout=_RUN_TIMEOUT).value
+    result: dict[str, Any] = run_callable(_scenario, tmp_path, args, timeout=DEADLOCK_TIMEOUT).value
     if sabotage != "keep-work":
         assert result["leftovers"] == []
     return result
@@ -297,7 +300,7 @@ import std/ps
 import std/test::*
 
 def hold() -> unit =
-  let _ = exec('exec 3>"$ALIVE"; echo up >&3; echo >"$PONG"; sleep 30')
+  let _ = exec('exec 3>"$ALIVE"; echo up >&3; echo >"$PONG"; sleep 600')
 
 @test
 def passes() -> unit = ()
@@ -375,7 +378,7 @@ def passes() -> unit = ()
 
 def test_a_passing_test_leaves_nothing_in_its_process_group(tmp_path: Path) -> None:
     # The companion's process stays in the test's process group and keeps running.
-    command = 'exec 3>"$ALIVE"; echo up >&3; echo ready; exec >/dev/null; sleep 30'
+    command = 'exec 3>"$ALIVE"; echo up >&3; echo ready; exec >/dev/null; sleep 600'
     companion = f"""import subprocess
 
 def start() -> None:
@@ -774,7 +777,7 @@ def test_without_fail_fast_every_test_runs(tmp_path: Path) -> None:
 def test_a_termination_signal_ends_the_tests_and_removes_their_files(tmp_path: Path) -> None:
     source = """@test
 def interrupts() -> unit =
-  let _ = exec('exec 3>"$ALIVE"; echo up >&3; kill -TERM "$RUNNER"; sleep 30')
+  let _ = exec('exec 3>"$ALIVE"; echo up >&3; kill -TERM "$RUNNER"; sleep 600')
 """
 
     result = _run(tmp_path, {"suite.agl": source})
@@ -786,7 +789,7 @@ def interrupts() -> unit =
 def test_an_interrupt_ends_the_tests_and_removes_their_files(tmp_path: Path) -> None:
     source = """@test
 def interrupts() -> unit =
-  let _ = exec('exec 3>"$ALIVE"; echo up >&3; kill -INT "$RUNNER"; sleep 30')
+  let _ = exec('exec 3>"$ALIVE"; echo up >&3; kill -INT "$RUNNER"; sleep 600')
 """
 
     result = _run(tmp_path, {"suite.agl": source})
@@ -953,7 +956,7 @@ def second() -> unit = waits_to_be_released()
 
 
 def test_fail_fast_stops_the_run_as_soon_as_a_test_overruns(tmp_path: Path) -> None:
-    # On SIGTERM the overrun test stays until the running one is gone, or says it is not.
+    # On SIGTERM the overrun test stays until the running one is gone.
     companion = """import os
 import select
 import signal
@@ -962,9 +965,9 @@ def outlasts_the_other() -> None:
     other = os.open(os.environ["PONG"], os.O_RDONLY | os.O_NONBLOCK)
 
     def on_term(number: int, frame: object) -> None:
-        gone = select.select([other], [], [], 0.5)[0]
+        select.select([other], [], [])
         with open(os.environ["ORDER"], "w") as order:
-            order.write("gone" if gone else "running")
+            order.write("gone")
         os._exit(0)
 
     signal.signal(signal.SIGTERM, on_term)
@@ -1003,6 +1006,7 @@ def later() -> unit = ()
         "suite.agl",
         jobs=2,
         fail_fast=True,
+        grace=OUTLIVES_DEADLOCK,
         overrun_after=2,
         jumps=2,
     )

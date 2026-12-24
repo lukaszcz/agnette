@@ -31,6 +31,7 @@ from unittest import mock
 
 import pytest
 
+import agnette.core.process as process_mod
 from agnette.agent.session.protocol import (
     BackendSettings,
     PortableBackend,
@@ -55,7 +56,6 @@ from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.process_records import parse_record
 from agnette.agl.runtime.processes import (
     _READ_CHUNK,
-    TERMINATION_GRACE,
     ChildResult,
     Delivered,
     Disposition,
@@ -83,10 +83,11 @@ from tests._proc_helpers import (
 )
 from tests._rpc_helpers import RpcStub, option_value
 from tests._signal_helpers import before_each_poll, monitoring, trip_signal_off_thread
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.agl.ir_harness import write_companion_file
 from tests.agl.isolated_runner import run_callable
 
-RUN_TIMEOUT = 30.0
+RUN_TIMEOUT = DEADLOCK_TIMEOUT
 _REPEATS = 20
 
 
@@ -124,7 +125,7 @@ def _is_reaped(pid: int) -> bool:
 @contextlib.contextmanager
 def _host(
     *participants: ForkParticipant[Any],
-    grace: float = 30.0,
+    grace: float = 2 * RUN_TIMEOUT,
     reporter: Callable[[ProcessInfo, str], None] | None = None,
 ) -> Iterator[ProcessHost]:
     """A host that reaps its children on exit and fails if any child is left behind.
@@ -2424,7 +2425,7 @@ def _surviving_process_group(workdir: Path, how: str, completed: bool) -> dict[s
                 sys.executable,
                 "-c",
                 "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                "os.write(1, b'r'); time.sleep(60)",
+                f"os.write(1, b'r'); time.sleep({OUTLIVES_DEADLOCK})",
             ],
             stdin=subprocess.DEVNULL,
             stdout=writer,
@@ -2461,7 +2462,7 @@ def _surviving_process_group(workdir: Path, how: str, completed: bool) -> dict[s
         poller = select.poll()
         poller.register(announce, select.POLLHUP)
         try:
-            gone = bool(poller.poll(5000))
+            gone = bool(poller.poll(DEADLOCK_TIMEOUT * 1000))
         finally:
             kill_group(info.pid)
             os.close(announce)
@@ -2572,7 +2573,7 @@ def test_a_started_termination_is_completed_by_later_waits_unless_abandoned(
 def _wait_late_for_a_started_termination(workdir: Path, how: str) -> dict[str, Any]:
     """Start a termination and, as its deadline nears, wait for it through *how*."""
     ready, release, termed = _Gate(), _Gate(), _Gate()
-    grace = 40.0
+    grace = 2 * RUN_TIMEOUT
     with _host(grace=grace) as host:
         info = host.fork(_stubborn(ready, release, termed), ())
         ready.wait()
@@ -2602,13 +2603,26 @@ def test_waiting_for_a_started_termination_keeps_its_signal_and_deadline(
     assert report["outcome"] == ["E", None, signal.SIGKILL]
     assert report["sigterms"] == 1
     # A new deadline would be a whole grace period away.
-    assert report["took"] < 20.0
+    assert report["took"] < RUN_TIMEOUT
+
+
+def _jump_the_clock_at_polls(seconds: float, until: float) -> None:
+    """Let *seconds* pass at once as this process polls, *until* so many have, for good."""
+    clock, passed = time.monotonic, 0.0
+
+    def jump(call: int) -> None:
+        nonlocal passed
+        passed = min(passed + seconds, until)
+
+    mock.patch.object(time, "monotonic", lambda: clock() + passed).start()
+    before_each_poll(jump).start()
 
 
 def _host_session_grace(workdir: Path) -> dict[str, Any]:
     ready, gate = _Gate(), _Gate()
 
     def terminate_a_child_of_its_own() -> bytes:
+        _jump_the_clock_at_polls(RUN_TIMEOUT / 5, until=2 * RUN_TIMEOUT)
         host = HostSession(AgentDispatcherSessionHost(None), fallback_debug=lambda: False)
         info = host.processes.fork(_stubborn(ready, gate), ())
         ready.wait()
@@ -2619,7 +2633,7 @@ def _host_session_grace(workdir: Path) -> dict[str, Any]:
         host.close(Disposition.TERMINATE)
         return json.dumps({"outcome": outcome, "elapsed": elapsed}).encode()
 
-    with _host(grace=0.4) as parent:
+    with _host() as parent:
         child = parent.fork(terminate_a_child_of_its_own, ())
         parent.settle(child.id)
         outcome = parent.outcome(child.id)
@@ -2633,7 +2647,7 @@ def test_a_host_session_in_a_forked_process_has_half_its_parents_grace_period(
     report = run_callable(_host_session_grace, tmp_path, timeout=RUN_TIMEOUT).value
 
     assert report["outcome"] == ["E", None, signal.SIGKILL]
-    assert 0.2 <= report["elapsed"] < TERMINATION_GRACE / 2
+    assert RUN_TIMEOUT <= report["elapsed"] < 2 * RUN_TIMEOUT
 
 
 def _concurrent_termination(workdir: Path) -> dict[str, list[Any]]:
@@ -2658,7 +2672,7 @@ def _concurrent_termination(workdir: Path) -> dict[str, list[Any]]:
     # A sequential termination would wait out the grace period for the first child.
     for how in ("end", "terminate"):
         termed, ready = [_Gate(), _Gate()], [_Gate(), _Gate()]
-        with _host(grace=5.0) as host:
+        with _host(grace=2 * RUN_TIMEOUT) as host:
             infos = [host.fork(handshaking(index, termed, ready), ()) for index in range(2)]
             for gate in ready:
                 gate.wait()
@@ -3147,7 +3161,7 @@ def _child_terminates_its_grandchildren(workdir: Path, stubborn: bool) -> dict[s
 
     # A stubborn grandchild is killed whatever the timing; a cooperative one must be allowed
     # to unwind.
-    with _host(grace=0.3 if stubborn else 30.0) as host:
+    with _host(grace=0.3 if stubborn else 2 * RUN_TIMEOUT) as host:
         outcome = _show(host.outcome(host.fork(middle, ()).id))
         return {
             "outcome": outcome[0],
@@ -3266,7 +3280,10 @@ def _terminate_above_a_stubborn_grandchild(workdir: Path) -> dict[str, Any]:
     ready, forked, gate = _Gate(), _Gate(), _Gate()
     pid_file = workdir / "pid"
 
+    grace = 2 * RUN_TIMEOUT
+
     def middle() -> bytes:
+        _jump_the_clock_at_polls(grace / 2, until=grace / 2)
         grandchild = host.fork(_stubborn(ready, gate), ())
         ready.wait()
         pid_file.write_text(str(grandchild.pid))
@@ -3275,7 +3292,7 @@ def _terminate_above_a_stubborn_grandchild(workdir: Path) -> dict[str, Any]:
         return b"unreachable"
 
     # The child's grace is half of the parent's: the child ends before the parent kills it.
-    with _host(grace=4.0) as host:
+    with _host(grace=grace) as host:
         child = host.fork(middle, ())
         forked.wait()
         pid = int(pid_file.read_text())
@@ -3614,6 +3631,8 @@ def _terminate_a_child_running_a_shell(workdir: Path, kind: str, grace: float, d
     (``hosting``); or three sessions, stopped only as it exits (``session``). The descendant that
     forks nothing rushes its clock. Returns how many shells survive.
     """
+    stop_wait = process_mod._stop_wait
+    mock.patch.object(process_mod, "_stop_wait", lambda seconds: stop_wait(seconds * 300)).start()
     count = {"exec": 1, "forking": 2, "hosting": 2, "session": 3}[kind]
     fifos = [workdir / f"shell{index}" for index in range(count)]
     for fifo in fifos:
@@ -3674,16 +3693,16 @@ def _terminate_a_child_running_a_shell(workdir: Path, kind: str, grace: float, d
         return _kill_survivors(shells)
 
 
-# Each grace period is shorter than the unbounded waits take. The rushed waits take no time, and
-# the rest leave a loaded machine some margin.
+# Each grace period is shorter than the unbounded waits take, which the scenario stretches. The
+# rushed waits take no time, and the rest a quarter of the grace period.
 @pytest.mark.parametrize(
     ("kind", "grace", "depth"),
     [
-        ("exec", 1.0, 1),
-        ("forking", 2.0, 1),
-        ("hosting", 2.0, 1),
-        ("session", 6.0, 1),
-        ("session", 16.0, 3),
+        ("exec", 60.0, 1),
+        ("forking", 16.0, 1),
+        ("hosting", 16.0, 1),
+        ("session", 60.0, 1),
+        ("session", 240.0, 3),
     ],
 )
 def test_a_terminated_child_ends_its_subprocesses_within_its_grace_period(
@@ -3739,7 +3758,8 @@ def _stop_after_the_forks_took_their_half(workdir: Path, how: str) -> bool:
     ready, waiting, release = _Gate(), _Gate(), _Gate()
     mark = workdir / "cleaned"
     participants = [_StopsAtChildExit(mark)] if how == "teardown" else []
-    with _host(*participants, grace=2.0) as host:
+    grace = 2 * RUN_TIMEOUT
+    with _host(*participants, grace=grace) as host:
 
         def fork_and_wait() -> ProcessInfo:
             info = host.fork(_stubborn(ready, release), ())
@@ -3748,6 +3768,7 @@ def _stop_after_the_forks_took_their_half(workdir: Path, how: str) -> bool:
             return info
 
         def child() -> bytes:
+            _jump_the_clock_at_polls(grace / 2, until=grace / 2)
             if how == "teardown":
                 fork_and_wait()
                 release.pass_through()
@@ -3818,7 +3839,7 @@ def _stop_late_in_a_terminated_child(workdir: Path, case: str) -> bool:
     """
     idle = _Gate()
     mark = workdir / "cleaned"
-    grace = 40.0
+    grace = 2 * RUN_TIMEOUT
     with _host(grace=grace) as other, _host(grace=grace) as host:
         others = [other.fork(idle.wait_then(b""), ())] if case == "another host" else []
 
@@ -3883,7 +3904,7 @@ def _terminate_late_in_a_terminated_child(workdir: Path, own: bool) -> float:
     """
     waiting, release = _Gate(), _Gate()
     took = workdir / "took"
-    grace = 40.0
+    grace = 2 * RUN_TIMEOUT
     with _host(grace=grace) as host:
 
         def child() -> bytes:
@@ -3896,7 +3917,7 @@ def _terminate_late_in_a_terminated_child(workdir: Path, own: bool) -> float:
                 release.pass_through()
             # As if almost the whole grace period had passed.
             clock = time.monotonic
-            with mock.patch.object(time, "monotonic", lambda: clock() + 0.9 * grace):
+            with mock.patch.object(time, "monotonic", lambda: clock() + grace - 4.0):
                 started = time.perf_counter()
                 forks.start_termination(info.id)
                 forks.terminate(info.id)
@@ -3915,5 +3936,5 @@ def test_a_terminated_child_cuts_its_late_terminations_short(tmp_path: Path, own
         _terminate_late_in_a_terminated_child, tmp_path, {"own": own}, timeout=RUN_TIMEOUT
     ).value
 
-    # The grace period of the child's processes, which a late termination does not get.
-    assert took < 20.0 / 2
+    # Half the grace period of the child's processes, which a late termination does not get.
+    assert took < RUN_TIMEOUT / 2

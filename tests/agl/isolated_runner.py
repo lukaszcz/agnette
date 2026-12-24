@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TextIO
 
 from tests import _zygote
 from tests._coverage_signals import make_coverage_signal_safe
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 if TYPE_CHECKING:
     import pytest
@@ -53,10 +54,10 @@ if TYPE_CHECKING:
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COVERAGE_CONFIG = REPO_ROOT / "tests" / "isolated_coverage.toml"
 COVERAGE_DATA_VARIABLE = "AGM_ISOLATED_COVERAGE_DATA"
-DEFAULT_TIMEOUT = 120.0
+DEFAULT_TIMEOUT = DEADLOCK_TIMEOUT
 
 # How long a new zygote may take to import, compile and start listening.
-_ZYGOTE_STARTUP_TIMEOUT = 120.0
+_ZYGOTE_STARTUP_TIMEOUT = DEADLOCK_TIMEOUT
 
 _session: tuple[Path, Path] | None = None
 

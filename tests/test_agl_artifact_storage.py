@@ -15,6 +15,7 @@ from agnette.agl import PipelineDriver, artifact_storage
 from agnette.agl.artifact_storage import artifact_entry, read_payload, write_payload
 from tests import _zygote
 from tests._signal_helpers import signal_handler
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 _DAY = 24 * 60 * 60
 _OLD = 60 * _DAY
@@ -168,13 +169,13 @@ def test_a_prune_does_not_block_the_writer(cache: Path, monkeypatch: pytest.Monk
 
     def slow_scandir(path: Path) -> Iterator[os.DirEntry[str]]:
         started.set()
-        release.wait(30)
+        release.wait(DEADLOCK_TIMEOUT)
         return real_scandir(path)
 
     monkeypatch.setattr(os, "scandir", slow_scandir)
     entry, identity = artifact_entry(b"entry", "ir")
     write_payload(entry, identity, b"payload")
-    assert started.wait(30)
+    assert started.wait(DEADLOCK_TIMEOUT)
     assert read_payload(entry, identity) == b"payload"
     assert not release.is_set()
     release.set()

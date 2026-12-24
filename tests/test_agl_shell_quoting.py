@@ -6,6 +6,7 @@ import json
 import subprocess
 from functools import cache
 
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.ir_harness import evaluate_ir_output
 
 TRICKY = [
@@ -61,7 +62,7 @@ def _words_through_sh(words: str) -> list[str]:
         ["sh", "-c", f'for word in {words}; do printf "%s\\0" "$word"; done'],
         capture_output=True,
         check=True,
-        timeout=10,
+        timeout=DEADLOCK_TIMEOUT,
     )
     return result.stdout.decode().split("\0")[:-1]
 

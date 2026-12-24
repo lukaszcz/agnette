@@ -8,7 +8,6 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from time import monotonic, sleep
 from typing import cast
 
 import pytest
@@ -17,6 +16,7 @@ from agnette.agent.session.protocol import BackendSettings
 from agnette.agent.session.rpc import PiRpcSessionBackend
 from agnette.agent.spec import AgentPi
 from tests._agl_helpers import unavailable_sandbox_context
+from tests._proc_helpers import wait_for_path, wait_until
 
 # Actions are looked up as ``<command>@<session>`` first, then ``<command>``; the session
 # is ``root`` for a fresh process, the resumed id, or ``child`` once a clone succeeded.
@@ -155,21 +155,11 @@ class RpcStub:
         return [cast(int, record["pid"]) for record in self.wait_for("starts.jsonl", count)]
 
     def wait_for(self, name: str, count: int = 1) -> list[dict[str, object]]:
-        deadline = monotonic() + 5
-        while monotonic() < deadline:
-            records = self.records(name)
-            if len(records) >= count:
-                return records
-            sleep(0.01)
-        raise AssertionError(f"stub did not write {name}")
+        wait_until(lambda: len(self.records(name)) >= count, f"the stub wrote {count} {name}")
+        return self.records(name)
 
     def wait_for_file(self, name: str) -> None:
-        deadline = monotonic() + 5
-        while monotonic() < deadline:
-            if (self.root / name).exists():
-                return
-            sleep(0.01)
-        raise AssertionError(f"stub did not write {name}")
+        wait_for_path(self.root / name)
 
     def release(self, command: str) -> None:
         (self.root / f"release-{command}").touch()
