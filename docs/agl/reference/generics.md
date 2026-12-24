@@ -467,7 +467,9 @@ Inside a declaration with a constraint block, a goal is solved in this order:
    ([instance resolution](traits.md#instance-resolution)).
 3. **By derivation**, for a builtin trait: from the type, using the givens for
    the type parameters it mentions. A [`Show`](traits.md#show) goal that no
-   instance matches is always derived.
+   instance matches is always derived, except on a function's own unconstrained
+   `T`, which its caller supplies
+   ([omitted `Show` constraints](#omitted-show-constraints)).
 
 A goal that none solves is a static error. So is a user-trait goal the
 givens provide along two different supertrait paths; for a builtin trait the

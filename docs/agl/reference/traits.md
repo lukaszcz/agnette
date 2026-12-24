@@ -330,7 +330,9 @@ trait with supertraits, the context of an instance, and a `_` in explicit eviden
    matches only `instance[A] Display[A]`, not `Display[int]`. The one match is applied, and the
    entries of its context are goals solved the same way.
 3. By derivation, for a [`Show`](#show) goal that no instance head matches. A matching
-   instance whose context fails is an error.
+   instance whose context fails is an error. A function's own unconstrained `T` is not
+   derived: its caller supplies it
+   ([omitted `Show` constraints](generics.md#omitted-show-constraints)).
 
 ```agl
 trait Display[A]
