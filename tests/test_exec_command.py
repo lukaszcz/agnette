@@ -3706,7 +3706,8 @@ class TestProgramOptionAttributesCLI:
             item.value for item in completer.get_completions(["exec", str(agl_file), *prefix], "")
         ]
 
-        assert offered == ["fast", "Custom"]
+        default = ["default"] if "Optional[" in declaration else []
+        assert offered == ["fast", "Custom", *default]
         for value in offered:
             arguments = exec_args_no_trace(agl_file, argument_tokens=[*prefix, value])
             assert exec_command.run(arguments) is None
