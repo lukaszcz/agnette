@@ -465,8 +465,8 @@ class IrInterpreter:
             )
         )
         self._get_sandbox_context = get_sandbox_context
-        if self._host.tests is not None:
-            self._host.tests.bind(
+        if self._host.policy is not None:
+            self._host.policy.bind(
                 nominals=program.builtin_nominals,
                 sources=program.sources,
                 user_site=self._user_site,

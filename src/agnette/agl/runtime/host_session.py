@@ -14,7 +14,7 @@ from agnette.agl.runtime.sessions import SessionHost
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 
 if TYPE_CHECKING:
-    from agnette.agl.runtime.test_context import TestContext
+    from agnette.agl.runtime.effect_policy import EffectPolicy
 
 
 class ServingRun(Protocol):
@@ -29,7 +29,7 @@ class ServingRun(Protocol):
 class HostSession:
     """Own processes, agent sessions, and companion state with one teardown order.
 
-    *tests* is the context of a test.
+    *policy*, if given, restricts the effects of AgL code.
     """
 
     def __init__(
@@ -37,9 +37,9 @@ class HostSession:
         sessions: SessionHost,
         *,
         fallback_debug: Callable[[], bool],
-        tests: TestContext | None = None,
+        policy: EffectPolicy | None = None,
     ) -> None:
-        self.tests = tests
+        self.policy = policy
         self.sessions = sessions
         self.state = ExternRuntimeState()
         self._fallback_debug = fallback_debug

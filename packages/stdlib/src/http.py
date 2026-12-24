@@ -12,9 +12,9 @@ from agl import AglException, array, nominals, runtime
 from agl import dict as agl_dict
 
 from agnette.agl.runtime.boundary import current_descriptors, encode_boundary_value
+from agnette.agl.runtime.effect_policy import EffectKind, companion_handler
 from agnette.agl.runtime.host_fs import raise_fs_error
 from agnette.agl.runtime.serialize import dumps_exact
-from agnette.agl.runtime.test_context import EffectKind, companion_handler
 from agnette.core import http as core_http
 from agnette.core.parse import parse_positive_timeout
 from agnette.util.text import sentence_case
@@ -180,18 +180,18 @@ def _trace_failure(error_type: str, message: str, elapsed: float) -> None:
 def _exchange(
     session: core_http._Session, spec: core_http.RequestSpec, method: object, body_text: str | None
 ) -> tuple[core_http.StreamedResponse, object, Decimal]:
-    """Perform *spec*, or have the running test's fake answer it.
+    """Perform *spec*, or have the policy's fake answer it.
 
     Return the received response, its ``Method`` and its elapsed seconds.
     """
-    tests = runtime.tests
-    handler = None if tests is None else companion_handler(tests, EffectKind.HTTP)
-    if tests is None or handler is None:
+    policy = runtime.effect_policy
+    handler = None if policy is None else companion_handler(policy, EffectKind.HTTP)
+    if policy is None or handler is None:
         streamed = core_http.perform(session, spec)
         return streamed, _response_method(streamed.method), Decimal(str(streamed.elapsed))
     outgoing = core_http.outgoing(session, spec)
     proxy = encode_boundary_value(handler, current_descriptors())
-    with tests.handling():
+    with policy.handling():
         reply = proxy(
             method,
             spec.url,

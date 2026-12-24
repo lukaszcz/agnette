@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.diagnostics import Diagnostic
+from agnette.agl.runtime.effect_policy import EffectKind, Refusal, RefusalSite
 from agnette.agl.runtime.process_records import Ended, Failed
-from agnette.agl.runtime.test_context import EffectKind, Refusal, RefusalSite
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.agl.testing.report import ProgressReport, TextReport, run_name

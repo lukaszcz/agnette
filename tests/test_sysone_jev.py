@@ -14,7 +14,9 @@ import pytest
 import typesafe_sdk
 
 from agnette.agl.pipeline import PipelineDriver, RunResult
+from agnette.agl.runtime import test_context
 from agnette.agl.runtime.arguments import OptionSome
+from agnette.agl.runtime.effect_policy import read_refusals
 from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agm.cli_support.program_options import (
     EXEC_RESERVED_FLAGS,
@@ -1601,4 +1603,58 @@ def test_an_answer_outside_the_target_raises_jev_response_error(
     assert result.error.type_name == "JevResponseError"
     assert result.error.fields["field-path"] == field_path
     assert result.error.fields["request-id"] == some_field("req-5")
+    mount.transport.assert_complete()
+
+
+# ---------------------------------------------------------------------------
+# Tests of ``agm test`` programs
+# ---------------------------------------------------------------------------
+
+_ASK = 'jev::ask-noul("Is this about billing?", "I was charged twice.", max-retries = 0)'
+
+
+def _run_jev_test(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    outcomes: Sequence[Mapping[str, object]],
+    body: str,
+) -> tuple[RunResult, JevMount]:
+    """Run *body* as an ``@test`` against scripted *outcomes*."""
+    mount = mount_jev(monkeypatch, outcomes)
+    source = "import sysone/jev\nimport std/test-http\n\n@test\ndef check() -> unit =\n"
+    suite = mount.driver.discover_tests(
+        prepare_inline_code(source + textwrap.indent(body, "  "), roots=jev_roots())
+    )
+    assert suite.diagnostics == (), suite.diagnostics
+    [test] = suite.tests
+    result = mount.driver.run_test(
+        suite, test, context=test_context.TestContext(tmp_path / "blocked")
+    )
+    return result, mount
+
+
+@pytest.mark.parametrize(
+    "setup", ("", 'let _ = std/test-http::fake-http(fn(_) => raise Abort(message = "unused"))\n')
+)
+def test_a_jev_request_is_refused_in_a_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, setup: str
+) -> None:
+    result, mount = _run_jev_test(monkeypatch, tmp_path, [], f"{setup}let _ = {_ASK}\n")
+
+    assert result.error is not None
+    assert result.error.type_name == "BlockedEffectError"
+    assert [refusal["kind"] for refusal in read_refusals(tmp_path / "blocked")] == ["http"]
+    assert mount.transport.requests == []
+
+
+def test_a_test_allowing_real_http_sends_jev_requests(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    body = f"std/test-http::allow-real-http()\nlet _ = {_ASK}\n"
+
+    result, mount = _run_jev_test(
+        monkeypatch, tmp_path, [_answered({"question": _noul(0.9)})], body
+    )
+
+    assert result.error is None, result.error
     mount.transport.assert_complete()

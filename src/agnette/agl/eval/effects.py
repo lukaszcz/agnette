@@ -55,6 +55,7 @@ from agnette.agl.runtime.agents import (
 )
 from agnette.agl.runtime.agents import agent_value as encode_agent_value
 from agnette.agl.runtime.codec import OutputSource, ParseResult, violations_summary
+from agnette.agl.runtime.effect_policy import EffectKind, EffectPolicy
 from agnette.agl.runtime.engine_config import restamp_engine_setting, timeout_seconds
 from agnette.agl.runtime.externs import (
     ActiveCall,
@@ -99,7 +100,6 @@ from agnette.agl.runtime.sessions import (
     session_error_value,
     with_ephemeral_session,
 )
-from agnette.agl.runtime.test_context import EffectKind, TestContext
 from agnette.agl.runtime.trace import TraceStore
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
@@ -343,7 +343,7 @@ class EffectHandlers:
                     module_id=module_id,
                     location=location,
                     resolve_span=self._ctx._user_site,
-                    tests=self._ctx._host.tests,
+                    effect_policy=self._ctx._host.policy,
                 ),
                 accepts_descriptors=extern.evidence_count > 0,
                 returns=self._expected_return(extern, args) if self_validation_enabled() else None,
@@ -1343,7 +1343,7 @@ class EffectHandlers:
 
     def _fake_exec_shell(
         self,
-        tests: TestContext,
+        policy: EffectPolicy,
         handler: FunctionValue,
         cmd: str,
         env: dict[str, str],
@@ -1365,7 +1365,7 @@ class EffectHandlers:
             sandbox,
         )
         started = time.monotonic()
-        answer = cast(RecordValue, tests.call_handler(handler, args, location)).fields
+        answer = cast(RecordValue, policy.call_handler(handler, args, location)).fields
         stdout, stderr = (
             CapturedOutput(
                 cast(TextValue, answer[name]).value.encode(),
@@ -1392,7 +1392,7 @@ class EffectHandlers:
         spec: SandboxSpec | None,
         location: Location,
     ) -> tuple[CapturedOutput, CapturedOutput, int | None]:
-        """Run *cmd*, or have the running test's shell fake answer for it; raise
+        """Run *cmd*, or have the policy's shell fake answer for it; raise
         ``ExecError`` on spawn failure, sandbox preparation failure, or timeout.
 
         Returns ``(stdout, stderr, returncode)`` — a non-zero exit code is NOT
@@ -1400,13 +1400,13 @@ class EffectHandlers:
         Streams are returned undecoded: each caller decodes exactly the streams
         it turns into an AgL value.
         """
-        tests = self._ctx._host.tests
-        handler = None if tests is None else tests.handler(EffectKind.SHELL, location)
-        if tests is None or handler is None:
+        policy = self._ctx._host.policy
+        handler = None if policy is None else policy.handler(EffectKind.SHELL, location)
+        if policy is None or handler is None:
             result = self._spawn_exec_shell(cmd, env, cwd, timeout, spec, location)
         else:
             result = self._fake_exec_shell(
-                tests, handler, cmd, env, cwd, timeout, sandbox, location
+                policy, handler, cmd, env, cwd, timeout, sandbox, location
             )
         if result.spawn_error is not None:
             spawn_error = str(result.spawn_error)

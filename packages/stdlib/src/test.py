@@ -19,10 +19,10 @@ OutsideTestError = nominals.std.test.OutsideTestError
 
 def _tests() -> TestContext:
     """Return the running test's context; raise `OutsideTestError` without one."""
-    tests = runtime.tests
-    if tests is None:
+    policy = runtime.effect_policy
+    if not isinstance(policy, TestContext):
         raise AglException(OutsideTestError(message="Only a test run by `agm test` can do this"))
-    return tests
+    return policy
 
 
 def install(kind: str, handler: object) -> None:

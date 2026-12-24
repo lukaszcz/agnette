@@ -37,15 +37,17 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 `runtime/host_session.py` bundles one session host, companion state bag, and `ProcessHost` as a `HostSession`. An interpreter owns one unless supplied; the REPL supplies one across entries. Teardown ends processes, then closes agent sessions, then companion state.
 
-## Test Context
+## Effect Policy
 
-A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test. Each effect kind is blocked (agents and HTTP by default), real (the shell) or faked by an AgL handler; a running handler sees the defaults. A blocked effect raises `BlockedEffectError` and is logged, caught or not. The seams:
+A `HostSession` given an `EffectPolicy` (`runtime/effect_policy.py`) restricts the effects of the AgL code it runs. Each effect kind is blocked, real or faked by an AgL handler; a running handler sees the unfaked states. A blocked effect raises `BlockedEffectError`, and is logged if the policy has a log. `blocked_policy(use)` blocks agents and HTTP and leaves the shell real. The seams:
 
 - **Shell** — the evaluator's `exec` (`eval/effects.py`).
-- **Agents** — the test's session host (`runtime/test_sessions.py`), `std/agent::chat` included. A session stays fake (in memory) or real (the embedder's `RealAgents`, from `agm.cli_support.real_agents`) as it was opened.
-- **HTTP** — the `std/http` companion.
+- **Agents** — the session host: `PolicySessionHost` holds sessions in memory and refuses or fakes their agent, `std/agent::chat` included.
+- **HTTP** — the companions sending requests: `std/http`, which a fake can answer, and `sysone/jev`, which is refused unless HTTP is real.
 
-The calls a fake receives (recorded by `std/test`) and the refusals are logged in files (`agnette.core.record_log`) shared with forked processes.
+## Test Context
+
+A test runs under a `TestContext` (`runtime/test_context.py`), the policy `std/test` changes: agents and HTTP are blocked by default, the shell is real. Its session host (`runtime/test_sessions.py`) keeps each session fake (`PolicySessionHost`) or real (the embedder's `RealAgents`, from `agm.cli_support.real_agents`) as it was opened. The calls a fake receives (recorded by `std/test`) and the refusals are logged in files (`agnette.core.record_log`) shared with forked processes.
 
 ## Code Entry Points
 
@@ -54,5 +56,5 @@ The calls a fake receives (recorded by `std/test`) and the refusals are logged i
 - `src/agnette/agl/runtime/codec.py`, `convert.py`, `render.py`, `serialize.py`, `descriptors.py`, `accepted_values.py`, `messages.py` — output parsing, conversion, rendering, JSON serialization, descriptor composition, the accepted-value cache, shared error wording.
 - `src/agnette/agl/runtime/trace.py`, `host_settings.py`, `types.py`, `option.py` — tracing, live settings, host types, `Option` construction.
 - `src/agnette/agl/runtime/processes.py`, `process_records.py`, `fork_participants.py`, `host_session.py` — processes, outcome records, fork participants, and shared service ownership.
-- `src/agnette/agl/runtime/test_context.py`, `test_sessions.py` — effect control and fake or real sessions of tests.
+- `src/agnette/agl/runtime/effect_policy.py`, `test_context.py`, `test_sessions.py` — effect control, and the policy and fake or real sessions of tests.
 - `src/agnette/agl/runtime/externs.py`, `boundary.py` — the FFI ([ffi.md](ffi.md)); `host_fs.py`, `host_text.py` — helpers shared by standard-library companions.

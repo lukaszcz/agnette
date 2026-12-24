@@ -175,7 +175,9 @@ opened.reset()
 
 
 _PROBE = "extern def probe() -> bool\n\n"
-_PROBE_COMPANION = "from agl import runtime\n\ndef probe():\n    return runtime.tests is not None\n"
+_PROBE_COMPANION = (
+    "from agl import runtime\n\ndef probe():\n    return runtime.effect_policy is not None\n"
+)
 
 
 @pytest.mark.parametrize("testing", [False, True])

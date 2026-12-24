@@ -33,11 +33,12 @@ from agnette.agl.pipeline import (
     PreparedProgram,
     RunResult,
 )
+from agnette.agl.runtime.effect_policy import Refusal, read_refusals
 from agnette.agl.runtime.engine_config import engine_default_settings
 from agnette.agl.runtime.fork_participants import StdioFlushParticipant
 from agnette.agl.runtime.process_records import Delivered, Ended, Failed, Outcome
 from agnette.agl.runtime.processes import TERMINATION_GRACE, Disposition, ProcessHost
-from agnette.agl.runtime.test_context import Refusal, TestContext, read_refusals
+from agnette.agl.runtime.test_context import TestContext
 from agnette.agl.testing.selection import (
     SelectedTest,
     Selection,

@@ -41,6 +41,7 @@ from typesafe_sdk import (
 )
 
 from agnette.agl.runtime.convert import StrictJsonParseError, parse_json_strict
+from agnette.agl.runtime.effect_policy import EffectKind, require_real_in_companion
 from agnette.agl.runtime.serialize import dumps_exact
 from agnette.core.parse import format_timeout, parse_positive_timeout
 from agnette.util.text import sentence_case
@@ -358,6 +359,8 @@ def _send(
     wire_state = _to_wire(state.value)
     runtime.trace("jev_request", {"model": model_name, "state": wire_state, "questions": questions})
     settings = Settings(_unwrap(api_key), _unwrap(base_url), max_retries)
+    # The SDK sends the request itself, so no HTTP fake can answer it.
+    require_real_in_companion(runtime.effect_policy, EffectKind.HTTP)
     try:
         response = _client(settings).system_one(
             wire_state, questions, model=model_name, timeout=seconds

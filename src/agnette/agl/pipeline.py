@@ -1355,7 +1355,7 @@ class PipelineDriver:
                 self._real_agents,
                 StandardEngineDecoders(resolved.modules, prepared.roots),
             )
-            host = HostSession(sessions, fallback_debug=lambda: False, tests=context)
+            host = HostSession(sessions, fallback_debug=lambda: False, policy=context)
             interpreter = IrInterpreter(
                 executable,
                 host=host,
