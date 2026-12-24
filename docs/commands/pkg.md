@@ -426,6 +426,9 @@ reserved flag shadows) is ignored with a run-time warning, like an unused config
 - **Environment variables.** String values expand `$VAR` and `${VAR}` as in `config.toml`
   ([Environment variables](config.md#environment-variables)), from the environment of each run;
   a distribution keeps the references. Validation expands them from its own environment.
+- **Own `Parse`.** A string for a parameter type with its own `Parse` instance is read by it,
+  with the package root as its
+  [config origin](../agl/reference/host-environment.md#a-types-own-parse).
 - **Relative paths.** A relative path-valued setting, such as `trace-file` or a `path`
   parameter, resolves against the package root, else the current working directory when that
   path does not exist there.

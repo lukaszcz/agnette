@@ -209,6 +209,45 @@ by-level = { Debug = 1 }
 by-point = { "Point(x = 1, y = 2)" = "a" }
 ```
 
+#### A type's own `Parse`
+
+A parameter whose type has its own [`Parse`](traits.md#parse) instance
+reads its text with that `parse`; so does an `Option[T]` or `Optional[T]`
+parameter whose `T` has one, giving `Some` of the result. An `Option` or
+`Optional` type with an instance of its own reads the whole text instead, and
+`--no-x` still gives `None`.
+
+```agl
+import std/value::ParseOrigin
+
+record Ticket
+  id: text
+
+instance Parse[Ticket]
+  def parse(source, origin) =
+    case origin of
+      | ParseOrigin::Config(dir) => Ticket("%{dir}: %{source}")
+      | _ => Ticket(source)
+
+program def main(ticket: Ticket) = print(ticket.id)
+```
+
+- **Origin.** `parse` gets where the text was written:
+  `ParseOrigin::Argument` for a command-line token, `ParseOrigin::Environment`
+  for an `@opt-env` variable, and `ParseOrigin::Config(dir)` for a string set
+  by a config file, a package manifest or `@inherit`, with the directory of the
+  file that sets it.
+- **Only text.** A declared default, an `@config` value and a native config
+  value that is not a string are not read by `parse`.
+- **Before the run.** `parse` runs while the host reads the values, so it sees
+  module-level bindings at their initial values, the resolved
+  [engine settings](#engine-settings), and `@param` parameters at their declared
+  defaults, never the supplied values. Shell commands run and `print` writes to
+  standard output; agent calls and HTTP requests are refused
+  (`BlockedEffectError`). Nothing it changes is seen by the program.
+- **Errors.** A text that neither `parse` nor the derived reading accepts, and a
+  refused effect, are errors of that parameter, reported as for any other value.
+
 ### Parameter types
 
 - **JSON-wire-serializable.** The declared type must be

@@ -101,7 +101,8 @@ Presentation attributes (`@doc`, `@opt-name`, `@opt-short`, `@opt-env`,
   verbatim, every other type reads its external text as strict JSON or an
   [AgL value syntax literal](host-environment.md#value-syntax); `unit`,
   function types, and types reaching a dict whose key is not `Hashable` or
-  not decodable (an exception key) are rejected.
+  not decodable (an exception key) are rejected. A type with its own `Parse`
+  instance [reads its text itself](host-environment.md#a-types-own-parse).
 - **Engine-setting names.** A parameter named after an
   [engine setting](host-environment.md#engine-settings) claims the bare
   spelling first.

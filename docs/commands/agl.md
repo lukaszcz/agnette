@@ -270,6 +270,9 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
 | `json` | `--x VALUE`, strict JSON or a value-syntax literal restricted to JSON-shaped data (no constructor calls) |
 | other | `--x VALUE`, strict JSON or [value syntax](../agl/reference/host-environment.md#value-syntax) validated against the type |
 
+- **Own `Parse`.** A type with its own `Parse` instance, or the `T` of `Option[T]` and
+  `Optional[T]`, [reads the value text itself](../agl/reference/host-environment.md#a-types-own-parse),
+  from the command line, `@opt-env` or a config string.
 - **Positional tokens.** A positional token is read exactly as the same parameter's `--x VALUE`
   is: for an `@arg-pos` or `@arg-std` slot of `Option[T]` or `Optional[T]` it is a `T` and
   supplies `Some` (`hi` for `Option[text]`), and `default` supplies `Optional`'s `Default`. A
@@ -907,6 +910,9 @@ text.
 | string | `json` or `Option[json]` | the parameter's own JSON *string* value, never re-read as JSON source or value syntax |
 | table or array | any | the matching JSON object or array |
 
+- **Own `Parse`.** A string for a type with its own `Parse` instance is read by it, with the
+  directory of the file that sets it
+  ([details](../agl/reference/host-environment.md#a-types-own-parse)).
 - **Nested strings.** A string nested inside a table or array is read exactly as a top-level
   string of that position's type is, so `levels = ["Debug", "Info"]`,
   `points = ["Point(1, 2)", { x = 3, y = 4 }]`, and `workers = ["claude/opus@high", "codex"]` all

@@ -25,6 +25,7 @@ from agnette.packages.activation import (
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
+from tests._exec_helpers import ORIGIN_TAG
 from tests._help_helpers import assert_lists_engine_settings
 from tests._package_helpers import install_directory, write_installed_package
 from tests.conftest import FakeAgentTransport
@@ -498,6 +499,26 @@ def test_a_host_shaped_registered_value_reuses_static_pipeline_artifacts(
     assert result.exit_code == 0
     assert result.output == output
     assert discoveries == 1
+
+
+def test_a_registered_command_reads_its_values_with_the_programs_own_parse(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    write_installed_package(
+        home,
+        "tools",
+        source=ORIGIN_TAG
+        + "program def main(one: Tag, two: Tag) =\n  print(one.text)\n  print(two.text)\n",
+        commands={"tools run": "tools/main::main"},
+    )
+    (home / ".agm" / "config.toml").write_text('["tools/main".main]\ntwo = "c"\n')
+    monkeypatch.setenv("HOME", str(home))
+
+    result = invoke(CliRunner(), ["tools", "run", "a", "--no-trace"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output == f"argument a\nconfig c in {home / '.agm'}\n"
 
 
 def test_registered_command_help_does_not_dispatch_program(

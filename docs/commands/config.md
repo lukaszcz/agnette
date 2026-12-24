@@ -160,6 +160,10 @@ engine path setting such as `trace-file`) is path-valued too: it expands a leadi
 and a relative value resolves against its defining config file, else the invocation
 directory when that path does not exist there.
 
+A parameter type with its own `Parse` instance reads a config string itself, with the
+directory of the file that sets it
+([details](../agl/reference/host-environment.md#a-types-own-parse)).
+
 ## Automatic commits
 
 When the config directory is a git repository, AgM commits the changes it makes there. This

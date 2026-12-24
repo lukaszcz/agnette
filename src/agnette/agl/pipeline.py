@@ -1650,14 +1650,6 @@ class PipelineDriver:
             return ArgumentPreflightFailure(
                 result=replace(result, ok=False, diagnostics=list(exc.diagnostics))
             )
-        except HostConfigurationError as exc:
-            return ArgumentPreflightFailure(
-                result=replace(
-                    result,
-                    ok=False,
-                    diagnostics=[host_failure_diagnostic(exc, executable.sources)],
-                )
-            )
         if resolution.diagnostics:
             return ArgumentPreflightFailure(
                 result=RunResult(

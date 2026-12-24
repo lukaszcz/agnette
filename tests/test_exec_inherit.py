@@ -14,6 +14,7 @@ from agnette.agm.commands.exec import run
 from agnette.core import fs
 from agnette.core.origin import OriginKind, ValueOrigin
 from agnette.packages.layout import MODULE_TREE_DIRNAME
+from tests._exec_helpers import ORIGIN_TAG
 from tests._package_helpers import write_installed_package
 
 _BETA_MANIFEST = """\
@@ -124,6 +125,32 @@ class TestTargetLookup:
         assert origin.label == "@inherit address 'tools.review.limit'"
         assert origin.config_dir is not None
         assert (origin.config_dir / Path(file).name).samefile(tmp_path / file)
+
+    @pytest.mark.parametrize(
+        ("home_config", "file"),
+        [("", "beta/package.toml"), ('[tools]\nlimit = "set"\n', "home/.agm/config.toml")],
+        ids=["manifest", "config-file"],
+    )
+    def test_an_inherited_value_is_read_by_its_own_parse_as_configuration(
+        self,
+        home_config: str,
+        file: str,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        config_home: Callable[[str], None],
+    ) -> None:
+        config_home(home_config)
+        main = ORIGIN_TAG + (
+            '@command("alpha run")\n'
+            'program def main(@inherit("tools.review.limit") limit: Tag) = print(limit.text)\n'
+        )
+        entry = _packages(
+            tmp_path, main, beta_manifest=_BETA_MANIFEST + '\n[config.tools]\nlimit = "set"\n'
+        )
+
+        out, _ = _printed(capsys, entry)
+
+        assert out == f"config set in {(tmp_path / file).parent.resolve()}\n"
 
     def test_a_group_table_of_the_target_supplies_the_default(
         self,

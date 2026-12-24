@@ -40,3 +40,26 @@ def write_home_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents:
     (home / ".agm" / "config.toml").write_text(contents)
     use_home(monkeypatch, home, tmp_path)
     return home
+
+
+#: A type whose own ``Parse`` records where each text came from.
+ORIGIN_TAG = """\
+import std/value::ParseOrigin
+
+record Tag
+  text: text
+
+instance Parse[Tag]
+  def parse(source, origin) =
+    case origin of
+      | ParseOrigin::Argument => Tag("argument " ++ source)
+      | ParseOrigin::Environment => Tag("environment " ++ source)
+      | ParseOrigin::Config(dir) => Tag("config " ++ source ++ " in " ++ dir)
+      | ParseOrigin::Program => Tag("program " ++ source)
+
+def show-tag(tag: Option[Tag]) -> text =
+  case tag of
+    | Some(value) => value.text
+    | None => "no tag"
+
+"""
