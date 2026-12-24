@@ -5,6 +5,7 @@ shared by engine keys and program parameters, and the ``click`` command a
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 
 import click
@@ -25,6 +26,7 @@ from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo, ProgramPar
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import create_seeded_type_table
 from agnette.agl.semantics.types import (
+    BUILTIN_ALIAS_TYPES,
     BUILTIN_PRELUDE_TYPES,
     RESERVED_ID,
     ArrayType,
@@ -34,6 +36,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     TextType,
     Type,
+    is_path_type,
 )
 from agnette.agl.semantics.values import ArrayValue, BoolValue, IntValue, TextValue, Value
 from agnette.agl.syntax.spans import SourceSpan
@@ -59,9 +62,15 @@ from agnette.agm.cli_support.program_options import (
 )
 from agnette.core.origin import HostValue, ValueOrigin
 from agnette.host_params.projection import ValueForm, native_raw_value, project_option
-from tests._agl_helpers import EMPTY_REACHABLE, next_decl_id, raw_values
+from tests._agl_helpers import (
+    EMPTY_REACHABLE,
+    discover_program_declarations_from_source,
+    next_decl_id,
+    raw_values,
+)
 from tests._help_helpers import assert_lists_execution_options, execution_options_is_last
 
+_PATH = BUILTIN_ALIAS_TYPES["path"]
 _SPAN = SourceSpan(1, 1, 1, 2, 0, 1)
 _TABLE = create_seeded_type_table()
 
@@ -96,7 +105,6 @@ def _param(
     metavar: str | None = None,
     hidden: bool = False,
     doc: str | None = None,
-    is_path: bool = False,
     cli_positional: bool = False,
 ) -> ProgramParamInfo:
     return ProgramParamInfo(
@@ -114,7 +122,6 @@ def _param(
             doc=doc,
             cli_positional=cli_positional,
         ),
-        is_path=is_path,
     )
 
 
@@ -187,7 +194,6 @@ def _module_param(
     metavar: str | None = None,
     hidden: bool = False,
     doc: str | None = None,
-    is_path: bool = False,
 ) -> HostParamInfo:
     return HostParamInfo.module_param(
         module,
@@ -202,7 +208,6 @@ def _module_param(
             hidden=hidden,
             doc=doc,
         ),
-        is_path=is_path,
     )
 
 
@@ -1395,16 +1400,70 @@ class TestDefaultMetavar:
 
     def test_a_path_parameter_announces_a_path(self) -> None:
         help_text = _command(
-            _param("out", TextType(), is_path=True),
-            _param("journal", _option_type(TextType()), is_path=True),
-            _param("file", _optional_type(TextType()), is_path=True),
-            _param("dest", TextType(), is_path=True, metavar="DIR"),
+            _param("out", _PATH),
+            _param("journal", _option_type(_PATH)),
+            _param("file", _optional_type(_PATH)),
+            _param("dest", _PATH, metavar="DIR"),
         ).render_help("prog")
 
         assert "--out PATH" in help_text
         assert "--journal PATH" in help_text
         assert "--file PATH" in help_text
         assert "--dest DIR" in help_text
+
+    def test_an_alias_typed_parameter_announces_its_alias_name(self) -> None:
+        (program,) = discover_program_declarations_from_source(
+            "import std/git\n"
+            "type out-dir = path\n"
+            "type maybe-dir = Option[path]\n"
+            "\n"
+            "scope files\n  type spot = path\nend files\n"
+            "\n"
+            "type label = text\n"
+            "type labels = array[label]\n"
+            "\n"
+            "program def main(\n"
+            "  @arg-named plain: path,\n"
+            "  @arg-named optional: Option[path],\n"
+            "  @arg-named defaultable: Optional[path],\n"
+            "  @arg-named aliased: out-dir,\n"
+            "  @arg-named optional-alias: Option[out-dir],\n"
+            "  @arg-named defaultable-alias: Optional[out-dir],\n"
+            "  @arg-named wrapped: maybe-dir,\n"
+            "  @arg-named scoped: files::spot,\n"
+            "  @arg-named revision: git::ref,\n"
+            "  @arg-named optional-revision: Option[git::ref],\n"
+            "  @arg-named defaultable-revision: Optional[git::ref],\n"
+            "  @arg-named words: text,\n"
+            "  @arg-named named: label,\n"
+            "  @arg-named listed: labels,\n"
+            "  @arg-named many: array[path],\n"
+            '  @arg-named @opt-metavar("TARGET") overridden: out-dir,\n'
+            ") -> unit = ()\n"
+        )
+        command = build_program_command(program, EXEC_RESERVED_FLAGS)
+        assert isinstance(command, ProgramCommand)
+        help_text = command.render_help("prog")
+
+        for flag, metavar in {
+            "plain": "PATH",
+            "optional": "PATH",
+            "defaultable": "PATH",
+            "aliased": "OUT-DIR",
+            "optional-alias": "OUT-DIR",
+            "defaultable-alias": "OUT-DIR",
+            "wrapped": "MAYBE-DIR",
+            "scoped": "SPOT",
+            "revision": "REF",
+            "optional-revision": "REF",
+            "defaultable-revision": "REF",
+            "words": "TEXT",
+            "named": "LABEL",
+            "listed": "LABELS",
+            "many": "VALUE",
+            "overridden": "TARGET",
+        }.items():
+            assert re.search(rf"--{flag} {metavar}(?![\w-])", help_text), flag
 
 
 class TestCompletionQueries:
@@ -1424,9 +1483,9 @@ class TestCompletionQueries:
 
     def _command(self) -> ProgramCommand:
         return _command(
-            _param("source", TextType(), ParamZone.POSITIONAL_ONLY, is_path=True),
+            _param("source", _PATH, ParamZone.POSITIONAL_ONLY),
             _param("count", IntType(), ParamZone.STANDARD, has_default=True),
-            _param("out", TextType(), short="o", has_default=True, is_path=True),
+            _param("out", _PATH, short="o", has_default=True),
             _param("tag", _option_type(TextType()), has_default=True),
             _param("verbose", BoolType(), short="v", has_default=True),
         )
@@ -1621,7 +1680,7 @@ class TestModuleParameterOptions:
 
     def test_module_path_parameter_uses_the_path_metavar_by_default(self) -> None:
         program = self._program()
-        output = _module_param(program.module, "out", TextType(), is_path=True)
+        output = _module_param(program.module, "out", _PATH)
         command = _command_with_module_params(program, output)
 
         assert "--out PATH" in command.render_help("agm exec tool.agl")
@@ -1955,18 +2014,19 @@ class TestModuleParameterOptions:
 
     def test_value_options_include_path_typed_module_parameters(self) -> None:
         program = self._program()
-        output = _module_param(program.module, "out", TextType(), is_path=True)
+        output = _module_param(program.module, "out", _PATH)
         command = _command_with_module_params(program, output)
 
         value_options = [
-            (param.name, spellings, param.is_path) for param, spellings in command.value_options()
+            (param.name, spellings, is_path_type(param.type))
+            for param, spellings in command.value_options()
         ]
 
         assert value_options == [("out", ("--out", "--tool.out"), True)]
 
     def test_value_options_exclude_negative_optional_module_path_flags(self) -> None:
         program = self._program()
-        output = _module_param(program.module, "out", _option_type(TextType()), is_path=True)
+        output = _module_param(program.module, "out", _option_type(_PATH))
         command = _command_with_module_params(program, output)
 
         value_options = [(param.name, spellings) for param, spellings in command.value_options()]

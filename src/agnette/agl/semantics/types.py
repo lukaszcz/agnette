@@ -1487,6 +1487,23 @@ def is_standard_optional_enum(type_: Type) -> TypeGuard[EnumType]:
     return _is_standard_enum(type_, "Optional")
 
 
+def strip_option(type_: Type) -> Type:
+    """Return the ``T`` of a standard ``Option[T]`` or ``Optional[T]``, else *type_* itself."""
+    if is_standard_option_enum(type_) or is_standard_optional_enum(type_):
+        return type_.type_args[0]
+    return type_
+
+
+def is_path_type(type_: Type) -> bool:
+    """Return whether a host reads *type_* as a filesystem path.
+
+    It does when the type, or the ``T`` of an optional one, is reached through the
+    builtin ``path`` alias.
+    """
+    declaration = (PATH_TYPE_NAME, RESERVED_ALIAS_IDS[PATH_TYPE_NAME])
+    return any(_alias_declaration(ref) == declaration for ref in strip_option(type_).aliases)
+
+
 def is_negatable_host_type(type_: Type) -> bool:
     """Return whether a host spells *type_* with a negative polarity.
 
@@ -1559,7 +1576,7 @@ BUILTIN_PRELUDE_TYPES: dict[str, RecordType | EnumType | ExceptionType] = {
 # Names of built-in prelude types (non-shadowable, like built-in exceptions).
 BUILTIN_PRELUDE_TYPE_NAMES: frozenset[str] = frozenset(BUILTIN_PRELUDE_TYPES)
 
-# The filesystem-location alias: transparent ``text`` that hosts present as a path.
+# The filesystem-location alias of ``text``, which hosts present as a path.
 PATH_TYPE_NAME = "path"
 # The length-of-time alias: ``decimal`` seconds.
 DURATION_TYPE_NAME = "duration"

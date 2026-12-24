@@ -85,9 +85,8 @@ if TYPE_CHECKING:
     from agnette.agl.semantics.types import Type
     from agnette.agl.semantics.values import ArrayValue, ExceptionValue, Value
     from agnette.agl.syntax.advisories import SpacedQualifier
-    from agnette.agl.syntax.nodes import Expr, FuncDef, Program, TypeAlias
+    from agnette.agl.syntax.nodes import Expr, FuncDef, Program
     from agnette.agl.syntax.spans import SourceSpan
-    from agnette.agl.syntax.types import TypeExpr
     from agnette.agl.typecheck.env import CheckedModule
     from agnette.agl.typecheck.program import CheckedProgram
     from agnette.core.origin import HostValue
@@ -1258,11 +1257,10 @@ class PipelineDriver:
             return static
         # A checked program implies a resolved one.
         resolved = cast("ResolvedProgram", prepared.resolved)
-        aliases = _TypeAliasIndex(checked)
         return replace(
             static,
-            programs=_program_decl_infos(checked, resolved.graph, aliases),
-            host_params=_declared_param_infos(checked, resolved.graph, aliases),
+            programs=_program_decl_infos(checked, resolved.graph),
+            host_params=declared_param_infos(checked, resolved.graph),
         )
 
     def discover_tests(self, prepared: PreparedProgram) -> DiscoveredSuite:
@@ -1945,7 +1943,6 @@ def _select_program_inventory(
 def _program_decl_infos(
     checked: "CheckedProgram",
     graph: "ModuleGraph",
-    aliases: "_TypeAliasIndex",
 ) -> tuple[ProgramDeclInfo, ...]:
     """Return every ``program def`` declaration's info, in stable sorted order.
 
@@ -1968,7 +1965,7 @@ def _program_decl_infos(
                 name=item.name,
                 node_id=item.node_id,
                 span=item.span,
-                parameters=_program_param_infos(checked, module_id, item, aliases),
+                parameters=_program_param_infos(checked, module_id, item),
                 is_entry=module_id == checked.entry_id,
                 doc=checked_module.resolved.attributes.docs.get(item.node_id),
                 reachable=reachable_from(checked, (module_id, scope_path, item.name)),
@@ -1991,35 +1988,27 @@ def _program_decl_infos(
 class _HostParamPresentation(TypedDict):
     """The checked-type presentation fields every :class:`HostParamInfo` factory takes."""
 
-    is_path: bool
     enum_values: tuple[str, ...]
     owner: "Path | None"
 
 
 class _ModulePresenter:
-    """Presents the host parameters of one checked module (path-ness, enum spellings, owner)."""
+    """Presents the host parameters of one checked module (enum spellings, owner)."""
 
-    __slots__ = ("_aliases", "_checked", "_module_id", "_owner", "_type_table")
+    __slots__ = ("_owner", "_type_table")
 
     def __init__(
         self,
         checked: "CheckedProgram",
         graph: "ModuleGraph",
         module_id: "ModuleId",
-        aliases: "_TypeAliasIndex",
     ) -> None:
-        self._checked = checked
-        self._module_id = module_id
-        self._aliases = aliases
         self._type_table = checked.modules[module_id].type_env.type_table
         self._owner = graph.owner_of(module_id)
 
-    def __call__(self, annotation: "TypeExpr | None", type_: "Type") -> _HostParamPresentation:
-        """Return the presentation of a parameter annotated *annotation*, checked as *type_*."""
+    def __call__(self, type_: "Type") -> _HostParamPresentation:
+        """Return the presentation of a parameter checked as *type_*."""
         return _HostParamPresentation(
-            is_path=_annotates_path(
-                self._checked, self._module_id, annotation, type_, self._aliases
-            ),
             enum_values=_enum_completion_values(type_, self._type_table),
             owner=self._owner,
         )
@@ -2028,13 +2017,12 @@ class _ModulePresenter:
 def _per_module_param_infos(
     checked: "CheckedProgram",
     graph: "ModuleGraph",
-    aliases: "_TypeAliasIndex",
     collect: "Callable[[ModuleId, CheckedModule, _ModulePresenter], Iterable[HostParamInfo]]",
 ) -> dict["ModuleId", tuple[HostParamInfo, ...]]:
     """Return each checked module's host parameters, as *collect* yields them in source order."""
     return {
         module_id: tuple(
-            collect(module_id, checked_module, _ModulePresenter(checked, graph, module_id, aliases))
+            collect(module_id, checked_module, _ModulePresenter(checked, graph, module_id))
         )
         for module_id, checked_module in checked.modules.items()
     }
@@ -2043,12 +2031,9 @@ def _per_module_param_infos(
 def _module_param_infos(
     checked: "CheckedProgram",
     graph: "ModuleGraph",
-    aliases: "_TypeAliasIndex | None" = None,
 ) -> dict["ModuleId", tuple[HostParamInfo, ...]]:
     """Return each checked module's marked static bindings in source order.
 
-    *aliases* is the caller's shared alias index when it also discovers
-    programs from the same checked program; ``None`` builds one for this call.
     *graph* supplies each parameter's module owner.
     """
     from agnette.agl.syntax.nodes import static_binding_name
@@ -2065,17 +2050,15 @@ def _module_param_infos(
                 binding_type,
                 binding.cli,
                 inherit=binding.inherit,
-                **present(binding.item.type_ann, binding_type),
+                **present(binding_type),
             )
 
-    alias_index = _TypeAliasIndex(checked) if aliases is None else aliases
-    return _per_module_param_infos(checked, graph, alias_index, collect)
+    return _per_module_param_infos(checked, graph, collect)
 
 
 def _function_param_infos(
     checked: "CheckedProgram",
     graph: "ModuleGraph",
-    aliases: "_TypeAliasIndex",
 ) -> dict["ModuleId", tuple[HostParamInfo, ...]]:
     """Return each checked module's ``@param`` ``def`` parameters in source order."""
 
@@ -2093,24 +2076,18 @@ def _function_param_infos(
                 param_type,
                 binding.cli,
                 inherit=binding.inherit,
-                **present(binding.param.type_expr, param_type),
+                **present(param_type),
             )
 
-    return _per_module_param_infos(checked, graph, aliases, collect)
+    return _per_module_param_infos(checked, graph, collect)
 
 
 def declared_param_infos(
     checked: "CheckedProgram", graph: "ModuleGraph"
 ) -> dict["ModuleId", tuple[HostParamInfo, ...]]:
     """Return each checked module's module then function parameters, with no reachability filter."""
-    return _declared_param_infos(checked, graph, _TypeAliasIndex(checked))
-
-
-def _declared_param_infos(
-    checked: "CheckedProgram", graph: "ModuleGraph", aliases: "_TypeAliasIndex"
-) -> dict["ModuleId", tuple[HostParamInfo, ...]]:
-    modules = _module_param_infos(checked, graph, aliases)
-    functions = _function_param_infos(checked, graph, aliases)
+    modules = _module_param_infos(checked, graph)
+    functions = _function_param_infos(checked, graph)
     return {module_id: (*params, *functions[module_id]) for module_id, params in modules.items()}
 
 
@@ -2118,11 +2095,10 @@ def _program_param_infos(
     checked: "CheckedProgram",
     module_id: "ModuleId",
     funcdef: "FuncDef",
-    aliases: "_TypeAliasIndex",
 ) -> tuple[ProgramParamInfo, ...]:
     """Return *funcdef*'s checked parameter signature as host-facing info.
 
-    Pairs each AST ``Param`` (for its declaration span, annotation, and the
+    Pairs each AST ``Param`` (for its declaration span and the
     option presentation scope recognized for it) with the checker's
     ``ParamSpec`` (for its zone, type, and default) positionally — the two
     describe the same parameter list, in the same declaration order.
@@ -2140,9 +2116,6 @@ def _program_param_infos(
             cli=_typed_option_spec(
                 checked_module.resolved.attributes.program_options[ast_param.node_id],
                 param_spec.type,
-            ),
-            is_path=_annotates_path(
-                checked, module_id, ast_param.type_expr, param_spec.type, aliases
             ),
             enum_values=_enum_completion_values(param_spec.type, type_table),
             inherit=checked_module.resolved.attributes.inherits.get(ast_param.node_id, ()),
@@ -2170,16 +2143,9 @@ def _enum_completion_values(type_: "Type", type_table: "TypeTable") -> tuple[str
 
     Members with a required field are omitted: they need an argument list.
     """
-    from agnette.agl.semantics.types import (
-        EnumType,
-        is_standard_option_enum,
-        is_standard_optional_enum,
-    )
+    from agnette.agl.semantics.types import EnumType, strip_option
 
-    if isinstance(type_, EnumType) and (
-        is_standard_option_enum(type_) or is_standard_optional_enum(type_)
-    ):
-        type_ = type_.type_args[0]
+    type_ = strip_option(type_)
     if not isinstance(type_, EnumType):
         return ()
     return tuple(
@@ -2189,83 +2155,6 @@ def _enum_completion_values(type_: "Type", type_table: "TypeTable") -> tuple[str
         for spelling in (
             type_table.external_name(member).value_names(member.name)[1:] or (member.name,)
         )
-    )
-
-
-class _TypeAliasIndex:
-    """A checked program's type aliases, by declaring module and identity.
-
-    :func:`_annotates_path` follows an annotation's alias chain hop by hop,
-    and every parameter of every program and module starts its own chain, so
-    each module's declarations are collected once and looked up thereafter.
-    Modules are indexed on first consultation, so a program's untouched
-    dependencies are never walked.
-    """
-
-    __slots__ = ("_checked", "_modules")
-
-    def __init__(self, checked: "CheckedProgram") -> None:
-        self._checked = checked
-        self._modules: dict[ModuleId, dict[tuple[tuple[str, ...], str], TypeAlias]] = {}
-
-    def alias(
-        self, module_id: "ModuleId", scope_path: tuple[str, ...], name: str
-    ) -> "TypeAlias | None":
-        """Return *module_id*'s alias declared as *name* under *scope_path*."""
-        module_aliases = self._modules.get(module_id)
-        if module_aliases is None:
-            from agnette.agl.syntax.nodes import TypeAlias, scope_names, static_type_items
-
-            module_aliases = {
-                (scope_names(item.scope_path), item.name): item
-                for item in static_type_items(
-                    self._checked.modules[module_id].resolved.program.body.items
-                )
-                if isinstance(item, TypeAlias)
-            }
-            self._modules[module_id] = module_aliases
-        return module_aliases.get((scope_path, name))
-
-
-def _annotates_path(
-    checked: "CheckedProgram",
-    module_id: "ModuleId",
-    type_expr: "TypeExpr | None",
-    resolved: "Type",
-    aliases: "_TypeAliasIndex",
-) -> bool:
-    """Return whether *type_expr*, checked as *resolved*, spells the builtin ``path``.
-
-    Resolution erases transparent aliases, so the annotation's own
-    declarations are followed instead: non-generic aliases down to the builtin
-    alias, or to the reserved ``path`` no declaration reaches, optionally
-    wrapped in the standard ``Option`` or ``Optional``.
-    """
-    from agnette.agl.semantics.types import (
-        PATH_TYPE_NAME,
-        is_standard_option_enum,
-        is_standard_optional_enum,
-    )
-    from agnette.agl.syntax.types import AppliedT, NameT
-
-    if not isinstance(type_expr, (NameT, AppliedT)):
-        return False
-    key = checked.modules[module_id].type_env.type_name_declaration(type_expr)
-    if key is None:
-        return isinstance(type_expr, NameT) and type_expr.name == PATH_TYPE_NAME
-    decl_module, decl_path, decl_name = key
-    alias = aliases.alias(decl_module, decl_path, decl_name)
-    if alias is not None:
-        if alias.is_builtin:
-            return alias.name == PATH_TYPE_NAME
-        return not alias.type_params and _annotates_path(
-            checked, decl_module, alias.type_expr, resolved, aliases
-        )
-    return (
-        isinstance(type_expr, AppliedT)
-        and (is_standard_option_enum(resolved) or is_standard_optional_enum(resolved))
-        and len(type_expr.args) == len(resolved.type_args) == 1
-        and _annotates_path(checked, module_id, type_expr.args[0], resolved.type_args[0], aliases)
     )
 
 

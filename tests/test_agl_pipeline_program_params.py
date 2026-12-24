@@ -18,6 +18,7 @@ from agnette.agl.pipeline import (
     ProgramDiscovery,
 )
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind, ProgramDeclInfo
+from agnette.agl.semantics.types import is_path_type
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
 from agnette.core.origin import HostValue
 from tests._agl_helpers import agl_roots, host_values, inherited_value
@@ -178,8 +179,8 @@ def test_discovery_marks_params_annotated_through_an_imported_path_alias(tmp_pat
     )
     program = discovery.programs[0]
 
-    assert [param.is_path for param in discovery.host_params[program.module]] == [True]
-    assert [param.is_path for param in program.parameters] == [True]
+    assert [is_path_type(param.type) for param in discovery.host_params[program.module]] == [True]
+    assert [is_path_type(param.type) for param in program.parameters] == [True]
 
 
 def test_imported_program_uses_its_own_source_reachable_closure(tmp_path: Path) -> None:

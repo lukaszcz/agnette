@@ -1779,7 +1779,6 @@ class TypeEnvironment:
     def type_name_declaration(self, type_expr: NameT | AppliedT) -> DeclKey | None:
         """Return the declaration identity scope selected for *type_expr*'s name.
 
-        Lets a host see through the transparent aliases resolution erases.
         ``None`` when scope selected none -- a built-in fallback name no
         declaration reaches -- or an owner's inline member, never an alias.
         """

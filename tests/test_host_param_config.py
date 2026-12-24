@@ -18,7 +18,14 @@ from agnette.agl.runtime.engine_config import (
     split_engine_values,
 )
 from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo, ProgramParamInfo
-from agnette.agl.semantics.types import BoolType, DictType, IntType, TextType, Type
+from agnette.agl.semantics.types import (
+    BUILTIN_ALIAS_TYPES,
+    BoolType,
+    DictType,
+    IntType,
+    TextType,
+    Type,
+)
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.zones import ParamZone
 from agnette.agm.cli_support.program_options import EXEC_RESERVED_FLAGS
@@ -38,6 +45,7 @@ from tests._agl_helpers import EMPTY_REACHABLE, host_values, raw_values
 from tests._config_helpers import MEMORY_ANCHOR
 from tests._config_helpers import memory_config as _config
 
+_PATH = BUILTIN_ALIAS_TYPES["path"]
 _SPAN = SourceSpan(1, 1, 1, 2, 0, 1)
 
 
@@ -52,7 +60,6 @@ def _binding(
     *,
     external: str | None = None,
     scope_path: tuple[str, ...] = (),
-    is_path: bool = False,
 ) -> HostParamInfo:
     return HostParamInfo.module_param(
         ModuleId.from_path(module) if isinstance(module, str) else module,
@@ -60,7 +67,6 @@ def _binding(
         name,
         type_,
         _option(name if external is None else external),
-        is_path=is_path,
     )
 
 
@@ -83,7 +89,6 @@ def _argument(
     type_: Type = BoolType(),
     *,
     has_default: bool = True,
-    is_path: bool = False,
 ) -> ProgramParamInfo:
     return ProgramParamInfo(
         name=name,
@@ -92,7 +97,6 @@ def _argument(
         has_default=has_default,
         span=_SPAN,
         cli=_option(name),
-        is_path=is_path,
     )
 
 
@@ -1982,7 +1986,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
 
     def test_a_program_route_argument_anchors_to_its_config_file(self, tmp_path: Path) -> None:
         config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=TextType(), is_path=True),))
+        program = _program(parameters=(_argument("data", type_=_PATH),))
 
         tiers = resolve_param_values(
             self._file_config(config_dir, cwd, {"workflow": {"run": {"data": "data.txt"}}}),
@@ -2055,7 +2059,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
 
     def test_a_group_table_argument_anchors_to_its_config_file(self, tmp_path: Path) -> None:
         config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=TextType(), is_path=True),))
+        program = _program(parameters=(_argument("data", type_=_PATH),))
 
         tiers = resolve_param_values(
             self._file_config(config_dir, cwd, {"devel": {"data": "data.txt"}}),
@@ -2071,7 +2075,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
 
     def test_a_module_route_parameter_anchors_to_its_config_file(self, tmp_path: Path) -> None:
         config_dir, cwd = self._dirs(tmp_path)
-        binding = _binding("A/logging", "data", TextType(), is_path=True)
+        binding = _binding("A/logging", "data", _PATH)
         program = _program(closure=(ModuleId.from_path("app/main"), binding.module))
 
         tiers = resolve_param_values(
@@ -2090,7 +2094,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
         self, tmp_path: Path
     ) -> None:
         config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=TextType(), is_path=True),))
+        program = _program(parameters=(_argument("data", type_=_PATH),))
 
         tiers = resolve_param_values(
             self._file_config(config_dir, cwd, {"workflow": {"run": {"data": "other.txt"}}}),
@@ -2106,7 +2110,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
 
     def test_a_manifest_value_anchors_to_the_package_directory(self, tmp_path: Path) -> None:
         config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=TextType(), is_path=True),))
+        program = _program(parameters=(_argument("data", type_=_PATH),))
 
         tiers = resolve_param_values(
             self._file_config(config_dir, cwd, {}),
@@ -2125,7 +2129,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
         self, tmp_path: Path
     ) -> None:
         config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=TextType(), is_path=True),))
+        program = _program(parameters=(_argument("data", type_=_PATH),))
 
         tiers = resolve_param_values(
             self._file_config(config_dir, cwd, {}),
@@ -2144,7 +2148,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
         self, tmp_path: Path
     ) -> None:
         config_dir, cwd = self._dirs(tmp_path)
-        binding = _binding("A/logging", "data", TextType(), is_path=True)
+        binding = _binding("A/logging", "data", _PATH)
         program = _program(closure=(ModuleId.from_path("app/main"), binding.module))
 
         tiers = resolve_param_values(
@@ -2170,7 +2174,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
         program = _program(
             parameters=(
                 _argument("note", type_=TextType()),
-                _argument("data", type_=TextType(), is_path=True),
+                _argument("data", type_=_PATH),
             )
         )
 

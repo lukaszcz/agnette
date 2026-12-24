@@ -14,7 +14,13 @@ from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.messages import invalid_value_message
 from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
-from agnette.config.engine_keys import ENGINE_KEYS, NON_NEGATIVE_ENGINE_KEYS, EngineKeyKind
+from agnette.config.engine_keys import (
+    ENGINE_KEYS,
+    NON_NEGATIVE_ENGINE_KEYS,
+    TEXT_OPTION_ENGINE_KEYS,
+    TEXT_OPTION_KINDS,
+    EngineKeyKind,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -82,7 +88,7 @@ def _engine_key_shape(kind: EngineKeyKind) -> tuple[str, tuple[str, ...]] | None
         return ("Agent", tuple(AGENT_SPECS))
     if kind is EngineKeyKind.AGENT_SANDBOX:
         return ("AgentSandbox", AGENT_SANDBOX_MEMBERS)
-    if kind is EngineKeyKind.OPTION_TEXT:
+    if kind in TEXT_OPTION_KINDS:
         return ("Option", ("None", "Some"))
     return None
 
@@ -91,9 +97,6 @@ def _engine_key_shape(kind: EngineKeyKind) -> tuple[str, tuple[str, ...]] | None
 _ENGINE_KEY_ENUM_SHAPES: dict[str, tuple[str, tuple[str, ...]]] = {
     spec.name: shape for spec in ENGINE_KEYS if (shape := _engine_key_shape(spec.kind)) is not None
 }
-
-#: Engine key name -> kind, built once from ``ENGINE_KEYS``.
-_ENGINE_KEY_KINDS_BY_NAME: dict[str, EngineKeyKind] = {spec.name: spec.kind for spec in ENGINE_KEYS}
 
 
 def _restamp_value_tree(
@@ -161,7 +164,7 @@ def restamp_engine_setting(
 ) -> "Value":
     """Restamp *value* onto *to_table*'s identity when *key* is enum-backed.
 
-    An enum-backed engine key (``AGENT``/``AGENT_SANDBOX``/``OPTION_TEXT`` kind) carries the
+    An enum-backed engine key (``AGENT``/``AGENT_SANDBOX``/optional-string kind) carries the
     identity of whichever nominal table stamped it; every reader of such a
     value needs it in its own table's identity to recognize the value's
     members with :func:`~agnette.agl.ir.builtin_nominals.resolve_standard_member_name`
@@ -232,8 +235,7 @@ def engine_setting_params() -> "tuple[HostParamInfo, ...]":
                 spec.name,
                 ENGINE_KEY_TYPES[spec.name],
                 ProgramOptionSpec(name=spec.name, metavar=spec.metavar, doc=spec.doc),
-                is_path=spec.is_path,
-                config_option_text=spec.kind is EngineKeyKind.OPTION_TEXT,
+                config_option_text=spec.name in TEXT_OPTION_ENGINE_KEYS,
             )
             for spec in ENGINE_KEYS
         )
@@ -457,9 +459,7 @@ def validate_engine_value(
     negative (:class:`EngineRangeError`). *nominals* is the table that stamped
     *value*'s ``Option`` identity.
     """
-    if _ENGINE_KEY_KINDS_BY_NAME.get(name) is EngineKeyKind.OPTION_TEXT and isinstance(
-        value, RecordValue
-    ):
+    if name in TEXT_OPTION_ENGINE_KEYS and isinstance(value, RecordValue):
         from agnette.agl.runtime.option import option_text
 
         text = option_text(value, nominals=nominals)

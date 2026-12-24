@@ -275,9 +275,11 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
   supplies `Some` (`hi` for `Option[text]`), and `default` supplies `Optional`'s `Default`. A
   positional slot has no `--no-x`, so `None` comes from `--no-x` on an `@arg-std` parameter or
   from an omitted parameter's declared default; a `bool` slot takes `true` or `false`.
+- **Value placeholders.** A parameter typed by a type alias shows the alias's name in capitals
+  (`PATH`, `REF`), also as the `T` of `Option[T]` or `Optional[T]`; an alias of the whole optional
+  type shows its own name. `@opt-metavar` replaces the placeholder.
 - **`path` parameters.** A `path` parameter — `path`, `Option[path]`, `Optional[path]`, or an
-  alias of one — takes its value as the matching `text` form does, with `PATH` as its default
-  value placeholder. Shell completion offers filesystem paths for its value (`--x <TAB>`,
+  alias of one — takes its value as the matching `text` form does. Shell completion offers filesystem paths for its value (`--x <TAB>`,
   `-x <TAB>`, `--x=<TAB>`) and for its positional slot.
 - **`enum` parameters.** A parameter of an `enum` type — or `Option[E]` / `Optional[E]` of one —
   completes its value spellings (a member's `@name` when present) after `--x`, `-x`, and `--x=`,

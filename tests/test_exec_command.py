@@ -4987,22 +4987,30 @@ class TestExecDevelopmentPackages:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """Both a program argument and a module parameter, as an engine path key does."""
+        """Both a program argument and a module parameter, typed by ``path`` or an alias."""
+        names = ("data", "note", "aliased", "wrapped")
         write_home_config(
-            tmp_path, monkeypatch, '[prog.main]\ndata = "data.txt"\nnote = "data.txt"\n'
+            tmp_path,
+            monkeypatch,
+            "[prog.main]\n" + "".join(f'{name} = "data.txt"\n' for name in names),
         )
         config_dir = tmp_path / "home" / ".agm"
         (config_dir / "data.txt").write_text("")
         source = tmp_path / "prog.agl"
         source.write_text(
+            "type input-file = path\n"
+            "type maybe-file = Option[input-file]\n"
             '@param let note: path = "none"\n'
-            'program def main(data: path = "none") -> unit =\n  print data\n  print note\n',
+            "program def main(\n"
+            '  data: path = "none", aliased: input-file = "none", wrapped: maybe-file = None\n'
+            ") -> unit =\n"
+            "  print data\n  print note\n  print aliased\n  print wrapped.unwrap-or('none')\n",
             encoding="utf-8",
         )
 
         exec_engine.run(exec_args_no_trace(source))
 
-        assert capsys.readouterr().out == f"{config_dir / 'data.txt'}\n{config_dir / 'data.txt'}\n"
+        assert capsys.readouterr().out == f"{config_dir / 'data.txt'}\n" * 4
 
     @pytest.mark.parametrize("value", ["42", '{ a = "x" }'])
     @pytest.mark.parametrize("name", ["data", "extra"])

@@ -218,10 +218,17 @@ by-point = { "Point(x = 1, y = 2)" = "a" }
 - **Recursive types.** A [recursive](types.md#recursive-types) record or enum
   decodes normally, subject to the
   [finite-schema boundary](generics.md#the-finite-schema-boundary).
-- **`path`.** A parameter annotated [`path`](types.md#type-aliases) —
+- **Aliases.** The value placeholder of a parameter typed by an
+  [alias](types.md#type-aliases) is the alias's name in capitals: `PATH` for
+  `path`, `OUT-DIR` for `type out-dir = path`. The alias may also be the `T` of
+  an `Option[T]` or `Optional[T]` parameter; an alias of the whole optional type
+  names the placeholder itself. A positional slot shows the parameter's name,
+  engine settings keep their own placeholders, and `@opt-metavar` replaces any
+  placeholder.
+- **`path`.** A parameter typed [`path`](types.md#type-aliases) —
   directly, as `Option[path]` or `Optional[path]`, or through an alias — takes
   its value as the corresponding `text` parameter does; a host presents it as
-  a filesystem location (value placeholder `PATH`, filesystem completion).
+  a filesystem location, with filesystem completion.
     - A relative configured value resolves against its defining config file
       (else the invocation directory when that path does not exist; a package
       manifest's against its package root, likewise), a CLI or environment

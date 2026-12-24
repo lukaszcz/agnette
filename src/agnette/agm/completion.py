@@ -629,7 +629,9 @@ def _program_value_completer(
 
 def _value_candidates(param: ProgramParamInfo | HostParamInfo, incomplete: str) -> list[str]:
     """Complete *incomplete* as a value of *param*: paths, or its enum spellings."""
-    if param.is_path:
+    from agnette.agl.semantics.types import is_path_type
+
+    if is_path_type(param.type):
         return path_candidates(incomplete)
     return [value for value in param.enum_values if value.startswith(incomplete)]
 

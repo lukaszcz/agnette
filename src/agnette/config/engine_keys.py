@@ -24,8 +24,15 @@ class EngineKeyKind(Enum):
     INT = "int"
     TEXT = "text"
     OPTION_TEXT = "option_text"
+    OPTION_PATH = "option_path"
     AGENT = "agent"
     AGENT_SANDBOX = "agent_sandbox"
+
+
+#: The kinds whose value is an optional string.
+TEXT_OPTION_KINDS: frozenset[EngineKeyKind] = frozenset(
+    (EngineKeyKind.OPTION_TEXT, EngineKeyKind.OPTION_PATH)
+)
 
 
 class EngineKeyConsumer(Enum):
@@ -54,9 +61,7 @@ class EngineKeySpec:
     ``register`` names a host register several keys share: a write to any of
     them repoints the same store, and the register's own on/off switch is the
     key whose ``name`` is that register. ``enables_register`` marks a key whose
-    ``Some`` value implies the switch is on. ``is_path`` marks a key whose
-    value is a filesystem path (``HostParamInfo.is_path``), so the declaration-route
-    resolver expands ``~`` in and anchors it like any other path parameter.
+    ``Some`` value implies the switch is on.
     ``non_negative`` marks an ``INT`` key whose negative value every surface rejects.
     """
 
@@ -67,7 +72,6 @@ class EngineKeySpec:
     has_default: bool = True
     register: str | None = None
     enables_register: bool = False
-    is_path: bool = False
     non_negative: bool = False
     doc: str = ""
     metavar: str | None = None
@@ -112,12 +116,11 @@ ENGINE_KEYS: tuple[EngineKeySpec, ...] = (
     ),
     EngineKeySpec(
         "trace-file",
-        EngineKeyKind.OPTION_TEXT,
+        EngineKeyKind.OPTION_PATH,
         EngineKeyConsumer.HOST_CONSUMED,
         default=None,
         register=TRACE_REGISTER,
         enables_register=True,
-        is_path=True,
         doc="Write the JSONL trace to PATH.",
     ),
     EngineKeySpec(
@@ -149,6 +152,10 @@ ENGINE_KEYS: tuple[EngineKeySpec, ...] = (
 # Ordered projection for consumers that only need name -> value kind.
 ENGINE_KEY_KINDS: tuple[tuple[str, EngineKeyKind], ...] = tuple(
     (spec.name, spec.kind) for spec in ENGINE_KEYS
+)
+
+TEXT_OPTION_ENGINE_KEYS: frozenset[str] = frozenset(
+    spec.name for spec in ENGINE_KEYS if spec.kind in TEXT_OPTION_KINDS
 )
 
 # Closed set shared by configuration, AgL semantics, and deep IR validation.

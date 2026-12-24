@@ -891,9 +891,9 @@ def _validate_manifest_engine_leaf(
     Unlike a config file, which reads a non-scalar ``Option[text]`` value as absent, a manifest
     rejects a value that is neither a string nor a number.
     """
-    from agnette.config.engine_keys import ENGINE_KEY_KINDS, EngineKeyKind
+    from agnette.config.engine_keys import TEXT_OPTION_ENGINE_KEYS
 
-    if (name, EngineKeyKind.OPTION_TEXT) in ENGINE_KEY_KINDS and (
+    if name in TEXT_OPTION_ENGINE_KEYS and (
         isinstance(raw, bool) or not isinstance(raw, (str, int, float, Decimal))
     ):
         raise ValueError(f"Setting {name!r}: expected a string or number, got {raw!r}.")

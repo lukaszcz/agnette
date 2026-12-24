@@ -161,12 +161,14 @@ def test_one_completion_loads_the_command_index_once(
 
 
 _PATH_PROGRAM = (
+    "type input-file = path\n"
     "program def main(\n"
     "  @arg-pos source: path,\n"
     "  @arg-pos count: int,\n"
     '  @opt-short("o") out: path = "out.txt",\n'
     "  journal: Option[path] = None,\n"
     '  name: text = "x",\n'
+    "  extra: Optional[input-file] = Default,\n"
     ") -> unit = ()\n"
 )
 
@@ -215,7 +217,7 @@ class TestExecPathParameterCompletion:
         (tmp_path / "docs").mkdir()
         return source
 
-    @pytest.mark.parametrize("flag", ["--out", "-o", "--journal"])
+    @pytest.mark.parametrize("flag", ["--out", "-o", "--journal", "--extra"])
     def test_a_path_option_value_completes_paths(self, program: Path, flag: str) -> None:
         values = _completion_values(["exec", str(program), flag], f"{program.parent}/d")
 

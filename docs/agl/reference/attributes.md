@@ -618,6 +618,8 @@ are in the [catalog](#catalog). Beyond it:
   config keys. A flag word uses ASCII letters and digits with single interior hyphens.
 - `@opt-short` accepts one or more ASCII letters as short flags.
 - `@opt-env` tries its variables in order; unset and empty variables supply nothing.
+- Without `@opt-metavar`, the value placeholder follows the parameter's
+  [type](host-environment.md#parameter-types).
 - A positional-capable parameter under `@opt-hidden` keeps its usage slot.
 
 A positional-only program parameter is never addressed by name, so `@opt-name`,

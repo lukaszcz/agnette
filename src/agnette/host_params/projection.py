@@ -26,6 +26,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     TextType,
     is_negatable_host_type,
+    is_path_type,
     is_standard_agent_enum,
     is_standard_option_enum,
     is_standard_optional_enum,
@@ -271,7 +272,7 @@ def config_raw_value(
     first goes through *anchor*, unless it is the ``Optional`` keyword standing for no path.
     """
     projected = project_option(param.cli.name, param.type)
-    if anchor is not None and param.is_path and not is_optional_default(projected, raw):
+    if anchor is not None and is_path_type(param.type) and not is_optional_default(projected, raw):
         raw = anchor(raw)
     return native_raw_value(
         projected, raw, option_text=isinstance(param, HostParamInfo) and param.config_option_text

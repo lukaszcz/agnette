@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.runtime.types import ProgramDeclInfo
+from agnette.agl.semantics.types import is_path_type
 from tests._agl_helpers import EMPTY_REACHABLE
 
 # ---------------------------------------------------------------------------
@@ -32,6 +33,7 @@ class TestProgramDeclarationDiscovery:
             "import std/path\n"
             "type location = path\n"
             "type maybe-location = Option[location]\n"
+            "type same[T] = T\n"
             "type label = text\n"
             "\n"
             "scope files\n"
@@ -46,6 +48,7 @@ class TestProgramDeclarationDiscovery:
             "  defaultable: Optional[path],\n"
             "  aliased: location,\n"
             "  optional-alias: maybe-location,\n"
+            "  generic-alias: same[path],\n"
             "  words: text,\n"
             "  text-alias: label,\n"
             "  many: array[path],\n"
@@ -53,7 +56,7 @@ class TestProgramDeclarationDiscovery:
             ") -> unit = ()\n"
         )
 
-        assert {param.name: param.is_path for param in program.parameters} == {
+        assert {param.name: is_path_type(param.type) for param in program.parameters} == {
             "plain": True,
             "qualified": True,
             "scoped": True,
@@ -61,6 +64,7 @@ class TestProgramDeclarationDiscovery:
             "defaultable": True,
             "aliased": True,
             "optional-alias": True,
+            "generic-alias": True,
             "words": False,
             "text-alias": False,
             "many": False,
@@ -74,7 +78,7 @@ class TestProgramDeclarationDiscovery:
             "type path = text\nprogram def main(target: path) -> unit = ()\n"
         )
 
-        assert [param.is_path for param in program.parameters] == [False]
+        assert [is_path_type(param.type) for param in program.parameters] == [False]
 
     def test_marks_the_reserved_path_without_the_standard_library(self) -> None:
         from tests._agl_helpers import discover_program_declarations_from_source
@@ -83,7 +87,7 @@ class TestProgramDeclarationDiscovery:
             "program def main(target: path, name: text) -> unit = ()\n", default_stdlib=False
         )
 
-        assert [param.is_path for param in program.parameters] == [True, False]
+        assert [is_path_type(param.type) for param in program.parameters] == [True, False]
 
     def test_follows_a_path_alias_imported_from_another_module(self, tmp_path: Path) -> None:
         from tests._agl_helpers import agl_roots, discover_program_declarations_from_source
@@ -103,7 +107,7 @@ class TestProgramDeclarationDiscovery:
             roots=agl_roots(tmp_path),
         )
 
-        assert [param.is_path for param in program.parameters] == [True, True, True]
+        assert [is_path_type(param.type) for param in program.parameters] == [True, True, True]
 
     def test_discovers_the_option_presentation_and_documentation(self) -> None:
         from agnette.agl.attributes import ProgramOptionSpec

@@ -67,6 +67,7 @@ from agnette.agl.runtime.types import (
     ProgramDeclInfo,
     ProgramParamInfo,
 )
+from agnette.agl.semantics.types import strip_option
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
 from agnette.agm.cli_support.execution_options import (
@@ -776,14 +777,16 @@ def _value_form_metavar(form: ValueForm) -> str:
 def _default_metavar(param: "ProgramParamInfo | HostParamInfo", projected: ProjectedOption) -> str:
     """Return the placeholder standing for a value-taking option's own VALUE.
 
-    A ``path`` parameter, directly or inside either optional enum, announces a path.
-    Otherwise it names how the token is read rather than the declared type: a
-    ``text`` parameter takes its token verbatim, standard ``Agent`` uses host
-    syntax, ``json`` parses one JSON value, and every other type reads strict
-    JSON or AgL value syntax. Both optional enums follow ``T``.
+    A type reached through an alias announces the alias: the type's own outermost
+    one, else that of the ``T`` of an optional enum. Otherwise it names how the
+    token is read rather than the declared type: a ``text`` parameter takes its
+    token verbatim, standard ``Agent`` uses host syntax, ``json`` parses one JSON
+    value, and every other type reads strict JSON or AgL value syntax. Both
+    optional enums follow ``T``.
     """
-    if param.is_path:
-        return "PATH"
+    aliases = param.type.aliases or strip_option(param.type).aliases
+    if aliases:
+        return aliases[0].name.upper()
     if is_nullable_value_form(projected.value_form):
         return _value_form_metavar(cast(ValueForm, projected.option_inner_form))
     return _value_form_metavar(projected.value_form)

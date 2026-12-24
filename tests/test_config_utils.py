@@ -440,9 +440,9 @@ def test_every_path_valued_engine_key_anchors_when_read_from_the_exec_section(
     tmp_path: Path,
 ) -> None:
     """The declaration route anchors the catalog's path keys; program tables anchor once typed."""
-    from agnette.config.engine_keys import ENGINE_KEYS
+    from agnette.config.engine_keys import ENGINE_KEYS, EngineKeyKind
 
-    path_keys = [spec.name for spec in ENGINE_KEYS if spec.is_path]
+    path_keys = [spec.name for spec in ENGINE_KEYS if spec.kind is EngineKeyKind.OPTION_PATH]
 
     home = tmp_path / "home"
     config_dir = home / ".agm"
