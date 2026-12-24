@@ -832,8 +832,7 @@ a value of type `T` writes it the derived way.
 ### Complete
 
 ```agl
-record Branch
-  name: text
+type Branch = text
 
 instance Complete[Branch]
   def completions(prefix) = [prefix ++ "main", prefix ++ "dev"]
@@ -857,6 +856,10 @@ where there is one, as it returns it, and otherwise the derived candidates:
 | `Optional[T]` | those of `T`, then `default` |
 | an optional of an optional | none |
 | any other type | none |
+
+An instance may be for a [type alias](types.md#type-aliases), as `Branch` above: it
+gives candidates to values typed with the alias, not to every `text`
+([aliases in goals](#aliases-in-goals)).
 
 Derived candidates are those starting with `prefix` that hold no line break. An
 `Option[T]` or `Optional[T]` uses `T`'s instance where there is one. A generic

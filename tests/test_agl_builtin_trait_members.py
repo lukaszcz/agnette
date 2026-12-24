@@ -521,3 +521,95 @@ def test_completion_candidates_match_the_prefix_and_hold_no_line_break() -> None
     candidates = ("ab", "a\nb", "a\rb", "b", "ac")
 
     assert matching_candidates(candidates, "a") == ("ab", "ac")
+
+
+_ALIASES = (
+    _COLORS
+    + """\
+record Box[T]
+  item: T
+
+record Wrapper[T]
+  item: T
+
+type Branch = text
+type Feature = Branch
+type IntBox = Box[int]
+type Shade = Color
+type MaybeBranch = Option[Branch]
+
+instance Complete[Branch]
+  def completions(prefix) = ["main", prefix]
+
+instance Complete[IntBox]
+  def completions(prefix) = ["int box"]
+
+instance Complete[Color]
+  def completions(prefix) = ["color"]
+
+instance Complete[Shade]
+  def completions(prefix) = ["shade"]
+
+def bare[T](prefix: text) -> array[text] = completions::[T](prefix)
+def optional[T]{Complete[T]}(prefix: text) -> array[text] = completions::[Optional[T]](prefix)
+
+"""
+)
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        ('completions::[Branch]("m")', ["main", "m"]),
+        ('completions::[Feature]("m")', ["main", "m"]),
+        ('completions::[text]("m")', []),
+        ('completions::[IntBox]("")', ["int box"]),
+        ('completions::[Box[int]]("")', []),
+        ('completions::[Color]("")', ["color"]),
+        ('completions::[Shade]("")', ["shade"]),
+        ('completions::[Option[Branch]]("m")', ["main", "m"]),
+        ('completions::[MaybeBranch]("m")', ["main", "m"]),
+        ('completions::[Optional[Feature]]("d")', ["main", "d", "default"]),
+        ('completions::[Option[IntBox]]("")', ["int box"]),
+        ('completions::[Option[Box[int]]]("")', []),
+        ('completions::[Option[Shade]]("")', ["shade"]),
+        ('bare::[Branch]("m")', ["main", "m"]),
+        ('bare::[Option[Shade]]("")', ["shade"]),
+        ('bare::[Color]("")', ["color"]),
+        ('optional::[Feature]("d")', ["main", "d", "default"]),
+        ('optional::[text]("d")', ["default"]),
+    ],
+)
+def test_completions_of_alias_instances(run: _Run, call: str, expected: list[str]) -> None:
+    assert json.loads(run(_ALIASES + f"print({call})\n")) == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "type Wrapped[T] = array[T]\ninstance Complete[Wrapped[int]]\n",
+        "record Box[T]\n  x: T\ntype Id[T] = T\ninstance[T] Complete[Box[Id[T]]]\n",
+        "instance Complete[text]\n",
+        "record Tag\n  x: int\ninstance Complete[array[Tag]]\n",
+    ],
+    ids=["applied-alias", "nested-alias", "built-in", "built-in-constructor"],
+)
+def test_an_instance_of_complete_needs_a_declared_type_in_its_head(source: str) -> None:
+    with pytest.raises(AglTypeError):
+        _check(source + '  def completions(prefix) = ["x"]\n()\n')
+
+
+def test_completions_of_an_optional_reject_incomparable_constraints() -> None:
+    source = (
+        "record Triple[A, B, C]\n"
+        "  a: A\n"
+        "  b: B\n"
+        "  c: C\n"
+        "type Count = int\n"
+        "def f[T]{Complete[Triple[Count, int, T]], Complete[Triple[int, Count, T]]}(x: T)"
+        ' -> array[text] = completions::[Option[Triple[Count, Count, T]]]("")\n'
+        "()\n"
+    )
+
+    with pytest.raises(AglTypeError):
+        _check(source)
