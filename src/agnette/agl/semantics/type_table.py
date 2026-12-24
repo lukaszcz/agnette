@@ -3783,8 +3783,7 @@ def _may_cast(source: Type, target: Type, names: frozenset[str], table: TypeTabl
         return True
     if isinstance(source, non_data):
         return False
-    if isinstance(target, TextType):
-        return True
+    # A ``text`` target renders any other source, so it never gets here.
     if isinstance(target, JsonType):
         # ``text`` stands for every data type: it is ``Hashable``, so it fills any ``dict`` key.
         return is_json_convertible(substitute(source, dict.fromkeys(names, TextType())), table)

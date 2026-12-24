@@ -962,9 +962,7 @@ class IrInterpreter:
                     except AglCastConversion as exc:
                         raise failure(exc.message) from exc
                 case CastAction.SHOW:
-                    # An alias of ``text`` gives its plain text, whatever its ``Show``.
-                    if source.term == _TEXT_TERM:
-                        return value
+                    # ``text`` and its aliases are kept above, so their ``Show`` never runs.
                     return TextValue(self._shown(node, value))
                 case CastAction.PARSE:
                     return read(DecodeSource.TEXT)
