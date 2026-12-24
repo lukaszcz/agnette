@@ -115,8 +115,8 @@ def _check_whole_type_instance(
 ) -> None:
     """Reject an instance of a builtin trait that is not for every value of one declared type.
 
-    Its head applies the trait to whole types, and an implied trait's context names only
-    implied traits, which every type has.
+    Its head applies the trait to whole types. A builtin trait with instances is implied, so
+    its context names only implied traits, which every type has.
     """
     for argument in head.type_args:
         if not applies_to_distinct_variables(argument):
@@ -126,16 +126,12 @@ def _check_whole_type_instance(
                 "specific application and give the instance to that.",
                 span=item.head.span,
             )
-    trait = table.builtin_trait_kind(head)
-    assert trait is not None
-    if not trait.implied:
-        return
     for constraint, spec in zip(item.constraints, context, strict=True):
         kind = table.builtin_trait_kind(spec.trait)
         if kind is None or not kind.implied:
             raise AglTypeError(
                 f"The context '{spec.trait!r}' of '{name}' is not allowed: every type has "
-                f"'{trait.value}', so its instances may only require traits every type has.",
+                f"'{head.name}', so its instances may only require traits every type has.",
                 span=constraint.span,
             )
 

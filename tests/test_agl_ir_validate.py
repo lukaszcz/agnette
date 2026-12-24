@@ -80,6 +80,7 @@ from agnette.agl.ir.nodes import (
 )
 from agnette.agl.ir.operations import IndexKind, IntToDecimal
 from agnette.agl.ir.program import (
+    EvidenceCallable,
     ExecutableModule,
     ExecutableProgram,
     ExternFunctionBody,
@@ -170,6 +171,7 @@ def _extern_body(
     evidence_count: int = 0,
     result: TypeTerm = UnknownTerm(),
     result_leaves: tuple[int | None, ...] = (),
+    callables: tuple[EvidenceCallable, ...] = (),
 ) -> ExternFunctionBody:
     return ExternFunctionBody(
         name=name,
@@ -177,6 +179,7 @@ def _extern_body(
         evidence_count=evidence_count,
         result=result,
         result_leaves=result_leaves,
+        callables=callables,
     )
 
 
@@ -2837,16 +2840,26 @@ class TestIrTryValidation:
 
 
 class TestExternResult:
-    """An extern's declared result is a well-formed term over its evidence operands."""
+    """An extern's result leaves and callables name its evidence operands."""
 
     @staticmethod
-    def _validate(result: TypeTerm, result_leaves: tuple[int | None, ...]) -> None:
+    def _validate(
+        result: TypeTerm,
+        result_leaves: tuple[int | None, ...],
+        callables: tuple[EvidenceCallable, ...] = (),
+    ) -> None:
         extern = FunctionDescriptor(
             function_id=FN0,
             function_symbol=SYM0,
             module_id=MOD_A,
             params=(_make_fn_param(),),
-            impl=_extern_body("f", evidence_count=1, result=result, result_leaves=result_leaves),
+            impl=_extern_body(
+                "f",
+                evidence_count=1,
+                result=result,
+                result_leaves=result_leaves,
+                callables=callables,
+            ),
         )
         validate_ir(
             _make_program(
@@ -2866,6 +2879,11 @@ class TestExternResult:
     def test_a_leaf_operand_beyond_the_evidence_raises(self) -> None:
         with pytest.raises(InvalidIrError, match="evidence"):
             self._validate(ArrayTerm(ParamTerm(0)), (1,))
+
+    def test_a_callable_operand_beyond_the_evidence_raises(self) -> None:
+        closure = IrMakeClosure(location=LOC, function_id=FN0, captures=())
+        with pytest.raises(InvalidIrError, match="evidence"):
+            self._validate(UnknownTerm(), (), (EvidenceCallable(operand=1, closure=closure),))
 
     def test_a_result_nominal_without_a_shape_raises(self) -> None:
         with pytest.raises(InvalidIrError, match="shape"):
