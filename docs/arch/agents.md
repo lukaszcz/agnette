@@ -14,7 +14,7 @@ Every CLI token or TOML string typed as `Agent` (including `--agent`) decodes th
 
 ## Agent Defaults
 
-Empty native fields (Pi provider, model, effort) are filled when an agent is *used*, from the most specific `[agent.<cli>[.<provider>][.<model>]]` table (`agent/spec_defaults.py`). The same lookup yields the agent's default `sandbox`, which applies to calls omitting `sandbox` and ranks just above `[exec]` ([config.md](config.md)). AgL hosts validate `[agent]` strictly at startup and pass both lookups to the interpreter as host services.
+Empty native fields (Pi provider, model, effort) are filled when an agent is *used*, from the most specific `[agent.<cli>[.<provider>][.<model>]]` table (`agent/spec_defaults.py`). The same lookup yields the agent's default `sandbox`, which applies to calls omitting `sandbox` and ranks just above `[exec]` ([config.md](config.md)), and bounds Claude's wait for background subagents, which is otherwise unlimited. AgL hosts validate `[agent]` strictly at startup and pass both lookups to the interpreter as host services.
 
 ## Dispatch and Sessions
 

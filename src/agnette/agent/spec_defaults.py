@@ -1,4 +1,4 @@
-"""Configured defaults for agent specifications: Pi provider, model, reasoning effort, sandbox.
+"""Configured defaults for agent specs: Pi provider, model, effort, sandbox, background wait.
 
 Host policy applied when an agent is used, never when its AgL value is built;
 ``Session::default().agent`` alone reports the resolved spec it was opened with.
@@ -8,10 +8,13 @@ takes its setting (``thinking`` reads ``effort``) from the most specific
 before it that sets it. A setting of ``""`` stops the lookup and passes no flag.
 ``AgentCommand`` and non-empty fields are never touched. ``sandbox`` is the host
 ``AgentSandbox`` text of a resolved native spec (`configured_sandbox`), decoded by AgL hosts.
+``background-wait`` bounds how long a Claude prompt run waits for its background subagents
+(`prompt_env`).
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -19,12 +22,15 @@ from typing import TypeAlias, cast
 
 from agnette.agent.spec import (
     NATIVE_AGENT_SPECS,
+    AgentClaude,
     AgentCommand,
     AgentSpec,
+    NativeAgentSpec,
     model_fields,
     payload_items,
 )
 from agnette.config.general import ConfigKeyError
+from agnette.core.parse import parse_positive_timeout
 from agnette.core.toml import TomlDict, toml_dict
 
 #: Maps the spec an agent value decodes to onto the spec actually dispatched.
@@ -35,6 +41,15 @@ _SETTING_KEYS: Mapping[str, str] = MappingProxyType({"thinking": "effort"})
 
 #: Text settings every ``[agent.<cli>...]`` table allows besides its CLI's name fields.
 _TABLE_KEYS = frozenset({"effort", "sandbox"})
+
+#: Text settings only one CLI's tables allow.
+_CLI_TABLE_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {AgentClaude.CLI_NAME: frozenset({"background-wait"})}
+)
+
+#: How long ``claude -p`` waits, after its last turn, for background subagents before it
+#: stops them and still exits successfully; ``0`` waits until they finish.
+_CLAUDE_BACKGROUND_WAIT_VARIABLE = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
 
 #: Each CLI's name fields, outermost first; ``[agent.<cli>]`` nests one table level per field.
 _CLI_NAME_FIELDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -112,7 +127,8 @@ def _table_form(cli: str) -> str:
 
 
 def _validate_table(table: TomlDict, path: tuple[str, ...], name_fields: tuple[str, ...]) -> None:
-    """Allow text ``effort``, ``sandbox`` and *name_fields* settings; one name table per field."""
+    """Allow the CLI's text settings and *name_fields* settings; one name table per field."""
+    allowed = _TABLE_KEYS.union(_CLI_TABLE_KEYS.get(path[1], ()), name_fields)
     for key, value in table.items():
         key_path = (*path, key)
         if isinstance(value, dict):
@@ -121,11 +137,17 @@ def _validate_table(table: TomlDict, path: tuple[str, ...], name_fields: tuple[s
                     key_path, f"nests too deeply; expected {_table_form(path[1])}"
                 )
             _validate_table(toml_dict(value), key_path, name_fields[1:])
-        elif key not in _TABLE_KEYS and key not in name_fields:
-            settings = ", ".join(sorted(_TABLE_KEYS.union(name_fields)))
-            raise AgentConfigError(key_path, f"not a known setting; expected one of {settings}")
+        elif key not in allowed:
+            raise AgentConfigError(
+                key_path, f"not a known setting; expected one of {', '.join(sorted(allowed))}"
+            )
         elif not isinstance(value, str):
             raise AgentConfigError(key_path, "expected text")
+        elif key == "background-wait" and value:
+            try:
+                parse_positive_timeout(value)
+            except ValueError as exc:
+                raise AgentConfigError(key_path, str(exc)) from exc
 
 
 def with_configured_defaults(spec: AgentSpec, config: AgentConfig) -> AgentSpec:
@@ -151,9 +173,27 @@ def configured_sandbox(spec: AgentSpec, config: AgentConfig) -> str | None:
     """
     if isinstance(spec, AgentCommand):
         return None
+    return _spec_setting(spec, config, "sandbox")
+
+
+def _spec_setting(spec: NativeAgentSpec, config: AgentConfig, key: str) -> str | None:
+    """*key* of the most specific table on resolved *spec*'s names; ``None`` for ``""``."""
     values = payload_items(spec)
     names = tuple(values[name] for name in model_fields(type(spec)))
-    return config.setting(spec.CLI_NAME, names, "sandbox") or None
+    return config.setting(spec.CLI_NAME, names, key) or None
+
+
+def prompt_env(spec: AgentSpec, env: dict[str, str], config: AgentConfig | None) -> dict[str, str]:
+    """The environment of a non-interactive run of resolved *spec*, from the caller's *env*.
+
+    Claude waits for its background subagents without limit, unless ``background-wait``
+    in *config* sets one; a value *env* already has wins.
+    """
+    if not isinstance(spec, AgentClaude):
+        return env
+    wait = None if config is None else _spec_setting(spec, config, "background-wait")
+    milliseconds = 0 if wait is None else math.ceil(parse_positive_timeout(wait) * 1000)
+    return {_CLAUDE_BACKGROUND_WAIT_VARIABLE: str(milliseconds), **env}
 
 
 def configured_defaults_resolver(merged: TomlDict) -> AgentSpecResolver:

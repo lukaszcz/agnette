@@ -19,6 +19,8 @@ _AGM_COMMAND = get_command(cli.app)
 
 _OPUS_HIGH = '[agent.claude]\neffort = "low"\n[agent.claude.opus]\neffort = "high"\n'
 
+_BACKGROUND_WAIT = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
+
 
 @pytest.fixture(autouse=True)
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -107,6 +109,32 @@ def test_exec_applies_the_configured_effort_to_an_agent_without_thinking(
     [(_prompt, argv)] = fake_agent_transport.calls
     assert argv[0] == "claude"
     assert _flag_values(argv, "--effort") == ["high"]
+
+
+@pytest.mark.parametrize(
+    "source", [_AGENT_ASK, _SESSION_ASK, _FREE_ASK], ids=["agent-ask", "session", "free-ask"]
+)
+@pytest.mark.parametrize(
+    ("config", "milliseconds"),
+    [("", "0"), ('[agent.claude.opus]\nbackground-wait = "30m"\n', "1800000")],
+    ids=["unlimited", "configured"],
+)
+def test_exec_applies_the_background_wait_to_claude(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_agent_transport: FakeAgentTransport,
+    source: str,
+    config: str,
+    milliseconds: str,
+) -> None:
+    monkeypatch.delenv(_BACKGROUND_WAIT, raising=False)
+    fake_agent_transport.queue(fake_agent_transport.success("done"))
+
+    result = _exec(tmp_path, monkeypatch, source, home_config=config)
+
+    assert result.exit_code == 0, result.output
+    [env] = fake_agent_transport.envs
+    assert env[_BACKGROUND_WAIT] == milliseconds
 
 
 def test_exec_applies_the_configured_effort_to_codex(
@@ -455,6 +483,21 @@ def test_repl_applies_the_configured_effort(
     assert result.exit_code == 0, result.output
     [(_prompt, argv)] = fake_agent_transport.calls
     assert _flag_values(argv, "--effort") == ["high"]
+
+
+def test_repl_applies_the_configured_background_wait(
+    home: Path, monkeypatch: pytest.MonkeyPatch, fake_agent_transport: FakeAgentTransport
+) -> None:
+    monkeypatch.delenv(_BACKGROUND_WAIT, raising=False)
+    _write_config(home, '[agent.claude]\nbackground-wait = "30m"\n')
+
+    result = _run_repl(
+        'AgentClaude("opus", "").ask("hi", sandbox = AgentSandbox::Disabled)',
+        'Session::open(AgentClaude("opus", ""), sandbox = AgentSandbox::Disabled).ask("hi")',
+    )
+
+    assert result.exit_code == 0, result.output
+    assert [env[_BACKGROUND_WAIT] for env in fake_agent_transport.envs] == ["1800000"] * 2
 
 
 def test_repl_rejects_a_malformed_agent_section_at_startup(home: Path) -> None:

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 if TYPE_CHECKING:
     from agnette.agent.spec import AgentSpec
+    from agnette.agent.spec_defaults import AgentConfig
     from agnette.agl.runtime.request import AgentRequest, AgentResponse
     from agnette.agl.runtime.sessions import SessionSnapshot
     from agnette.agl.runtime.sessions import SessionStats as AglSessionStats
@@ -400,7 +401,10 @@ class AglSessionHost:
 
 
 def create_agl_session_host(
-    *, idle_timeout: float | None, get_sandbox_context: "Callable[[], SandboxContext]"
+    *,
+    idle_timeout: float | None,
+    get_sandbox_context: "Callable[[], SandboxContext]",
+    agent_config: "AgentConfig | None" = None,
 ) -> AglSessionHost:
     """Create the production AgL session host with transport-aware backends.
 
@@ -409,6 +413,7 @@ def create_agl_session_host(
     `sandbox.prepare.lazy_sandbox_context`); the host passes in one shared
     callable so this host, `value_driven_agent_factory`, and the execution
     services all resolve sandbox configuration from the same context.
+    *agent_config* supplies the settings that shape a CLI agent's environment.
     """
     from agnette.agent.session.cli_adapters import open_cli_session
     from agnette.agent.session.rpc import PiRpcSessionBackend
@@ -417,7 +422,10 @@ def create_agl_session_host(
     def backend_for(request: SessionOpenRequest) -> SessionBackend:
         if request.transport is SessionTransport.CLI:
             return open_cli_session(
-                request, idle_timeout=idle_timeout, get_sandbox_context=get_sandbox_context
+                request,
+                idle_timeout=idle_timeout,
+                get_sandbox_context=get_sandbox_context,
+                agent_config=agent_config,
             )
         if not isinstance(request.agent, AgentPi):
             raise SessionHostError(

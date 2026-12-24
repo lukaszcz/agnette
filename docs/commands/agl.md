@@ -578,8 +578,10 @@ agent (`ask`, `chat`, their Agent methods, or sessions).
 
 | Table | Keys |
 | --- | --- |
-| `[agent.claude]`, `[agent.codex]` | `effort`, `sandbox`, `model`, model tables |
-| `[agent.claude.MODEL]`, `[agent.codex.MODEL]` | `effort`, `sandbox` |
+| `[agent.claude]` | `effort`, `sandbox`, `background-wait`, `model`, model tables |
+| `[agent.claude.MODEL]` | `effort`, `sandbox`, `background-wait` |
+| `[agent.codex]` | `effort`, `sandbox`, `model`, model tables |
+| `[agent.codex.MODEL]` | `effort`, `sandbox` |
 | `[agent.pi]` | `effort`, `sandbox`, `provider`, `model`, provider tables |
 | `[agent.pi.PROVIDER]` | `effort`, `sandbox`, `model`, model tables |
 | `[agent.pi.PROVIDER.MODEL]` | `effort`, `sandbox` |
@@ -590,8 +592,8 @@ resolved:
 1. the Pi provider from `[agent.pi]`;
 2. the model: Pi from `[agent.pi.PROVIDER]`, then `[agent.pi]`; Claude and Codex from
    `[agent.claude]` or `[agent.codex]`;
-3. the effort, then the sandbox, from the most specific table on the resolved provider and model
-   that sets it.
+3. the effort, the sandbox, and the background wait, each from the most specific table on the
+   resolved provider and model that sets it.
 
 ```toml
 [agent.claude]                            # every Claude model
@@ -634,11 +636,22 @@ Every Claude call omitting `sandbox` runs `Native`.
   write from that program point on.
 - `std/agent::default-sandbox(agent)` returns the sandbox mode such a call uses.
 
+**Background wait.** `background-wait` limits how long a non-interactive Claude call waits, after
+Claude's last turn, for its background subagents and commands: a positive number of seconds, or a
+number with unit `s`, `m`, or `h`.
+
+- When the limit passes, Claude Code stops the unfinished work and still reports success.
+- By default there is no limit: AgM turns off Claude Code's own (10 minutes). The agent
+  [idle timeout](#configuration), if set, still applies.
+- AgM passes the limit in `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`; a value the call's environment
+  already has overrides the setting.
+
 **Set, empty, and absent keys.**
 
 - A table that sets a key, even to `""`, ends that key's lookup: `effort = ""` restores the agent
   CLI's own default for that model or provider instead of falling through to a broader table, and
-  `model = ""` or `provider = ""` passes no flag. `sandbox = ""` uses `std/config::sandbox`.
+  `model = ""` or `provider = ""` passes no flag. `sandbox = ""` uses `std/config::sandbox`, and
+  `background-wait = ""` sets no limit.
 - Only an absent key falls through; with nothing set, no flag is passed.
 - A non-empty field is never overridden, and `AgentCommand` is unaffected.
 
@@ -657,7 +670,7 @@ invalid section is a fatal config error (exit 1) before anything runs:
 - every key of `[agent]` must be a `claude`, `codex`, or `pi` table (a bare `[agent] effort` is
   an error);
 - each table allows only the text settings listed above plus its name sub-tables, and every
-  `sandbox` must decode;
+  `sandbox` and `background-wait` must decode;
 - tables nest no deeper than `[agent.claude.MODEL]`, `[agent.codex.MODEL]`, or
   `[agent.pi.PROVIDER.MODEL]`.
 

@@ -36,6 +36,8 @@ alias = "codex --yolo --no-daemon"
 # model = "opus"
 # effort = "medium"
 # sandbox = "Native"                         # AgentSandbox, as [exec] sandbox
+# background-wait = "2h"                     # stop background subagents this long after the last
+#                                            # turn of a non-interactive call (default: no limit)
 # [agent.claude.opus]                        # one Claude model
 # effort = "high"
 # [agent.codex."gpt-5.1-codex"]              # one Codex model

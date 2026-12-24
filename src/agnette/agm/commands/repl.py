@@ -34,6 +34,7 @@ from collections.abc import Collection, Mapping, Sequence
 from functools import partial
 
 from agnette.agent.session.service import create_agl_session_host
+from agnette.agent.spec_defaults import AgentConfig
 from agnette.agl.diagnostics import AglError, format_diagnostic
 from agnette.agl.ir.contracts import ParamDecoder
 from agnette.agl.ir.static_keys import HostParamKey
@@ -196,11 +197,16 @@ def run(args: ReplArgs, *, warning_policy: WarningPolicy | None = None) -> None:
     # dispatches through, so they all resolve sandbox configuration from the
     # same `SandboxContext` and the `[run.*]` config loads at most once.
     get_sandbox_context = lazy_sandbox_context(ctx)
+    agent_config = AgentConfig.from_merged(general_config.merged)
     runner_agent = value_driven_agent_factory(
-        idle_timeout=timeout, get_sandbox_context=get_sandbox_context
+        idle_timeout=timeout,
+        get_sandbox_context=get_sandbox_context,
+        agent_config=agent_config,
     )
     session_host = create_agl_session_host(
-        idle_timeout=timeout, get_sandbox_context=get_sandbox_context
+        idle_timeout=timeout,
+        get_sandbox_context=get_sandbox_context,
+        agent_config=agent_config,
     )
 
     host_settings_policy = HostSettingsPolicy(
