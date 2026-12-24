@@ -37,6 +37,7 @@ from agnette.agl.ir.type_terms import (
     UnitTerm,
     free_nominals,
     shape_nominals,
+    share_display,
 )
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME
 from agnette.agl.semantics.type_table import DataProperty, TypeDef, TypeTable
@@ -62,6 +63,7 @@ from agnette.agl.semantics.types import (
     is_standard_agent_enum,
     runtime_label,
     spells_bare,
+    with_aliases,
 )
 
 __all__ = ["ShapeBuilder"]
@@ -140,7 +142,9 @@ class ShapeBuilder:
         if display and typ.aliases:
             alias = typ.aliases[0]
             return AliasTerm(
-                self._display(alias).qualified_name, tuple(of(arg) for arg in alias.type_args)
+                self._display(alias).qualified_name,
+                tuple(of(arg) for arg in alias.type_args),
+                of(with_aliases(typ, typ.aliases[1:])),
             )
         if isinstance(typ, ArrayType):
             return ArrayTerm(of(typ.elem))
@@ -172,6 +176,13 @@ class ShapeBuilder:
             return OpaqueTerm(runtime_label(typ))
         assert_never(typ)  # pragma: no cover
 
+    def _described(
+        self, typ: Type, params: Mapping[str, int] | None = None
+    ) -> tuple[TypeTerm, TypeTerm]:
+        """Return the term and display term of *typ*, a type over the parameters *params*."""
+        term = self.term(typ, dict(params or {}))
+        return term, share_display(term, self.display_term(typ, dict(params or {})))
+
     def closure(
         self, terms: Iterable[TypeTerm], known: Collection[NominalId] = ()
     ) -> dict[NominalId, NominalShape]:
@@ -202,7 +213,7 @@ class ShapeBuilder:
         return ExceptionShape(
             self._display(typedef),
             tuple(
-                (name, self.term(field_type))
+                (name, *self._described(field_type))
                 for name, _json_name, field_type in self._table.json_fields(
                     typedef.exception_handle()
                 )
@@ -259,7 +270,8 @@ class ShapeBuilder:
                 FieldShape(
                     name,
                     json_name,
-                    self.term(field_type, dict(params)),
+                    term,
+                    display,
                     zones[name],
                     externals.get(name, NO_EXTERNAL_NAME).alias(name),
                     externals.get(name, NO_EXTERNAL_NAME).extra_names,
@@ -267,6 +279,7 @@ class ShapeBuilder:
                     docs.get(name),
                 )
                 for name, json_name, field_type in table.json_fields(handle)
+                for term, display in (self._described(field_type, params),)
             ),
             alias=external.alias(typedef.name),
             aliases=external.extra_names,
@@ -283,12 +296,16 @@ class ShapeBuilder:
             param_count=len(params),
             relevant=self._relevant(typedef),
             members=tuple(
-                EnumMember(
-                    NominalId(member.decl_id),
-                    tuple(self.term(arg, dict(params)) for arg in member.type_args),
-                )
-                for member in table.enum_members(handle)
+                self._enum_member(member, params) for member in table.enum_members(handle)
             ),
             doc=table.declaration_doc(handle),
             host_agent=is_standard_agent_enum(handle),
+        )
+
+    def _enum_member(self, member: RecordType, params: Mapping[str, int]) -> EnumMember:
+        described = tuple(self._described(arg, params) for arg in member.type_args)
+        return EnumMember(
+            NominalId(member.decl_id),
+            tuple(term for term, _display in described),
+            tuple(display for _term, display in described),
         )

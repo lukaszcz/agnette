@@ -633,8 +633,8 @@ def test_validation_rejects_malformed_templates() -> None:
         DescriptorTemplate(
             ArrayTerm(ScalarTerm(ScalarKind.INT)), ArrayTerm(ScalarTerm(ScalarKind.INT))
         ),
-        DescriptorTemplate(ArrayTerm(leaf), ArrayTerm(AliasTerm("A", (ParamTerm(1),)))),
-        DescriptorTemplate(ArrayTerm(AliasTerm("A", (leaf,))), ArrayTerm(leaf)),
+        DescriptorTemplate(ArrayTerm(leaf), ArrayTerm(AliasTerm("A", (ParamTerm(1),), leaf))),
+        DescriptorTemplate(ArrayTerm(AliasTerm("A", (leaf,), leaf)), ArrayTerm(leaf)),
         DescriptorTemplate(leaf, leaf),
     ):
         tables.templates[compose.template_id] = template

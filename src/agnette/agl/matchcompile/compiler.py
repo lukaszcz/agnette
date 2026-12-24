@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import TypeAlias, cast
 
 from agnette.agl.semantics.type_table import TypeTable
+from agnette.agl.semantics.types import EnumType, RecordType, Type
 
 from .diagnostics import (
     BoolWitness,
@@ -60,6 +61,7 @@ from .model import (
 from .normalize import (
     MatchCompileInvariantError,
     constructor_inhabits_type,
+    member_constructor,
     signature_for_type,
 )
 
@@ -382,16 +384,22 @@ def _failure_constraints(
 
 def _witness_for_occurrence(
     occurrence: Occurrence,
+    subject_type: Type,
     constraints: dict[OccurrenceId, _Constraint],
     occurrences: tuple[Occurrence, ...],
     type_table: TypeTable,
     site_node_id: int,
 ) -> MatchWitness:
+    """Return the missing value at *occurrence*, whose type the scrutinee's makes *subject_type*.
+
+    *subject_type* differs from the occurrence's type at most in the aliases naming it, which
+    the signatures supplying occurrence types do not keep apart.
+    """
     constraint = constraints.get(occurrence.id)
     if constraint is None:
         return WildcardWitness()
     if isinstance(constraint, _OpenConstraint):
-        return OpenComplementWitness(occurrence.type, constraint.excluded)
+        return OpenComplementWitness(subject_type, constraint.excluded)
     constructor = constraint.constructor
     if isinstance(constructor, BoolConstructor):
         return BoolWitness(constructor.value)
@@ -404,18 +412,26 @@ def _witness_for_occurrence(
         and child.provenance.parent == occurrence.id
         and child.provenance.constructor == constructor
     }
+    record_type = constructor.record_type
+    own = member_constructor(
+        cast("EnumType | RecordType", subject_type), record_type.decl_id, type_table
+    ).fields
     fields = tuple(
         WitnessField(
             field.name,
             _witness_for_occurrence(
-                children_by_index[index], constraints, occurrences, type_table, site_node_id
+                children_by_index[index],
+                field.type,
+                constraints,
+                occurrences,
+                type_table,
+                site_node_id,
             )
             if index in children_by_index
             else WildcardWitness(),
         )
-        for index, field in enumerate(constructor.fields)
+        for index, field in enumerate(own)
     )
-    record_type = constructor.record_type
     identity = (record_type.module_id, record_type.scope_path, record_type.name)
     return ConstructorWitness(identity, site_node_id, fields)
 
@@ -428,7 +444,9 @@ def _witness_for_root(
     site_node_id: int,
 ) -> MatchWitness:
     if root.id in constraints:
-        return _witness_for_occurrence(root, constraints, occurrences, type_table, site_node_id)
+        return _witness_for_occurrence(
+            root, root.type, constraints, occurrences, type_table, site_node_id
+        )
     signature = signature_for_type(root.type, type_table)
     whole_domain: _Constraint
     if isinstance(signature, OpenSignature):
@@ -437,6 +455,7 @@ def _witness_for_root(
         whole_domain = _ConstructorConstraint(signature.constructors[0])
     return _witness_for_occurrence(
         root,
+        root.type,
         {**constraints, root.id: whole_domain},
         occurrences,
         type_table,

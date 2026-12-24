@@ -6636,7 +6636,7 @@ def test_matching_orders_constructors_ignoring_aliases() -> None:
     assert keys[0] == keys[1]
 
 
-def test_an_open_remainder_names_the_scrutinee_by_its_alias_and_a_field_by_expansion() -> None:
+def test_an_open_remainder_names_its_type_by_the_alias() -> None:
     def never(constructor: DeclKey, case_node_id: int) -> str | None:
         raise AssertionError("an open remainder names no constructor")
 
@@ -6659,5 +6659,6 @@ def test_an_open_remainder_names_the_scrutinee_by_its_alias_and_a_field_by_expan
     ]
 
     assert top[0] != top[1]
+    assert fields[0] != fields[1]
     assert repr(aliased) in top[0][0]
-    assert fields[0] == fields[1]
+    assert repr(aliased) in fields[0][0]

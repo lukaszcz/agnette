@@ -52,8 +52,11 @@ __all__ = [
     "UnknownTerm",
     "canonicalize_data_term",
     "free_nominals",
+    "member_display",
+    "member_term",
     "param_indices",
     "render_term",
+    "shape_displays",
     "shape_nominals",
     "shape_terms",
     "share_display",
@@ -140,10 +143,14 @@ class TraitTerm:
 
 @dataclass(frozen=True, slots=True)
 class AliasTerm:
-    """An alias application, by the alias's qualified name; only in display terms."""
+    """An alias application, by the alias's qualified name; only in display terms.
+
+    ``target`` is the display term with this one alias removed.
+    """
 
     name: str
     args: "tuple[TypeTerm, ...]"
+    target: "TypeTerm"
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,13 +205,15 @@ class NominalDisplay:
 class FieldShape:
     """One record or member field.
 
-    ``type`` is a term over the declaring nominal's parameters. ``alias`` and ``aliases``
-    are the field's further value-syntax spellings, ``zone`` its parameter zone.
+    ``type`` is a term over the declaring nominal's parameters and ``display`` its display
+    term over the same. ``alias`` and ``aliases`` are the field's further value-syntax
+    spellings, ``zone`` its parameter zone.
     """
 
     name: str
     json_name: str
     type: TypeTerm
+    display: TypeTerm
     zone: ParamZone
     alias: str | None
     aliases: tuple[str, ...]
@@ -233,10 +242,14 @@ class RecordShape:
 
 @dataclass(frozen=True, slots=True)
 class EnumMember:
-    """One enum member: a record shape applied to terms over the enum's parameters."""
+    """One enum member: a record shape applied to terms over the enum's parameters.
+
+    ``displays`` is the display term of each argument.
+    """
 
     nominal: NominalId
     args: tuple[TypeTerm, ...]
+    displays: tuple[TypeTerm, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,12 +268,12 @@ class EnumShape:
 class ExceptionShape:
     """An exception, which encodes by its runtime identity alone.
 
-    ``fields`` is every field, inherited ones first, as a name and its closed type term.
-    ``base`` is the exception it extends, ``None`` for the root.
+    ``fields`` is every field, inherited ones first, as a name, its closed type term and
+    its display term. ``base`` is the exception it extends, ``None`` for the root.
     """
 
     display: NominalDisplay
-    fields: tuple[tuple[str, TypeTerm], ...]
+    fields: tuple[tuple[str, TypeTerm, TypeTerm], ...]
     base: NominalId | None
 
     @property
@@ -364,8 +377,14 @@ def substitute_params(term: TypeTerm, args: tuple[TypeTerm, ...]) -> TypeTerm:
             return ArrayTerm(substitute_params(elem, args))
         case DictTerm(key=key, value=value):
             return DictTerm(substitute_params(key, args), substitute_params(value, args))
-        case NominalTerm() | TraitTerm() | AliasTerm():
+        case NominalTerm() | TraitTerm():
             return replace(term, args=tuple(substitute_params(arg, args) for arg in term.args))
+        case AliasTerm(name=name, args=applied, target=target):
+            return AliasTerm(
+                name,
+                tuple(substitute_params(arg, args) for arg in applied),
+                substitute_params(target, args),
+            )
         case FunctionTerm(params=params, result=result):
             return FunctionTerm(
                 tuple(substitute_params(param, args) for param in params),
@@ -382,15 +401,22 @@ def member_term(member: EnumMember, args: tuple[TypeTerm, ...]) -> NominalTerm:
     return NominalTerm(member.nominal, tuple(substitute_params(arg, args) for arg in member.args))
 
 
+def member_display(member: EnumMember, args: tuple[TypeTerm, ...]) -> NominalTerm:
+    """Return :func:`member_term` as a display term, *args* being display terms."""
+    return NominalTerm(member.nominal, tuple(substitute_params(d, args) for d in member.displays))
+
+
 def term_children(term: TypeTerm) -> tuple[TypeTerm, ...]:
-    """Return the immediate subterms in spelling order."""
+    """Return the immediate subterms in spelling order, an alias's target last."""
     match term:
         case ArrayTerm(elem=elem):
             return (elem,)
         case DictTerm(key=key, value=value):
             return key, value
-        case NominalTerm(args=args) | TraitTerm(args=args) | AliasTerm(args=args):
+        case NominalTerm(args=args) | TraitTerm(args=args):
             return args
+        case AliasTerm(args=args, target=target):
+            return (*args, target)
         case FunctionTerm(params=params, result=result):
             return (*params, result)
         case ScalarTerm() | UnitTerm() | ParamTerm() | OpaqueTerm() | UnknownTerm():
@@ -416,7 +442,7 @@ def free_nominals(term: TypeTerm) -> Iterator[NominalId]:
 
 
 def shape_terms(shape: NominalShape) -> Iterator[TypeTerm]:
-    """Yield the terms *shape* is described by: its field types and its members' arguments."""
+    """Yield the data terms *shape* is described by: field types and members' arguments."""
     match shape:
         case RecordShape(fields=fields):
             for field in fields:
@@ -425,8 +451,24 @@ def shape_terms(shape: NominalShape) -> Iterator[TypeTerm]:
             for member in members:
                 yield from member.args
         case ExceptionShape(fields=fields):
-            for _name, term in fields:
+            for _name, term, _display in fields:
                 yield term
+        case _ as unreachable:  # pragma: no cover
+            assert_never(unreachable)
+
+
+def shape_displays(shape: NominalShape) -> Iterator[TypeTerm]:
+    """Yield the display terms naming :func:`shape_terms`, in the same order."""
+    match shape:
+        case RecordShape(fields=fields):
+            for field in fields:
+                yield field.display
+        case EnumShape(members=members):
+            for member in members:
+                yield from member.displays
+        case ExceptionShape(fields=fields):
+            for _name, _term, display in fields:
+                yield display
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 
@@ -434,9 +476,9 @@ def shape_terms(shape: NominalShape) -> Iterator[TypeTerm]:
 def shape_nominals(shape: NominalShape) -> Iterator[NominalId]:
     """Yield every nominal *shape* depends on.
 
-    Those in its terms, its enum members and its exception base.
+    Those in its terms and display terms, its enum members and its exception base.
     """
-    for term in shape_terms(shape):
+    for term in (*shape_terms(shape), *shape_displays(shape)):
         yield from free_nominals(term)
     if isinstance(shape, EnumShape):
         for member in shape.members:

@@ -262,7 +262,7 @@ def _add_as_binder(cell: PatternCell, binder: BinderProvenance) -> PatternCell:
     return replace(cell, binders=(*cell.binders, binder))
 
 
-def _nominal_constructor(
+def member_constructor(
     subject_type: EnumType | RecordType, owner: int, table: TypeTable
 ) -> NominalConstructor:
     """Return the constructor of the record declared as *owner* within *subject_type*."""
@@ -296,7 +296,7 @@ def normalize_pattern(
                 )
             # The checker-published owner: an alias's constructor names the
             # alias, while its pattern matches the member the alias names.
-            constructor = _nominal_constructor(
+            constructor = member_constructor(
                 cast("EnumType | RecordType", subject_type),
                 checked.pattern_constructor_owners[node_id].value,
                 checked.type_env.type_table,
@@ -311,7 +311,7 @@ def normalize_pattern(
         case ConstructorPattern():
             # Checker-published nominal identity; normalization does not
             # re-select the constructor from scope candidates.
-            nominal_constructor = _nominal_constructor(
+            nominal_constructor = member_constructor(
                 cast("EnumType | RecordType", subject_type),
                 checked.pattern_constructor_owners[pattern.node_id].value,
                 checked.type_env.type_table,

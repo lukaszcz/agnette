@@ -213,6 +213,7 @@ from agnette.agl.ir.type_terms import (
     RecordShape,
     TypeTerm,
     param_indices,
+    shape_displays,
     shape_terms,
     term_children,
 )
@@ -2030,6 +2031,8 @@ def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> No
         count = shape.param_count
         for term in shape_terms(shape):
             _check_term(term, count, ctx)
+        for display in shape_displays(shape):
+            _check_term(display, count, ctx, display=True)
         if isinstance(shape, EnumShape):
             for member in shape.members:
                 member_shape = program.nominal_shapes.get(member.nominal)

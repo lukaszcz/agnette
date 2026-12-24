@@ -20,7 +20,7 @@ from tests._agl_helpers import (
     repl_session,
     type_table_for,
 )
-from tests.agl.ir_harness import evaluate_ir_raises_with_externs
+from tests.agl.ir_harness import evaluate_ir_graph_raises, evaluate_ir_raises_with_externs
 from tests.agl.module_graph import resolve_and_check_repl_entry
 
 
@@ -256,9 +256,116 @@ def test_an_extern_return_mismatch_names_the_alias(
     assert f"expected {named.removeprefix('array[').removesuffix(']')}" in str(error.fields)
 
 
+_RETURN_LIB = """type Key = int
+type Rows[T] = array[T]
+type Table = dict[text, Key]
+record Row
+  n: Key
+record Cell[T]
+  value: T
+record Holder
+  cells: array[Cell[Key]]
+record Wrapper[T]
+  value: Rows[T]
+enum Item
+  One(n: Key)
+exception Bad
+  n: Key
+"""
+
+
+@pytest.mark.parametrize(
+    ("result", "returned", "expected"),
+    [
+        pytest.param("Rows[Key]", 'agl.array(["x"])', "lib::Key", id="aliased-container"),
+        pytest.param("array[Rows[Key]]", 'agl.array([agl.array(["x"])])', "lib::Key", id="nested"),
+        pytest.param("Table", 'agl.dict({"a": "x"})', "lib::Key", id="dict-behind-alias"),
+        pytest.param("Row", 'agl.Row(n="x")', "lib::Key", id="field"),
+        pytest.param("Row", "1", "lib::Row", id="record"),
+        pytest.param("Cell[Key]", 'agl.Cell(value="x")', "lib::Key", id="generic-field"),
+        pytest.param(
+            "Holder",
+            'agl.Holder(cells=agl.array([agl.Cell(value="x")]))',
+            "lib::Key",
+            id="field-at-an-aliased-argument",
+        ),
+        pytest.param(
+            "Wrapper[Key]", 'agl.Wrapper(value="x")', "lib::Rows[lib::Key]", id="aliased-field"
+        ),
+        pytest.param(
+            "Wrapper[Key]",
+            'agl.Wrapper(value=agl.array(["x"]))',
+            "lib::Key",
+            id="inside-an-aliased-field",
+        ),
+        pytest.param("Item", 'agl.Item.One(n="x")', "lib::Key", id="member-field"),
+        pytest.param("Bad", 'agl.Bad(message="m", n="x")', "lib::Key", id="exception-field"),
+    ],
+)
+def test_an_extern_return_mismatch_names_each_part_by_its_alias(
+    tmp_path: Path, result: str, returned: str, expected: str
+) -> None:
+    (tmp_path / "root").mkdir()
+    (tmp_path / "root" / "lib.py").write_text(f"import agl\ndef bad(): return {returned}\n")
+
+    error = evaluate_ir_graph_raises(
+        "import lib\nlet v = lib::bad()\nv\n",
+        {"lib": f"{_RETURN_LIB}extern def bad() -> {result}\n"},
+        tmp_path,
+    )
+
+    assert f"expected {expected}, found" in str(error.fields)
+
+
 @pytest.fixture
 def session() -> Iterator[ReplSession]:
     yield repl_session()
+
+
+@pytest.mark.parametrize(
+    ("declaration", "annotation", "value", "pattern", "remainder"),
+    [
+        pytest.param("record R(n: Count)", "R", "R(n = 1)", "R(n = 1)", "'n' is", id="field"),
+        pytest.param(
+            "record R[T](n: T)", "R[Count]", "R(n = 1)", "R(n = 1)", "'n' is", id="generic"
+        ),
+        pytest.param(
+            "record Box[T](value: T)\nrecord R(n: Box[Count])",
+            "R",
+            "R(n = Box(value = 1))",
+            "R(n = Box(value = 1))",
+            "'n.value' is",
+            id="nested",
+        ),
+        pytest.param(
+            "enum E[T] | One(n: T) | Two",
+            "E[Count]",
+            "E::One(n = 1)",
+            "One(n = 1) => 1\n  | Two",
+            "'n' is",
+            id="member",
+        ),
+    ],
+)
+def test_a_match_remainder_on_a_field_names_the_fields_alias(
+    session: ReplSession,
+    declaration: str,
+    annotation: str,
+    value: str,
+    pattern: str,
+    remainder: str,
+) -> None:
+    eval_ok(session, "type Count = int")
+    eval_ok(session, declaration)
+    eval_ok(session, f"let named: {annotation} = {value}")
+    eval_ok(session, f"let expanded: {annotation.replace('Count', 'int')} = {value}")
+    # An earlier match of the type spelled without the alias shares its signature.
+    eval_ok(session, f"case expanded of\n  | {pattern} => 1\n  | _ => 2")
+
+    result = session.eval_entry(f"case named of\n  | {pattern} => 1")
+
+    assert not result.ok
+    assert f"{remainder} any 'Count' value" in result.diagnostics[0].message
 
 
 def test_the_repl_echo_and_type_query_name_the_alias(session: ReplSession) -> None:
