@@ -1,13 +1,14 @@
-"""Static analysis of the holes in templates that reach an ``exec`` command.
+"""Static analysis of the holes in templates that reach a shell command.
 
-:func:`checked_templates` finds the template literals whose text becomes the
-command. A hole that fully applies a function declared ``@shell-quoted`` — every
-``%!{…}`` hole does — is a quoting call (:func:`calls_shell_quoted_function`); one
-fully applying a function declared ``@exempts`` for a warning is exempt from it
-(:func:`calls_exempt_function`). :func:`check_exec_holes` raises
-``unquoted-exec-hole`` for the holes that carry neither a scalar, a constant, a
-quoting call nor an exempt call, and ``shell-quoted-hole`` for quoting calls inside the
-author's own shell quotes.
+A shell command is the argument a direct call binds to a parameter declared
+``@shell-command``. :func:`checked_templates` finds the template literals whose
+text becomes it. A hole that fully applies a function declared
+``@shell-quoted`` — every ``%!{…}`` hole does — is a quoting call
+(:func:`calls_shell_quoted_function`); one fully applying a function declared
+``@exempts`` for a warning is exempt from it (:func:`calls_exempt_function`).
+:func:`check_command_holes` raises ``unquoted-exec-hole`` for the holes that
+carry neither a scalar, a constant, a quoting call nor an exempt call, and
+``shell-quoted-hole`` for quoting calls inside the author's own shell quotes.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ __all__ = [
     "HoleCheckCtx",
     "calls_exempt_function",
     "calls_shell_quoted_function",
-    "check_exec_holes",
+    "check_command_holes",
     "checked_templates",
 ]
 
@@ -131,7 +132,7 @@ def _function_binding(callee: VarRef, ctx: HoleCheckCtx) -> BindingRef | None:
     return ref if ref.kind is BinderKind.function_binding else None
 
 
-def check_exec_holes(command: Expr, ctx: HoleCheckCtx) -> None:
+def check_command_holes(command: Expr, ctx: HoleCheckCtx) -> None:
     """Warn on the holes of the templates reaching *command*.
 
     ``unquoted-exec-hole`` marks each plain hole carrying runtime data: a hole is exempt when

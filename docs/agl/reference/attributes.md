@@ -42,7 +42,7 @@ only attributes of an `enum`, a `type` alias, a `builtin var`, a `trait`, an
 
 | Shape | Attributes |
 | ----- | ---------- |
-| no argument list | `@arg-pos`, `@arg-std`, `@arg-named`, `@param`, `@opt-hidden`, `@shell-quoted`, `@opaque`, `@test` |
+| no argument list | `@arg-pos`, `@arg-std`, `@arg-named`, `@param`, `@opt-hidden`, `@shell-command`, `@shell-quoted`, `@opaque`, `@test` |
 | exactly one [constant text expression](#constant-arguments) | `@doc`, `@extern-name`, `@opt-metavar`, `@json-name` |
 | one or more constant text expressions, none repeated: `@allow("a", "b")` | `@name`, `@opt-name`, `@opt-short`, `@opt-env`, `@command`, `@inherit`, `@allow`, `@exempts` |
 | one or more `key = value` entries | [`@config`](#config) |
@@ -152,6 +152,7 @@ let default-command = "devel review"
 | `@command("…", ...)` | one or more command paths | `program def` | Registers the program as that package command. |
 | `@allow("name", ...)` | one or more warning names | every defining declaration; `@!allow` on a module or scope region | Hides the named static warnings within the declaration, module, or region. |
 | `@exempts("name", ...)` | one or more exemptable warning names | any `def` form or trait member | Exempts the function's call results from the named static warnings. |
+| `@shell-command` | none | `text` parameter of a `def` form or trait member | Marks the parameter a shell command, whose holes are checked at each call. |
 | `@shell-quoted` | none | any `def` form or trait member | Declares the function's call results complete, quoted shell words. |
 | `@opaque` | none | `record` | Declares a host-created handle type that source cannot construct or update and that is not data. |
 | `@config(key = value, ...)` | one or more keyed entries | `program def` | States the values module parameters, function parameters, program arguments and engine settings take when this program is selected. |
@@ -291,7 +292,7 @@ elsewhere draw no warning.
 | --- | --- | --- | --- |
 | Sits on | every declaration that takes attributes; `@!allow` on a module or scope region | any `def` form or trait member | any `def` form or trait member |
 | Names | any static warning | [exemptable](warnings.md#catalog) warnings only | nothing |
-| Affects | warnings reported within the declaration, module, or region | a direct call of the function placed in a hole of an `exec` command | the same |
+| Affects | warnings reported within the declaration, module, or region | a direct call of the function placed in a hole of a shell command | the same |
 | Semantics | [Suppression with `@allow`](warnings.md#suppression-with-allow) | [Exemption with `@exempts`](warnings.md#exemption-with-exempts) | [`@shell-quoted`](#shell-quoted) |
 
 - **Arguments.** `@allow` and `@exempts` take one or more
@@ -331,13 +332,33 @@ quoted POSIX shell words, as `shell-quote` and `shell-join` do.
   member; on any other declaration it is a static error.
 - **Reach.** Like `@exempts`, it belongs to the function, so it holds in every
   module that imports it, and it does not change what a program computes.
-- **Effect.** A direct call of the function in a hole of an `exec` command is
+- **Effect.** A direct call of the function in a hole of a shell command is
   exempt from `unquoted-exec-hole` and is checked by `shell-quoted-hole`; see
   [Hole warnings](shell-execution.md#hole-warnings).
 
 ```agl
 @shell-quoted
 def shell-option(name: text, value: text) -> text = "--%{name}=" ++ shell-quote(value)
+```
+
+## `@shell-command`
+
+`@shell-command` declares that a parameter is a shell command, as the command
+of `exec` is. Every direct call of the function checks the argument it binds to
+the parameter and reports [hole
+warnings](shell-execution.md#hole-warnings) in it.
+
+- **Placement.** A parameter of a `def` form, a method or a trait member
+  included, but not of a lambda or an instance member; anywhere else it is a
+  static error. So is a parameter whose type is not `text` or an alias of it.
+- **Calls.** It holds in every module that imports the function, whether the
+  argument is positional, named or juxtaposed, and in a partial application that
+  writes the argument. A call through a function value is not checked, nor is a
+  default value of the parameter.
+
+```agl
+def run-in(directory: text, @shell-command command: text) -> unit =
+  exec(command, cwd = Some(directory))
 ```
 
 ## `@opaque`

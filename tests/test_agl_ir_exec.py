@@ -339,7 +339,6 @@ def test_retry_succeeds_after_unparseable_output() -> None:
     call_count[0] = 0
     ir_snap = completed_bindings(run_inline_ir_with_shell(source, fake_shell))
 
-
     assert ir_snap["n"] == IntValue(99)
 
 
@@ -370,7 +369,6 @@ def test_retry_forwards_spawn_settings_on_every_attempt() -> None:
         "n"
     )
     snapshot = completed_bindings(run_inline_ir_with_shell(source, fake_shell))
-
 
     assert snapshot["n"] == IntValue(9)
     assert calls == [

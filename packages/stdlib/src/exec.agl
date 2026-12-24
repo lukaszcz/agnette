@@ -38,7 +38,7 @@ exception ExecError extends Exception
   an invalid timeout.
 """)
 builtin def exec[T]{Decodable[T]}(
-  @arg-pos command: text,
+  @arg-pos @shell-command command: text,
   @arg-named env: Environ = std/env::environ,
   @arg-named cwd: Option[path] = None,
   @arg-named timeout: Option[text] = std/config::timeout,

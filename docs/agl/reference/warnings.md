@@ -14,8 +14,8 @@ an error, silence it, or leave it as a warning.
 | ---- | ------------- | ---------- |
 | `tab-indentation` | A TAB character appears outside string content: in indentation, between tokens, in a comment, or in an interpolation hole ([layout rules](lexical-structure.md#layout-indentation-newlines-continuation)). | no |
 | `noop-parse-retries` | An `ask` or `exec` call passes `parse-error-retries` with a `text` target, which never fails parsing ([`parse-error-retries`](agent-calls.md#parse-error-retries)). | no |
-| `unquoted-exec-hole` | A plain hole inserts runtime text into an `exec` command verbatim ([Hole warnings](shell-execution.md#hole-warnings)). | yes |
-| `shell-quoted-hole` | A shell-quoted hole sits inside quotes the `exec` command text itself opens ([Hole warnings](shell-execution.md#hole-warnings)). | no |
+| `unquoted-exec-hole` | A plain hole inserts runtime text into a shell command verbatim ([Hole warnings](shell-execution.md#hole-warnings)). | yes |
+| `shell-quoted-hole` | A shell-quoted hole sits inside quotes the shell command text itself opens ([Hole warnings](shell-execution.md#hole-warnings)). | no |
 | `unused-module-doc` | A [REPL](../../commands/agl.md#agm-repl) entry or loaded source starts with a module-level `@!doc`, which documents nothing there. | no |
 
 A warning is reported as `path:line:col: warning: message [name]`, ending in its
@@ -77,7 +77,7 @@ program def main(name: text) -> unit =
 Some warnings are about a value placed in a hole; those are marked *exemptable*
 in the catalog. [`@exempts("name", …)`](attributes.md#allow-and-exempts) on a
 function declares that a direct call of it, or of the method, placed in a hole
-of an [`exec` command](shell-execution.md#hole-warnings) is exempt from the
+of a [shell command](shell-execution.md#hole-warnings) is exempt from the
 named warnings:
 
 ```agl

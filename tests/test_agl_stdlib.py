@@ -162,8 +162,8 @@ def test_scoped_render_declaration_with_options_accepts_them() -> None:
 def test_scoped_exec_declaration_without_options_rejects_them() -> None:
     with pytest.raises(AglTypeError):
         _check(
-            "scope H\n  builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\nend H\n"
-            + _EXEC_WITH_OPTIONS
+            "scope H\n  builtin def exec[T]{Decodable[T]}("
+            "@arg-pos @shell-command command: text) -> T\nend H\n" + _EXEC_WITH_OPTIONS
         )
 
 
@@ -174,7 +174,7 @@ def test_scoped_exec_declaration_with_options_accepts_them() -> None:
         "\n"
         "scope H\n"
         "  builtin def exec[T]{Decodable[T]}(\n"
-        "    @arg-pos command: text,\n"
+        "    @arg-pos @shell-command command: text,\n"
         "    @arg-named env: Environ = std/env::environ,\n"
         "    @arg-named cwd: Option[path] = None,\n"
         "    @arg-named timeout: Option[text] = None,\n"
@@ -758,7 +758,7 @@ def test_builtin_free_function_instantiation_checks_declared_bound(
 ) -> None:
     declarations = (
         "builtin trait Decodable[A]\n"
-        "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+        "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
     )
     _check(declarations + use.format(target="int"), default_stdlib=False)
 

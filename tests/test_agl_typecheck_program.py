@@ -4522,8 +4522,8 @@ def test_builtin_def_constraint_block_must_match_the_canonical_signature(
 @pytest.mark.parametrize(
     "declaration",
     [
-        "builtin def exec[T](@arg-pos command: text) -> T",
-        "builtin def exec[T]{Eq[T]}(@arg-pos command: text) -> T",
+        "builtin def exec[T](@arg-pos @shell-command command: text) -> T",
+        "builtin def exec[T]{Eq[T]}(@arg-pos @shell-command command: text) -> T",
     ],
 )
 def test_exec_builtin_def_constraint_block_must_match_the_canonical_signature(

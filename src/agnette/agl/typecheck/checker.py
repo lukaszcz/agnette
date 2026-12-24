@@ -316,6 +316,7 @@ from agnette.agl.typecheck.instance_members import instance_member_signatures
 from agnette.agl.typecheck.instances import prepare_module_instances
 from agnette.agl.typecheck.member_evidence import initialization_bindings
 from agnette.agl.typecheck.references import compute_references
+from agnette.agl.typecheck.shell_holes import check_command_holes
 from agnette.agl.typecheck.trait_members import (
     method_call_signature,
     prepare_module_trait_members,
@@ -820,7 +821,16 @@ class _PendingCaseSubject:
     span: SourceSpan
 
 
-_PendingFinalization = PendingBuiltinObligation | PendingTraitObligation | _PendingCaseSubject
+@dataclass(frozen=True, slots=True)
+class _PendingCommand:
+    """A shell command whose holes are checked once their types are final."""
+
+    command: Expr
+
+
+_PendingFinalization = (
+    PendingBuiltinObligation | PendingTraitObligation | _PendingCaseSubject | _PendingCommand
+)
 
 
 @dataclass(slots=True)
@@ -833,9 +843,7 @@ class _InferenceRegion:
     finalization_obligations: list[_PendingFinalization]
     added_side_table_keys: dict[str, set[int]] = field(default_factory=dict)
     warnings_start: int = 0
-    builtin_defaults: list[tuple[InferenceVarType, SourceSpan, str]] = field(
-        default_factory=list
-    )
+    builtin_defaults: list[tuple[InferenceVarType, SourceSpan, str]] = field(default_factory=list)
     operator_values: list[tuple[OperatorRef, FunctionType]] = field(default_factory=list)
     binding_types: dict[int, Type] = field(default_factory=dict)
     """Pattern binders typed with solver-owned parts, published zonked at region close."""
@@ -892,6 +900,11 @@ def _std_param(name: str, typ: Type, has_default: bool = False) -> ParamSpec:
 def _subject_param(name: str, typ: Type) -> ParamSpec:
     """Create the required positional-only subject of a special built-in."""
     return ParamSpec(name=name, type=typ, kind=ParamZone.POSITIONAL_ONLY, has_default=False)
+
+
+def _command_param(name: str) -> ParamSpec:
+    """Create the positional-only shell command of a special built-in."""
+    return replace(_subject_param(name, TextType()), shell_command=True)
 
 
 def _option_param(name: str, typ: Type) -> ParamSpec:
@@ -1092,7 +1105,7 @@ def _builtin_function_signature(
             # ``exec``: declaration checking admits only builtin call names.
             return FunctionSignature(
                 params=(
-                    _subject_param("command", TextType()),
+                    _command_param("command"),
                     _option_param("env", RecordType(name="Environ")),
                     _option_param("cwd", OPTION_TEXT_TYPE),
                     _option_param("timeout", OPTION_TEXT_TYPE),
@@ -1162,7 +1175,7 @@ def _builtin_function_signature_alternates(
         return (
             expected,
             FunctionSignature(
-                params=(_subject_param("command", TextType()),),
+                params=(_command_param("command"),),
                 result=TypeVarType("T"),
                 type_params=("T",),
                 constraints=_DECODABLE_T,
@@ -1281,7 +1294,12 @@ def _signature_matches(
     if len(actual.params) != len(expected.params):
         return False
     for ap, ep in zip(actual.params, expected.params):
-        if ap.name != ep.name or ap.kind != ep.kind or ap.has_default != ep.has_default:
+        if (ap.name, ap.kind, ap.has_default, ap.shell_command) != (
+            ep.name,
+            ep.kind,
+            ep.has_default,
+            ep.shell_command,
+        ):
             return False
         if not _builtin_nominal_matches(ap.type, ep.type, type_table):
             return False
@@ -2669,6 +2687,8 @@ class _Checker:
                             result_type=region.engine.zonk(obligation.result_type),
                         )
                     )
+                elif isinstance(obligation, _PendingCommand):
+                    check_command_holes(obligation.command, self)
                 elif isinstance(obligation, _PendingCaseSubject):
                     self._check_case_subject(
                         region.engine.zonk(obligation.subject_type), obligation.span
@@ -4590,6 +4610,16 @@ class _Checker:
             at = self._check_expr(bound_expr, expected=spec.type)
             self._assert_assignable_from(at, spec.type, bound_expr.span, bound_expr)
 
+    def _check_command_args(
+        self,
+        params: tuple[ParamSpec, ...],
+        binding: tuple[CallArg | None, ...],
+    ) -> None:
+        """Queue a hole check of each argument *binding* a ``@shell-command`` parameter."""
+        for spec, bound_expr in zip(params, binding, strict=True):
+            if spec.shell_command and not isinstance(bound_expr, Placeholder | None):
+                self._active_region().finalization_obligations.append(_PendingCommand(bound_expr))
+
     def _finish_declared_call(
         self,
         node: Call | CompleteCall,
@@ -4601,6 +4631,7 @@ class _Checker:
         check_args: bool = True,
     ) -> Type:
         """Record direct-call side tables and build the result type."""
+        self._check_command_args(params, binding)
         supplied = tuple(arg for arg in binding if not isinstance(arg, Placeholder))
         if len(supplied) == len(binding):
             self._record_function_call_binding(node.node_id, supplied)
@@ -4642,13 +4673,7 @@ class _Checker:
                 for type_param, type_arg in zip(sig.type_params, node.type_args, strict=True)
             }
             params = tuple(
-                ParamSpec(
-                    name=param.name,
-                    type=substitute(param.type, subst),
-                    kind=param.kind,
-                    has_default=param.has_default,
-                )
-                for param in sig.params
+                replace(param, type=substitute(param.type, subst)) for param in sig.params
             )
             result = self._candidate_generic_result(
                 callee_declaration_id=callee_declaration_id,
@@ -4670,12 +4695,7 @@ class _Checker:
         templates = (*tuple(param.type for param in sig.params), sig.result)
         instantiation = engine.instantiate(sig.type_params, templates)
         params = tuple(
-            ParamSpec(
-                name=param.name,
-                type=instantiation.templates[index],
-                kind=param.kind,
-                has_default=param.has_default,
-            )
+            replace(param, type=instantiation.templates[index])
             for index, param in enumerate(sig.params)
         )
         result = self._candidate_generic_result(
@@ -4862,14 +4882,11 @@ class _Checker:
         sig = method_call_signature(self._env, method)
         # A selected method's callee type is its bound function type.
         callee_type = cast(FunctionType, callee_type)
+        # The receiver is bound apart from the written arguments.
+        self._check_command_args(sig.params[:1], (field_access.obj,))
         params = tuple(
-            ParamSpec(
-                name=sig.params[i + 1].name,
-                type=callee_type.params[i],
-                kind=sig.params[i + 1].kind,
-                has_default=sig.params[i + 1].has_default,
-            )
-            for i in range(len(callee_type.params))
+            replace(param, type=param_type)
+            for param, param_type in zip(sig.params[1:], callee_type.params, strict=True)
         )
         binding = self._bind_call_args(params, node, method.name)
         # ``bound.params``/``bound.result`` may still carry unsolved inference

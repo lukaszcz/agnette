@@ -1086,6 +1086,9 @@ class AttributeFacts:
         validated, distinct, and all exemptable.
     ``shell_quoted``
         The ``FuncDef.node_id`` of every ``def`` carrying ``@shell-quoted``.
+    ``shell_commands``
+        The ``@shell-command`` attribute span of every parameter carrying it,
+        keyed by ``Param.node_id``.
     ``opaque``
         The ``RecordDef.node_id`` of every record carrying ``@opaque``.
     ``module_doc``
@@ -1111,6 +1114,7 @@ class AttributeFacts:
     warning_allows: list[AllowRegion] = field(default_factory=list)
     warning_exemptions: dict[int, frozenset[str]] = field(default_factory=dict)
     shell_quoted: set[int] = field(default_factory=set)
+    shell_commands: dict[int, SourceSpan] = field(default_factory=dict)
     opaque: set[int] = field(default_factory=set)
     module_doc: str | None = None
     region_docs: dict[tuple[str, ...], str] = field(default_factory=dict)

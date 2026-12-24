@@ -1075,8 +1075,9 @@ def resolve_function_header(
 
     A classified method's resolved owner is returned alongside its signature so
     :func:`register_method_header` reuses it instead of resolving it again.
-    The declaration's ``@arg-*`` zones, ``@exempts`` set and ``@shell-quoted`` marker are read
-    from *attributes*. A member of trait *member_of* is generic over the trait's type
+    The declaration's ``@arg-*`` zones, ``@exempts`` set, ``@shell-quoted`` and
+    ``@shell-command`` markers are read from *attributes*; the latter requires a ``text``
+    parameter. A member of trait *member_of* is generic over the trait's type
     parameters then its own, and its constraints lead with the trait applied to its
     parameters; its leading ``self`` is the trait's first type parameter, which it may
     annotate only as itself.
@@ -1120,23 +1121,27 @@ def resolve_function_header(
                     raise AglTypeError(
                         _receiver_mismatch(node, member_of, receiver), span=param.span
                     )
-            params.append(
-                ParamSpec(
-                    name=param.name,
-                    type=receiver,
-                    kind=param_zones[param.node_id],
-                    has_default=False,
-                )
+            param_type = receiver
+            has_default = False
+        else:
+            # The parser lets only a method's receiver omit its annotation.
+            annotation = cast(TypeExpr, param.type_expr)
+            param_type = env.resolve_type_expr(annotation, type_vars=type_vars)
+            has_default = param.default is not None
+        command_span = attributes.shell_commands.get(param.node_id)
+        if command_span is not None and param_type != TextType():
+            raise AglTypeError(
+                f"'@shell-command' marks a 'text' parameter, but '{param.name}' is "
+                f"'{param_type!r}'.",
+                span=command_span,
             )
-            continue
-        # The parser lets only a method's receiver omit its annotation.
-        annotation = cast(TypeExpr, param.type_expr)
         params.append(
             ParamSpec(
                 name=param.name,
-                type=env.resolve_type_expr(annotation, type_vars=type_vars),
+                type=param_type,
                 kind=param_zones[param.node_id],
-                has_default=param.default is not None,
+                has_default=has_default,
+                shell_command=command_span is not None,
             )
         )
     resolved_result = (

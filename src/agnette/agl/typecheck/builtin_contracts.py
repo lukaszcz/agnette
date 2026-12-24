@@ -162,7 +162,8 @@ def expected_signature(name: str, signature: FunctionSignature) -> str:
     params = ", ".join(
         param.name
         if param.name == "self"
-        else f"{_ZONE_ATTRIBUTES[param.kind]}{param.name}: {param.type!r}"
+        else f"{_ZONE_ATTRIBUTES[param.kind]}"
+        f"{'@shell-command ' if param.shell_command else ''}{param.name}: {param.type!r}"
         for param in signature.params
     )
     source = f"builtin def {name}{type_params}{constraints}({params}) -> {signature.result!r}"

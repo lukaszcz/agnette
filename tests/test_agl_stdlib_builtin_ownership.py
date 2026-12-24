@@ -93,7 +93,7 @@ _MODULES: dict[str, str] = {
         "  stderr: text\n"
         "  timed-out: bool\n"
         "\n"
-        "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+        "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
     ),
     "agent.agl": (
         "import std/errors::{Exception}\n"

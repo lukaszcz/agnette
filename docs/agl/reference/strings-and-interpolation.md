@@ -202,9 +202,9 @@ program def main() -> unit =
   print "%{[r as json, null]}"              # [{"x": 1}, null]
 ```
 
-## Templates in `exec` commands
+## Templates in shell commands
 
-`exec` templates use the same rendering. A plain hole inserts its value
+A shell command, such as the argument of `exec`, uses the same rendering. A plain hole inserts its value
 **verbatim** into the command string; only a [shell-quoted
 hole](#shell-quoted-holes) quotes. A plain hole carrying runtime text, and a
 shell-quoted hole inside quotes the command itself opens, draw [static

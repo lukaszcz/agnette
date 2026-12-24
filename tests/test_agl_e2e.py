@@ -850,7 +850,7 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
             source = _replaced(
                 source,
                 "builtin def exec[T]{Decodable[T]}(\n"
-                "  @arg-pos command: text,\n"
+                "  @arg-pos @shell-command command: text,\n"
                 "  @arg-named env: Environ = std/env::environ,\n"
                 "  @arg-named cwd: Option[path] = None,\n"
                 "  @arg-named timeout: Option[text] = std/config::timeout,\n"
@@ -859,7 +859,7 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
                 "  @arg-named strict-json: bool = false,\n"
                 "  @arg-named parse-error-retries: int = 0,\n"
                 ") -> T\n",
-                "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n",
+                "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n",
             )
         scoped_sources.append(source)
     (std_dir / "prelude.agl").write_text(
@@ -1081,7 +1081,7 @@ def test_scoped_builtin_hierarchy_declared_in_the_entry_module_catches_a_host_ra
         "    stderr: text\n"
         "    timed-out: bool\n"
         "  builtin trait Decodable[A]\n"
-        "  builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+        "  builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
         "  def run(cmd: text) -> text =\n"
         "    try\n"
         "      let out: text = exec(cmd)\n"

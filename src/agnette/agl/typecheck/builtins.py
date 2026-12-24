@@ -14,11 +14,11 @@ from enum import StrEnum
 from typing import Protocol, cast
 from weakref import proxy
 
-from agnette.agl.diagnostics import warning_diagnostic
+from agnette.agl.diagnostics import Diagnostic, warning_diagnostic
 from agnette.agl.ir.codecs import CODEC_KINDS, select_codec
 from agnette.agl.ir.reserved_nominals import reserved_nominal_id
 from agnette.agl.modules.ids import STD_ENV_ID, spell_declaration
-from agnette.agl.scope.symbols import BuiltinKind
+from agnette.agl.scope.symbols import BindingRef, BuiltinKind
 from agnette.agl.semantics.analyses import nominal_references
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import DeclId, TypeDef, parse_classification
@@ -41,6 +41,7 @@ from agnette.agl.semantics.types import (
 )
 from agnette.agl.syntax.nodes import (
     BoolLit,
+    CallArg,
     CompleteCall,
     Expr,
     NamedArg,
@@ -53,9 +54,9 @@ from agnette.agl.typecheck.env import (
     AglTypeError,
     FunctionSignature,
     ParamSpec,
+    TypeEnvironment,
 )
 from agnette.agl.typecheck.inference import InferenceEngine
-from agnette.agl.typecheck.shell_holes import HoleCheckCtx, check_exec_holes
 from agnette.agl.warnings import NOOP_PARSE_RETRIES
 from agnette.agl.zones import ParamZone
 
@@ -96,7 +97,6 @@ class PendingBuiltinObligation:
     # than the whole call span.
     parse_option_spans: tuple[tuple[str, SourceSpan], ...]
     # A direct ``exec`` call's command argument, whose holes are analysed at region close.
-    command: Expr | None = None
 
     @property
     def has_parse_shaping_option(self) -> bool:
@@ -129,8 +129,18 @@ class PendingBuiltinObligation:
 # ---------------------------------------------------------------------------
 
 
-class BuiltinCheckCtx(HoleCheckCtx, Protocol):
+class BuiltinCheckCtx(Protocol):
     """The minimal _Checker surface the built-in call checker needs."""
+
+    _env: TypeEnvironment
+
+    def _binding_for(self, node_id: int) -> BindingRef: ...
+
+    def _check_command_args(
+        self, params: tuple[ParamSpec, ...], binding: tuple[CallArg | None, ...]
+    ) -> None: ...
+
+    def _append_warning(self, warning: Diagnostic) -> None: ...
 
     def _record_explicit_builtin_target(self, node_id: int, target_type: Type) -> None: ...
 
@@ -311,9 +321,8 @@ class BuiltinCallChecker:
         ref = self._ctx._binding_for(node.callee.node_id)
         return self._ctx._env.function_signature_of(ref.decl_node_id)
 
-    @staticmethod
     def _bind_declared(
-        node: CompleteCall, callee: str, signature: FunctionSignature, *, method: bool = False
+        self, node: CompleteCall, callee: str, signature: FunctionSignature, *, method: bool = False
     ) -> tuple[Expr, dict[str, NamedArg[Expr]]]:
         """Bind *node*'s arguments by the zones *signature* declares, like any ``def`` call.
 
@@ -329,6 +338,7 @@ class BuiltinCallChecker:
             call_span=node.span,
             context_desc=f"call to '{callee}'",
         )
+        self._ctx._check_command_args(params, (subject, *options))
         written = {argument.name: argument for argument in node.named_args}
         named = {
             param.name: written.get(param.name)
@@ -1003,7 +1013,6 @@ class BuiltinCallChecker:
                 format_name=format_name,
                 strict_json=strict_json,
                 parse_option_spans=parse_option_spans,
-                command=command,
             )
         )
         return target_type
@@ -1299,8 +1308,6 @@ class BuiltinCallChecker:
         self._warn_noop_parse_error_retries_on_text(obligation)
 
     def _finalize_exec(self, obligation: PendingBuiltinObligation) -> None:
-        if obligation.command is not None:
-            check_exec_holes(obligation.command, self._ctx)
         target_type = obligation.target_type
         if contains_type_var(target_type):
             return

@@ -3954,7 +3954,7 @@ class TestBuiltinIdentityAcrossEntries:
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin def print[T](@arg-pos value: T) -> unit\n"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
             "end Stdlib\n"
         )
         assert declare.ok, declare.diagnostics
@@ -3979,14 +3979,14 @@ class TestBuiltinIdentityAcrossEntries:
             "scope A\n"
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
             "end A\n"
         )
         second = s.eval_entry(
             "scope B\n"
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
             "end B\n"
         )
         assert first.ok, first.diagnostics
@@ -4102,7 +4102,7 @@ class TestBuiltinIdentityAcrossEntries:
         declare = s.eval_entry(
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
             "builtin\nexception Exception\n  @arg-named message: text\n"
             "builtin exception Abort extends Exception\n"
         )
@@ -4328,7 +4328,7 @@ class TestBuiltinIdentityWithStandardLibrary:
         declare = s.eval_entry(
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
         )
         assert declare.ok, declare.diagnostics
 
@@ -5771,7 +5771,7 @@ enum Agent
         declared = session.eval_entry(
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
         )
         assert declared.ok, declared.diagnostics
 

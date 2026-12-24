@@ -217,12 +217,14 @@ class ParamSpec(_Record):
     ``type``        — the resolved semantic type.
     ``kind``        — positional-only, standard, or named-only (from the AST).
     ``has_default`` — whether a default expression was provided.
+    ``shell_command`` — whether ``@shell-command`` marks it.
     """
 
     name: str
     type: Type
     kind: ParamZone
     has_default: bool
+    shell_command: bool = False
 
 
 # ---------------------------------------------------------------------------

@@ -56,6 +56,7 @@ __all__ = [
     "OPTION_SHORT_ATTRIBUTE",
     "PARAM_ATTRIBUTE",
     "PARAM_RETARGETS",
+    "SHELL_COMMAND_ATTRIBUTE",
     "SHELL_QUOTED_ATTRIBUTE",
     "TEST_ATTRIBUTE",
     "ZONE_ATTRIBUTES",
@@ -227,6 +228,10 @@ EXEMPTS_ATTRIBUTE = "exempts"
 #: from ``unquoted-exec-hole``, and subject to ``shell-quoted-hole``.
 SHELL_QUOTED_ATTRIBUTE = "shell-quoted"
 
+#: The marker declaring a ``text`` parameter a shell command: the argument a
+#: direct call binds to it is checked for unquoted and quoted holes.
+SHELL_COMMAND_ATTRIBUTE = "shell-command"
+
 #: The marker declaring a record host-minted: its values are created by a
 #: companion or the host, never by source, and are never data.
 OPAQUE_ATTRIBUTE = "opaque"
@@ -317,6 +322,15 @@ PARAM_RETARGETS: Mapping[AttributeTarget, AttributeTarget] = MappingProxyType(
         AttributeTarget.BINDING: AttributeTarget.PARAM_BINDING,
         AttributeTarget.PARAMETER: AttributeTarget.PARAM_PARAMETER,
         AttributeTarget.PROGRAM_PARAMETER: AttributeTarget.PARAM_PARAMETER,
+    }
+)
+
+#: The function parameters ``@shell-command`` may mark.
+_COMMAND_TARGETS: frozenset[AttributeTarget] = frozenset(
+    {
+        AttributeTarget.PARAMETER,
+        AttributeTarget.PROGRAM_PARAMETER,
+        AttributeTarget.PARAM_PARAMETER,
     }
 )
 
@@ -537,6 +551,11 @@ _SPECS: tuple[AttributeSpec, ...] = (
         element="warning",
         known=frozenset(WARNING_CATALOG),
         admitted=EXEMPTABLE_WARNINGS,
+    ),
+    AttributeSpec(
+        name=SHELL_COMMAND_ATTRIBUTE,
+        targets=_COMMAND_TARGETS,
+        arguments=AttributeArguments.NONE,
     ),
     AttributeSpec(
         name=SHELL_QUOTED_ATTRIBUTE,

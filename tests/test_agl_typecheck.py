@@ -1930,7 +1930,8 @@ class TestScopedBuiltinTypes:
         canonical (path-``()``) signature once re-rooted."""
         r = resolve_and_check_repl_entry(
             f"scope A\nbuiltin trait Decodable[A]\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\nend A\n()\n",
+            "builtin def exec[T]{Decodable[T]}("
+            "@arg-pos @shell-command command: text) -> T\nend A\n()\n",
             default_stdlib=False,
         )
         assert r.resolved.program is not None
@@ -9115,7 +9116,8 @@ class TestFieldAnnotationTypes:
 
     def test_record_field_of_builtin_record_type(self) -> None:
         r = resolve_and_check_repl_entry(
-            'record Wrapper\n  result: ExecResult\nlet x = exec::[ExecResult]("ls")\nWrapper(result = x)'
+            "record Wrapper\n  result: ExecResult\n"
+            'let x = exec::[ExecResult]("ls")\nWrapper(result = x)'
         )
         fields = _constructed_record_fields(r, r.resolved.program.body.items[2].node_id)
         result_field = fields["result"]

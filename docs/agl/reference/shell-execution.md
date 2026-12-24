@@ -152,7 +152,9 @@ program def main() -> unit =
 
 ### Hole warnings
 
-Two [static warnings](warnings.md) check the holes of an `exec` command;
+Two [static warnings](warnings.md) check the holes of a shell command: the
+argument of `exec`, or of any parameter marked
+[`@shell-command`](attributes.md#shell-command);
 [`@allow`](attributes.md#allow-and-exempts) hides either within a declaration.
 
 **`unquoted-exec-hole`** reports a hole that inserts runtime text verbatim,
@@ -193,8 +195,8 @@ for the rest of the command at:
 - a `\`, `$` or `<` directly before a hole (which, if empty, could join the
   next text).
 
-**Checked commands.** Only the template literal given as the command is
-checked: directly, through parentheses, as the result of an `if` or `case`
+**Checked commands.** A direct call is checked, not one through a function
+value. Only the template literal given as the command is checked: directly, through parentheses, as the result of an `if` or `case`
 arm, of a block's final item, or of a `try` body or `catch` arm. A command
 reached through a binding, a pipe, or an operator is not checked.
 

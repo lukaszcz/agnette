@@ -28,7 +28,7 @@ scope Stdlib
 
   builtin trait Decodable[A]
 
-  builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T
+  builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T
 
   def report(code: int) -> text =
     try
