@@ -1,0 +1,1 @@
+{"module_roots": ["program_modules/traits/alias_instance_outside_home"], "diagnostic": {"line": 3, "message_contains": ["must be declared in the module", "std/value"]}}

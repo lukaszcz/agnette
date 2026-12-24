@@ -1,0 +1,6 @@
+type Tag = int
+
+instance Show[Tag]
+  def show(self) = "#%{self}"
+
+def tag(n: int) -> Tag = n

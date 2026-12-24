@@ -830,9 +830,12 @@ a value of type `T` writes it the derived way.
 An instance of `Show` is for every value of one declared type:
 
 - each argument of its head is a declared type applied to distinct type parameters
-  (`Show[Box[T]]`, not `Show[Box[int]]`);
+  (`Show[Box[T]]`, not `Show[Box[int]]`). An argument written as an alias is judged by
+  the alias: `Show[IntBox]` for `type IntBox = Box[int]` is allowed, `Show[Wrapped[int]]`
+  for `type Wrapped[T] = Box[T]` is not;
 - its context names only `Show`;
-- a built-in type has no module, so only the module declaring `Show` gives it an instance.
+- a built-in type has no module, so only the module declaring `Show` gives it an instance;
+  an alias of one belongs to the alias's module.
 
 ## Constraint entries
 

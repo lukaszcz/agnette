@@ -1,0 +1,7 @@
+{
+  "scenarios": [
+    {"name": "an_alias_gives_instances_in_its_own_module",
+     "module_roots": ["program_modules/traits/alias_instance_home"],
+     "expect": {"stdout": "#1\nlocal 1\n"}}
+  ]
+}

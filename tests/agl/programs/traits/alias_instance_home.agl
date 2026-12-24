@@ -1,0 +1,14 @@
+# An alias's home is its own module: it may give instances of a trait and type from elsewhere.
+import tags
+import tags::{Tag}
+
+type Local = Tag
+
+instance Show[Local]
+  def show(self) = "local %{self}"
+
+program def main() -> unit =
+  let n: Tag = tags::tag(1)
+  let local: Local = n
+  print(n.show())
+  print(local.show())

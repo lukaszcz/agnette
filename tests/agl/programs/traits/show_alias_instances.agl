@@ -1,0 +1,40 @@
+# An alias has its own 'Show', whether it names a record application or a built-in type.
+record Box[T]
+  item: T
+
+type IntBox = Box[int]
+type Cents = int
+type Price = Cents
+type Id[T] = T
+type Wrapped[T] = Box[T]
+
+instance Show[IntBox]
+  def show(self) = "int box %{self.item}"
+
+instance Show[Cents]
+  def show(self) = "%{self} cents"
+
+instance[T]{Show[T]} Show[Wrapped[T]]
+  def show(self) = "wrapped " ++ self.item.show()
+
+def generic[T]{Show[T]}(value: T) -> text = value.show()
+
+program def main() -> unit =
+  let box: IntBox = Box(item = 1)
+  let cents: Cents = 2
+  let price: Price = 3
+  print(show(box))
+  print(box.show())
+  print(Box(item = 1).show())
+  print(cents.show())
+  print(Show::show(price))
+  print(generic(price))
+  print(show(4))
+  let wrapped: Wrapped[Cents] = Box(item = cents)
+  print(wrapped.show())
+  let same: Id[Cents] = cents
+  print(show(same))
+  let value: Show[IntBox] = Show(show = fn(x: IntBox) => "by hand %{x.item}")
+  print(value.show(box))
+  let boxes: array[IntBox] = [box]
+  print(show(boxes[0]))

@@ -1,0 +1,10 @@
+record Box[T]
+  item: T
+
+type Wrapped[T] = Box[T]
+
+instance Show[Wrapped[int]]
+  def show(self) = "x"
+
+program def main() -> unit =
+  print("unreachable")

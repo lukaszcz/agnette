@@ -1,0 +1,10 @@
+record Box[T]
+  item: T
+
+type Id[T] = T
+
+instance[T] Show[Box[Id[T]]]
+  def show(self) = "x"
+
+program def main() -> unit =
+  print("unreachable")

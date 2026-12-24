@@ -1,0 +1,7 @@
+import tags::{Tag}
+
+instance Show[array[Tag]]
+  def show(self) = "tags"
+
+program def main() -> unit =
+  print("unreachable")

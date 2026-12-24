@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "an_alias_is_shown_by_its_own_instance",
+     "expect": {"stdout": "int box 1\nint box 1\nBox(item = 1)\n2 cents\n3 cents\n3 cents\n4\nwrapped 2 cents\n2 cents\nby hand 1\nint box 1\n"}}
+  ]
+}
