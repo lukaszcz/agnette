@@ -17,10 +17,11 @@ being validated.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import (
     require_reserved_enum_member_id,
     require_reserved_nominal_id,
@@ -34,6 +35,7 @@ from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_TYPE_DEFS,
     OPTION_TYPE_DEF,
     OPTIONAL_TYPE_DEF,
+    ConstraintSpec,
     PARSE_ORIGIN_TYPE_DEF,
     DeclarationNames,
     DeclId,
@@ -50,8 +52,17 @@ from agnette.agl.semantics.types import (
     reroot_type,
     transform_type,
 )
-from agnette.agl.syntax.nodes import EnumDef, Param, RecordDef, VariantDef, static_type_items
-from agnette.agl.typecheck.env import FunctionSignature
+from agnette.agl.syntax.nodes import (
+    EnumDef,
+    Param,
+    RecordDef,
+    TraitDef,
+    VariantDef,
+    scope_names,
+    static_type_items,
+)
+from agnette.agl.syntax.spans import SourceSpan
+from agnette.agl.typecheck.env import AglTypeError, FunctionSignature
 from agnette.agl.zones import ParamZone
 
 
@@ -160,15 +171,192 @@ def expected_signature(name: str, signature: FunctionSignature) -> str:
         if signature.constraints
         else ""
     )
-    params = ", ".join(
+    params = _params_source(signature)
+    source = f"builtin def {name}{type_params}{constraints}({params}) -> {signature.result!r}"
+    return _with_defaults(
+        source, [f"'{param.name}'" for param in signature.params if param.has_default]
+    )
+
+
+def _params_source(signature: FunctionSignature) -> str:
+    """Spell the parameter list of *signature*."""
+    return ", ".join(
         param.name
         if param.name == "self"
         else f"{_ZONE_ATTRIBUTES[param.kind]}{param.name}: {param.type!r}"
         for param in signature.params
     )
-    source = f"builtin def {name}{type_params}{constraints}({params}) -> {signature.result!r}"
-    return _with_defaults(
-        source, [f"'{param.name}'" for param in signature.params if param.has_default]
+
+
+def rerooted_signature(sig: FunctionSignature, prefix: tuple[str, ...]) -> FunctionSignature:
+    """Return *sig* with *prefix* stripped from every embedded nominal's scope path.
+
+    A scoped ``builtin def``'s own parameter/result types that name a
+    same-scoped builtin type resolve under this declaration's own scope
+    path, while the canonical signature
+    is always written at scope path ``()``. Re-rooting *sig* onto that same
+    frame before :func:`signature_matches` compares it lets a scoped
+    ``builtin def`` validate against, and dispatch with, the canonical
+    nominal — mirroring ``_TypeBuilder._reroot_typedef``.
+    """
+    if not prefix:
+        return sig
+    return replace(
+        sig,
+        params=tuple(replace(p, type=reroot_type(p.type, prefix)) for p in sig.params),
+        result=reroot_type(sig.result, prefix),
+    )
+
+
+def _builtin_nominal_matches(actual: Type, expected: Type, type_table: TypeTable) -> bool:
+    """Compare one builtin signature type by nominal name and scope path.
+
+    ``module_id`` is deliberately excluded: the canonical *expected* type
+    signatures are written without an
+    explicit ``module_id`` (defaulting to ``ENTRY_ID``) while a resolved
+    *actual* builtin nominal carries its declaring module — the shipped
+    standard library's own module for a name the program declares nothing
+    for, or the program's own module for a ``builtin def`` it declares
+    itself. ``scope_path`` is compared, though: the
+    caller re-roots *actual* onto the declaring ``builtin def``'s own scope
+    path first (see :func:`rerooted_signature`), so a scoped nominal that
+    resolves to a sibling of the same region compares equal to the canonical
+    (path ``()``) shape, while a mismatched one is correctly rejected.
+    """
+    if isinstance(expected, RecordType):
+        return (
+            isinstance(actual, RecordType)
+            and actual.name == expected.name
+            and actual.scope_path == expected.scope_path
+            and _builtin_type_args_match(actual.type_args, expected.type_args, type_table)
+        )
+    if isinstance(expected, EnumType):
+        return (
+            isinstance(actual, EnumType)
+            and actual.name == expected.name
+            and actual.scope_path == expected.scope_path
+            and _builtin_type_args_match(actual.type_args, expected.type_args, type_table)
+        )
+    if isinstance(expected, ExceptionType):
+        # Exceptions are never generic (no type_args to recurse into), but the
+        # same module_id asymmetry applies as for RecordType/EnumType above —
+        # e.g. a type argument resolving to the standard library's own
+        # ``ValueParseError`` vs. the canonical literal's un-rooted one. Name
+        # and scope path alone are not enough, though: an ordinary (non-
+        # ``builtin``) exception declared under the same name and scope must
+        # not satisfy a canonical builtin-exception shape, so *actual* must
+        # also be a real ``builtin`` declaration.
+        return (
+            isinstance(actual, ExceptionType)
+            and actual.name == expected.name
+            and actual.scope_path == expected.scope_path
+            and _is_builtin_exception_declaration(actual, type_table)
+        )
+    return actual == expected
+
+
+def _is_builtin_exception_declaration(actual: ExceptionType, type_table: TypeTable) -> bool:
+    """Return whether *actual* names a real, source-``builtin`` exception declaration."""
+    typedef = type_table.get_by_id(actual.decl_id)
+    return typedef is not None and typedef.is_builtin
+
+
+def _builtin_type_args_match(
+    actual: tuple[Type, ...], expected: tuple[Type, ...], type_table: TypeTable
+) -> bool:
+    """Recursively compare generic type arguments via :func:`_builtin_nominal_matches`.
+
+    Without this, ``Result[int, CastError]`` would validate against the
+    canonical ``Result[T, ValueParseError]`` shape: both are ``Result`` at
+    scope path ``()``, and a bare name/scope-path check never looks inside
+    the brackets.
+    """
+    return len(actual) == len(expected) and all(
+        _builtin_nominal_matches(a, e, type_table) for a, e in zip(actual, expected)
+    )
+
+
+def signature_matches(
+    actual: FunctionSignature, expected: FunctionSignature, type_table: TypeTable
+) -> bool:
+    """Whether *actual* has the shape of the canonical signature *expected*."""
+    if actual.type_params != expected.type_params:
+        return False
+    if len(actual.params) != len(expected.params):
+        return False
+    for ap, ep in zip(actual.params, expected.params):
+        if ap.name != ep.name or ap.kind != ep.kind or ap.has_default != ep.has_default:
+            return False
+        if not _builtin_nominal_matches(ap.type, ep.type, type_table):
+            return False
+    return _builtin_nominal_matches(
+        actual.result, expected.result, type_table
+    ) and _constraints_match(actual.constraints, expected.constraints, type_table)
+
+
+def _constraints_match(
+    actual: tuple[ConstraintSpec, ...],
+    expected: tuple[ConstraintSpec, ...],
+    type_table: TypeTable,
+) -> bool:
+    """Compare constraint blocks entry by entry: same builtin trait and arguments.
+
+    The canonical entries name their trait by its builtin name only; entry names are free.
+    """
+    return len(actual) == len(expected) and all(
+        (kind := type_table.builtin_trait_kind(a.trait)) is not None
+        and kind.value == e.trait.name
+        and _builtin_type_args_match(a.trait.type_args, e.trait.type_args, type_table)
+        for a, e in zip(actual, expected)
+    )
+
+
+#: The members each builtin trait with members declares, by name, as their signatures: over
+#: the trait's parameters, led by the constraint on the trait itself. None has a default body.
+BUILTIN_TRAIT_MEMBERS: dict[BuiltinTrait, Mapping[str, FunctionSignature]] = {}
+
+
+def check_trait_type_params(
+    kind: BuiltinTrait, trait: TraitDef, type_params: tuple[str, ...]
+) -> None:
+    """Reject a ``builtin trait`` with members whose parameters are not *type_params*."""
+    if trait.type_params != type_params:
+        raise _trait_mismatch(kind, trait, trait.span)
+
+
+def check_trait_members(
+    kind: BuiltinTrait,
+    trait: TraitDef,
+    signatures: Sequence[FunctionSignature],
+    type_table: TypeTable,
+) -> None:
+    """Reject *trait*'s members, of *signatures*, unless they are the contract of *kind*."""
+    expected = BUILTIN_TRAIT_MEMBERS[kind]
+    for node, signature in zip(trait.members, signatures, strict=True):
+        canonical = expected.get(node.name)
+        if (
+            canonical is None
+            or node.body is not None
+            or not signature_matches(
+                rerooted_signature(signature, scope_names(trait.scope_path)), canonical, type_table
+            )
+        ):
+            raise _trait_mismatch(kind, trait, node.span)
+    if expected.keys() != {node.name for node in trait.members}:
+        raise _trait_mismatch(kind, trait, trait.span)
+
+
+def _trait_mismatch(kind: BuiltinTrait, trait: TraitDef, span: SourceSpan) -> AglTypeError:
+    """The rejection of a declaration of *kind* that does not match its member contract."""
+    members = "; ".join(
+        f"'def {name}({_params_source(signature)}) -> {signature.result!r}'"
+        for name, signature in BUILTIN_TRAIT_MEMBERS[kind].items()
+    )
+    params = ", ".join(("A", "B", "C")[: kind.arity])
+    return AglTypeError(
+        f"Builtin trait '{trait.name}' must be declared as 'builtin trait {kind.value}[{params}]'"
+        f" with the members {members}.",
+        span=span,
     )
 
 

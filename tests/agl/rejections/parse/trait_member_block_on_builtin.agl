@@ -1,2 +1,2 @@
-builtin trait Show[A]
+builtin trait Eq[A]
   def show(x: A) -> text

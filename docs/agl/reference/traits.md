@@ -81,7 +81,8 @@ its own, whose first constraint is its trait.
   do not.
 - **Body.** A member may have a [default body](#default-bodies).
 
-A `builtin trait` declares no members.
+A `builtin trait` declares exactly the members of the host-known trait it names; `Eq`,
+`Hashable` and `Decodable` have none.
 
 ### The `self` parameter
 

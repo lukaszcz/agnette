@@ -36,6 +36,7 @@ from lark.lexer import Token
 from lark.tree import Meta
 
 import agnette.agl.syntax as syntax
+from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.infix import BUILTIN_FIXITIES, BUILTIN_OPS, group_infix, groups_at_parse
 from agnette.agl.lexer.positions import token_span
 from agnette.agl.parser.errors import AglSyntaxError
@@ -3064,10 +3065,13 @@ class AstBuilder(Transformer):
 
     def builtin_trait_def(self, meta: Meta, args: _Args) -> syntax.TraitDef:
         """builtin_trait_def: attributes? BUILTIN _trait_def_tail"""
-        trait = self.trait_def(meta, args)
-        if trait.members:
-            raise AglSyntaxError("A builtin trait declares no members.", span=trait.members[0].span)
-        return replace(trait, is_builtin=True)
+        trait = replace(self.trait_def(meta, args), is_builtin=True)
+        kind = builtin_trait_of(trait)
+        if trait.members and kind is not None and not kind.has_members:
+            raise AglSyntaxError(
+                f"Builtin trait '{trait.name}' declares no members.", span=trait.members[0].span
+            )
+        return trait
 
     def builtin_type_alias(self, meta: Meta, args: _Args) -> syntax.TypeAlias:
         """builtin_type_alias: attributes? BUILTIN _type_alias_tail"""

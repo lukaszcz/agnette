@@ -370,7 +370,8 @@ param            ::= attributes? field_name [":" type_expr] ("=" or_expr)?
   applied type name that scope resolves to a trait, builtin or user, over type
   expressions of the declaration's type parameters; only an entry of a user
   trait may be named.
-- **Traits.** A `builtin trait` has no `trait_body`; a
+- **Traits.** A `builtin trait` has a `trait_body` only
+  where its host-known trait has members; a
   [trait member's](#type-declarations) annotations are required except on
   `self`.
 

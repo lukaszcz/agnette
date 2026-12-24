@@ -607,11 +607,12 @@ def lower_program(
         )
 
     for trait in type_table.traits():
-        if trait.builtin is None:
+        if trait.builtin is None or trait.members:
+            source, _decl_id = type_table.trait_source(trait.decl_node_id)
             link.nominals[NominalId(trait.decl_node_id)] = trait_descriptor(
                 trait,
                 type_table,
-                bears_name_path=type_table.trait_named(trait.declaration_key) is trait,
+                bears_name_path=type_table.trait_named(source) is trait,
             )
 
     _add_builtin_nominals(link.nominals, type_table, link.field_defaults)

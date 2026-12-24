@@ -171,20 +171,10 @@ def _nest(markers: Sequence[tuple[int, bool]], start: int) -> tuple[list[Region]
     return regions, index
 
 
-def _is_unmodified_item(tokens: Sequence[Token], keyword: int) -> bool:
-    """Whether the keyword at *keyword* opens its item, past any attributes but no ``builtin``."""
-    first = keyword
-    while first and tokens[first - 1].type not in _ITEM_START_TYPES:
-        first -= 1
-    return first == keyword or (
-        tokens[first].type == "AT" and tokens[keyword - 1].type != "builtin"
-    )
-
-
 def _body_at(tokens: Sequence[Token], keyword: int, lines: Sequence[str]) -> Body | None:
     """The member block of the ``trait``/``instance`` declaration at *keyword*, if it has one."""
-    if not _is_unmodified_item(tokens, keyword):
-        return None  # `builtin trait`: no members
+    if not _starts_item(tokens, keyword):
+        return None
     if keyword + 1 < len(tokens) and tokens[keyword + 1].type == "def":
         return None  # `instance def name: Head = value`: no member block
     header = tokens[keyword].line

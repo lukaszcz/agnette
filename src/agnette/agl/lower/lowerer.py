@@ -20,6 +20,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import assert_never, cast
 
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.ir.builtin_nominals import (
     NO_BUILTIN_DECLARATIONS,
@@ -771,18 +772,15 @@ def _evidence_params(env: Mapping[int, SymbolId]) -> tuple[IrFunctionParam, ...]
 
 
 def _decodable_operand(
-    constraints: Sequence[ConstraintSpec], evidence: tuple[int, ...], name: str
+    constraints: Sequence[ConstraintSpec], evidence: tuple[int, ...], name: str, table: TypeTable
 ) -> int | None:
-    """Return the evidence operand of the extern entry constraining type variable *name*.
-
-    An extern's constraint block names only builtin traits, and ``Decodable`` is the one
-    that takes evidence. ``None`` when no entry does.
-    """
+    """Return the operand of the extern's ``Decodable`` entry for type variable *name*, if any."""
+    decodable = table.builtin_trait(BuiltinTrait.DECODABLE, (TypeVarType(name),))
     return next(
         (
             operand
             for operand, entry in enumerate(evidence)
-            if constraints[entry].trait.type_args == (TypeVarType(name),)
+            if constraints[entry].trait == decodable
         ),
         None,
     )
@@ -1708,7 +1706,9 @@ class _Lowerer:
         member implementation its value stores, passing it the own evidence ahead of the
         arguments. A member's default body is lowered to a function of its own beforehand.
         """
-        nominal = NominalId(trait.node_id)
+        declared = self._type_table.trait_declared_at(trait.node_id)
+        assert declared is not None
+        nominal = NominalId(declared.decl_node_id)
         binds: list[IrBind] = []
         for member in trait.members:
             constraints = self._function_signature(member.node_id).constraints
@@ -1930,7 +1930,8 @@ class _Lowerer:
                 evidence_count=len(evidence),
                 result=result,
                 result_leaves=tuple(
-                    _decodable_operand(signature.constraints, evidence, name) for name in leaf_names
+                    _decodable_operand(signature.constraints, evidence, name, self._type_table)
+                    for name in leaf_names
                 ),
             ),
             param_labels=param_labels,

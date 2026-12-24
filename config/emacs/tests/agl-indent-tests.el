@@ -768,8 +768,13 @@ level under a deeper body."
                   "trait Show[A]\n  def show(x: A) -> text\n\ninstance Show[\n  int]\n  def show(x) = \"one\"\n"))
     (should (equal (agl-ind--reindented text) text))))
 
-(ert-deftest agl-ind-builtin-trait-and-instance-value-own-no-block ()
-  (should (= (agl-ind--indent-of "builtin trait Eq[A]\nlet x = 1\n" 2) 0))
+(ert-deftest agl-ind-builtin-trait-header-opens-a-block ()
+  (should (= (agl-ind--indent-of "builtin trait Show[A]\ndef show(self) -> text\n" 2) 2))
+  (should (= (agl-ind--indent-of "builtin trait Eq[A]\nbuiltin trait Show[A]\n" 2) 0))
+  (let ((trait "builtin trait Show[A]\n  def show(self) -> text\n  def pad(self) -> text\n"))
+    (should (equal (agl-ind--reindented trait) trait))))
+
+(ert-deftest agl-ind-instance-value-owns-no-block ()
   (should (= (agl-ind--indent-of "instance def s: Show[int] = x\nlet y = 1\n" 2) 0))
   (should (= (agl-ind--indent-of "instance def s: Show[int] =\nx\n" 2) 2)))
 

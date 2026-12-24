@@ -12,6 +12,7 @@ from agnette.agl.semantics.traits import ConstraintSpec, InheritedMemberIndex
 from agnette.agl.semantics.type_table import (
     MethodDef,
     SuperStep,
+    TraitBinding,
     TraitDef,
     TraitMember,
     TypeTable,
@@ -27,6 +28,7 @@ from agnette.agl.semantics.types import (
 )
 from agnette.agl.syntax.nodes import FuncDef, scope_names, static_trait_items
 from agnette.agl.syntax.nodes import TraitDef as TraitDeclaration
+from agnette.agl.typecheck.builtin_contracts import check_trait_members, check_trait_type_params
 from agnette.agl.typecheck.env import (
     AglTypeError,
     ConstructorSignature,
@@ -72,20 +74,31 @@ def register_trait_members(
 ) -> None:
     """Resolve *trait*'s member signatures into *records* and its registered members.
 
-    A ``builtin trait`` declaration registers nothing: its seeded def has no members.
+    The members of a ``builtin trait`` declaration must match the host contract; they are
+    bound with it to its seeded def.
     """
-    if builtin_trait_of(trait) is not None:
+    kind = builtin_trait_of(trait)
+    if kind is not None and not kind.has_members:
         return
-    shell = env.type_table.trait_named((mid, scope_names(trait.scope_path), trait.name))
+    key = (mid, scope_names(trait.scope_path), trait.name)
+    shell = env.type_table.trait_named(key)
     assert shell is not None
+    if kind is not None:
+        check_trait_type_params(kind, trait, shell.type_params)
     members: list[TraitMember] = []
+    signatures: list[FunctionSignature] = []
     for node in trait.members:
         signature, member = resolve_trait_member_header(env, shell, node, attributes=attributes)
         records[node.node_id] = declared_signature_record(
             mid, node, signature, trait.member_scope_path
         )
         members.append(member)
-    env.register_trait(replace(shell, members=tuple(members)))
+        signatures.append(signature)
+    if kind is None:
+        env.register_trait(replace(shell, members=tuple(members)))
+    else:
+        check_trait_members(kind, trait, signatures, env.type_table)
+        env.bind_builtin_trait(TraitBinding(trait.node_id, key, kind, tuple(members)))
 
 
 def reject_member_name_clashes(
@@ -203,9 +216,10 @@ def trait_member_method(
     owner = env.type_table.traits_by_id()[declaring.decl_id]
     receiver = owner.generic_handle()
     inherited = declaring.decl_id != trait.decl_node_id
+    (module_id, scope_path, name), _decl_id = env.type_table.trait_source(owner.decl_node_id)
     return MethodDef(
-        module_id=owner.module_id,
-        scope_path=(*owner.scope_path, owner.name),
+        module_id=module_id,
+        scope_path=(*scope_path, name),
         name=member.name,
         decl_node_id=member.decl_node_id,
         signature=FunctionType(
@@ -226,11 +240,12 @@ def trait_receiver_method(env: TypeEnvironment, trait: TraitDef, member: TraitMe
     type parameter, the only one the receiver binds) and the trait applied to the scheme's
     parameters, which is the evidence the call takes. Built once per member signature.
     """
+    (module_id, scope_path, name), _decl_id = env.type_table.trait_source(trait.decl_node_id)
     return env.receiver_method(
         member,
         lambda signature: MethodDef(
-            module_id=trait.module_id,
-            scope_path=(*trait.scope_path, trait.name),
+            module_id=module_id,
+            scope_path=(*scope_path, name),
             name=member.name,
             decl_node_id=member.decl_node_id,
             signature=signature.value_type,

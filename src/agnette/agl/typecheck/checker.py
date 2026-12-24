@@ -164,7 +164,6 @@ from agnette.agl.semantics.types import (
     fresh_type_var,
     iter_type,
     match_nominal_owner_template,
-    reroot_type,
     spell_nominal,
     standard_option_type,
     substitute,
@@ -262,7 +261,11 @@ from agnette.agl.syntax.types import (
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.arguments import bind_call_args, bind_constructor_args, bind_pattern_args
 from agnette.agl.typecheck.builder import _TypeBuilder, reject_builtin_type_name
-from agnette.agl.typecheck.builtin_contracts import expected_signature
+from agnette.agl.typecheck.builtin_contracts import (
+    expected_signature,
+    rerooted_signature,
+    signature_matches,
+)
 from agnette.agl.typecheck.builtins import (
     BuiltinCallChecker,
     PendingBuiltinObligation,
@@ -638,7 +641,8 @@ def _goal_failure_message(
     if unsolved.via:
         needs += f", through '{_declaration_name(unsolved.via[-1], reader)}'"
         needs += f" which needs '{failed!r}'"
-    if table.builtin_trait_kind(failed) is not None:
+    kind = table.builtin_trait_kind(failed)
+    if kind is not None and not kind.accepts_instances:
         return f"{needs}, {_builtin_goal_detail(failed, failure, table, givens)}"
     repair = site.value
     if failure is GoalFailure.AMBIGUOUS:
@@ -1179,131 +1183,9 @@ def _builtin_function_signature_alternates(
     return (expected,)
 
 
-def _rerooted_signature(sig: FunctionSignature, prefix: tuple[str, ...]) -> FunctionSignature:
-    """Return *sig* with *prefix* stripped from every embedded nominal's scope path.
-
-    A scoped ``builtin def``'s own parameter/result types that name a
-    same-scoped builtin type resolve under this declaration's own scope
-    path, while the canonical signature (:func:`_builtin_function_signature`)
-    is always written at scope path ``()``. Re-rooting *sig* onto that same
-    frame before :func:`_signature_matches` compares it lets a scoped
-    ``builtin def`` validate against, and dispatch with, the canonical
-    nominal — mirroring ``_TypeBuilder._reroot_typedef``.
-    """
-    if not prefix:
-        return sig
-    return replace(
-        sig,
-        params=tuple(replace(p, type=reroot_type(p.type, prefix)) for p in sig.params),
-        result=reroot_type(sig.result, prefix),
-    )
-
-
-def _builtin_nominal_matches(actual: Type, expected: Type, type_table: TypeTable) -> bool:
-    """Compare one builtin signature type by nominal name and scope path.
-
-    ``module_id`` is deliberately excluded: the canonical *expected* type
-    literals (:func:`_builtin_function_signature`) are written without an
-    explicit ``module_id`` (defaulting to ``ENTRY_ID``) while a resolved
-    *actual* builtin nominal carries its declaring module — the shipped
-    standard library's own module for a name the program declares nothing
-    for, or the program's own module for a ``builtin def`` it declares
-    itself. ``scope_path`` is compared, though: the
-    caller re-roots *actual* onto the declaring ``builtin def``'s own scope
-    path first (see :func:`_rerooted_signature`), so a scoped nominal that
-    resolves to a sibling of the same region compares equal to the canonical
-    (path ``()``) shape, while a mismatched one is correctly rejected.
-    """
-    if isinstance(expected, RecordType):
-        return (
-            isinstance(actual, RecordType)
-            and actual.name == expected.name
-            and actual.scope_path == expected.scope_path
-            and _builtin_type_args_match(actual.type_args, expected.type_args, type_table)
-        )
-    if isinstance(expected, EnumType):
-        return (
-            isinstance(actual, EnumType)
-            and actual.name == expected.name
-            and actual.scope_path == expected.scope_path
-            and _builtin_type_args_match(actual.type_args, expected.type_args, type_table)
-        )
-    if isinstance(expected, ExceptionType):
-        # Exceptions are never generic (no type_args to recurse into), but the
-        # same module_id asymmetry applies as for RecordType/EnumType above —
-        # e.g. a type argument resolving to the standard library's own
-        # ``ValueParseError`` vs. the canonical literal's un-rooted one. Name
-        # and scope path alone are not enough, though: an ordinary (non-
-        # ``builtin``) exception declared under the same name and scope must
-        # not satisfy a canonical builtin-exception shape, so *actual* must
-        # also be a real ``builtin`` declaration.
-        return (
-            isinstance(actual, ExceptionType)
-            and actual.name == expected.name
-            and actual.scope_path == expected.scope_path
-            and _is_builtin_exception_declaration(actual, type_table)
-        )
-    return actual == expected
-
-
-def _is_builtin_exception_declaration(actual: ExceptionType, type_table: TypeTable) -> bool:
-    """Return whether *actual* names a real, source-``builtin`` exception declaration."""
-    typedef = type_table.get_by_id(actual.decl_id)
-    return typedef is not None and typedef.is_builtin
-
-
-def _builtin_type_args_match(
-    actual: tuple[Type, ...], expected: tuple[Type, ...], type_table: TypeTable
-) -> bool:
-    """Recursively compare generic type arguments via :func:`_builtin_nominal_matches`.
-
-    Without this, ``Result[int, CastError]`` would validate against the
-    canonical ``Result[T, ValueParseError]`` shape: both are ``Result`` at
-    scope path ``()``, and a bare name/scope-path check never looks inside
-    the brackets.
-    """
-    return len(actual) == len(expected) and all(
-        _builtin_nominal_matches(a, e, type_table) for a, e in zip(actual, expected)
-    )
-
-
 def _source_position(diagnostic: Diagnostic) -> tuple[int, int]:
     """Return the sort key of *diagnostic*; one without a location sorts first."""
     return diagnostic.line or 0, diagnostic.column or 0
-
-
-def _signature_matches(
-    actual: FunctionSignature, expected: FunctionSignature, type_table: TypeTable
-) -> bool:
-    if actual.type_params != expected.type_params:
-        return False
-    if len(actual.params) != len(expected.params):
-        return False
-    for ap, ep in zip(actual.params, expected.params):
-        if ap.name != ep.name or ap.kind != ep.kind or ap.has_default != ep.has_default:
-            return False
-        if not _builtin_nominal_matches(ap.type, ep.type, type_table):
-            return False
-    return _builtin_nominal_matches(
-        actual.result, expected.result, type_table
-    ) and _constraints_match(actual.constraints, expected.constraints, type_table)
-
-
-def _constraints_match(
-    actual: tuple[ConstraintSpec, ...],
-    expected: tuple[ConstraintSpec, ...],
-    type_table: TypeTable,
-) -> bool:
-    """Compare constraint blocks entry by entry: same builtin trait and arguments.
-
-    The canonical entries name their trait by its builtin name only; entry names are free.
-    """
-    return len(actual) == len(expected) and all(
-        (kind := type_table.builtin_trait_kind(a.trait)) is not None
-        and kind.value == e.trait.name
-        and _builtin_type_args_match(a.trait.type_args, e.trait.type_args, type_table)
-        for a, e in zip(actual, expected)
-    )
 
 
 #: Shared wording for a constant-expression diagnostic: a module-level or ``builtin var``
@@ -1701,7 +1583,7 @@ class _Checker:
             # and sibling types live in the enclosing scope, so remove that
             # shared prefix before comparing with the root canonical contract.
             reroot_prefix = own_path[:-1] if is_method or static_kind is not None else own_path
-            rerooted_sig = _rerooted_signature(sig, reroot_prefix)
+            rerooted_sig = rerooted_signature(sig, reroot_prefix)
             nominal_receiver = (
                 receiver.owner if isinstance(receiver, NominalResolvedReceiver) else None
             )
@@ -1719,7 +1601,7 @@ class _Checker:
                 type_table=self._env.type_table,
             )
             if not any(
-                _signature_matches(rerooted_sig, expected_sig, self._env.type_table)
+                signature_matches(rerooted_sig, expected_sig, self._env.type_table)
                 for expected_sig in expected_sigs
             ):
                 owner = own_path[-1:] if is_method or static_kind is not None else ()
@@ -1773,7 +1655,7 @@ class _Checker:
             result=result,
             type_params=sig.type_params[: receiver.type_param_arity],
         )
-        if not _signature_matches(sig, expected, self._env.type_table):
+        if not signature_matches(sig, expected, self._env.type_table):
             raise AglTypeError(
                 f"Builtin receiver method '{node.name}' has an invalid signature.", span=node.span
             )
@@ -6509,10 +6391,8 @@ class _Checker:
             _owning_trait(method): table.traits_by_id()[_owning_trait(method)] for method in methods
         }
         spelled = {
-            decl_id: spell_nominal(
-                trait.module_id, trait.scope_path, trait.name, trait.decl_node_id, reader=reader
-            )
-            for decl_id, trait in traits.items()
+            decl_id: spell_nominal(*table.trait_source(decl_id)[0], decl_id, reader=reader)
+            for decl_id in traits
         }
         names = " or ".join(f"'{spelling}'" for spelling in sorted(spelled.values()))
         message = (

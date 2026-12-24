@@ -9,7 +9,7 @@ needs, and :func:`solve_goal` resolves it in the order below:
    goal an ambiguity (:attr:`GoalFailure.UNKNOWN`). The checker therefore
    solves a goal free of inference variables at its site and only the rest at
    the close of their inference region;
-2. a builtin trait is derived from the argument's structure by
+2. a builtin trait that accepts no instances is derived from the argument's structure by
    :func:`~agnette.agl.semantics.type_table.satisfies`, reading only the positions that
    matter to the trait. The givens solve type-variable leaves and can discharge a
    dictionary key's ``Hashable`` goal directly.
@@ -20,11 +20,12 @@ needs, and :func:`solve_goal` resolves it in the order below:
 3. the givens, by exact match on the arguments. A builtin trait's evidence is
    erased or determined by the type, so any path to it solves the goal; two
    distinct paths to a user trait (a supertrait diamond) are an ambiguity;
-4. the instances of a user trait, by one-way matching of their heads
+4. the instances of a trait that accepts them, by one-way matching of their heads
    (:func:`~agnette.agl.semantics.instances.match_head`). Exactly one solves the goal
    if its context goals, solved the same way, are. None is no solution, several an
    ambiguity: overlap is never resolved by specificity. Givens come first, so a
-   declaration's own constraint beats an instance.
+   declaration's own constraint beats an instance. A builtin trait that accepts instances is
+   derived only when no instance matches.
 
 :func:`goal_may_hold` is the same resolution for a caller that may defer on
 unknown arguments. A builtin trait is the declaration the table indexes for it
@@ -606,17 +607,26 @@ def _solve_goal(
     if any(contains_inference_var(arg) for arg in goal.type_args):
         return Unsolved(GoalFailure.UNKNOWN, goal)
     kind = table.builtin_trait_kind(goal)
-    if kind is not None:
-        if _derives(goal.type_args[0], kind, table, _given_oracle(givens, table)):
-            return DERIVED
+    instantiable = kind is None or kind.accepts_instances
+
+    def derives() -> bool:
+        return kind is not None and _derives(
+            goal.type_args[0], kind, table, _given_oracle(givens, table)
+        )
+
+    if not instantiable and derives():
+        return DERIVED
     matches = _providing(goal, givens, table)
     if matches:
         if len(matches) > 1 and kind is None:
             return Unsolved(GoalFailure.AMBIGUOUS, goal)
         return Solved(min(matches, key=_given_order))
-    if kind is not None:
-        return Unsolved(GoalFailure.UNSATISFIED, goal)
-    return _solve_by_instance(goal, table, givens, within, memo)
+    if instantiable:
+        if (solved := _solve_by_instance(goal, table, givens, within, memo)) is not None:
+            return solved
+        if derives():
+            return DERIVED
+    return Unsolved(GoalFailure.UNSATISFIED, goal)
 
 
 def _solve_by_instance(
@@ -625,15 +635,15 @@ def _solve_by_instance(
     givens: Givens,
     within: Container[ModuleId] | None,
     memo: dict[TraitType, Solved],
-) -> Solved | Unsolved:
-    """Solve the user-trait *goal* by the one instance whose head matches it."""
+) -> Solved | Unsolved | None:
+    """Solve *goal* by the one instance whose head matches it; ``None`` if none does."""
     matched = [
         (instance, bindings)
         for instance in _candidates(table, goal.decl_id, within)
         if (bindings := match_head(instance.head, instance.type_params, goal)) is not None
     ]
     if not matched:
-        return Unsolved(GoalFailure.UNSATISFIED, goal)
+        return None
     if len(matched) > 1:
         return Unsolved(GoalFailure.AMBIGUOUS, goal, candidates=tuple(i for i, _ in matched))
     instance, bindings = matched[0]
@@ -714,34 +724,37 @@ def trait_applicability(
 ) -> Applicability:
     """Whether the trait *trait* applies to *receiver*, the receiver of its methods.
 
-    A builtin trait applies when its goal is solved, or possibly when its structure
-    or a given could satisfy it once the receiver's unknowns are fixed. A user trait
-    applies when a given, supertrait closure included, or an instance declared in the
+    A builtin trait applies when its goal is solved, or possibly when its structure,
+    a given or an instance could satisfy it once the receiver's unknowns are fixed. A user
+    trait applies when a given, supertrait closure included, or an instance declared in the
     modules *within* (all for ``None``) has *receiver* as the first argument of its trait
     application. If matching requires solving inference variables in *receiver*, the
     trait applies only possibly.
     """
 
+    def covers(*, unknowns: bool) -> bool:
+        return any(
+            head_covers_receiver(instance.head, instance.type_params, receiver, unknowns=unknowns)
+            for instance in _candidates(table, trait, within)
+        ) or _given_covers_receiver(trait, receiver, givens, table, unknowns=unknowns)
+
     definition = table.traits_by_id()[trait]
     if (kind := definition.builtin) is not None:
-        result = solve_goal(definition.handle((receiver,)), table, givens)
+        result = _solve_goal(definition.handle((receiver,)), table, givens, within, {})
         if isinstance(result, Solved):
             return Applicability.DEFINITELY
         if result.failure is not GoalFailure.UNKNOWN:
             return Applicability.NO
         if _derives(
             receiver, kind, table, _given_oracle(givens, table), allow_inference=True
-        ) or _given_covers_receiver(trait, receiver, givens, table, unknowns=True):
+        ) or covers(unknowns=True):
             return Applicability.POSSIBLY
         return Applicability.NO
     for unknowns, applicability in (
         (False, Applicability.DEFINITELY),
         (True, Applicability.POSSIBLY),
     ):
-        if any(
-            head_covers_receiver(instance.head, instance.type_params, receiver, unknowns=unknowns)
-            for instance in _candidates(table, trait, within)
-        ) or _given_covers_receiver(trait, receiver, givens, table, unknowns=unknowns):
+        if covers(unknowns=unknowns):
             return applicability
     return Applicability.NO
 

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Literal, TypeGuard
 
+from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.modules.ids import ModuleId, spell_declaration
 from agnette.agl.scope.symbols import ModuleResolution
 from agnette.agl.semantics.type_table import (
@@ -38,7 +39,8 @@ from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.typecheck.env import AglTypeError
 
 SessionBuiltinDeclarations = Mapping[tuple[str, ...], tuple[ModuleId, tuple[str, ...]]]
-"""A REPL session's builtin identities from earlier, still-live entries, keyed by scoped name."""
+"""A REPL session's builtins from earlier, still-live entries: identity (:func:`builtin_identity`)
+to the declaring module and the declaration's full scoped name."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +50,7 @@ class _DeclarationInventory:
     program: Program
     types: tuple[tuple[RecordDef | EnumDef | ExceptionDef | TraitDef, tuple[str, ...]], ...]
     functions: tuple[FuncDef, ...]
-    builtins: tuple[tuple[tuple[str, ...], str, SourceSpan], ...]
+    builtins: tuple[tuple[tuple[str, ...], str, tuple[str, ...], SourceSpan], ...]
     scoped_names: frozenset[tuple[str, ...]]
 
 
@@ -67,7 +69,7 @@ def _declaration_inventory(program: Program) -> _DeclarationInventory:
         return cached
     types: list[tuple[RecordDef | EnumDef | ExceptionDef | TraitDef, tuple[str, ...]]] = []
     functions: list[FuncDef] = []
-    builtins: list[tuple[tuple[str, ...], str, SourceSpan]] = []
+    builtins: list[tuple[tuple[str, ...], str, tuple[str, ...], SourceSpan]] = []
     scoped_names: set[tuple[str, ...]] = set()
     for item in static_items(program.body.items):
         if not is_bare_declaration(item):
@@ -79,7 +81,7 @@ def _declaration_inventory(program: Program) -> _DeclarationInventory:
         elif isinstance(item, (RecordDef, EnumDef, ExceptionDef, TraitDef)):
             types.append((item, path))
         if item.is_builtin:
-            builtins.append((path, item.name, item.span))
+            builtins.append((path, item.name, builtin_identity(item), item.span))
     inventory = _DeclarationInventory(
         program, tuple(types), tuple(functions), tuple(builtins), frozenset(scoped_names)
     )
@@ -478,6 +480,17 @@ def is_builtin_bare_declaration(
     return is_bare_declaration(item) and item.is_builtin
 
 
+def builtin_identity(item: FuncDef | TypeNamespaceDeclaration) -> tuple[str, ...]:
+    """Return what the ``builtin`` declaration *item* denotes, which one declaration may claim.
+
+    A builtin trait is identified by the host trait it is, wherever it is declared; any
+    other builtin by its scoped name.
+    """
+    if isinstance(item, TraitDef) and (kind := builtin_trait_of(item)) is not None:
+        return ("builtin trait", kind.value)
+    return (*scope_names(item.scope_path), item.name)
+
+
 def bare_declaration_scoped_name(item: Item) -> tuple[str, ...] | None:
     """Return *item*'s full scoped name (its scope path plus its own name).
 
@@ -492,19 +505,19 @@ def bare_declaration_scoped_name(item: Item) -> tuple[str, ...] | None:
 def _builtin_bare_declarations(
     modules: Mapping[ModuleId, ModuleResolution],
     entry_id: ModuleId,
-) -> list[tuple[ModuleId, tuple[str, ...], str, SourceSpan]]:
-    """List every builtin type and builtin def declaration by scoped name.
+) -> list[tuple[ModuleId, tuple[str, ...], str, tuple[str, ...], SourceSpan]]:
+    """List every builtin type, trait and def declaration with its identity.
 
     Modules are visited in :func:`_module_visit_order`, and each module's
     items in source order (named scope regions inlined), so a program with
     several duplicate declarations always reports the same one.
     """
-    found: list[tuple[ModuleId, tuple[str, ...], str, SourceSpan]] = []
+    found: list[tuple[ModuleId, tuple[str, ...], str, tuple[str, ...], SourceSpan]] = []
     for module_id in sorted(modules, key=partial(_module_visit_order, entry_id=entry_id)):
         resolved = modules[module_id]
         found.extend(
-            (module_id, path, name, span)
-            for path, name, span in _declaration_inventory(resolved.program).builtins
+            (module_id, path, name, identity, span)
+            for path, name, identity, span in _declaration_inventory(resolved.program).builtins
         )
     return found
 
@@ -525,39 +538,38 @@ def validate_builtin_declaration_uniqueness(
     entry_id: ModuleId,
     session_builtins: SessionBuiltinDeclarations | None = None,
 ) -> None:
-    """Reject a builtin name declared more than once at the same scope path.
+    """Reject a builtin identity (:func:`builtin_identity`) declared more than once.
 
     A ``builtin`` declaration marks what a declaration denotes at the host
-    boundary. Its scoped name, rather than its bare spelling, is the identity:
-    a root builtin and a method under a receiver type intentionally coexist.
-    Types and defs still share one namespace at any one scoped name.
+    boundary. A builtin trait denotes one host trait wherever it is declared;
+    any other builtin's scoped name, rather than its bare spelling, is its
+    identity: a root builtin and a method under a receiver type intentionally
+    coexist. Types and defs still share one namespace at any one scoped name.
 
-    ``session_builtins`` carries builtin identities a REPL session already
-    holds from an earlier, still-live entry -- outside *modules*, this call's
-    own module graph -- keyed by scoped name, so a later entry importing the
-    same scoped builtin is rejected exactly as it would be declared in one
-    module. Their declaring source is gone by the time a later entry runs, so
-    the conflict is reported at the new declaration alone, without a
-    "declared here" note. A name the entry module itself declares is excluded:
-    that redeclaration supersedes the session's prior identity there rather
-    than clashing with it.
+    ``session_builtins`` carries builtins a REPL session already holds from an
+    earlier, still-live entry -- outside *modules*, this call's own module
+    graph -- so a later entry importing the same builtin is rejected exactly as
+    it would be declared in one module. Their declaring source is gone by the
+    time a later entry runs, so the conflict is reported at the new declaration
+    alone, without a "declared here" note. A name the entry module itself
+    declares is excluded: that redeclaration supersedes the session's prior
+    identity there rather than clashing with it.
     """
     entry_declared = (
         _entry_declared_scoped_names(modules[entry_id]) if session_builtins else frozenset()
     )
     first_seen: dict[tuple[str, ...], tuple[ModuleId, tuple[str, ...], SourceSpan | None]] = {
-        key: (module_id, path, None)
-        for key, (module_id, path) in (session_builtins or {}).items()
-        if key not in entry_declared
+        identity: (module_id, scoped_name, None)
+        for identity, (module_id, scoped_name) in (session_builtins or {}).items()
+        if scoped_name not in entry_declared
     }
-    for module_id, path, name, span in _builtin_bare_declarations(modules, entry_id):
-        key = (*path, name)
-        prior = first_seen.get(key)
+    for module_id, path, name, identity, span in _builtin_bare_declarations(modules, entry_id):
+        prior = first_seen.get(identity)
         if prior is None:
-            first_seen[key] = (module_id, path, span)
+            first_seen[identity] = (module_id, (*path, name), span)
             continue
-        prior_module_id, prior_path, prior_span = prior
-        first_spelling = spell_declaration(prior_module_id, (*prior_path, name))
+        prior_module_id, prior_name, prior_span = prior
+        first_spelling = spell_declaration(prior_module_id, prior_name)
         duplicate_spelling = spell_declaration(module_id, (*path, name))
         related = (
             () if prior_span is None else ((f"'{first_spelling}' is declared here", prior_span),)

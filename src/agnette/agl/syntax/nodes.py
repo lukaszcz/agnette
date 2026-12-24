@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from dataclasses import field as dc_field
 from typing import ClassVar, TypeGuard
 
+from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import (
     TYPE_PARAMETER_WILDCARD,
@@ -1457,12 +1458,12 @@ def declares_constructor(
 ) -> TypeGuard[RecordDef | ExceptionDef | TraitDef]:
     """Whether *declaration* is spelled as a constructor of its own.
 
-    That is a record, an exception, or a user trait (a ``builtin trait`` is built by the
-    host, never by source).
+    That is a record, an exception, a user trait, or a ``builtin trait`` with members.
     """
-    return isinstance(declaration, (RecordDef, ExceptionDef)) or (
-        isinstance(declaration, TraitDef) and not declaration.is_builtin
-    )
+    if isinstance(declaration, TraitDef):
+        kind = builtin_trait_of(declaration)
+        return not declaration.is_builtin or (kind is not None and kind.has_members)
+    return isinstance(declaration, (RecordDef, ExceptionDef))
 
 
 def scope_names(scope_path: tuple[ScopeSegment, ...]) -> tuple[str, ...]:

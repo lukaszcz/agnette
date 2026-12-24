@@ -585,7 +585,7 @@ class TypeOwnerIndex:
                 arity=arity,
             )
         if isinstance(declaration, TraitDef):
-            # A user trait is constructed by its own name; a builtin one is no value.
+            # A trait is constructed by its own name, if it can have values.
             constructible = declares_constructor(declaration)
             return TypeOwner(
                 self._constructor_refs[qname] if constructible else None,

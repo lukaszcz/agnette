@@ -217,13 +217,17 @@ def trait_slot_names(trait: TraitDef, type_table: TypeTable) -> tuple[str, ...]:
 def trait_descriptor(
     trait: TraitDef, type_table: TypeTable, *, bears_name_path: bool
 ) -> NominalDescriptor:
-    """Build the record-shaped descriptor of a user *trait*, flagged ``is_trait``."""
+    """Build the record-shaped descriptor of *trait*, flagged ``is_trait``.
+
+    It is named as its source declares it.
+    """
     slots = trait_slot_names(trait, type_table)
+    (module_id, scope_path, name), _decl_id = type_table.trait_source(trait.decl_node_id)
     return NominalDescriptor(
         nominal=NominalId(trait.decl_node_id),
-        module_id=trait.module_id,
-        scope_path=trait.scope_path,
-        declared_name=trait.name,
+        module_id=module_id,
+        scope_path=scope_path,
+        declared_name=name,
         kind=NominalKind.RECORD,
         fields=slots,
         field_json_names=slots,

@@ -43,13 +43,12 @@ def head_home(typ: Type, table: TypeTable) -> ModuleId | None:
     A nominal or trait type's is the module declaring it, so only those of a user or
     standard-library declaration have one.
     """
+    if not isinstance(typ, (RecordType, EnumType, ExceptionType, TraitType)):
+        return None
+    module = typ.module_id
     if isinstance(typ, TraitType):
-        kind = table.builtin_trait_kind(typ)
-        if kind is not None:
-            return next((b.key[0] for b in table.trait_bindings() if b.kind is kind), None)
-    if isinstance(typ, (RecordType, EnumType, ExceptionType, TraitType)):
-        return None if typ.module_id.is_reserved else typ.module_id
-    return None
+        module = table.trait_source(typ.decl_id)[0][0]
+    return None if module.is_reserved else module
 
 
 def _require_home(
@@ -72,8 +71,9 @@ def instance_header(env: TypeEnvironment, mid: ModuleId, item: InstanceDeclarati
 
     Diagnostics refer to it by :func:`~agnette.agl.scope.instance_keys.display_name`.
 
-    The head is a user trait's application, with every type parameter occurring in it, and
-    *mid* is the home of the trait or of one of its arguments (:func:`head_home`). The
+    The head is the application of a user trait, or of a builtin one that accepts instances,
+    with every type parameter occurring in it, and *mid* is the home of the trait or of one of
+    its arguments (:func:`head_home`). The
     context obeys the Paterson conditions against the head, which guarantees that resolving
     an instance's context terminates.
     """
@@ -86,7 +86,7 @@ def instance_header(env: TypeEnvironment, mid: ModuleId, item: InstanceDeclarati
             span=item.head.span,
         )
     builtin = env.type_table.builtin_trait_kind(head)
-    if builtin is not None:
+    if builtin is not None and not builtin.accepts_instances:
         raise AglTypeError(
             f"'{head!r}' is a builtin trait and has no user instances (in '{name}').",
             span=item.head.span,

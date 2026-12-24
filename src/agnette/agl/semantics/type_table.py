@@ -284,11 +284,15 @@ class TraitDef:
 
 @dataclass(frozen=True, slots=True)
 class TraitBinding:
-    """A ``builtin trait`` declaration (*decl_id*, at name path *key*) bound to its seeded def."""
+    """A ``builtin trait`` declaration (*decl_id*, at name path *key*) bound to its seeded def.
+
+    ``members`` are the declaration's members, which the seeded def takes.
+    """
 
     decl_id: DeclId
     key: DeclKey
     kind: BuiltinTrait
+    members: tuple[TraitMember, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -840,6 +844,8 @@ class TypeTable:
         # Node id of a ``builtin trait`` declaration -> its name path and the host trait whose
         # seeded def it is (:meth:`bind_builtin_trait`).
         self._trait_bindings: dict[DeclId, TraitBinding] = {}
+        # The binding whose members each seeded def currently has, by its reserved id.
+        self._builtin_declarations: dict[DeclId, TraitBinding] = {}
         # Instances by the identity of the trait they provide, then by their own.
         self._instances: dict[DeclId, dict[DeclId, InstanceDef]] = {}
         self._instances_by_decl: dict[DeclId, InstanceDef] = {}
@@ -975,6 +981,7 @@ class TypeTable:
             key: ids.copy() for key, ids in self._trait_generations.items()
         }
         result._trait_bindings = self._trait_bindings.copy()
+        result._builtin_declarations = self._builtin_declarations.copy()
         result._instances = {trait: found.copy() for trait, found in self._instances.items()}
         result._instances_by_decl = self._instances_by_decl.copy()
         result._replaced_instances = self._replaced_instances.copy()
@@ -1174,19 +1181,41 @@ class TypeTable:
         """
         if trait.decl_node_id not in self._traits:
             self._trait_generations.setdefault(trait.declaration_key, []).append(trait.decl_node_id)
+        self._store_trait(trait)
+        self._trait_name_index[trait.declaration_key] = trait.decl_node_id
+
+    def _store_trait(self, trait: TraitDef) -> None:
+        """Store *trait* under its identity and index its methods."""
         self._traits[trait.decl_node_id] = trait
         for member in trait.self_members():
             self._trait_methods_by_name.setdefault(member.name, set()).add(trait.decl_node_id)
-        self._trait_name_index[trait.declaration_key] = trait.decl_node_id
 
     def bind_builtin_trait(self, binding: TraitBinding) -> None:
         """Make the ``builtin trait`` declaration of *binding* the seeded def of its host trait.
 
         No second def is registered: the name path and the declaration id both resolve to the
-        reserved one (:meth:`trait_named`, :meth:`trait_declared_at`).
+        reserved one (:meth:`trait_named`, :meth:`trait_declared_at`), which takes the
+        declaration's members.
         """
         self._trait_bindings[binding.decl_id] = binding
         self._trait_name_index[binding.key] = RESERVED_TRAIT_IDS[binding.kind]
+        self._install_builtin_trait(binding)
+
+    def _install_builtin_trait(self, binding: TraitBinding) -> None:
+        """Give the seeded def of *binding*'s trait its members."""
+        reserved = RESERVED_TRAIT_IDS[binding.kind]
+        self._builtin_declarations[reserved] = binding
+        self._store_trait(replace(self._traits[reserved], members=binding.members))
+
+    def trait_source(self, trait_id: DeclId) -> tuple[DeclKey, DeclId]:
+        """Return the name path and declaration id of the source of the trait *trait_id*.
+
+        A builtin trait's is its bound declaration's, if it has one.
+        """
+        binding = self._builtin_declarations.get(trait_id)
+        if binding is None:
+            return self._traits[trait_id].declaration_key, trait_id
+        return binding.key, binding.decl_id
 
     def trait_declared_at(self, decl_id: DeclId) -> TraitDef | None:
         """Return the trait a scope-resolved declaration id names, if it names one.
@@ -1204,8 +1233,18 @@ class TypeTable:
     def rewind_trait_from(self, previous: TypeTable, key: DeclKey) -> None:
         """Restore *previous*'s trait name at *key* after undoing a trait or nominal type.
 
-        The undone trait stays registered under its own identity, as an unpromoted type does.
+        The undone trait stays registered under its own identity, as an unpromoted type does;
+        a builtin trait declared at *key* gets *previous*'s members back.
         """
+        for reserved, binding in tuple(self._builtin_declarations.items()):
+            if binding.key != key:
+                continue
+            restored = previous._builtin_declarations.get(reserved)
+            if restored is None:
+                del self._builtin_declarations[reserved]
+                self._traits[reserved] = replace(self._traits[reserved], members=())
+            else:
+                self._install_builtin_trait(restored)
         survivor = previous._trait_name_index.get(key)
         if survivor is None:
             self._trait_name_index.pop(key, None)
@@ -2924,11 +2963,14 @@ class TypeTable:
         for trait_id, trait in other._traits.items():
             if trait_id not in self._traits:
                 self._trait_generations.setdefault(trait.declaration_key, []).append(trait_id)
+        declarations = {**self._builtin_declarations, **other._builtin_declarations}
         self._traits.update(other._traits)
         self._trait_name_index.update(other._trait_name_index)
         for name, trait_ids in other._trait_methods_by_name.items():
             self._trait_methods_by_name.setdefault(name, set()).update(trait_ids)
         self._trait_bindings.update(other._trait_bindings)
+        for binding in declarations.values():
+            self._install_builtin_trait(binding)
         for trait_id, found in other._instances.items():
             self._instances.setdefault(trait_id, {}).update(found)
         self._instances_by_decl.update(other._instances_by_decl)

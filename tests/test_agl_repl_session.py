@@ -3986,8 +3986,7 @@ class TestBuiltinIdentityAcrossEntries:
         second = s.eval_entry(
             "scope B\n"
             f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+            "builtin def exec[T]{A::Decodable[T]}(@arg-pos command: text) -> T\n"
             "end B\n"
         )
         assert first.ok, first.diagnostics

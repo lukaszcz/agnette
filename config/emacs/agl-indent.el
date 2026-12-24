@@ -191,12 +191,11 @@ lets start on the line below, which is then that modifier's sibling
 rather than its body.")
 
 (defconst agl--body-less-declaration-re
-  (concat "\\`[ \t]*\\(?:" (regexp-opt '("builtin" "extern")) "[ \t]+def\\|builtin[ \t]+trait\\)[ \t]")
+  (concat "\\`[ \t]*" (regexp-opt '("builtin" "extern")) "[ \t]+def[ \t]")
   "Regexp matching a declaration that never carries a body.
 
 A `builtin def' is implemented by the host and an `extern def' by its
-Python companion, and a `builtin trait' declares no members, so no block
-follows any of them.")
+Python companion, so no block follows either.")
 
 (defconst agl--type-declaration-re
   (concat "\\`[ \t]*\\(?:builtin[ \t]+\\)?"
@@ -704,7 +703,7 @@ An `end\=' closes the nearest scope region still open above it and stands
 at that region header\='s own column."
   (or (agl--enclosing-region-column nil) 0))
 
-(defconst agl--member-header-re "\\`[ \t]*\\(?:trait\\|instance\\)[ \t[{]"
+(defconst agl--member-header-re "\\`[ \t]*\\(?:\\(?:builtin[ \t]+\\)?trait\\|instance\\)[ \t[{]"
   "Regexp matching the start of a trait or instance header line.")
 
 (defconst agl--instance-value-re "\\`[ \t]*instance[ \t]+def[ \t]"
@@ -728,7 +727,8 @@ the chain of enclosing lines."
    (lambda ()
      (goto-char (agl--logical-line-start))
      (cond ((agl--member-header-line-p)
-            (cons (+ (current-indentation) agl-indent-offset) (agl--first-word-p "trait")))
+            (cons (+ (current-indentation) agl-indent-offset)
+                  (not (agl--first-word-p "instance"))))
            ((zerop (current-indentation)) nil)
            (t (let ((parent (agl--parent-line)))
                 (when parent

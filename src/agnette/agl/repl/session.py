@@ -551,12 +551,12 @@ class ReplSession:
         self._session_type_paths: dict[tuple[str, ...], TypeOwner] = {}
         # The empty-entry resolution of the one `info_of` query running, if made.
         self._info_probe: "ResolvedProgram | None" = None
-        # Builtin type and def identities of the current declarations, keyed by
-        # scoped name to the declaring module and its enclosing scope path. A
+        # Builtins of the current declarations: identity to declaring module and
+        # scoped name (``SessionBuiltinDeclarations``). A
         # REPL entry's own source cannot see an earlier entry's builtin
         # declaration in its module graph (each entry recompiles a fresh entry
         # module), so ``validate_builtin_declaration_uniqueness`` reads this
-        # instead to catch a later entry importing the same scoped builtin.
+        # instead to catch a later entry importing the same builtin.
         self._session_builtin_declarations: dict[
             tuple[str, ...], tuple["ModuleId", tuple[str, ...]]
         ] = {}
@@ -1559,6 +1559,14 @@ class ReplSession:
         """Consume node ids for an entry that failed after lowering began."""
         self._next_node_id = next_start_id
 
+    def _forget_session_builtins(self, superseded: Callable[[tuple[str, ...]], bool]) -> None:
+        """Drop the session builtins whose scoped name *superseded* accepts."""
+        for identity, (_module_id, scoped_name) in tuple(
+            self._session_builtin_declarations.items()
+        ):
+            if superseded(scoped_name):
+                del self._session_builtin_declarations[identity]
+
     def _promote_ir_state(
         self,
         *,
@@ -1591,6 +1599,7 @@ class ReplSession:
         )
         from agnette.agl.typecheck.declaration_validation import (
             bare_declaration_scoped_name,
+            builtin_identity,
             is_builtin_bare_declaration,
         )
         from agnette.agl.typecheck.env import TypeEnvironment, assert_checked_module_closed
@@ -1685,9 +1694,7 @@ class ReplSession:
         for type_path in tuple(self._session_type_paths):
             if beneath(type_path, retired_scopes):
                 del self._session_type_paths[type_path]
-        for scoped_name in tuple(self._session_builtin_declarations):
-            if beneath(scoped_name, retired_scopes):
-                del self._session_builtin_declarations[scoped_name]
+        self._forget_session_builtins(lambda scoped_name: beneath(scoped_name, retired_scopes))
         # A promoted declaration at a scoped name always supersedes whatever
         # this session recorded there, builtin or not: drop the old entry
         # first, then re-record it only when the fresh declaration is itself
@@ -1698,11 +1705,11 @@ class ReplSession:
             declared_name = bare_declaration_scoped_name(item)
             if declared_name is None:
                 continue
-            self._session_builtin_declarations.pop(declared_name, None)
+            self._forget_session_builtins(declared_name.__eq__)
             if is_builtin_bare_declaration(item):
-                self._session_builtin_declarations[declared_name] = (
+                self._session_builtin_declarations[builtin_identity(item)] = (
                     entry_module_id,
-                    declared_name[:-1],
+                    declared_name,
                 )
 
         for name, ref in promotion_bindings.items():

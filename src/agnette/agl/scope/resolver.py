@@ -1889,8 +1889,9 @@ class _Resolver(ModuleSources):
         An entry applies a trait (builtin or user) to type expressions over
         *type_params*, *decl*'s in scope (for a method they include its receiver's, see
         ``_receiver_type_params`` in the parser; for a trait member, the trait's; for an
-        instance member, the instance's). Only a user-trait entry may be named, and on an
-        ``extern def``/``builtin def`` every entry must be a builtin trait. An instance
+        instance member, the instance's). Only an entry whose evidence source may supply
+        (:func:`~agnette.agl.semantics.evidence.source_names_evidence`) may be named, and on
+        an ``extern def``/``builtin def`` every entry must be a builtin trait. An instance
         member *restates* its trait member's constraints, which typecheck compares with the
         member's own; an entry then need not mention a type parameter, as it may have
         become closed by the head's arguments.
@@ -1912,13 +1913,14 @@ class _Resolver(ModuleSources):
             constrains=not restates,
         )
         for constraint, (spelling, name, owner) in zip(decl.constraints, entries, strict=True):
-            if not source_names_evidence(owner.builtin_trait):
-                if constraint.name is not None:
-                    raise AglScopeError(
-                        f"The evidence of builtin trait '{name}' cannot be named on {where}.",
-                        span=constraint.span,
-                    )
-            elif isinstance(decl, FuncDef) and (decl.is_extern or decl.is_builtin):
+            if constraint.name is not None and not source_names_evidence(owner.builtin_trait):
+                raise AglScopeError(
+                    f"The evidence of builtin trait '{name}' cannot be named on {where}.",
+                    span=constraint.span,
+                )
+            if owner.builtin_trait is None and (
+                isinstance(decl, FuncDef) and (decl.is_extern or decl.is_builtin)
+            ):
                 raise AglScopeError(
                     f"'{'extern' if decl.is_extern else 'builtin'} def {decl.name}' may "
                     f"constrain only builtin traits; '{name}' is a user trait.",

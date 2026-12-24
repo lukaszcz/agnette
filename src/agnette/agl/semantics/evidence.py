@@ -146,8 +146,8 @@ def takes_evidence(trait: TraitType, table: TypeTable) -> bool:
 
 
 def source_names_evidence(kind: BuiltinTrait | None) -> bool:
-    """Whether source may name or supply the evidence of a trait: user traits only."""
-    return kind is None
+    """Whether source may name or supply the evidence of a trait."""
+    return kind is None or kind.accepts_instances
 
 
 def evidence_entries(

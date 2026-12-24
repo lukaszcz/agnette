@@ -5903,7 +5903,7 @@ class TestTraitDeclarations:
             "trait Show[A]\n  def show(x) -> text",
             "trait Show[A]\n  def show(self = 1) -> text",
             "trait Show[A]\n  def Kit::show(x: A) -> text",
-            "builtin trait Show[A]\n  def show(x: A) -> text",
+            "builtin trait Eq[A]\n  def show(x: A) -> text",
             "trait Eq[A] extends int",
         ],
     )

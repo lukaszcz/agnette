@@ -466,10 +466,11 @@ class _Navigator:
         """The trait member *name* an instance member implements."""
         checked = self.checked_module(module_id)
         if checked is not None:
-            registered = checked.type_env.type_table.instance_declared_at(instance.node_id)
+            table = checked.type_env.type_table
+            registered = table.instance_declared_at(instance.node_id)
             assert registered is not None
-            head = registered.head
-            yield from self.trait_member(_Target(head.module_id, head.decl_id, head.name), name)
+            (owner_module, _path, trait_name), decl_id = table.trait_source(registered.head.decl_id)
+            yield from self.trait_member(_Target(owner_module, decl_id, trait_name), name)
             return
 
         # Without type checking, follow the nominal alias targets scope already resolved.
