@@ -399,7 +399,7 @@ def decode_engine_raw(name: str, raw: object, decoder: "ParamDecoder") -> "Value
     for an ``Option`` setting), as the host-parameter surfaces produce it. *decoder* is the
     setting's (:func:`~agnette.agl.type_schema.engine_setting_decoders`).
     """
-    if _KIND_BY_NAME[name] is EngineKeyKind.OPTION_DURATION:
+    if _KIND_BY_NAME.get(name) is EngineKeyKind.OPTION_DURATION:
         value = _decode_duration_option(raw, decoder)
     else:
         value = _decode_host_value(raw, decoder)
