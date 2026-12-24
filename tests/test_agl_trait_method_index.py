@@ -98,7 +98,7 @@ def test_rewinding_a_trait_gives_its_methods_back_to_the_survivor() -> None:
     table.register_trait(_trait("Show", 2, "show", "extra"))
     assert table.trait_methods_named("extra") == (2,)
 
-    table.rewind_trait_from(previous, (ENTRY_ID, (), "Show"))
+    table.rewind_name_from(previous, (ENTRY_ID, (), "Show"))
 
     assert table.trait_methods_named("show") == (1,)
     assert table.trait_methods_named("extra") == ()
@@ -109,7 +109,7 @@ def test_rewinding_a_new_trait_leaves_no_candidates() -> None:
     table = previous.fork()
     table.register_trait(_trait("Show", 2, "show"))
 
-    table.rewind_trait_from(previous, (ENTRY_ID, (), "Show"))
+    table.rewind_name_from(previous, (ENTRY_ID, (), "Show"))
 
     assert table.trait_methods_named("show") == ()
 

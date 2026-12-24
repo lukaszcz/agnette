@@ -799,7 +799,7 @@ class TestBuiltinIdentity:
         key = (ENTRY_ID, ("Kit",), "Eq")
         table.bind_builtin_trait(TraitBinding(7001, key, BuiltinTrait.EQ))
 
-        table.rewind_trait_from(previous, key)
+        table.rewind_name_from(previous, key)
 
         assert table.trait_named(key) is None
 

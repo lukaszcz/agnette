@@ -1132,7 +1132,7 @@ class TypeTable:
             )
         decl_id = typedef.decl_node_id
         existing = self._defs.get(decl_id)
-        self._claim_nominal_name(typedef.declaration_key, decl_id)
+        self._claim_name(self._name_index, typedef.declaration_key, decl_id)
         if existing is None:
             self._defs[decl_id] = typedef
             self._type_generations.setdefault(typedef.declaration_key, []).append(decl_id)
@@ -1150,11 +1150,15 @@ class TypeTable:
                 f"{existing!r} is already registered, got {typedef!r}"
             )
 
-    def _claim_nominal_name(self, key: DeclKey, decl_id: DeclId) -> None:
-        """Give a nominal type its name path, superseding any trait or alias there."""
-        self._name_index[key] = decl_id
-        self._trait_name_index.pop(key, None)
-        self._alias_name_index.pop(key, None)
+    def _name_indexes(self) -> tuple[dict[DeclKey, DeclId], ...]:
+        """Return the indexes of the nominal types, aliases and traits holding a name path."""
+        return self._name_index, self._alias_name_index, self._trait_name_index
+
+    def _claim_name(self, index: dict[DeclKey, DeclId], key: DeclKey, decl_id: DeclId) -> None:
+        """Give the declaration *decl_id* of *index*'s kind the name path *key* alone."""
+        for other in self._name_indexes():
+            other.pop(key, None)
+        index[key] = decl_id
 
     def register_alias(self, alias: AliasDef) -> None:
         """Register *alias* under its identity, superseding whatever holds its name path."""
@@ -1162,26 +1166,11 @@ class TypeTable:
         if alias.decl_node_id not in self._aliases:
             self._type_generations.setdefault(key, []).append(alias.decl_node_id)
         self._aliases[alias.decl_node_id] = alias
-        self._claim_alias_name(key, alias.decl_node_id)
-
-    def _claim_alias_name(self, key: DeclKey, decl_id: DeclId) -> None:
-        self._alias_name_index[key] = decl_id
-        self._name_index.pop(key, None)
-        self._trait_name_index.pop(key, None)
+        self._claim_name(self._alias_name_index, key, alias.decl_node_id)
 
     def alias_defs(self) -> Iterable[AliasDef]:
         """Every registered alias declaration, current or superseded."""
         return self._aliases.values()
-
-    def rewind_alias_from(self, previous: TypeTable, key: DeclKey) -> None:
-        """Undo an unpromoted alias registration at *key*, restoring *previous*'s claim."""
-        current = self._alias_name_index.get(key)
-        survivor = previous._alias_name_index.get(key)
-        if current is not None and current != survivor:
-            self._orphaned.add(current)
-            del self._alias_name_index[key]
-        if survivor is not None:
-            self._claim_alias_name(key, survivor)
 
     def _note_inline_member_record(self, typedef: TypeDef) -> None:
         """Index *typedef* by its enum's scope path when it is an inline member record."""
@@ -1232,8 +1221,7 @@ class TypeTable:
         if trait.decl_node_id not in self._traits:
             self._trait_generations.setdefault(trait.declaration_key, []).append(trait.decl_node_id)
         self._store_trait(trait)
-        self._trait_name_index[trait.declaration_key] = trait.decl_node_id
-        self._alias_name_index.pop(trait.declaration_key, None)
+        self._claim_name(self._trait_name_index, trait.declaration_key, trait.decl_node_id)
 
     def _store_trait(self, trait: TraitDef) -> None:
         """Store *trait* under its identity and index its methods."""
@@ -1249,8 +1237,7 @@ class TypeTable:
         declaration's members.
         """
         self._trait_bindings[binding.decl_id] = binding
-        self._trait_name_index[binding.key] = RESERVED_TRAIT_IDS[binding.kind]
-        self._alias_name_index.pop(binding.key, None)
+        self._claim_name(self._trait_name_index, binding.key, RESERVED_TRAIT_IDS[binding.kind])
         self._install_builtin_trait(binding)
 
     def _install_builtin_trait(self, binding: TraitBinding) -> None:
@@ -1290,11 +1277,12 @@ class TypeTable:
         """Return every bound ``builtin trait`` declaration."""
         return tuple(self._trait_bindings.values())
 
-    def rewind_trait_from(self, previous: TypeTable, key: DeclKey) -> None:
-        """Restore *previous*'s trait name at *key* after undoing a trait or nominal type.
+    def rewind_name_from(self, previous: TypeTable, key: DeclKey) -> None:
+        """Undo an unpromoted declaration's claim of *key*, restoring *previous*'s.
 
-        The undone trait stays registered under its own identity, as an unpromoted type does;
-        a builtin trait declared at *key* gets *previous*'s members back.
+        A declaration *previous* does not hold there never took effect
+        (:meth:`orphan`), of whichever kind; it stays registered under its own identity.
+        A builtin trait declared at *key* gets *previous*'s members back.
         """
         for reserved, binding in tuple(self._builtin_declarations.items()):
             if binding.key != key:
@@ -1305,11 +1293,16 @@ class TypeTable:
                 self._traits[reserved] = replace(self._traits[reserved], members=())
             else:
                 self._install_builtin_trait(restored)
-        survivor = previous._trait_name_index.get(key)
-        if survivor is None:
-            self._trait_name_index.pop(key, None)
-        else:
-            self._trait_name_index[key] = survivor
+        for index, survivors in zip(self._name_indexes(), previous._name_indexes(), strict=True):
+            claimed = index.get(key)
+            if claimed is not None and claimed != survivors.get(key):
+                # A host trait's seeded identity is no entry's declaration.
+                if claimed not in RESERVED_TRAIT_IDS.values():
+                    self.orphan(claimed)
+                index.pop(key, None)
+        for index, survivors in zip(self._name_indexes(), previous._name_indexes(), strict=True):
+            if key in survivors:
+                self._claim_name(index, key, survivors[key])
 
     def register_instance(self, instance: InstanceDef) -> None:
         """Register *instance* under the trait it provides, replacing its own identity."""
@@ -1469,7 +1462,7 @@ class TypeTable:
         have promoted either — so nothing may resolve to it and no
         whole-table query about what the session declares may answer with it
         (:meth:`builtin_declaration`, and the exception descendant scan behind
-        member-conflict diagnostics).
+        member-conflict diagnostics) or number the declarations of a name path.
 
         This is emphatically NOT what a redeclaration does: a SUPERSEDED
         declaration stays live here, because values built from it survive and
@@ -1483,13 +1476,15 @@ class TypeTable:
         it claiming a name path it no longer holds. Releasing the name
         instead lets the next lowering correct that descriptor.
 
-        *decl_id* must be registered.
+        *decl_id* must be a registered type, alias or trait.
         """
-        typedef = self._defs[decl_id]
+        declaration = self.declaration_by_id(decl_id)
+        assert declaration is not None
         self._orphaned.add(decl_id)
-        key = typedef.declaration_key
-        if self._name_index.get(key) == decl_id:
-            del self._name_index[key]
+        key = declaration.declaration_key
+        for index in self._name_indexes():
+            if index.get(key) == decl_id:
+                del index[key]
         self._invalidate_cache_for(decl_id)
 
     def is_current(self, declaration: TypeDef | TraitDef | AliasDef) -> bool:
@@ -3046,19 +3041,20 @@ class TypeTable:
             self._forget_methods_of(decl_id)
             self._invalidate_cache_for(decl_id)
         for name_key, decl_id in other._name_index.items():
-            self._claim_nominal_name(name_key, decl_id)
+            self._claim_name(self._name_index, name_key, decl_id)
         for trait_id, trait in other._traits.items():
             if trait_id not in self._traits:
                 self._trait_generations.setdefault(trait.declaration_key, []).append(trait_id)
         declarations = {**self._builtin_declarations, **other._builtin_declarations}
         self._traits.update(other._traits)
-        self._trait_name_index.update(other._trait_name_index)
+        for name_key, decl_id in other._trait_name_index.items():
+            self._claim_name(self._trait_name_index, name_key, decl_id)
         for alias_id, alias in other._aliases.items():
             if alias_id not in self._aliases:
                 self._type_generations.setdefault(alias.declaration_key, []).append(alias_id)
             self._aliases[alias_id] = alias
         for name_key, decl_id in other._alias_name_index.items():
-            self._claim_alias_name(name_key, decl_id)
+            self._claim_name(self._alias_name_index, name_key, decl_id)
         for name, trait_ids in other._trait_methods_by_name.items():
             self._trait_methods_by_name.setdefault(name, set()).update(trait_ids)
         self._trait_bindings.update(other._trait_bindings)

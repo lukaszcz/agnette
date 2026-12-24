@@ -354,3 +354,64 @@ def test_a_constructed_type_names_no_unwritten_alias_parameter(
     eval_ok(session, declarations)
 
     assert session.type_of(f"[{value}]") == f"array[{shown}]"
+
+
+_RECORD = ("record P\n  x: int", "P(x = 1)")
+_ALIAS = ("type P = int", None)
+_TRAIT = ("trait P[A]\n  def show-p(x: A) -> text", 'P(show-p = fn(x: int) => "a")')
+# A trait is declared even when its entry fails, unless it mentions what the failure dropped.
+_DEPENDENT_TRAIT = "record Q\n  x: int\ntrait P[A]\n  def show-p(x: A) -> Q"
+
+
+@pytest.mark.parametrize(
+    ("declaration", "annotated", "replacement"),
+    [
+        pytest.param(_RECORD[0], "let k = P(x = 1)", _TRAIT[0], id="trait-over-record"),
+        pytest.param(
+            _TRAIT[0], 'let k = P(show-p = fn(x: int) => "a")', _RECORD[0], id="record-over-trait"
+        ),
+        pytest.param(_ALIAS[0], "let k: P = 1", _TRAIT[0], id="trait-over-alias"),
+        pytest.param(_RECORD[0], "let k = P(x = 1)", _ALIAS[0], id="alias-over-record"),
+    ],
+)
+def test_a_declaration_of_another_kind_supersedes_the_name(
+    session: ReplSession, declaration: str, annotated: str, replacement: str
+) -> None:
+    eval_ok(session, declaration)
+    eval_ok(session, annotated)
+    assert "#" not in session.type_of("[k]")
+
+    eval_ok(session, replacement)
+
+    assert "#1" in session.type_of("[k]")
+
+
+@pytest.mark.parametrize(
+    ("kept", "value", "failed"),
+    [
+        pytest.param(_RECORD[0], "let k = P(x = 1)", _ALIAS[0], id="alias-over-record"),
+        pytest.param(_ALIAS[0], "let k: P = 1", "type P = text", id="alias-over-alias"),
+        pytest.param(
+            _TRAIT[0], 'let k = P(show-p = fn(x: int) => "a")', _ALIAS[0], id="alias-over-trait"
+        ),
+        pytest.param(_ALIAS[0], "let k: P = 1", _DEPENDENT_TRAIT, id="trait-over-alias"),
+        pytest.param(
+            _TRAIT[0],
+            'let k = P(show-p = fn(x: int) => "a")',
+            _DEPENDENT_TRAIT,
+            id="trait-over-trait",
+        ),
+        pytest.param(_RECORD[0], "let k = P(x = 1)", _DEPENDENT_TRAIT, id="trait-over-record"),
+    ],
+)
+def test_a_failed_declaration_is_not_counted_among_the_earlier_ones(
+    session: ReplSession, kept: str, value: str, failed: str
+) -> None:
+    eval_ok(session, kept)
+    assert not session.eval_entry(f"let z = 1 / 0\n{failed}").ok
+    eval_ok(session, kept)
+    eval_ok(session, value)
+
+    eval_ok(session, kept)
+
+    assert "#2" in session.type_of("[k]")

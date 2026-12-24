@@ -2699,12 +2699,12 @@ class TypeEnvironment:
         descriptors from this table on every lowering and needs the entry to
         correct the descriptor the failed entry already linked. What does need
         saying is that the declaration never took effect
-        (:meth:`TypeTable.orphan`): unlike a superseded declaration, whose
+        (:meth:`TypeTable.rewind_name_from`): unlike a superseded declaration, whose
         surviving values keep its members meaningful, an unpromoted one must
         answer no whole-table query about what the session declares. The
         previous declaration's own identity, methods, and base chain were
         never touched by the redeclaration, so restoring it is just
-        ``register`` below reclaiming its name.
+        reclaiming its name.
 
         Node ids are globally unique, so a binding normally has nothing to put
         back. Functions carry both forms because their convenient name-keyed
@@ -2719,29 +2719,9 @@ class TypeEnvironment:
         for name in type_names:
             self.unregister_name(name)
             scope_path, declared_name = _split_scoped_type_name(name)
-            # Read the unpromoted declaration before ``register`` repoints the
-            # name index at the survivor; the seeded table resolves this name
-            # to the checked entry's own declaration, which is the one being
-            # rolled back.
-            unpromoted = self._type_table.get(self._module_id, declared_name, scope_path)
-            typedef = previous._type_table.get(previous._module_id, declared_name, scope_path)
-            if typedef is not None:
-                self._type_table.register(typedef)
-            self._type_table.rewind_alias_from(
+            self._type_table.rewind_name_from(
                 previous._type_table, (self._module_id, scope_path, declared_name)
             )
-            # The prior trait may have superseded the nominal type we just restored.
-            self._type_table.rewind_trait_from(
-                previous._type_table, (self._module_id, scope_path, declared_name)
-            )
-            # A failed enum redeclaration can clear a prior inline member's
-            # namespace metadata without registering a replacement member.
-            # In that case both lookups name the same survivor, which must be
-            # restored rather than orphaned.
-            if unpromoted is not None and (
-                typedef is None or unpromoted.decl_node_id != typedef.decl_node_id
-            ):
-                self._type_table.orphan(unpromoted.decl_node_id)
             if name in previous._types:
                 self._types[name] = previous._types[name]
             if name in previous._alias_targets:
