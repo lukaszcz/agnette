@@ -65,6 +65,17 @@ class TestConfiguredDuration:
 
         assert _exit_code(tmp_path, _PRINT_TIMEOUT) == 1
 
+    def test_a_rejection_quotes_the_configured_text(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, '[exec]\ntimeout = "99999999999h"\n')
+
+        assert _exit_code(tmp_path, _PRINT_TIMEOUT) == 1
+        assert repr("99999999999h") in capsys.readouterr().err
+
 
 class TestCommandLineDuration:
     @pytest.mark.parametrize(
@@ -106,6 +117,18 @@ class TestCommandLineDuration:
 
         assert result.exit_code == 1, result.output
         assert problem in result.output
+
+    @pytest.mark.parametrize("flag", ["0m", "0.0s", "99999999999h", "1e400", "-5"])
+    def test_a_rejection_quotes_the_text_as_given(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, "")
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(agl_file, _PRINT_TIMEOUT)
+
+        result = invoke(CliRunner(), ["exec", "--no-trace", f"--timeout={flag}", str(agl_file)])
+
+        assert repr(flag) in result.output
 
 
 class TestProgramDuration:

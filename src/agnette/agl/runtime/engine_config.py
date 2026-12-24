@@ -411,7 +411,7 @@ def _decode_duration_option(raw: object, decoder: "ParamDecoder") -> "Value":
     """Decode an ``Option[duration]`` setting's raw value through *decoder*.
 
     Text is read as a duration (:func:`~agnette.core.parse.read_duration`), else as the
-    ``decimal`` the type counts.
+    ``decimal`` the type counts. A duration no thread wait can take is rejected quoting the text.
     """
     from agnette.agl.runtime.arguments import OptionSome
     from agnette.core.parse import InvalidTimeoutError, read_duration
@@ -419,12 +419,17 @@ def _decode_duration_option(raw: object, decoder: "ParamDecoder") -> "Value":
     if not (isinstance(raw, OptionSome) and isinstance(raw.value, str)):
         return _decode_host_value(raw, decoder)
     try:
-        return _decode_host_value(OptionSome(read_duration(raw.value)), decoder)
+        value = _decode_host_value(OptionSome(read_duration(raw.value)), decoder)
     except InvalidTimeoutError as error:
         try:
-            return _decode_host_value(raw, decoder)
+            value = _decode_host_value(raw, decoder)
         except ValueError:
             raise ValueError(_timeout_problem(error)) from error
+    try:
+        timeout_seconds(value, text=raw.value)
+    except InvalidTimeoutError as error:
+        raise ValueError(_timeout_problem(error)) from error
+    return value
 
 
 def _timeout_problem(error: "InvalidTimeoutError") -> str:
@@ -451,14 +456,17 @@ class EngineRangeError(ValueError):
 
 
 def timeout_seconds(
-    value: "Value | None", *, nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
+    value: "Value | None",
+    *,
+    nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS,
+    text: str | None = None,
 ) -> float | None:
     """Return the seconds an ``Option[duration]`` timeout *value* carries.
 
     ``None`` for an absent value or the ``None`` member; raises ``InvalidTimeoutError``
     for a duration no thread wait can take. The one reading of a timeout, the ``timeout``
     setting's and an ``exec`` call option's alike. *nominals* is the table that stamped
-    *value*'s ``Option`` identity.
+    *value*'s ``Option`` identity, and the error names *text*, the value as written, if given.
     """
     from agnette.agl.runtime.option import option_payload
     from agnette.core.parse import positive_timeout
@@ -466,7 +474,9 @@ def timeout_seconds(
     if not isinstance(value, RecordValue):
         return None
     seconds = option_payload(value, nominals=nominals)
-    return None if seconds is None else positive_timeout(cast(DecimalValue, seconds).value)
+    if seconds is None:
+        return None
+    return positive_timeout(cast(DecimalValue, seconds).value, text)
 
 
 def timeout_value(
