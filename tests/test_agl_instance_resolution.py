@@ -370,6 +370,7 @@ class TestAliasHeads:
         name = _named("Name", IntType())
 
         assert match_head(_head(name), (), _head(IntType())) is None
+        assert match_head(_head(name), (), _head(_named("Other", IntType()))) is None
         assert match_head(_head(IntType()), (), _head(name)) == {}
         assert not head_covers_receiver(_head(name), (), IntType())
         assert head_covers_receiver(_head(name), (), _named("Other", name))
