@@ -1,6 +1,6 @@
 {
   "scenarios": [
     {"name": "a_later_run_of_an_alias_matches_an_instance",
-     "expect": {"stdout": "metres\nmetres\nmetres\nmetres per second\n"}}
+     "expect": {"stdout": "metres\nmetres\nmetres\nmetres per second\ntwo\ntwo\ntwo\n"}}
   ]
 }

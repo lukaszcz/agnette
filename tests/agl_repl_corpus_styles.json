@@ -894,7 +894,7 @@
   "tests/agl/programs/traits/alias_evidence_names.agl": "bdacbbadb4b5ab812e2f7cfe09acf8795140c056b0bb32aadd89dad4a6a977e6",
   "tests/agl/programs/traits/alias_instance_home.agl": "f5b58a48a4720a89a4aeb0995688cbf401c449aa8b77a83d03af98c1776574c7",
   "tests/agl/programs/traits/alias_instances.agl": "f5af4986063f5823aad399ef51e26ca7374427b122c7d0d7d60ec8ca8941f28b",
-  "tests/agl/programs/traits/alias_nested_instances.agl": "fdd74a2ecc568f4cac36d9ca32879807123f22d2491fe109c50a40962498169e",
+  "tests/agl/programs/traits/alias_nested_instances.agl": "81aee2fb7ee8b9e214cd4ed5c33f5e61dd807d47dbe0b70cca0e18224420fc56",
   "tests/agl/programs/traits/builtin_trait_spellings.agl": "76b1a6b6fa1ed548183602bfd9be07f1c6f5cbe6508b6fbc24fdd79708281c8b",
   "tests/agl/programs/traits/declared_unused_traits.agl": "178c097b72d164872025e188493e5202470c3b9a30d36ec1acf50f97e5885737",
   "tests/agl/programs/traits/decodable_agent_targets.agl": "5ca33d8fb944e6ebfba05a53feaf295d0da8a8644b0a4957dd17c15772b520a4",

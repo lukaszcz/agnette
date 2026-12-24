@@ -11,9 +11,8 @@ expanded (:func:`~agnette.agl.semantics.types.expands_to`).
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
-from itertools import starmap
 
 from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import (
@@ -145,45 +144,53 @@ def _match(
     A variable of an actual type is a constant. A parameter stands for the type as written;
     one occurring several times, for the closest common ancestor of the types it meets.
     """
-    bindings: dict[str, Type] = {}
 
-    def meet(name: str, bound: Type) -> bool:
+    def solve(
+        pending: list[tuple[Type, Type]], bindings: dict[str, Type]
+    ) -> dict[str, Type] | None:
+        while pending:
+            pattern, actual = pending.pop()
+            if isinstance(pattern, TypeVarType) and pattern.name in parameters:
+                # A run of the aliases the parameter is written through applies only with
+                # its arguments and the rest of the match, so each run is tried in turn.
+                runs = list(_runs(pattern.aliases, actual.aliases))
+                if not runs:
+                    return None
+                for depth, arguments in runs[:-1]:
+                    trial = dict(bindings)
+                    if meet(trial, pattern.name, actual, depth):
+                        rest = [*pending, *reversed(arguments)]
+                        if (found := solve(rest, trial)) is not None:
+                            return found
+                depth, pairs = runs[-1]
+                if not meet(bindings, pattern.name, actual, depth):
+                    return None
+            else:
+                children = child_pairs(pattern, actual)
+                if children is None:
+                    return None
+                pairs = children
+                for written, met in zip(reversed(pattern.aliases), reversed(actual.aliases)):
+                    if alias_declaration(written) == alias_declaration(met):
+                        pairs.extend(zip(written.type_args, met.type_args))
+            pending.extend(reversed(pairs))
+        # A join may leave fewer aliases than one occurrence wrote: check the instantiation.
+        if all(
+            expands_to(actual, substitute(pattern, bindings))
+            for pattern, actual in zip(patterns, actuals)
+        ):
+            return bindings
+        return None
+
+    def meet(bindings: dict[str, Type], name: str, actual: Type, depth: int) -> bool:
+        bound = with_aliases(actual, actual.aliases[depth:])
         previous = bindings.setdefault(name, bound)
         if previous != bound:
             return False
         bindings[name] = join_aliases(previous, bound)
         return True
 
-    def expanded(pairs: Iterable[tuple[Type, Type]]) -> bool:
-        return all(expands_to(actual, substitute(pattern, bindings)) for pattern, actual in pairs)
-
-    def bind(pattern: Type, actual: Type) -> bool:
-        if isinstance(pattern, TypeVarType) and pattern.name in parameters:
-            # A run of the aliases the parameter is written through applies only with its
-            # arguments, so a later one may match where an earlier one does not.
-            for depth, arguments in _runs(pattern.aliases, actual.aliases):
-                saved = dict(bindings)
-                if (
-                    all(starmap(bind, arguments))
-                    and expanded(arguments)
-                    and meet(pattern.name, with_aliases(actual, actual.aliases[depth:]))
-                ):
-                    return True
-                bindings.clear()
-                bindings.update(saved)
-            return False
-        pairs = child_pairs(pattern, actual)
-        if pairs is None:
-            return False
-        for written, met in zip(reversed(pattern.aliases), reversed(actual.aliases)):
-            if alias_declaration(written) == alias_declaration(met):
-                pairs.extend(zip(written.type_args, met.type_args))
-        return all(starmap(bind, pairs))
-
-    # A join may leave fewer aliases than one occurrence wrote: check the instantiation.
-    if not all(map(bind, patterns, actuals)) or not expanded(zip(patterns, actuals)):
-        return None
-    return bindings
+    return solve(list(reversed(list(zip(patterns, actuals)))), {})
 
 
 def match_head(

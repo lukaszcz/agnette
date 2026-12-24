@@ -13,6 +13,14 @@ instance[T] Label[Tagged[T, Metres]]
 instance Label[Tagged[Tagged[decimal, Metres], Seconds]]
   def label(self) = "metres per second"
 
+record Two[X, Y]
+  first: X
+  second: Y
+
+# The run is the one whose arguments the rest of the head agrees with.
+instance[T, G] Label[Two[Tagged[T, G], G]]
+  def label(self) = "two"
+
 def labelled[T]{Label[T]}(x: T) -> text = x.label()
 
 program def main() -> unit =
@@ -23,3 +31,10 @@ program def main() -> unit =
   print(timed.label())
   print(labelled(twice))
   print(exact.label())
+  let unit: Metres = 3
+  let two: Two[Tagged[Tagged[int, Metres], Seconds], Metres] = Two(first = timed, second = unit)
+  print(two.label())
+  print(labelled(two))
+  # The outer run also fits the first argument, but not the second.
+  let other: Two[Tagged[Tagged[int, text], bool], text] = Two(first = 4, second = "x")
+  print(other.label())
