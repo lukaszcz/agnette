@@ -38,6 +38,12 @@ def _previous_wakeup() -> Iterator[tuple[int, int]]:
         os.close(write_fd)
 
 
+def _poll_for_a_millisecond(wakeup: SignalWakeup, poller: select.poll) -> list[int] | None:
+    """Poll with a stopped clock, so the deadline cannot pass before the poll."""
+    with mock.patch.object(time, "monotonic", return_value=0.0):
+        return wakeup.poll(poller, 0.001)
+
+
 def test_a_signal_that_did_not_interrupt_the_poll_makes_the_pipe_readable() -> None:
     seen: list[int] = []
     poller = select.poll()
@@ -129,7 +135,7 @@ def test_outside_the_main_thread_the_wait_proceeds_without_a_wakeup_fd() -> None
     def run() -> None:
         poller = select.poll()
         with signal_wakeup() as wakeup:
-            report.extend([wakeup.fd, wakeup.poll(poller, time.monotonic() + 0.01)])
+            report.extend([wakeup.fd, _poll_for_a_millisecond(wakeup, poller)])
 
     thread = threading.Thread(target=run)
     thread.start()
@@ -238,7 +244,7 @@ def test_the_wakeup_pipe_is_released_if_a_handler_raises_as_a_poll_holds_signals
         pytest.raises(KeyboardInterrupt),
         signal_wakeup() as wakeup,
     ):
-        wakeup.poll(select.poll(), time.monotonic() + 0.001)
+        _poll_for_a_millisecond(wakeup, select.poll())
 
     assert signal.set_wakeup_fd(-1) == -1
     assert open_fd_count() == fds
