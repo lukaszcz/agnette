@@ -2188,7 +2188,7 @@ class TestExecTimeoutAndLogFileFlags:
 
         assert self._echoed_agent_output(tmp_path, monkeypatch, capsys, echo=cli_echo) is expected
 
-    def test_cli_timeout_preserves_raw_builtin_value(
+    def test_cli_timeout_reads_as_seconds(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         agl_file = tmp_path / "prog.agl"
@@ -2196,9 +2196,9 @@ class TestExecTimeoutAndLogFileFlags:
 
         exec_command.run(exec_args_no_trace(agl_file, timeout="0.0001s"))
 
-        assert capsys.readouterr().out == 'Option::Some(value = "0.0001s")\n'
+        assert capsys.readouterr().out == "Option::Some(value = 0.0001)\n"
 
-    def test_program_config_timeout_preserves_raw_builtin_value(
+    def test_program_config_timeout_reads_as_seconds(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -2216,7 +2216,7 @@ class TestExecTimeoutAndLogFileFlags:
 
         exec_command.run(exec_args_no_trace(agl_file))
 
-        assert capsys.readouterr().out == 'Option::Some(value = "0.0001s")\n'
+        assert capsys.readouterr().out == "Option::Some(value = 0.0001)\n"
 
 
 class TestExecSourceConfigPrecedence:
@@ -2293,7 +2293,7 @@ class TestExecSourceConfigPrecedence:
     def test_source_timeout_bounds_a_later_shell_exec(self, tmp_path: Path) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
-            agl_file, 'import std/config\nstd/config::timeout := Some("0.1s")\nexec "sleep 30"\n'
+            agl_file, 'import std/config\nstd/config::timeout := Some(0.1)\nexec "sleep 30"\n'
         )
 
         with pytest.raises(SystemExit) as exc_info:
@@ -2304,7 +2304,7 @@ class TestExecSourceConfigPrecedence:
     def test_source_timeout_integer_rejected(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """``std/config::timeout := 60`` (integer) is a type error: timeout is Option[text]."""
+        """``std/config::timeout := 60`` (integer) is a type error: timeout is optional."""
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "import std/config\nstd/config::timeout := 60\nlet x = 1\nx\n")
 
@@ -2318,7 +2318,7 @@ class TestExecSourceConfigPrecedence:
         write_home_config(tmp_path, monkeypatch, "[exec]\ntimeout = 999\n")
         agl_file = tmp_path / "prog.agl"
         write_file_program(
-            agl_file, 'import std/config\nstd/config::timeout := Some("0.1s")\nexec "sleep 30"\n'
+            agl_file, 'import std/config\nstd/config::timeout := Some(0.1)\nexec "sleep 30"\n'
         )
 
         with pytest.raises(SystemExit) as exc_info:
@@ -2326,22 +2326,24 @@ class TestExecSourceConfigPrecedence:
 
         assert exc_info.value.code == 2
 
-    def test_source_timeout_invalid_string_raises_runtime_error(self, tmp_path: Path) -> None:
-        """A source timeout string that type-checks but fails parse_timeout raises
-        a clean AgL-level ValueError at the assignment point (exit 2).
-
-        ``std/config::timeout := Some("forever")`` is a valid ``Option[text]`` value
-        so it passes scope and typecheck; the setting-write handler converts the
-        parse_timeout ValueError to an AglRaise (uncaught AgL exception → exit 2).
-        """
+    @pytest.mark.parametrize(
+        ("value", "exit_code"),
+        [('"forever"', 1), ("0", 2), ("99999999999999999999", 2)],
+        ids=["text", "non-positive", "too-large"],
+    )
+    def test_source_timeout_unusable_value_rejected(
+        self, tmp_path: Path, value: str, exit_code: int
+    ) -> None:
+        """Text is a static error; unusable seconds raise at the assignment."""
         agl_file = tmp_path / "prog.agl"
         write_file_program(
-            agl_file, 'import std/config\nstd/config::timeout := Some("forever")\nlet x = 1\nx\n'
+            agl_file,
+            f"import std/config\nstd/config::timeout := Some({value})\nlet x = 1\nx\n",
         )
 
         with pytest.raises(SystemExit) as exc_info:
             exec_command.run(exec_args_no_trace(agl_file))
-        assert exc_info.value.code == 2
+        assert exc_info.value.code == exit_code
 
     # ------------------------------------------------------------------
     # trace source declaration
@@ -5441,9 +5443,9 @@ class TestExecConfigAttributeValidation:
         ("entry", "flags"),
         [
             ("parse-error-retries = -3", ["--parse-error-retries", "2"]),
-            ('timeout = Some("bogus")', ["--timeout", "3s"]),
+            ("timeout = Some(0)", ["--timeout", "3s"]),
             ('trace-file = Some("")', ["--no-trace"]),
-            ('timeout = Some("bogus")', []),
+            ("timeout = Some(0)", []),
         ],
     )
     def test_invalid_value_exits_even_when_overridden(

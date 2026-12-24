@@ -177,7 +177,7 @@ def test_scoped_exec_declaration_with_options_accepts_them() -> None:
         "    @arg-pos command: text,\n"
         "    @arg-named env: Environ = std/env::environ,\n"
         "    @arg-named cwd: Option[path] = None,\n"
-        "    @arg-named timeout: Option[text] = None,\n"
+        "    @arg-named timeout: Option[decimal] = None,\n"
         "    @arg-named sandbox: Option[Sandbox] = None,\n"
         '    @arg-named format: text = "",\n'
         "    @arg-named strict-json: bool = false,\n"

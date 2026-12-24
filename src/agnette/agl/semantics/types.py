@@ -1549,14 +1549,28 @@ def strip_option(type_: Type) -> Type:
     return type_
 
 
+def _is_reached_through(type_: Type, alias: str) -> bool:
+    """Return whether *type_*, optional or not, is reached through the builtin *alias*."""
+    declaration = (alias, RESERVED_ALIAS_IDS[alias])
+    return any(alias_declaration(ref) == declaration for ref in strip_option(type_).aliases)
+
+
 def is_path_type(type_: Type) -> bool:
     """Return whether a host reads *type_* as a filesystem path.
 
     It does when the type, or the ``T`` of an optional one, is reached through the
     builtin ``path`` alias.
     """
-    declaration = (PATH_TYPE_NAME, RESERVED_ALIAS_IDS[PATH_TYPE_NAME])
-    return any(alias_declaration(ref) == declaration for ref in strip_option(type_).aliases)
+    return _is_reached_through(type_, PATH_TYPE_NAME)
+
+
+def is_duration_type(type_: Type) -> bool:
+    """Return whether a host reads *type_* as a length of time.
+
+    It does when the type, or the ``T`` of an optional one, is reached through the
+    builtin ``duration`` alias.
+    """
+    return _is_reached_through(type_, DURATION_TYPE_NAME)
 
 
 def is_negatable_host_type(type_: Type) -> bool:

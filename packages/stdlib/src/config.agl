@@ -2,11 +2,12 @@ import std/agent::{Agent, AgentSandbox}
 import std/option::Option
 import std/path::path
 import std/sandbox::Sandbox
+import std/time::duration
 
 builtin var agent: Agent = AgentPi()
 builtin var sandbox: AgentSandbox = Sandbox()
 builtin var strict-json: bool = false
-builtin var timeout: Option[text] = None
+builtin var timeout: Option[duration] = None
 builtin var trace: bool = false
 builtin var trace-file: Option[path] = None
 # Keeps `std/fs` temporary paths when the host session ends.

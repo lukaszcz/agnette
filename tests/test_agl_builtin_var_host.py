@@ -101,7 +101,7 @@ class TestCommandEngineSeeding:
         config_dir = _use_command_stdlib(
             tmp_path,
             monkeypatch,
-            'builtin var timeout: Option[text] = Option[text]::Some("2s")\n',
+            "builtin var timeout: Option[decimal] = Option[decimal]::Some(2)\n",
         )
         (config_dir / "config.toml").write_text("[exec]\ntimeout = 0\n")
         agl_file = tmp_path / "prog.agl"
@@ -117,7 +117,7 @@ class TestCommandEngineSeeding:
         _use_command_stdlib(
             tmp_path,
             monkeypatch,
-            'builtin var timeout: Option[text] = Option[text]::Some("bogus")\n',
+            "builtin var timeout: Option[decimal] = Option[decimal]::Some(0)\n",
         )
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "import std/config\n()\n")

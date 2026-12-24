@@ -590,7 +590,7 @@ value.
 | `strict-json` | `bool` | `false` (lenient recovery) | JSON-codec calls without a `strict-json` option |
 | `agent` | `Agent` | `AgentPi()` | `ask` without an `agent` option |
 | `sandbox` | `AgentSandbox` | `Sandbox` (every field defaulted) | agent calls without a `sandbox` option |
-| `timeout` | `Option[text]` | `None` | `exec` without a `timeout` option; its initial value also sets the agent idle timeout |
+| `timeout` | `Option[duration]` | `None` | `exec` without a `timeout` option; its initial value also sets the agent idle timeout |
 | `parse-error-retries` | `int` | `4` | `ask` without a `parse-error-retries` option (`exec` defaults to `0`) |
 | `debug` | `bool` | `false` | whether `std/fs` temporary paths are kept |
 
@@ -618,6 +618,11 @@ at the last level: its bare flag (`--timeout 30s`) and its qualified flag
   flag and its negation.
 - A program or module parameter of the same name claims the bare spelling
   first, so the setting is then set through the qualified spelling or `[exec]`.
+
+#### Host text for `timeout`
+
+Host text for `timeout` is a number of seconds, or a number with unit `s`, `m`
+or `h` (`90`, `10m`, `2h`); any other decimal number is read as seconds too.
 
 #### Host text for `agent` and `sandbox`
 
@@ -652,16 +657,16 @@ expression fails.
   best-effort: a filesystem failure disables tracing for the rest of the run
   without rolling back the assigned values.
 - **`timeout`.** A write changes only the `exec` timeout; the agent idle
-  timeout cannot change mid-program. Reading `timeout` returns the exact text
-  assigned or supplied.
+  timeout cannot change mid-program. Reading `timeout` returns seconds,
+  whatever text supplied it.
 - **`debug`** is read once, when the host session (the run, or the REPL
   session) ends.
 
 **Rejected values.** A write the engine cannot accept raises a catchable
 exception and leaves the setting unchanged:
 [`RangeError`](exceptions.md#rangeerror) for a negative `parse-error-retries`,
-[`TypeError`](exceptions.md#typeerror) for a `timeout` whose text is not a
-positive duration or a blank `trace-file`. A duration of zero is no timeout
+[`TypeError`](exceptions.md#typeerror) for a `timeout` that is not positive or
+is too long to wait for, or a blank `trace-file`. A duration of zero is no timeout
 value on any surface: `None` is the one way to have no timeout. The same
 invalid values supplied by the host are pre-execution errors. An `exec` call's
 own `timeout` option raises the same `TypeError`

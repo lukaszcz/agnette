@@ -9,7 +9,7 @@
         "budget": 6
       },
       "expect": {
-        "stdout": "false\ntrue\nOption::Some(value = \"12s\")\nOption::Some(value = \"12s\")\n",
+        "stdout": "false\ntrue\nOption::Some(value = 12)\nOption::Some(value = 12)\n",
         "calls": {}
       }
     },
@@ -22,7 +22,7 @@
         "budget": 4
       },
       "expect": {
-        "stdout": "true\nfalse\nOption::Some(value = \"8s\")\nOption::Some(value = \"8s\")\n",
+        "stdout": "true\nfalse\nOption::Some(value = 8)\nOption::Some(value = 8)\n",
         "calls": {}
       }
     }

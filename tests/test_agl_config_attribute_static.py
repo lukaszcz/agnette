@@ -66,7 +66,7 @@ class TestAcceptedConfigTargets:
     def test_engine_setting_option_text(self) -> None:
         _check(
             "import std/config\n\n"
-            '@config(std/config::timeout = Some("30m"))\n'
+            "@config(std/config::timeout = Some(1800))\n"
             "program def main() -> unit = ()\n"
         )
 

@@ -44,7 +44,7 @@ program def main(mode: int) -> unit =
     | _ =>
         let out: text = exec(
           note-text("command", "echo x"),
-          timeout = Some(note-text("timeout", "5s")),
+          timeout = Some(note-int("timeout", 5)),
           sandbox = note-sandbox("sandbox"),
           parse-error-retries = note-int("retries", 0),
         )

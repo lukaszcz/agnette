@@ -51,12 +51,12 @@ def _printed(entry: Path, capsys: pytest.CaptureFixture[str], *tokens: str) -> s
 
 
 def _some(text: str) -> str:
-    return f'Option::Some(value = "{text}")\n'
+    return f"Option::Some(value = {text})\n"
 
 
 _EXEC = "[exec]\ntimeout = '1s'\n"
 _MANIFEST_CONFIG = '\n[config]\ntimeout = "2s"\n'
-_ATTRIBUTE = '@config(config::timeout = Some("3s"))\n'
+_ATTRIBUTE = "@config(config::timeout = Some(3))\n"
 _TABLE = "[eng.run]\ntimeout = '4s'\n"
 _CLI = ("--timeout", "5s")
 
@@ -67,11 +67,11 @@ class TestEngineSettingPrecedence:
     @pytest.mark.parametrize(
         ("exec_table", "manifest", "attribute", "table", "cli", "expected"),
         [
-            (_EXEC, _MANIFEST_CONFIG, _ATTRIBUTE, _TABLE, _CLI, "5s"),
-            (_EXEC, _MANIFEST_CONFIG, _ATTRIBUTE, _TABLE, (), "4s"),
-            (_EXEC, _MANIFEST_CONFIG, _ATTRIBUTE, "", (), "3s"),
-            (_EXEC, _MANIFEST_CONFIG, "", "", (), "2s"),
-            (_EXEC, "", "", "", (), "1s"),
+            (_EXEC, _MANIFEST_CONFIG, _ATTRIBUTE, _TABLE, _CLI, "5"),
+            (_EXEC, _MANIFEST_CONFIG, _ATTRIBUTE, _TABLE, (), "4"),
+            (_EXEC, _MANIFEST_CONFIG, _ATTRIBUTE, "", (), "3"),
+            (_EXEC, _MANIFEST_CONFIG, "", "", (), "2"),
+            (_EXEC, "", "", "", (), "1"),
         ],
         ids=["cli", "program-table", "config-attribute", "manifest", "exec-table"],
     )
@@ -341,7 +341,7 @@ class TestEngineSettingPaths:
         anchored.touch()
         entry = _entry(tmp_path, setting="trace-file")
 
-        assert _printed(entry, capsys) == _some(str(anchored))
+        assert _printed(entry, capsys) == _some(f'"{anchored}"')
 
 
 class TestEngineSettingFailures:
@@ -364,7 +364,7 @@ class TestEngineSettingFailures:
             ("[exec]\ntimeout = 'forever'\n", "", ""),
             ("", '\n[config]\ntimeout = "forever"\n', ""),
             ("[eng.run]\ntimeout = 'forever'\n", "", ""),
-            ("", "", '@config(config::timeout = Some("forever"))\n'),
+            ("", "", "@config(config::timeout = Some(0))\n"),
         ],
         ids=["exec-table", "manifest", "program-table", "config"],
     )
@@ -403,7 +403,7 @@ class TestEngineSettingFailures:
         self, tmp_path: Path, config_home: Callable[[str], None]
     ) -> None:
         config_home("")
-        entry = _entry(tmp_path, source_config='@config(config::timeout = Some("forever"))\n')
+        entry = _entry(tmp_path, source_config="@config(config::timeout = Some(0))\n")
 
         with pytest.raises(SystemExit) as exc_info:
             exec_program.run(

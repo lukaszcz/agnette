@@ -19,6 +19,6 @@ program def main(pretty: bool) -> unit =
   let count: int = agent.ask("Count them.", format)
   print(count + 1)
 
-  let timeout = Some("5s")
+  let timeout: Option[duration] = Some(5)
   let listing = exec("echo hi", timeout)
   print listing.stdout

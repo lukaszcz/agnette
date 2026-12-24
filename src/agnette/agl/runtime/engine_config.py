@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import TYPE_CHECKING, TypeAlias, cast
 
 from agnette.agent.spec import AGENT_SPECS
@@ -13,12 +14,14 @@ from agnette.agl.ir.reserved_nominals import AGENT_SANDBOX_MEMBERS
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.messages import invalid_value_message
-from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
+from agnette.agl.semantics.values import DecimalValue, IntValue, RecordValue
 from agnette.config.engine_keys import (
+    ENGINE_KEY_KINDS,
     ENGINE_KEYS,
     NON_NEGATIVE_ENGINE_KEYS,
+    OPTION_ENGINE_KEYS,
+    OPTION_KINDS,
     TEXT_OPTION_ENGINE_KEYS,
-    TEXT_OPTION_KINDS,
     EngineKeyKind,
 )
 
@@ -33,6 +36,7 @@ if TYPE_CHECKING:
     from agnette.agl.semantics.values import Value
     from agnette.agl.syntax.spans import SourceSpan
     from agnette.core.origin import HostValue
+    from agnette.core.parse import InvalidTimeoutError
 
 __all__ = [
     "AgentSandboxResolver",
@@ -53,6 +57,8 @@ __all__ = [
     "validate_engine_value",
 ]
 
+
+_KIND_BY_NAME = dict(ENGINE_KEY_KINDS)
 
 #: The configured ``[agent]`` sandbox mode of a resolved spec, on the standard identity.
 AgentSandboxResolver: TypeAlias = "Callable[[AgentSpec], Value | None]"
@@ -88,7 +94,7 @@ def _engine_key_shape(kind: EngineKeyKind) -> tuple[str, tuple[str, ...]] | None
         return ("Agent", tuple(AGENT_SPECS))
     if kind is EngineKeyKind.AGENT_SANDBOX:
         return ("AgentSandbox", AGENT_SANDBOX_MEMBERS)
-    if kind in TEXT_OPTION_KINDS:
+    if kind in OPTION_KINDS:
         return ("Option", ("None", "Some"))
     return None
 
@@ -164,7 +170,7 @@ def restamp_engine_setting(
 ) -> "Value":
     """Restamp *value* onto *to_table*'s identity when *key* is enum-backed.
 
-    An enum-backed engine key (``AGENT``/``AGENT_SANDBOX``/optional-string kind) carries the
+    An enum-backed engine key (``AGENT``/``AGENT_SANDBOX``/optional kind) carries the
     identity of whichever nominal table stamped it; every reader of such a
     value needs it in its own table's identity to recognize the value's
     members with :func:`~agnette.agl.ir.builtin_nominals.resolve_standard_member_name`
@@ -235,7 +241,7 @@ def engine_setting_params() -> "tuple[HostParamInfo, ...]":
                 spec.name,
                 ENGINE_KEY_TYPES[spec.name],
                 ProgramOptionSpec(name=spec.name, metavar=spec.metavar, doc=spec.doc),
-                config_option_text=spec.name in TEXT_OPTION_ENGINE_KEYS,
+                config_option_text=spec.name in OPTION_ENGINE_KEYS,
             )
             for spec in ENGINE_KEYS
         )
@@ -393,9 +399,37 @@ def decode_engine_raw(name: str, raw: object, decoder: "ParamDecoder") -> "Value
     for an ``Option`` setting), as the host-parameter surfaces produce it. *decoder* is the
     setting's (:func:`~agnette.agl.type_schema.engine_setting_decoders`).
     """
-    value = _decode_host_value(raw, decoder)
+    if _KIND_BY_NAME[name] is EngineKeyKind.OPTION_DURATION:
+        value = _decode_duration_option(raw, decoder)
+    else:
+        value = _decode_host_value(raw, decoder)
     _validate_host_engine_value(name, value)
     return value
+
+
+def _decode_duration_option(raw: object, decoder: "ParamDecoder") -> "Value":
+    """Decode an ``Option[duration]`` setting's raw value through *decoder*.
+
+    Text is read as a duration (:func:`~agnette.core.parse.read_duration`), else as the
+    ``decimal`` the type counts.
+    """
+    from agnette.agl.runtime.arguments import OptionSome
+    from agnette.core.parse import InvalidTimeoutError, read_duration
+
+    if not (isinstance(raw, OptionSome) and isinstance(raw.value, str)):
+        return _decode_host_value(raw, decoder)
+    try:
+        return _decode_host_value(OptionSome(read_duration(raw.value)), decoder)
+    except InvalidTimeoutError as error:
+        try:
+            return _decode_host_value(raw, decoder)
+        except ValueError:
+            raise ValueError(_timeout_problem(error)) from error
+
+
+def _timeout_problem(error: "InvalidTimeoutError") -> str:
+    """Return the reason alone, for a message that names the setting itself."""
+    return f"{error.problem}, got {error.value!r}"
 
 
 def _validate_host_engine_value(name: str, value: "Value") -> None:
@@ -419,30 +453,29 @@ class EngineRangeError(ValueError):
 def timeout_seconds(
     value: "Value | None", *, nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
 ) -> float | None:
-    """Return the seconds an ``Option[text]`` timeout *value* carries.
+    """Return the seconds an ``Option[duration]`` timeout *value* carries.
 
-    ``None`` for an absent value or the ``None`` member; raises ``ValueError`` for text
-    that is no positive duration. The one reading of a timeout, the ``timeout`` setting's
-    and an ``exec`` call option's alike. *nominals* is the table that stamped *value*'s
-    ``Option`` identity.
+    ``None`` for an absent value or the ``None`` member; raises ``InvalidTimeoutError``
+    for a duration no thread wait can take. The one reading of a timeout, the ``timeout``
+    setting's and an ``exec`` call option's alike. *nominals* is the table that stamped
+    *value*'s ``Option`` identity.
     """
-    from agnette.agl.runtime.option import option_text
-    from agnette.core.parse import parse_positive_timeout
+    from agnette.agl.runtime.option import option_payload
+    from agnette.core.parse import positive_timeout
 
     if not isinstance(value, RecordValue):
         return None
-    text = option_text(value, nominals=nominals)
-    return None if text is None else parse_positive_timeout(text)
+    seconds = option_payload(value, nominals=nominals)
+    return None if seconds is None else positive_timeout(cast(DecimalValue, seconds).value)
 
 
 def timeout_value(
     seconds: float, *, nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
 ) -> RecordValue:
-    """Return the ``Option[text]`` timeout value of *seconds*: :func:`timeout_seconds`'s inverse."""
+    """Return the timeout value of *seconds*: :func:`timeout_seconds`'s inverse."""
     from agnette.agl.runtime.option import some_value
-    from agnette.core.parse import format_timeout
 
-    return some_value(TextValue(format_timeout(seconds)), nominals=nominals)
+    return some_value(DecimalValue(Decimal(str(seconds))), nominals=nominals)
 
 
 def validate_engine_value(
@@ -465,12 +498,12 @@ def validate_engine_value(
         text = option_text(value, nominals=nominals)
         if text is not None and not text.strip():
             raise ValueError("must not be blank")
-        if name == "timeout":
-            from agnette.core.parse import InvalidTimeoutError
+    if name == "timeout":
+        from agnette.core.parse import InvalidTimeoutError
 
-            try:
-                timeout_seconds(value, nominals=nominals)
-            except InvalidTimeoutError as exc:
-                raise ValueError(f"{exc.problem}, got {exc.value!r}") from exc
+        try:
+            timeout_seconds(value, nominals=nominals)
+        except InvalidTimeoutError as exc:
+            raise ValueError(_timeout_problem(exc)) from exc
     if name in NON_NEGATIVE_ENGINE_KEYS and isinstance(value, IntValue) and value.value < 0:
         raise EngineRangeError(f"must not be negative, got {value.value}")

@@ -853,7 +853,7 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
                 "  @arg-pos command: text,\n"
                 "  @arg-named env: Environ = std/env::environ,\n"
                 "  @arg-named cwd: Option[path] = None,\n"
-                "  @arg-named timeout: Option[text] = std/config::timeout,\n"
+                "  @arg-named timeout: Option[duration] = std/config::timeout,\n"
                 "  @arg-named sandbox: Option[Sandbox] = None,\n"
                 '  @arg-named format: text = "",\n'
                 "  @arg-named strict-json: bool = false,\n"

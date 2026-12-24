@@ -454,7 +454,7 @@ def refine(@param steps: int = 4) -> int = steps
   Debug::verbose = true,
   refine::steps = 8,
   main::count = 3,
-  config::timeout = Some("30m"),
+  config::timeout = Some(1800),
   log::level = log::Level::Debug,
 )
 program def main(count: int) -> unit =

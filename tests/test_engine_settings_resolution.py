@@ -7,6 +7,8 @@ those tiers.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 from agnette.agl.diagnostics import Diagnostic, configured_diagnostics
@@ -26,7 +28,7 @@ from agnette.agl.runtime.engine_config import (
 )
 from agnette.agl.runtime.option import none_value, some_value
 from agnette.agl.runtime.param_resolution import resolve_host_params
-from agnette.agl.semantics.values import BoolValue, TextValue, Value
+from agnette.agl.semantics.values import BoolValue, DecimalValue, TextValue, Value
 from agnette.agl.standard_decoders import StandardEngineDecoders
 from agnette.agl.type_schema import engine_setting_decoders
 from agnette.agm.cli_support.engine_seeds import (
@@ -157,15 +159,15 @@ class TestTimeoutSeconds:
         assert timeout_seconds(none_value(nominals=NO_BUILTIN_DECLARATIONS)) is None
 
     def test_a_duration_is_read_in_seconds(self) -> None:
-        value = some_value(TextValue("5m"), nominals=NO_BUILTIN_DECLARATIONS)
+        value = some_value(DecimalValue(Decimal("300")), nominals=NO_BUILTIN_DECLARATIONS)
 
         assert timeout_seconds(value) == 300.0
 
     def test_seconds_round_trip_through_the_setting_value(self) -> None:
         assert timeout_seconds(timeout_value(1.5)) == 1.5
 
-    def test_text_that_is_no_positive_duration_is_rejected(self) -> None:
-        value = some_value(TextValue("0s"), nominals=NO_BUILTIN_DECLARATIONS)
+    def test_seconds_that_are_no_positive_duration_are_rejected(self) -> None:
+        value = some_value(DecimalValue(Decimal(0)), nominals=NO_BUILTIN_DECLARATIONS)
 
         with pytest.raises(ValueError):
             timeout_seconds(value)

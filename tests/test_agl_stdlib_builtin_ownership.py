@@ -65,7 +65,7 @@ _MODULES: dict[str, str] = {
         'builtin var agent: Agent = AgentClaude("sonnet")\n'
         "builtin var sandbox: AgentSandbox = Disabled\n"
         "builtin var strict-json: bool = false\n"
-        "builtin var timeout: Option[text] = None\n"
+        "builtin var timeout: Option[decimal] = None\n"
         "builtin var trace: bool = false\n"
         "builtin var trace-file: Option[text] = None\n"
     ),

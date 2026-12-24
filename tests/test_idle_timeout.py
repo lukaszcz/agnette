@@ -10,60 +10,37 @@ import pytest
 
 from agnette.core.parse import (
     parse_positive_timeout,
-    parse_timeout,
     positive_timeout,
     read_duration,
 )
 from agnette.core.process import run_capture_result
 
 # ---------------------------------------------------------------------------
-# parse_timeout
+# durations
 # ---------------------------------------------------------------------------
-
-
-class TestParseTimeout:
-    def test_plain_integer_is_seconds(self) -> None:
-        assert parse_timeout("30") == 30.0
-
-    def test_seconds_suffix(self) -> None:
-        assert parse_timeout("30s") == 30.0
-
-    def test_minutes_suffix(self) -> None:
-        assert parse_timeout("10m") == 600.0
-
-    def test_hours_suffix(self) -> None:
-        assert parse_timeout("2h") == 7200.0
-
-    def test_fractional_value(self) -> None:
-        assert parse_timeout("1.5m") == 90.0
-
-    def test_whitespace_is_stripped(self) -> None:
-        assert parse_timeout("  5m  ") == 300.0
-
-    def test_invalid_format_raises(self) -> None:
-        with pytest.raises(ValueError, match="invalid timeout 'abc': expected .*10m"):
-            parse_timeout("abc")
-
-    def test_empty_raises(self) -> None:
-        with pytest.raises(ValueError, match="invalid timeout ''"):
-            parse_timeout("")
-
-    def test_zero_value(self) -> None:
-        assert parse_timeout("0") == 0.0
-
-    def test_zero_with_suffix(self) -> None:
-        assert parse_timeout("0h") == 0.0
 
 
 class TestReadDuration:
     @pytest.mark.parametrize(
         ("value", "seconds"),
-        [("0.1s", "0.1"), ("1.5h", "5400"), ("0.1m", "6"), (" 30 ", "30")],
+        [
+            ("30", "30"),
+            ("30s", "30"),
+            ("10m", "600"),
+            ("2h", "7200"),
+            ("0.1s", "0.1"),
+            ("1.5h", "5400"),
+            ("0.1m", "6"),
+            ("  5m  ", "300"),
+            (" 30 ", "30"),
+            ("0", "0"),
+            ("0h", "0"),
+        ],
     )
     def test_seconds_are_exact(self, value: str, seconds: str) -> None:
         assert read_duration(value) == Decimal(seconds)
 
-    @pytest.mark.parametrize("value", ["soon", "-5", ".5", "1e3", "5M"])
+    @pytest.mark.parametrize("value", ["soon", "", "-5", ".5", "1e3", "5M"])
     def test_other_text_is_no_duration(self, value: str) -> None:
         with pytest.raises(ValueError, match="expected a number"):
             read_duration(value)

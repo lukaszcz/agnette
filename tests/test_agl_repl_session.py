@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Iterator, Mapping
+from decimal import Decimal
 from pathlib import Path
 from shutil import copyfile
 from unittest.mock import patch
@@ -63,6 +64,7 @@ from agnette.agl.semantics.values import (
     UNIT_VALUE,
     ArrayValue,
     BoolValue,
+    DecimalValue,
     IntValue,
     JsonValue,
     RecordValue,
@@ -389,11 +391,11 @@ class TestPersistence:
             "import std/config\n"
             "case std/config::timeout of\n"
             "  | Some(value) => value\n"
-            '  | None => "disabled"\n'
+            "  | None => 0\n"
         )
 
         assert result.ok, result.diagnostics
-        assert result.value == TextValue("2.0s")
+        assert result.value == DecimalValue(Decimal("2"))
 
     def test_method_declared_after_its_type_is_callable_in_a_later_entry(self) -> None:
         session = open_session()
@@ -9449,7 +9451,7 @@ class TestImports:
             'builtin var agent: Agent = AgentCommand("runner")\n'
             "builtin var sandbox: AgentSandbox = Disabled\n"
             "builtin var parse-error-retries: int = 4\n"
-            'builtin var timeout: Option[text] = Some("not-a-timeout")\n',
+            "builtin var timeout: Option[decimal] = Some(0)\n",
             encoding="utf-8",
         )
         session = ReplSession(stdlib_root=tmp_path)
@@ -9463,7 +9465,7 @@ class TestImports:
             'builtin var agent: Agent = AgentCommand("runner")\n'
             "builtin var sandbox: AgentSandbox = Disabled\n"
             "builtin var parse-error-retries: int = 4\n"
-            'builtin var timeout: Option[text] = Some("2s")\n',
+            "builtin var timeout: Option[decimal] = Some(2)\n",
             encoding="utf-8",
         )
         succeeded = session.eval_entry("import std/config\nlet fresh = 2")

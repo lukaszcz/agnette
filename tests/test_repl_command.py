@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 
@@ -37,6 +38,7 @@ import agnette.agm.commands.repl as repl_command
 from agnette.agent.spec import AgentPi, AgentSpec, PermissionMode
 from agnette.agl.repl import ReplSession
 from agnette.agl.runtime.sessions import SessionSnapshot
+from agnette.agl.semantics.values import DecimalValue
 from agnette.agm.cli_support.args import ReplArgs
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.stdlib import StdlibSelection
@@ -815,7 +817,7 @@ class TestReplRun:
         fake_plain_console: list[dict[str, object]],
     ) -> None:
         """``:reset`` clears the cached stdlib, but the config-seeded timeout reapplies."""
-        from agnette.agl.semantics.values import RecordValue, TextValue
+        from agnette.agl.semantics.values import RecordValue
 
         home = _isolated_home(monkeypatch, tmp_path)
         agm_dir = home / ".agm"
@@ -831,7 +833,7 @@ class TestReplRun:
         result = session.eval_entry("import std/config\nstd/config::timeout")
         assert result.ok
         assert isinstance(result.value, RecordValue)
-        assert result.value.fields["value"] == TextValue("30s")
+        assert result.value.fields["value"] == DecimalValue(Decimal("30"))
 
     def test_undeclared_exec_keys_warn_once(
         self,
@@ -856,8 +858,8 @@ class TestReplRun:
     @pytest.mark.parametrize(
         ("args", "expected_seed", "expected_seconds"),
         [
-            (_args(), "30s", 30.0),
-            (_args(timeout="5s"), "5s", 5.0),
+            (_args(), "30", 30.0),
+            (_args(timeout="5s"), "5", 5.0),
             (_args(no_timeout=True), None, None),
         ],
     )
@@ -871,7 +873,7 @@ class TestReplRun:
         expected_seconds: float | None,
     ) -> None:
         """``--timeout``/``--no-timeout`` set the readable setting and every consumer's timeout."""
-        from agnette.agl.semantics.values import RecordValue, TextValue
+        from agnette.agl.semantics.values import RecordValue
 
         home = _isolated_home(monkeypatch, tmp_path)
         (home / ".agm").mkdir()
@@ -894,7 +896,7 @@ class TestReplRun:
         if expected_seed is None:
             assert result.value.fields == {}
         else:
-            assert result.value.fields["value"] == TextValue(expected_seed)
+            assert result.value.fields["value"] == DecimalValue(Decimal(expected_seed))
         assert idle_timeouts == [expected_seconds]
 
     def test_exec_config_seeds_each_configured_engine_setting(
@@ -903,7 +905,7 @@ class TestReplRun:
         tmp_path: Path,
         fake_plain_console: list[dict[str, object]],
     ) -> None:
-        from agnette.agl.semantics.values import BoolValue, RecordValue, TextValue
+        from agnette.agl.semantics.values import BoolValue, RecordValue
 
         home = _isolated_home(monkeypatch, tmp_path)
         agm_dir = home / ".agm"
@@ -922,7 +924,7 @@ class TestReplRun:
         assert _setting(fake_plain_console, "strict-json") == BoolValue(True)
         timeout = _setting(fake_plain_console, "timeout")
         assert isinstance(timeout, RecordValue)
-        assert timeout.fields == {"value": TextValue("2s")}
+        assert timeout.fields == {"value": DecimalValue(Decimal("2"))}
         assert _setting(fake_plain_console, "trace") == BoolValue(True)
         trace_file = _setting(fake_plain_console, "trace-file")
         assert isinstance(trace_file, RecordValue)
@@ -1258,7 +1260,7 @@ class TestReplRun:
         tmp_path: Path,
         fake_plain_console: list[dict[str, object]],
     ) -> None:
-        from agnette.agl.semantics.values import RecordValue, TextValue
+        from agnette.agl.semantics.values import RecordValue
 
         home = _isolated_home(monkeypatch, tmp_path)
         agm_dir = home / ".agm"
@@ -1274,7 +1276,7 @@ class TestReplRun:
 
         assert result.ok
         assert isinstance(result.value, RecordValue)
-        assert result.value.fields["value"] == TextValue("0.0000001s")
+        assert result.value.fields["value"] == DecimalValue(Decimal("0.0000001"))
 
     def test_string_timeout_in_config_accepted(
         self,

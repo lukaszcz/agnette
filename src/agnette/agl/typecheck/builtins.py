@@ -23,6 +23,7 @@ from agnette.agl.semantics.analyses import nominal_references
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import DeclId, TypeDef, parse_classification
 from agnette.agl.semantics.types import (
+    BUILTIN_ALIAS_TYPES,
     BoolType,
     CastKind,
     CastSpec,
@@ -1027,14 +1028,12 @@ class BuiltinCallChecker:
             self._ctx._assert_assignable_from(
                 actual, env_type, named["env"].span, named["env"].value
             )
-        option_text = self._standard_option_text_type()
-        for name in ("cwd", "timeout"):
+        for name, inner in (("cwd", TextType()), ("timeout", BUILTIN_ALIAS_TYPES["duration"])):
             if name not in named:
                 continue
-            actual = self._ctx._check_expr(named[name].value, expected=option_text)
-            self._ctx._assert_assignable_from(
-                actual, option_text, named[name].span, named[name].value
-            )
+            expected = self._ctx._env.type_table.option_handle(inner, standard=True)
+            actual = self._ctx._check_expr(named[name].value, expected=expected)
+            self._ctx._assert_assignable_from(actual, expected, named[name].span, named[name].value)
         if "sandbox" in named:
             sandbox_type = self._ctx._env.type_table.option_handle(
                 self.contract_type("Sandbox"), standard=True
@@ -1058,10 +1057,6 @@ class BuiltinCallChecker:
                 option = named[name]
                 actual = self._ctx._check_expr(option.value, expected=expected)
                 self._ctx._assert_assignable_from(actual, expected, option.span, option.value)
-
-    def _standard_option_text_type(self) -> EnumType:
-        """Return the loaded ``std/option::Option[text]`` handle when present."""
-        return self._ctx._env.type_table.option_handle(TextType(), standard=True)
 
     def contract_type(self, name: str) -> RecordType | EnumType | ExceptionType:
         """Return the type this program's own ``builtin`` declaration of *name* names.

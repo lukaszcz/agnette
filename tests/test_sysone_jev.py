@@ -23,7 +23,7 @@ from agnette.agm.cli_support.program_options import (
     ProgramCommand,
     build_program_command,
 )
-from agnette.core.parse import parse_timeout
+from agnette.core.parse import read_duration
 from tests._agl_helpers import NONE_FIELD, prepare_inline_code, run_inline_code, some_field
 from tests._jev_helpers import (
     JEV_MODULE,
@@ -887,7 +887,7 @@ def test_a_timeout_error_reports_the_request_timeout_as_duration_text(
     result, _ = _run_jev(monkeypatch, [{"fail": "timeout"}], body)
 
     assert result.error is not None
-    assert parse_timeout(str(result.error.fields["timeout"])) == 120.0
+    assert read_duration(str(result.error.fields["timeout"])) == 120.0
 
 
 @pytest.mark.parametrize(

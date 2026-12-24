@@ -6,6 +6,7 @@ import std/option::Option
 import std/path::path
 import std/sandbox::Sandbox
 import std/text::{join, ++}
+import std/time::duration
 import std/value::Decodable
 
 builtin
@@ -39,7 +40,7 @@ builtin def exec[T]{Decodable[T]}(
   @arg-pos command: text,
   @arg-named env: Environ = std/env::environ,
   @arg-named cwd: Option[path] = None,
-  @arg-named timeout: Option[text] = std/config::timeout,
+  @arg-named timeout: Option[duration] = std/config::timeout,
   @arg-named sandbox: Option[Sandbox] = None,
   @arg-named format: text = "",
   @arg-named strict-json: bool = false,

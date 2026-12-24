@@ -15,6 +15,7 @@ Agents are always mocked — no real agent is ever run.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from shutil import copyfile
 from unittest.mock import patch
@@ -24,7 +25,14 @@ import pytest
 from agnette.agl.repl import ReplSession
 from agnette.agl.runtime.host_settings import HostSettingsPolicy
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
-from agnette.agl.semantics.values import BoolValue, IntValue, RecordValue, TextValue, Value
+from agnette.agl.semantics.values import (
+    BoolValue,
+    DecimalValue,
+    IntValue,
+    RecordValue,
+    TextValue,
+    Value,
+)
 from agnette.core.process import ProcessCaptureResult
 from tests._agl_helpers import (
     agent_value,
@@ -59,7 +67,7 @@ def _copy_core_and_option(directory: Path) -> None:
     config = config_path.read_text(encoding="utf-8")
     additions = ""
     if "builtin var timeout" not in config:
-        additions += "builtin var timeout: Option[text] = Option[text]::None\n"
+        additions += "builtin var timeout: Option[decimal] = Option[decimal]::None\n"
     if "builtin var agent" not in config:
         additions += 'builtin var agent: Agent = AgentCommand("runner")\n'
     if "builtin var sandbox" not in config:
@@ -140,7 +148,9 @@ def _assert_setting(session: ReplSession, key: str, expected: object) -> None:
 
 _PERSISTED_WRITES = [
     pytest.param("strict-json", "true", BoolValue(True), id="strict-json"),
-    pytest.param("timeout", 'Some("45s")', ("Some", "value", TextValue("45s")), id="timeout"),
+    pytest.param(
+        "timeout", "Some(45)", ("Some", "value", DecimalValue(Decimal("45"))), id="timeout"
+    ),
     pytest.param("trace", "true", BoolValue(True), id="trace"),
     pytest.param(
         "trace-file",
@@ -184,7 +194,7 @@ class TestRuntimeLiveEffectCarryForward:
     def test_timeout_write_retains_the_live_shell_exec_timeout(self) -> None:
         s = _session()
         _ok(s, "import std/config")
-        _ok(s, 'std/config::timeout := Some("45s")')
+        _ok(s, "std/config::timeout := Some(45)")
         _ok(s, "let unrelated = 1")
         # The written timeout is retained as the live shell-exec timeout.
         assert _live_exec_timeout(s) == 45.0
@@ -262,14 +272,14 @@ class TestDefaultsAndSeeding:
 
         value = _read(s, "timeout")
         assert isinstance(value, RecordValue)
-        assert value.fields["value"] == TextValue("0.0000001s")
+        assert value.fields["value"] == DecimalValue(Decimal("0.0000001"))
         _ok(s, "std/config::timeout := std/config::timeout")
         assert _live_exec_timeout(s) == 0.0000001
 
         s.reset()
         value = _ok(s, "import std/config\nstd/config::timeout").value
         assert isinstance(value, RecordValue)
-        assert value.fields["value"] == TextValue("0.0000001s")
+        assert value.fields["value"] == DecimalValue(Decimal("0.0000001"))
 
 
 def _host_seeded_session(
@@ -328,7 +338,7 @@ def declared_defaults_stdlib(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "import std/prelude::*\n"
         'builtin var agent: Agent = AgentCommand("declared")\n'
         "builtin var strict-json: bool = true\n"
-        'builtin var timeout: Option[text] = Option[text]::Some("2s")\n'
+        "builtin var timeout: Option[decimal] = Option[decimal]::Some(2)\n"
         "builtin var trace: bool = true\n"
         'builtin var trace-file: Option[text] = Option[text]::Some("declared.jsonl")\n'
         "builtin var debug: bool = true\n"
@@ -343,8 +353,8 @@ _HOST_SEED_PRECEDENCE = [
     pytest.param(
         {"timeout": "3s"},
         "timeout",
-        'Some("99s")',
-        ("Some", "value", TextValue("3s")),
+        "Some(99)",
+        ("Some", "value", DecimalValue(Decimal("3"))),
         id="timeout",
     ),
     pytest.param({"trace": True}, "trace", "false", BoolValue(True), id="trace"),
@@ -398,10 +408,10 @@ class TestResetHostSeedPrecedence:
         # ``shell_exec_timeout`` driver argument instead.
         s = _session(shell_exec_timeout=0.0000001)
         _ok(s, "import std/config")
-        _ok(s, 'std/config::timeout := Some("99s")')
+        _ok(s, "std/config::timeout := Some(99)")
         s.reset()
         _ok(s, "import std/config")
-        _assert_setting(s, "timeout", ("Some", "value", TextValue("0.0000001s")))
+        _assert_setting(s, "timeout", ("Some", "value", DecimalValue(Decimal("0.0000001"))))
         assert _live_exec_timeout(s) == 0.0000001
 
 
@@ -471,7 +481,9 @@ class TestSeedGovernsRuntimeEffectOverDriverArgument:
 
 _DECLARED_DEFAULT_PRECEDENCE = [
     pytest.param("strict-json", "false", BoolValue(True), id="strict-json"),
-    pytest.param("timeout", 'Some("99s")', ("Some", "value", TextValue("2s")), id="timeout"),
+    pytest.param(
+        "timeout", "Some(99)", ("Some", "value", DecimalValue(Decimal("2"))), id="timeout"
+    ),
     pytest.param("trace", "false", BoolValue(True), id="trace"),
     pytest.param(
         "trace-file",
@@ -542,13 +554,13 @@ class TestResetSeedWinsOverDriverArgument:
             engine_base=engine_config_values({"timeout": "5s"}),
         )
         _ok(s, "import std/config")
-        _ok(s, 'std/config::timeout := Some("99s")')
+        _ok(s, "std/config::timeout := Some(99)")
         s.reset()
         assert _live_exec_timeout(s) == 5.0
         _ok(s, "import std/config")
         value = _read(s, "timeout")
         assert isinstance(value, RecordValue)
-        assert value.fields["value"] == TextValue("5s")
+        assert value.fields["value"] == DecimalValue(Decimal("5"))
 
     def test_timeout_seeded_as_none_disables_the_timeout_across_reset(self) -> None:
         # An empty ``Option`` is an explicit "no timeout" control, so it must
@@ -560,7 +572,7 @@ class TestResetSeedWinsOverDriverArgument:
         )
         _ok(s, "import std/config")
         assert _live_exec_timeout(s) is None
-        _ok(s, 'std/config::timeout := Some("99s")')
+        _ok(s, "std/config::timeout := Some(99)")
         s.reset()
         assert _live_exec_timeout(s) is None
         _ok(s, "import std/config")
@@ -590,7 +602,7 @@ class TestResetRestoresMixedSeedOrigins:
         _ok(s, "import std/config")
         # trace-file's declared default is now learned from source (recorded
         # into the seed); write over both keys before resetting.
-        _ok(s, 'std/config::timeout := Some("9s")')
+        _ok(s, "std/config::timeout := Some(9)")
         _ok(s, 'std/config::trace-file := Some("written.jsonl")')
         s.reset()
 
@@ -657,7 +669,7 @@ def test_reset_uses_declared_live_engine_defaults(declared_defaults_stdlib: Path
     """Reset reapplies the declared strict-json parsing and exec timeout to later entries."""
     session = _session(stdlib_root=declared_defaults_stdlib, agent_dispatcher=_FencedAgent())
     _ok(session, "import std/config")
-    _ok(session, 'std/config::strict-json := false\nstd/config::timeout := Some("9s")')
+    _ok(session, "std/config::strict-json := false\nstd/config::timeout := Some(9)")
     assert _live_exec_timeout(session) == 9.0
     assert _ok(session, 'let lenient: int = ask """how many"""').value == IntValue(42)
 

@@ -13,6 +13,7 @@ from types import MappingProxyType
 from agnette.agl.semantics.types import (
     BUILTIN_ALIAS_TYPES,
     BUILTIN_PRELUDE_TYPES,
+    DURATION_TYPE_NAME,
     OPTION_TEXT_TYPE,
     PATH_TYPE_NAME,
     BoolType,
@@ -33,6 +34,7 @@ _TYPE_BY_KIND: dict[EngineKeyKind, Type] = {
     EngineKeyKind.TEXT: TextType(),
     EngineKeyKind.OPTION_TEXT: OPTION_TEXT_TYPE,
     EngineKeyKind.OPTION_PATH: standard_option_type(BUILTIN_ALIAS_TYPES[PATH_TYPE_NAME]),
+    EngineKeyKind.OPTION_DURATION: standard_option_type(BUILTIN_ALIAS_TYPES[DURATION_TYPE_NAME]),
     EngineKeyKind.AGENT: BUILTIN_PRELUDE_TYPES["Agent"],
     EngineKeyKind.AGENT_SANDBOX: BUILTIN_PRELUDE_TYPES["AgentSandbox"],
 }

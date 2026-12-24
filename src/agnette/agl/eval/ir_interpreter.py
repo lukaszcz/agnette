@@ -663,7 +663,7 @@ class IrInterpreter:
 
     @property
     def timeout_setting(self) -> RecordValue:
-        """Current raw ``Option[text]`` timeout value, in reserved fallback identity.
+        """Current ``Option[duration]`` timeout value, in reserved fallback identity.
 
         A host that persists this past the run that produced it (the REPL)
         needs it recognizable once this run's own compiled program is gone --

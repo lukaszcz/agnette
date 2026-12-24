@@ -66,12 +66,12 @@ def test_a_call_records_every_operand_of_exec(tmp_path: Path) -> None:
     body = f"""let calls = fake-exec(fn(_) => ExecResult("", 0, "", false))
 let limits = Sandbox(memory = Some("1G"), swap = None, settings = Some("s.json"), patch = false)
 exec::[unit]("make", env = std/env::Environ({{"A": "b"}}), cwd = Some("sub"),
-  timeout = Some("1.5m"), sandbox = Some(limits))
+  timeout = Some(1.5 * 60), sandbox = Some(limits))
 let call = calls.all()[0]
 assert-eq(call.command, "make")
 assert-eq(call.cwd, "{tmp_path}/sub")
 assert-eq(call.env, {{"A": "b"}})
-assert-eq(call.timeout, Some(90.0))
+assert-eq(call.timeout, Some(90))
 assert(call.sandbox is Some)
 let recorded = call.sandbox.unwrap()
 assert(recorded.memory is Some)
@@ -263,7 +263,7 @@ let out: text = exec("printenv A; pwd -P",
 assert(out.starts-with("forwarded\\n") and out.ends-with("/sub"))
 let kept: text = exec "faked"
 assert-eq(kept, "faked")
-let late = raised(fn() => exec("sleep 30", timeout = Some("0.05")))
+let late = raised(fn() => exec("sleep 30", timeout = Some(0.05)))
 assert(late is ExecError)
 assert-eq(calls.size(), 3)
 """

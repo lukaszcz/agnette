@@ -20,6 +20,7 @@ import agnette.vcs.git as git_helpers
 from agnette.agm.project.dependency_checkout import main_dep_repo
 from agnette.config.context import current_config_context
 from agnette.config.general import load_run_config
+from agnette.core.parse import duration_candidates
 from agnette.core.path import path_candidates
 
 if TYPE_CHECKING:
@@ -628,11 +629,15 @@ def _program_value_completer(
 
 
 def _value_candidates(param: ProgramParamInfo | HostParamInfo, incomplete: str) -> list[str]:
-    """Complete *incomplete* as a value of *param*: paths, or its enum spellings."""
-    from agnette.agl.semantics.types import is_path_type
+    """Complete *incomplete* as a value of *param*: paths, setting durations, enum spellings."""
+    from agnette.agl.runtime.types import HostParamInfo, HostParamKind
+    from agnette.agl.semantics.types import is_duration_type, is_path_type
 
     if is_path_type(param.type):
         return path_candidates(incomplete)
+    setting = isinstance(param, HostParamInfo) and param.kind is HostParamKind.ENGINE
+    if setting and is_duration_type(param.type):
+        return duration_candidates(incomplete)
     return [value for value in param.enum_values if value.startswith(incomplete)]
 
 
@@ -642,8 +647,9 @@ def program_value_completion_options(program_command: ProgramCommand | None) -> 
     Click decides which parameter an incomplete value belongs to — after
     ``--flag``, ``-x``, or as ``--flag=`` — from the completing command's own
     parameters, so each program flag that takes a value is mirrored by one. A
-    ``path`` parameter completes filesystem paths; an enum parameter completes
-    its value-syntax spellings; other values complete nothing.
+    ``path`` parameter completes filesystem paths, a ``duration`` setting its
+    units, an enum parameter its value-syntax spellings; other values complete
+    nothing.
     """
     if program_command is None:
         return []

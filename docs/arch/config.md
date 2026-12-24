@@ -31,7 +31,7 @@ An engine setting takes no `@opt-env` or `@inherit`, and a source write to one o
 
 Each concern has one owner:
 
-- **Engine-key catalog** (`config/engine_keys.py`) — the pure schema of engine settings; their host parameters, the checker, IR validation, and the evaluator all derive from it.
+- **Engine-key catalog** (`config/engine_keys.py`) — the pure schema of engine settings; their host parameters, the checker, IR validation, and the evaluator all derive from it. Text of a duration setting is read by `core/parse.py`.
 - **Routes** (`config/qualified_keys.py`) — a declaration's table paths and specificity tiers, and the rule telling a nested route table from a table-valued setting.
 - **Claims index** (`config/claims.py`) — `table → leaf → claimants` over the program, declaration, and manifest routes. One scan of the leaves actually set yields the values, the ambiguity errors, and the undeclared-key warnings.
 - **Resolver** (`host_params/config.py`) — resolves every host parameter kind and feeds the tiers, each value with its origin (`core/origin.py:ValueOrigin`: command line, environment, or config with the setting file's directory), to preflight ([agl/hosting.md](agl/hosting.md)); the REPL, having no program, resolves engine settings through the same path. `host_params/inherit.py` resolves `@inherit` addresses against the commands registered by mounted packages; inheritance is not transitive.

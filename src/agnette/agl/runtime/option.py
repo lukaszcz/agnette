@@ -38,8 +38,14 @@ def optional_value(value: Value | None, *, nominals: BuiltinNominals) -> RecordV
     return none_value(nominals=nominals) if value is None else some_value(value, nominals=nominals)
 
 
-def option_text(value: RecordValue, *, nominals: BuiltinNominals) -> str | None:
-    """Return the text an ``Option[text]`` member record carries, or ``None``."""
+def option_payload(value: RecordValue, *, nominals: BuiltinNominals) -> Value | None:
+    """Return the value an ``Option`` member record carries, or ``None``."""
     if resolve_standard_member_name(value.nominal, "Option", ("Some",), nominals) is None:
         return None
-    return cast(TextValue, value.fields["value"]).value
+    return value.fields["value"]
+
+
+def option_text(value: RecordValue, *, nominals: BuiltinNominals) -> str | None:
+    """Return the text an ``Option[text]`` member record carries, or ``None``."""
+    payload = option_payload(value, nominals=nominals)
+    return None if payload is None else cast(TextValue, payload).value

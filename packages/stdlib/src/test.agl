@@ -10,6 +10,7 @@ import std/path
 import std/path::path
 import std/sandbox::Sandbox
 import std/text
+import std/time::duration
 import std/value
 export std/errors::{BlockedEffectError}
 
@@ -51,8 +52,8 @@ record ShellCall
   @doc("The directory the command would run in.")
   cwd: path
   env: dict[text, text]
-  @doc("The idle timeout in seconds.")
-  timeout: Option[decimal]
+  @doc("The idle timeout.")
+  timeout: Option[duration]
   sandbox: Option[Sandbox]
 
 @doc("""
@@ -62,11 +63,10 @@ record ShellCall
   do. Raises `OutsideTestError` outside `agm test`.
 """)
 def ShellCall::run(self) -> ExecResult =
-  let timeout = self.timeout.map(fn(seconds) => "%{seconds}s")
   TestInternals::suspended(
     "shell",
     fn() =>
-      exec(self.command, env = Environ(self.env), cwd = Some(self.cwd), timeout = timeout,
+      exec(self.command, env = Environ(self.env), cwd = Some(self.cwd), timeout = self.timeout,
         sandbox = self.sandbox))
 
 @doc("Raise `AssertionError` with `message` unless `condition` holds.")
@@ -111,7 +111,7 @@ scope TestInternals
 
   @doc("Record a shell command and answer it with `reply`, given the command and its index.")
   def call-shell(log: text, reply: (ShellCall, int) -> ExecResult, command: text,
-      cwd: Option[path], env: dict[text, text], timeout: Option[decimal],
+      cwd: Option[path], env: dict[text, text], timeout: Option[duration],
       sandbox: Option[Sandbox]) -> ExecResult =
     let directory = case cwd of
       | Some(value) =>

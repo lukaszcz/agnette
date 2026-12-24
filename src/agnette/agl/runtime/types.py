@@ -127,10 +127,10 @@ class HostParamInfo:
                         ``None`` when it has none (always, for an engine setting).
     ``inherit``      — the ``@inherit`` addresses, in written order (none for an
                         engine setting).
-    ``config_option_text`` — whether a configured value reads as an optional string
+    ``config_option_text`` — whether a configured value reads as optional text
                         (:func:`~agnette.core.parse.normalize_option_text`): a blank string or
                         non-positive number is none, a positive number its text; set for the
-                        optional-string engine settings.
+                        optional engine settings.
 
     Built only by the per-kind factories, which derive ``key`` from the
     identity fields; a new kind adds its own factory.

@@ -35,7 +35,7 @@ exec[T]{Decodable[T]}(
   @arg-pos command: text,
   env: Environ = std/env::environ,
   cwd: Option[path] = None,
-  timeout: Option[text] = std/config::timeout,
+  timeout: Option[duration] = std/config::timeout,
   sandbox: Option[Sandbox] = None,
   format: text = "",
   strict-json: bool = false,
@@ -53,12 +53,11 @@ See [Named parameters](#named-parameters) for the parsing options.
 - **`cwd`** is the working directory the command runs in; `None` means the
   process working directory.
 - **`timeout`** is an idle timeout: the command is terminated once it has
-  written no output for that long. The text is a positive number of seconds
-  with an optional `s`, `m`, or `h` suffix (`Some("90")`, `Some("10m")`); any
-  other text, a duration of zero (`Some("0")`) or one too long for the host to
-  wait included, raises `TypeError` at the call, before the command is
-  spawned. `None` means no timeout; when omitted, the `std/config::timeout`
-  setting applies.
+  written no output for that long. It is a [`duration`](types.md), a number of
+  seconds (`Some(90)`, or `Some(10 * minute)` with `std/time::minute`
+  imported). A duration of zero or less, or one too long for the host to wait,
+  raises `TypeError` at the call, before the command is spawned. `None` means
+  no timeout; when omitted, the `std/config::timeout` setting applies.
 - **`sandbox`** is a `Sandbox` record ([Types](types.md#sandbox)) naming
   resource limits, or `None` for an unsandboxed run.
 
@@ -87,7 +86,7 @@ program def main() -> unit =
   let suite: text = exec(
     "make integration-test",
     sandbox = Some(Sandbox(memory = Some("8G"))),
-    timeout = Some("30m"),
+    timeout = Some(1800),
   )
 ```
 

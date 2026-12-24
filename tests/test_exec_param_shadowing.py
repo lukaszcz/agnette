@@ -292,7 +292,7 @@ class TestEngineSettingShadowing:
 
         assert self._lines(capsys, entry, "--std.config.timeout", "5s") == [
             "dflt",
-            'Option::Some(value = "5s")',
+            "Option::Some(value = 5)",
         ]
         assert self._lines(capsys, entry, "--no-std.config.timeout") == ["dflt", "Option::None"]
 
@@ -324,7 +324,7 @@ class TestEngineSettingShadowing:
         config_home('[exec]\ntimeout = "9s"\n')
         entry = _engine_entry(tmp_path)
 
-        assert self._lines(capsys, entry) == ["dflt", 'Option::Some(value = "9s")']
+        assert self._lines(capsys, entry) == ["dflt", "Option::Some(value = 9)"]
 
     def test_the_program_table_feeds_the_argument_not_the_engine_setting(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], config_home: Callable[[str], None]
@@ -343,9 +343,9 @@ class TestEngineSettingShadowing:
             "import std/config\nprogram def main() -> unit =\n  print std/config::timeout\n",
         )
 
-        assert self._lines(capsys, entry, "--timeout", "5s") == ['Option::Some(value = "5s")']
+        assert self._lines(capsys, entry, "--timeout", "5s") == ["Option::Some(value = 5)"]
         assert self._lines(capsys, entry, "--no-timeout") == ["Option::None"]
-        assert self._lines(capsys, entry) == ['Option::Some(value = "9s")']
+        assert self._lines(capsys, entry) == ["Option::Some(value = 9)"]
 
     def test_a_negated_boolean_engine_flag_sets_the_engine_setting(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], config_home: Callable[[str], None]

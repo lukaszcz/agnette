@@ -8,12 +8,13 @@ from threading import TIMEOUT_MAX
 
 from agnette.util.decimal import AGL_DECIMAL_CONTEXT, decimal_in_range
 
-_UNIT_SECONDS = {"m": 60, "h": 3600}
+_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
+_DURATION = re.compile(rf"(\d+(?:\.\d+)?)({'|'.join(_UNIT_SECONDS)})?")
 _TOO_LONG = "duration is too long"
 
 
 def format_timeout(seconds: float | decimal.Decimal) -> str:
-    """Render parsed seconds in syntax accepted by :func:`parse_timeout`."""
+    """Render parsed seconds in syntax accepted by :func:`read_duration`."""
     return f"{format(decimal.Decimal(str(seconds)), 'f')}s"
 
 
@@ -22,7 +23,7 @@ def normalize_option_text(value: object) -> str | None:
 
     A non-blank string passes through verbatim; a positive number becomes its
     text (``60`` -> ``"60"``); a blank string, a non-positive number, or anything
-    else is none. The one reading of a configured ``Option[text]`` setting
+    else is none. The one reading of a configured optional setting
     (``timeout``, ``trace-file``): config files and package manifests.
     """
     if isinstance(value, str):
@@ -61,7 +62,7 @@ def read_duration(value: str) -> decimal.Decimal:
         InvalidTimeoutError: *value* is not such text, or its seconds are outside the AgL
             decimal range.
     """
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)(s|m|h)?", value.strip())
+    match = _DURATION.fullmatch(value.strip())
     if match is None:
         raise InvalidTimeoutError(
             value,
@@ -80,9 +81,18 @@ def read_duration(value: str) -> decimal.Decimal:
         raise InvalidTimeoutError(value, _TOO_LONG) from exc
 
 
-def parse_timeout(value: str) -> float:
-    """:func:`read_duration` as the ``float`` that thread and process waits take."""
-    return float(read_duration(value))
+def duration_candidates(incomplete: str) -> list[str]:
+    """Return the completions of the duration *incomplete*.
+
+    A number gives itself with each unit and a complete duration itself; anything else,
+    the empty prefix included, gives nothing.
+    """
+    match = _DURATION.fullmatch(incomplete)
+    if match is None:
+        return []
+    if match.group(2) is not None:
+        return [incomplete]
+    return [f"{incomplete}{unit}" for unit in _UNIT_SECONDS]
 
 
 def positive_timeout(seconds: decimal.Decimal, text: str | None = None) -> float:

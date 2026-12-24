@@ -144,18 +144,18 @@ class TestConfigEnginePrecedence:
 
     Precedence is proven end to end through the program's own ``std/config``
     read rather than an internal call capture: ``print(config::timeout)``
-    renders the winning tier's raw ``Option[text]`` spelling.
+    renders the winning tier's seconds.
     """
 
     def test_cli_beats_config(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
-            'import std/config\n\n@config(config::timeout = Some("2s"))\n'
+            "import std/config\n\n@config(config::timeout = Some(2))\n"
             "program def main() -> unit = print(config::timeout)\n",
         )
         exec_command.run(exec_args_no_trace(agl_file, timeout="9s"))
-        assert capsys.readouterr().out == 'Option::Some(value = "9s")\n'
+        assert capsys.readouterr().out == "Option::Some(value = 9)\n"
 
     def test_program_table_beats_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -163,12 +163,12 @@ class TestConfigEnginePrecedence:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
-            'import std/config\n\n@config(config::timeout = Some("2s"))\n'
+            "import std/config\n\n@config(config::timeout = Some(2))\n"
             "program def main() -> unit = print(config::timeout)\n",
         )
         write_home_config(tmp_path, monkeypatch, '[prog.main]\ntimeout = "9s"\n')
         exec_command.run(exec_args_no_trace(agl_file))
-        assert capsys.readouterr().out == 'Option::Some(value = "9s")\n'
+        assert capsys.readouterr().out == "Option::Some(value = 9)\n"
 
     def test_config_beats_exec_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -176,12 +176,12 @@ class TestConfigEnginePrecedence:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
-            'import std/config\n\n@config(config::timeout = Some("2s"))\n'
+            "import std/config\n\n@config(config::timeout = Some(2))\n"
             "program def main() -> unit = print(config::timeout)\n",
         )
         write_home_config(tmp_path, monkeypatch, '[exec]\ntimeout = "9s"\n')
         exec_command.run(exec_args_no_trace(agl_file))
-        assert capsys.readouterr().out == 'Option::Some(value = "2s")\n'
+        assert capsys.readouterr().out == "Option::Some(value = 2)\n"
 
     def test_config_beats_declared_default(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -189,11 +189,11 @@ class TestConfigEnginePrecedence:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
-            'import std/config\n\n@config(config::timeout = Some("2s"))\n'
+            "import std/config\n\n@config(config::timeout = Some(2))\n"
             "program def main() -> unit = print(config::timeout)\n",
         )
         exec_command.run(exec_args_no_trace(agl_file))
-        assert capsys.readouterr().out == 'Option::Some(value = "2s")\n'
+        assert capsys.readouterr().out == "Option::Some(value = 2)\n"
 
     def test_source_write_still_wins_over_config(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -225,7 +225,7 @@ class TestConfigTimeoutReachesEveryTimeoutConsumer:
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(
             "import std/config\n\n"
-            '@config(config::timeout = Some("0.2s"))\n'
+            "@config(config::timeout = Some(0.2))\n"
             "program def main() -> unit =\n"
             "  try\n"
             '    let _ = AgentCommand("silent-agent").ask("hi", sandbox = AgentSandbox::Disabled)\n'
@@ -299,7 +299,7 @@ class TestConfigTimeoutValidation:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
-            'import std/config\n\n@config(config::timeout = Some("not-a-duration"))\n'
+            "import std/config\n\n@config(config::timeout = Some(0))\n"
             "program def main() -> unit = ()\n",
         )
         with pytest.raises(SystemExit) as exc_info:
@@ -314,7 +314,7 @@ class TestConfigAgent:
         """``agent`` is one of the enum-backed engine keys (``AGENT``
         kind, alongside ``sandbox``'s ``AGENT_SANDBOX``): a ``@config``
         value for it goes through the same executable -> standard identity
-        restamp as ``timeout``/``trace-file`` (``OPTION_TEXT``)."""
+        restamp as ``timeout``/``trace-file`` (an optional kind)."""
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
@@ -372,13 +372,13 @@ class TestConfigCombinesParamAndEngineTargets:
             agl_file,
             "import std/config\n\n"
             "@param let count: int = 1\n\n"
-            '@config(count = 7, config::timeout = Some("4s"))\n'
+            "@config(count = 7, config::timeout = Some(4))\n"
             "program def main() -> unit =\n"
             "  print count\n"
             "  print(config::timeout)\n",
         )
         exec_command.run(exec_args_no_trace(agl_file))
-        assert capsys.readouterr().out == '7\nOption::Some(value = "4s")\n'
+        assert capsys.readouterr().out == "7\nOption::Some(value = 4)\n"
 
 
 class TestProgramDefCalledAsAnOrdinaryFunctionIgnoresConfig:
@@ -449,12 +449,12 @@ class TestRegisteredCommandHonoursConfig:
 class TestCheckAndReplApplyNoConfig:
     def test_check_does_not_apply_config_engine_values(self, tmp_path: Path) -> None:
         """``agm check`` never selects or preflights a program, so a ``@config``
-        engine value that would fail host-side resolution (an unparsable
+        engine value that would fail host-side resolution (a zero
         timeout) never reaches that resolution at all."""
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
-            'import std/config\n\n@config(config::timeout = Some("not-a-duration"))\n'
+            "import std/config\n\n@config(config::timeout = Some(0))\n"
             "program def main() -> unit = ()\n",
         )
         assert check_command.run(CheckArgs(files=[str(agl_file)])) is None
@@ -468,7 +468,7 @@ class TestCheckAndReplApplyNoConfig:
         _ok(session, "import std/config")
         _ok(
             session,
-            '@config(config::timeout = Some("45s"))\nprogram def unrelated() -> unit = ()',
+            "@config(config::timeout = Some(45))\nprogram def unrelated() -> unit = ()",
         )
         result = _read_result(session, "timeout")
         assert _variant(result.value, result.descriptors) == "None"

@@ -25,6 +25,7 @@ class EngineKeyKind(Enum):
     TEXT = "text"
     OPTION_TEXT = "option_text"
     OPTION_PATH = "option_path"
+    OPTION_DURATION = "option_duration"
     AGENT = "agent"
     AGENT_SANDBOX = "agent_sandbox"
 
@@ -33,6 +34,9 @@ class EngineKeyKind(Enum):
 TEXT_OPTION_KINDS: frozenset[EngineKeyKind] = frozenset(
     (EngineKeyKind.OPTION_TEXT, EngineKeyKind.OPTION_PATH)
 )
+
+#: The kinds whose value is optional, which configuration gives as optional text.
+OPTION_KINDS: frozenset[EngineKeyKind] = TEXT_OPTION_KINDS | {EngineKeyKind.OPTION_DURATION}
 
 
 class EngineKeyConsumer(Enum):
@@ -125,7 +129,7 @@ ENGINE_KEYS: tuple[EngineKeySpec, ...] = (
     ),
     EngineKeySpec(
         "timeout",
-        EngineKeyKind.OPTION_TEXT,
+        EngineKeyKind.OPTION_DURATION,
         EngineKeyConsumer.RUNTIME_LIVE,
         default=None,
         doc="Shell-exec/agent idle timeout, or none.",
@@ -156,6 +160,10 @@ ENGINE_KEY_KINDS: tuple[tuple[str, EngineKeyKind], ...] = tuple(
 
 TEXT_OPTION_ENGINE_KEYS: frozenset[str] = frozenset(
     spec.name for spec in ENGINE_KEYS if spec.kind in TEXT_OPTION_KINDS
+)
+
+OPTION_ENGINE_KEYS: frozenset[str] = frozenset(
+    spec.name for spec in ENGINE_KEYS if spec.kind in OPTION_KINDS
 )
 
 # Closed set shared by configuration, AgL semantics, and deep IR validation.

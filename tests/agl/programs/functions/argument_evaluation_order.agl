@@ -96,7 +96,7 @@ def shell-text(label: text) -> text =
   print(label)
   "printenv FOO"
 
-def set-env(label: text) -> Option[text] =
+def set-env(label: text) -> Option[duration] =
   print(label)
   environ.set("FOO", "after")
   None

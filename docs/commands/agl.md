@@ -171,7 +171,8 @@ anchor at the declaring module's directory or owning package root, so calling th
   argument overrides either per call.
 - **`--timeout DURATION`** overrides the initial shell-exec and agent idle timeouts, seeding
   `std/config::timeout` with `Some(DURATION)`. `DURATION` is a positive number of seconds with
-  an optional `s`, `m`, or `h` suffix; zero is rejected. **`--no-timeout`** removes configured
+  an optional `s`, `m`, or `h` suffix; zero is rejected. Completion offers the units after a
+  number. **`--no-timeout`** removes configured
   ones, seeding `None`.
 - **`--trace` / `--trace-file PATH` / `--no-trace`** are mutually exclusive. Tracing is **off by
   default** (on under `debug`).
@@ -947,13 +948,14 @@ bare `KEY := …`.
 | `agent` | `std/config::agent := AgentClaude("sonnet", "medium")` | The agent of later calls without `agent` |
 | `sandbox` | `std/config::sandbox := AgentSandbox::Native` | The sandbox mode of later calls without `sandbox` |
 | `strict-json` | `std/config::strict-json := true` | Require bare JSON from agents |
-| `timeout` | `std/config::timeout := Some("30s")` | Shell-exec idle timeout |
+| `timeout` | `std/config::timeout := Some(30)` | Shell-exec idle timeout |
 | `trace` | `std/config::trace := true` | Enable trace logging for this program |
 | `trace-file` | `std/config::trace-file := Some("trace.jsonl")` | Explicit trace path |
 | `debug` | `std/config::debug := true` | Keep `std/fs` temporary paths after the run |
 | `parse-error-retries` | `std/config::parse-error-retries := 2` | `ask`'s default corrective retry count |
 
-`timeout` (`Option[text]`) and `trace-file` (`Option[path]`) take `Some("…")` or `None`.
+`timeout` (`Option[duration]`, in seconds) takes `Some(600)` or `None`; `trace-file`
+(`Option[path]`) takes `Some("…")` or `None`.
 
 **Precedence.** For every engine setting:
 
@@ -995,11 +997,10 @@ source write > CLI > program table > @config > manifest [config] > [exec] > engi
 - A CLI, program-table, or `[exec]` timeout seeds both the shell-exec and agent idle timeouts; a
   source `timeout` write changes only the **shell-exec** timeout. The agent idle timeout cannot
   change mid-program.
-- A bad duration in a source write — text that is no duration, a duration of zero, or one too
-  long to wait for — is a runtime AgL error (exit 2, as the write is evaluated at runtime); a
+- A bad duration in a source write — zero or less, or too long to wait for — is a runtime AgL
+  error (exit 2, as the write is evaluated at runtime); a
   bad `--timeout`, program-table, or `[exec]` value exits 1 before execution.
-- A valid written timeout keeps its original text, while the parsed duration drives shell
-  execution.
+- Reading `timeout` gives seconds: `--timeout 10m` reads as `600`.
 
 ### Exit codes
 

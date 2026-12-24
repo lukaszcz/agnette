@@ -3,6 +3,8 @@ and from the command line, the same way ``agm exec`` and ``agm repl`` resolve th
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
@@ -16,8 +18,8 @@ from agnette.agl.runtime.engine_config import (
     decode_engine_raw,
     engine_default_settings,
 )
-from agnette.agl.runtime.option import option_text
-from agnette.agl.semantics.values import BoolValue, IntValue, RecordValue, TextValue
+from agnette.agl.runtime.option import option_payload
+from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, RecordValue, TextValue
 from agnette.agl.type_schema import engine_setting_decoders
 from agnette.config.engine_keys import (
     ENGINE_KEYS,
@@ -203,12 +205,12 @@ def test_a_cli_value_shields_a_malformed_configured_value_from_decoding() -> Non
     ("key", "raw_value"),
     [("trace-file", ""), ("trace-file", "  "), ("timeout", ""), ("timeout", 0), ("timeout", -3)],
 )
-def test_a_blank_option_text_config_value_is_an_explicit_none(key: str, raw_value: object) -> None:
-    """A blank or non-positive ``Option[text]`` value is a seeded none, as in ``agm exec``."""
+def test_a_blank_optional_config_value_is_an_explicit_none(key: str, raw_value: object) -> None:
+    """A blank or non-positive optional value is a seeded none, as in ``agm exec``."""
     seed = programless_seeds(exec_table={key: raw_value})[key]
 
     assert isinstance(seed, RecordValue)
-    assert option_text(seed, nominals=NO_BUILTIN_DECLARATIONS) is None
+    assert option_payload(seed, nominals=NO_BUILTIN_DECLARATIONS) is None
 
 
 def test_explicit_empty_option_cli_value_remains_a_seed() -> None:
@@ -221,7 +223,7 @@ def test_configured_numeric_timeout_is_seeded_as_seconds() -> None:
     seed = programless_seeds(exec_table={"timeout": 0.5})["timeout"]
 
     assert isinstance(seed, RecordValue)
-    assert option_text(seed, nominals=NO_BUILTIN_DECLARATIONS) == "0.5s"
+    assert option_payload(seed, nominals=NO_BUILTIN_DECLARATIONS) == DecimalValue(Decimal("0.5"))
 
 
 def test_a_some_write_implies_enabled_exactly_for_the_declared_keys() -> None:

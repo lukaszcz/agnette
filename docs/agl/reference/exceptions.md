@@ -556,10 +556,10 @@ operation: text    # the operator or conversion, e.g. "/" or "as decimal"
 
 Raised in three cases:
 
-- an engine-setting write the host rejects — a `timeout` whose text is not a
-  duration, or a blank `trace-file` ([Engine
+- an engine-setting write the host rejects — a `timeout` that is not positive
+  or is too long to wait for, or a blank `trace-file` ([Engine
   settings](host-environment.md#engine-settings));
-- an `exec` call whose `timeout` text is not a duration ([Spawn
+- an `exec` call with such a `timeout` ([Spawn
   parameters](shell-execution.md#spawn-parameters));
 - a decoding target with no wire form at a `Decodable` instantiation:
   `parse::[array[T]]` in a function constrained by `Decodable[T]`, called at
@@ -716,7 +716,7 @@ an HTTP request in a test. The effect does not take place. Carries only
 | Non-positive range `step`; negative `parse-error-retries` write or call option; computed `format`/`strict-json` conflicting with the target; library function argument outside its accepted values | `RangeError` |
 | Call-depth limit exceeded | `RecursionError` |
 | Division by zero; decimal result or `int`-to-`decimal` conversion outside the decimal range | `ArithmeticError` |
-| Engine-setting write the host rejects (unparseable `timeout`, blank `trace-file`); an `exec` `timeout` option that is not a duration; a `Decodable` instantiation whose composed target has no wire form | `TypeError` |
+| Engine-setting write the host rejects (non-positive or too long `timeout`, blank `trace-file`); such an `exec` `timeout` option; a `Decodable` instantiation whose composed target has no wire form | `TypeError` |
 | Fallible `as` cast — source does not conform to the target type | `CastError` |
 | `parse` — input is not JSON or AgL value syntax, or does not conform to the target type | `ValueParseError` |
 | `std/json` parsing — input is not well-formed JSON | `JsonParseError` |

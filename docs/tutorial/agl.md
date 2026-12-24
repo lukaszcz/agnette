@@ -99,7 +99,7 @@ with 'shell-raw'. [unquoted-exec-hole]
 `exec` is an ordinary function, and the command is its `text` argument. A quoted string or a
 variable can take the place of the `$` literal (`exec "make build"`, `exec command`), and
 options are named arguments in parentheses:
-`exec("make build", cwd = Some("docs"), timeout = Some("10m"))`.
+`exec("make build", cwd = Some("docs"), timeout = Some(600))`, the timeout in seconds.
 
 ## Use the standard library
 

@@ -8,6 +8,7 @@ with ``:=``.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
@@ -18,7 +19,14 @@ from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.pipeline import PipelineDriver, RunResult
 from agnette.agl.runtime.option import some_value
-from agnette.agl.semantics.values import BoolValue, IntValue, RecordValue, TextValue, Value
+from agnette.agl.semantics.values import (
+    BoolValue,
+    DecimalValue,
+    IntValue,
+    RecordValue,
+    TextValue,
+    Value,
+)
 from agnette.agl.syntax import BuiltinVarDecl, Call, Expr, VarRef, walk
 from agnette.agl.syntax.constants import is_constant_expression
 from tests._agl_helpers import agent_value, agl_roots, run_inline_code
@@ -421,18 +429,18 @@ class TestStdConfigQualified:
         assert result.bindings["b"] == BoolValue(True)
 
     @pytest.mark.parametrize(
-        ("setting", "text"),
+        ("setting", "value"),
         [
-            ("timeout", "not-a-timeout"),
             ("timeout", "0"),
-            ("timeout", "0s"),
+            ("timeout", "0.0"),
+            ("timeout", "-1"),
             ("timeout", "9" * 11),
-            ("trace-file", ""),
-            ("trace-file", "  "),
+            ("trace-file", '""'),
+            ("trace-file", '"  "'),
         ],
     )
     def test_invalid_setting_write_raises_catchable_type_error(
-        self, setting: str, text: str
+        self, setting: str, value: str
     ) -> None:
         """A ``timeout`` that is no positive, representable duration or a blank ``trace-file``
         raises ``TypeError``.
@@ -443,7 +451,7 @@ class TestStdConfigQualified:
         The declared ``TypeError`` is what must be raised.
         """
         result = _run_program(
-            f'import std/config::*\nstd/config::{setting} := Some("{text}")\nprint 1'
+            f"import std/config::*\nstd/config::{setting} := Some({value})\nprint 1"
         )
         assert not result.ok
         assert result.error is not None
@@ -452,7 +460,7 @@ class TestStdConfigQualified:
         caught = _run_program(
             "import std/config::*\n"
             "let caught = try\n"
-            f'    std/config::{setting} := Some("{text}")\n'
+            f"    std/config::{setting} := Some({value})\n"
             "    false\n"
             "  catch TypeError as e =>\n"
             "    true\n"
@@ -532,7 +540,7 @@ class TestStdConfigQualified:
     def test_timeout_write_then_read_is_some(self) -> None:
         result = _run_program(
             "import std/config::*\n"
-            'std/config::timeout := Some("2m")\n'
+            "std/config::timeout := Some(120)\n"
             "let t = std/config::timeout\n"
             "print t"
         )
@@ -540,12 +548,12 @@ class TestStdConfigQualified:
         bound = result.bindings["t"]
         assert isinstance(bound, RecordValue)
         assert set(bound.fields) == {"value"}
-        assert isinstance(bound.fields["value"], TextValue)
+        assert bound.fields["value"] == DecimalValue(Decimal("120"))
 
     def test_timeout_write_none_clears_the_shell_timeout(self) -> None:
         result = _run_program(
             "import std/config::*\n"
-            'std/config::timeout := Some("2m")\n'
+            "std/config::timeout := Some(120)\n"
             "std/config::timeout := None\n"
             "let t = std/config::timeout\n"
             "print t"
@@ -555,10 +563,10 @@ class TestStdConfigQualified:
         assert isinstance(bound, RecordValue)
         assert bound.fields == {}
 
-    def test_timeout_preserves_raw_text_through_tiny_self_assignment(self) -> None:
+    def test_timeout_seconds_survive_tiny_self_assignment(self) -> None:
         result = _run_program(
             "import std/config::*\n"
-            'std/config::timeout := Some("0.0001s")\n'
+            "std/config::timeout := Some(0.0001)\n"
             "std/config::timeout := std/config::timeout\n"
             "let t = std/config::timeout\n"
             "t\n"
@@ -567,21 +575,21 @@ class TestStdConfigQualified:
         assert result.ok, f"expected success but got: {result.error!r}"
         bound = result.bindings["t"]
         assert isinstance(bound, RecordValue)
-        assert bound.fields["value"] == TextValue("0.0001s")
+        assert bound.fields["value"] == DecimalValue(Decimal("0.0001"))
 
     def test_explicit_timeout_seed_overrides_shell_timeout(self) -> None:
         result = _run_program(
             "import std/config::*\nlet t = std/config::timeout\nt\n",
             shell_exec_timeout=2.0,
             builtin_host_settings={
-                "timeout": some_value(TextValue("45s"), nominals=NO_BUILTIN_DECLARATIONS)
+                "timeout": some_value(DecimalValue(Decimal("45")), nominals=NO_BUILTIN_DECLARATIONS)
             },
         )
 
         assert result.ok, f"expected success but got: {result.error!r}"
         bound = result.bindings["t"]
         assert isinstance(bound, RecordValue)
-        assert bound.fields["value"] == TextValue("45s")
+        assert bound.fields["value"] == DecimalValue(Decimal("45"))
 
     def test_tiny_host_timeout_can_be_assigned_back(self) -> None:
         result = _run_program(
@@ -595,7 +603,7 @@ class TestStdConfigQualified:
         assert result.ok, f"expected success but got: {result.error!r}"
         bound = result.bindings["t"]
         assert isinstance(bound, RecordValue)
-        assert bound.fields["value"] == TextValue("0.0000001s")
+        assert bound.fields["value"] == DecimalValue(Decimal("0.0000001"))
 
 
 # ---------------------------------------------------------------------------
@@ -639,16 +647,16 @@ class TestBareCrossModuleAssign:
     def test_bare_write_reflected_by_qualified_read(self) -> None:
         """Bare and qualified targets denote the same binding."""
         result = _run_program(
-            'import std/config::*\ntimeout := Some("4s")\nlet t = std/config::timeout\nprint t'
+            "import std/config::*\ntimeout := Some(4)\nlet t = std/config::timeout\nprint t"
         )
         assert result.ok, f"expected success but got: {result.error!r}"
         bound = result.bindings["t"]
         assert isinstance(bound, RecordValue)
-        assert bound.fields["value"] == TextValue("4s")
+        assert bound.fields["value"] == DecimalValue(Decimal("4"))
 
     def test_bare_write_takes_effect_on_the_engine(self) -> None:
         """A bare write changes engine behavior, not just the readable value."""
-        result = _run_program('import std/config::*\ntimeout := Some("not-a-timeout")\nprint 1')
+        result = _run_program("import std/config::*\ntimeout := Some(0)\nprint 1")
         assert not result.ok
         assert result.error is not None
         assert result.error.type_name == "TypeError"

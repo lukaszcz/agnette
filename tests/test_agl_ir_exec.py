@@ -295,7 +295,7 @@ def test_retry_forwards_spawn_settings_on_every_attempt() -> None:
         'let child = Environ(vars = {"ONLY": "child"})\n'
         'let n: int = exec("cmd", env = child, '
         'cwd = Option[text]::Some(value = "/work"), '
-        'timeout = Option[text]::Some(value = "2s"), '
+        "timeout = Option[decimal]::Some(value = 2), "
         "parse-error-retries = 1)\n"
         "n"
     )
@@ -458,7 +458,7 @@ def test_exec_dollar_literal_uses_the_live_std_config_timeout_default() -> None:
 
     source = (
         "import std/config\n"
-        'std/config::timeout := Option[text]::Some(value = "2s")\n'
+        "std/config::timeout := Option[decimal]::Some(value = 2)\n"
         "let output: text = exec $ configured\n"
         "output"
     )
@@ -489,7 +489,7 @@ def test_exec_spawn_parameters_and_defaults() -> None:
         'let child = Environ(vars = {"ONLY": "child"})\n'
         'let explicit: text = exec("explicit", env = child, '
         'cwd = Option[text]::Some(value = "/work"), '
-        'timeout = Option[text]::Some(value = "2s"))\n'
+        "timeout = Option[decimal]::Some(value = 2))\n"
         "let ambient: text = exec $ ambient\n"
         "let configured: text = exec $ configured\n"
         "()"
@@ -555,12 +555,12 @@ def test_unparseable_exec_output_is_not_described_as_an_agent_response(
     assert "agent" not in str(ir_exc.fields["stderr"]).lower()
 
 
-@pytest.mark.parametrize("timeout_text", ["bad", "0", "0s", "0.0", "9" * 11, "9" * 400])
+@pytest.mark.parametrize("seconds", ["0", "0.0", "-1", "9" * 11, "9" * 400 + ".0"])
 def test_invalid_exec_timeout_raises_type_error_before_shell_execution(
-    timeout_text: str,
+    seconds: str,
 ) -> None:
     """A timeout that is no positive, representable duration is rejected before the shell runs."""
-    source = f'let _: text = exec("must-not-run", timeout = Some("{timeout_text}"))\n()'
+    source = f'let _: text = exec("must-not-run", timeout = Some({seconds}))\n()'
 
     ir_exc = evaluate_ir_raises_with_shell(source, {})
     assert ir_exc.type_name == "TypeError"
