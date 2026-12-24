@@ -388,11 +388,11 @@ class TestCommands:
     ) -> None:
         _write(
             project / "src" / "shapes.agl",
-            "trait Show[A]\n  def show(x: A) -> text\nrecord Square\n  side: int\n",
+            "trait Display[A]\n  def display(x: A) -> text\nrecord Square\n  side: int\n",
         )
         _write(
             project / "tests" / "entry.agl",
-            'import demo/shapes::*\ninstance Show[Square]\n  def show(x) = "square"\n',
+            'import demo/shapes::*\ninstance Display[Square]\n  def display(x) = "square"\n',
         )
 
         result = _agm("check", "tests/entry.agl")
