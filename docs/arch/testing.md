@@ -27,6 +27,7 @@ Tests assert behavior, never exact help, warning, or error text.
 - **AgL layout style** — `tools/agl_style.py` formats and checks `.agl` sources, doc fences, and embedded snippets in its `SOURCE_DIRS`; of the bundled packages, the standard library and `devel` are covered.
 - **Self-validation** — compiler invariant self-checks, the extern return-type check, and completion's error re-raising are gated by `agnette.agl.self_validation`: on for in-process tests, off in e2e subprocesses and production.
 - **Hermeticity** — autouse fixtures give each test an empty `HOME`, strip inherited AgM context, pin `AGM_STDLIB` to the repository stdlib, and bound git discovery.
+- **Stack exhaustion** — a test exhausting Python's stack is marked `own_thread`, since CPython under coverage then leaves an exception being handled on the thread; `tests/conftest.py` fails any test that does.
 - **No real agents or network** — spawning an agent or sandbox CLI, unscripted HTTP, or a package installer fails the test (`tests/_isolation.py`, `tests/conftest.py`); e2e subprocesses are guarded by `PATH` shims (`tests/test_e2e.py`).
 - **Bundled packages** — `just check-packages` runs `agm pkg check` and `agm check` over every package in `packages/`, and `agm test` over those with a `tests/` directory (`packages/devel`, tested in AgL).
 - **Dead code** — `tools/vulture_check.py` (`just vulture`); use from tests alone does not count.

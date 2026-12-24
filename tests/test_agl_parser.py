@@ -268,6 +268,7 @@ class TestProgramRoot:
         assert len(id_list) == len(set(id_list)), "duplicate node_ids detected in parsed tree"
 
 
+@pytest.mark.own_thread
 @pytest.mark.parametrize("source", ["not " * 3000 + "x", "fn x => " * 3000 + "x"])
 def test_stack_exhaustion_while_building_the_ast_is_a_nesting_diagnostic(source: str) -> None:
     """Deep prefix chains exhaust the stack inside AST building, not the LALR parse."""

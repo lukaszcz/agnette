@@ -266,6 +266,7 @@ def test_unterminated_dict_after_trailing_comma_has_in_range_offsets() -> None:
     assert 0 <= error.start <= error.end <= len(source)
 
 
+@pytest.mark.own_thread
 def test_deeply_nested_array_raises_value_syntax_error_not_recursion_error() -> None:
     source = "[" * 5000
     with pytest.raises(ValueSyntaxError) as exc_info:

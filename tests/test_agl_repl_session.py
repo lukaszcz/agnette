@@ -7623,6 +7623,7 @@ class TestEntryResultFailure:
         assert span is not None
         assert text[span.start_offset : span.end_offset] == "case s of | Circle => 1"
 
+    @pytest.mark.own_thread
     def test_lowering_nesting_too_deep_sets_failure_with_no_span(self) -> None:
         s = open_session()
         text = "let deep: int = " + "+".join(["1"] * 1200)

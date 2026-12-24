@@ -1902,6 +1902,7 @@ def _python_recursion_limit_near_current_depth(
 _DOWN = "def down(n: int) -> int = if n == 0 => 0 else => 1 + down(n - 1)\n"
 
 
+@pytest.mark.own_thread
 class TestPythonRecursionLimit:
     """A Python ``RecursionError`` escaping a run is the catchable AgL ``RecursionError``."""
 

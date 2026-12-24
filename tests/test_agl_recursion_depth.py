@@ -34,6 +34,8 @@ from agnette.agl.semantics.values import IntValue
 from tests._agl_helpers import run_inline_code
 from tests.agl.ir_harness import RaisingAgent, run_inline_ir
 
+pytestmark = pytest.mark.own_thread
+
 # A non-tail recursive helper plus a variant guarded by a ``try``/``catch``.
 _PRELUDE = """
 def sum-to(n: int) -> int =

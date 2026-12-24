@@ -447,6 +447,7 @@ def test_a_transcript_entry_that_does_not_parse_fails_alone_after_one_lex_and_pa
 _DEEP = "(" * 1500 + "1" + ")" * 1500
 
 
+@pytest.mark.own_thread
 @pytest.mark.parametrize(
     ("source", "oks"),
     [

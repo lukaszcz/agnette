@@ -18,6 +18,7 @@ from agnette.agl.modules.roots import RootSet
 from agnette.agl.navigation import definitions
 from agnette.agl.parser.errors import AglSyntaxError
 from agnette.agl.parser.parser import parse_program
+from agnette.agl.repl.entry import EntryResult
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.type_table import ConstraintSpec
@@ -584,6 +585,15 @@ def test_completions_of_alias_instances(run: _Run, call: str, expected: list[str
     assert json.loads(run(_ALIASES + f"print({call})\n")) == expected
 
 
+def _rejected(source: str) -> EntryResult:
+    """Enter *source* over the standard library, expecting it to fail."""
+    session = ReplSession()
+    session.open()
+    result = session.eval_entry(source)
+    assert not result.ok
+    return result
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -595,8 +605,9 @@ def test_completions_of_alias_instances(run: _Run, call: str, expected: list[str
     ids=["applied-alias", "nested-alias", "built-in", "built-in-constructor"],
 )
 def test_an_instance_of_complete_needs_a_declared_type_in_its_head(source: str) -> None:
-    with pytest.raises(AglTypeError):
-        _check(source + '  def completions(prefix) = ["x"]\n()\n')
+    result = _rejected(source + '  def completions(prefix) = ["x"]\n')
+
+    assert isinstance(result.failure, AglTypeError)
 
 
 def test_completions_of_an_optional_reject_incomparable_constraints() -> None:
@@ -608,8 +619,8 @@ def test_completions_of_an_optional_reject_incomparable_constraints() -> None:
         "type Count = int\n"
         "def f[T]{Complete[Triple[Count, int, T]], Complete[Triple[int, Count, T]]}(x: T)"
         ' -> array[text] = completions::[Option[Triple[Count, Count, T]]]("")\n'
-        "()\n"
     )
 
-    with pytest.raises(AglTypeError):
-        _check(source)
+    result = _rejected(source)
+
+    assert isinstance(result.failure, AglTypeError)

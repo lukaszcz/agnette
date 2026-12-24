@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import gc
+import inspect
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import signal
 import sys
 import tempfile
 from collections.abc import Callable, Generator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -94,6 +96,7 @@ def pytest_configure(config: pytest.Config) -> None:
     them with ``-p`` would break every invocation that does not put the
     repository root on ``sys.path`` (plain ``uv run pytest``).
     """
+    config.addinivalue_line("markers", "own_thread: run the test on a thread of its own")
     config.pluginmanager.register(_durations, "agm_test_cost")
     config.pluginmanager.register(_command_coverage, "agm_command_coverage")
     worker_input = getattr(config, "workerinput", {})
@@ -180,6 +183,29 @@ def pytest_configure_node(node: WorkerController) -> None:
         config.add_cleanup(preparation.close)
         config.stash[_COVERAGE_METADATA] = preparation.path
     node.workerinput["agm_coverage_metadata"] = str(config.stash[_COVERAGE_METADATA])
+
+
+def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> bool | None:
+    """Run a test marked ``own_thread`` on a thread of its own.
+
+    Required of a test that exhausts Python's stack: coverage's branch callbacks then
+    fail inside ``except`` clauses, where CPython leaves the exception being handled
+    for the rest of the thread.
+    """
+    if pyfuncitem.get_closest_marker("own_thread") is None:
+        return None
+    test = pyfuncitem.obj
+    arguments = {name: pyfuncitem.funcargs[name] for name in inspect.signature(test).parameters}
+    with ThreadPoolExecutor(max_workers=1) as thread:
+        thread.submit(test, **arguments).result()
+    return True
+
+
+@pytest.fixture(autouse=True)
+def no_exception_left_handled() -> Generator[None, None, None]:
+    """Fail the test that leaves an exception being handled on its thread (see ``own_thread``)."""
+    yield
+    assert sys.exception() is None
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:
