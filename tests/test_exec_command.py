@@ -5004,6 +5004,33 @@ class TestExecDevelopmentPackages:
 
         assert capsys.readouterr().out == f"{config_dir / 'data.txt'}\n{config_dir / 'data.txt'}\n"
 
+    @pytest.mark.parametrize("value", ["42", '{ a = "x" }'])
+    @pytest.mark.parametrize("name", ["data", "extra"])
+    def test_a_configured_path_that_is_no_text_is_an_error_naming_its_key_and_file(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        name: str,
+        value: str,
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{name} = {value}\n")
+        source = tmp_path / "prog.agl"
+        source.write_text(
+            'program def main(data: path = "a", extra: Option[path] = None) -> unit =\n'
+            '  print "ran"\n',
+            encoding="utf-8",
+        )
+
+        with pytest.raises(SystemExit) as raised:
+            exec_engine.run(exec_args_no_trace(source))
+
+        captured = capsys.readouterr()
+        assert raised.value.code == 1
+        assert captured.out == ""
+        assert f"prog.main.{name}" in captured.err
+        assert str(Path("home", ".agm", "config.toml")) in captured.err
+
     def test_a_cli_path_value_stays_relative_to_the_invocation_directory(
         self,
         tmp_path: Path,

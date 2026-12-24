@@ -98,8 +98,10 @@ from agnette.agl.ir.program import (
 from agnette.agl.ir.static_keys import StaticBindingKey
 from agnette.agl.ir.type_terms import (
     ArrayTerm,
+    NominalDisplay,
     NominalTerm,
     ParamTerm,
+    RecordShape,
     ScalarTerm,
     TypeTerm,
     UnknownTerm,
@@ -2895,6 +2897,31 @@ class TestExternResult:
     def test_a_result_nominal_without_a_shape_raises(self) -> None:
         with pytest.raises(InvalidIrError, match="shape"):
             self._validate(NominalTerm(NominalId(987654)), ())
+
+    def test_a_result_nominal_applied_to_the_wrong_number_of_arguments_raises(self) -> None:
+        shape = RecordShape(
+            display=NominalDisplay("Foo", MOD_A, (), False),
+            param_count=0,
+            relevant=(),
+            fields=(),
+            alias=None,
+            aliases=(),
+            json_tag="Foo",
+            doc=None,
+        )
+        with pytest.raises(InvalidIrError, match="Foo"):
+            validate_ir(
+                replace(
+                    _make_program(),
+                    nominal_shapes={NOM0: shape},
+                    type_descriptors={
+                        DescriptorId(1): replace(
+                            int_descriptor(),
+                            term=NominalTerm(NOM0, (ScalarTerm(ScalarKind.INT),)),
+                        )
+                    },
+                )
+            )
 
 
 class TestFunctionOwnedSymbols:
