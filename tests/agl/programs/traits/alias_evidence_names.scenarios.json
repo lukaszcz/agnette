@@ -1,6 +1,6 @@
 {
   "scenarios": [
     {"name": "evidence_names_the_alias",
-     "expect": {"stdout": "Count\nTotal\nId[Count]\nTotal\nint\nslot\n"}}
+     "expect": {"stdout": "Count\nTotal\nId[Count]\nTotal\nint\nslot\narray[Count]\n"}}
   ]
 }

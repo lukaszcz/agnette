@@ -46,6 +46,13 @@ trait Parsed[A]
 instance[T] Parsed[Id[T]]
   def parsed[U]{Decodable[Id[T]]}(self, spare, source) = "slot"
 
+# An entry on a type built from the variable stays as written.
+def whole[T]{Decodable[array[T]]}(source: json) -> text =
+  try
+    let parsed = source as array[T]
+    "ok"
+  catch CastError as error => error.target-type
+
 program def main() -> unit =
   let bad: json = "x"
   let count: Box[Count] = Box(item = 1)
@@ -57,3 +64,4 @@ program def main() -> unit =
   print(through-supertrait::[int](bad))
   let slot: Id[int] = 1
   print(slot.parsed(true, bad))
+  print(whole::[Count](bad))
