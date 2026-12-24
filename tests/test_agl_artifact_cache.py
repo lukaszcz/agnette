@@ -1153,7 +1153,6 @@ def test_a_shared_library_preparation_matches_a_cache_free_one(shared_libraries:
         assert shared.program_func_sig_table == cache_free.program_func_sig_table
         assert shared.candidate_records == cache_free.candidate_records
         assert shared.declaration_spans == cache_free.declaration_spans
-        assert shared.ordered_mids == cache_free.ordered_mids
 
 
 def _first_type_error(root: Path, entry: str) -> tuple[str, object, object]:

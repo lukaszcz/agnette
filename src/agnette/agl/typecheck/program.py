@@ -71,7 +71,9 @@ Algorithm
    the journal records exactly this recheck's mutations
    (:class:`~agnette.agl.typecheck.env.CheckedModuleImage`). Consequently, an
    unannotated static binding's own type error surfaces before its module's
-   ordinary body-check diagnostics.
+   ordinary body-check diagnostics. All bodies of an import SCC are checked
+   before any of its modules is finalised (initialisation checks, reference
+   summaries, sealing, publication).
 
 Phases 1-4 live in :func:`_prepare_program`, returning the prepared
 per-module environments and tables in :class:`_PreparedProgram`;
@@ -143,8 +145,10 @@ from agnette.agl.typecheck.builder import (
     reject_supertrait_cycle,
 )
 from agnette.agl.typecheck.checker import (
-    _check_prepared_module,
+    _check_module_bodies,
     _Checker,
+    _finalize_import_scc,
+    _ModuleBodies,
     is_constant_builtin_call,
     prepare_module_headers,
     require_static_root_constant,
@@ -1314,7 +1318,6 @@ class _PreparedProgram:
     declared_seed: DeclaredHeaderSeed
     binding_types: dict[int, Type]
     candidate_records: dict[int, FunctionSignatureRecord]
-    ordered_mids: tuple[ModuleId, ...]
     declaration_spans: dict[DeclarationKey, SourceSpan]
 
     @property
@@ -1656,7 +1659,6 @@ def _prepare_modules(
         declared_seed=declared_seed,
         binding_types=binding_types,
         candidate_records=candidate_records,
-        ordered_mids=tuple(mid for scc in resolved.graph.sccs for mid in scc),
         declaration_spans=declaration_spans,
     )
 
@@ -1749,37 +1751,25 @@ def check_program(
     program_type_table = prepared.program_type_table
     program_func_sig_table = prepared.program_func_sig_table
     candidate_records = prepared.candidate_records
-    ordered_mids = prepared.ordered_mids
     declaration_spans = prepared.declaration_spans
 
     # Phase 4: ordinary body checking is the sole source of checked artifacts.
+    # All bodies of an import SCC are checked before any of its modules is
+    # finalised; cached modules are final already.
     # The journal starts here, immediately before each freshly checked module's
     # own body check, once every environment above is fully prepared: it must
-    # record exactly the mutations _check_prepared_module's body check makes
-    # on an otherwise-complete environment, not the whole-program preparation
-    # above (see agnette.agl.typecheck.env.EnvironmentFacts / CheckedModuleImage).
+    # record exactly the mutations that body check makes on an otherwise-complete
+    # environment, not the whole-program preparation above (see
+    # agnette.agl.typecheck.env.EnvironmentFacts / CheckedModuleImage).
     checked_modules: dict[ModuleId, CheckedModule] = {}
     reused_modules: set[ModuleId] = set()
     sealed_modules: set[ModuleId] = set()
-    for mid in ordered_mids:
-        cached = cached_checked_modules.get(mid)
-        if isinstance(cached, CheckedModule) and cached.resolved is resolved.modules[mid].resolved:
-            checked_modules[mid] = cached
-            reused_modules.add(mid)
-            continue
-        if isinstance(cached, CheckedModuleImage):
-            # Rehydrated, not reused: left out of `reused_modules` so
-            # self-validation below covers it like a freshly checked module.
-            # Storing the full object here lets `retain_checked_modules`
-            # restore `_CHECKED`'s in-memory entry to a full `CheckedModule`,
-            # which `retained_match_sites`'s `matches`-kind anchors need.
-            checked_modules[mid] = cached.rehydrate(resolved.modules[mid], module_envs[mid])
-            continue
-        rmod = resolved.modules[mid]
+
+    def check_bodies(mid: ModuleId) -> _ModuleBodies:
         env = module_envs[mid]
         env.begin_facts()
-        cp = _check_prepared_module(
-            rmod.resolved,
+        return _check_module_bodies(
+            resolved.modules[mid].resolved,
             env=env,
             module_id=mid,
             prepare_headers=False,
@@ -1788,22 +1778,43 @@ def check_program(
             declaration_spans=declaration_spans,
             validate_shared_tables=False,
         )
-        sealed_modules.add(mid)
-        cm = replace(
-            cp,
-            module_id=mid,
-            source_text=rmod.source_text,
-            function_signatures=_module_function_signatures(rmod.resolved.program, cp.type_env),
-            published_signatures={
-                item.node_id: program_func_sig_table[item.node_id]
-                for item in signature_items(rmod.resolved.program.body.items)
-                if item.node_id in program_func_sig_table
-            },
-            published_binding_types=_module_static_binding_types(
-                rmod.resolved.program, cp.type_env
-            ),
-        )
-        checked_modules[mid] = cm
+
+    for component in resolved.graph.sccs:
+        fresh: list[ModuleId] = []
+        for mid in component:
+            cached = cached_checked_modules.get(mid)
+            if (
+                isinstance(cached, CheckedModule)
+                and cached.resolved is resolved.modules[mid].resolved
+            ):
+                checked_modules[mid] = cached
+                reused_modules.add(mid)
+            elif isinstance(cached, CheckedModuleImage):
+                # Rehydrated, not reused: left out of `reused_modules` so
+                # self-validation below covers it like a freshly checked module.
+                # Storing the full object here lets `retain_checked_modules`
+                # restore `_CHECKED`'s in-memory entry to a full `CheckedModule`,
+                # which `retained_match_sites`'s `matches`-kind anchors need.
+                checked_modules[mid] = cached.rehydrate(resolved.modules[mid], module_envs[mid])
+            else:
+                fresh.append(mid)
+        for cp in _finalize_import_scc(check_bodies(mid) for mid in fresh):
+            mid = cp.module_id
+            rmod = resolved.modules[mid]
+            sealed_modules.add(mid)
+            checked_modules[mid] = replace(
+                cp,
+                source_text=rmod.source_text,
+                function_signatures=_module_function_signatures(rmod.resolved.program, cp.type_env),
+                published_signatures={
+                    item.node_id: program_func_sig_table[item.node_id]
+                    for item in signature_items(rmod.resolved.program.body.items)
+                    if item.node_id in program_func_sig_table
+                },
+                published_binding_types=_module_static_binding_types(
+                    rmod.resolved.program, cp.type_env
+                ),
+            )
 
     for component in resolved.graph.sccs:
         if len(component) > 1:

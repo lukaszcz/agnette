@@ -59,6 +59,7 @@ from weakref import proxy
 from agnette.agl.attributes import CASES_ATTRIBUTE
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import (
+    AglError,
     Diagnostic,
     dollar_spacing_hint,
     static_root_message,
@@ -8203,6 +8204,11 @@ class _Checker:
     # Result
     # ------------------------------------------------------------------
 
+    @property
+    def env(self) -> TypeEnvironment:
+        """The environment of the module being checked."""
+        return self._env
+
     def result(self) -> CheckedModule:
         # Region finalization emits warnings out of source order; report them in it.
         warnings = sorted(self._warnings, key=_source_position)
@@ -8274,7 +8280,46 @@ def prepare_module_headers(
     prepare_module_instances(env, module_id, resolved)
 
 
-def _check_prepared_module(
+@dataclass(frozen=True, slots=True)
+class _ModuleBodies:
+    """One module's checked bodies, to finalise once its whole import SCC is checked."""
+
+    checker: _Checker
+    validate_shared_tables: bool
+
+    def finalize(self) -> CheckedModule:
+        """Check initialisation, summarise references and seal the module."""
+        with self.checker.env.module_spelling():
+            checked = self.checker.result()
+            seal_checked_module(checked)
+            if self_validation_enabled() and self.validate_shared_tables:
+                checked.type_env.assert_shared_tables_closed()
+            return checked
+
+
+def _complete_import_scc(bodies: Sequence[_ModuleBodies]) -> None:
+    """Complete what an import SCC's bodies record only jointly, before any is finalised."""
+
+
+def _finalize_import_scc(pending: Iterable[_ModuleBodies]) -> list[CheckedModule]:
+    """Finalise an import SCC's modules, drawing all of *pending*'s bodies first.
+
+    *pending* checks each module's bodies as it is drawn, in dependency order.
+    A failing body does not preempt an earlier module's finalisation error.
+    """
+    bodies: list[_ModuleBodies] = []
+    try:
+        for module_bodies in pending:
+            bodies.append(module_bodies)
+    except AglError:
+        for module_bodies in bodies:
+            module_bodies.finalize()
+        raise
+    _complete_import_scc(bodies)
+    return [module_bodies.finalize() for module_bodies in bodies]
+
+
+def _check_module_bodies(
     resolved: ModuleResolution,
     *,
     env: TypeEnvironment,
@@ -8284,13 +8329,11 @@ def _check_prepared_module(
     candidate_records: Mapping[int, FunctionSignatureRecord] | None = None,
     declaration_spans: Mapping[DeclarationKey, SourceSpan] | None = None,
     validate_shared_tables: bool = True,
-) -> CheckedModule:
-    """Check using a prepared environment and return only finalized annotations.
+) -> _ModuleBodies:
+    """Check a module's bodies using a prepared environment.
 
-    The program driver prepares headers and candidates graph-wide; this is also
-    the single-module seam for tests with hand-built resolver output. ``_Checker``
-    owns expression-region close/finalize validation, so this boundary never
-    returns provisional inference state.
+    ``_Checker`` owns expression-region close/finalize validation, so no
+    provisional inference state outlives this call.
 
     ``prepare_headers`` runs type-table and function-header preparation and
     trait-member clash rejection. The program driver disables it, rejecting
@@ -8322,8 +8365,13 @@ def _check_prepared_module(
             declaration_spans=declaration_spans,
         )
         checker.check_body(resolved.program)
-        checked = checker.result()
-        seal_checked_module(checked)
-        if self_validation_enabled() and validate_shared_tables:
-            checked.type_env.assert_shared_tables_closed()
-        return checked
+        return _ModuleBodies(checker, validate_shared_tables)
+
+
+def _check_prepared_module(resolved: ModuleResolution, *, env: TypeEnvironment) -> CheckedModule:
+    """Check and finalise one module on its own, as a one-module SCC.
+
+    The single-module seam for tests with hand-built resolver output.
+    """
+    (checked,) = _finalize_import_scc((_check_module_bodies(resolved, env=env),))
+    return checked

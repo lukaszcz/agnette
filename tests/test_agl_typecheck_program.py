@@ -118,6 +118,31 @@ def test_instance_initialization_cycle_across_modules_is_rejected(
     assert Path(raised.value.span.source.label).name in {"a.agl", "b.agl"}
 
 
+_INITIALIZATION_CYCLE = (
+    "trait Show[A]\n  def show(x: A) -> text\ninstance def first: Show[text] = first"
+)
+_BODY_ERROR = 'def g() -> int = "text"'
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(_INITIALIZATION_CYCLE, _BODY_ERROR), (_BODY_ERROR, _INITIALIZATION_CYCLE)],
+)
+def test_first_module_error_of_an_import_cycle_is_reported(
+    tmp_path: Path, first: str, second: str
+) -> None:
+    with pytest.raises(AglTypeError) as raised:
+        check_agl_program(
+            tmp_path,
+            {
+                "entry": "import a\n()",
+                "a": f"import b\n{first}",
+                "b": f"import a\n{second}",
+            },
+        )
+    assert _error_site(raised.value)[0] == "a.agl"
+
+
 def test_opened_alias_resolves_while_its_type_body_is_being_built(tmp_path: Path) -> None:
     check_agl_program(
         tmp_path,
