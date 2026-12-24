@@ -368,7 +368,7 @@ renders nor completes anything of `T` requires nothing of it.
 
 A **constraint block** `{…}` after a function's type parameters states which
 [traits](traits.md) the function needs of them. Each **entry** applies a trait
-— builtin (`Eq`, `Hashable`, `Decodable`, `Show`) or user-declared — to a type over
+— builtin (`Eq`, `Hashable`, `Decodable`, `Show`, `Complete`) or user-declared — to a type over
 those parameters:
 
 ```agl

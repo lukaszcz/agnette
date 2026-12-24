@@ -22,6 +22,7 @@ __all__ = [
     "derived_candidates",
     "derived_completion",
     "matching_candidates",
+    "optional_candidates",
     "optional_value_type",
 ]
 
@@ -59,16 +60,13 @@ def derived_completion(typ: Type, table: TypeTable) -> DerivedCompletion:
     if not isinstance(typ, EnumType):
         return DerivedCompletion()
     return DerivedCompletion(
-        matching_candidates(
-            (
-                spelling
-                for member in table.enum_members(typ)
-                if all(has_default for _, has_default in table.field_has_default(member))
-                for spelling in (
-                    table.external_name(member).value_names(member.name)[1:] or (member.name,)
-                )
-            ),
-            "",
+        tuple(
+            spelling
+            for member in table.enum_members(typ)
+            if all(has_default for _, has_default in table.field_has_default(member))
+            for spelling in (
+                table.external_name(member).value_names(member.name)[1:] or (member.name,)
+            )
         )
     )
 
@@ -79,7 +77,28 @@ def derived_candidates(typ: Type, table: TypeTable) -> tuple[str, ...]:
     if completion.payload is None:
         return completion.own
     value = derived_completion(completion.payload, table)
-    return () if value.payload is not None else (*value.own, *completion.own)
+    return optional_candidates(None if value.payload is not None else value.own, completion.own)
+
+
+def optional_candidates(
+    value: Iterable[str] | None, own: tuple[str, ...], prefix: str = ""
+) -> tuple[str, ...]:
+    """Return the candidates of an optional: its value type's, then its own.
+
+    Parameters
+    ----------
+    value:
+        The candidates of the value type, already matching *prefix*; ``None`` when that is an
+        optional too, so that the whole offers nothing.
+    own:
+        The optional's own candidates, filtered here. A word among them always means the
+        optional's member, so an equal value candidate is dropped.
+    prefix:
+        The typed start of the word.
+    """
+    if value is None:
+        return ()
+    return (*(v for v in value if v not in own), *matching_candidates(own, prefix))
 
 
 def matching_candidates(candidates: Iterable[str], prefix: str) -> tuple[str, ...]:

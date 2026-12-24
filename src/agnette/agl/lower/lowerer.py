@@ -184,7 +184,7 @@ from agnette.agl.scope.symbols import (
     ConstructorRef,
     builtin_type_static_kind,
 )
-from agnette.agl.semantics.completion import derived_completion
+from agnette.agl.semantics.completion import derived_completion, optional_value_type
 from agnette.agl.semantics.evidence import (
     DecodableEv,
     DerivedEv,
@@ -1091,7 +1091,7 @@ class _Lowerer:
             location=location,
             nominal=nominal,
             candidates=derived_completion(term.type, table).own,
-            payload=next(iter(args), None),
+            payload=None if optional_value_type(term.type) is None else args[0],
         )
 
     def _note_explicit_entries(self, entries: tuple[Expr | None, ...]) -> None:

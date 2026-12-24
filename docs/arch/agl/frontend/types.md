@@ -37,7 +37,7 @@ The checker selects the concrete behavior the evaluator relies on and publishes 
 - **Module-level bindings** — a program-wide pre-pass types every static-root module's exported bindings before function inference, ordering same-module constants by dependency.
 - **Arguments and patterns** — one zone-binding algorithm (`semantics/arguments.py`, AST-free) serves calls, constructors, and constructor patterns. Exhaustiveness belongs to match compilation.
 - **Common types** — branch results and literal elements join concrete types, including `int` → `decimal` widening and widening to a known enum target. A block takes its last item's type.
-- **`extern def`** — shares the body-less signature path; a `Decodable` entry hands the companion the type's descriptor, a `Show` entry a `value -> str` callable ([execution/ffi.md](../execution/ffi.md)).
+- **`extern def`** — shares the body-less signature path; a `Decodable` entry hands the companion the type's descriptor, a `Show` or `Complete` entry its member as a callable ([execution/ffi.md](../execution/ffi.md)).
 - **`exec` command holes** — `typecheck/shell_holes.py` warns on command-template holes that are not `int`/`decimal`/`bool`, constant, a `@shell-quoted` call, or `@exempts`-exempt, and on quoting holes inside author-written shell quotes, judged by the pure quote-state scan in `util/posix_shell.py`.
 - **Reference summaries** — `typecheck/references.py` summarizes what each callable, initializer, and default reads; `typecheck/reachability.py` walks the summaries across modules to compute the functions and `@param`s reachable from a program ([hosting.md](../hosting.md)).
 - **`@config`** — keys resolve by ordinary scope lookup; values are checked as constants against the target's type.

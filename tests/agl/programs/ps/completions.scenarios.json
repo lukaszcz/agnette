@@ -1,0 +1,11 @@
+{
+  "scenarios": [
+    {
+      "name": "completions_cross_a_fork",
+      "isolated": true,
+      "expect": {
+        "stdout": "[\"true\"]\n[\"true\", \"false\", \"default\"]\n[\"p\"]\n"
+      }
+    }
+  ]
+}

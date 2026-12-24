@@ -461,6 +461,12 @@ class RecordValue:
         return NotImplemented
 
 
+#: The slots of a derived ``Complete`` value, in place of its member: the candidates of its
+#: type and, for an optional, the value of its value type.
+DERIVED_CANDIDATES_SLOT = "$candidates"
+DERIVED_PAYLOAD_SLOT = "$payload"
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class TraitValue:
     """A trait value: an opaque record of its supertrait evidence and member implementations.
@@ -471,17 +477,6 @@ class TraitValue:
 
     nominal: NominalId
     fields: dict[str, Value] = field(default_factory=dict)
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class DerivedCompleteValue(TraitValue):
-    """The derived ``Complete`` value of a type: no member slot, only what it offers.
-
-    ``own`` are its candidates, after those of ``payload``, the value of an optional's value type.
-    """
-
-    own: tuple[str, ...] = ()
-    payload: TraitValue | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)

@@ -369,7 +369,7 @@ param            ::= attributes? field_name [":" type_expr] ("=" or_expr)?
   (`array[E]::name{Eq[E]}`). A constraint entry is an optionally qualified and
   applied type name that scope resolves to a trait, builtin or user, over type
   expressions of the declaration's type parameters; only an entry of a user
-  trait or of `Show` may be named.
+  trait, `Show` or `Complete` may be named.
 - **Traits.** A `builtin trait` has a `trait_body` only
   where its host-known trait has members; a
   [trait member's](#type-declarations) annotations are required except on

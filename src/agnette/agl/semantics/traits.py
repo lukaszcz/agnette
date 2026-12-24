@@ -17,7 +17,7 @@ needs, and :func:`solve_goal` resolves it in the order below:
    ``unit`` is accepted, every free type variable must be ``Decodable``, and the schema must
    be finite. The checker explains a failed builtin goal through
    :func:`builtin_goal_obstacle`. A trait that accepts instances is derived last instead
-   (``Show``, which every type has);
+   (``Show`` and ``Complete``, which every type has);
 3. for a trait that accepts no instances, the givens, ignoring aliases;
 4. else the givens and the instances, competing. A given provides the goal, and an
    instance's head matches it (:func:`~agnette.agl.semantics.instances.match_head`), with
@@ -28,7 +28,8 @@ needs, and :func:`solve_goal` resolves it in the order below:
    may differ between them); two distinct paths to a user trait (a supertrait diamond)
    are an ambiguity. An instance solves the goal if its context goals, solved the same
    way with the types the head bound, are. A builtin trait that accepts instances is
-   derived only when no candidate matches.
+   derived only when no candidate matches, and its derivation may be composed of further goals
+   (``Complete`` of an optional, of the one for its value type).
 
 :func:`goal_may_hold` is the same resolution for a caller that may defer on
 unknown arguments. A builtin trait is the declaration the table indexes for it

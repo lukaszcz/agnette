@@ -14,6 +14,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 
 from agnette.agl.modules.ids import STD_CONFIG_ID, ModuleId
+from agnette.agl.semantics.engine_keys import ENGINE_KEY_TYPES
 from agnette.config.engine_keys import DECLARATION_VALUED_ENGINE_KEYS
 
 if TYPE_CHECKING:
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
     from agnette.agl.scope.program import ResolvedModule
     from agnette.agl.scope.symbols import ModuleResolution
 
-__all__ = ["StandardEngineDecoders"]
+__all__ = ["StandardEngineDecoders", "standard_engine_candidates"]
 
 
 class StandardEngineDecoders(Mapping[str, "ParamDecoder"]):
@@ -55,6 +56,16 @@ class StandardEngineDecoders(Mapping[str, "ParamDecoder"]):
     @cached_property
     def _over_standard(self) -> dict[str, ParamDecoder]:
         return _decoders({**_standard_config_closure(self._roots), **self._loaded})
+
+
+def standard_engine_candidates(name: str, roots: RootSet) -> tuple[str, ...]:
+    """Return engine setting *name*'s completion candidates, over *roots*' standard library."""
+    from agnette.agl.semantics.completion import derived_candidates
+    from agnette.agl.semantics.type_table import create_seeded_type_table
+    from agnette.agl.typecheck.builtin_contracts import loaded_builtin_names
+
+    table = create_seeded_type_table(loaded_builtin_names(_standard_config_closure(roots)))
+    return derived_candidates(ENGINE_KEY_TYPES[name], table)
 
 
 def _decoders(resolutions: Mapping[ModuleId, ModuleResolution]) -> dict[str, ParamDecoder]:

@@ -22,7 +22,7 @@ Companions see the host through the temporary `agl` module: the linked program's
 
 - **Value-directed conversion.** Arrays, dicts, and records with `var` fields cross as live views that write through; immutable records and exceptions cross as snapshots; a trait value crosses as an opaque handle. `json` payloads cross uncopied and unchecked.
 - **Nominal classes.** One Python class is synthesized per nominal identity, carrying its descriptor, so decoding needs no call-scoped state. A companion can rely only on the nominals its module (transitively) imports. Encoding reads a process-global class table, so one program image is live per process. `@opaque` records need no special path: companions mint them through the same class, and the checker alone keeps source from constructing them.
-- **Type descriptors.** An extern's `Decodable` evidence arrives as leading operands, like any function's ([lowering.md](lowering.md)); the companion receives each as an immutable `agl.TypeContract` (`runtime/type_contracts.py`). `Show` evidence arrives as a `value -> str` callable, through the callback proxy.
+- **Type descriptors.** An extern's `Decodable` evidence arrives as leading operands, like any function's ([lowering.md](lowering.md)); the companion receives each as an immutable `agl.TypeContract` (`runtime/type_contracts.py`). `Show` and `Complete` evidence arrives as the trait's member (`value -> str`, `prefix -> list[str]`), through the callback proxy.
 
 ## Callables and Exceptions
 

@@ -194,19 +194,20 @@ from agnette.agl.semantics.arithmetic import (
     int_to_decimal,
     signal_kind_for,
 )
-from agnette.agl.semantics.completion import matching_candidates
+from agnette.agl.semantics.completion import matching_candidates, optional_candidates
 from agnette.agl.semantics.copying import deep_copy_value, shallow_copy_value
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
 from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.exceptions import make_builtin_exception as _make_exc_value
 from agnette.agl.semantics.values import (
+    DERIVED_CANDIDATES_SLOT,
+    DERIVED_PAYLOAD_SLOT,
     UNIT_VALUE,
     ArrayValue,
     BoolValue,
     Cell,
     ConstructorValue,
     DecimalValue,
-    DerivedCompleteValue,
     DescriptorValue,
     DictValue,
     ExceptionValue,
@@ -819,17 +820,18 @@ class IrInterpreter:
         member = complete.fields.get("completions")
         if member is not None:
             return self._invoke_crossed_function(cast(FunctionValue, member), (prefix,), location)
-        derived = cast(DerivedCompleteValue, complete)
-        own: list[Value] = [
-            TextValue(candidate) for candidate in matching_candidates(derived.own, prefix.value)
-        ]
-        payload = derived.payload
+        candidates = cast(ArrayValue, complete.fields[DERIVED_CANDIDATES_SLOT])
+        own = tuple(cast(TextValue, candidate).value for candidate in candidates.elements)
+        payload = cast("TraitValue | None", complete.fields.get(DERIVED_PAYLOAD_SLOT))
         if payload is None:
-            return ArrayValue(own)
-        if isinstance(payload, DerivedCompleteValue) and payload.payload is not None:
-            return ArrayValue([])
-        value = cast(ArrayValue, self._completions(payload, prefix, location))
-        return ArrayValue([*value.elements, *own])
+            offered = matching_candidates(own, prefix.value)
+        else:
+            value: list[str] | None = None
+            if DERIVED_PAYLOAD_SLOT not in payload.fields:
+                found = cast(ArrayValue, self._completions(payload, prefix, location))
+                value = [cast(TextValue, candidate).value for candidate in found.elements]
+            offered = optional_candidates(value, own, prefix.value)
+        return ArrayValue([TextValue(candidate) for candidate in offered])
 
     def _render_or_raise(
         self, value: Value, *, pretty: bool = False, quote_strings: bool = False
@@ -2258,13 +2260,12 @@ class IrInterpreter:
                     nominal=nominal, candidates=candidates, payload=payload_expr
                 ):
                     if candidates is not None:
-                        return DerivedCompleteValue(
-                            nominal=nominal,
-                            own=candidates,
-                            payload=None
-                            if payload_expr is None
-                            else cast(TraitValue, self._eval(payload_expr)),
-                        )
+                        slots: dict[str, Value] = {
+                            DERIVED_CANDIDATES_SLOT: ArrayValue([TextValue(c) for c in candidates])
+                        }
+                        if payload_expr is not None:
+                            slots[DERIVED_PAYLOAD_SLOT] = self._eval(payload_expr)
+                        return TraitValue(nominal, slots)
                     derived = self._derived_evidence.get(nominal)
                     if derived is None:
                         derived = self._derived_evidence[nominal] = TraitValue(nominal=nominal)

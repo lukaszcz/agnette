@@ -20,6 +20,7 @@ from agnette.agl.parser.errors import AglSyntaxError
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.scope.symbols import AglScopeError
+from agnette.agl.semantics.completion import matching_candidates
 from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import IntType, TextType, TraitType, TypeVarType
 from agnette.agl.semantics.values import ArrayValue, TextValue
@@ -426,6 +427,12 @@ def given[T]{Complete[T]}(prefix: text) -> array[text] = completions::[T](prefix
 def bare[T](prefix: text) -> array[text] = completions::[T](prefix)
 def optional[T]{Complete[T]}(prefix: text) -> array[text] = completions::[Optional[T]](prefix)
 def unconstrained[T](prefix: text) -> array[text] = completions::[Option[T]](prefix)
+def arrays[T]{Complete[T]}(prefix: text) -> array[text] = completions::[array[T]](prefix)
+
+enum Keyword
+  | @name("default")
+    Plain
+  | Other
 
 """
 )
@@ -447,6 +454,10 @@ def unconstrained[T](prefix: text) -> array[text] = completions::[Option[T]](pre
         ('optional::[Color]("R")', ["Red"]),
         ('optional::[Option[Color]]("")', []),
         ('unconstrained::[Color]("R")', []),
+        ('arrays::[Box[int]]("")', []),
+        ('completions::[Keyword]("")', ["default", "Other"]),
+        ('completions::[Optional[Keyword]]("")', ["Other", "default"]),
+        ('optional::[Keyword]("d")', ["default"]),
     ],
 )
 def test_completions_of_instances_and_in_generic_code(
@@ -504,3 +515,9 @@ def test_repl_an_instance_of_complete_applies_to_later_entries() -> None:
 def test_complete_declaration_must_match_the_contract(declaration: str) -> None:
     with pytest.raises(AglTypeError, match="must be declared as"):
         _check(declaration + "()\n")
+
+
+def test_completion_candidates_match_the_prefix_and_hold_no_line_break() -> None:
+    candidates = ("ab", "a\nb", "a\rb", "b", "ac")
+
+    assert matching_candidates(candidates, "a") == ("ab", "ac")

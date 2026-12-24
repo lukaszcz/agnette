@@ -1421,7 +1421,7 @@ class TestDerivedValueCompletion:
         ("flag", "expected"),
         [
             ("--agent", ["AgentClaude", "AgentCodex", "AgentPi"]),
-            ("--sandbox", ["Disabled", "Native", "Sandbox"]),
+            ("--sandbox", ["none", "native", "auto", "Sandbox"]),
             ("--timeout", []),
         ],
     )
@@ -1429,4 +1429,4 @@ class TestDerivedValueCompletion:
         assert _completion_values([*command, flag], "") == expected
 
     def test_an_engine_setting_beside_a_program(self, program: str) -> None:
-        assert _completion_values(["exec", program, "--sandbox"], "N") == ["Native"]
+        assert _completion_values(["exec", program, "--sandbox"], "n") == ["none", "native"]

@@ -1,0 +1,19 @@
+# Trait values captured by a closure cross back from a forked process: derived completion of a
+# type and of an optional, over a derived and over a written `Complete`.
+import std/ps
+
+record P
+
+instance Complete[P]
+  def completions(prefix) = ["p"]
+
+def offered[T]{Complete[T]}() -> (text) -> array[text] =
+  fn(prefix: text) => completions::[T](prefix)
+
+program def main() -> unit =
+  let bools = ps::wait(ps::fork(fn() => offered::[bool]()))
+  print bools("t")
+  let optional-bools = ps::wait(ps::fork(fn() => offered::[Optional[bool]]()))
+  print optional-bools("")
+  let custom = ps::wait(ps::fork(fn() => offered::[Option[P]]()))
+  print custom("")

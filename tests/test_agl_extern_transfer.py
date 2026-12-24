@@ -25,6 +25,8 @@ from agnette.agl.runtime.externs import AglCallableProxy, ExternRegistry
 from agnette.agl.runtime.transfer import TransferError
 from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.values import (
+    DERIVED_CANDIDATES_SLOT,
+    DERIVED_PAYLOAD_SLOT,
     UNIT_VALUE,
     ArrayValue,
     BoolValue,
@@ -338,6 +340,20 @@ def test_trait_values_round_trip_as_copies_keeping_internal_sharing(world: _Worl
     assert first is not value
     assert first.nominal == trait
     assert first.fields == {"show": TextValue("member")}
+
+
+def test_derived_trait_values_keep_what_they_offer(world: _World) -> None:
+    slots = (DERIVED_CANDIDATES_SLOT, DERIVED_PAYLOAD_SLOT)
+    trait = _nominal(world.registry, "Complete", NominalKind.RECORD, slots[:1])
+    optional_trait = _nominal(world.registry, "Complete", NominalKind.RECORD, slots)
+    value = TraitValue(trait, {DERIVED_CANDIDATES_SLOT: _array(TextValue("default"))})
+    optional = TraitValue(optional_trait, {**value.fields, DERIVED_PAYLOAD_SLOT: value})
+
+    result = cast(TraitValue, world.roundtrip(optional))
+
+    payload = cast(TraitValue, result.fields[DERIVED_PAYLOAD_SLOT])
+    assert payload.fields == value.fields
+    assert result.fields[DERIVED_CANDIDATES_SLOT] == _array(TextValue("default"))
 
 
 def test_closures_carry_copied_captures_and_keep_their_function_identity(world: _World) -> None:
