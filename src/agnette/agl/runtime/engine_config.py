@@ -15,6 +15,7 @@ from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.messages import invalid_value_message
 from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
 from agnette.config.engine_keys import ENGINE_KEYS, NON_NEGATIVE_ENGINE_KEYS, EngineKeyKind
+from agnette.core.origin import origin_label
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.types import HostParamInfo
     from agnette.agl.semantics.values import Value
     from agnette.agl.syntax.spans import SourceSpan
+    from agnette.core.origin import ValueOrigin
 
 __all__ = [
     "AgentSandboxResolver",
@@ -310,7 +312,7 @@ def _invalid_engine_message(name: str, origin: str | None, error: ValueError) ->
 
 def engine_setting_decoder(
     decoders: "Mapping[str, ParamDecoder]",
-    origins: "Mapping[HostParamKey, str]",
+    origins: "Mapping[HostParamKey, ValueOrigin]",
 ) -> "Callable[[HostParamKey, ParamTier, object], Value | Diagnostic]":
     """Return the decoder of an engine setting's raw winning value, for ``resolve_host_params``.
 
@@ -324,7 +326,9 @@ def engine_setting_decoder(
         try:
             return decode_engine_raw(name, raw, decoders[name])
         except ValueError as exc:
-            return Diagnostic(message=_invalid_engine_message(name, origins.get(key), exc))
+            return Diagnostic(
+                message=_invalid_engine_message(name, origin_label(origins.get(key)), exc)
+            )
 
     return decode
 

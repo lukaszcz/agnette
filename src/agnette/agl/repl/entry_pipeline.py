@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from agnette.agl.syntax.spans import SourceSpan
     from agnette.agl.typecheck.env import CheckedModule
     from agnette.agl.typecheck.program import CheckedProgram
+    from agnette.core.origin import HostValue
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +55,7 @@ class LoadedCheckedProgram:
     new_next_id: int
     entry_imports: "tuple[ImportDecl, ...]"
     entry_uses: "tuple[ImportDecl | ScopeRegion, ...]"
-    raw_param_values: "dict[HostParamKey, object]"
+    raw_param_values: "dict[HostParamKey, HostValue]"
     retired_member_scopes: "frozenset[ScopePath]"
 
 
@@ -213,7 +214,7 @@ class EntryPipeline:
         checked_program: "CheckedProgram",
         graph: "ModuleGraph",
         new_modules: Mapping[ModuleId, "LoadedModule"],
-    ) -> dict["HostParamKey", object]:
+    ) -> dict["HostParamKey", "HostValue"]:
         """Ask the host once for the module and function parameters of newly loaded modules.
 
         A session has no selected program to reach them from: any later entry may
@@ -651,7 +652,7 @@ class EntryPipeline:
         module_adjacency: dict[ModuleId, tuple[ModuleId, ...]],
         entry_imports: tuple[ImportDecl, ...],
         entry_uses: tuple[ImportDecl | ScopeRegion, ...],
-        raw_param_values: Mapping["HostParamKey", object],
+        raw_param_values: Mapping["HostParamKey", "HostValue"],
         retired_member_scopes: "frozenset[ScopePath]",
     ) -> EntryResult:
         """Lower and execute one program entry in the persistent IR image."""
@@ -729,8 +730,12 @@ class EntryPipeline:
         default_resolver = default_field_resolver(lowered.program)
         decoded_params = resolve_host_params(
             {ParamTier.DECLARED: pending_raw_param_values},
-            lambda key, _tier, raw: decode_host_param(
-                lowered.program, key, raw, default_resolver=default_resolver
+            lambda key, _tier, item: decode_host_param(
+                lowered.program,
+                key,
+                item.value,
+                default_resolver=default_resolver,
+                origin=item.origin,
             ),
         )
         if decoded_params.diagnostics:

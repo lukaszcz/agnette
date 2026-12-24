@@ -40,6 +40,7 @@ from agnette.agl.runtime.engine_config import (
     split_engine_values,
 )
 from agnette.agl.zones import ParamZone
+from agnette.core.origin import UNNAMED_ARGUMENT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -49,10 +50,10 @@ if TYPE_CHECKING:
     from agnette.agl.ir.nodes import UseDefault
     from agnette.agl.ir.program import ExecutableProgram
     from agnette.agl.ir.static_keys import StaticBindingKey
-    from agnette.agl.runtime.arguments import InheritedParamValue
     from agnette.agl.runtime.convert import DefaultResolver
     from agnette.agl.runtime.types import ProgramDeclInfo
     from agnette.agl.semantics.values import Value
+    from agnette.core.origin import HostValue, ValueOrigin
 
 __all__ = [
     "DecodedParams",
@@ -99,9 +100,9 @@ class DecodedParams[K]:
     engine: EngineSettings
 
 
-def _decode_ranked[K: HostParamKey](
-    ranked: "Mapping[K, tuple[ParamTier, object]]",
-    decode: "Callable[[K, ParamTier, object], Value | Diagnostic]",
+def _decode_ranked[K: HostParamKey, V](
+    ranked: "Mapping[K, tuple[ParamTier, V]]",
+    decode: "Callable[[K, ParamTier, V], Value | Diagnostic]",
 ) -> DecodedParams[K]:
     """Decode every winner of *ranked* with *decode*, which returns a value or a diagnostic."""
     values: dict[K, tuple[ParamTier, Value]] = {}
@@ -122,9 +123,9 @@ def _decode_ranked[K: HostParamKey](
     )
 
 
-def resolve_host_params[K: HostParamKey](
-    tiers: "Mapping[ParamTier, Mapping[K, object]]",
-    decode: "Callable[[K, ParamTier, object], Value | Diagnostic]",
+def resolve_host_params[K: HostParamKey, V](
+    tiers: "Mapping[ParamTier, Mapping[K, V]]",
+    decode: "Callable[[K, ParamTier, V], Value | Diagnostic]",
 ) -> DecodedParams[K]:
     """Rank *tiers* and decode the winners with *decode*; the one resolution of every host."""
     return _decode_ranked(_rank_param_tiers(tiers), decode)
@@ -186,23 +187,23 @@ def resolve_program_params(
     positional: "tuple[object, ...]",
     lower: "Mapping[HostParamKey, object]",
     config: "Mapping[HostParamKey, Value]",
-    inherited: "Mapping[HostParamKey, InheritedParamValue]",
+    inherited: "Mapping[HostParamKey, HostValue]",
     upper: "Mapping[HostParamKey, object]",
     supplied: "AbstractSet[HostParamKey]",
     default_resolver: "DefaultResolver",
     engine_decoders: "Mapping[str, ParamDecoder]",
-    origins: "Mapping[HostParamKey, str]",
+    origins: "Mapping[HostParamKey, ValueOrigin]",
 ) -> ProgramParamResolution:
     """Rank and decode every host parameter value of *program*, whatever its kind.
 
     The tiers, lowest first: *lower* (the declaration route), *config* (the program's own
-    ``@config`` values, already typed), *inherited* (each with its ``@inherit`` address),
+    ``@config`` values, already typed), *inherited* (each with its origin),
     then *upper* split by *supplied* into configured and supplied values, the *positional*
     arguments ranking with the latter, first. A value a higher tier overrides is never
     decoded, except an invalid ``@config`` engine value, which is always reported. An
     argument given positionally and in any tier but ``@config`` is a usage error.
-    *origins* names what set each *lower* and *upper* value but a positional one, for
-    diagnostics.
+    *origins* gives what set each *lower* and *upper* value; a positional one is an
+    argument.
     Diagnostics come in the order: positional binding, duplicates, ``@config`` engine
     values, decode failures (by winning tier, highest first, then input order), missing
     arguments.
@@ -264,7 +265,7 @@ def resolve_program_params(
         origin = (
             inherited[key].origin
             if tier is ParamTier.INHERITED
-            else None
+            else UNNAMED_ARGUMENT
             if key in positional_values
             else origins.get(key)
         )

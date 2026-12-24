@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.core.path import display_path, is_portable_relative_path, path_candidates
+from agnette.core.path import anchor_path, display_path, is_portable_relative_path, path_candidates
 from tests._exec_helpers import use_home
 from tests._fs_helpers import make_undecodable_file
 
@@ -167,3 +167,28 @@ class TestPathCandidates:
 
     def test_directory_with_a_nul_gives_nothing(self, work: Path) -> None:
         assert path_candidates("a\0b/") == []
+
+
+class TestAnchorPath:
+    def test_a_relative_path_resolves_against_the_config_directory_when_it_exists_there(
+        self, tmp_path: Path
+    ) -> None:
+        config_dir, cwd = tmp_path / "cfg", tmp_path / "cwd"
+        config_dir.mkdir()
+        (config_dir / "data.txt").write_text("", encoding="utf-8")
+
+        assert anchor_path("data.txt", config_dir, cwd) == str(config_dir / "data.txt")
+
+    def test_a_relative_path_missing_there_resolves_against_cwd(self, tmp_path: Path) -> None:
+        assert anchor_path("a/../b", tmp_path / "cfg", tmp_path) == str(tmp_path / "b")
+
+    def test_a_leading_tilde_is_expanded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+
+        assert anchor_path("~/x", tmp_path / "cfg", tmp_path / "cwd") == str(tmp_path / "x")
+
+    @pytest.mark.parametrize("text", ["", "  ", "/abs/x"])
+    def test_blank_and_absolute_text_are_kept(self, text: str, tmp_path: Path) -> None:
+        assert anchor_path(text, tmp_path, tmp_path) == text

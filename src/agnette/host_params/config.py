@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
@@ -19,7 +19,7 @@ from agnette.agl.ir.static_keys import (
     host_param_label,
 )
 from agnette.agl.modules.ids import ModuleId
-from agnette.agl.runtime.arguments import InheritedParamValue, ParamTier
+from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.engine_config import (
     EngineSettings,
     engine_setting_decoder,
@@ -57,6 +57,12 @@ from agnette.config.qualified_keys import (
     manifest_routes,
     manifest_table_tiers,
 )
+from agnette.core.origin import (
+    UNNAMED_ARGUMENT,
+    HostValue,
+    OriginKind,
+    ValueOrigin,
+)
 from agnette.core.path import display_path
 from agnette.core.toml import TomlDict
 from agnette.host_params.inherit import (
@@ -92,9 +98,9 @@ class ParamValueTiers:
     all three; there is no flattened two-tier view here. ``inherited`` holds
     the ``@inherit`` values, ranked between ``@config`` and ``upper``; it
     never names a key ``upper`` or ``supplied`` holds. ``from_manifest`` names the
-    ``lower`` keys whose value the manifest supplied. ``origins`` names, for diagnostics,
-    what set each ``upper`` and ``lower`` value as the user wrote it: the option typed, or
-    the configuration key.
+    ``lower`` keys whose value the manifest supplied. ``origins`` gives what set each
+    ``upper`` and ``lower`` value and each ``supplied`` key; ``inherited`` values carry
+    their own.
 
     Every host parameter kind is keyed alike by :data:`HostParamKey`: module
     parameters and engine settings by binding key (an engine setting's
@@ -109,9 +115,9 @@ class ParamValueTiers:
     upper: Mapping[HostParamKey, object]
     lower: Mapping[HostParamKey, object]
     supplied: frozenset[HostParamKey] = frozenset()
-    inherited: Mapping[HostParamKey, InheritedParamValue] = field(default_factory=dict)
+    inherited: Mapping[HostParamKey, HostValue] = field(default_factory=dict)
     from_manifest: frozenset[HostParamKey] = frozenset()
-    origins: Mapping[HostParamKey, str] = field(default_factory=dict)
+    origins: Mapping[HostParamKey, ValueOrigin] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,7 +276,7 @@ def resolve_param_values(
     positional: frozenset[FunctionParamKey] = frozenset(),
     manifest_anchor: PathAnchor | None = None,
     inherit_scope: InheritScope | None = None,
-    flags: Mapping[HostParamKey, str] = MappingProxyType({}),
+    flags: Mapping[HostParamKey, ValueOrigin] = MappingProxyType({}),
 ) -> ParamValueTiers:
     """Resolve parameter config values beneath parsed CLI/environment values.
 
@@ -415,7 +421,7 @@ def resolve_param_values(
         supplied=supplied,
         inherited=inherited,
         from_manifest=from_manifest,
-        origins={k: origin for k, origin in origins.items() if k not in supplied} | dict(flags),
+        origins=origins | dict.fromkeys(supplied, UNNAMED_ARGUMENT) | dict(flags),
     )
 
 
@@ -588,11 +594,15 @@ class _Claims:
 
     def origins(
         self, resolved: Mapping[Claimant, ConfiguredValue], kind: RouteKind
-    ) -> dict[HostParamKey, str]:
-        """Return what set each of :meth:`values`, as diagnostics name it."""
+    ) -> dict[HostParamKey, ValueOrigin]:
+        """Return the origin of each of :meth:`values`."""
         domain = "manifest configuration key" if kind is RouteKind.MANIFEST else "configuration key"
         return {
-            key: key_origin(configured.key, configured.file, domain)
+            key: ValueOrigin(
+                key_origin(configured.key, configured.file, domain),
+                OriginKind.CONFIG,
+                configured.config_dir,
+            )
             for key, _param, configured in self._configured(resolved, kind)
         }
 
@@ -714,7 +724,7 @@ def _inherited_values(
     targets: Sequence[_Target],
     scope: InheritScope,
     covered: Collection[HostParamKey],
-) -> dict[HostParamKey, InheritedParamValue]:
+) -> dict[HostParamKey, HostValue]:
     """Resolve the ``@inherit`` values of *targets* not in *covered*, as raw argument values.
 
     Covered targets are resolved only for the diagnostics of their addresses.
@@ -726,9 +736,13 @@ def _inherited_values(
     )
     by_key = {target.key: target for target in targets}
     return {
-        key: InheritedParamValue(
+        key: HostValue(
             _native_value(by_key[key].param, value.configured),
-            value.address,
+            ValueOrigin(
+                f"@inherit address '{value.address}'",
+                OriginKind.CONFIG,
+                value.configured.config_dir,
+            ),
         )
         for key, value in resolved.items()
         if key not in covered
@@ -746,7 +760,7 @@ def resolve_declaration_route_values(
     nested_routes: frozenset[tuple[str, ...]] = frozenset(),
     *,
     report_undeclared: bool = False,
-) -> dict[HostParamKey, object]:
+) -> dict[HostParamKey, HostValue]:
     """Resolve module and function parameter values from their declaration routes only.
 
     This is the config surface used by incremental hosts, which initialize
@@ -761,7 +775,12 @@ def resolve_declaration_route_values(
     claims, resolved = _resolve_declaration_route(
         config, params, nested_routes, report_undeclared=report_undeclared
     )
-    return claims.values(resolved, RouteKind.DECLARATION)
+    origins = claims.origins(resolved, RouteKind.DECLARATION)
+    # This surface names no origin in diagnostics.
+    return {
+        key: HostValue(value, replace(origins[key], label=None))
+        for key, value in claims.values(resolved, RouteKind.DECLARATION).items()
+    }
 
 
 def _resolve_declaration_route(
@@ -792,7 +811,7 @@ class ProgramlessEngineValues:
 
     declared: "Mapping[StaticBindingKey, object]"
     supplied: "Mapping[StaticBindingKey, object]"
-    origins: "Mapping[HostParamKey, str]"
+    origins: "Mapping[HostParamKey, ValueOrigin]"
 
     def resolve(
         self, decoders: "Mapping[str, ParamDecoder]", names: "Collection[str]"
@@ -818,20 +837,17 @@ class ProgramlessEngineValues:
 def programless_engine_values(
     config: "GeneralConfig",
     supplied: "Mapping[StaticBindingKey, object]",
-    flags: "Mapping[HostParamKey, str]",
+    flags: "Mapping[HostParamKey, ValueOrigin]",
 ) -> ProgramlessEngineValues:
     """Pair *supplied* flag values with the ``[exec]`` declaration route's; no program.
 
-    *flags* gives the option typed for each supplied value. An undeclared ``[exec]`` key warns.
+    *flags* gives the origin of each supplied value. An undeclared ``[exec]`` key warns.
     """
     claims, resolved = _resolve_declaration_route(
         config, engine_setting_params(), frozenset(), report_undeclared=True
     )
     declared = split_engine_values(claims.values(resolved, RouteKind.DECLARATION))[1]
-    origins: dict[HostParamKey, str] = {
-        **claims.origins(resolved, RouteKind.DECLARATION),
-        **flags,
-    }
+    origins = {**claims.origins(resolved, RouteKind.DECLARATION), **flags}
     return ProgramlessEngineValues(declared, supplied, origins)
 
 

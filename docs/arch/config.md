@@ -14,7 +14,7 @@ The standard library resolves from `AGM_STDLIB` (unchecked override), then a dev
 
 ## Layering and Precedence
 
-General configuration merges from least to most specific: install prefix, AgM home, project config directory, the current branch workspace's `worktrees/<branch>/` subdirectory of it (`workspace_config_dir`), then the invocation directory's `.agm/config.toml`. Tables merge by key. A relative path-valued setting resolves against its defining file's directory when it exists there, else the invocation directory; `$VAR` references in string values expand leniently as each file loads, so an irrelevant section never prevents loading.
+General configuration merges from least to most specific: install prefix, AgM home, project config directory, the current branch workspace's `worktrees/<branch>/` subdirectory of it (`workspace_config_dir`), then the invocation directory's `.agm/config.toml`. Tables merge by key. A relative path-valued setting resolves against its defining file's directory when it exists there, else the invocation directory (`core/path.py:anchor_path`). `$VAR` references in string values expand leniently as each file loads, so an irrelevant section never prevents loading.
 
 Sections are consumed by specific features: `[run]`, `[exec]`, `[repl]`, `[agent]` ([agents.md](agents.md)), `[modules]`, `[packages]` (exact package-version pins), `[deps]` (workspace dependency branches), `[warnings]` (static-warning levels). The `agm config` group copies project config into a workspace, prints its environment, and creates missing files.
 
@@ -34,7 +34,7 @@ Each concern has one owner:
 - **Engine-key catalog** (`config/engine_keys.py`) — the pure schema of engine settings; their host parameters, the checker, IR validation, and the evaluator all derive from it.
 - **Routes** (`config/qualified_keys.py`) — a declaration's table paths and specificity tiers, and the rule telling a nested route table from a table-valued setting.
 - **Claims index** (`config/claims.py`) — `table → leaf → claimants` over the program, declaration, and manifest routes. One scan of the leaves actually set yields the values, the ambiguity errors, and the undeclared-key warnings.
-- **Resolver** (`host_params/config.py`) — resolves every host parameter kind and feeds the tiers to preflight ([agl/hosting.md](agl/hosting.md)); the REPL, having no program, resolves engine settings through the same path. `host_params/inherit.py` resolves `@inherit` addresses against the commands registered by mounted packages; inheritance is not transitive.
+- **Resolver** (`host_params/config.py`) — resolves every host parameter kind and feeds the tiers, each value with its origin (`core/origin.py:ValueOrigin`: command line, environment, or config with the setting file's directory), to preflight ([agl/hosting.md](agl/hosting.md)); the REPL, having no program, resolves engine settings through the same path. `host_params/inherit.py` resolves `@inherit` addresses against the commands registered by mounted packages; inheritance is not transitive.
 - **Errors** — a malformed file raises `ConfigFileError`, which the CLI error boundary reports for any command; an invalid value raises `ConfigKeyError` (key, defining file), which the command reading that section reports.
 
 ## Sandbox Configuration

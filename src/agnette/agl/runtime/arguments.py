@@ -29,6 +29,7 @@ from agnette.agl.semantics.arguments import (
     bind_arguments,
 )
 from agnette.agl.zones import ParamZone
+from agnette.core.origin import ValueOrigin, origin_label
 from agnette.util.text import counted, quoted_excerpt
 from agnette.util.unicode import require_scalar_text, surrogate_index, visible_text
 
@@ -44,7 +45,6 @@ if TYPE_CHECKING:
     from agnette.agl.syntax.spans import SourceSpan
 
 __all__ = [
-    "InheritedParamValue",
     "OptionSome",
     "ParamTier",
     "bind_positional_arguments",
@@ -109,19 +109,6 @@ class ParamTier(enum.IntEnum):
     CONFIGURED = 3
     #: The command line or environment.
     SUPPLIED = 4
-
-
-@dataclass(frozen=True, slots=True)
-class InheritedParamValue:
-    """A raw host value a parameter inherited, with the ``@inherit`` address it came from."""
-
-    value: object
-    address: str
-
-    @property
-    def origin(self) -> str:
-        """The value's origin, as a diagnostic names it."""
-        return f"@inherit address '{self.address}'"
 
 
 def _host_param_name(key: HostParamKey) -> str:
@@ -372,12 +359,12 @@ def decode_program_argument(
     raw: object,
     *,
     default_resolver: "DefaultResolver | None" = None,
-    origin: str | None = None,
+    origin: ValueOrigin | None = None,
 ) -> "Value | Diagnostic":
     """Decode *raw* against *param*'s decoder; a failure is a diagnostic at its declaration.
 
     *default_resolver*, when given, fills an omitted defaulted field nested in *raw*
-    (see :func:`decode_param_value`); *origin*, when known, names what supplied *raw*.
+    (see :func:`decode_param_value`); *origin*, when known, is what supplied *raw*.
     """
     from agnette.agl.runtime.convert import StrictJsonParseError
 
@@ -387,7 +374,7 @@ def decode_program_argument(
         return diagnostic_from_span(
             invalid_value_message(
                 f"program argument '{param.name}'",
-                origin,
+                origin_label(origin),
                 _unparsable(raw, param.decoder.target_type_label, exc),
             ),
             param.span,
@@ -453,14 +440,14 @@ def decode_host_param(
     raw: object,
     *,
     default_resolver: "DefaultResolver | None" = None,
-    origin: str | None = None,
+    origin: ValueOrigin | None = None,
 ) -> "Value | Diagnostic":
     """Decode a module- or function-parameter value *raw* against *executable*'s tables.
 
     An unknown *key* or a malformed value is a diagnostic (the latter at the parameter's
     declaration). *default_resolver*, when given, fills a defaulted field a value omits
     (built by the caller over *executable*'s own real nominal table); *origin*, when
-    known, names what supplied *raw*.
+    known, is what supplied *raw*.
     """
     from agnette.agl.runtime.convert import StrictJsonParseError
 
@@ -472,7 +459,7 @@ def decode_host_param(
     except (StrictJsonParseError, ValueError) as exc:
         message = invalid_value_message(
             f"parameter '{_host_param_name(key)}'",
-            origin,
+            origin_label(origin),
             _unparsable(raw, decoder.target_type_label, exc),
         )
         return diagnostic_from_span(message, cast("SourceSpan", executable.param_spans[key]))

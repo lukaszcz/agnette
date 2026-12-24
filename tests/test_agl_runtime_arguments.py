@@ -68,6 +68,7 @@ from agnette.agl.semantics.values import (
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.type_schema import build_param_decoder
 from agnette.agl.zones import ParamZone
+from tests._agl_helpers import inherited_value
 from tests.agl.module_graph import resolve_and_check_repl_entry
 
 _TABLE = create_seeded_type_table()
@@ -246,7 +247,7 @@ class TestDecodeProgramArgument:
 
     def test_an_inherited_value_decodes_the_same_way(self) -> None:
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True, line=4)
-        failure = decode_program_argument(count, "nope", origin="@inherit address 'a.b'")
+        failure = decode_program_argument(count, "nope", origin=inherited_value("nope").origin)
         assert isinstance(failure, Diagnostic)
         assert failure.line == 4
 

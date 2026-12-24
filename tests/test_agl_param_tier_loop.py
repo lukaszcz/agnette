@@ -23,10 +23,10 @@ from agnette.agl.pipeline import (
     PreparedProgram,
     ProgramDiscovery,
 )
-from agnette.agl.runtime.arguments import InheritedParamValue, ParamTier
+from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.types import HostParamKind, ProgramDeclInfo
 from agnette.agl.semantics.values import IntValue
-from tests._agl_helpers import agl_roots
+from tests._agl_helpers import agl_roots, inherited_value
 
 _ENGINE_SETTING = "parse-error-retries"
 
@@ -161,7 +161,7 @@ def _preflight(
             {key: values[ParamTier.DECLARED]} if ParamTier.DECLARED in values else {}
         ),
         param_values_inherited=(
-            {key: InheritedParamValue(values[ParamTier.INHERITED], "a.b")}
+            {key: inherited_value(values[ParamTier.INHERITED])}
             if ParamTier.INHERITED in values
             else {}
         ),

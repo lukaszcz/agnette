@@ -49,7 +49,7 @@ Package companions run in AgM's own interpreter. `core/pyenv.py` classifies PEP 
 
 - `src/agnette/core/process.py`, `env.py` — subprocess execution and cleanup registration; environment handling.
 - `src/agnette/core/signals.py`, `cleanup.py` — held-signal sections and waits; error-preserving and failure-only cleanup.
-- `src/agnette/core/fs.py`, `toml.py`, `dotenv.py`, `path.py`, `parse.py` — dry-run-aware filesystem, TOML, dotenv writing, path (including completion candidates) and string-parsing helpers; `record_log.py` — logs shared by processes.
+- `src/agnette/core/fs.py`, `toml.py`, `dotenv.py`, `path.py`, `parse.py` — dry-run-aware filesystem, TOML, dotenv writing, path (completion candidates and configured-path anchoring included) and string-parsing helpers; `origin.py` — where a host value was written; `record_log.py` — logs shared by processes.
 - `src/agnette/core/http.py` — the HTTP transport seam; `pyenv.py` — interpreter requirements.
 - `src/agnette/core/dry_run.py`, `log.py` — dry-run state and output; trace-log files.
 - `src/agnette/core/std_streams.py`, `dataclass_code.py`, `heap.py`, `cache.py` — closed standard streams; startup caches and GC policy; the disposable cache directory.

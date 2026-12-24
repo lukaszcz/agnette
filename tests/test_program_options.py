@@ -57,6 +57,7 @@ from agnette.agm.cli_support.program_options import (
     protect_host_option_values,
     split_exec_tail,
 )
+from agnette.core.origin import OriginKind, ValueOrigin
 from agnette.host_params.projection import ValueForm, native_raw_value, project_option
 from tests._agl_helpers import EMPTY_REACHABLE, next_decl_id
 from tests._help_helpers import assert_lists_execution_options, execution_options_is_last
@@ -2094,9 +2095,32 @@ class TestEngineSettingFlags:
         parsed = self._qualified_command().parse(["--std.config.timeout", "1", "--debug"])
 
         assert {key[2]: flag for key, flag in split_engine_values(parsed.flags)[1].items()} == {
-            "timeout": "--std.config.timeout",
-            "debug": "--debug",
+            "timeout": ValueOrigin("--std.config.timeout", OriginKind.ARGUMENT),
+            "debug": ValueOrigin("--debug", OriginKind.ARGUMENT),
         }
+
+    def test_the_parse_records_where_each_value_was_written(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GREET_WHO", "world")
+        level = _module_param(ModuleId.from_path("lib"), "level", IntType(), short="l")
+        command = _command_with_module_params(
+            _program(
+                _param("who", TextType(), env="GREET_WHO"),
+                _param("name", TextType()),
+                _param("count", IntType(), short="n"),
+            ),
+            level,
+        )
+
+        parsed = command.parse(["--name", "x", "-n", "2", "-l", "3"])
+
+        assert parsed.argument_flags == {
+            "who": ValueOrigin("environment variable GREET_WHO", OriginKind.ENVIRONMENT),
+            "name": ValueOrigin("--name", OriginKind.ARGUMENT),
+            "count": ValueOrigin("-n", OriginKind.ARGUMENT),
+        }
+        assert parsed.flags == {level.key: ValueOrigin("-l", OriginKind.ARGUMENT)}
 
     def test_a_register_conflict_names_the_options_as_typed(self) -> None:
         from agnette.agm.cli_support.engine_seeds import reject_register_conflicts

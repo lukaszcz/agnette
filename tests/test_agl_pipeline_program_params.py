@@ -17,10 +17,10 @@ from agnette.agl.pipeline import (
     PreparedProgram,
     ProgramDiscovery,
 )
-from agnette.agl.runtime.arguments import InheritedParamValue
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind, ProgramDeclInfo
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
-from tests._agl_helpers import agl_roots
+from agnette.core.origin import HostValue
+from tests._agl_helpers import agl_roots, inherited_value
 
 
 def _module_params(discovery: ProgramDiscovery, program: ProgramDeclInfo) -> list[HostParamInfo]:
@@ -58,7 +58,7 @@ def _preflight(
     *,
     param_values: dict[HostParamKey, object] | None = None,
     param_values_lower: dict[HostParamKey, object] | None = None,
-    param_values_inherited: dict[HostParamKey, InheritedParamValue] | None = None,
+    param_values_inherited: dict[HostParamKey, HostValue] | None = None,
 ) -> ArgumentPreflight:
     """Preflight the first discovered program with no value arguments."""
     return runtime.preflight_arguments(
@@ -706,7 +706,7 @@ class TestInheritedTier:
             prepared,
             discovery,
             param_values_lower={count.key: 5},
-            param_values_inherited={count.key: InheritedParamValue(9, "a.b")},
+            param_values_inherited={count.key: inherited_value(9)},
         )
 
         assert preflight.param_seeds == {count.key: IntValue(9)}
@@ -726,7 +726,7 @@ class TestInheritedTier:
             prepared,
             discovery,
             param_values={count.key: 7},
-            param_values_inherited={count.key: InheritedParamValue("not-an-int", "a.b")},
+            param_values_inherited={count.key: inherited_value("not-an-int")},
         )
 
         assert preflight.param_seeds == {count.key: IntValue(7)}
@@ -743,7 +743,7 @@ class TestInheritedTier:
             prepared,
             discovery.programs[0],
             compiled=discovery.compiled,
-            param_values_inherited={count.key: InheritedParamValue("not-an-int", "a.b")},
+            param_values_inherited={count.key: inherited_value("not-an-int")},
         )
 
         assert isinstance(failure, ArgumentPreflightFailure)
@@ -770,7 +770,7 @@ class TestInheritedTier:
             program,
             compiled=discovery.compiled,
             param_values_lower={key: 5},
-            param_values_inherited={key: InheritedParamValue(9, "a.b")},
+            param_values_inherited={key: inherited_value(9)},
         )
 
         assert isinstance(preflight, ArgumentPreflight)
@@ -788,7 +788,7 @@ class TestInheritedTier:
             prepared,
             program,
             compiled=discovery.compiled,
-            param_values_inherited={program.param_key("count"): InheritedParamValue("nope", "a.b")},
+            param_values_inherited={program.param_key("count"): inherited_value("nope")},
         )
 
         assert isinstance(failure, ArgumentPreflightFailure)

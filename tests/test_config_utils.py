@@ -20,6 +20,7 @@ from agnette.config.general import (
 )
 from agnette.config.module_roots import load_module_roots
 from agnette.config.sandbox.srt import sandbox_settings_candidates
+from agnette.core.origin import OriginKind, ValueOrigin
 from tests._git_helpers import add_linked_worktree, init_repo
 
 
@@ -214,6 +215,35 @@ def test_workspace_config_layers_between_the_project_and_the_invocation_director
     assert [config.memory_limit_for(command) for command in "abc"] == ["1G", "2G", "3G"]
 
 
+def test_each_config_layer_gives_its_values_the_directory_of_its_file(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agnette.agl.runtime.engine_config import engine_setting_params, split_engine_values
+    from agnette.config.general import load_general_config
+    from agnette.host_params.config import resolve_declaration_route_values
+
+    project, workspace = _workspace_project(tmp_path, env)
+    monkeypatch.setenv("REPO_DIR", str(workspace))
+    home = tmp_path / "home"
+    layers = {
+        "trace-file": home / ".agm",
+        "timeout": project / "config",
+        "strict-json": project / "config" / "worktrees" / "feat" / "x",
+    }
+    settings = {"trace-file": '"t.log"', "timeout": '"1s"', "strict-json": "true"}
+    for name, config_dir in layers.items():
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "config.toml").write_text(f"[exec]\n{name} = {settings[name]}\n")
+
+    config = load_general_config(home=home, proj_dir=project, cwd=workspace, env=env)
+    values = resolve_declaration_route_values(config, engine_setting_params())
+
+    assert {key[2]: item.origin for key, item in split_engine_values(values)[1].items()} == {
+        name: ValueOrigin(None, OriginKind.CONFIG, config_dir)
+        for name, config_dir in layers.items()
+    }
+
+
 def test_workspace_config_applies_only_in_its_workspace(
     tmp_path: Path, env: dict[str, str]
 ) -> None:
@@ -336,9 +366,9 @@ def _exec_values(home: Path, cwd: Path) -> dict[str, object]:
 
     config = load_general_config(home=home, proj_dir=None, cwd=cwd)
     values = resolve_declaration_route_values(config, engine_setting_params())
+    raw = {key[2]: item.value for key, item in split_engine_values(values)[1].items()}
     return {
-        key[2]: value.value if isinstance(value, OptionSome) else value
-        for key, value in split_engine_values(values)[1].items()
+        name: value.value if isinstance(value, OptionSome) else value for name, value in raw.items()
     }
 
 

@@ -14,6 +14,8 @@ from agnette.agl.repl.render import render_entry_result
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.runtime.types import HostParamInfo
 from agnette.agl.semantics.values import IntValue
+from agnette.core.origin import HostValue
+from tests._agl_helpers import declared_value
 
 HOLE = "unquoted-exec-hole"
 UNUSED_MODULE_DOC = "unused-module-doc"
@@ -161,10 +163,10 @@ def test_loaded_entries_keep_module_and_function_parameter_seeds(
 
     def resolve(
         params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-    ) -> Mapping[HostParamKey, object]:
+    ) -> Mapping[HostParamKey, HostValue]:
         calls.append(tuple(param.name for param in params))
         values = {"base": 3, "count": 7}
-        return {param.key: values[param.name] for param in params}
+        return {param.key: declared_value(values[param.name]) for param in params}
 
     entries = ("import settings", "settings::read()", "settings::read(count = 11)")
     source = _transcript(*entries) if transcript else "\n".join(f"  {e}" for e in entries)

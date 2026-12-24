@@ -58,6 +58,11 @@ class ConfiguredValue(NamedTuple):
     key: str
     file: Path | None = None
 
+    @property
+    def config_dir(self) -> Path | None:
+        """The directory of the file that sets the value, when known."""
+        return None if self.anchor is None else self.anchor.config_dir
+
 
 class QualifiedConfigLookupError(ValueError):
     """Raised when a qualified configuration table cannot be resolved uniquely."""

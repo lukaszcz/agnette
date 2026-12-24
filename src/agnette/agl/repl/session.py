@@ -112,6 +112,7 @@ if TYPE_CHECKING:
         TypeEnvironment,
     )
     from agnette.agl.warning_policy import WarningOutcome, WarningPolicy
+    from agnette.core.origin import HostValue
     from agnette.packages.model import PackageInfo
     from agnette.sandbox.prepare import SandboxContext
 
@@ -427,7 +428,7 @@ class ReplSession:
         builtin_var_seeds: "Mapping[BuiltinVarKey, Value] | None" = None,
         param_seed_resolver: (
             "Callable[[tuple[HostParamInfo, ...], tuple[HostParamInfo, ...]],"
-            " Mapping[HostParamKey, object]] | None"
+            " Mapping[HostParamKey, HostValue]] | None"
         ) = None,
         process_environment: "Mapping[str, str] | None" = None,
         host_settings_policy: "HostSettingsPolicy | None" = None,
@@ -463,7 +464,7 @@ class ReplSession:
         # ``open()`` checks modules before an entry lowers them. Keep its raw
         # resolver output until the first executable that initializes those
         # modules can decode it with its own parameter decoder table.
-        self._pending_param_raw_values: dict[HostParamKey, object] = {}
+        self._pending_param_raw_values: dict[HostParamKey, HostValue] = {}
         # ``strict-json`` is the one engine key whose host argument cannot be
         # folded into the seed map below: it is a plain ``bool`` with no way to
         # spell "the host did not specify a value", so an unseeded ``False``

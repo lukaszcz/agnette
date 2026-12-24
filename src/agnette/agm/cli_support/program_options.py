@@ -75,6 +75,7 @@ from agnette.agm.cli_support.execution_options import (
     execution_option_flags,
     write_execution_options,
 )
+from agnette.core.origin import OriginKind, ValueOrigin
 from agnette.host_params.projection import (
     ProjectedOption,
     ValueForm,
@@ -310,8 +311,8 @@ class ParsedTail:
     arguments: ProgramArguments
     params: dict["HostParamKey", object]
     positionally_filled: frozenset[str] = frozenset()
-    flags: dict["HostParamKey", str] = field(default_factory=dict)
-    argument_flags: dict[str, str] = field(default_factory=dict)
+    flags: dict["HostParamKey", ValueOrigin] = field(default_factory=dict)
+    argument_flags: dict[str, ValueOrigin] = field(default_factory=dict)
 
 
 def _is_option_token(token: str) -> bool:
@@ -660,15 +661,16 @@ def _from_environment(ctx: click.Context, dest: str) -> bool:
     return ctx.get_parameter_source(dest) is ParameterSource.ENVIRONMENT
 
 
-def _value_origin(typed: Sequence[str], envs: Sequence[str]) -> str:
-    """Name what supplied a parsed value: its first typed option, else its ``@opt-env`` variable.
+def _value_origin(typed: Sequence[str], envs: Sequence[str]) -> ValueOrigin:
+    """Return what supplied a parsed value: its first typed option, else its ``@opt-env`` variable.
 
     Click supplies a value only from a typed option or the first of *envs* holding a non-empty
     value, so one of them is always there.
     """
     if typed:
-        return typed[0]
-    return next(f"environment variable {env}" for env in envs if os.environ.get(env))
+        return ValueOrigin(typed[0], OriginKind.ARGUMENT)
+    env = next(env for env in envs if os.environ.get(env))
+    return ValueOrigin(f"environment variable {env}", OriginKind.ENVIRONMENT)
 
 
 # One parameter no CLI token and no ``@opt-env`` value supplied, which no
@@ -1238,7 +1240,7 @@ class ProgramCommand:
         typed_options = self._read_tokens(tokens, frozenset())[3]
 
         named: dict[str, object] = {}
-        argument_flags: dict[str, str] = {}
+        argument_flags: dict[str, ValueOrigin] = {}
         for index, (param, projected) in enumerate(self.options):
             # A STANDARD parameter can be filled by either its positional
             # slot or its name. A positional CLI token outranks an envvar
@@ -1276,7 +1278,7 @@ class ProgramCommand:
             else:
                 positional.append(value)
         surface_params: dict[HostParamKey, object] = {}
-        surface_flags: dict[HostParamKey, str] = {}
+        surface_flags: dict[HostParamKey, ValueOrigin] = {}
         for offset, (entry, projected) in enumerate(self.surface_options, start=len(self.options)):
             # Every surface spelling is resolved ahead of the parse, so a
             # polarity whose spellings a higher level claimed has no Click

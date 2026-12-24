@@ -73,7 +73,6 @@ if TYPE_CHECKING:
     from agnette.agl.modules.ids import ModuleId
     from agnette.agl.modules.loader import ModuleGraph
     from agnette.agl.modules.roots import RootSet
-    from agnette.agl.runtime.arguments import InheritedParamValue
     from agnette.agl.runtime.engine_config import AgentSandboxResolver
     from agnette.agl.runtime.externs import ExternRegistry
     from agnette.agl.runtime.host_settings import HostSettingsPolicy
@@ -91,6 +90,7 @@ if TYPE_CHECKING:
     from agnette.agl.syntax.types import TypeExpr
     from agnette.agl.typecheck.env import CheckedModule
     from agnette.agl.typecheck.program import CheckedProgram
+    from agnette.core.origin import HostValue, ValueOrigin
     from agnette.packages.model import OwnedTree, PackageInfo
     from agnette.sandbox.prepare import SandboxContext
 
@@ -1551,9 +1551,9 @@ class PipelineDriver:
         compiled: "MatchCompiledProgram | None" = None,
         param_values: "Mapping[HostParamKey, object] | None" = None,
         param_values_lower: "Mapping[HostParamKey, object] | None" = None,
-        param_values_inherited: "Mapping[HostParamKey, InheritedParamValue] | None" = None,
+        param_values_inherited: "Mapping[HostParamKey, HostValue] | None" = None,
         supplied: "frozenset[HostParamKey]" = frozenset(),
-        param_origins: "Mapping[HostParamKey, str] | None" = None,
+        param_origins: "Mapping[HostParamKey, ValueOrigin] | None" = None,
     ) -> "ArgumentPreflight | ArgumentPreflightFailure":
         """Validate program arguments and host parameter values before execution.
 
@@ -1571,7 +1571,7 @@ class PipelineDriver:
         *param_values_lower* (the declaration route, a package-owned program's
         manifest ``[config]`` values already folded in above it), then the
         program's own ``@config`` entries, then *param_values_inherited* (raw
-        ``@inherit`` values, each with its address), then *param_values*
+        ``@inherit`` values, each with its origin), then *param_values*
         (supplied and program-route values), then *positional*. A value a higher tier
         overrides is never decoded. The ``@config`` values are already typed ``Value``s
         (evaluated by :meth:`_evaluate_program_config`) and need no decoding. The winners
@@ -1582,8 +1582,8 @@ class PipelineDriver:
         names the keys the command line or environment supplied: a failure of a value
         among them (or a missing argument) is a usage diagnostic, any other failure is
         a configuration one. An invalid engine setting value has no source location; its
-        diagnostic names what set it, as *param_origins* (by key, for *param_values* and
-        *param_values_lower*) words it.
+        diagnostic names what set it. *param_origins* gives, by key, what set each of
+        *param_values* and *param_values_lower*.
         """
         from agnette.agl.runtime.param_resolution import resolve_program_params
         from agnette.agl.standard_decoders import StandardEngineDecoders

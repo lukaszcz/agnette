@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -15,7 +14,7 @@ from agnette.config.context import context_cached
 from agnette.config.home import agm_home_dir, agm_path_candidates
 from agnette.core.env import resolve_env
 from agnette.core.fs import mkdir, write_text
-from agnette.core.path import display_path
+from agnette.core.path import anchor_path, display_path
 from agnette.core.toml import (
     TomlDict,
     TomlError,
@@ -258,31 +257,17 @@ class RunConfig:
         return self.pty.for_command(command_name)
 
 
-def _anchor_path(value: str, config_dir: Path, cwd: Path) -> str:
-    """Expand a leading ``~`` in, and anchor, the path *value*.
-
-    A relative path resolves against *config_dir* when it exists there, else
-    against *cwd*. A blank value is not a usable path and is not anchored.
-    """
-    if not value.strip():
-        return value
-    expanded = os.path.expanduser(value)
-    path = Path(expanded)
-    if path.is_absolute():
-        return expanded
-    config_resolved = (config_dir / path).resolve()
-    return str(config_resolved if config_resolved.exists() else (cwd / path).resolve())
-
-
 def anchor_path_value(value: object, anchor: PathAnchor | None) -> object:
-    """Return *value*, a configured path, anchored at *anchor* (:func:`_anchor_path`).
+    """Return *value*, a configured path, anchored at *anchor*.
+
+    Anchoring is that of :func:`~agnette.core.path.anchor_path`.
 
     For a value whose type is only known to be a path once its declaring parameter
     is known; a value that is no text, or has no *anchor*, is returned as written.
     """
     if anchor is None or not isinstance(value, str):
         return value
-    return _anchor_path(value, anchor.config_dir, anchor.cwd)
+    return anchor_path(value, anchor.config_dir, anchor.cwd)
 
 
 def load_config_layers(

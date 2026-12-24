@@ -77,3 +77,19 @@ def path_candidates(incomplete: str) -> list[str]:
 def _shell_takes(candidate: str) -> bool:
     """Whether *candidate* survives the line-based, UTF-8 completion protocol."""
     return "\n" not in candidate and "\r" not in candidate and surrogate_index(candidate) is None
+
+
+def anchor_path(text: str, config_dir: Path, cwd: Path) -> str:
+    """Expand a leading ``~`` in, and anchor, the path *text* configured in *config_dir*.
+
+    A relative path resolves against *config_dir* when it exists there, else against
+    *cwd*. Blank text is not a usable path and is returned unchanged.
+    """
+    if not text.strip():
+        return text
+    expanded = os.path.expanduser(text)
+    path = Path(expanded)
+    if path.is_absolute():
+        return expanded
+    config_resolved = (config_dir / path).resolve()
+    return str(config_resolved if config_resolved.exists() else (cwd / path).resolve())

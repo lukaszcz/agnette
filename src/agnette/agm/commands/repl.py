@@ -82,6 +82,7 @@ from agnette.config.module_roots import (
 )
 from agnette.core.cleanup import preserve_primary_error
 from agnette.core.log import LiveTracePathResolver, prepare_trace_log_from_decision
+from agnette.core.origin import HostValue
 from agnette.core.process import terminating_signals_exit
 from agnette.host_params.config import (
     ProgramlessEngineValues,
@@ -100,7 +101,7 @@ def _resolve_param_seeds(
     config: GeneralConfig,
     new: Sequence[HostParamInfo],
     loaded: Sequence[HostParamInfo],
-) -> Mapping[HostParamKey, object]:
+) -> Mapping[HostParamKey, HostValue]:
     """Resolve the *new* parameters' declaration-route seeds, as ``agm exec`` does.
 
     A spelling shared with any *loaded* parameter, an ambiguous config key, or

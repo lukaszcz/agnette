@@ -24,6 +24,7 @@ from agnette.agl.zones import ParamZone
 from agnette.agm.cli_support.program_options import EXEC_RESERVED_FLAGS
 from agnette.config.claims import QualifiedConfigLookupError
 from agnette.config.general import GeneralConfig, PathAnchor
+from agnette.core.origin import HostValue, OriginKind, ValueOrigin
 from agnette.core.toml import TomlDict, toml_dict
 from agnette.host_params.config import (
     DeclaredProgram,
@@ -348,6 +349,10 @@ def test_a_bare_leaf_reaches_the_param_that_shadows_the_engine_setting() -> None
     assert tiers.upper == {binding.key: "30s"}
 
 
+def _config_origin(label: str | None, config_dir: Path | None = None) -> ValueOrigin:
+    return ValueOrigin(label, OriginKind.CONFIG, config_dir)
+
+
 def _engine(values: Mapping[HostParamKey, object]) -> dict[str, object]:
     """Return the engine settings among *values* by name, ``Option`` boxes unwrapped."""
     engine = split_engine_values(values)[1]
@@ -432,14 +437,14 @@ def test_each_value_keeps_the_origin_of_the_source_that_won_it() -> None:
         surface=surface,
         declared_params=(),
         package_config={"timeout": "5s"},
-        flags={trace: "--std.config.trace"},
+        flags={trace: ValueOrigin("--std.config.trace", OriginKind.ARGUMENT)},
     )
 
     assert tiers.origins == {
-        debug: "configuration key workflow.run.std.config.debug",
-        strict_json: "configuration key exec.strict-json",
-        timeout: "manifest configuration key config.timeout",
-        trace: "--std.config.trace",
+        debug: _config_origin("configuration key workflow.run.std.config.debug"),
+        strict_json: _config_origin("configuration key exec.strict-json"),
+        timeout: _config_origin("manifest configuration key config.timeout"),
+        trace: ValueOrigin("--std.config.trace", OriginKind.ARGUMENT),
     }
 
 
@@ -2001,10 +2006,48 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             manifest_anchor=PathAnchor(config_dir, cwd),
         )
 
-        assert tiers.origins[data].endswith(str(config_dir / "config.toml"))
+        assert tiers.origins[data] == ValueOrigin(
+            f"configuration key workflow.run.data in {config_dir / 'config.toml'}",
+            OriginKind.CONFIG,
+            config_dir,
+        )
         stray, typo = sorted(capsys.readouterr().err.splitlines(), key=lambda line: "typo" in line)
         assert "typo" in typo and str(config_dir / "config.toml") in typo
         assert "stray" in stray and str(config_dir / "package.toml") in stray
+
+    def test_each_value_keeps_the_directory_of_the_source_that_sets_it(
+        self, tmp_path: Path
+    ) -> None:
+        config_dir, cwd = self._dirs(tmp_path)
+        root = tmp_path / "pkg"
+        program = _program(
+            parameters=(
+                _argument("data", type_=TextType()),
+                _argument("out", type_=TextType()),
+                _argument("first", ParamZone.STANDARD, TextType()),
+            )
+        )
+        data, out, first = (program.param_key(name) for name in ("data", "out", "first"))
+
+        tiers = resolve_param_values(
+            self._file_config(config_dir, cwd, {"workflow": {"run": {"data": "x"}}}),
+            program,
+            {},
+            entry_segments=("workflow",),
+            command_paths=(("devel", "review"),),
+            surface=_surface(program, ()),
+            declared_params=(),
+            package_config={"devel": {"review": {"out": "y"}}},
+            manifest_anchor=PathAnchor(root, cwd),
+            positional=frozenset({first}),
+        )
+
+        assert {key: (o.kind, o.config_dir) for key, o in tiers.origins.items()} == {
+            data: (OriginKind.CONFIG, config_dir),
+            out: (OriginKind.CONFIG, root),
+            first: (OriginKind.ARGUMENT, None),
+        }
+        assert tiers.origins[first].label is None
 
     def test_a_group_table_argument_anchors_to_its_config_file(self, tmp_path: Path) -> None:
         config_dir, cwd = self._dirs(tmp_path)
@@ -2604,7 +2647,7 @@ class TestDeclarationRoutesSharingATable:
 
         assert resolve_declaration_route_values(_config(), (first, other)) == {}
         assert resolve_declaration_route_values(_config({"x": {"q": 2}}), (first, other)) == {
-            other.key: 2
+            other.key: HostValue(2, _config_origin(None))
         }
 
     def test_the_quoted_module_anchor_resolves_it(self) -> None:
@@ -2612,7 +2655,7 @@ class TestDeclarationRoutesSharingATable:
 
         values = resolve_declaration_route_values(_config({"a/x": {"p": 1}}), (first, second))
 
-        assert values == {first.key: 1}
+        assert values == {first.key: HostValue(1, _config_origin(None))}
 
     def test_an_unreached_parameter_is_no_claimant(self) -> None:
         reached, unreached = self._params()

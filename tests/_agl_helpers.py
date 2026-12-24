@@ -165,6 +165,7 @@ from agnette.agl.warning_policy import WarningPolicy
 from agnette.agl.zones import ParamZone
 from agnette.agm.cli_support.engine_seeds import engine_seed_values
 from agnette.config.context import ConfigContext
+from agnette.core.origin import HostValue, OriginKind, ValueOrigin
 from agnette.host_params.projection import decode_engine_config_value
 from agnette.sandbox.prepare import SandboxContext, lazy_sandbox_context
 
@@ -1125,3 +1126,13 @@ def record_variant(value: Value, descriptors: ValueDescriptors) -> str:
 def retries_ir(max_attempts: int, location: Location) -> IrExpr:
     """Build the ``parse-error-retries`` operand IR allowing *max_attempts* attempts."""
     return IrConstInt(location, max_attempts - 1)
+
+
+def inherited_value(value: object) -> HostValue:
+    """Return *value* as inherited from the ``@inherit`` address ``a.b``."""
+    return HostValue(value, ValueOrigin("@inherit address 'a.b'", OriginKind.CONFIG))
+
+
+def declared_value(value: object) -> HostValue:
+    """Return *value* as a declaration route supplies it: a config value no diagnostic names."""
+    return HostValue(value, ValueOrigin(None, OriginKind.CONFIG))

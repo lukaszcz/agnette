@@ -73,9 +73,10 @@ from agnette.agl.semantics.values import (
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.warnings import TAB_INDENTATION
+from agnette.core.origin import HostValue
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.store import global_store
-from tests._agl_helpers import REPO_STDLIB_ROOT, agent_value, repl_session_with_root
+from tests._agl_helpers import REPO_STDLIB_ROOT, agent_value, declared_value, repl_session_with_root
 from tests._process_helpers import FakeShell
 from tests.agl.qualifier_support import (
     accepted,
@@ -3566,9 +3567,9 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
+        ) -> Mapping[HostParamKey, HostValue]:
             calls.append((params[0].module.display(), tuple(param.name for param in params)))
-            return {params[0].key: 7}
+            return {params[0].key: declared_value(7)}
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
 
@@ -3590,7 +3591,7 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
+        ) -> Mapping[HostParamKey, HostValue]:
             calls.append(([param.name for param in params], [param.name for param in loaded]))
             return {}
 
@@ -3606,7 +3607,7 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
+        ) -> Mapping[HostParamKey, HostValue]:
             owners.extend(param.owner for param in params)
             return {}
 
@@ -3624,8 +3625,8 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
-            return {params[0].key: "x"}
+        ) -> Mapping[HostParamKey, HostValue]:
+            return {params[0].key: declared_value("x")}
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
         result = session.eval_entry("import settings\nsettings::value")
@@ -3640,7 +3641,7 @@ class TestModuleParameterSeeds:
 
         def resolve(
             _params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
+        ) -> Mapping[HostParamKey, HostValue]:
             pytest.fail("resolver must not be called for an empty parameter inventory")
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
@@ -3654,8 +3655,8 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
-            return {params[0].key: 9}
+        ) -> Mapping[HostParamKey, HostValue]:
+            return {params[0].key: declared_value(9)}
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
 
@@ -3675,8 +3676,8 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
-            return {params[0].key: 4}
+        ) -> Mapping[HostParamKey, HostValue]:
+            return {params[0].key: declared_value(4)}
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
         assert session.eval_entry("import settings\nsettings::increment()").ok
@@ -3691,7 +3692,7 @@ class TestModuleParameterSeeds:
 
         def resolve(
             _params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
+        ) -> Mapping[HostParamKey, HostValue]:
             return {}
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
@@ -3707,10 +3708,10 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
+        ) -> Mapping[HostParamKey, HostValue]:
             nonlocal calls
             calls += 1
-            return {params[0].key: "bad" if calls == 1 else 8}
+            return {params[0].key: declared_value("bad" if calls == 1 else 8)}
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
 
@@ -3735,8 +3736,8 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
-            return dict(zip((param.key for param in params), next(seeds), strict=True))
+        ) -> Mapping[HostParamKey, HostValue]:
+            return dict(zip((p.key for p in params), map(declared_value, next(seeds)), strict=True))
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
 
@@ -3764,8 +3765,8 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
-            return {params[0].key: next(values)}
+        ) -> Mapping[HostParamKey, HostValue]:
+            return {params[0].key: declared_value(next(values))}
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
         initial = session.eval_entry("import settings\nsettings::value")
@@ -3790,9 +3791,9 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
+        ) -> Mapping[HostParamKey, HostValue]:
             calls.append(params[0].module)
-            return {params[0].key: 12}
+            return {params[0].key: declared_value(12)}
 
         session = ReplSession(
             stdlib_root=stdlib,
@@ -3832,9 +3833,9 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
+        ) -> Mapping[HostParamKey, HostValue]:
             calls.append(params[0].module)
-            return {params[0].key: 12}
+            return {params[0].key: declared_value(12)}
 
         session = ReplSession(
             stdlib_root=stdlib,
@@ -3868,9 +3869,9 @@ class TestModuleParameterSeeds:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
+        ) -> Mapping[HostParamKey, HostValue]:
             resolved.append(len(params))
-            return {param.key: 10 + len(resolved) for param in params}
+            return {param.key: declared_value(10 + len(resolved)) for param in params}
 
         session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
 
@@ -7661,8 +7662,8 @@ class TestEntryResultFailure:
 
         def resolve(
             params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
-        ) -> Mapping[HostParamKey, object]:
-            return {params[0].key: "oops"}
+        ) -> Mapping[HostParamKey, HostValue]:
+            return {params[0].key: declared_value("oops")}
 
         s = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
         r = s.eval_entry("import settings\nsettings::value")

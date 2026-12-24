@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
     from agnette.agl.ir.contracts import ParamDecoder
     from agnette.agl.semantics.values import Value
+    from agnette.core.origin import ValueOrigin
 
 __all__ = [
     "engine_seed_values",
@@ -63,7 +64,7 @@ __all__ = [
 ]
 
 
-def reject_register_conflicts(flags: "Mapping[HostParamKey, str]") -> None:
+def reject_register_conflicts(flags: "Mapping[HostParamKey, ValueOrigin]") -> None:
     """Reject two engine settings of one register supplied together.
 
     Keys sharing a register name one destination, so ``--trace-file`` excludes
@@ -72,7 +73,7 @@ def reject_register_conflicts(flags: "Mapping[HostParamKey, str]") -> None:
     """
     for register in ENGINE_REGISTERS:
         given = [
-            flags[key]
+            flags[key].label
             for name in sorted(engine_keys_for_register(register))
             if (key := static_binding_key(STD_CONFIG_ID, (), name)) in flags
         ]
@@ -83,7 +84,7 @@ def reject_register_conflicts(flags: "Mapping[HostParamKey, str]") -> None:
 
 def parse_engine_flags(
     tokens: "Sequence[str]",
-) -> tuple[dict[StaticBindingKey, object], dict[HostParamKey, str]]:
+) -> tuple[dict[StaticBindingKey, object], dict[HostParamKey, ValueOrigin]]:
     """Parse *tokens* as the bare engine-setting flags of a host with no program.
 
     Returns the explicit raw values by setting key, as ``agm exec`` parses them, and the
