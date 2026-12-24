@@ -76,8 +76,8 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
-    IrTypeTerm,
     IrTypeDescriptor,
+    IrTypeTerm,
     UseDefault,
 )
 from agnette.agl.ir.operations import IndexKind, IntToDecimal
