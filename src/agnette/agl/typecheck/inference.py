@@ -29,11 +29,11 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     contains_inference_var,
+    drop_aliases_mentioning,
     iter_distinct_types,
     map_type_parts,
     prepend_aliases,
     substitute,
-    transform_type,
     type_children,
     with_aliases,
 )
@@ -125,23 +125,7 @@ def _drop_cyclic_aliases(typ: Type, variable: InferenceVarType) -> Type:
     """Return *typ* without the aliases, at any depth, whose arguments mention *variable*."""
     if not contains_inference_var(typ):
         return typ
-    # Ids of rebuilt nodes mentioning *variable*; ``transform_type`` keeps each one alive.
-    mentioning: set[int] = set()
-
-    def drop(node: Type) -> Type:
-        kept = tuple(
-            ref for ref in node.aliases if not any(id(arg) in mentioning for arg in ref.type_args)
-        )
-        if len(kept) != len(node.aliases):
-            node = with_aliases(node, kept)
-        if node == variable or any(
-            id(part) in mentioning
-            for part in (*type_children(node), *(arg for ref in kept for arg in ref.type_args))
-        ):
-            mentioning.add(id(node))
-        return node
-
-    return transform_type(typ, drop)
+    return drop_aliases_mentioning(typ, lambda node: node == variable)
 
 
 class _Zonk:

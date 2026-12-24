@@ -3005,7 +3005,7 @@ class _Checker:
         return None if ref is None else self._constructors.normalize_constructor_ref(ref)
 
     def _constructor_signature(
-        self, ref: VarRef, ctor_ref: ConstructorRef, span: SourceSpan
+        self, ref: VarRef, ctor_ref: ConstructorRef, span: SourceSpan, *, applied: bool = False
     ) -> tuple[ConstructorRef, ConstructorSignature]:
         """Return the signature of the constructor *ctor_ref* that *ref* spells.
 
@@ -3015,7 +3015,7 @@ class _Checker:
         constructor is rejected here, for value and call uses alike.
         """
         selected, sig = selected_constructor_signature(
-            self._env, ref, ctor_ref, span, type_vars=self._current_type_vars
+            self._env, ref, ctor_ref, span, type_vars=self._current_type_vars, applied=applied
         )
         self._constructors.reject_opaque_constructor(sig.result_template, span)
         if sig.result_template.decl_id != ctor_ref.owner_decl_node_id:
@@ -4284,7 +4284,9 @@ class _Checker:
         ):
             if node.type_args and applies_owner(node.callee.qualifier):
                 raise self._qualified_constructor_typed_call_error(node.span)
-            _selected, sig = self._constructor_signature(node.callee, ctor_ref, node.span)
+            _selected, sig = self._constructor_signature(
+                node.callee, ctor_ref, node.span, applied=bool(node.type_args)
+            )
             return self._constructors.check_constructor_callee_call(
                 node,
                 ctor_ref=ctor_ref,

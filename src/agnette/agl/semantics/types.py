@@ -950,6 +950,30 @@ class TypePool:
         return t
 
 
+def drop_aliases_mentioning(t: Type, leaf: Callable[[Type], bool]) -> Type:
+    """Return *t* without the aliases, at any depth, whose arguments mention a *leaf* node.
+
+    An argument mentions what remains of it once its own such aliases are dropped.
+    """
+    # Ids of rebuilt nodes mentioning a leaf; ``transform_type`` keeps each one alive.
+    mentioning: set[int] = set()
+
+    def drop(node: Type) -> Type:
+        kept = tuple(
+            ref for ref in node.aliases if not any(id(arg) in mentioning for arg in ref.type_args)
+        )
+        if len(kept) != len(node.aliases):
+            node = with_aliases(node, kept)
+        if leaf(node) or any(
+            id(part) in mentioning
+            for part in (*type_children(node), *(arg for ref in kept for arg in ref.type_args))
+        ):
+            mentioning.add(id(node))
+        return node
+
+    return transform_type(t, drop)
+
+
 def transform_type(t: Type, transform: Callable[[Type], Type]) -> Type:
     """Recursively rebuild *t*, applying ``transform`` bottom-up to every node.
 

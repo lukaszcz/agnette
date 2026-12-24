@@ -945,10 +945,9 @@ Two rules cover aliases with type parameters of their own:
   through (`Id`) reaches nothing beneath its bare name.
 - **Constructor inference.** A parameterized alias constructor infers only the
   parameters its target mentions; an explicit application still supplies every
-  declared one: with `type Tagged[X] = Point`, `Tagged(x = 1)` and
-  `Tagged::[int](x = 1)` both construct a `Point`. An alias with a
-  parameter its target does not mention does not name the value its constructor
-  builds: both have type `Point`.
+  declared one. With `type Tagged[X] = Point`, both calls below construct a
+  `Point`: `Tagged(x = 1)` has type `Point`, since nothing supplies `X`, and
+  `Tagged::[int](x = 1)` has type `Tagged[int]`.
 
 ### Aliases of enums
 

@@ -311,3 +311,46 @@ def test_a_redefined_alias_names_the_earlier_one_apart(session: ReplSession) -> 
     assert new == "Key"
     assert old != new
     assert old.startswith("Key")
+
+
+@pytest.mark.parametrize(
+    ("declarations", "value", "shown"),
+    [
+        pytest.param(
+            "record Box[T]\n  value: T\ntype Phantom[X] = int\ntype A[X] = Box[Phantom[X]]",
+            "A(value = 1)",
+            "Box[int]",
+            id="argument",
+        ),
+        pytest.param(
+            "record H[T]\n  value: T\ntype Two[A, B] = dict[A, int]\ntype HH[A, B] = H[Two[A, B]]",
+            'HH(value = {"k": 1})',
+            "H[dict[text, int]]",
+            id="nested",
+        ),
+        pytest.param(
+            "record Point\n  x: int\ntype Tagged[X] = Point",
+            "Tagged(x = 1)",
+            "Point",
+            id="inferred",
+        ),
+        pytest.param(
+            "record Point\n  x: int\ntype Tagged[X] = Point",
+            "Tagged::[int](x = 1)",
+            "Tagged[int]",
+            id="applied-call",
+        ),
+        pytest.param(
+            "record Point\n  x: int\ntype Tagged[X] = Point",
+            "Tagged::[int]",
+            "int -> Tagged[int]",
+            id="applied-value",
+        ),
+    ],
+)
+def test_a_constructed_type_names_no_unwritten_alias_parameter(
+    session: ReplSession, declarations: str, value: str, shown: str
+) -> None:
+    eval_ok(session, declarations)
+
+    assert session.type_of(f"[{value}]") == f"array[{shown}]"

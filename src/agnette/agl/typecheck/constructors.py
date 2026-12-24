@@ -25,9 +25,9 @@ from agnette.agl.semantics.types import (
     Type,
     TypeTemplate,
     TypeVarType,
+    drop_aliases_mentioning,
     free_type_vars,
     substitute,
-    with_aliases,
 )
 from agnette.agl.syntax.nodes import (
     Call,
@@ -126,14 +126,17 @@ def _constructible_nominal(
     return template
 
 
-def constructed_template(env: TypeEnvironment, ctor_ref: ConstructorRef) -> TypeTemplate:
+def constructed_template(
+    env: TypeEnvironment, ctor_ref: ConstructorRef, *, applied: bool = False
+) -> TypeTemplate:
     """Return the type *ctor_ref* constructs, quantified over its type parameters.
 
     A declaration is read by its identity. An alias is its checked template,
     or the member ``ctor_ref.member`` of that template for an alias of an
     enum; only the alias parameters the result mentions quantify it, since
     a parameter it does not mention is neither inferable nor significant.
-    An alias applied to such a parameter does not name the result.
+    An alias applied to such a parameter does not name the result, unless the
+    constructor is *applied* to explicit type arguments, which supply it.
     """
     declaration = env.type_table.get_by_id(
         ctor_ref.owner_decl_node_id
@@ -153,14 +156,11 @@ def constructed_template(env: TypeEnvironment, ctor_ref: ConstructorRef) -> Type
         # declaring it.
         template = env.type_table.enum_member_names(cast(EnumType, template))[ctor_ref.member]
     mentioned = free_type_vars(template)
-    template = with_aliases(
-        template,
-        tuple(
-            ref
-            for ref in template.aliases
-            if all(free_type_vars(arg) <= mentioned for arg in ref.type_args)
-        ),
-    )
+    if not applied:
+        template = drop_aliases_mentioning(
+            template,
+            lambda node: isinstance(node, TypeVarType) and node.name not in mentioned,
+        )
     type_params = tuple(param for param in source.type_params if param in mentioned)
     return TypeTemplate(template, type_params)
 
@@ -171,13 +171,14 @@ def constructor_signature_of(
     span: SourceSpan,
     *,
     spelling: str,
+    applied: bool = False,
 ) -> tuple[ConstructorRef, ConstructorSignature]:
     """Return *ctor_ref*, written *spelling*, with its type's parameters and its signature.
 
     Scope owns the source spelling and identity; :func:`constructed_template`
     reads the constructed type from that identity.
     """
-    template = constructed_template(env, ctor_ref)
+    template = constructed_template(env, ctor_ref, applied=applied)
     owner = _constructible_nominal(template.template, spelling, span)
     return replace(ctor_ref, type_params=template.type_params), constructor_signature_of_nominal(
         env, owner, template.type_params
@@ -222,6 +223,7 @@ def selected_constructor_signature(
     span: SourceSpan,
     *,
     type_vars: frozenset[str],
+    applied: bool = False,
 ) -> tuple[ConstructorRef, ConstructorSignature]:
     """Return the constructor *ctor_ref* that *ref* spells, and its signature.
 
@@ -237,6 +239,7 @@ def selected_constructor_signature(
             ctor_ref,
             span,
             spelling=render_qualified_name(ref.qualifier, ref.name),
+            applied=applied,
         )
     return replace(ctor_ref, type_params=()), constructor_signature_of_nominal(env, member, ())
 
@@ -551,7 +554,11 @@ class ConstructorChecker:
         """
         type_params = self._explicit_constructor_type_params(ctor_ref, type_args, span)
         ctor_ref, sig = constructor_signature_of(
-            self._ctx._env, ctor_ref, span, spelling=render_qualified_name(ref.qualifier, ref.name)
+            self._ctx._env,
+            ctor_ref,
+            span,
+            spelling=render_qualified_name(ref.qualifier, ref.name),
+            applied=True,
         )
         self.reject_opaque_constructor(sig.result_template, span)
         result = self._instantiate_constructor_value(
