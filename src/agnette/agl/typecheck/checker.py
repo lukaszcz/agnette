@@ -6391,7 +6391,7 @@ class _Checker:
             _owning_trait(method): table.traits_by_id()[_owning_trait(method)] for method in methods
         }
         spelled = {
-            decl_id: spell_nominal(*table.trait_source(decl_id)[0], decl_id, reader=reader)
+            decl_id: spell_nominal(*table.trait_source_key(decl_id), decl_id, reader=reader)
             for decl_id in traits
         }
         names = " or ".join(f"'{spelling}'" for spelling in sorted(spelled.values()))

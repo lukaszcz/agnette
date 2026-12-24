@@ -222,7 +222,7 @@ def trait_descriptor(
     It is named as its source declares it.
     """
     slots = trait_slot_names(trait, type_table)
-    (module_id, scope_path, name), _decl_id = type_table.trait_source(trait.decl_node_id)
+    module_id, scope_path, name = type_table.trait_source_key(trait.decl_node_id)
     return NominalDescriptor(
         nominal=NominalId(trait.decl_node_id),
         module_id=module_id,

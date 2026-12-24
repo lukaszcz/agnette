@@ -1705,7 +1705,7 @@ class ReplSession:
             declared_name = bare_declaration_scoped_name(item)
             if declared_name is None:
                 continue
-            self._forget_session_builtins(declared_name.__eq__)
+            self._forget_session_builtins(lambda name: name == declared_name)
             if is_builtin_bare_declaration(item):
                 self._session_builtin_declarations[builtin_identity(item)] = (
                     entry_module_id,

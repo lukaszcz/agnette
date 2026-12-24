@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -24,7 +24,7 @@ from agnette.agl.parser.parser import parse_program
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.type_table import ConstraintSpec
-from agnette.agl.semantics.types import TextType, TraitType, TypeVarType
+from agnette.agl.semantics.types import IntType, TextType, TraitType, TypeVarType
 from agnette.agl.semantics.values import TextValue
 from agnette.agl.typecheck import builtin_contracts
 from agnette.agl.typecheck.env import AglTypeError, FunctionSignature, ParamSpec
@@ -133,13 +133,16 @@ def test_a_constraint_on_the_trait_passes_the_instance(run: _Run) -> None:
 
 def test_instance_values_are_trait_values(run: _Run) -> None:
     source = _BOX + (
-        'instance def loud: Decodable[int] = Decodable(show = fn(n) => "%{n}!")\n'
-        'let quiet: Decodable[int] = Decodable(show = fn(n) => "...")\n'
+        "record Tag\n"
+        "  n: int\n"
+        "\n"
+        'instance def loud: Decodable[Tag] = Decodable(show = fn(t) => "%{t.n}!")\n'
+        'let quiet: Decodable[Tag] = Decodable(show = fn(t) => "...")\n'
         "def use[T]{d: Decodable[T]}(a: T) -> text = d.show(a)\n"
-        "print(loud.show(1))\n"
-        "print(quiet.show(1))\n"
-        "print(use::{quiet}(2))\n"
-        "print(use::{loud}(2))\n"
+        "print(loud.show(Tag(1)))\n"
+        "print(quiet.show(Tag(1)))\n"
+        "print(use::{quiet}(Tag(2)))\n"
+        "print(use::{loud}(Tag(2)))\n"
     )
     assert run(source) == "1!\n...\n...\n2!\n"
 
@@ -193,7 +196,37 @@ def test_missing_instance_is_reported(stdlib: RootSet, call: str) -> None:
     )
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     result = run_inline_code(runtime, source, roots=stdlib)
-    assert not result.ok
+    assert any("Opaque" in d.message for d in result.diagnostics), result.diagnostics
+
+
+def test_an_instance_is_declared_with_its_trait_or_head_type(run: _Run, stdlib: RootSet) -> None:
+    value = next(iter(stdlib.stdlib_roots)) / "src" / "value.agl"
+    instance = '\ninstance Decodable[int]\n  def show(self) = "int"\n'
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+    elsewhere = run_inline_code(runtime, instance + "print(1.show())\n", roots=stdlib)
+
+    assert not elsewhere.ok
+    assert any("Decodable[int]" in d.message for d in elsewhere.diagnostics)
+    value.write_text(value.read_text() + instance)
+    clear_retained_artifacts()
+    assert run("print(show(1))\n") == "int\n"
+
+
+def test_repl_a_later_instance_replaces_an_earlier_one(contract: None) -> None:
+    session = _session()
+    assert session.eval_entry(_REPL_BOX).ok
+    assert session.eval_entry('instance Decodable[Box]\n  def show(self) = "new"').ok
+    failed = session.eval_entry(
+        'let kept = 1\nlet stop: int = raise Abort(message = "stop")\n'
+        'instance Decodable[Box]\n  def show(self) = "lost"'
+    )
+    assert not failed.ok
+
+    result = session.eval_entry("Box(1).show()")
+
+    assert result.ok, result.diagnostics
+    assert result.value == TextValue("new")
 
 
 def test_an_instance_whose_context_fails_is_not_derived(stdlib: RootSet) -> None:
@@ -209,10 +242,21 @@ def test_an_instance_whose_context_fails_is_not_derived(stdlib: RootSet) -> None
     )
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     result = run_inline_code(runtime, source, roots=stdlib)
-    assert [d.message for d in result.diagnostics if "Opaque" in d.message]
+    [message] = [d.message for d in result.diagnostics]
+    assert "through" in message and "Decodable[Opaque]" in message
 
 
 _DECLARATION = "builtin trait Decodable[A]\n  def show(self) -> text\n"
+
+_REPL_BOX = (
+    _DECLARATION + 'record Box\n  x: int\n\ninstance Decodable[Box]\n  def show(self) = "box"'
+)
+
+
+def _session() -> ReplSession:
+    session = ReplSession(default_stdlib=False)
+    session.open()
+    return session
 
 
 def _check(source: str) -> None:
@@ -248,13 +292,26 @@ def test_declaration_must_match_the_contract(contract: None, declaration: str) -
         _check(declaration + "()\n")
 
 
+def test_the_required_declaration_names_parameter_defaults(
+    contract: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    width = ParamSpec("width", IntType(), ParamZone.STANDARD, True)
+    monkeypatch.setitem(
+        builtin_contracts.BUILTIN_TRAIT_MEMBERS,
+        BuiltinTrait.DECODABLE,
+        {"show": replace(_SHOW_CONTRACT, params=(*_SHOW_CONTRACT.params, width))},
+    )
+    with pytest.raises(AglTypeError, match="default for 'width'"):
+        _check(_DECLARATION + "()\n")
+
+
 def test_members_of_a_memberless_builtin_trait_are_rejected() -> None:
     with pytest.raises(AglSyntaxError):
         parse_program("builtin trait Eq[A]\n  def show(x: A) -> text\n")
 
 
 def test_instances_of_a_memberless_builtin_trait_are_rejected() -> None:
-    with pytest.raises(AglTypeError):
+    with pytest.raises(AglTypeError, match="Eq"):
         _check("builtin trait Eq[A]\nrecord R\n\ninstance Eq[R]\n  def eq(x, y) = true\n\n()\n")
 
 
@@ -264,11 +321,8 @@ def test_a_type_without_an_instance_is_still_derived(run: _Run) -> None:
 
 
 def test_repl_keeps_members_across_entries_and_rewinds(contract: None) -> None:
-    session = ReplSession(default_stdlib=False)
-    session.open()
-    declared = session.eval_entry(
-        _DECLARATION + 'record Box\n  x: int\n\ninstance Decodable[Box]\n  def show(self) = "box"'
-    )
+    session = _session()
+    declared = session.eval_entry(_REPL_BOX)
     assert declared.ok, declared.diagnostics
     # The record would take the trait's name; unpromoted, it gives the name back.
     failed = session.eval_entry(
@@ -282,13 +336,43 @@ def test_repl_keeps_members_across_entries_and_rewinds(contract: None) -> None:
     assert result.value == TextValue("box")
 
 
-def test_no_builtin_trait_is_implied() -> None:
-    assert not any(kind.implied for kind in BuiltinTrait)
-
-
 def test_a_builtin_trait_is_declared_once_wherever() -> None:
     with pytest.raises(AglTypeError, match="more than once"):
         _check("builtin trait Eq[A]\n\nscope Kit\n  builtin trait Eq[A]\nend Kit\n\n()\n")
+
+
+def test_a_builtin_trait_is_declared_once_across_repl_entries() -> None:
+    session = _session()
+    assert session.eval_entry("scope A\n  builtin trait Eq[A]\nend A").ok
+
+    second = session.eval_entry("scope B\n  builtin trait Eq[A]\nend B")
+
+    assert not second.ok
+    assert any("more than once" in d.message for d in second.diagnostics)
+
+
+@pytest.mark.parametrize(
+    "successor",
+    ["trait Decodable[A]\n  def show(self) -> text", "record Decodable\n  x: int"],
+)
+def test_repl_a_superseded_builtin_trait_supplies_no_method(contract: None, successor: str) -> None:
+    session = _session()
+    assert session.eval_entry(_REPL_BOX).ok
+    assert session.eval_entry(successor).ok
+
+    assert not session.eval_entry("Box(1).show()").ok
+
+
+def test_repl_a_successor_trait_alone_supplies_the_method(contract: None) -> None:
+    session = _session()
+    assert session.eval_entry(_REPL_BOX).ok
+    assert session.eval_entry("trait Decodable[A]\n  def show(self) -> text").ok
+    assert session.eval_entry('instance Decodable[Box]\n  def show(self) = "new"').ok
+
+    result = session.eval_entry("Box(1).show()")
+
+    assert result.ok, result.diagnostics
+    assert result.value == TextValue("new")
 
 
 def test_a_builtin_trait_is_declared_once_across_modules(tmp_path: Path) -> None:
@@ -304,6 +388,12 @@ def test_an_unknown_builtin_trait_with_members_is_reported_as_unknown() -> None:
         _check("builtin trait Mystery[A]\n  def show(x: A) -> text\n()\n")
 
 
-def test_extern_def_accepts_builtin_but_not_user_traits() -> None:
+def test_extern_def_accepts_builtin_but_not_user_traits(tmp_path: Path) -> None:
+    source = "extern def f[T]{Eq[T]}(a: T) -> text\n"
+    (tmp_path / "entry.py").write_text("def f(a):\n    return str(a)\n")
+    parsed = PipelineDriver.parse_entry(source, entry_path=tmp_path / "entry.agl")
+    roots = RootSet(roots=frozenset({tmp_path}), stdlib_roots=frozenset({REPO_STDLIB_ROOT}))
+    prepared = PipelineDriver.prepare_parsed_entry(parsed, roots=roots)
+    assert prepared.resolved is not None, prepared.diagnostics
     with pytest.raises(AglScopeError, match="may constrain only builtin traits"):
         _check("trait Own[A]\n  def o(x: A) -> text\nextern def f[T]{Own[T]}(a: T) -> text\n()\n")

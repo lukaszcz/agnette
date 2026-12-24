@@ -216,7 +216,7 @@ def trait_member_method(
     owner = env.type_table.traits_by_id()[declaring.decl_id]
     receiver = owner.generic_handle()
     inherited = declaring.decl_id != trait.decl_node_id
-    (module_id, scope_path, name), _decl_id = env.type_table.trait_source(owner.decl_node_id)
+    module_id, scope_path, name = env.type_table.trait_source_key(owner.decl_node_id)
     return MethodDef(
         module_id=module_id,
         scope_path=(*scope_path, name),
@@ -240,7 +240,7 @@ def trait_receiver_method(env: TypeEnvironment, trait: TraitDef, member: TraitMe
     type parameter, the only one the receiver binds) and the trait applied to the scheme's
     parameters, which is the evidence the call takes. Built once per member signature.
     """
-    (module_id, scope_path, name), _decl_id = env.type_table.trait_source(trait.decl_node_id)
+    module_id, scope_path, name = env.type_table.trait_source_key(trait.decl_node_id)
     return env.receiver_method(
         member,
         lambda signature: MethodDef(

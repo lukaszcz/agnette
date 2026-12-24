@@ -35,8 +35,8 @@ from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_TYPE_DEFS,
     OPTION_TYPE_DEF,
     OPTIONAL_TYPE_DEF,
-    ConstraintSpec,
     PARSE_ORIGIN_TYPE_DEF,
+    ConstraintSpec,
     DeclarationNames,
     DeclId,
     TypeDef,
@@ -165,26 +165,29 @@ def _with_defaults(source: str, defaulted: list[str]) -> str:
 
 def expected_signature(name: str, signature: FunctionSignature) -> str:
     """Describe the ``builtin def`` declaration of *name* that *signature* requires."""
-    type_params = f"[{', '.join(signature.type_params)}]" if signature.type_params else ""
-    constraints = (
-        f"{{{', '.join(repr(entry.trait) for entry in signature.constraints)}}}"
-        if signature.constraints
-        else ""
-    )
-    params = _params_source(signature)
-    source = f"builtin def {name}{type_params}{constraints}({params}) -> {signature.result!r}"
-    return _with_defaults(
-        source, [f"'{param.name}'" for param in signature.params if param.has_default]
+    return _def_source(
+        f"builtin def {name}", signature, signature.type_params, signature.constraints
     )
 
 
-def _params_source(signature: FunctionSignature) -> str:
-    """Spell the parameter list of *signature*."""
-    return ", ".join(
+def _def_source(
+    head: str,
+    signature: FunctionSignature,
+    type_params: tuple[str, ...],
+    constraints: tuple[ConstraintSpec, ...],
+) -> str:
+    """Quote the *head* declaration of *signature* that writes *type_params* and *constraints*."""
+    generics = f"[{', '.join(type_params)}]" if type_params else ""
+    block = f"{{{', '.join(repr(e.trait) for e in constraints)}}}" if constraints else ""
+    params = ", ".join(
         param.name
         if param.name == "self"
         else f"{_ZONE_ATTRIBUTES[param.kind]}{param.name}: {param.type!r}"
         for param in signature.params
+    )
+    return _with_defaults(
+        f"{head}{generics}{block}({params}) -> {signature.result!r}",
+        [f"'{param.name}'" for param in signature.params if param.has_default],
     )
 
 
@@ -321,7 +324,7 @@ def check_trait_type_params(
 ) -> None:
     """Reject a ``builtin trait`` with members whose parameters are not *type_params*."""
     if trait.type_params != type_params:
-        raise _trait_mismatch(kind, trait, trait.span)
+        raise _trait_mismatch(kind, trait, type_params, trait.span)
 
 
 def check_trait_members(
@@ -332,6 +335,7 @@ def check_trait_members(
 ) -> None:
     """Reject *trait*'s members, of *signatures*, unless they are the contract of *kind*."""
     expected = BUILTIN_TRAIT_MEMBERS[kind]
+    type_params = type_table.traits_by_id()[type_table.builtin_trait(kind).decl_id].type_params
     for node, signature in zip(trait.members, signatures, strict=True):
         canonical = expected.get(node.name)
         if (
@@ -341,21 +345,30 @@ def check_trait_members(
                 rerooted_signature(signature, scope_names(trait.scope_path)), canonical, type_table
             )
         ):
-            raise _trait_mismatch(kind, trait, node.span)
+            raise _trait_mismatch(kind, trait, type_params, node.span)
     if expected.keys() != {node.name for node in trait.members}:
-        raise _trait_mismatch(kind, trait, trait.span)
+        raise _trait_mismatch(kind, trait, type_params, trait.span)
 
 
-def _trait_mismatch(kind: BuiltinTrait, trait: TraitDef, span: SourceSpan) -> AglTypeError:
-    """The rejection of a declaration of *kind* that does not match its member contract."""
+def _trait_mismatch(
+    kind: BuiltinTrait, trait: TraitDef, type_params: tuple[str, ...], span: SourceSpan
+) -> AglTypeError:
+    """The rejection of a declaration of *kind* that does not match its member contract.
+
+    *type_params* are those of the host trait.
+    """
     members = "; ".join(
-        f"'def {name}({_params_source(signature)}) -> {signature.result!r}'"
+        _def_source(
+            f"def {name}",
+            signature,
+            signature.type_params[kind.arity :],
+            signature.constraints[1:],
+        )
         for name, signature in BUILTIN_TRAIT_MEMBERS[kind].items()
     )
-    params = ", ".join(("A", "B", "C")[: kind.arity])
     return AglTypeError(
-        f"Builtin trait '{trait.name}' must be declared as 'builtin trait {kind.value}[{params}]'"
-        f" with the members {members}.",
+        f"Builtin trait '{trait.name}' must be declared as "
+        f"'builtin trait {kind.value}[{', '.join(type_params)}]' with the members {members}.",
         span=span,
     )
 

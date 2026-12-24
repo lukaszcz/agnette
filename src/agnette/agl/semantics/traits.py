@@ -724,38 +724,42 @@ def trait_applicability(
 ) -> Applicability:
     """Whether the trait *trait* applies to *receiver*, the receiver of its methods.
 
-    A builtin trait applies when its goal is solved, or possibly when its structure,
-    a given or an instance could satisfy it once the receiver's unknowns are fixed. A user
-    trait applies when a given, supertrait closure included, or an instance declared in the
-    modules *within* (all for ``None``) has *receiver* as the first argument of its trait
-    application. If matching requires solving inference variables in *receiver*, the
-    trait applies only possibly.
+    A user trait applies when a given, supertrait closure included, or an instance declared in
+    the modules *within* (all for ``None``) has *receiver* as the first argument of its trait
+    application; if matching requires solving inference variables in *receiver*, it applies only
+    possibly. So does a builtin trait that accepts instances, whose goal then reports an
+    instance's unmet context. Otherwise a builtin trait applies when its goal is solved, or
+    possibly when its structure or a given could satisfy it once the receiver's unknowns are
+    fixed.
     """
-
-    def covers(*, unknowns: bool) -> bool:
-        return any(
-            head_covers_receiver(instance.head, instance.type_params, receiver, unknowns=unknowns)
-            for instance in _candidates(table, trait, within)
-        ) or _given_covers_receiver(trait, receiver, givens, table, unknowns=unknowns)
-
     definition = table.traits_by_id()[trait]
-    if (kind := definition.builtin) is not None:
-        result = _solve_goal(definition.handle((receiver,)), table, givens, within, {})
-        if isinstance(result, Solved):
-            return Applicability.DEFINITELY
-        if result.failure is not GoalFailure.UNKNOWN:
-            return Applicability.NO
-        if _derives(
-            receiver, kind, table, _given_oracle(givens, table), allow_inference=True
-        ) or covers(unknowns=True):
-            return Applicability.POSSIBLY
+    kind = definition.builtin
+    instantiable = kind is None or kind.accepts_instances
+    if instantiable:
+        for unknowns, applicability in (
+            (False, Applicability.DEFINITELY),
+            (True, Applicability.POSSIBLY),
+        ):
+            if any(
+                head_covers_receiver(
+                    instance.head, instance.type_params, receiver, unknowns=unknowns
+                )
+                for instance in _candidates(table, trait, within)
+            ) or _given_covers_receiver(trait, receiver, givens, table, unknowns=unknowns):
+                return applicability
+    if kind is None:
         return Applicability.NO
-    for unknowns, applicability in (
-        (False, Applicability.DEFINITELY),
-        (True, Applicability.POSSIBLY),
+    result = _solve_goal(definition.handle((receiver,)), table, givens, within, {})
+    if isinstance(result, Solved):
+        return Applicability.DEFINITELY
+    if result.failure is GoalFailure.UNKNOWN and (
+        _derives(receiver, kind, table, _given_oracle(givens, table), allow_inference=True)
+        or (
+            not instantiable
+            and _given_covers_receiver(trait, receiver, givens, table, unknowns=True)
+        )
     ):
-        if covers(unknowns=unknowns):
-            return applicability
+        return Applicability.POSSIBLY
     return Applicability.NO
 
 

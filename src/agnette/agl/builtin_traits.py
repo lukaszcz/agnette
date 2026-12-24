@@ -49,11 +49,6 @@ class BuiltinTrait(enum.Enum):
         return False
 
     @property
-    def implied(self) -> bool:
-        """Whether constraints on it may be omitted."""
-        return False
-
-    @property
     def arity(self) -> int:
         """The number of type parameters a ``builtin trait`` declaration of it must have."""
         return 1

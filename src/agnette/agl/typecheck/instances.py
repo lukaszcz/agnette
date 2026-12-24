@@ -47,7 +47,7 @@ def head_home(typ: Type, table: TypeTable) -> ModuleId | None:
         return None
     module = typ.module_id
     if isinstance(typ, TraitType):
-        module = table.trait_source(typ.decl_id)[0][0]
+        module = table.trait_source_key(typ.decl_id)[0]
     return None if module.is_reserved else module
 
 

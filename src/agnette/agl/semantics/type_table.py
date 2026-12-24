@@ -1207,15 +1207,23 @@ class TypeTable:
         self._builtin_declarations[reserved] = binding
         self._store_trait(replace(self._traits[reserved], members=binding.members))
 
-    def trait_source(self, trait_id: DeclId) -> tuple[DeclKey, DeclId]:
-        """Return the name path and declaration id of the source of the trait *trait_id*.
+    def trait_source_key(self, trait_id: DeclId) -> DeclKey:
+        """Return the name path of the source of the trait *trait_id*.
 
         A builtin trait's is its bound declaration's, if it has one.
         """
         binding = self._builtin_declarations.get(trait_id)
         if binding is None:
-            return self._traits[trait_id].declaration_key, trait_id
-        return binding.key, binding.decl_id
+            return self._traits[trait_id].declaration_key
+        return binding.key
+
+    def trait_source_id(self, trait_id: DeclId) -> DeclId:
+        """Return the declaration id of the source of the trait *trait_id*.
+
+        A builtin trait's is its bound declaration's, if it has one.
+        """
+        binding = self._builtin_declarations.get(trait_id)
+        return trait_id if binding is None else binding.decl_id
 
     def trait_declared_at(self, decl_id: DeclId) -> TraitDef | None:
         """Return the trait a scope-resolved declaration id names, if it names one.
@@ -1331,7 +1339,8 @@ class TypeTable:
 
     def _is_current_trait(self, trait: TraitDef) -> bool:
         """Whether no later declaration of the trait's name path supersedes it."""
-        return self._trait_name_index.get(trait.declaration_key) == trait.decl_node_id
+        key = self.trait_source_key(trait.decl_node_id)
+        return self._trait_name_index.get(key) == trait.decl_node_id
 
     def trait_methods_named(self, name: str) -> tuple[DeclId, ...]:
         """Return the identities of the current traits with a method *name*, in name path order.
