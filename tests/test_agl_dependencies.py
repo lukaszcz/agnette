@@ -87,6 +87,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
             (
                 "agnette.agl.artifact_cache",
                 "agnette.agl.artifact_serialization",
+                "agnette.agl.builtin_traits",
                 "agnette.agl.diagnostics",
                 "agnette.agl.ir",
                 "agnette.agl.lower",
@@ -168,6 +169,7 @@ def _is_allowed(module: str, prefixes: tuple[str, ...]) -> bool:
         (
             "syntax",
             (
+                "agnette.agl.builtin_traits",
                 "agnette.agl.modules.ids",
                 "agnette.agl.syntax",
                 "agnette.agl.value_syntax",
