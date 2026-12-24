@@ -226,3 +226,21 @@ def test_without_the_standard_library_a_configured_path_is_plain_text(
     records = [json.loads(line) for line in (home / "t.jsonl").read_text().splitlines()]
     (start,) = (record for record in records if record["kind"] == "run_start")
     assert start["arguments"]["p"] == "~/x"
+
+
+@pytest.mark.parametrize(
+    ("type_", "shown"), [("Dir", '"{}"'), ("Option[Dir]", 'Option::Some(value = "{}")')]
+)
+def test_an_alias_of_path_is_read_as_a_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    type_: str,
+    shown: str,
+) -> None:
+    home = _home(tmp_path, monkeypatch)
+    source = "type Dir = path\n\n" + _PARAMETER.format(type=type_, default="")
+
+    printed = _printed(capsys, tmp_path, source, "--p", "~/x")
+
+    assert printed == shown.format(home / "x") + "\n"
