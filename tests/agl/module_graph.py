@@ -526,7 +526,11 @@ def check_resolved(
             for record in infer_module_component_candidates(component)
         }
         bodies = _check_module_bodies(
-            resolved, env=env, module_id=ENTRY_ID, candidate_records=records
+            resolved,
+            env=env,
+            module_id=ENTRY_ID,
+            candidate_records=records,
+            declaration_spans=spans,
         )
     (checked,) = _finalize_import_scc((bodies,))
     checked.type_env.assert_shared_tables_closed()

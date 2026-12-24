@@ -163,20 +163,15 @@ class ModuleCandidateComponent:
 
     ``modules`` is exactly one loader-provided import SCC. Provisional
     signatures are visible only within those modules; ``publication_envs``
-    receives the closed candidates for later program checking. A lone module
-    checked in isolation uses the synthetic singleton.
+    receives the closed candidates for later program checking.
     """
 
     modules: tuple[CandidateModule, ...]
-    publication_envs: tuple[TypeEnvironment, ...] = ()
+    publication_envs: tuple[TypeEnvironment, ...]
 
     def discovery_targets(self) -> tuple[TypeEnvironment, ...]:
         """Return the import-SCC environments that need provisional signatures."""
         return tuple(module.env for module in self.modules)
-
-    def publication_targets(self) -> tuple[TypeEnvironment, ...]:
-        """Return every environment that receives this batch's closed signatures."""
-        return self.publication_envs or self.discovery_targets()
 
 
 class FunctionReturnSource(Enum):
@@ -545,7 +540,7 @@ def _infer_function_component(
     session = CandidateSession(engine, frozenset(function.node.node_id for function in functions))
     provisional: list[_ProvisionalHeader] = []
     discovery_envs = component.discovery_targets()
-    publication_envs = component.publication_targets()
+    publication_envs = component.publication_envs
 
     # Make each member visible throughout its import SCC before traversing a
     # body. Node-id keys retain declaration identity despite matching names.

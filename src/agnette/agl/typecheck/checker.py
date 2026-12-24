@@ -8229,8 +8229,8 @@ def _check_module_bodies(
     *,
     env: TypeEnvironment,
     module_id: ModuleId,
-    candidate_records: Mapping[int, FunctionSignatureRecord] | None = None,
-    declaration_spans: Mapping[DeclarationKey, SourceSpan] | None = None,
+    candidate_records: Mapping[int, FunctionSignatureRecord],
+    declaration_spans: Mapping[DeclarationKey, SourceSpan],
 ) -> _ModuleBodies:
     """Check a module's bodies using an environment with its headers prepared.
 
