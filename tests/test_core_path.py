@@ -1,12 +1,14 @@
-"""Tests for the shared portable-relative-path predicate."""
+"""Tests for the shared path helpers."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
-from agnette.core.path import display_path, is_portable_relative_path
+from agnette.core.path import display_path, is_portable_relative_path, path_candidates
+from tests._exec_helpers import use_home
 
 
 @pytest.mark.parametrize(
@@ -84,3 +86,70 @@ class TestDisplayPath:
         gone.rmdir()
 
         assert display_path(gone / "a.log") == str(gone / "a.log")
+
+
+class TestPathCandidates:
+    @pytest.fixture()
+    def work(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        home = tmp_path / "home"
+        (home / "notes").mkdir(parents=True)
+        (home / "todo.txt").write_text("")
+        (home / ".profile").write_text("")
+        work = tmp_path / "work"
+        (work / "src" / "api").mkdir(parents=True)
+        (work / "src" / "app.py").write_text("")
+        (work / "src" / ".env").write_text("")
+        (work / ".git").mkdir()
+        (work / "setup.cfg").write_text("")
+        use_home(monkeypatch, home, work)
+        return work
+
+    @pytest.mark.parametrize(
+        ("incomplete", "expected"),
+        [
+            ("", ["setup.cfg", "src/"]),
+            ("s", ["setup.cfg", "src/"]),
+            ("src/a", ["src/api/", "src/app.py"]),
+            ("src/api/", []),
+            ("./se", ["./setup.cfg"]),
+            ("src/../se", ["src/../setup.cfg"]),
+            ("~/", ["~/notes/", "~/todo.txt"]),
+            ("~/t", ["~/todo.txt"]),
+            ("~/.", ["~/.profile"]),
+            (".", [".git/"]),
+            ("src/.", ["src/.env"]),
+            ("missing/", []),
+            ("setup.cfg/", []),
+        ],
+    )
+    def test_lists_entries_as_typed(self, work: Path, incomplete: str, expected: list[str]) -> None:
+        assert path_candidates(incomplete) == expected
+
+    def test_keeps_an_absolute_prefix(self, work: Path) -> None:
+        assert path_candidates(f"{work}/src/ap") == [f"{work}/src/api/", f"{work}/src/app.py"]
+
+    def test_unreadable_directory_gives_nothing(self, work: Path) -> None:
+        locked = work / "locked"
+        locked.mkdir(mode=0)
+        try:
+            if os.access(locked, os.R_OK):
+                pytest.skip("permissions are not enforced")
+            assert path_candidates("locked/") == []
+        finally:
+            locked.chmod(0o755)
+
+    def test_deleted_working_directory_gives_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        gone = tmp_path / "gone"
+        gone.mkdir()
+        monkeypatch.chdir(gone)
+        gone.rmdir()
+
+        assert path_candidates("") == []
+
+    @pytest.mark.parametrize("break_", ["\n", "\r"])
+    def test_drops_names_with_line_breaks(self, work: Path, break_: str) -> None:
+        (work / f"s{break_}plit").write_text("")
+
+        assert path_candidates("s") == ["setup.cfg", "src/"]

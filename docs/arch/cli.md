@@ -27,7 +27,7 @@ When no built-in command matches, a lazy fallback (`cli_dispatch.py`) resolves t
 
 ## Help and Completion
 
-Help texts and the command overview live in `parser.py`, keyed by command path; the overview appends registered package commands. A selected program renders its own help from its `@doc` and parameter docs. Shell completion (`completion.py`) discovers dynamic values — branches, dependencies, project paths, tmux sessions, registered command paths, and program parameters — from git, the project layout, the package index, and AgL source; failures degrade to no suggestions. Help, completion, and execution of a program derive from the same built command, so they never disagree.
+Help texts and the command overview live in `parser.py`, keyed by command path; the overview appends registered package commands. A selected program renders its own help from its `@doc` and parameter docs. Shell completion (`completion.py`) discovers dynamic values — branches, dependencies, project paths, tmux sessions, registered command paths, and program parameters — from git, the project layout, the package index, and AgL source (paths through `core/path.py`); failures degrade to no suggestions. Help, completion, and execution of a program derive from the same built command, so they never disagree.
 
 ## Code Entry Points
 

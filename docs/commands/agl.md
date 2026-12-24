@@ -285,6 +285,11 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
 
 Both completions work under `agm exec FILE` and a registered package command alike.
 
+Path completion, here and for AgM's own path arguments, lists the entries of the typed
+directory and keeps it as typed; directories end in `/`. `~/` lists the home directory. Names
+starting with `.` appear only once a `.` is typed. A directory that is missing or unreadable
+offers nothing, though the shell may then complete files itself.
+
 #### Omitted and invalid arguments
 
 An omitted argument resolves through the one [precedence chain](#precedence); a required one

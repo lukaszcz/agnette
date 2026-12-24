@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
@@ -44,3 +45,28 @@ def display_path(path: Path, *, cwd: Path | None = None) -> str:
         return str(path.relative_to(cwd if cwd is not None else Path.cwd()))
     except (FileNotFoundError, ValueError):
         return str(path)
+
+
+def path_candidates(incomplete: str) -> list[str]:
+    """Return the sorted filesystem entries completing the path *incomplete*.
+
+    The directory part of *incomplete* is kept as typed; a leading ``~/`` lists
+    the home directory. Directories end in ``/``. Names starting with ``.`` are
+    listed only once the typed name does, and names containing a line break never.
+    A directory that is missing or cannot be read gives nothing.
+    """
+
+    typed_dir = incomplete[: incomplete.rfind("/") + 1]
+    prefix = incomplete[len(typed_dir) :]
+    listed = os.path.expanduser(typed_dir) if typed_dir.startswith("~/") else typed_dir
+    try:
+        return sorted(
+            f"{typed_dir}{entry.name}{'/' if entry.is_dir() else ''}"
+            for entry in Path(listed).iterdir()
+            if entry.name.startswith(prefix)
+            and (prefix.startswith(".") or not entry.name.startswith("."))
+            and "\n" not in entry.name
+            and "\r" not in entry.name
+        )
+    except OSError:
+        return []

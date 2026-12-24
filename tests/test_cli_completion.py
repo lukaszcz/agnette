@@ -177,6 +177,27 @@ def _completion_values(args: list[str], incomplete: str) -> list[str]:
     return [cast(str, item.value) for item in shell_complete.get_completions(args, incomplete)]
 
 
+class TestPathCompletionSurfaces:
+    """A setting and an AgM command list paths by the same rules."""
+
+    @pytest.fixture(autouse=True)
+    def home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        home = tmp_path / "home"
+        (home / "logs").mkdir(parents=True)
+        (home / ".secret").write_text("")
+        use_home(monkeypatch, home, tmp_path)
+
+    @pytest.mark.parametrize("args", [["exec", "--trace-file"], ["config", "cp"]])
+    @pytest.mark.parametrize(
+        ("incomplete", "expected"),
+        [("~/", ["~/logs/"]), ("~/.", ["~/.secret"]), ("", ["home/"])],
+    )
+    def test_completes_home_and_hidden_paths(
+        self, args: list[str], incomplete: str, expected: list[str]
+    ) -> None:
+        assert _completion_values(args, incomplete) == expected
+
+
 class TestExecPathParameterCompletion:
     """``agm exec FILE`` completes a path-typed program parameter's value from the filesystem."""
 
@@ -994,7 +1015,6 @@ class TestPathCompletion:
             "sub/",
         ]
 
-    @pytest.mark.usefixtures("self_validation_disabled")
     def test_path_completion_offers_nothing_from_a_deleted_directory(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

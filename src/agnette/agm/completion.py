@@ -20,6 +20,7 @@ import agnette.vcs.git as git_helpers
 from agnette.agm.project.dependency_checkout import main_dep_repo
 from agnette.config.context import current_config_context
 from agnette.config.general import load_run_config
+from agnette.core.path import path_candidates
 
 if TYPE_CHECKING:
     from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo, ProgramParamInfo
@@ -233,25 +234,6 @@ def _resolve_dep_repo(dep_name: str) -> Path | None:
         return main_dep_repo(dep_dir)
     except SystemExit:
         return None
-
-
-def _path_candidates(incomplete: str) -> list[str]:
-    """Return entries completing *incomplete*, spelled with the directory prefix as typed."""
-    current = Path.cwd()
-    base_dir = current
-    typed_dir = incomplete[: incomplete.rfind(os.sep) + 1]
-    prefix = incomplete[len(typed_dir) :]
-    if typed_dir:
-        base_dir = (current / typed_dir).resolve(strict=False)
-
-    if not base_dir.is_dir():
-        return []
-
-    return sorted(
-        f"{typed_dir}{path.name}{'/' if path.is_dir() else ''}"
-        for path in base_dir.iterdir()
-        if path.name.startswith(prefix)
-    )
 
 
 @_completes_quietly
@@ -502,7 +484,7 @@ def complete_run_command(ctx: click.Context, incomplete: str) -> list[str]:
     raw_cmd = params.get("run_command_args")
     cmd_args = cast(list[str], raw_cmd) if isinstance(raw_cmd, list) else []
     if cmd_args:
-        return _path_candidates(incomplete)
+        return path_candidates(incomplete)
 
     candidates: set[str] = set()
     for directory in os.environ.get("PATH", "").split(os.pathsep):
@@ -569,14 +551,14 @@ def complete_pane_count(incomplete: str) -> list[str]:
 @_completes_quietly
 def complete_path_argument(ctx: click.Context, args: list[str], incomplete: str) -> list[str]:
     del ctx, args
-    return _path_candidates(incomplete)
+    return path_candidates(incomplete)
 
 
 @_completes_quietly
 def complete_dir_argument(ctx: click.Context, args: list[str], incomplete: str) -> list[str]:
     """Complete directory paths (directories only, for options like ``-I/--module-path``)."""
     del ctx, args
-    return [c for c in _path_candidates(incomplete) if c.endswith("/")]
+    return [c for c in path_candidates(incomplete) if c.endswith("/")]
 
 
 @_completes_quietly
@@ -585,7 +567,7 @@ def complete_package_source(ctx: click.Context, args: list[str], incomplete: str
     del ctx, args
     return [
         candidate
-        for candidate in _path_candidates(incomplete)
+        for candidate in path_candidates(incomplete)
         if candidate.endswith("/") or candidate.endswith(".agmpkg")
     ]
 
@@ -594,7 +576,7 @@ def complete_package_source(ctx: click.Context, args: list[str], incomplete: str
 def complete_agl_file(ctx: click.Context, args: list[str], incomplete: str) -> list[str]:
     """Complete ``.agl`` file paths for the ``agm exec FILE`` argument."""
     del ctx, args
-    candidates = _path_candidates(incomplete)
+    candidates = path_candidates(incomplete)
     return [c for c in candidates if c.endswith(".agl") or c.endswith("/")]
 
 
@@ -648,7 +630,7 @@ def _program_value_completer(
 def _value_candidates(param: ProgramParamInfo | HostParamInfo, incomplete: str) -> list[str]:
     """Complete *incomplete* as a value of *param*: paths, or its enum spellings."""
     if param.is_path:
-        return _path_candidates(incomplete)
+        return path_candidates(incomplete)
     return [value for value in param.enum_values if value.startswith(incomplete)]
 
 
