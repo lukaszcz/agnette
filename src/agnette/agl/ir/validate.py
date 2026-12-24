@@ -1936,6 +1936,9 @@ def _validate_program_tables(ctx: _Context) -> None:
                 )
             _validate_expr(value, ctx)
 
+    for evidence in program.host_evidence.values():
+        _validate_expr(evidence.parse, ctx)
+
     # 13. tests — each names a body-backed function taking the parameter its cases fill.
     for declaration_id, test in program.tests.items():
         entry = f"tests entry for declaration_id={declaration_id!r}"

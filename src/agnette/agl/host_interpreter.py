@@ -1,0 +1,155 @@
+"""Calling a program's own code for the host, outside any run.
+
+:func:`host_interpreter` opens a fresh interpreter over a lowered program: module bindings
+have their initial values, each initialised on first read, ``@param`` values their declared
+defaults, and agent calls and HTTP are blocked while the shell is real. Nothing it changes
+reaches a later run. The caller wires the program's extern companions first.
+
+:class:`HostReading` reads host parameters with their ``Parse`` on such an interpreter,
+opening it only when a text needs one.
+"""
+
+from __future__ import annotations
+
+from contextlib import ExitStack, contextmanager
+from typing import TYPE_CHECKING, Self, cast
+
+from agnette.agl.eval.conversions import AglCastConversion
+from agnette.agl.eval.ir_interpreter import IrInterpreter
+from agnette.agl.runtime.arguments import TextReader
+from agnette.agl.runtime.effect_policy import PolicySessionHost, blocked_policy
+from agnette.agl.runtime.host_session import HostSession
+from agnette.agl.runtime.parse_origin import parse_origin_value
+from agnette.agl.semantics.exceptions import AglRaise, exception_message
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Mapping
+    from contextlib import AbstractContextManager
+    from types import TracebackType
+
+    from agnette.agl.ir.builtin_vars import BuiltinVarKey
+    from agnette.agl.ir.program import ExecutableProgram, HostEvidence
+    from agnette.agl.ir.static_keys import HostParamKey
+    from agnette.agl.runtime.engine_config import EngineSettings
+    from agnette.agl.runtime.externs import ExternRegistry
+    from agnette.agl.semantics.values import TraitValue, Value
+    from agnette.core.origin import ValueOrigin
+    from agnette.sandbox.prepare import SandboxContext
+
+__all__ = ["HostInterpreter", "HostReading", "host_interpreter"]
+
+
+class HostInterpreter:
+    """An interpreter for the host's calls; open one with :func:`host_interpreter`."""
+
+    def __init__(
+        self,
+        interpreter: IrInterpreter,
+        describe: "Callable[[str], None]",
+        program: "ExecutableProgram",
+    ) -> None:
+        self._interpreter = interpreter
+        self._describe = describe
+        self._program = program
+
+    def read(self, evidence: "HostEvidence", text: str, origin: "ValueOrigin", use: str) -> "Value":
+        """Read *text*, written at *origin*, as *evidence*'s ``parse`` does while *use*.
+
+        Raises ``ValueError`` with the reason if it has no value or raises.
+        """
+        self._describe(use)
+        interpreter = self._interpreter
+        try:
+            with interpreter.evaluating(own=False):
+                parse = interpreter.evaluate_constant(evidence.parse)
+                return interpreter.run_parse(
+                    cast("TraitValue", parse),
+                    text,
+                    parse_origin_value(
+                        origin.kind, origin.config_dir, nominals=self._program.builtin_nominals
+                    ),
+                )
+        except AglCastConversion as exc:
+            raise ValueError(exc.message) from exc
+        except AglRaise as raised:
+            raise ValueError(exception_message(raised.exc)) from raised
+
+
+@contextmanager
+def host_interpreter(
+    program: "ExecutableProgram",
+    *,
+    use: str,
+    extern_registry: "ExternRegistry",
+    get_sandbox_context: "Callable[[], SandboxContext] | None",
+    builtin_host_settings: "Mapping[str, Value]",
+    process_environment: "Mapping[str, str] | None",
+    max_call_depth: int,
+) -> "Iterator[HostInterpreter]":
+    """Yield an interpreter over *program* for the host's calls made while *use*.
+
+    It sees the engine settings *builtin_host_settings* and *process_environment*. Its host
+    session, processes and companion state included, ends on leaving, also on failure.
+    """
+    policy = blocked_policy(use)
+    settings: dict[str | BuiltinVarKey, Value] = {}
+    settings.update(builtin_host_settings)
+    host = HostSession(PolicySessionHost(policy), fallback_debug=lambda: False, policy=policy)
+    with host.owned():
+        interpreter = IrInterpreter(
+            program,
+            host=host,
+            get_sandbox_context=get_sandbox_context,
+            extern_registry=extern_registry,
+            builtin_host_settings=settings,
+            process_environment=process_environment,
+            max_call_depth=max_call_depth,
+        )
+        # Served beyond the calls, so ending the host still follows the program's settings.
+        with host.serving(interpreter):
+            yield HostInterpreter(interpreter, policy.describe, program)
+
+
+class HostReading:
+    """The readers of a preflight's parameters; a context manager that ends their interpreter.
+
+    Calling it returns the reading of one parameter's text, ``None`` for a parameter without
+    ``Parse`` evidence. The interpreter, given by *open* for the decoded engine settings, is
+    opened on the first text read and shared by every later one.
+    """
+
+    def __init__(
+        self,
+        evidence: "Mapping[HostParamKey, HostEvidence]",
+        open: "Callable[[EngineSettings], AbstractContextManager[HostInterpreter]]",
+    ) -> None:
+        self._evidence = evidence
+        self._open = open
+        self._exit = ExitStack()
+        self._interpreter: HostInterpreter | None = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: "TracebackType | None",
+    ) -> None:
+        self._exit.__exit__(exc_type, exc, traceback)
+
+    def __call__(
+        self, key: "HostParamKey", subject: str, origin: "ValueOrigin", engine: "EngineSettings"
+    ) -> TextReader | None:
+        """Return the reading of the text *origin* supplies for *key*, named *subject*."""
+        evidence = self._evidence.get(key)
+        if evidence is None:
+            return None
+
+        def read(text: str) -> "Value":
+            if self._interpreter is None:
+                self._interpreter = self._exit.enter_context(self._open(engine))
+            return self._interpreter.read(evidence, text, origin, f"reading {subject}")
+
+        return TextReader(read, evidence.wraps)

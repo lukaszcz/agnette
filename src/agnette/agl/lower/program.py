@@ -8,7 +8,7 @@ symbol/function/nominal table and per-module initializer sequences.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from itertools import chain
 
 from agnette.agl.artifact_cache import (
@@ -25,6 +25,7 @@ from agnette.agl.ir.program import (
     ExecutableModule,
     ExecutableProgram,
     FunctionDescriptor,
+    HostEvidence,
     IrProgramParam,
     IrTest,
     NominalDescriptor,
@@ -324,6 +325,45 @@ def _param_tables(
     return bindings, function_bindings, decoders, spans
 
 
+def _host_parameters(
+    module_id: ModuleId, cm: CheckedModule
+) -> Iterator[tuple[HostParamKey, int, SourceSpan]]:
+    """Yield the key, node id and span of every host parameter *cm* declares.
+
+    A ``program def``'s ``@param`` parameter is yielded twice.
+    """
+    key: HostParamKey
+    for _mid, _cm, item in program_funcdefs({module_id: cm}):
+        path = scope_names(item.scope_path)
+        for param in item.params:
+            yield (
+                FunctionParamKey(module_id, path, item.name, param.name),
+                param.node_id,
+                param.span,
+            )
+    for function_binding in cm.resolved.function_param_bindings():
+        function, param = function_binding.function, function_binding.param
+        key = FunctionParamKey(module_id, function_binding.scope_path, function.name, param.name)
+        yield key, param.node_id, param.span
+    for binding in cm.resolved.param_bindings():
+        name = static_binding_name(binding.item)
+        key = static_binding_key(module_id, binding.scope_path, name)
+        yield key, binding.node_id, binding.item.span
+
+
+def _lower_host_evidence(
+    lowerer: _Lowerer, module_id: ModuleId, cm: CheckedModule
+) -> dict[HostParamKey, HostEvidence]:
+    """Lower what the host reads *cm*'s parameters with."""
+    if not cm.host_evidence:
+        return {}
+    return {
+        key: lowerer.lower_host_evidence(terms, span)
+        for key, node_id, span in _host_parameters(module_id, cm)
+        if (terms := cm.host_evidence.get(node_id)) is not None
+    }
+
+
 def _lower_tests(
     lowerer: _Lowerer, cm: CheckedModule, fn_node_to_id: Mapping[int, FunctionId]
 ) -> dict[int, IrTest]:
@@ -515,6 +555,7 @@ def lower_program(
     builtin_setting_defaults: dict[BuiltinVarKey | str, IrExpr] = {}
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = {}
     tests: dict[int, IrTest] = {}
+    host_evidence: dict[HostParamKey, HostEvidence] = {}
     # Each library's retained IR artifact, reused or published here (the entry is never retained).
     library_artifacts: dict[ModuleId, module_cache.LoweredModule] = {}
     for mid in ordered_mids:
@@ -542,6 +583,7 @@ def lower_program(
                 for ref in (*cm.resolved.resolution.values(), *cm.slot_resolution.values())
             } | {method.decl_node_id for method in cm.method_selections.values()}
             references.update(instance_decls(chain.from_iterable(cm.evidence.values())))
+            references.update(instance_decls(terms.parse for terms in cm.host_evidence.values()))
             handles = tuple(
                 (node, link.decl_to_sym.get(node), link.fn_node_to_id.get(node))
                 for node in sorted(references)
@@ -566,6 +608,7 @@ def lower_program(
             builtin_setting_defaults.update(cached.defaults)
             program_configs.update(cached.program_configs)
             tests.update(cached.tests)
+            host_evidence.update(cached.host_evidence)
             continue
         body = cm.resolved.program.body
         # Host constants can introduce shared evidence before initializer assembly freezes it.
@@ -589,12 +632,14 @@ def lower_program(
                 if (raw_entries := cm.resolved.attributes.program_configs.get(item.node_id, ()))
             }
             module_tests = _lower_tests(lowerer, cm, link.fn_node_to_id)
+            module_host_evidence = _lower_host_evidence(lowerer, mid, cm)
         initializers = lowerer.lower_initializers(body)
         executable_module = ExecutableModule(module_id=mid, initializers=initializers)
         executable_modules[mid] = executable_module
         builtin_setting_defaults.update(defaults)
         program_configs.update(module_program_configs)
         tests.update(module_tests)
+        host_evidence.update(module_host_evidence)
         if key is not None:
             # Every allocated table uses this source version's namespace;
             # module ownership alone would also capture older REPL versions.
@@ -605,6 +650,7 @@ def lower_program(
                 defaults,
                 module_program_configs,
                 module_tests,
+                module_host_evidence,
                 tuple(lowerer.resources),
                 seed,
                 seed + (1 << 32),
@@ -734,6 +780,7 @@ def lower_program(
         function_param_bindings=function_param_bindings,
         param_decoders=param_decoders,
         param_spans=param_spans,
+        host_evidence=host_evidence,
         type_descriptors=dict(link.descriptor_tables.descriptors),
         descriptor_templates=dict(link.descriptor_tables.templates),
         nominal_shapes=dict(link.descriptor_tables.shapes),

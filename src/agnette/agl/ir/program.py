@@ -431,6 +431,18 @@ class IrProgramParam:
 
 
 @dataclass(frozen=True, slots=True)
+class HostEvidence:
+    """What the host reads a parameter with.
+
+    ``parse`` evaluates to the ``Parse`` trait value of the parameter's type, or with
+    ``wraps`` of the value type of its ``Option``/``Optional``.
+    """
+
+    parse: IrExpr
+    wraps: bool
+
+
+@dataclass(frozen=True, slots=True)
 class IrTest:
     """Descriptor for one ``@test`` function.
 
@@ -517,6 +529,8 @@ class ExecutableProgram:
         argument a host seed replaces. A ``program def`` parameter is keyed alike.
       ``param_decoders`` — every ``@param`` identity (binding or ``def`` parameter)
         -> its host-value decoder, compiled alongside program parameter signatures.
+      ``host_evidence`` — each host parameter (``@param`` or program argument) the host reads
+        with a custom ``Parse`` -> its ``HostEvidence``.
       ``param_spans`` — every ``@param`` identity -> declaration span,
         retained to anchor host-value decode diagnostics in their source file.
       ``type_descriptors`` — one ``TypeDescriptor`` per closed type the program uses as an
@@ -576,6 +590,7 @@ class ExecutableProgram:
     )
     param_decoders: dict[HostParamKey, ParamDecoder] = field(default_factory=dict)
     param_spans: Mapping[HostParamKey, object] = field(default_factory=dict)
+    host_evidence: dict[HostParamKey, HostEvidence] = field(default_factory=dict)
     type_descriptors: dict[DescriptorId, TypeDescriptor] = field(default_factory=dict)
     descriptor_templates: dict[DescriptorId, DescriptorTemplate] = field(default_factory=dict)
     nominal_shapes: dict[NominalId, NominalShape] = field(default_factory=dict)

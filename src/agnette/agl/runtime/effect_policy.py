@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from agnette.sandbox.request import SandboxLimits
 
 __all__ = [
+    "BlockedPolicy",
     "EffectKind",
     "EffectPolicy",
     "EffectState",
@@ -376,24 +377,34 @@ class PolicySessionHost(AgentDispatcherSessionHost):
         return cast(TextValue, reply).value
 
 
-def blocked_policy(use: str) -> EffectPolicy:
-    """A policy for AgL code run while *use*: agents and HTTP are refused, the shell is real.
+class BlockedPolicy(EffectPolicy):
+    """Agents and HTTP are refused, the shell is real.
 
-    *use* completes the refusal message, as in ``reading a command-line argument``.
+    ``use`` completes the refusal message, as in ``reading a command-line argument``.
     """
-    messages = {
-        EffectKind.AGENT: f"An agent call is blocked while {use}",
-        EffectKind.HTTP: f"An HTTP request is blocked while {use}",
-    }
-    return EffectPolicy(
-        {
-            EffectKind.AGENT: EffectState.BLOCKED,
-            EffectKind.SHELL: EffectState.REAL,
-            EffectKind.HTTP: EffectState.BLOCKED,
-        },
-        blocked=messages,
-        unanswered=messages,
-    )
+
+    def __init__(self, use: str) -> None:
+        self._messages: dict[EffectKind, str] = {}
+        super().__init__(
+            {
+                EffectKind.AGENT: EffectState.BLOCKED,
+                EffectKind.SHELL: EffectState.REAL,
+                EffectKind.HTTP: EffectState.BLOCKED,
+            },
+            blocked=self._messages,
+            unanswered=self._messages,
+        )
+        self.describe(use)
+
+    def describe(self, use: str) -> None:
+        """Word the refusals from now on as happening while *use*."""
+        self._messages[EffectKind.AGENT] = f"An agent call is blocked while {use}"
+        self._messages[EffectKind.HTTP] = f"An HTTP request is blocked while {use}"
+
+
+def blocked_policy(use: str) -> BlockedPolicy:
+    """Return a :class:`BlockedPolicy` for AgL code run while *use*."""
+    return BlockedPolicy(use)
 
 
 @contextmanager

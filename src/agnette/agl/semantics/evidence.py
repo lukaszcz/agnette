@@ -61,6 +61,7 @@ __all__ = [
     "EvidenceTerm",
     "ExplicitEv",
     "GivenEv",
+    "HostEvidenceTerms",
     "ImpliedEv",
     "NeedKind",
     "InstanceEv",
@@ -212,6 +213,18 @@ EvidenceTerm = (
     | ParseTargetEv
     | CompletedParseEv
 )
+
+
+@dataclass(frozen=True, slots=True)
+class HostEvidenceTerms:
+    """The evidence the host reads a parameter with.
+
+    ``parse`` reads the parameter's type, or with ``wraps`` the value type of its
+    ``Option``/``Optional``.
+    """
+
+    parse: EvidenceTerm
+    wraps: bool
 
 
 def term_evidence(typ: Type, leaf: Callable[[str], EvidenceTerm]) -> EvidenceTerm:

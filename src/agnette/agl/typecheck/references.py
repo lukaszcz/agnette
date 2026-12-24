@@ -6,7 +6,7 @@ constructor omissions. :mod:`agnette.agl.typecheck.reachability` walks them.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -15,7 +15,7 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.bindings import ModuleBindingReferences
 from agnette.agl.scope.instance_keys import declaration_name
 from agnette.agl.scope.symbols import BinderKind, BindingRef, DeclarationKey
-from agnette.agl.semantics.evidence import instance_decls
+from agnette.agl.semantics.evidence import EvidenceTerm, instance_decls
 from agnette.agl.semantics.types import ExceptionType, RecordType
 from agnette.agl.syntax.nodes import (
     AssignStmt,
@@ -81,8 +81,12 @@ class _Collector:
             checked.resolved, checked.module_id
         ).declarations
 
-    def collect(self, *roots: SyntaxNode) -> References:
-        """Collect the references made anywhere inside *roots*."""
+    def collect(self, *roots: SyntaxNode, host: Iterable[int] = ()) -> References:
+        """Collect the references made anywhere inside *roots*.
+
+        *host* lists the host parameters the root declares, by node id: reading them uses
+        the instances of their evidence.
+        """
         functions: set[DeclarationKey] = set()
         params: set[StaticBindingKey] = set()
         bindings: set[StaticBindingKey] = set()
@@ -103,18 +107,25 @@ class _Collector:
                     functions.add(method.declaration_key)
             node_id = node_id_of(node)
             if node_id is not None:
-                for decl_node_id in instance_decls(self._checked.evidence.get(node_id, ())):
-                    instance = self._type_table.instance_declared_at(decl_node_id)
-                    assert instance is not None
-                    functions.add(instance.declaration_key)
+                functions.update(self._instances(self._checked.evidence.get(node_id, ())))
             if isinstance(node, (Call, VarRef)):
                 field_defaults.update(self._used_field_defaults(node))
 
         for root in roots:
             walk(root, visit)
+        for node_id in host:
+            if (terms := self._checked.host_evidence.get(node_id)) is not None:
+                functions.update(self._instances((terms.parse,)))
         return References(
             frozenset(functions), frozenset(params), frozenset(bindings), frozenset(field_defaults)
         )
+
+    def _instances(self, terms: Iterable[EvidenceTerm]) -> Iterator[DeclarationKey]:
+        """The declarations of the instances that *terms* use."""
+        for decl_node_id in instance_decls(terms):
+            instance = self._type_table.instance_declared_at(decl_node_id)
+            assert instance is not None
+            yield instance.declaration_key
 
     def _used_field_defaults(self, node: Call | VarRef) -> Iterator[FieldDefaultKey]:
         """Find the defining field of each omitted slot, including inherited fields."""
@@ -169,7 +180,9 @@ def compute_references(checked: CheckedModule) -> ReferenceSummaries:
     declarations: dict[DeclarationKey, References] = {}
     for funcdef in static_function_items(items):
         key = (module_id, scope_names(funcdef.scope_path), funcdef.name)
-        declarations[key] = collector.collect(*_function_roots(funcdef))
+        declarations[key] = collector.collect(
+            *_function_roots(funcdef), host=[param.node_id for param in funcdef.params]
+        )
     # A trait member's dispatcher runs the member's parameter defaults.
     for trait in static_trait_items(items):
         for member in trait.members:
@@ -182,7 +195,7 @@ def compute_references(checked: CheckedModule) -> ReferenceSummaries:
         declarations[key] = collector.collect(*_instance_roots(instance))
     bindings = {
         static_binding_key(module_id, scope_names(item.scope_path), item.name): collector.collect(
-            item.value
+            item.value, host=(item.node_id,)
         )
         for item in collector.static_bindings.values()
     }

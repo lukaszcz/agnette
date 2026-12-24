@@ -33,7 +33,7 @@ from agnette.util.text import counted, quoted_excerpt
 from agnette.util.unicode import require_scalar_text, surrogate_index, visible_text
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from collections.abc import Set as AbstractSet
 
     from agnette.agl.ir.contracts import DecodeSchema, ParamDecoder
@@ -52,6 +52,8 @@ __all__ = [
     "decode_host_param",
     "decode_param_value",
     "decode_program_argument",
+    "TextReader",
+    "host_param_name",
     "default_program_arguments",
     "diagnose_process_environment",
     "duplicate_argument_diagnostic",
@@ -111,7 +113,7 @@ class ParamTier(enum.IntEnum):
     SUPPLIED = 4
 
 
-def _host_param_name(key: HostParamKey) -> str:
+def host_param_name(key: HostParamKey) -> str:
     """Return *key*'s qualified name as written in source, without the entry module's name."""
     if isinstance(key, FunctionParamKey):
         module, path = key.module, (*key.scope_path, key.function, key.param)
@@ -203,12 +205,25 @@ class OptionSome:
     value: object
 
 
+@dataclass(frozen=True, slots=True)
+class TextReader:
+    """Reads a parameter's text with the program's own ``Parse``.
+
+    ``read`` returns the value, or raises ``ValueError`` saying why the text has none.
+    With ``wraps`` it reads the value type of an ``Option``/``Optional`` parameter.
+    """
+
+    read: "Callable[[str], Value]"
+    wraps: bool
+
+
 def decode_param_value(
     decoder: "ParamDecoder",
     raw: object,
     *,
     default_resolver: "DefaultResolver | None" = None,
     trusted: bool = False,
+    reader: TextReader | None = None,
 ) -> "Value":
     """Decode a raw host param value against *decoder* into a typed ``Value``.
 
@@ -234,6 +249,8 @@ def decode_param_value(
     ``runtime.engine_config.decode_engine_raw``. A *trusted* value (fixed host data
     known to fit) skips JSON-Schema validation, which costs a ``jsonschema`` import.
 
+    A textual value, also in an :class:`OptionSome`, is read by *reader* when given.
+
     :raises ValueError: on a type/shape mismatch, schema-validation failure, or a raw
         string that is not valid Unicode (:class:`~agnette.util.unicode.LoneSurrogateError`).
     """
@@ -245,9 +262,20 @@ def decode_param_value(
         host_param_text_to_json,
         option_some_field_schema,
         option_some_json_name,
+        option_some_nominal,
     )
+    from agnette.agl.semantics.values import RecordValue
 
     defs = dict(decoder.defs)
+
+    if reader is not None:
+        text = raw.value if isinstance(raw, OptionSome) else raw
+        if isinstance(text, str):
+            value = reader.read(require_scalar_text(text))
+            if not (reader.wraps and isinstance(raw, OptionSome)):
+                return value
+            nominal = option_some_nominal(decoder.decode, defs)
+            return RecordValue(nominal=nominal, fields={"value": value})
 
     def native_to_json(value: object, schema: "DecodeSchema") -> object:
         """Cross an already-native (non-string) host value into JSON-native form.
@@ -344,6 +372,7 @@ def decode_program_argument(
     raw: "HostValue",
     *,
     default_resolver: "DefaultResolver | None" = None,
+    reader: TextReader | None = None,
 ) -> "Value | Diagnostic":
     """Decode *raw* against *param*'s decoder; a failure is a diagnostic at its declaration.
 
@@ -353,7 +382,9 @@ def decode_program_argument(
     from agnette.agl.runtime.convert import StrictJsonParseError
 
     try:
-        return decode_param_value(param.decoder, raw.value, default_resolver=default_resolver)
+        return decode_param_value(
+            param.decoder, raw.value, default_resolver=default_resolver, reader=reader
+        )
     except (StrictJsonParseError, ValueError) as exc:
         return diagnostic_from_span(
             invalid_value_message(
@@ -424,6 +455,7 @@ def decode_host_param(
     raw: "HostValue",
     *,
     default_resolver: "DefaultResolver | None" = None,
+    reader: TextReader | None = None,
 ) -> "Value | Diagnostic":
     """Decode a module- or function-parameter value *raw* against *executable*'s tables.
 
@@ -435,12 +467,14 @@ def decode_host_param(
 
     decoder = executable.param_decoders.get(key)
     if decoder is None:
-        return Diagnostic(message=f"Unknown parameter: '{_host_param_name(key)}'")
+        return Diagnostic(message=f"Unknown parameter: '{host_param_name(key)}'")
     try:
-        return decode_param_value(decoder, raw.value, default_resolver=default_resolver)
+        return decode_param_value(
+            decoder, raw.value, default_resolver=default_resolver, reader=reader
+        )
     except (StrictJsonParseError, ValueError) as exc:
         message = invalid_value_message(
-            f"parameter '{_host_param_name(key)}'",
+            f"parameter '{host_param_name(key)}'",
             raw.origin.label,
             _unparsable(raw.value, decoder.target_type_label, exc),
         )

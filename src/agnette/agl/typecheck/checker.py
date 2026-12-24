@@ -94,14 +94,18 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import (
+    CompletedParseEv,
     DerivedEv,
     EvidenceTerm,
     ExplicitEv,
     GivenEv,
+    HostEvidenceTerms,
     ImpliedEv,
+    InstanceEv,
     RigidTermEv,
     TypeNeed,
     evidence_term,
+    instance_decls,
     parse_target,
     renders_custom,
     source_names_evidence,
@@ -174,6 +178,8 @@ from agnette.agl.semantics.types import (
     contains_inference_var,
     free_type_vars,
     fresh_type_var,
+    is_standard_option_enum,
+    is_standard_optional_enum,
     iter_type,
     match_nominal_owner_template,
     spell_nominal,
@@ -1357,6 +1363,7 @@ class _Checker:
         self.generic_uses: dict[int, GenericUse] = {}
         # The hidden entries of this module's functions, set once they are inferred.
         self.implied_constraints: dict[int, tuple[ImpliedEv, ...]] = {}
+        self._host_evidence: dict[int, HostEvidenceTerms] = {}
         # The terms recorded so far per occurrence by slot (``_record_evidence``).
         self._evidence_slots: dict[int, dict[int, EvidenceTerm]] = {}
         # The first entry of a polymorphic member argument's own evidence, by argument node.
@@ -1572,7 +1579,7 @@ class _Checker:
         """
         for param, spec in zip(node.params, sig.params, strict=True):
             if node.is_program or param.node_id in self._resolved.attributes.params:
-                self._validate_host_parameter_type(spec.type, param.span)
+                self._validate_host_parameter_type(spec.type, param.span, param.node_id)
 
     def _validate_extern_signature(self, node: FuncDef, sig: FunctionSignature) -> None:
         """Require finite, extern-keyable data shapes while allowing callback parameters.
@@ -2396,10 +2403,15 @@ class _Checker:
         """Require a static host parameter to have a closed, decodable type."""
         if stmt.node_id not in self._resolved.attributes.params:
             return
-        self._validate_host_parameter_type(self._env.binding_type_of(stmt.node_id), stmt.span)
+        self._validate_host_parameter_type(
+            self._env.binding_type_of(stmt.node_id), stmt.span, stmt.node_id
+        )
 
-    def _validate_host_parameter_type(self, typ: Type, span: SourceSpan) -> None:
-        """Require a host parameter's type to be closed and to cross the host boundary."""
+    def _validate_host_parameter_type(self, typ: Type, span: SourceSpan, node_id: int) -> None:
+        """Require a host parameter's type to be closed and to cross the host boundary.
+
+        Records the evidence the host reads the parameter at *node_id* with.
+        """
         variables = free_type_vars(typ)
         if variables:
             names = ", ".join(sorted(variables))
@@ -2407,6 +2419,46 @@ class _Checker:
                 f"Parameter type '{typ!r}' contains free type variables: {names}.", span=span
             )
         self._reject_undecodable_boundary_type(typ, span)
+        self._record_host_evidence(typ, span, node_id)
+
+    def _record_host_evidence(self, typ: Type, span: SourceSpan, node_id: int) -> None:
+        """Record how the host reads text as *typ*, where that reaches a custom ``Parse``.
+
+        An ``Option`` or ``Optional`` reads its value type, unless an instance reads it whole.
+        """
+        term = self._host_parse_evidence(typ, span, node_id)
+        wraps = not isinstance(term, (InstanceEv, CompletedParseEv)) and (
+            is_standard_option_enum(typ) or is_standard_optional_enum(typ)
+        )
+        if wraps:
+            [value_type] = cast(EnumType, typ).type_args
+            term = self._host_parse_evidence(value_type, span, node_id)
+        if any(instance_decls((term,))):
+            self._host_evidence[node_id] = HostEvidenceTerms(term, wraps)
+
+    def _host_parse_evidence(self, typ: Type, span: SourceSpan, node_id: int) -> EvidenceTerm:
+        """Return the ``Parse`` evidence of the closed *typ*, or raise for its failed goal."""
+        table = self._env.type_table
+        goal = table.builtin_trait(BuiltinTrait.PARSE, (typ,))
+        result = solve_goal(goal, table, NO_GIVENS)
+        if isinstance(result, Unsolved):
+            raise AglTypeError(
+                _goal_failure_message(
+                    goal,
+                    result,
+                    "the parameter",
+                    table,
+                    NO_GIVENS,
+                    site=_GoalSite.INSTANCE,
+                    reader=self._reader(),
+                    callee=None,
+                    spell_types=partial(self._env.spell_types_at, node_id=node_id),
+                    within=self._env.instance_modules,
+                ),
+                span=span,
+                related=self._declaration_related(result.candidates),
+            )
+        return cast(EvidenceTerm, evidence_term(goal, result, table, NO_GIVENS))
 
     def _check_named_binding(self, stmt: LetDecl | VarDecl) -> Type:
         """Check an intentionally single-name binding form."""
@@ -8462,6 +8514,7 @@ class _Checker:
             module_id=self._module_id,
             node_types=self._node_types,
             evidence=self._evidence,
+            host_evidence=self._host_evidence,
             member_evidence_bases=self._member_evidence_bases,
             implied_constraints=self.implied_constraints,
             warnings=tuple(warnings),

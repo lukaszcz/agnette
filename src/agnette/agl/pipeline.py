@@ -14,7 +14,9 @@ types).  This module is the top-of-stack host façade that depends on both
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING, TypedDict, TypeVar, cast
 
 from agnette.agl.diagnostics import (
@@ -52,10 +54,12 @@ from agnette.util.graph import reachable_nodes
 from agnette.util.text import quoted_excerpt
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from agnette.agent.spec_defaults import AgentSpecResolver
     from agnette.agl.attributes import ProgramOptionSpec
+    from agnette.agl.host_interpreter import HostInterpreter
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
     from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
     from agnette.agl.ir.ids import Location, NominalId, SourceId, SymbolId
@@ -76,6 +80,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.engine_config import AgentSandboxResolver
     from agnette.agl.runtime.externs import ExternRegistry
     from agnette.agl.runtime.host_settings import HostSettingsPolicy
+    from agnette.agl.runtime.param_resolution import HostReaders
     from agnette.agl.runtime.sessions import SessionHost
     from agnette.agl.runtime.test_context import TestContext
     from agnette.agl.runtime.test_sessions import RealAgents
@@ -623,12 +628,13 @@ class PipelineDriver:
             return self._host_env_cache
         from agnette.agl.runtime.externs import ExternRegistry
 
+        if self._extern_registry is None:
+            # Kept when services are reconfigured, so each companion is imported once.
+            self._extern_registry = ExternRegistry()
         self._host_env_cache = HostEnvironment(
             agent_dispatcher=self._agent_dispatcher,
             session_host=self._session_host,
-            extern_registry=(
-                self._extern_registry if self._extern_registry is not None else ExternRegistry()
-            ),
+            extern_registry=self._extern_registry,
             get_sandbox_context=self._get_sandbox_context,
             resolve_agent_spec=self._resolve_agent_spec,
             resolve_agent_sandbox=self._resolve_agent_sandbox,
@@ -1270,7 +1276,9 @@ class PipelineDriver:
         static = self._discover_static(prepared)
         if static.compiled is None:
             return DiscoveredSuite(prepared, (), static.diagnostics, static.warnings)
-        result, executable = self._lower_and_record(prepared, None, compiled=static.compiled)
+        result, executable, _checked = self._lower_and_record(
+            prepared, None, compiled=static.compiled
+        )
         if executable is None:
             return DiscoveredSuite(prepared, (), tuple(result.diagnostics), tuple(result.warnings))
         tests, diagnostics = _declared_tests(static.compiled.checked, executable)
@@ -1467,7 +1475,7 @@ class PipelineDriver:
             is rejected. ``None`` lowers here, before the check-only stop or
             evaluation.
         """
-        result, _executable = self._run_program(
+        result, _executable, _checked = self._run_program(
             prepared,
             RunOptions(
                 check_only=check_only,
@@ -1516,7 +1524,7 @@ class PipelineDriver:
         program: ProgramDeclInfo | None,
         *,
         compiled: "MatchCompiledProgram | None" = None,
-    ) -> "tuple[RunResult, ExecutableProgram | None]":
+    ) -> "tuple[RunResult, ExecutableProgram | None, CheckedProgram | None]":
         """Lower *prepared* under ``check_only`` and record the executable's provenance.
 
         The tail of :meth:`preflight_arguments` and :meth:`discover_tests`: lowers
@@ -1525,7 +1533,7 @@ class PipelineDriver:
         ``run_prepared(executable=...)`` or ``run_test`` call can validate and reuse
         it instead of lowering a second time.
         """
-        result, executable = self._run_program(
+        result, executable, checked = self._run_program(
             prepared,
             RunOptions(check_only=True),
             compiled=compiled,
@@ -1537,7 +1545,7 @@ class PipelineDriver:
                 prepared=prepared,
                 selected_program=program,
             )
-        return result, executable
+        return result, executable, checked
 
     def preflight_arguments(
         self,
@@ -1550,6 +1558,8 @@ class PipelineDriver:
         param_values_lower: "Mapping[HostParamKey, HostValue] | None" = None,
         param_values_inherited: "Mapping[HostParamKey, HostValue] | None" = None,
         supplied: "frozenset[HostParamKey]" = frozenset(),
+        engine_seeds: "Callable[[EngineSettings], Mapping[str, Value]] | None" = None,
+        process_environment: "Mapping[str, str] | None" = None,
     ) -> "ArgumentPreflight | ArgumentPreflightFailure":
         """Validate program arguments and host parameter values before execution.
 
@@ -1579,11 +1589,16 @@ class PipelineDriver:
         among them (or a missing argument) is a usage diagnostic, any other failure is
         a configuration one. An invalid engine setting value has no source location; its
         diagnostic names what set it.
+
+        A supplied text of a parameter whose type reaches a custom ``Parse`` is read by
+        running that code, on a host-call interpreter (:mod:`agnette.agl.host_interpreter`)
+        that sees the engine settings (*engine_seeds* of the decoded ones, by default the
+        decoded ones alone) and *process_environment*.
         """
         from agnette.agl.runtime.param_resolution import resolve_program_params
         from agnette.agl.standard_decoders import StandardEngineDecoders
 
-        result, executable = self._lower_and_record(prepared, program, compiled=compiled)
+        result, executable, checked = self._lower_and_record(prepared, program, compiled=compiled)
         if executable is None or not result.ok:
             return ArgumentPreflightFailure(result=result)
 
@@ -1601,18 +1616,48 @@ class PipelineDriver:
                     warnings=result.warnings,
                 )
             )
-        resolution = resolve_program_params(
-            executable,
-            program,
-            positional=positional,
-            lower=param_values_lower or {},
-            config=config,
-            inherited=param_values_inherited or {},
-            upper=param_values or {},
-            supplied=supplied,
-            default_resolver=resolver_over_interpreter(get_interp),
-            engine_decoders=engine_decoders,
-        )
+        reading: "AbstractContextManager[HostReaders | None]" = nullcontext()
+        if executable.host_evidence:
+            from agnette.agl.host_interpreter import HostReading
+
+            reading = HostReading(
+                executable.host_evidence,
+                partial(
+                    self._open_host_interpreter,
+                    prepared,
+                    cast("CheckedProgram", checked),
+                    executable,
+                    engine_seeds=engine_seeds,
+                    process_environment=process_environment,
+                ),
+            )
+        try:
+            with reading as readers:
+                resolution = resolve_program_params(
+                    executable,
+                    program,
+                    positional=positional,
+                    lower=param_values_lower or {},
+                    config=config,
+                    inherited=param_values_inherited or {},
+                    upper=param_values or {},
+                    supplied=supplied,
+                    default_resolver=resolver_over_interpreter(get_interp),
+                    engine_decoders=engine_decoders,
+                    readers=readers,
+                )
+        except _HostUnavailableError as exc:
+            return ArgumentPreflightFailure(
+                result=replace(result, ok=False, diagnostics=list(exc.diagnostics))
+            )
+        except HostConfigurationError as exc:
+            return ArgumentPreflightFailure(
+                result=replace(
+                    result,
+                    ok=False,
+                    diagnostics=[host_failure_diagnostic(exc, executable.sources)],
+                )
+            )
         if resolution.diagnostics:
             return ArgumentPreflightFailure(
                 result=RunResult(
@@ -1632,6 +1677,50 @@ class PipelineDriver:
             engine=resolution.engine,
             engine_decoders=engine_decoders,
         )
+
+    @contextmanager
+    def _open_host_interpreter(
+        self,
+        prepared: PreparedProgram,
+        checked: "CheckedProgram",
+        executable: "ExecutableProgram",
+        engine: EngineSettings,
+        *,
+        engine_seeds: "Callable[[EngineSettings], Mapping[str, Value]] | None",
+        process_environment: "Mapping[str, str] | None",
+    ) -> "Iterator[HostInterpreter]":
+        """Wire *executable*'s companions and open a host-call interpreter over it.
+
+        Raises ``_HostUnavailableError`` if the program could not be run.
+        """
+        from agnette.agl.host_interpreter import host_interpreter
+        from agnette.agl.ir.program import ValueDescriptors
+        from agnette.agl.runtime.arguments import diagnose_process_environment
+
+        host_env = self.host_environment()
+        unwired = self._wire_externs_or_fail(
+            checked=checked,
+            host_env=host_env,
+            prepared=prepared,
+            module_ids=set(executable.modules),
+            descriptors=ValueDescriptors.from_program(executable),
+            on_failure=_HostUnavailableError,
+        )
+        if unwired is not None:
+            raise unwired
+        environment_diagnostic = diagnose_process_environment(process_environment)
+        if environment_diagnostic is not None:
+            raise _HostUnavailableError([environment_diagnostic])
+        with host_interpreter(
+            executable,
+            use="reading a parameter",
+            extern_registry=host_env.extern_registry,
+            get_sandbox_context=host_env.get_sandbox_context,
+            builtin_host_settings=engine.values if engine_seeds is None else engine_seeds(engine),
+            process_environment=process_environment,
+            max_call_depth=self._default_call_depth_limit,
+        ) as interpreter:
+            yield interpreter
 
     @staticmethod
     def _evaluate_program_config(
@@ -1664,12 +1753,12 @@ class PipelineDriver:
         compiled: "MatchCompiledProgram | None" = None,
         executable: "ExecutableProgram | None" = None,
         selected_program: ProgramDeclInfo | None = None,
-    ) -> "tuple[RunResult, ExecutableProgram | None]":
+    ) -> "tuple[RunResult, ExecutableProgram | None, CheckedProgram | None]":
         """Back program execution and parameter preflight with one pipeline body.
 
         Returns the run result together with the lowered program it ran (the one
-        supplied as *executable*, or the one lowered here), or ``None`` when a
-        pass before lowering failed.
+        supplied as *executable*, or the one lowered here) and its checked program, or
+        ``None`` for both when a pass before lowering failed.
         """
         if prepared.resolved is None:
             outcome = self._govern_warnings(prepared, None)
@@ -1680,6 +1769,7 @@ class PipelineDriver:
                     error=None,
                     warnings=list(outcome.reported),
                 ),
+                None,
                 None,
             )
         resolved = prepared.resolved
@@ -1710,6 +1800,7 @@ class PipelineDriver:
                     warnings=warnings,
                 ),
                 None,
+                None,
             )
 
         if compiled is None:
@@ -1722,6 +1813,7 @@ class PipelineDriver:
                         error=None,
                         warnings=warnings,
                     ),
+                    None,
                     None,
                 )
 
@@ -1747,6 +1839,7 @@ class PipelineDriver:
                         error=None,
                         warnings=list(warnings),
                     ),
+                    None,
                     None,
                 )
 
@@ -1776,11 +1869,12 @@ class PipelineDriver:
                 ),
             )
             if run_failure is not None:
-                return run_failure, None
+                return run_failure, None, None
 
         return (
             self._execute_ir(executable, options, host_env=host_env, warnings=warnings),
             executable,
+            checked,
         )
 
     def _govern_warnings(
@@ -1835,6 +1929,14 @@ class PipelineDriver:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+class _HostUnavailableError(Exception):
+    """The program cannot run code for the host; ``diagnostics`` say why."""
+
+    def __init__(self, diagnostics: list[Diagnostic]) -> None:
+        super().__init__(diagnostics)
+        self.diagnostics = diagnostics
 
 
 def _evaluate_host_constant(interp: "IrInterpreter", expr: "IrExpr") -> "Value":

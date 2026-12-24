@@ -144,6 +144,7 @@ from agnette.agl.ir.program import (
     EvidenceCallable,
     ExternFunctionBody,
     FunctionDescriptor,
+    HostEvidence,
     IrFunctionBody,
     NominalDescriptor,
     SourceFile,
@@ -197,6 +198,7 @@ from agnette.agl.semantics.evidence import (
     EvidenceTerm,
     ExplicitEv,
     GivenEv,
+    HostEvidenceTerms,
     ImpliedEv,
     InstanceEv,
     ParseTargetEv,
@@ -1212,6 +1214,10 @@ class _Lowerer:
                 return IrCompleteParse(location=location, value=value_ir, target=target)
             case _ as unreachable:  # pragma: no cover
                 raise AssertionError(unreachable)
+
+    def lower_host_evidence(self, terms: HostEvidenceTerms, span: SourceSpan) -> HostEvidence:
+        """Lower what the host reads a parameter declared at *span* with."""
+        return HostEvidence(self._evidence_operand(terms.parse, self._loc(span)), terms.wraps)
 
     def _evidence_operands(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
         """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""

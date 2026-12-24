@@ -16,6 +16,7 @@ from agnette.agl.ir.program import (
     DescriptorTables,
     ExecutableModule,
     FunctionDescriptor,
+    HostEvidence,
     IrTest,
     SymbolDescriptor,
 )
@@ -41,6 +42,7 @@ class LoweredModule:
     defaults: dict[BuiltinVarKey | str, IrExpr]
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]]
     tests: dict[int, IrTest]
+    host_evidence: dict[HostParamKey, HostEvidence]
     resources: tuple[tuple[Path | None, str | None, Path], ...]
     field_defaults: dict[NominalId, tuple[IrExpr | None, ...]]
 
@@ -62,6 +64,7 @@ def capture(
     defaults: dict[BuiltinVarKey | str, IrExpr],
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]],
     tests: dict[int, IrTest],
+    host_evidence: dict[HostParamKey, HostEvidence],
     resources: tuple[tuple[Path | None, str | None, Path], ...],
     allocation_start: int,
     allocation_end: int,
@@ -97,6 +100,7 @@ def capture(
         defaults,
         program_configs,
         tests,
+        host_evidence,
         resources,
         field_defaults,
     )

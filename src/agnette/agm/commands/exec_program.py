@@ -562,9 +562,14 @@ def run(
     # strict-json/agent-dispatch/session/timeout are wired in below, once the
     # selected program's own ``@config`` entries are known (see
     # ``configure_execution_services``); discovery and preflight never read them.
+    # Built once and shared by every sandboxing consumer this invocation
+    # dispatches through -- host parameter reading, the agent factory, the session
+    # host, and the execution services -- so they all resolve sandbox configuration
+    # from the same `SandboxContext` and the `[run.*]` config loads at most once.
+    get_sandbox_context = lazy_sandbox_context(ctx)
     runtime = PipelineDriver(
         default_call_depth_limit=resolved_call_depth_limit,
-        get_sandbox_context=None,
+        get_sandbox_context=get_sandbox_context,
         resolve_agent_spec=None,
         warning_policy=warning_policy,
     )
@@ -632,16 +637,21 @@ def run(
     # is lowered exactly once per invocation.  Engine settings resolve there
     # with every other host parameter: only settings explicitly controlled by a
     # source are seeded, so a declared ``builtin var`` initializer supplies the rest.
-    argument_preflight = runtime.preflight_arguments(
-        prepared,
-        selected_program,
-        positional=positional,
-        compiled=discovery.compiled,
-        param_values=param_tiers.upper,
-        param_values_lower=param_tiers.lower,
-        param_values_inherited=param_tiers.inherited,
-        supplied=param_tiers.supplied,
-    )
+    # Reading parameters may run the program's own code, so a termination signal
+    # unwinds through its cleanup.
+    with terminating_signals_exit():
+        argument_preflight = runtime.preflight_arguments(
+            prepared,
+            selected_program,
+            positional=positional,
+            compiled=discovery.compiled,
+            param_values=param_tiers.upper,
+            param_values_lower=param_tiers.lower,
+            param_values_inherited=param_tiers.inherited,
+            supplied=param_tiers.supplied,
+            engine_seeds=engine_seed_values,
+            process_environment=process_environment,
+        )
     if isinstance(argument_preflight, ArgumentPreflightFailure):
         fail_with_diagnostics(
             argument_preflight.result.diagnostics,
@@ -662,11 +672,6 @@ def run(
     # file opened below.
     decision = trace_decision(argument_preflight.engine)
 
-    # Built once and shared by every sandboxing consumer this invocation
-    # dispatches through -- the agent factory, the session host, and the
-    # execution services -- so they all resolve sandbox configuration from
-    # the same `SandboxContext` and the `[run.*]` config loads at most once.
-    get_sandbox_context = lazy_sandbox_context(ctx)
     factory = value_driven_agent_factory(
         idle_timeout=resolved_timeout, get_sandbox_context=get_sandbox_context
     )

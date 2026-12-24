@@ -62,6 +62,7 @@ from agnette.agl.semantics.evidence import (
     DecodableEv,
     DerivedEv,
     EvidenceTerm,
+    HostEvidenceTerms,
     ImpliedEv,
     ParseTargetEv,
     walk_evidence,
@@ -655,6 +656,9 @@ class CheckedModule(_Record):
         constraint-block entry its own evidence starts at: the size of the
         block the argument was checked under, which the argument's own
         entries extend. Lowering numbers that evidence from here.
+    ``host_evidence``
+        Maps the node id of each host parameter (the ``def`` parameter or static binding)
+        read with a custom ``Parse`` → what the host reads it with.
     ``program_config_targets``
         Resolved ``@config`` targets, keyed by each entry's key expression node
         id. Lowering reads this instead of re-resolving
@@ -687,6 +691,7 @@ class CheckedModule(_Record):
     program_config_targets: dict[int, HostParamKey] = field(default_factory=dict)
     evidence: dict[int, tuple[EvidenceTerm, ...]] = field(default_factory=dict)
     member_evidence_bases: dict[int, int] = field(default_factory=dict)
+    host_evidence: dict[int, HostEvidenceTerms] = field(default_factory=dict)
     declaration_references: dict[DeclarationKey, References] = field(default_factory=dict)
     binding_references: dict[StaticBindingKey, References] = field(default_factory=dict)
     field_default_references: dict[FieldDefaultKey, References] = field(default_factory=dict)
@@ -813,7 +818,10 @@ def _assert_checked_module_annotations_closed(checked: CheckedModule) -> None:
     """Validate type-bearing annotations independently of environment sealing."""
     assert_checked_output_closed(
         node_types=checked.node_types,
-        evidence=checked.evidence,
+        evidence={
+            **checked.evidence,
+            **{node_id: (terms.parse,) for node_id, terms in checked.host_evidence.items()},
+        },
         function_signatures=checked.function_signatures,
         cast_specs=checked.cast_specs,
         argument_bindings=checked.argument_bindings,
@@ -1123,6 +1131,7 @@ class CheckedModuleImage(_Record):
     program_config_targets: dict[int, HostParamKey]
     evidence: dict[int, tuple[EvidenceTerm, ...]]
     member_evidence_bases: dict[int, int]
+    host_evidence: dict[int, HostEvidenceTerms]
     declaration_references: dict[DeclarationKey, References]
     binding_references: dict[StaticBindingKey, References]
     field_default_references: dict[FieldDefaultKey, References]

@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import decimal
 import os
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext, suppress
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext, suppress
 from functools import partial
 from typing import TYPE_CHECKING, ContextManager, NamedTuple, TypeVar, assert_never, cast
 from weakref import proxy
@@ -1722,6 +1722,29 @@ class IrInterpreter:
         """
         return self._eval(expr)
 
+    @contextmanager
+    def evaluating(self, *, own: bool) -> Iterator[None]:
+        """Set up what evaluating AgL code needs, serving the host session.
+
+        With *own*, the session is also ended on leaving. Python's recursion limit is
+        raised so the AgL ``max_call_depth`` guard is reached before Python's own limit; a
+        Python ``RecursionError`` that still escapes (its limit is capped) is converted to
+        a catchable AgL ``RecursionError`` rather than crashing the host. All evaluation
+        runs under the pinned AgL decimal context.
+        """
+        resume_collection()
+        needed = _BASE_RECURSION_HEADROOM + self._max_call_depth * _PYTHON_FRAMES_PER_AGL_CALL
+        target = min(needed, _MAX_PYTHON_RECURSION_LIMIT)
+        try:
+            with raised_recursion_limit(target), self._host.serving(self):
+                with (
+                    self._host.owned() if own else nullcontext(),
+                    decimal.localcontext(AGL_DECIMAL_CONTEXT),
+                ):
+                    yield
+        except RecursionError:
+            raise self._recursion_error() from None
+
     def run(
         self,
         *,
@@ -1740,46 +1763,30 @@ class IrInterpreter:
         so a defaulted parameter's default may read module bindings. All
         evaluation runs under the pinned AgL decimal context.
 
-        Python's recursion limit is raised for the duration so the AgL
-        ``max_call_depth`` guard is reached before Python's own limit; a Python
-        ``RecursionError`` that still escapes (its limit is capped) is converted
-        to a catchable AgL ``RecursionError`` rather than crashing the host.
-
         An owned host session ends processes, agent sessions, then companion state,
         honoring the final debug setting. A supplied host stays with its owner.
         """
-        resume_collection()
-        needed = _BASE_RECURSION_HEADROOM + self._max_call_depth * _PYTHON_FRAMES_PER_AGL_CALL
-        target = min(needed, _MAX_PYTHON_RECURSION_LIMIT)
-        with raised_recursion_limit(target), self._host.serving(self):
-            try:
-                with (
-                    self._host.owned() if self._owns_host else nullcontext(),
-                    decimal.localcontext(AGL_DECIMAL_CONTEXT),
-                ):
-                    for mod in self._program.modules.values():
-                        # Restored, not left at the last module visited:
-                        # module order is a lowering detail, not a call
-                        # chain, so this is a plain save/restore rather
-                        # than `_enter_call` (no call site to record).
-                        previous_module = self._current_module
-                        self._current_module = mod.module_id
-                        try:
-                            for node in mod.initializers:
-                                if id(node) not in self._successful_initializers:
-                                    self._eval_and_record_initializer(mod.module_id, node)
-                        finally:
-                            self._current_module = previous_module
-                    if entry is not None:
-                        try:
-                            self._invoke_entry(entry, arguments)
-                        except RecursionError:
-                            error = self._recursion_error()
-                            error.span = self._entry(entry)[1].body.location
-                            raise error from None
-                return self._collect_results()
-            except RecursionError:
-                raise self._recursion_error() from None
+        with self.evaluating(own=self._owns_host):
+            for mod in self._program.modules.values():
+                # Restored, not left at the last module visited: module order is a
+                # lowering detail, not a call chain, so this is a plain save/restore
+                # rather than `_enter_call` (no call site to record).
+                previous_module = self._current_module
+                self._current_module = mod.module_id
+                try:
+                    for node in mod.initializers:
+                        if id(node) not in self._successful_initializers:
+                            self._eval_and_record_initializer(mod.module_id, node)
+                finally:
+                    self._current_module = previous_module
+            if entry is not None:
+                try:
+                    self._invoke_entry(entry, arguments)
+                except RecursionError:
+                    error = self._recursion_error()
+                    error.span = self._entry(entry)[1].body.location
+                    raise error from None
+        return self._collect_results()
 
     def _eval_and_record_initializer(self, module_id: ModuleId, node: IrExpr) -> None:
         """Record success, or remember a language failure without rerunning effects."""

@@ -80,6 +80,7 @@ __all__ = [
     "host_text_to_json",
     "option_some_field_schema",
     "option_some_json_name",
+    "option_some_nominal",
 ]
 
 type DefsMap = Mapping[str, DecodeSchema]
@@ -432,6 +433,11 @@ def option_some_field_schema(schema: DecodeSchema, defs: DefsMap = _EMPTY_DEFS) 
 def option_some_json_name(schema: DecodeSchema, defs: DefsMap = _EMPTY_DEFS) -> str:
     """Return the standard ``Option[T]``'s ``Some`` variant's own JSON ``$case`` tag."""
     return _some_variant(schema, defs).json_name
+
+
+def option_some_nominal(schema: DecodeSchema, defs: DefsMap = _EMPTY_DEFS) -> NominalId:
+    """Return the standard ``Option[T]``'s ``Some`` variant's own identity."""
+    return _some_variant(schema, defs).nominal
 
 
 def host_text_to_json(
