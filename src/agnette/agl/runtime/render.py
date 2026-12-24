@@ -16,14 +16,26 @@ structured output remains parseable as AgL surface syntax, and nested ``json``
 strings escape ``%`` the same way; every dict key
 renders in one-line value syntax.  A record or exception renders its nominal's
 ``positional_fields`` bare, then the rest as ``name = value``.
+
+Custom ``Show`` instances apply through :class:`Shows`: the value within a structure
+that one shows is a quoted text literal, whatever its own type.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import assert_never, cast
+from collections.abc import Iterable, Mapping
+from typing import Protocol, assert_never, cast
 
+from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.program import ValueDescriptors
+from agnette.agl.ir.show_plans import (
+    ShowArray,
+    ShowCustom,
+    ShowDict,
+    ShowFields,
+    ShowGiven,
+    ShowVariants,
+)
 from agnette.agl.runtime.serialize import AglNonDataValue, JsonShaped, dumps_exact
 from agnette.agl.semantics.cycles import enter_value
 from agnette.agl.semantics.values import (
@@ -39,6 +51,7 @@ from agnette.agl.semantics.values import (
     JsonValue,
     ObservableValue,
     RecordValue,
+    ShowPosition,
     TextValue,
     TraitValue,
     TypeTermValue,
@@ -46,6 +59,20 @@ from agnette.agl.semantics.values import (
     Value,
 )
 from agnette.agl.value_syntax.lexical import escape_interpolation_triggers, quote_text, scalar_text
+
+
+class Shows(Protocol):
+    """The custom ``Show`` instances of one rendering."""
+
+    @property
+    def root(self) -> ShowPosition | None:
+        """The position of the rendered value."""
+
+    def exception_fields(self, nominal: NominalId) -> Mapping[str, ShowPosition]:
+        """The positions of the fields of an exception of the runtime type *nominal*."""
+
+    def custom_text(self, position: ShowPosition, value: Value) -> str:
+        """Run the custom instance at *position* on *value*."""
 
 
 def _indent(level: int) -> str:
@@ -64,11 +91,18 @@ def _shift_after_first(text: str, *, level: int) -> str:
 def _render_child(
     value: Value,
     descriptors: ValueDescriptors,
+    position: ShowPosition | None,
+    shows: Shows | None,
     *,
     pretty: bool,
     level: int,
     active: "set[int] | None",
 ) -> str:
+    if position is not None:
+        position = position.resolve()
+        if position is not None and isinstance(position.node, (ShowCustom, ShowGiven)):
+            assert shows is not None
+            return quote_text(shows.custom_text(position, value))
     return _render(
         cast(ObservableValue, value),
         descriptors,
@@ -77,7 +111,41 @@ def _render_child(
         top_level=False,
         level=level,
         active=active,
+        position=position,
+        shows=shows,
     )
+
+
+def _field_positions(
+    value: RecordValue | ExceptionValue,
+    declared_name: str,
+    position: ShowPosition | None,
+    shows: Shows,
+) -> Mapping[str, ShowPosition | None]:
+    """Where each field of *value* renders from; absent ones render the derived way."""
+    if isinstance(value, ExceptionValue):
+        return shows.exception_fields(value.nominal)
+    if position is None:
+        return {}
+    node = position.node
+    if isinstance(node, ShowVariants):
+        node = dict(node.variants).get(declared_name, ShowFields(()))
+    assert isinstance(node, ShowFields)
+    return {
+        name: ShowPosition.at(child, position.env, position.shown) for name, child in node.fields
+    }
+
+
+def _element_positions(
+    position: ShowPosition,
+) -> tuple[ShowPosition | None, ShowPosition | None]:
+    """Where the keys and the elements of a container at *position* render from."""
+    node = position.node
+    env, shown = position.env, position.shown
+    if isinstance(node, ShowArray):
+        return None, ShowPosition.at(node.element, env, shown)
+    assert isinstance(node, ShowDict)
+    return ShowPosition.at(node.key, env, shown), ShowPosition.at(node.value, env, shown)
 
 
 def _render_sequence(
@@ -139,6 +207,8 @@ def _render(
     quote_strings: bool,
     top_level: bool,
     level: int,
+    position: ShowPosition | None,
+    shows: Shows | None,
     active: "set[int] | None" = None,
 ) -> str:
     if isinstance(value, TextValue):
@@ -170,10 +240,19 @@ def _render(
         return _shift_after_first(rendered, level=level) if pretty else rendered
 
     if isinstance(value, ArrayValue):
+        element_position = None if position is None else _element_positions(position)[1]
         active = enter_value(id(value), active)
         try:
             items = [
-                _render_child(element, descriptors, pretty=pretty, level=level + 1, active=active)
+                _render_child(
+                    element,
+                    descriptors,
+                    element_position,
+                    shows,
+                    pretty=pretty,
+                    level=level + 1,
+                    active=active,
+                )
                 for element in value.elements
             ]
         finally:
@@ -181,6 +260,9 @@ def _render(
         return _render_sequence("[", "]", items, level=level, pretty=pretty)
 
     if isinstance(value, DictValue):
+        key_position = element_position = None
+        if position is not None:
+            key_position, element_position = _element_positions(position)
         active = enter_value(id(value), active)
         try:
             items = []
@@ -192,11 +274,25 @@ def _render(
                 # stays on one line even in pretty output.
                 rendered_key = (
                     quote_text(key)
-                    if isinstance(key, str)
-                    else render_key_value_syntax(key, descriptors)
+                    if isinstance(key, str) and key_position is None
+                    else _render_child(
+                        TextValue(key) if isinstance(key, str) else key,
+                        descriptors,
+                        key_position,
+                        shows,
+                        pretty=False,
+                        level=level + 1,
+                        active=active,
+                    )
                 )
                 rendered = _render_child(
-                    child, descriptors, pretty=pretty, level=level + 1, active=active
+                    child,
+                    descriptors,
+                    element_position,
+                    shows,
+                    pretty=pretty,
+                    level=level + 1,
+                    active=active,
                 )
                 items.append(f"{rendered_key}: {rendered}")
         finally:
@@ -216,13 +312,24 @@ def _render(
         # cycle, so both answer before the guard is entered.
         if not value.fields:
             return display_name if isinstance(value, RecordValue) else f"{display_name}()"
+        fields = (
+            None
+            if shows is None
+            else _field_positions(value, descriptor.declared_name, position, shows)
+        )
         active = enter_value(id(value), active)
         try:
             positional: list[str] = []
             named: list[str] = []
             for name, child in value.fields.items():
                 rendered = _render_child(
-                    child, descriptors, pretty=pretty, level=level + 1, active=active
+                    child,
+                    descriptors,
+                    None if fields is None else fields.get(name),
+                    shows,
+                    pretty=pretty,
+                    level=level + 1,
+                    active=active,
                 )
                 if name in descriptor.positional_fields:
                     positional.append(rendered)
@@ -248,6 +355,7 @@ def render_value(
     *,
     pretty: bool = False,
     quote_strings: bool = False,
+    shows: Shows | None = None,
 ) -> str:
     """Render *value* to AgL text, reading static spellings/labels from *descriptors*.
 
@@ -255,7 +363,8 @@ def render_value(
     expands structured values and JSON over multiple lines with two-space
     indentation. ``quote_strings`` only controls top-level ``text`` and ``json``
     values; nested text is always quoted and nested ``json`` is always value
-    syntax. ``unit`` always renders ``()``.
+    syntax. ``unit`` always renders ``()``. *shows* applies custom instances within
+    *value*; its root is a derived position.
     """
     return _render(
         cast(ObservableValue, value),
@@ -264,6 +373,8 @@ def render_value(
         quote_strings=quote_strings,
         top_level=True,
         level=0,
+        position=None if shows is None or shows.root is None else shows.root.resolve(),
+        shows=shows,
     )
 
 

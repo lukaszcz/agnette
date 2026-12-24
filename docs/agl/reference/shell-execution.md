@@ -171,6 +171,9 @@ anchored at the hole. An environment hole `%${NAME}` is reported. Exempt are:
   [`@exempts("unquoted-exec-hole")`](attributes.md#allow-and-exempts), such as
   `shell-raw` (which marks a deliberate raw splice).
 
+The first two exemptions cover only holes shown by no [custom `Show`
+instance](strings-and-interpolation.md#custom-show-instances), at any depth.
+
 **`shell-quoted-hole`** reports a direct call of a `@shell-quoted` function or
 method (so every `%!{…}` and `%!${NAME}` hole) placed inside quotes the command
 text itself opens, anchored at the hole: in `'%!{value}'` or `"%!{value}"` the

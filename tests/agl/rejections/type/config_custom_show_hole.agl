@@ -1,0 +1,10 @@
+record Tag
+  label: text
+
+instance Show[Tag]
+  def show(self) = "#" ++ self.label
+
+@config(main::title = "%{later}")
+program def main(title: text) -> unit = print(title)
+
+let later = Tag("x")

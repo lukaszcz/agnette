@@ -5,12 +5,10 @@
 # plan before or after this declaration (see the top and bottom mirror
 # declarations below).
 #
-# `Snapshot.summary`'s own default constructs a `DeepErr` (omitting its
-# inherited `code`/`detail`) and renders it, so evaluating this RECORD
-# field's default requires resolving the EXCEPTION's own inherited field
-# defaults across the same chain, and `Snapshot` itself crosses the JSON
-# cast boundary -- the decode-time throwaway-interpreter path this feature
-# adds.
+# `Snapshot.cause`'s own default constructs a `DeepErr` (omitting its
+# inherited `code`/`detail`), so evaluating this RECORD field's default
+# requires resolving the EXCEPTION's own inherited field defaults across the
+# same chain. `Before` crosses the JSON cast boundary.
 import std/json
 
 record Before
@@ -26,7 +24,7 @@ exception DeepErr extends MidErr
   note: text
 
 record Snapshot
-  summary: text = "%{DeepErr(message = "boom", note = "n")}"
+  cause: DeepErr = DeepErr(message = "boom", note = "n")
   tag: text = "snap"
 
 record After
@@ -48,9 +46,10 @@ program def main(mode: text, input: text = "{}") -> unit =
           print e.code
           print e.detail
           print e.note
-    | mode == "record_default_crosses_boundary" =>
-        let j = json::parse(input)
-        let snap = j as Snapshot
-        print snap.summary
+    | mode == "record_default" =>
+        let before = json::parse(input) as Before
+        let snap = Snapshot()
+        print before.n
+        print snap.cause
         print snap.tag
     | else => print "unknown mode"

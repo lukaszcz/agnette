@@ -28,6 +28,7 @@ from typing import TypeAlias
 
 from agnette.agl.ir.contracts import TypeDescriptor
 from agnette.agl.ir.ids import FunctionId, NominalId, SymbolId
+from agnette.agl.ir.show_plans import ShowGiven, ShowNode, ShowParam, ShowPlan, ShowRef
 from agnette.agl.ir.type_terms import TypeTerm
 from agnette.util.decimal import compare_numbers
 
@@ -468,15 +469,81 @@ DERIVED_PAYLOAD_SLOT = "$payload"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class ShowInstances:
+    """A show plan with the values of the instances it names, in ``plan.instances`` order,
+    followed by the given ``Show`` values.
+
+    ``trait`` is the ``Show`` trait.
+    """
+
+    trait: NominalId
+    plan: ShowPlan
+    instances: Sequence[Value]
+
+    def given(self, index: int) -> TraitValue:
+        """The given ``Show`` value *index* (see ``ir.show_plans.ShowGiven``)."""
+        value = self.instances[len(self.plan.instances) + index]
+        assert isinstance(value, TraitValue)
+        return value
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ShowPosition:
+    """A node of a show plan, with the arguments bound to its definition's parameters."""
+
+    node: ShowNode
+    env: tuple[ShowPosition | None, ...]
+    shown: ShowInstances
+
+    @classmethod
+    def at(
+        cls, node: ShowNode | None, env: tuple[ShowPosition | None, ...], shown: ShowInstances
+    ) -> ShowPosition | None:
+        """The position of *node*, ``None`` where it renders the derived way."""
+        return None if node is None else cls(node, env, shown)
+
+    def resolve(self) -> ShowPosition | None:
+        """Follow parameters, definition references and derived givens to a node that renders
+        a value.
+        """
+        position: ShowPosition | None = self
+        while position is not None:
+            match position.node:
+                case ShowParam(slot=slot):
+                    position = position.env[slot]
+                case ShowGiven(index=index):
+                    given = position.shown.given(index)
+                    # A given without a member of its own is derived: render by its position.
+                    if "show" in given.fields:
+                        break
+                    position = given.position
+                case ShowRef(definition=definition, args=args):
+                    shown, outer = position.shown, position.env
+                    # A parameter passed on keeps its binding, so no chain of them builds up.
+                    env = tuple(
+                        outer[arg.slot]
+                        if isinstance(arg, ShowParam)
+                        else ShowPosition.at(arg, outer, shown)
+                        for arg in args
+                    )
+                    position = ShowPosition.at(shown.plan.definitions[definition], env, shown)
+                case _:
+                    break
+        return position
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class TraitValue:
     """A trait value: an opaque record of its supertrait evidence and member implementations.
 
     ``nominal`` is the trait's identity and ``fields`` its slots in descriptor order. It
-    has no equality (identity only), no JSON form, and is shared by ``copy``.
+    has no equality (identity only), no JSON form, and is shared by ``copy``. A derived
+    ``Show`` that runs custom instances renders from ``position``.
     """
 
     nominal: NominalId
     fields: dict[str, Value] = field(default_factory=dict)
+    position: ShowPosition | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)

@@ -1,0 +1,11 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_renderings_use_the_show_of_the_type_arguments",
+      "isolated": true,
+      "expect": {
+        "stdout": "21 C\n[\"21 C\"]\nBox(item = \"21 C\")\n{\"a\": Option::Some(value = \"21 C\")}\nBox(item = \"21 C\")\n[\"<21 C>\"]\n21 C\n[\"21 C\"]\n[Box(item = \"21 C\")]\n[\"21 C\"]\nRow(cells = [\"21 C\"], next = Option::Some(value = Row(cells = [[\"21 C\"]], next = Option::None)))\n21 C [\"21 C\"]\n[\"21 C\"]\n21 C\nholds 21 C\n21 C\n[\n  \"21 C\"\n]\nSlot::Full(item = \"21 C\")\n[[\"21 C\"]]\n[\"<Box(item = \\\"21 C\\\")>\"]\nplain\n[\"plain\"]\nplain\n[\"plain\"]\n[3]\nBox(item = \"<3>\")\nn=3 [\"n=3\"]\n[\"21 C\"]\n"
+      }
+    }
+  ]
+}

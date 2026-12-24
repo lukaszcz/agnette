@@ -115,6 +115,7 @@ from agnette.agl.ir.nodes import (
     IrSessionOp,
     IrSessionOpen,
     IrSessionOpKind,
+    IrShowEvidence,
     IrTemplateText,
     IrTemplateValue,
     IrTry,
@@ -1026,6 +1027,10 @@ class _Lowerer:
             deferred,
         )
 
+    def _show_operand(self, node_id: int, span: SourceSpan) -> IrExpr | None:
+        """Lower the ``Show`` evidence recorded for the rendering at *node_id*, if any."""
+        return next(iter(self._evidence_operands(node_id, span)), None)
+
     def _is_observable(self, operand: Expr | EvidenceTerm) -> bool:
         """Whether evaluating *operand* can raise or have effects, or depends on any.
 
@@ -1081,10 +1086,21 @@ class _Lowerer:
 
     def _build_derived_evidence(
         self, term: DerivedEv, args: tuple[IrExpr, ...], location: Location
-    ) -> IrDerivedEvidence:
+    ) -> IrDerivedEvidence | IrShowEvidence:
         """Build the derived trait value of *term*, from the evidence *args* of its parts."""
         table = self._type_table
         nominal = NominalId(table.builtin_trait(term.trait).decl_id)
+        if term.plan is not None:
+            return IrShowEvidence(
+                location=location,
+                nominal=nominal,
+                plan=term.plan,
+                instances=tuple(
+                    IrLoad(location=location, symbol=self._sym_for_decl(decl))
+                    for decl in term.plan.instances
+                ),
+                givens=args,
+            )
         if term.trait is not BuiltinTrait.COMPLETE:
             return IrDerivedEvidence(location=location, nominal=nominal)
         return IrDerivedEvidence(
@@ -1566,6 +1582,9 @@ class _Lowerer:
             case Template():
                 for seg in node.segments:
                     if isinstance(seg, InterpSegment):
+                        captured.evidence.update(
+                            evidence_reads(self._checked.evidence.get(seg.node_id, ()))
+                        )
                         self._scan_captures(seg.expr, local_ids, captured)
             case Raise():
                 if node.exc is not None:
@@ -2407,7 +2426,12 @@ class _Lowerer:
                     if isinstance(seg, TextSegment):
                         ir_segs.append(IrTemplateText(text=seg.text))
                     elif isinstance(seg, InterpSegment):
-                        ir_segs.append(IrTemplateValue(value=self.lower_expr(seg.expr)))
+                        ir_segs.append(
+                            IrTemplateValue(
+                                value=self.lower_expr(seg.expr),
+                                evidence=self._show_operand(seg.node_id, seg.span),
+                            )
+                        )
                     else:
                         assert_never(seg)  # pragma: no cover
                 return IrRenderTemplate(location=self._loc(span), segments=tuple(ir_segs))
@@ -2455,8 +2479,9 @@ class _Lowerer:
                         test_only=test_only,
                         source_label=runtime_label(source_type),
                         target_label=runtime_label(spec.target_type),
+                        evidence=self._show_operand(nid, span),
                     )
-                return self._lower_conversion(
+                converted = self._lower_conversion(
                     inner,
                     source_type,
                     spec.target_type,
@@ -2465,6 +2490,9 @@ class _Lowerer:
                     node_id=nid,
                     failure_mode=failure_mode,
                 )
+                if isinstance(converted, IrConvert):
+                    return replace(converted, evidence=self._show_operand(nid, span))
+                return converted
 
             case IsTest(expr=operand, negated=negated, span=span, node_id=nid):
                 member = cast(ConstructorRef, self._checked.constructor_ref_for(nid))
@@ -3674,7 +3702,11 @@ class _Lowerer:
         loc = self._loc(span)
         match op:
             case BuiltinKind.PRINT:
-                return IrPrint(location=loc, value=operands.subject)
+                return IrPrint(
+                    location=loc,
+                    value=operands.subject,
+                    evidence=self._show_operand(node_id, span),
+                )
 
             case BuiltinKind.RENDER:
                 return IrRenderValue(
@@ -3682,6 +3714,7 @@ class _Lowerer:
                     value=operands.subject,
                     pretty=operands.pretty,
                     quote_strings=operands.quote_strings,
+                    evidence=self._show_operand(node_id, span),
                 )
 
             case BuiltinKind.COPY | BuiltinKind.SHALLOW_COPY:
@@ -3830,10 +3863,12 @@ class _Lowerer:
                     failure_mode=failure_mode,
                 )
             case DecodingConversion():
+                descriptor, *show = self._evidence_operands(node_id, span)
                 return IrDecode(
                     location=self._loc(span),
                     value=value_ir,
-                    descriptor=self._evidence_operands(node_id, span)[0],
+                    descriptor=descriptor,
+                    evidence=show[0] if show else None,
                     source=plan.source,
                     source_label=plan.source_label,
                     failure_mode=failure_mode,

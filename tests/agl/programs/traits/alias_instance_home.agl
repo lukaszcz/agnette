@@ -5,7 +5,7 @@ import tags::{Tag}
 type Local = Tag
 
 instance Show[Local]
-  def show(self) = "local %{self}"
+  def show(self) = "local %{self as int}"
 
 program def main() -> unit =
   let n: Tag = tags::tag(1)

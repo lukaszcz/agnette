@@ -410,7 +410,8 @@ calls](agent-calls.md) for `ask`.
 ## `print`
 
 `print` takes one argument of any type, writes its rendered value and a newline
-to standard output, and returns `()`. It renders with `pretty = false` and
+to standard output, and returns `()`. It writes what
+[`show`](traits.md#show) returns: rendering with `pretty = false` and
 `quote-strings = false` (see [`render`](#render)), so a top-level `text`
 prints verbatim:
 
@@ -436,8 +437,10 @@ requires the argument to be assignable to it and prints the coerced value, so
 `render(value, pretty = true, quote-strings = true)` converts any value to
 `text` by the [uniform rendering
 rules](strings-and-interpolation.md#uniform-rendering-rules) that
-interpolation, `print`, `as text`, and REPL echo share, adjusted by two
-parameters:
+interpolation, `print`, `as text`, and REPL echo share, custom
+[`Show` instances](strings-and-interpolation.md#custom-show-instances) included,
+adjusted by two parameters. `show(x)` is
+`render(x, pretty = false, quote-strings = false)`.
 
 - **`pretty`**: `true` renders structured values and JSON on indented lines (a
   dict key stays on one line); `false` keeps the single-line form.
@@ -445,6 +448,9 @@ parameters:
   `false` renders a `text` verbatim and a `json` as pure JSON; `true` renders
   value syntax, quoting the text, or each string in the `json`, as an AgL
   string literal.
+
+The result of a custom `show` for the argument itself is not laid out, and is
+quoted only if the argument is a `text`.
 
 ```agl
 program def main() -> unit =

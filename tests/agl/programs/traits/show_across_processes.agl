@@ -1,0 +1,31 @@
+# A rendering function created in a forked process keeps applying the custom `Show` instances.
+import std/ps
+
+record Temperature
+  degrees: int
+
+instance Show[Temperature]
+  def show(self) = "%{self.degrees}°C"
+
+record Series[T]
+  item: T
+  more: array[T]
+
+record Two[A, B]
+  a: A
+  b: B
+
+# Each level shows both arguments of the one before, which share what they hold.
+record Levels[A, B]
+  head: array[Two[A, B]]
+  next: Option[Levels[Two[A, B], Two[B, A]]]
+
+def levels[A, B](head: array[Two[A, B]], n: int) -> Levels[A, B] =
+  Levels(head, if n == 0 => None | else => Some(value = levels::[Two[A, B], Two[B, A]]([], n - 1)))
+
+program def main() -> unit =
+  let deep: Levels[Temperature, int] = levels([Two(Temperature(3), 4)], 12)
+  let rendered = ps::wait(ps::fork(fn() => fn() => show(deep)))
+  print(rendered() == show(deep))
+  let shown = ps::wait(ps::fork(fn() => show::[Series[Temperature]]))
+  print(shown(Series(Temperature(1), [Temperature(2)])))

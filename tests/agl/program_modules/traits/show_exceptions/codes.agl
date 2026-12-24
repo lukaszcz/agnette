@@ -1,0 +1,11 @@
+record Code
+  value: int
+
+instance Show[Code]
+  def show(self) = "E%{self.value}"
+
+record Wrap[T]
+  item: T
+
+instance[T]{Show[T]} Show[Wrap[T]]
+  def show(self) = "<" ++ self.item.show() ++ ">"

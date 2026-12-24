@@ -69,6 +69,10 @@ class HoleCheckCtx(Protocol):
 
     def _is_fixed_constant_expr(self, expr: Expr) -> bool: ...
 
+    def _is_derived_hole(self, segment_id: int) -> bool: ...
+
+    def _check_exec_holes_later(self, command: Expr) -> None: ...
+
     def _binding_for(self, node_id: int) -> BindingRef: ...
 
     def _constructor_ref_for(self, node_id: int) -> ConstructorRef | None: ...
@@ -135,8 +139,9 @@ def check_exec_holes(command: Expr, ctx: HoleCheckCtx) -> None:
     """Warn on the holes of the templates reaching *command*.
 
     ``unquoted-exec-hole`` marks each plain hole carrying runtime data: a hole is exempt when
-    its type is ``int``, ``decimal`` or ``bool``, when it is a constant expression over fixed
-    bindings (never a ``var`` or ``@param``), or when it fully applies a quoting function or a
+    its type is ``int``, ``decimal`` or ``bool`` or it is a constant expression over fixed
+    bindings (never a ``var`` or ``@param``), either shown by no custom instance, or when it
+    fully applies a quoting function or a
     function exempting the warning. ``shell-quoted-hole`` marks a quoting call (every
     ``%!{…}``) inside shell quotes the author wrote, as judged by :func:`hole_quote_states`.
     """
@@ -151,7 +156,7 @@ def check_exec_holes(command: Expr, ctx: HoleCheckCtx) -> None:
                     ctx._append_warning(
                         warning_diagnostic(SHELL_QUOTED_HOLE, _QUOTED, segment.span)
                     )
-            elif not _is_exempt_hole(segment.expr, ctx):
+            elif not _is_exempt_hole(segment, ctx):
                 message = _UNQUOTED + (_HAND_QUOTED if quoted else "")
                 ctx._append_warning(warning_diagnostic(UNQUOTED_EXEC_HOLE, message, segment.span))
 
@@ -168,34 +173,37 @@ def _hole_states(template: Template, ctx: HoleCheckCtx) -> dict[int, QuoteState]
     for segment in template.segments:
         if isinstance(segment, TextSegment):
             fragments[-1] += segment.text
-        elif (constant := _constant_text(segment.expr, ctx)) is not None:
+        elif (constant := _constant_text(segment, ctx)) is not None:
             fragments[-1] += constant
         else:
             holes.append(segment.node_id)
             kinds.append(
                 HoleKind.WORD
-                if calls_shell_quoted_function(segment.expr, ctx) or _is_scalar(segment.expr, ctx)
+                if calls_shell_quoted_function(segment.expr, ctx) or _is_scalar(segment, ctx)
                 else HoleKind.OPAQUE
             )
             fragments.append("")
     return dict(zip(holes, hole_quote_states(fragments, kinds), strict=True))
 
 
-def _constant_text(expr: Expr, ctx: HoleCheckCtx) -> str | None:
-    """The text a hole of fixed constant *expr* renders as, or ``None`` if it is not foldable."""
-    if not ctx._is_fixed_constant_expr(expr):
+def _constant_text(segment: InterpSegment, ctx: HoleCheckCtx) -> str | None:
+    """The text a hole of a fixed constant renders as, or ``None`` if it is not foldable."""
+    if not (ctx._is_derived_hole(segment.node_id) and ctx._is_fixed_constant_expr(segment.expr)):
         return None
-    folded = fold_hole_text(expr, initializer_for=ctx._constant_bindings.initializer_for)
+    folded = fold_hole_text(segment.expr, initializer_for=ctx._constant_bindings.initializer_for)
     return None if isinstance(folded, FoldFailure) else folded
 
 
-def _is_scalar(expr: Expr, ctx: HoleCheckCtx) -> bool:
-    return isinstance(ctx._node_type(expr.node_id), (IntType, DecimalType, BoolType))
+def _is_scalar(segment: InterpSegment, ctx: HoleCheckCtx) -> bool:
+    """Whether the hole inserts a number or bool, shown by no custom instance."""
+    return isinstance(
+        ctx._node_type(segment.expr.node_id), (IntType, DecimalType, BoolType)
+    ) and ctx._is_derived_hole(segment.node_id)
 
 
-def _is_exempt_hole(expr: Expr, ctx: HoleCheckCtx) -> bool:
+def _is_exempt_hole(segment: InterpSegment, ctx: HoleCheckCtx) -> bool:
     return (
-        _is_scalar(expr, ctx)
-        or ctx._is_fixed_constant_expr(expr)
-        or calls_exempt_function(expr, UNQUOTED_EXEC_HOLE, ctx)
+        _is_scalar(segment, ctx)
+        or (ctx._is_derived_hole(segment.node_id) and ctx._is_fixed_constant_expr(segment.expr))
+        or calls_exempt_function(segment.expr, UNQUOTED_EXEC_HOLE, ctx)
     )

@@ -339,13 +339,14 @@ descriptors](ffi.md#type-descriptors)).
 
 ### Omitted `Show` and `Complete` constraints
 
-A function or method needs no `{Show[T]}` entry to call `show` on a `T`, or on a
-type containing one, and no `{Complete[T]}` entry to call `completions` on a
-`T`, an `Option[T]` or an `Optional[T]`; other types containing `T` offer no
-candidates and require nothing of it. The requirement is inferred from its body
-and its parameter defaults, including what the generic functions they use
-require, and every call or function value supplies the instance of its own type
-arguments:
+A function or method needs no `{Show[T]}` entry to render a `T`, or a value
+containing one: by `show`, `print`, `render`, an interpolation hole, a cast to
+`text` or a failing cast's `raw`. Nor does it need a `{Complete[T]}` entry to
+call `completions` on a `T`, an `Option[T]` or an `Optional[T]`; other types
+containing `T` offer no candidates and require nothing of it. The requirement is
+inferred from its body and its parameter defaults, including what the generic
+functions they use require, and every call or function value supplies the
+instance of its own type arguments:
 
 <!-- agl-context: record Point -->
 <!-- agl-context:   x: int -->
@@ -353,7 +354,7 @@ arguments:
 instance Show[Point]
   def show(self) = "(%{self.x})"
 
-def label[T](value: T) -> text = "<" ++ show(value) ++ ">"
+def label[T](value: T) -> text = "<%{value}>"
 def labels[T](values: array[T]) -> array[text] = values.map(label)
 
 program def main() -> unit =

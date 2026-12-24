@@ -22,9 +22,9 @@ from tests.agl.module_graph import build_inline_entry_graph, build_module_graph
 pytestmark = pytest.mark.usefixtures("no_cyclic_gc")
 
 
-def _resolve(source: str, *, inline: bool = False) -> ResolvedProgram:
+def _resolve(source: str, *, inline: bool = False, stdlib: bool = False) -> ResolvedProgram:
     build = build_inline_entry_graph if inline else build_module_graph
-    graph, _ = build(source, origin_path=None, default_stdlib=False)
+    graph, _ = build(source, origin_path=None, default_stdlib=stdlib)
     return resolve_program(graph)
 
 
@@ -118,6 +118,30 @@ def test_failed_checks_release_their_environments_after_exception_drop(source: s
     resolved = _resolve(source)
     baseline = _live_environments()
     with pytest.raises(AglTypeError):
+        check_program(resolved)
+
+    assert _live_environments() == baseline
+
+
+_SHOWN = "record Tag\n  label: text\ninstance Show[Tag]\n  def show(self) = self.label\n"
+"""A program with an instance, whose constancy checks wait for the whole module."""
+
+
+@pytest.mark.parametrize(
+    ("body", "failure"),
+    [
+        ('let text = "%{1}"\nrecord Note\n  title: text = "%{2}"', False),
+        ('let text = "%{1}"\nlet invalid: int = "text"', True),
+        ('record Note\n  title: text = "%{Tag("a")}"', True),
+    ],
+)
+def test_checks_waiting_for_holes_release_their_environments(body: str, failure: bool) -> None:
+    resolved = _resolve(_SHOWN + body, stdlib=True)
+    baseline = _live_environments()
+    if failure:
+        with pytest.raises(AglTypeError):
+            check_program(resolved)
+    else:
         check_program(resolved)
 
     assert _live_environments() == baseline

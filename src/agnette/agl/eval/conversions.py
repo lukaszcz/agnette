@@ -22,6 +22,7 @@ host text/value-syntax decode boundary).  No ``syntax`` / ``scope`` /
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import assert_never, cast
 
 from agnette.agl.ir.contracts import (
@@ -39,7 +40,6 @@ from agnette.agl.ir.program import ValueDescriptors
 from agnette.agl.ir.wire_casts import WireCast, wire_cast, wire_target_of_term
 from agnette.agl.runtime.codec import classify_violations, violations_summary
 from agnette.agl.runtime.convert import DefaultResolver, decode_value, validator_for_schema
-from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.serialize import encode_value
 from agnette.agl.runtime.value_decode import host_text_to_json
 from agnette.agl.semantics.arithmetic import int_to_decimal
@@ -84,8 +84,9 @@ def run_convert(
     descriptors: ValueDescriptors,
     *,
     default_resolver: DefaultResolver,
+    render: Callable[[Value], str],
 ) -> Value:
-    """Execute *node*'s total conversion against *value*.
+    """Execute *node*'s total conversion against *value*, rendering to text by *render*.
 
     ``NARROW_DECIMAL_TO_INT`` raises ``AglCastConversion`` for a non-integral or oversized
     decimal, ``WIDEN_INT_TO_DECIMAL`` ``AglArithmeticSignal`` for an over-large int, and
@@ -103,7 +104,7 @@ def run_convert(
         case ConversionStrategy.NARROW_DECIMAL_TO_INT:
             return narrow_decimal(value, default_resolver=default_resolver)
         case ConversionStrategy.RENDER_TO_TEXT:
-            return TextValue(render_value(value, descriptors))
+            return TextValue(value.value if isinstance(value, TextValue) else render(value))
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 

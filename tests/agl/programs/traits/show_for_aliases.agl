@@ -1,0 +1,93 @@
+type temperature = decimal
+
+instance Show[temperature]
+  def show(self) = "%{self as decimal}°C"
+
+record Reading
+  room: text
+  value: temperature
+
+type issue = text
+
+instance Show[issue]
+  def show(self) = "#" ++ (self as text)
+
+enum Slot
+  | Full(temp: temperature, ids: array[issue])
+  | Empty
+
+record Box[T]
+  value: T
+
+def shown[T](x: T) -> text = "%{x}"
+def boxed[T](x: T) -> text = show(Box(x))
+
+type pair = Box[int]
+
+instance Show[pair]
+  def show(self) = "pair %{self.value}"
+
+type celsius = temperature
+
+def narrowed(x: temperature) -> text =
+  try
+    "%{x as int}"
+  catch CastError as e => e.raw
+
+def as-int(x: issue) -> text =
+  try
+    "%{x as int}"
+  catch CastError as e => e.raw
+
+type payload = json
+
+instance Show[payload]
+  def show(self) = "payload"
+
+def as-reading(x: payload) -> text =
+  try
+    "%{x as Reading}"
+  catch CastError as e => e.raw
+
+def plain[T](x: T) -> text = x as text
+
+def read-as[T]{Decodable[T]}(x: payload) -> T = x as T
+
+program def main() -> unit =
+  let t: temperature = 21
+  let r = Reading("kitchen", t)
+  print(show(t))
+  print(render(t))
+  print(show(r))
+  print(render(r))
+  print(t)
+  print("%{t} %{r}")
+  print(t as text)
+  let i: issue = "12"
+  print(show(i))
+  print("%{i}")
+  print(render(i))
+  print(render(i, quote-strings = false))
+  print(i as text)
+  print(render([i], pretty = false))
+  let keyed: dict[issue, temperature] = {i: t}
+  print(show(keyed))
+  let slots: array[Option[Slot]] = [Some(Full(t, [i])), None]
+  print(show(slots))
+  print(shown(t))
+  print(shown(i))
+  print(boxed(t))
+  print(show(Box(t)))
+  let p: pair = Box(1)
+  print(show(Box(p)))
+  print(show(Box(Box(1))))
+  let c: celsius = t
+  print(show([c]))
+  print(narrowed(1.5 as temperature))
+  let bad: issue = "x1"
+  print(as-int(bad))
+  let j: payload = 5
+  print(as-reading(j))
+  print(plain(i))
+  print(plain(t))
+  print(read-as::[text](j))

@@ -11,10 +11,10 @@
       "expect": { "stdout": "0\nover\nn\n" }
     },
     {
-      "name": "record_default_crosses_boundary",
-      "params": { "mode": "record_default_crosses_boundary", "input": "{}" },
+      "name": "record_default",
+      "params": { "mode": "record_default", "input": "{}" },
       "expect": {
-        "stdout": "DeepErr(message = \"boom\", code = 0, detail = \"n/a\", note = \"n\")\nsnap\n"
+        "stdout": "1\nDeepErr(message = \"boom\", code = 0, detail = \"n/a\", note = \"n\")\nsnap\n"
       }
     }
   ]

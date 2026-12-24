@@ -45,12 +45,14 @@ def is_constant_expression(
     is_constant_builtin: Callable[[int], bool] = lambda _node_id: False,
     is_module_constant: Callable[[int], bool] = lambda _node_id: False,
     is_deferred_reference: Callable[[int], bool] | None = None,
+    is_constant_hole: Callable[[int], bool] = lambda _node_id: True,
 ) -> bool:
     """Whether *expr* contains only constant construction.
 
     A unary operator over a constant operand is itself constant, so a negative
     number reads as the literal it looks like. A template is constant when
-    every hole is — an environment hole is an ordinary call, so it is not —
+    every hole is and renders by no user code — an environment hole is an ordinary call, so
+    it is not —
     and a reference is constant when it names a constant of its own module.
     A partial application is never constant.
 
@@ -58,7 +60,8 @@ def is_constant_expression(
     constructs without running: a lambda, whose body is not evaluated, is constant, and so
     is a reference that merely names a value (a function, a named instance, a given).
 
-    ``is_constructor``, ``is_constant_builtin`` and ``is_module_constant`` are
+    ``is_constructor``, ``is_constant_builtin``, ``is_module_constant`` and
+    ``is_constant_hole`` (of a hole's node id) are
     supplied by the checked frontend artifact, keeping this syntax-level
     predicate independent of scope and typecheck internals. A constant builtin
     must be called through a :class:`VarRef`; a type-directed member call
@@ -72,6 +75,7 @@ def is_constant_expression(
             is_constant_builtin=is_constant_builtin,
             is_module_constant=is_module_constant,
             is_deferred_reference=is_deferred_reference,
+            is_constant_hole=is_constant_hole,
         )
 
     if isinstance(expr, (BoolLit, DecimalLit, IntLit, NullLit, StringLit, UnitLit)):
@@ -84,7 +88,9 @@ def is_constant_expression(
         return recur(expr.operand)
     if isinstance(expr, Template):
         return all(
-            recur(segment.expr) for segment in expr.segments if isinstance(segment, InterpSegment)
+            is_constant_hole(segment.node_id) and recur(segment.expr)
+            for segment in expr.segments
+            if isinstance(segment, InterpSegment)
         )
     if isinstance(expr, Lambda):
         return is_deferred_reference is not None
@@ -111,6 +117,7 @@ def is_constant_expression(
                     is_constructor=is_constructor,
                     is_constant_builtin=is_constant_builtin,
                     is_module_constant=is_module_constant,
+                    is_constant_hole=is_constant_hole,
                 )
                 and all(entry is None or recur(entry) for entry in expr.evidence)
                 and all(recur(argument) for argument in expr.args)

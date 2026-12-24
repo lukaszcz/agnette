@@ -103,11 +103,13 @@ from agnette.agl.semantics.evidence import (
     RigidTermEv,
     TypeNeed,
     evidence_term,
+    renders_custom,
     source_names_evidence,
     takes_evidence,
     term_evidence,
     type_var_leaves,
 )
+from agnette.agl.semantics.show_plans import analyze_show
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     Applicability,
@@ -329,6 +331,7 @@ from agnette.agl.typecheck.instance_members import instance_member_signatures
 from agnette.agl.typecheck.instances import prepare_module_instances
 from agnette.agl.typecheck.member_evidence import initialization_bindings
 from agnette.agl.typecheck.references import compute_references
+from agnette.agl.typecheck.shell_holes import check_exec_holes
 from agnette.agl.typecheck.trait_members import (
     method_call_signature,
     prepare_module_trait_members,
@@ -619,6 +622,7 @@ class _GoalSite(Enum):
     CALL = "pass it with '::{…}'"
     HOLE = "replace '_' with an explicit entry"
     INSTANCE = "write the instance as an 'instance def' and pass it with '::{…}'"
+    RENDER = ""
 
 
 def _goal_failure_message(
@@ -1436,6 +1440,10 @@ class _Checker:
             _BuiltinMethodReceiver, dict[str, _BuiltinMethodChecker]
         ] = {session_owner_id: session_method_checkers}
         self._constructors = ConstructorChecker(self)
+        # Each template hole's expression, and the checks that read what holes render by.
+        self._holes: dict[int, int] = {}
+        self._deferred_checks: list[Callable[[_Checker], None]] = []
+        self._holes_known = False
         # Function return contexts. The top entry is either an annotated expected
         # result type or None for inference; the return collector records operand
         # types in inference mode.
@@ -1721,6 +1729,12 @@ class _Checker:
             expected=None,
             static_root=self._resolved.static_root,
         )
+        # Holes are now checked and solved: constants are classified afresh.
+        self._holes_known = True
+        self._module_constants = None
+        for check in self._deferred_checks:
+            check(self)
+        self._deferred_checks.clear()
 
     # ------------------------------------------------------------------
     # Block and item dispatch
@@ -1790,7 +1804,13 @@ class _Checker:
         if isinstance(item, InstanceDeclaration):
             self._check_instance(item)
             if isinstance(item, InstanceValueDef):
-                require_constant_instance_value(item.value, constants=self._constant_bindings)
+                value = item.value
+                self._check_constancy(
+                    value,
+                    lambda ctx: require_constant_instance_value(
+                        value, constants=ctx._constant_bindings
+                    ),
+                )
             return UnitType()
         if isinstance(item, (ImportDecl, ExportDecl, UseDecl, InfixDecl)):
             return UnitType()  # Imports/exports are processed by the module-system pass.
@@ -1799,8 +1819,12 @@ class _Checker:
             binding_type = self._check_binding(item)
             self._validate_parameter_binding(item)
             if static_root:
-                require_static_root_constant(
-                    item.value, self._resolved, constants=self._constant_bindings
+                initializer = item.value
+                self._check_constancy(
+                    initializer,
+                    lambda ctx: require_static_root_constant(
+                        initializer, ctx._resolved, constants=ctx._constant_bindings
+                    ),
                 )
             return binding_type
         if isinstance(item, AssignStmt):
@@ -2248,20 +2272,54 @@ class _Checker:
                 is_constant_builtin=lambda node_id: is_constant_builtin_call(
                     ctx._resolved, node_id
                 ),
+                is_constant_hole=lambda node_id: ctx._is_derived_hole(node_id),
             )
         return self._module_constants
+
+    def _is_derived_hole(self, segment_id: int) -> bool:
+        """Whether the hole *segment_id* is rendered by no user code.
+
+        A custom instance may render it, and an exception or a type variable it reaches is
+        shown by a ``Show`` not known statically. Until :meth:`check_body` has checked the
+        module, every hole is assumed derived.
+        """
+        if not self._holes_known:
+            return True
+        return segment_id not in self._evidence and not (
+            analyze_show(self._node_type(self._holes[segment_id]), self._env.type_table).open
+        )
+
+    def _once_holes_are_known(self, check: Callable[[_Checker], None]) -> None:
+        """Run *check* once the module is checked, passing this checker.
+
+        The argument keeps a waiting check from holding its checker alive.
+        """
+        self._deferred_checks.append(check)
+
+    def _check_exec_holes_later(self, command: Expr) -> None:
+        """Warn about the holes of the shell *command* once it is known what renders them."""
+        self._once_holes_are_known(lambda ctx: check_exec_holes(command, ctx))
+
+    def _check_constancy(self, expr: Expr, check: Callable[[_Checker], None]) -> None:
+        """Run a check that *expr* is constant, and again if holes decide that."""
+        check(self)
+        if self._constant_bindings.reaches_hole(expr):
+            self._once_holes_are_known(check)
 
     def _is_constant_expr(self, expr: Expr) -> bool:
         """Whether *expr* is a constant expression (see ``_CONSTANT_EXPRESSION_SHAPE``)."""
         return self._constant_bindings.is_constant(expr)
 
     def _require_folded_constant(self, expr: Expr, subject: str) -> None:
-        """Raise unless *expr* is a constant expression that reads no ``var``.
+        """Require, once the module is checked, a constant *expr* that reads no ``var``.
 
         A field default, ``@config`` or ``@cases`` value and ``builtin var`` default fold before any
         binding initializes, so a ``var`` read there, directly or through another
         binding, would fold to a value the program may since have reassigned.
         """
+        self._check_constancy(expr, lambda ctx: ctx._check_folded_constant(expr, subject))
+
+    def _check_folded_constant(self, expr: Expr, subject: str) -> None:
         if not self._is_constant_expr(expr):
             raise AglTypeError(
                 f"{subject} must be a constant expression ({_CONSTANT_EXPRESSION_SHAPE}).",
@@ -2873,13 +2931,15 @@ class _Checker:
         callees: tuple[_GoalCallee, ...] = (),
         site: _GoalSite = _GoalSite.CALL,
         record: bool = True,
+        first_slot: int = 0,
     ) -> None:
         """Register *goals* needed at one *site*: the single path every trait goal takes.
 
         A goal is solved at once if it and its givens contain no inference variables.
         Otherwise it is queued for the region's close, except in a candidate region:
         the definitive pass decides it. Goal *i* records its evidence
-        (:meth:`_record_evidence`) at the slot after the evidence-taking goals before it.
+        (:meth:`_record_evidence`) at the slot after the evidence-taking goals before it,
+        counting from *first_slot*.
         An *explicit* entry for a goal, given to the function *callee_name*, is checked
         against the goal's trait, which it may fix by inference, and is its evidence instead
         of a solution.
@@ -2888,7 +2948,7 @@ class _Checker:
         givens = self._zonk_givens(self._current_givens)
         flexible_givens = any(contains_inference_var(given.trait) for given in givens.entries)
         deferred: list[_SlottedGoal] = []
-        slot = 0
+        slot = first_slot
         for index, goal in enumerate(goals):
             entry = explicit[index] if explicit else None
             slotted = _SlottedGoal(
@@ -2941,6 +3001,31 @@ class _Checker:
             record=record,
         )
 
+    def _require_show(
+        self, typ: Type, node_id: int, span: SourceSpan, *, first_slot: int = 0
+    ) -> None:
+        """Record the ``Show`` evidence rendering *typ* at *node_id* needs, if not derived.
+
+        A rendering shows *typ* by its custom instances, by the ``Show`` of each type variable
+        it mentions, and by the derived way elsewhere. So a closed type records evidence only
+        in a program declaring ``Show`` instances.
+        """
+        table = self._env.type_table
+        if not (
+            table.has_instances(BuiltinTrait.SHOW)
+            or free_type_vars(typ)
+            or contains_inference_var(typ)
+        ):
+            return
+        self._register_trait_goals(
+            (table.builtin_trait(BuiltinTrait.SHOW, (typ,)),),
+            node_id=node_id,
+            span=span,
+            subject="Rendering",
+            site=_GoalSite.RENDER,
+            first_slot=first_slot,
+        )
+
     def _record_explicit_evidence(
         self, slotted: _SlottedGoal, entry: Expr, node_id: int, callee_name: str
     ) -> None:
@@ -2988,6 +3073,14 @@ class _Checker:
         table = self._env.type_table
         goal = slotted.goal
         result = solve_goal(goal, table, givens)
+        if slotted.site is _GoalSite.RENDER:
+            # A rendering fails nothing and takes evidence only where it runs user code.
+            assert isinstance(result, Solved)
+            implied = partial(self._implied_evidence, self._need_node)
+            term = evidence_term(goal, result, table, givens, implied)
+            if term is not None and renders_custom(term):
+                self._record_evidence(node_id, slotted.slot, term)
+            return
         if isinstance(result, Unsolved):
             error = AglTypeError(
                 _goal_failure_message(
@@ -3242,6 +3335,8 @@ class _Checker:
             )
         else:
             concrete = template
+        if kind in {BuiltinKind.PRINT, BuiltinKind.RENDER}:
+            self._require_show(concrete.params[0], node_id, span)
 
         if expected is not None:
             engine.complete_from_context(
@@ -3856,6 +3951,21 @@ class _Checker:
                 subject="A cast",
             )
         self._record_cast_spec(node.node_id, CastSpec(target_type=target_type, kind=kind))
+        renders_source = kind is CastKind.TOTAL_RENDER or (
+            not node.test_only
+            and (
+                kind in {CastKind.TOTAL_JSON, CastKind.NOMINAL_DOWNCAST}
+                or (kind is CastKind.FALLIBLE and decode_source_of(source_type) is None)
+            )
+        )
+        if renders_source:
+            self._require_show(source_type, node.node_id, node.span)
+        elif (
+            kind is CastKind.FALLIBLE and isinstance(source_type, JsonType) and source_type.aliases
+        ):
+            # Only a custom instance of an alias shows a ``json`` source its own way; the
+            # decoding's descriptor takes the first slot.
+            self._require_show(source_type, node.node_id, node.span, first_slot=1)
         if not node.test_only:
             return target_type
         return self._env.type_table.option_handle(target_type)
@@ -4158,8 +4268,10 @@ class _Checker:
         return result
 
     def _node_type(self, node_id: int) -> Type:
-        """Return a checked child type from the active expression region."""
-        region = self._active_region()
+        """Return a checked child type: of the active expression region, else final."""
+        region = self._inference_region
+        if region is None:
+            return self._node_types[node_id]
         return region.engine.zonk(region.node_types[node_id])
 
     def _provenance_for_result(self, result_type: Type, exprs: Sequence[Expr]) -> set[int]:
@@ -5520,7 +5632,9 @@ class _Checker:
                         seg_type = self._check_template_literal(seg.expr)
                         self._record_node_type(seg.expr.node_id, seg_type)
                     case _:
-                        self._check_expr(seg.expr, expected=None)
+                        seg_type = self._check_expr(seg.expr, expected=None)
+                self._holes[seg.node_id] = seg.expr.node_id
+                self._require_show(seg_type, seg.node_id, seg.span)
         return TextType()
 
     def _check_template_literal(self, expr: ArrayLit | DictLit) -> Type:
@@ -7101,7 +7215,14 @@ class _Checker:
         caller requires the key type ``Hashable`` first, so a non-hashable
         key (``unit``, a record with a non-hashable field) is reported as
         that, never as a spurious duplicate.
+
+        Keys that reach a hole are compared once the module is checked.
         """
+        if not self._holes_known and any(
+            self._constant_bindings.reaches_hole(entry.key) for entry in entries
+        ):
+            self._once_holes_are_known(lambda ctx: ctx._check_dict_literal_duplicate_keys(entries))
+            return
         seen: dict[Hashable, SourceSpan] = {}
         for entry in entries:
             if not self._is_constant_expr(entry.key):

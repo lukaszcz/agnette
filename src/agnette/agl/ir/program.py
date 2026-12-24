@@ -25,6 +25,7 @@ from agnette.agl.ir.builtin_vars import BuiltinVarKey
 from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder, TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import IrExpr, IrFunctionParam, IrMakeClosure
+from agnette.agl.ir.show_plans import ShowPlan
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
 from agnette.agl.ir.type_terms import DescriptorTemplate, NominalFacts, NominalShape, TypeTerm
 from agnette.agl.modules.ids import ModuleId, spell_scope_path
@@ -463,6 +464,19 @@ class DescriptorTables:
 
 
 @dataclass(frozen=True, slots=True)
+class ExceptionShows:
+    """How the fields of exceptions that hold custom ``Show`` instances render.
+
+    ``trait`` is the ``Show`` trait, ``fields`` the plans of each exception's fields that
+    need one, and ``instances`` the binding of every instance those plans name.
+    """
+
+    trait: NominalId
+    fields: Mapping[NominalId, Mapping[str, ShowPlan]]
+    instances: Mapping[int, SymbolId]
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutableProgram:
     """Root descriptor of a fully linked, typeless executable program.
 
@@ -529,6 +543,8 @@ class ExecutableProgram:
         the host can raise, keyed by their program-local nominal identity.
         Reporting consults these plans from the exception value, so encoding
         provenance survives a catch, storage, and later source-level re-raise.
+      ``exception_shows`` — ``None`` unless an exception's field renders by a custom
+        instance. An exception renders by its runtime type, wherever it is shown.
       ``builtin_setting_defaults`` — builtin-var key -> a checked, constant
         IR expression declared by ``builtin var``. The evaluator uses it only
         when the host did not seed that binding. String keys identify root
@@ -568,6 +584,7 @@ class ExecutableProgram:
     exception_field_encodes: dict[NominalId, tuple[ExceptionFieldEncode, ...]] = field(
         default_factory=dict
     )
+    exception_shows: ExceptionShows | None = None
     builtin_setting_defaults: dict[BuiltinVarKey | str, IrExpr] = field(default_factory=dict)
     program_configs: Mapping[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = field(
         default_factory=dict

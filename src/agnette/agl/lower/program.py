@@ -15,11 +15,13 @@ from agnette.agl.artifact_cache import (
     ir_validated_with,
     retain_ir_validated_with,
 )
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.builtin_vars import BuiltinVarKey, builtin_var_key
 from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
 from agnette.agl.ir.ids import FunctionId, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import IrExpr
 from agnette.agl.ir.program import (
+    ExceptionShows,
     ExecutableModule,
     ExecutableProgram,
     FunctionDescriptor,
@@ -30,6 +32,7 @@ from agnette.agl.ir.program import (
     SourceFile,
     SymbolDescriptor,
 )
+from agnette.agl.ir.show_plans import ShowPlan
 from agnette.agl.ir.static_keys import (
     FunctionParamKey,
     HostParamKey,
@@ -52,6 +55,7 @@ from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import instance_decls
 from agnette.agl.semantics.shapes import ShapeBuilder
+from agnette.agl.semantics.show_plans import analyze_show
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
 from agnette.agl.semantics.types import Type
 from agnette.agl.syntax.nodes import (
@@ -174,6 +178,43 @@ def _add_exception_field_encodes(
             continue
         typedef = type_table.typedef_of(nominal.value)
         encodes[nominal] = compiler.of(typedef.exception_handle())
+
+
+def _exception_shows(
+    nominals: Mapping[NominalId, NominalDescriptor],
+    type_table: TypeTable,
+    symbols: Mapping[int, SymbolId],
+) -> ExceptionShows | None:
+    """Plan the fields of every registered exception that render by a custom instance.
+
+    Instances declared by a later REPL entry change the plans, so every link builds anew.
+    """
+    if not type_table.has_instances(BuiltinTrait.SHOW):
+        return None
+    planned: dict[NominalId, dict[str, ShowPlan]] = {}
+    for nominal, descriptor in nominals.items():
+        if descriptor.kind is not NominalKind.EXCEPTION:
+            continue
+        handle = type_table.typedef_of(nominal.value).exception_handle()
+        fields = {
+            name: plan
+            for name, typ in type_table.exception_fields(handle).items()
+            if (plan := analyze_show(typ, type_table).plan) is not None
+        }
+        if fields:
+            planned[nominal] = fields
+    if not planned:
+        return None
+    return ExceptionShows(
+        trait=NominalId(type_table.builtin_trait(BuiltinTrait.SHOW).decl_id),
+        fields=planned,
+        instances={
+            decl: symbols[decl]
+            for fields in planned.values()
+            for plan in fields.values()
+            for decl in plan.instances
+        },
+    )
 
 
 def _defaulted_members_constructed(cm: CheckedModule, type_table: TypeTable) -> set[int]:
@@ -702,6 +743,7 @@ def lower_program(
         builtin_nominals=link.builtin_nominals,
         builtin_var_declarations=builtin_var_declarations,
         exception_field_encodes=dict(link.exception_field_encodes),
+        exception_shows=_exception_shows(link.nominals, type_table, link.decl_to_sym),
         builtin_setting_defaults=builtin_setting_defaults,
         program_configs=program_configs,
         tests=tests,

@@ -1,0 +1,49 @@
+# Generic casts render by the source's `Show`, nested values included.
+record Temp
+  degrees: int
+
+instance Show[Temp]
+  def show(self) = "%{self.degrees} C"
+
+record Broken
+  n: int
+
+instance Show[Broken]
+  def show(self) = raise Abort(message = "no rendering")
+
+type issue = text
+
+instance Show[issue]
+  def show(self) = "#" ++ (self as text)
+
+def cast-to[A, B]{Decodable[B]}(x: A) -> B = x as B
+
+def try-cast[A, B]{Decodable[B]}(x: A) -> Option[B] = x as? B
+
+def raw-as-int[A](x: A) -> text =
+  try
+    "%{cast-to::[A, int](x)}"
+  catch CastError as e => e.raw
+
+def text-of[A](x: A) -> text = x as text
+
+program def main() -> unit =
+  let temps: array[Temp] = [Temp(21)]
+  let ids: dict[text, array[issue]] = {"a": ["7"]}
+  let id: issue = "7"
+  print(cast-to::[array[Temp], text](temps))
+  print(cast-to::[dict[text, array[issue]], text](ids))
+  print(cast-to::[issue, text](id))
+  print(text-of(temps))
+  print(text-of(ids))
+  print(text-of(id))
+  print(text-of([id]))
+  print(raw-as-int(temps))
+  print(raw-as-int(ids))
+  print(raw-as-int([Broken(1)]))
+  print(try-cast::[array[Temp], int](temps))
+  print(try-cast::[array[Broken], int]([Broken(1)]))
+  try print(cast-to::[array[Broken], text]([Broken(1)]))
+  catch Abort as e => print("cast: " ++ e.message)
+  try print(try-cast::[array[Broken], text]([Broken(1)]))
+  catch Abort as e => print("test: " ++ e.message)

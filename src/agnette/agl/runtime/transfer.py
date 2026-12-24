@@ -16,7 +16,10 @@ on first visit, which preserves internal sharing and cycles. A body is
 ``(is_carrier, root, span, table)`` where an entry is a tuple led by a kind tag:
 
 - ``("A", refs)`` array; ``("D", [(key, value)])`` dict, in insertion order;
-- ``("R" | "E" | "T", nominal, [(field, ref)])`` record, exception or trait value;
+- ``("R" | "E", nominal, [(field, ref)])`` record or exception;
+- ``("T", nominal, [(field, ref)], position)`` trait value; ``position`` is ``None`` or the
+  reference of a derived ``Show``'s position; ``("P", node, instances, env)`` show position;
+  ``("S", trait, plan, refs)`` its instances;
 - ``("K", nominal)`` constructor; ``("V", descriptor)`` descriptor evidence;
 - ``("Y", term, display)`` type-term evidence;
 - ``("F", function, [(symbol, ref)])`` closure; ``("C", ref)`` cell; ``("J", json_ref)`` json value;
@@ -26,7 +29,8 @@ A reference to a value is ``None`` (unit), a ``bool``, ``int``, ``str`` or ``Dec
 scalar, or ``(index,)`` for a node. A json reference is a json scalar or ``(index,)``.
 
 Rebuilding allocates every mutable node first (arrays, dicts, records, exceptions, cells,
-json containers), then closures in capture-dependency order, then fills the mutable
+json containers, show instances), then show positions in argument order and the trait values
+holding them, then closures in capture-dependency order, then fills the mutable
 nodes, and inserts dict entries last because a key's token reads its fields. Cycles
 always pass through a mutable node, since a closure's captures and a json value's payload
 are fixed at creation.
@@ -41,12 +45,13 @@ from __future__ import annotations
 import io
 import pickle
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from typing import cast
 
-from agnette.agl.ir import contracts, type_terms
+from agnette.agl.ir import contracts, show_plans, type_terms
 from agnette.agl.ir.ids import FunctionId, Location, NominalId, SourceId, SymbolId
+from agnette.agl.ir.show_plans import ShowNode, ShowPlan
 from agnette.agl.runtime.boundary import (
     AglException,
     BoundaryViolation,
@@ -69,6 +74,8 @@ from agnette.agl.semantics.values import (
     IrClosureValue,
     JsonValue,
     RecordValue,
+    ShowInstances,
+    ShowPosition,
     TextValue,
     TraitValue,
     TypeTermValue,
@@ -116,6 +123,15 @@ _TRANSFER_CLASSES = (
     type_terms.TraitTerm,
     type_terms.UnknownTerm,
     type_terms.AliasTerm,
+    show_plans.ShowCustom,
+    show_plans.ShowArray,
+    show_plans.ShowDict,
+    show_plans.ShowFields,
+    show_plans.ShowVariants,
+    show_plans.ShowRef,
+    show_plans.ShowParam,
+    show_plans.ShowGiven,
+    show_plans.ShowPlan,
 )
 _TRANSFER_CLASS_BY_NAME = {(cls.__module__, cls.__qualname__): cls for cls in _TRANSFER_CLASSES}
 
@@ -171,6 +187,9 @@ class _Flattener:
     def _fields(self, fields: dict[str, Value]) -> list[tuple[str, object]]:
         return [(name, self._value(field)) for name, field in fields.items()]
 
+    def _position(self, position: ShowPosition | None) -> tuple[int] | None:
+        return None if position is None else self._node(position)
+
     def _entry(self, node: object) -> tuple[object, ...]:
         if isinstance(node, ArrayValue):
             return "A", [self._value(element) for element in node.elements]
@@ -181,7 +200,13 @@ class _Flattener:
         if isinstance(node, ExceptionValue):
             return "E", node.nominal.value, self._fields(node.fields)
         if isinstance(node, TraitValue):
-            return "T", node.nominal.value, self._fields(node.fields)
+            return "T", node.nominal.value, self._fields(node.fields), self._position(node.position)
+        if isinstance(node, ShowPosition):
+            env = [self._position(bound) for bound in node.env]
+            return "P", node.node, self._node(node.shown), env
+        if isinstance(node, ShowInstances):
+            instances = [self._value(instance) for instance in node.instances]
+            return "S", node.trait, node.plan, instances
         if isinstance(node, DescriptorValue):
             return "V", node.descriptor
         if isinstance(node, TypeTermValue):
@@ -210,7 +235,7 @@ _SHELLS: dict[str, Callable[[tuple[object, ...]], object]] = {
     "D": lambda entry: DictValue(),
     "R": lambda entry: RecordValue(NominalId(cast("int", entry[1])), {}),
     "E": lambda entry: ExceptionValue(NominalId(cast("int", entry[1])), {}),
-    "T": lambda entry: TraitValue(NominalId(cast("int", entry[1])), {}),
+    "S": lambda entry: ShowInstances(cast("NominalId", entry[1]), cast("ShowPlan", entry[2]), []),
     "V": lambda entry: DescriptorValue(cast("contracts.TypeDescriptor", entry[1])),
     "Y": lambda entry: TypeTermValue(
         cast("type_terms.TypeTerm", entry[1]), cast("type_terms.TypeTerm", entry[2])
@@ -239,6 +264,12 @@ class _Rebuilder:
         for index, entry in enumerate(entries):
             if self._kinds[index] == "J":
                 nodes[index] = JsonValue(self._json(entry[1]))
+        for index in self._ordered("P", self._position_dependencies):
+            self._nodes[index] = self._position(index)
+        for index, entry in enumerate(entries):
+            if self._kinds[index] == "T":
+                shown = None if entry[3] is None else cast("ShowPosition", self._node(entry[3]))
+                nodes[index] = TraitValue(NominalId(cast("int", entry[1])), {}, shown)
         self._build_closures()
         for node, entry in zip(nodes, entries):
             self._fill(node, entry)
@@ -280,6 +311,9 @@ class _Rebuilder:
         elif isinstance(node, (RecordValue, ExceptionValue, TraitValue)):
             for name, ref in cast("list[tuple[str, object]]", entry[2]):
                 node.fields[name] = self._value(ref)
+        elif isinstance(node, ShowInstances):
+            instances = cast("list[Value]", node.instances)
+            instances.extend(self._value(ref) for ref in cast("list[object]", entry[3]))
         elif isinstance(node, Cell):
             node.value = self._value(entry[1])
         elif isinstance(node, list):
@@ -294,34 +328,56 @@ class _Rebuilder:
         return cast("list[tuple[int, object]]", self._entries[index][2])
 
     def _closure_dependencies(self, index: int) -> list[int]:
-        """The unbuilt closure nodes the closure at *index* captures directly."""
+        """The closure nodes the closure at *index* captures directly."""
         return [
             cast("tuple[int]", ref)[0]
             for _symbol, ref in self._captures(index)
             if type(ref) is tuple and self._kinds[cast("tuple[int]", ref)[0]] == "F"
         ]
 
-    def _build_closures(self) -> None:
-        """Build closures after the closures they capture."""
+    def _position_env(self, index: int) -> list[tuple[int] | None]:
+        return cast("list[tuple[int] | None]", self._entries[index][3])
+
+    def _position_dependencies(self, index: int) -> list[int]:
+        return [ref[0] for ref in self._position_env(index) if ref is not None]
+
+    def _position(self, index: int) -> ShowPosition:
+        _kind, node, shown, _env = self._entries[index]
+        return ShowPosition(
+            cast("ShowNode", node),
+            tuple(
+                None if ref is None else cast("ShowPosition", self._node(ref))
+                for ref in self._position_env(index)
+            ),
+            cast("ShowInstances", self._node(shown)),
+        )
+
+    def _ordered(self, kind: str, dependencies: Callable[[int], list[int]]) -> Iterator[int]:
+        """The *kind* nodes, each after those it depends on, which its caller builds first."""
         built: set[int] = set()
-        for root, kind in enumerate(self._kinds):
-            stack = [root] if kind == "F" else []
+        for root, found in enumerate(self._kinds):
+            stack = [root] if found == kind else []
             while stack:
                 index = stack[-1]
                 if index in built:
                     stack.pop()
                     continue
-                pending = [d for d in self._closure_dependencies(index) if d not in built]
+                pending = [d for d in dependencies(index) if d not in built]
                 if pending:
                     stack.extend(pending)
                     continue
-                captures = tuple(
-                    (SymbolId(symbol), self._slot(ref)) for symbol, ref in self._captures(index)
-                )
-                function = cast("int", self._entries[index][1])
-                self._nodes[index] = IrClosureValue(FunctionId(function), captures)
+                yield index
                 built.add(index)
                 stack.pop()
+
+    def _build_closures(self) -> None:
+        """Build closures after the closures they capture."""
+        for index in self._ordered("F", self._closure_dependencies):
+            captures = tuple(
+                (SymbolId(symbol), self._slot(ref)) for symbol, ref in self._captures(index)
+            )
+            function = cast("int", self._entries[index][1])
+            self._nodes[index] = IrClosureValue(FunctionId(function), captures)
 
 
 class ImageTransfer:

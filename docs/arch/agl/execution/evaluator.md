@@ -8,6 +8,7 @@ Module bindings initialize once, in link order or on demand at a forward read or
 
 - Arrays, dicts, and records are shared by reference, so in-place updates are visible through every alias; text and exceptions are immutable. An enum-typed slot holds the member record directly.
 - Cycles are possible: rendering and JSON encoding raise a catchable `CyclicValueError`; equality and `copy` terminate.
+- **Rendering** with custom `Show` instances calls back into the evaluator (`eval/showing.py`); without them it goes straight to the renderer.
 - Array iterators see element mutations ahead of the cursor but never run past the entry-time length; dict iteration snapshots its keys.
 
 ## Calls

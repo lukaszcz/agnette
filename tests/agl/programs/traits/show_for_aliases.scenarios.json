@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "aliases_are_shown_by_their_own_show",
+      "expect": {
+        "stdout": "21°C\n21°C\nReading(room = \"kitchen\", value = \"21°C\")\nReading(\n  room = \"kitchen\",\n  value = \"21°C\"\n)\n21°C\n21°C Reading(room = \"kitchen\", value = \"21°C\")\n21°C\n#12\n#12\n\"#12\"\n#12\n12\n[\"#12\"]\n{\"#12\": \"21°C\"}\n[Option::Some(value = Slot::Full(temp = \"21°C\", ids = [\"#12\"])), Option::None]\n21°C\n#12\nBox(value = \"21°C\")\nBox(value = \"21°C\")\nBox(value = \"pair 1\")\nBox(value = Box(value = 1))\n[\"21°C\"]\n1.5°C\nx1\npayload\n12\n21°C\npayload\n"
+      }
+    }
+  ]
+}

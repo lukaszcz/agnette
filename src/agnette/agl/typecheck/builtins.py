@@ -57,7 +57,7 @@ from agnette.agl.typecheck.env import (
     ParamSpec,
 )
 from agnette.agl.typecheck.inference import InferenceEngine
-from agnette.agl.typecheck.shell_holes import HoleCheckCtx, check_exec_holes
+from agnette.agl.typecheck.shell_holes import HoleCheckCtx
 from agnette.agl.warnings import NOOP_PARSE_RETRIES
 from agnette.agl.zones import ParamZone
 
@@ -166,6 +166,8 @@ class BuiltinCheckCtx(HoleCheckCtx, Protocol):
 
     def _record_cast_spec(self, node_id: int, spec: CastSpec) -> None: ...
 
+    def _require_show(self, typ: Type, node_id: int, span: SourceSpan) -> None: ...
+
     def _reject_conversion(
         self,
         source_type: Type,
@@ -259,7 +261,8 @@ class BuiltinCallChecker:
 
     def check_print(self, node: CompleteCall) -> Type:
         value, _options = self._bind_declared(node, "print", self._declared_signature(node))
-        self._check_arg_with_optional_explicit_target(node, value, "print")
+        target = self._check_arg_with_optional_explicit_target(node, value, "print")
+        self._ctx._require_show(target, node.node_id, value.span)
         return UnitType()
 
     # --- render ---
@@ -271,7 +274,8 @@ class BuiltinCallChecker:
             self._ctx._assert_assignable_from(
                 option_type, BoolType(), named.value.span, named.value
             )
-        self._check_arg_with_optional_explicit_target(node, value, "render")
+        target = self._check_arg_with_optional_explicit_target(node, value, "render")
+        self._ctx._require_show(target, node.node_id, value.span)
         return TextType()
 
     # --- copy / shallow_copy ---
@@ -1312,7 +1316,7 @@ class BuiltinCallChecker:
 
     def _finalize_exec(self, obligation: PendingBuiltinObligation) -> None:
         if obligation.command is not None:
-            check_exec_holes(obligation.command, self._ctx)
+            self._ctx._check_exec_holes_later(obligation.command)
         target_type = obligation.target_type
         if contains_type_var(target_type):
             return

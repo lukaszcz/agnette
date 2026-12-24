@@ -52,11 +52,13 @@ wherever the prelude is.
 - `\%` writes a literal percent sign, so `\%{`, `\%!{`, `\%${`, and `\%!${`
   write the openers literally.
 
-**Constant templates.** A template whose holes are all constant is itself a
+**Constant templates.** A template whose holes are all constant, and shown by no
+[custom `Show` instance](#custom-show-instances), is itself a
 [constant expression](bindings-and-scope.md#constant-expressions), so it may
 fill a position that runs no code — an attribute argument, a `builtin var`
 default, a root binding initializer. Environment and shell-quoted holes are
-calls and so are never constant.
+calls and so are never constant. Nor is a hole whose type contains an exception or
+a type variable: what shows its value is not known.
 
 ### Shell-quoted holes
 
@@ -144,9 +146,10 @@ receiver (`reviewer.ask $ …`) and with explicit type arguments
 
 ## Uniform rendering rules
 
-Every conversion of a value to text — a hole, `print`, `as text` — follows one
-set of rules, which [`render`](expressions.md#render) adjusts by its two
-parameters:
+Every conversion of a value to text — a hole, `print`, `as text` — is
+[`Show`](traits.md#show): the value's [custom instance](#custom-show-instances) if
+its type has one, and otherwise the following rules, which
+[`render`](expressions.md#render) adjusts by its two parameters:
 
 | Value type | Rendered as |
 | ---------- | ----------- |
@@ -184,12 +187,51 @@ parameters:
 For when a rendered value parses back to an equal value, see
 [Value syntax](host-environment.md#value-syntax).
 
+### Custom `Show` instances
+
+A [`Show`](traits.md#show) instance replaces these rules for the values of its
+type, everywhere they are converted to text, at any depth: in containers, dict
+keys and values, record and enum fields, and exception fields.
+
+```agl
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = "%{self.degrees}°C"
+
+record Reading
+  room: text
+  value: Celsius
+
+program def main() -> unit =
+  let reading = Reading(room = "kitchen", value = Celsius(21))
+  print(reading.value)      # 21°C
+  print(reading)            # Reading(room = "kitchen", value = "21°C")
+  print([reading.value])    # ["21°C"]
+```
+
+- **Nested** inside another value, the result of a custom `show` is a quoted AgL
+  string literal, whatever the type of the value shown.
+- **At the top level** it is kept as is: `pretty` does not lay it out, and
+  `quote-strings` quotes it only if the value shown is a `text`.
+- **The static type decides** which instance applies: an [enum member
+  record](types.md#enum-types) shown as its enum uses the enum's rendering, and
+  shown as itself its own. Likewise, an exception shown at a static type without an
+  instance renders the derived way at its runtime type, each field by its own `Show`.
+- `value as text` returns a `text` value unchanged, and otherwise what `show`
+  returns.
+
+A container literal written directly in a hole keeps the type [described
+below](#container-literals-in-interpolation), so its elements are shown as `json`.
+
 ### Container literals in interpolation
 
 A non-empty array or dict literal written directly in a hole is checked as
 `array[json]` or `dict[text, json]`, respectively, and a container literal
-nested inside it as `json`; it keeps AgL container rendering. Cast with
-`as json` when JSON rendering is required:
+nested inside it as `json`; it keeps AgL container rendering. Its elements are
+`json` values, so no `Show` instance of their own types applies to them. Cast
+with `as json` when JSON rendering is required:
 
 ```agl
 record R

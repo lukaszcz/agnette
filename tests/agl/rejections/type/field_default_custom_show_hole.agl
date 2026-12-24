@@ -1,0 +1,10 @@
+record Tag
+  label: text
+
+instance Show[Tag]
+  def show(self) = "#" ++ self.label
+
+record Note
+  title: text = "%{Tag("x")}"
+
+program def main() -> unit = print(Note())

@@ -1,0 +1,7 @@
+{
+  "scenarios": [
+    {"name": "a_rendering_function_from_a_child_uses_custom_show",
+     "isolated": true,
+     "expect": {"stdout": "true\nSeries(item = \"1°C\", more = [\"2°C\"])\n"}}
+  ]
+}

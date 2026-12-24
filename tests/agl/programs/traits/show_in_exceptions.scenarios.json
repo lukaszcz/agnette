@@ -1,0 +1,7 @@
+{
+  "scenarios": [
+    {"name": "fields_of_exceptions_and_cast_error_raw",
+     "module_roots": ["program_modules/traits/show_exceptions"],
+     "expect": {"stdout": "Failed(message = \"no\", code = \"E1\", others = [\"E2\"], wrapped = \"<E3>\")\n[Failed(message = \"no\", code = \"E1\", others = [\"E2\"], wrapped = \"<E3>\")]\nWrapper(cause = Failed(message = \"no\", code = \"E1\", others = [\"E2\"], wrapped = \"<E3>\"))\nFailed(\n  message = \"no\",\n  code = \"E1\",\n  others = [\n    \"E2\"\n  ],\n  wrapped = \"<E3>\"\n)\ncustom 5\nCustom(message = \"m\", detail = 5)\n[\"custom 5\"]\na shape\nnot unsafe\n<Risky>\nno shape\n<cyclic value>\n"}}
+  ]
+}

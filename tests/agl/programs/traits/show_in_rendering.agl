@@ -1,0 +1,170 @@
+# A custom `Show` is how its type is shown everywhere a value is rendered, however deeply it
+# is nested: `print`, holes, `render`, casts to `text` and `CastError.raw`.
+record Temperature
+  degrees: decimal
+
+instance Show[Temperature]
+  def show(self) = "%{self.degrees}°C"
+
+record Reading
+  room: text
+  value: Temperature
+
+record Block
+  body: text
+
+instance Show[Block]
+  def show(self) = "<\n" ++ self.body ++ "\n>"
+
+record Outer
+  temperature: Temperature
+  block: Block
+
+instance Show[Outer]
+  def show(self) = "outer(%{self.temperature})"
+
+record Key
+  name: text
+
+instance Show[Key]
+  def show(self) = "key:" ++ self.name
+
+record Nest[T]
+  value: T
+  next: Option[Nest[array[T]]]
+
+enum Signal
+  | On(level: Temperature)
+  | Off
+
+record Member
+  level: int
+
+instance Show[Member]
+  def show(self) = "member %{self.level}"
+
+enum Either
+  | ::Member
+  | Neither
+
+instance Show[Either]
+  def show(self) = "either"
+
+enum Plain
+  | ::Member
+  | Other
+
+record Cell
+  var next: Option[Cell]
+  value: Temperature
+
+# Holes shown by no custom instance stay constant.
+record Summary
+  label: text = "%{1} of %{[2]} %{Some(value = 3)}"
+
+# A contextual instance takes the `Show` of its argument, whatever that holds.
+record Box[T]
+  item: T
+
+instance[T]{Show[T]} Show[Box[T]]
+  def show(self) = "[" ++ self.item.show() ++ "]"
+
+record Pair
+  first: Temperature
+  second: Temperature
+
+record Noted
+  cause: Exception
+  value: Temperature
+
+record Stamped[T]
+  item: T
+  at: Temperature
+
+record Loop
+  name: text
+
+instance Show[Loop]
+  def show(self) = "%{self}"
+
+# A constant may name one declared later, whose holes are checked after it.
+let forward = {later: 1, "b": 2}
+let later = "%{1}"
+
+def forward-keys() -> unit =
+  let table = {trailing: 1, "b": 2}
+  print(table)
+  print({"%{Temperature(1)}": 1, "%{Temperature(2)}": 2})
+
+let trailing = "%{[2]}"
+
+program def main() -> unit =
+  print(forward)
+  forward-keys()
+  try
+    print(Loop("x"))
+  catch RecursionError => print("shown without end")
+  let t = Temperature(21)
+  let r = Reading("kitchen", t)
+  print(show(t))
+  print(render(t))
+  print(render(t, pretty = false, quote-strings = false))
+  print(t)
+  print("in a hole: %{t}")
+  print(t as text)
+  print(show(r))
+  print(render(r))
+  print(render(r, quote-strings = false))
+  print(render(r, pretty = false))
+  print(r)
+  print("%{r}")
+  print(r as text)
+
+  let outer = Outer(t, Block("a"))
+  print(render(outer))
+  print(Block("b"))
+  print(render(Block("b"), pretty = false))
+  print([Block("c")])
+  print([t, Temperature(2.5)])
+  print({"a": t})
+  print({Key("k"): [t]})
+  print(Some(value = t))
+  print(None as Option[Temperature])
+  print(Signal::On(t))
+  let signals: array[Signal] = [Signal::Off, Signal::On(t)]
+  print(signals)
+
+  let nest = Nest(t, Some(value = Nest([t], None)))
+  print(nest)
+
+  let member = Member(1)
+  let as-either: Either = member
+  let as-plain: Plain = member
+  print(member)
+  print(as-either)
+  print(as-plain)
+  print([as-plain])
+  print([as-either])
+
+  let first = print::[Temperature]
+  let again = render::[Temperature]
+  first(t)
+  print(again(t))
+  let cell = Cell(None, t)
+  cell.next := Some(value = cell)
+  case (cell as? text) of
+    | Some(value) => print(value)
+    | None => print("cyclic")
+  try
+    print(cell)
+  catch CyclicValueError => print("cannot print a cycle")
+  print(Summary().label)
+  print(Box(t))
+  print(Box(3))
+  print(Box([t]))
+  print(Box(Box(t)))
+  print([Box(t)])
+  print(Pair(t, t))
+  print([Box(3)])
+  print(Noted(Abort(message = "x"), t))
+  print(Stamped(1, t))

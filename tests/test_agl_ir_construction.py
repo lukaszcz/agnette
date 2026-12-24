@@ -25,7 +25,7 @@ from agnette.agl.ir.program import (
     NominalKind,
     VariantDescriptor,
 )
-from agnette.agl.ir.validate import InvalidIrError
+from agnette.agl.ir.validate import InvalidIrError, validate_ir
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.semantics.values import (
     BoolValue,
@@ -670,7 +670,6 @@ def test_validate_rejects_ir_make_record_with_unknown_nominal() -> None:
     """Validator rejects IrMakeRecord whose nominal is absent from program.nominals."""
     from agnette.agl.ir.ids import Location, SourceId
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
-    from agnette.agl.ir.validate import validate_ir
 
     sid = SourceId(0)
     loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -702,7 +701,6 @@ def test_validate_accepts_enum_member_ir_make_record() -> None:
         NominalDescriptor,
         SourceFile,
     )
-    from agnette.agl.ir.validate import validate_ir
 
     sid = SourceId(0)
     loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -774,7 +772,6 @@ def test_validate_rejects_duplicate_enum_descriptor_members(
 ) -> None:
     """Deep validation requires each enum descriptor to identify each member once."""
     from agnette.agl.ir.program import ExecutableModule, SourceFile
-    from agnette.agl.ir.validate import validate_ir
 
     enum = NominalId(1)
     member_one = NominalId(2)
@@ -810,7 +807,6 @@ def test_validate_accepts_valid_ir_make_record() -> None:
         NominalDescriptor,
         SourceFile,
     )
-    from agnette.agl.ir.validate import validate_ir
 
     sid = SourceId(0)
     loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -922,7 +918,6 @@ def test_validate_non_deep_accepts_unknown_nominal_in_ir_make_record() -> None:
     """
     from agnette.agl.ir.ids import Location, SourceId
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
-    from agnette.agl.ir.validate import validate_ir
 
     sid = SourceId(0)
     loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -953,7 +948,6 @@ def test_validate_non_deep_accepts_unknown_nominal_in_member_ir_make_record() ->
     """
     from agnette.agl.ir.ids import Location, SourceId
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
-    from agnette.agl.ir.validate import validate_ir
 
     sid = SourceId(0)
     loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -999,7 +993,6 @@ def test_validate_non_deep_accepts_unknown_nominal_in_ir_make_exception() -> Non
     """Non-deep validation skips nominal checks for IrMakeException."""
     from agnette.agl.ir.ids import Location, SourceId
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
-    from agnette.agl.ir.validate import validate_ir
 
     sid = SourceId(0)
     loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -1024,7 +1017,6 @@ def test_validate_non_deep_accepts_ir_make_constructor_with_unknown_nominal() ->
     """Non-deep validation skips nominal checks for IrMakeConstructor."""
     from agnette.agl.ir.ids import Location, SourceId
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
-    from agnette.agl.ir.validate import validate_ir
 
     sid = SourceId(0)
     loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -1048,7 +1040,6 @@ def test_validate_accepts_ir_make_constructor_for_a_record() -> None:
     """A first-class constructor carries its record identity directly."""
     from agnette.agl.ir.ids import Location
     from agnette.agl.ir.program import ExecutableModule, ExecutableProgram, SourceFile
-    from agnette.agl.ir.validate import validate_ir
 
     sid = SourceId(0)
     loc = Location(source_id=sid, start_offset=0, end_offset=1, start_line=1, start_col=0)
@@ -1077,3 +1068,16 @@ def test_validate_accepts_ir_make_constructor_for_a_record() -> None:
     )
 
     validate_ir(program, deep=True)
+
+
+@pytest.mark.parametrize("deep", [True, False])
+def test_validation_accepts_renderings_through_custom_show_instances(deep: bool) -> None:
+    program = lower_inline_ir(
+        "record Tag\n  label: text\n\n"
+        "instance Show[Tag]\n  def show(self) = self.label\n\n"
+        "record Box[T]\n  item: T\n\n"
+        "instance[T]{Show[T]} Show[Box[T]]\n  def show(self) = self.item.show()\n\n"
+        'print([Box(Tag("x"))])\n'
+    )
+
+    validate_ir(program, deep=deep)

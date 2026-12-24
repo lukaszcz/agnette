@@ -25,6 +25,8 @@ def relayed[A, B](a: A, b: B) -> text = shown(b)
 def offered[T]() -> array[text] = completions::[T]("")
 def optional[T]() -> array[text] = completions::[Option[T]]("")
 def listed[T]() -> array[text] = completions::[array[T]]("")
+def closed[T](x: T) -> text = "%{1} %{[2]}"
+def held[T](x: T) -> text = "%{x}"
 """
     program = lower_compiled_module(
         compile_checked_module(resolve_and_check_inline_entry(source)), source_text=source
@@ -44,6 +46,8 @@ def listed[T]() -> array[text] = completions::[array[T]]("")
         "offered": 1,
         "optional": 1,
         "listed": 0,
+        "closed": 0,
+        "held": 1,
     }
     assert {name: counts[name] for name in expected} == expected
 
@@ -68,7 +72,7 @@ def test_needs_of_a_cached_module_reach_a_new_importer(
     result = run_inline_code(runtime, f"{declarations}print(twice([R()]))\n", roots=roots)
 
     assert result.ok, result.diagnostics
-    assert capsys.readouterr().out == "[R][R]\n"
+    assert capsys.readouterr().out == '["r"]["r"]\n'
 
 
 def test_an_instance_entered_after_a_generic_function_applies_to_later_calls() -> None:

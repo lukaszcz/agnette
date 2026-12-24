@@ -177,6 +177,12 @@ rendering rules](strings-and-interpolation.md#uniform-rendering-rules)):
 KeyError(message = "Dict key \"b\" is missing", key = "\"b\"")
 ```
 
+Each field is shown by its own [`Show`](traits.md#show), and an instance for an
+exception type applies where the static type is that type. A failed cast's
+`CastError.raw` holds the source value as shown, or the text it was parsed from;
+a cyclic value gives `<cyclic value>`, and a `show` that raises gives the source
+type's name in angle brackets. `as?` builds no error and so shows nothing.
+
 `e as text` yields the same string; `e as json` yields the JSON object of the
 fields of *e*'s runtime type (see [Nominal types
 `as json`](types.md#nominal-types-as-json-structural-encoding)). A field value

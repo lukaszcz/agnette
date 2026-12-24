@@ -46,6 +46,7 @@ from agnette.agl.ir.operations import (
     MutableIndexKind,
     NumericKind,
 )
+from agnette.agl.ir.show_plans import ShowPlan
 from agnette.agl.ir.type_terms import TypeTerm
 
 __all__ = [
@@ -119,6 +120,7 @@ __all__ = [
     "IrGenericCast",
     "IrTypeTerm",
     "IrCompletions",
+    "IrShowEvidence",
     "IrRenderTemplate",
     "IrSequence",
     "IrTypeDescriptor",
@@ -531,9 +533,13 @@ class IrTemplateText:
 
 @dataclass(frozen=True, slots=True)
 class IrTemplateValue:
-    """An interpolated expression in a template — NOT an IrExpr."""
+    """An interpolated expression in a template — NOT an IrExpr.
+
+    ``evidence`` is as for ``IrPrint``.
+    """
 
     value: "IrExpr"
+    evidence: "IrExpr | None" = None
 
 
 #: Closed union of template segment types (not members of IrExpr).
@@ -618,6 +624,7 @@ class IrConvert:
     ``RAISE_VALUE_PARSE_ERROR`` raises a ``ValueParseError`` (``std/value::parse``);
     ``RETURN_OPTION`` makes ``as?`` evaluate to
     ``Option::Some`` carrying the converted value, or ``Option::None`` on failure.
+    ``evidence``, as for ``IrPrint``, renders the source to ``text`` or for ``CastError.raw``.
     """
 
     location: Location
@@ -626,6 +633,7 @@ class IrConvert:
     source_label: str
     target_label: str
     failure_mode: ConversionFailureMode
+    evidence: "IrExpr | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -638,7 +646,8 @@ class IrDecode:
     chooses for the source kind and the type: an identity, a decode with the descriptor's
     recipe, or a rejection. ``source_label`` is the user-facing source type name.
     ``failure_mode`` is as for ``IrConvert``, here selecting behavior on a failed
-    conversion; ``RAISE_VALUE_PARSE_ERROR`` marks a ``parse``.
+    conversion; ``RAISE_VALUE_PARSE_ERROR`` marks a ``parse``. ``evidence``, as for
+    ``IrPrint``, renders the ``json`` source of an alias with a custom ``Show`` in ``raw``.
     """
 
     location: Location
@@ -647,6 +656,7 @@ class IrDecode:
     source: DecodeSource
     source_label: str
     failure_mode: ConversionFailureMode
+    evidence: "IrExpr | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -670,6 +680,7 @@ class IrNominalCast:
     test_only: bool
     source_label: str
     target_label: str
+    evidence: "IrExpr | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1069,15 +1080,32 @@ class IrCompletions:
 
 
 @dataclass(frozen=True, slots=True)
+class IrShowEvidence:
+    """A derived ``Show`` trait value rendering by *plan* (see :mod:`agnette.agl.ir.show_plans`).
+
+    ``instances`` evaluate to the trait values, or for contextual instances the functions,
+    of ``plan.instances``, and ``givens`` to those of its :class:`ShowGiven` arguments.
+    """
+
+    location: Location
+    nominal: NominalId
+    plan: ShowPlan
+    instances: "tuple[IrExpr, ...]"
+    givens: "tuple[IrExpr, ...]" = ()
+
+
+@dataclass(frozen=True, slots=True)
 class IrPrint:
     """IR host-op: ``print(value)`` — render *value* and write a line to stdout.
 
-    Evaluates ``value``, renders it with the default single-line, unquoted
-    options, then prints the rendered string. Returns unit.
+    Evaluates ``value``, then ``evidence``, a ``Show`` trait value given where rendering runs
+    custom instances, renders with the default single-line, unquoted options, and prints
+    the rendered string. Returns unit.
     """
 
     location: Location
     value: "IrExpr"
+    evidence: "IrExpr | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1429,6 +1457,7 @@ IrExpr = (
     | IrTypeTerm
     | IrGenericCast
     | IrCompletions
+    | IrShowEvidence
     | IrCopyValue
     | IrAsk
     | IrAskRequest

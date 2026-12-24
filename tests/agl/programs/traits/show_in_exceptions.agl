@@ -1,0 +1,74 @@
+# An exception's fields are shown by their own `Show`, whether or not the module rendering it
+# imports the module declaring their types; an exception's own instance applies only to its
+# static type. `CastError.raw` is the failed cast's source as shown, built only for the error.
+import failures
+
+exception Custom extends Exception
+  detail: int
+
+instance Show[Custom]
+  def show(self) = "custom %{self.detail}"
+
+record Wrapper
+  cause: Exception
+
+record Tag
+  label: text
+
+instance Show[Tag]
+  def show(self) = "#" ++ self.label
+
+enum Shape
+  | Dot(tag: Tag)
+  | Line(tag: Tag)
+
+instance Show[Shape]
+  def show(self) = "a shape"
+
+enum Risky
+  | Safe
+  | Unsafe
+
+instance Show[Risky]
+  def show(self) = raise Abort(message = "no shape")
+
+enum Chain
+  | Link(var next: Chain, tag: Tag)
+  | End
+
+program def main() -> unit =
+  try
+    failures::fail()
+  catch Exception as e =>
+    print(e)
+    print([e])
+    print(Wrapper(e))
+    print(render(e, pretty = true))
+  let custom = Custom(message = "m", detail = 5)
+  print(custom)
+  let base: Exception = custom
+  print(base)
+  print([custom])
+
+  let dot: Shape = Shape::Dot(Tag("x"))
+  try
+    print(dot as Shape::Line)
+  catch CastError as e => print(e.raw)
+
+  let risky: Risky = Risky::Safe
+  case (risky as? Risky::Unsafe) of
+    | Some(value) => print("unreachable")
+    | None => print("not unsafe")
+  try
+    print(risky as Risky::Unsafe)
+  catch CastError as e => print(e.raw)
+  try
+    print(risky as text)
+  catch Abort as e => print(e.message)
+
+  let link = Chain::Link(Chain::End, Tag("y"))
+  link.next := link
+  let cycle: Chain = link
+  try
+    print(cycle as Chain::End)
+  catch CastError as e => print(e.raw)

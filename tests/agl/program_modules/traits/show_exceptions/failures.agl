@@ -1,0 +1,9 @@
+import codes
+
+exception Failed extends Exception
+  code: codes::Code
+  others: array[codes::Code]
+  wrapped: codes::Wrap[codes::Code]
+
+def fail() -> unit =
+  raise Failed(message = "no", code = codes::Code(1), others = [codes::Code(2)], wrapped = codes::Wrap(codes::Code(3)))

@@ -25,6 +25,7 @@ from agnette.agl.scope.symbols import BinderKind
 from agnette.agl.syntax.constants import is_constant_expression
 from agnette.agl.syntax.nodes import (
     Expr,
+    InterpSegment,
     VarDecl,
     VarRef,
     static_binding_node_id,
@@ -56,13 +57,16 @@ class ModuleConstantBindings:
         *,
         is_constructor: Callable[[int], bool],
         is_constant_builtin: Callable[[int], bool] = lambda _node_id: False,
+        is_constant_hole: Callable[[int], bool] = lambda _node_id: True,
     ) -> None:
         self._references = ModuleBindingReferences(resolved, module_id)
         self._is_constructor = is_constructor
         self._is_constant_builtin = is_constant_builtin
+        self._is_constant_hole = is_constant_hole
         self._constant: dict[int, bool] = {}
         self._fixed: dict[int, bool] = {}
         self._var_reads: dict[int, VarRef | None] = {}
+        self._holes: dict[int, bool] = {}
         self._folding: list[int] = []
 
     def is_constant_reference(self, node_id: int) -> bool:
@@ -110,6 +114,26 @@ class ModuleConstantBindings:
         walk(expr, visit)
         return found[0] if found else None
 
+    def reaches_hole(self, expr: Expr) -> bool:
+        """Whether *expr*, or the initializer of a binding it reads, has a template hole."""
+        found = False
+
+        def visit(node: object) -> None:
+            nonlocal found
+            if isinstance(node, InterpSegment):
+                found = True
+            elif not found and isinstance(node, VarRef):
+                declaration = self._references.declaration_for(node.node_id)
+                if declaration is None:
+                    return
+                if declaration.node_id not in self._holes:
+                    self._holes[declaration.node_id] = False
+                    self._holes[declaration.node_id] = self.reaches_hole(declaration.value)
+                found = self._holes[declaration.node_id]
+
+        walk(expr, visit)
+        return found
+
     def is_constant_instance_value(self, expr: Expr) -> bool:
         """Whether *expr* is a constant expression that may also hold deferred reads.
 
@@ -130,6 +154,7 @@ class ModuleConstantBindings:
             is_constant_builtin=self._is_constant_builtin,
             is_module_constant=is_module_constant,
             is_deferred_reference=is_deferred_reference,
+            is_constant_hole=self._is_constant_hole,
         )
 
     def _is_deferred_reference(self, node_id: int) -> bool:

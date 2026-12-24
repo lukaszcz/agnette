@@ -12,7 +12,7 @@ instance Show[IntBox]
   def show(self) = "int box %{self.item}"
 
 instance Show[Cents]
-  def show(self) = "%{self} cents"
+  def show(self) = "%{self as int} cents"
 
 instance[T]{Show[T]} Show[Wrapped[T]]
   def show(self) = "wrapped " ++ self.item.show()

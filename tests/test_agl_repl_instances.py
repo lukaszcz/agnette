@@ -782,3 +782,29 @@ def test_an_instance_for_an_alias_leaves_the_one_for_its_target() -> None:
     assert replaced.ok, replaced.diagnostics
     assert s.eval_entry("Show::show(n)").value == TextValue("m1")
     assert s.eval_entry("Show::show(2)").value == TextValue("i2")
+
+
+_CODE = (
+    "record Code\n  value: int",
+    'instance Show[Code]\n  def show(self) = "E%{self.value}"',
+    "exception Failed extends Exception\n  code: Code",
+)
+
+
+def test_show_instances_render_values_and_exceptions_in_later_entries() -> None:
+    s = open_session()
+    for entry in _CODE:
+        declared = s.eval_entry(entry)
+        assert declared.ok, declared.diagnostics
+    before = s.eval_entry('let held = show(Failed(message = "no", code = Code(1)))')
+    assert before.ok, before.diagnostics
+    assert s.eval_entry("record Tag\n  label: text").ok
+    assert s.eval_entry('show([Tag("a")])').value == TextValue('[Tag(label = "a")]')
+    assert s.eval_entry('instance Show[Tag]\n  def show(self) = "#" ++ self.label').ok
+
+    values = s.eval_entry('show([Tag("a")])')
+    exceptions = s.eval_entry('show([Failed(message = "no", code = Code(2))])')
+
+    assert values.value == TextValue('["#a"]')
+    assert exceptions.value == TextValue('[Failed(message = "no", code = "E2")]')
+    assert s.eval_entry("held").value == TextValue('Failed(message = "no", code = "E1")')

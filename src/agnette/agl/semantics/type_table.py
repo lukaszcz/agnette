@@ -891,6 +891,7 @@ class TypeTable:
         ] = {}
         # Keys the four caches above, so types differing in aliases never share an entry.
         self._cache_keys = TypePool()
+        self._show_analyses: dict[Type | InternedTypeId, object] = {}
         # Exceptions are non-generic, so (unlike record_fields/enum_members)
         # there is no type_args substitution — the memo is keyed directly by
         # declaration identity, one entry per exception.
@@ -978,6 +979,7 @@ class TypeTable:
             "_enum_members_cache": {},
             "_enum_member_names_cache": {},
             "_enum_member_by_decl_cache": {},
+            "_show_analyses": {},
         }
         del state["_cache_keys"]
         return state
@@ -1335,6 +1337,7 @@ class TypeTable:
         """Register *instance* under the trait it provides, replacing its own identity."""
         self._instances.setdefault(instance.head.decl_id, {})[instance.decl_node_id] = instance
         self._instances_by_decl[instance.decl_node_id] = instance
+        self._show_analyses = {}
 
     def supersede_instance(self, instance: InstanceDef, by: InstanceDef | None = None) -> None:
         """Stop *instance* from being a candidate; it stays declared, with its checked header.
@@ -1343,6 +1346,7 @@ class TypeTable:
         *by* brings back.
         """
         del self._instances[instance.head.decl_id][instance.decl_node_id]
+        self._show_analyses = {}
         if by is not None:
             self._replaced_instances[instance.decl_node_id] = by.decl_node_id
 
@@ -1392,6 +1396,21 @@ class TypeTable:
         """Return the newest trait registered under the name path *key*, if any."""
         decl_id = self._trait_name_index.get(key)
         return None if decl_id is None else self._traits[decl_id]
+
+    def show_analysis[R](self, typ: Type, analyze: Callable[[], R]) -> R:
+        """Return what *analyze* finds about showing *typ*.
+
+        It is memoized per type and its aliases until a declaration or instance changes, and
+        every caller must pass the same analysis.
+        """
+        key = self._cache_keys.exact_key(typ)
+        if key not in self._show_analyses:
+            self._show_analyses[key] = analyze()
+        return cast("R", self._show_analyses[key])
+
+    def has_instances(self, kind: BuiltinTrait) -> bool:
+        """Whether the builtin trait *kind* is declared and has an instance."""
+        return bool(self._instances.get(RESERVED_TRAIT_IDS[kind]))
 
     def builtin_trait(self, kind: BuiltinTrait, type_args: tuple[Type, ...] = ()) -> TraitType:
         """Return the builtin trait *kind* applied to *type_args*."""
@@ -1895,6 +1914,7 @@ class TypeTable:
         self._relevant_params = None
         self._exception_children = None
         self._exception_nesting = None
+        self._show_analyses = {}
 
     def record_fields(self, handle: RecordType) -> Mapping[str, Type]:
         """Return *handle*'s field types with its ``type_args`` substituted in.
@@ -3088,6 +3108,7 @@ class TypeTable:
         for trait_id, found in other._instances.items():
             self._instances.setdefault(trait_id, {}).update(found)
         self._instances_by_decl.update(other._instances_by_decl)
+        self._show_analyses = {}
         self._replaced_instances.update(other._replaced_instances)
         for enum_id, members in other._inline_members.items():
             self._inline_members.setdefault(enum_id, {}).update(members)

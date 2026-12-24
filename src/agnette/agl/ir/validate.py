@@ -187,6 +187,7 @@ from agnette.agl.ir.nodes import (
     IrSessionOp,
     IrSessionOpen,
     IrSessionOpKind,
+    IrShowEvidence,
     IrTemplateText,
     IrTemplateValue,
     IrTry,
@@ -1273,8 +1274,10 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                 match seg:
                     case IrTemplateText():
                         pass
-                    case IrTemplateValue(value=val):
+                    case IrTemplateValue(value=val, evidence=show):
                         _validate_expr(val, ctx)
+                        if show is not None:
+                            _validate_expr(show, ctx)
                     case _ as unreachable_seg:  # pragma: no cover
                         assert_never(unreachable_seg)
 
@@ -1291,8 +1294,10 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
             if ctx.deep:
                 _check_record_nominal(nominal, ctx, "IrMakeConstructor")
 
-        case IrNominalCast(nominals=nominals, value=val):
+        case IrNominalCast(nominals=nominals, value=val, evidence=show):
             _validate_location(node.location, ctx)
+            if show is not None:
+                _validate_expr(show, ctx)
             if ctx.deep:
                 if not nominals:
                     raise InvalidIrError("IrNominalCast requires at least one nominal")
@@ -1320,14 +1325,18 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                 _check_nominal_is_target(nominal, ctx)
             _validate_expr(val, ctx)
 
-        case IrConvert(value=val, conversion=conversion):
+        case IrConvert(value=val, conversion=conversion, evidence=show):
             _validate_location(node.location, ctx)
+            if show is not None:
+                _validate_expr(show, ctx)
             if ctx.deep and isinstance(conversion, JsonEncoding):
                 _check_encode_nominals(conversion.encode, conversion.definitions, ctx)
             _validate_expr(val, ctx)
 
-        case IrDecode(value=val, descriptor=descriptor):
+        case IrDecode(value=val, descriptor=descriptor, evidence=show):
             _validate_location(node.location, ctx)
+            if show is not None:
+                _validate_expr(show, ctx)
             _validate_expr(descriptor, ctx)
             referenced = _literal_descriptor(descriptor, ctx)
             if referenced is not None and referenced.decode is None:
@@ -1435,21 +1444,34 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
             for arg in arguments:
                 _validate_expr(arg, ctx)
 
-        case IrPrint(value=val):
+        case IrPrint(value=val, evidence=show):
             _validate_location(node.location, ctx)
             _validate_expr(val, ctx)
+            if show is not None:
+                _validate_expr(show, ctx)
 
         case IrCompletions(evidence=evidence, prefix=prefix):
             _validate_location(node.location, ctx)
             _validate_expr(evidence, ctx)
             _validate_expr(prefix, ctx)
 
-        case IrDerivedEvidence(nominal=nominal, payload=payload):
+        case IrDerivedEvidence(nominal=nominal) | IrShowEvidence(nominal=nominal):
             _validate_location(node.location, ctx)
-            if payload is not None:
-                _validate_expr(payload, ctx)
             if ctx.deep:
-                _check_record_nominal(nominal, ctx, "IrDerivedEvidence")
+                _check_record_nominal(nominal, ctx, type(node).__name__)
+            if isinstance(node, IrDerivedEvidence):
+                if node.payload is not None:
+                    _validate_expr(node.payload, ctx)
+            else:
+                for instance in node.instances:
+                    # The rendering applies a contextual instance to its context itself.
+                    if not (
+                        isinstance(instance, IrLoad)
+                        and instance.symbol in ctx.leading_operand_symbols
+                    ):
+                        _validate_expr(instance, ctx)
+                for given in node.givens:
+                    _validate_expr(given, ctx)
 
         case IrRenderValue(
             value=val, pretty=pretty, quote_strings=quote_strings, evidence=evidence

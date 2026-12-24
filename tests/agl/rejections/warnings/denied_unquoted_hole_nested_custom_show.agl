@@ -1,0 +1,10 @@
+record Color
+  name: text
+
+instance Show[Color]
+  def show(self) = self.name
+
+let red = Color("a b")
+
+program def main() -> unit =
+  exec $ echo %{Some(value = red)}

@@ -826,8 +826,8 @@ Every type is `Show`. Its member `show` returns the result of the type's
 and built into [trait values](#trait-values) like any trait's member. A generic
 function needs no `{Show[T]}` entry: it uses the instance of the type it is
 called at ([omitted constraints](generics.md#omitted-show-and-complete-constraints)). In
-a trait's default body or an instance member without such an entry, `show(x)` on
-a value of type `T` writes it the derived way.
+a trait's default body or an instance member without such an entry, a value of
+type `T` is rendered the derived way.
 
 ### Complete
 

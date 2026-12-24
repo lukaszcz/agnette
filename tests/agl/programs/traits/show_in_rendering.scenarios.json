@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "custom_show_applies_wherever_a_value_is_rendered",
+     "expect": {"stdout": "{\"1\": 1, \"b\": 2}\n{\"[2]\": 1, \"b\": 2}\n{\"1°C\": 1, \"2°C\": 2}\nshown without end\n21°C\n21°C\n21°C\n21°C\nin a hole: 21°C\n21°C\nReading(room = \"kitchen\", value = \"21°C\")\nReading(\n  room = \"kitchen\",\n  value = \"21°C\"\n)\nReading(\n  room = \"kitchen\",\n  value = \"21°C\"\n)\nReading(room = \"kitchen\", value = \"21°C\")\nReading(room = \"kitchen\", value = \"21°C\")\nReading(room = \"kitchen\", value = \"21°C\")\nReading(room = \"kitchen\", value = \"21°C\")\nouter(21°C)\n<\nb\n>\n<\nb\n>\n[\"<\\nc\\n>\"]\n[\"21°C\", \"2.5°C\"]\n{\"a\": \"21°C\"}\n{\"key:k\": [\"21°C\"]}\nOption::Some(value = \"21°C\")\nOption::None\nSignal::On(level = \"21°C\")\n[Signal::Off, Signal::On(level = \"21°C\")]\nNest(value = \"21°C\", next = Option::Some(value = Nest(value = [\"21°C\"], next = Option::None)))\nmember 1\neither\nMember(level = 1)\n[Member(level = 1)]\n[\"either\"]\n21°C\n21°C\ncyclic\ncannot print a cycle\n1 of [2] Option::Some(value = 3)\n[21°C]\n[3]\n[[\"21°C\"]]\n[[21°C]]\n[\"[21°C]\"]\nPair(first = \"21°C\", second = \"21°C\")\n[\"[3]\"]\nNoted(cause = Abort(message = \"x\"), value = \"21°C\")\nStamped(item = 1, at = \"21°C\")\n"}}
+  ]
+}

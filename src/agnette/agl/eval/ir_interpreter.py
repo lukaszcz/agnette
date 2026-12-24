@@ -40,6 +40,7 @@ from agnette.agl.eval.conversions import (
 )
 from agnette.agl.eval.effects import EffectHandlers
 from agnette.agl.eval.indexing import AglIndexOutOfRange, AglMissingKey, index_get, index_set
+from agnette.agl.eval.showing import ShowRenderer, root_position
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.ir.builtin_vars import BuiltinVarKey, builtin_var_key, is_engine_builtin_var_key
 from agnette.agl.ir.cast_plans import CastAction, CastPlan, cast_plan, is_decodable
@@ -123,6 +124,7 @@ from agnette.agl.ir.nodes import (
     IrSessionDefault,
     IrSessionOp,
     IrSessionOpen,
+    IrShowEvidence,
     IrTemplateText,
     IrTemplateValue,
     IrTry,
@@ -835,13 +837,48 @@ class IrInterpreter:
             offered = optional_candidates(value, own, prefix.value)
         return ArrayValue([TextValue(candidate) for candidate in offered])
 
+    def _render(
+        self,
+        value: Value,
+        evidence: IrExpr | None,
+        location: Location,
+        *,
+        pretty: bool = False,
+        quote_strings: bool = False,
+    ) -> str:
+        """Render a value by *evidence*; a cycle raises ``AglCyclicValue``."""
+        if evidence is None and self._program.exception_shows is None:
+            return render_value(
+                value, self._descriptors, pretty=pretty, quote_strings=quote_strings
+            )
+        # Built per rendering: a stored one would tie the interpreter into a reference cycle.
+        renderer = ShowRenderer(
+            self._descriptors,
+            self._program.exception_shows,
+            load=lambda symbol, at: self._eval(IrLoad(location=at, symbol=symbol)),
+            invoke=self._invoke_crossed_function,
+        )
+        return renderer.render(
+            value,
+            None if evidence is None else cast(TraitValue, self._eval(evidence)),
+            location,
+            pretty=pretty,
+            quote_strings=quote_strings,
+        )
+
     def _render_or_raise(
-        self, value: Value, *, pretty: bool = False, quote_strings: bool = False
+        self,
+        value: Value,
+        evidence: IrExpr | None,
+        location: Location,
+        *,
+        pretty: bool = False,
+        quote_strings: bool = False,
     ) -> str:
         """Render a value, converting the rendering-cycle sentinel."""
         try:
-            return render_value(
-                value, self._descriptors, pretty=pretty, quote_strings=quote_strings
+            return self._render(
+                value, evidence, location, pretty=pretty, quote_strings=quote_strings
             )
         except AglCyclicValue:
             raise self._cyclic_failure()
@@ -857,6 +894,7 @@ class IrInterpreter:
                 source_value,
                 self._descriptors,
                 default_resolver=self.default_for_field,
+                render=partial(self._render, evidence=node.evidence, location=node.location),
             )
         else:
             target = cast(DescriptorValue, self._eval(node.descriptor)).descriptor
@@ -878,7 +916,8 @@ class IrInterpreter:
                 raise AglCastConversion(str(exc)) from exc
 
         def facts() -> CastFacts:
-            return CastFacts(node.source_label, target_label, self._cast_raw(source_value))
+            raw = self._cast_raw(source_value, node.source_label, node.evidence, node.location)
+            return CastFacts(node.source_label, target_label, raw)
 
         return self._run_cast(node.failure_mode, convert_data, facts)
 
@@ -982,7 +1021,7 @@ class IrInterpreter:
                     return narrow_decimal(value, default_resolver=self.default_for_field)
                 case CastAction.SHOW:
                     # ``text`` and its aliases are kept above, so their ``Show`` never runs.
-                    return TextValue(self._shown(node, value))
+                    return TextValue(self._render(value, node.show, node.location))
                 case CastAction.PARSE:
                     return read(DecodeSource.TEXT)
                 case CastAction.DECODE:
@@ -1003,24 +1042,12 @@ class IrInterpreter:
 
         return self._run_cast(node.failure_mode, convert, facts)
 
-    def _shown(self, node: IrGenericCast, value: Value) -> str:
-        """Render *value* by the source's ``Show`` evidence."""
-        show = cast(TraitValue, self._eval(node.show)).fields.get("show")
-        if show is None:
-            return render_value(value, self._descriptors)
-        shown = self._invoke_crossed_function(cast(FunctionValue, show), (value,), node.location)
-        return cast(TextValue, shown).value
-
     def _failed_raw(self, node: IrGenericCast, source: TypeTermValue, value: Value) -> str:
         """The ``raw`` of a failed generic cast: a ``text`` source's text, else its rendering."""
         if source.term == _TEXT_TERM:
             return cast(TextValue, value).value
-        try:
-            return self._shown(node, value)
-        except AglCyclicValue:
-            return "<cyclic value>"
-        except AglRaise:
-            return f"<{render_term(source.display, self._program.nominal_shapes)}>"
+        label = render_term(source.display, self._program.nominal_shapes)
+        return self._cast_raw(value, label, node.show, node.location)
 
     def _conforms(self, value: Value, nominals: tuple[NominalId, ...]) -> bool:
         """Whether *value*, a record or exception, is one of *nominals* or descends from one."""
@@ -1080,12 +1107,16 @@ class IrInterpreter:
             ),
         )
 
-    def _cast_raw(self, value: Value) -> str:
-        """Render a failed nominal cast without letting a cycle mask CastError."""
+    def _cast_raw(
+        self, value: Value, source_label: str, evidence: IrExpr | None, location: Location
+    ) -> str:
+        """Render a failed cast's source without letting the rendering mask CastError."""
         try:
-            return render_value(value, self._descriptors)
+            return self._render(value, evidence, location)
         except AglCyclicValue:
             return "<cyclic value>"
+        except AglRaise:
+            return f"<{source_label}>"
 
     def _get_closure_for(self, fn_id: FunctionId) -> IrClosureValue:
         """Look up a direct-call closure in its lexical evaluation frame."""
@@ -1979,8 +2010,12 @@ class IrInterpreter:
                         match seg:
                             case IrTemplateText(text=text):
                                 parts.append(text)
-                            case IrTemplateValue(value=value_expr):
-                                parts.append(self._render_or_raise(self._eval(value_expr)))
+                            case IrTemplateValue(value=value_expr, evidence=evidence_expr):
+                                parts.append(
+                                    self._render_or_raise(
+                                        self._eval(value_expr), evidence_expr, node.location
+                                    )
+                                )
                             case _ as unreachable_seg:  # pragma: no cover
                                 assert_never(unreachable_seg)
                     return TextValue("".join(parts))
@@ -2002,6 +2037,7 @@ class IrInterpreter:
                     test_only=test_only,
                     source_label=source_label,
                     target_label=target_label,
+                    evidence=evidence_expr,
                 ):
                     value = cast("RecordValue | ExceptionValue", self._eval(val_expr))
                     if self._conforms(value, nominals):
@@ -2018,7 +2054,11 @@ class IrInterpreter:
                             fields={
                                 "source-type": TextValue(source_label),
                                 "target-type": TextValue(target_label),
-                                "raw": TextValue(self._cast_raw(value)),
+                                "raw": TextValue(
+                                    self._cast_raw(
+                                        value, source_label, evidence_expr, node.location
+                                    )
+                                ),
                             },
                         )
                     )
@@ -2214,8 +2254,10 @@ class IrInterpreter:
                             )
                         ) from None
 
-                case IrPrint(value=val_expr):
-                    rendered = self._render_or_raise(self._eval(val_expr))
+                case IrPrint(value=val_expr, evidence=evidence_expr):
+                    rendered = self._render_or_raise(
+                        self._eval(val_expr), evidence_expr, node.location
+                    )
                     print(rendered)
                     self._trace.print_stmt(
                         rendered=rendered, span=self._user_location(node.location)
@@ -2228,14 +2270,6 @@ class IrInterpreter:
                     quote_strings=quote_strings_expr,
                     evidence=evidence_expr,
                 ):
-                    if evidence_expr is not None:
-                        show = cast(TraitValue, self._eval(evidence_expr)).fields.get("show")
-                        if show is not None:
-                            return self._invoke_crossed_function(
-                                cast(FunctionValue, show),
-                                (self._eval(val_expr),),
-                                node.location,
-                            )
                     pretty = (
                         cast(BoolValue, self._eval(pretty_expr)).value
                         if pretty_expr is not None
@@ -2248,7 +2282,11 @@ class IrInterpreter:
                     )
                     return TextValue(
                         self._render_or_raise(
-                            self._eval(val_expr), pretty=pretty, quote_strings=quote_strings
+                            self._eval(val_expr),
+                            evidence_expr,
+                            node.location,
+                            pretty=pretty,
+                            quote_strings=quote_strings,
                         )
                     )
 
@@ -2272,6 +2310,12 @@ class IrInterpreter:
                     if derived is None:
                         derived = self._derived_evidence[nominal] = TraitValue(nominal=nominal)
                     return derived
+
+                case IrShowEvidence(nominal=nominal, plan=plan, instances=instances, givens=givens):
+                    values = tuple(self._eval(value) for value in (*instances, *givens))
+                    return TraitValue(
+                        nominal=nominal, position=root_position(nominal, plan, values)
+                    )
 
                 case IrCopyValue(kind=kind, value=val_expr):
                     value = self._eval(val_expr)

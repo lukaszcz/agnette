@@ -1,0 +1,11 @@
+# A duplicate among keys reading holes declared later is still found.
+record Tag
+  label: text
+
+instance Show[Tag]
+  def show(self) = self.label
+
+let table = {later: 1, "1": 2}
+let later = "%{1}"
+
+program def main() -> unit = print(table)

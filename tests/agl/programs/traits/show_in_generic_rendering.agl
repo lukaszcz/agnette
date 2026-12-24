@@ -1,0 +1,91 @@
+# Every rendering in a generic function shows a value of a type parameter, alone or held in
+# other values, by the `Show` of the type the function is used at.
+import std/ps
+
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = "%{self.degrees} C"
+
+record Box[T]
+  item: T
+
+record Tagged[T]
+  item: T
+
+instance[T]{Show[T]} Show[Tagged[T]]
+  def show(self) = "<" ++ self.item.show() ++ ">"
+
+record Row[T]
+  cells: array[T]
+  next: Option[Row[array[T]]]
+
+def template[T](x: T) -> text = "%{x}"
+def listed[T](x: T) -> text = show([x])
+def boxed[T](x: T) -> text = show(Box(x))
+def keyed[T](x: T) -> text =
+  let entries = {"a": Some(value = x)}
+  render(entries, pretty = false)
+def held[T](x: T) -> text = Box(x) as text
+def tagged[T](x: T) -> text = show([Tagged(x)])
+def printed[T](x: T) -> unit =
+  print(x)
+  print([x])
+def relayed[T](x: T) -> text = listed(Box(x))
+def deferred[T](x: T) -> () -> text = fn() => show([x])
+def rows[T](x: T) -> text = "%{Row([x], Some(value = Row([[x]], None)))}"
+def given[T]{Show[T]}(x: T) -> text = "%{x} " ++ show([x])
+def defaulted[T](x: T, label: text = show([x])) -> text = label
+
+def Box::describe[T](self) -> text = "holds %{self.item}"
+def rendered[T](x: T) -> text = render(x)
+
+def through-values[T](x: T) -> unit =
+  let put = print::[T]
+  let text-of = render::[array[T]]
+  put(x)
+  print(text-of([x]))
+
+enum Slot[T]
+  | Full(item: T)
+  | Empty
+
+def emptied[T](slot: Slot[T]) -> text =
+  try
+    "%{slot as Slot::Empty}"
+  catch CastError as e => e.raw
+
+program def main() -> unit =
+  let c = Celsius(21)
+  print(template(c))
+  print(listed(c))
+  print(boxed(c))
+  print(keyed(c))
+  print(held(c))
+  print(tagged(c))
+  printed(c)
+  print(relayed(c))
+  print(deferred(c)())
+  print(rows(c))
+  print(given(c))
+  print(defaulted(c))
+  print(rendered(c))
+  print(Box(c).describe())
+  through-values(c)
+  print(emptied(Full(c)))
+
+  # Types that hold custom instances, or none, keep their own shape.
+  print(listed([c]))
+  print(tagged(Box(c)))
+  print(template("plain"))
+  print(listed("plain"))
+  printed("plain")
+  print(listed(3))
+  print(boxed(Tagged(3)))
+
+  let loud: Show[int] = Show(show = fn(x) => "n=%{x}")
+  print(given::[int]::{loud}(3))
+
+  let forked = ps::wait(ps::fork(fn() => deferred(c)))
+  print(forked())

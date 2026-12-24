@@ -17,7 +17,8 @@ non-erased entries; lowering turns the terms into operands.
   ``args`` supply (one per variable of :func:`type_var_leaves`); a type descriptor supplies
   a term too. :class:`RigidTermEv` is the term of a variable no evidence names.
 - :class:`DerivedEv` is the derived behaviour of a builtin trait with members, on a type
-  no instance matches, with the evidence ``args`` for the type's variables.
+  no instance matches, with the evidence ``args`` for the type's variables; its *plan*
+  names the instances and arguments the values within it use.
 - :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
 - :class:`InstanceEv` is the trait value of an instance, resolved implicitly or named as a
   value: the instance's declaration and the evidence its context takes, one term per
@@ -31,6 +32,8 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass, field, replace
 
 from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.ir.show_plans import ShowPlan
+from agnette.agl.semantics.show_plans import analyze_show
 from agnette.agl.semantics.traits import (
     ConstraintSpec,
     Givens,
@@ -63,6 +66,7 @@ __all__ = [
     "instance_decls",
     "instance_terms",
     "instance_reads",
+    "renders_custom",
     "is_closed",
     "source_names_evidence",
     "takes_evidence",
@@ -139,12 +143,17 @@ class RigidTermEv:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class DerivedEv(_TypedEv):
-    """The derived behaviour of *trait* on *type*, composed from the evidence *args*."""
+    """The derived behaviour of *trait* on *type*, composed from the evidence *args*.
+
+    A ``Show`` that may run custom instances, of its own or given by *args*, renders by its
+    *plan*.
+    """
 
     trait: BuiltinTrait = field(kw_only=True)
+    plan: ShowPlan | None = field(default=None, kw_only=True)
 
     def _key(self) -> tuple[object, ...]:
-        return (type(self), self.args, self.trait)
+        return (type(self), self.args, self.trait, self.plan)
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,8 +246,11 @@ def instance_terms(terms: Iterable[EvidenceTerm]) -> Iterator[InstanceEv]:
 
 def instance_decls(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
     """Yield the declarations of the instances that *terms* use, context evidence included."""
-    for term in instance_terms(terms):
-        yield term.decl
+    for term in walk_evidence(terms):
+        if isinstance(term, InstanceEv):
+            yield term.decl
+        elif isinstance(term, DerivedEv) and term.plan is not None:
+            yield from term.plan.instances
 
 
 def instance_reads(evidence: Mapping[int, tuple[EvidenceTerm, ...]]) -> dict[int, frozenset[int]]:
@@ -248,6 +260,11 @@ def instance_reads(evidence: Mapping[int, tuple[EvidenceTerm, ...]]) -> dict[int
         for node_id, terms in evidence.items()
         if (reads := frozenset(instance_decls(terms)))
     }
+
+
+def renders_custom(term: EvidenceTerm) -> bool:
+    """Whether rendering by the ``Show`` evidence *term* may run a custom instance."""
+    return not isinstance(term, DerivedEv) or term.plan is not None
 
 
 def takes_evidence(trait: TraitType, table: TypeTable) -> bool:
@@ -315,12 +332,22 @@ def evidence_term(
             else:
                 kind = table.builtin_trait_kind(composed)
                 assert kind is not None
-                term = DerivedEv(composed.type_args[0], tuple(args), trait=kind)
+                term = _derived(kind, composed.type_args[0], tuple(args), table)
             pending.pop()
             if not pending:
                 return term
             memo[id(current.instance or current)] = term
             pending[-1][3].append(term)
+
+
+def _derived(
+    kind: BuiltinTrait, typ: Type, args: tuple[EvidenceTerm, ...], table: TypeTable
+) -> DerivedEv:
+    plan = analyze_show(typ, table).plan if kind is BuiltinTrait.SHOW else None
+    # Arguments that run no user code leave a type without instances the derived one.
+    if plan is not None and not plan.instances and not any(map(renders_custom, args)):
+        plan = None
+    return DerivedEv(typ, args, trait=kind, plan=plan)
 
 
 def _composed(solved: Solved) -> bool:
@@ -347,7 +374,7 @@ def _leaf_evidence(
     if kind is not None and kind.has_members:
         if isinstance(typ, TypeVarType):
             return implied(ImpliedEv(kind, typ.name))
-        return DerivedEv(typ, trait=kind)
+        return _derived(kind, typ, (), table)
     leaves = []
     for name in type_var_leaves(typ):
         leaf = solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import partial
 
 import pytest
 
@@ -71,6 +72,7 @@ from agnette.agl.ir.type_terms import ScalarTerm
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.runtime.option import none_value, some_value
+from agnette.agl.runtime.render import render_value
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeTable
 from agnette.agl.semantics.types import IntType
@@ -174,7 +176,13 @@ def _decode_cast(
 def _run(cast: _Cast, value: Value) -> Value:
     """Execute *cast*'s conversion against *value*."""
     if isinstance(cast.node, IrConvert):
-        return run_convert(cast.node, value, _EMPTY_DESCRIPTORS, default_resolver=_no_defaults)
+        return run_convert(
+            cast.node,
+            value,
+            _EMPTY_DESCRIPTORS,
+            default_resolver=_no_defaults,
+            render=partial(render_value, descriptors=_EMPTY_DESCRIPTORS),
+        )
     assert cast.descriptor is not None
     return run_decode(cast.node, value, cast.descriptor, default_resolver=_no_defaults)
 
