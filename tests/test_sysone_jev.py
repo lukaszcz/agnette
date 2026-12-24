@@ -1643,7 +1643,10 @@ def test_a_jev_request_is_refused_in_a_test(
 
     assert result.error is not None
     assert result.error.type_name == "BlockedEffectError"
-    assert [refusal["kind"] for refusal in read_refusals(tmp_path / "blocked")] == ["http"]
+    [refusal] = read_refusals(tmp_path / "blocked")
+    assert refusal["kind"] == "http"
+    # No fake can answer the SDK, so none is advised.
+    assert "fake-http" not in refusal["message"]
     assert mount.transport.requests == []
 
 

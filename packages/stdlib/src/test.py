@@ -9,7 +9,8 @@ from typing import cast
 from agl import AglException, array, nominals, runtime, transfer
 
 from agnette.agl.runtime.boundary import decode_boundary_value
-from agnette.agl.runtime.test_context import EffectKind, TestContext
+from agnette.agl.runtime.effect_policy import EffectKind
+from agnette.agl.runtime.test_context import TestContext
 from agnette.agl.semantics.values import FunctionValue
 from agnette.core.record_log import append_record, count_records, read_records
 

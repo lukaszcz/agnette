@@ -1231,6 +1231,7 @@ but not the other files. Tests then run in parallel, in forked processes.
 | Shell commands (`exec`, `std/git`) | real | `std/test`: `fake-exec`, `script-exec` |
 | Agent prompts and chats | blocked | `std/test`: `fake-agent`, `script-agent`, `allow-real-agents` |
 | `std/http` requests | blocked | `std/test-http`: `fake-http`, `allow-real-http` |
+| `sysone/jev` requests | blocked | `std/test-http`: `allow-real-http`; they cannot be faked |
 
 The sources of `std/test` and `std/test-http` document these functions. A fake is an AgL
 function or a script of replies; the last fake or permission of a kind wins and lasts until

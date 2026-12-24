@@ -95,7 +95,8 @@ class EffectPolicy:
     interpreter running under the policy binds itself before any effect.
 
     *states* are those no handler or permission has changed, *blocked* the refusal message
-    of each blocked kind, and *unanswered* that of each kind refused although not blocked.
+    of each blocked kind, and *unanswered* that of each kind refused where no handler can
+    answer.
     Refusals are also appended to *log*, if given.
     """
 
@@ -154,7 +155,7 @@ class EffectPolicy:
 
     def require_real(self, kind: EffectKind, location: Location | None = None) -> None:
         """Refuse an effect of *kind* unless it is real, for a performer no handler can fake."""
-        if self.handler(kind, location) is not None:
+        if not self.allows(kind):
             self.refuse_unanswered(kind, location)
 
     def call_handler(
@@ -199,7 +200,7 @@ class EffectPolicy:
         )
 
     def refuse_unanswered(self, kind: EffectKind, location: Location | None = None) -> NoReturn:
-        """:meth:`refuse` an effect of *kind* that is not blocked but has nothing to perform it."""
+        """:meth:`refuse` an effect of *kind* that is not real and that no handler answers."""
         self.refuse(kind, self._unanswered[kind], location)
 
     def _record(self, log: Path, kind: EffectKind, message: str, location: Location | None) -> None:

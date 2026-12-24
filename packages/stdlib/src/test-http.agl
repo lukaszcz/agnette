@@ -47,7 +47,9 @@ def fake-http(handler: HttpCall -> Response) -> Calls[HttpCall] =
   calls
 
 @doc("""
-  Send the `std/http` requests of the rest of the test for real, replacing any fake.
+  Send the HTTP requests of the rest of the test for real, replacing any fake.
+
+  These are the requests of `std/http` and of `sysone/jev`; `fake-http` answers only the former.
 
   Within a handler, this takes effect once the handler returns. Raises `OutsideTestError`
   outside `agm test`.

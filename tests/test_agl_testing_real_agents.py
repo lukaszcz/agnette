@@ -15,6 +15,7 @@ from agnette.agent.spec import AgentPi, SessionTransport
 from agnette.agl import PipelineDriver
 from agnette.agl.ir.ids import Location, SourceId
 from agnette.agl.runtime import test_context, test_sessions
+from agnette.agl.runtime.effect_policy import EffectKind
 from agnette.agl.runtime.process_records import Ended
 from agnette.agl.runtime.processes import ProcessHost
 from agnette.agl.runtime.sessions import performing_effect
@@ -609,7 +610,7 @@ def test_resetting_all_sessions_starts_the_default_anew(
         return sessions.default(agent, SessionTransport.RPC, env=dict(os.environ))
 
     fake = default()
-    tests.allow(test_context.EffectKind.AGENT)
+    tests.allow(EffectKind.AGENT)
     assert default() == fake
     sessions.reset_all()
     real = default()

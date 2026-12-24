@@ -29,7 +29,8 @@ class ServingRun(Protocol):
 class HostSession:
     """Own processes, agent sessions, and companion state with one teardown order.
 
-    *policy*, if given, restricts the effects of AgL code.
+    *policy*, if given, restricts the effects of AgL code; agents only if *sessions* is
+    built on the same policy.
     """
 
     def __init__(

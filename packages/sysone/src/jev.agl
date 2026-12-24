@@ -34,6 +34,10 @@
   request uses it. A negative `max-retries` likewise raises
   `std/errors::RangeError`.
 
+  In a test run by `agm test`, requests are blocked and cannot be faked:
+  `std/test-http::fake-http` does not answer them, and
+  `std/test-http::allow-real-http` allows them.
+
   Traces `jev_request` (model, state, questions), `jev_response` (model,
   answers, usage, request id), and `jev_failure` (error type, status, request
   id) records; the API key never appears in a record.

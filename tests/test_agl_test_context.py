@@ -13,6 +13,7 @@ import pytest
 from agnette.agl import PipelineDriver
 from agnette.agl.pipeline import RunError
 from agnette.agl.runtime import test_context
+from agnette.agl.runtime.effect_policy import EffectKind
 from agnette.core.record_log import read_records
 from tests._agl_helpers import agl_roots
 from tests._agl_testing_helpers import run_the_test
@@ -262,7 +263,7 @@ def test_the_shell_is_real_in_a_test(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert _run('let out: text = exec "printf done"\nprint out\n', log) is None
 
     assert capsys.readouterr().out == "done\n"
-    assert test_context.TestContext(log).handler(test_context.EffectKind.SHELL) is None
+    assert test_context.TestContext(log).handler(EffectKind.SHELL) is None
     assert _records(log) == []
 
 

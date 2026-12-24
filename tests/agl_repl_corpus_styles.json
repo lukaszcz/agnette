@@ -57,7 +57,7 @@
   "docs/tutorial/commands.md:80": "146ef0515bcdea86e5ce83779dbd64b2279d9e95d059f2b03d512aa7ed6434b1",
   "docs/tutorial/commands.md:87": "404b32cdf4b9a57677057083e98cf1d33171af2c10f33127c2bc5cfb98e357af",
   "docs/tutorial/workflows.md:219": "4710b54e9371442dd2930ea5b277844f3fee2a7be0788cbc48aaa3ecf00b4358",
-  "packages/stdlib/src/test-http.agl": "51ba2f8f15ef95b06dc9869a209fb5b020de9f75c7b823aafc72443a6aa0a999",
+  "packages/stdlib/src/test-http.agl": "260da42a009e8c768e4b1daa71e07ddceb7c9f7d382eadbba621885de4323bc5",
   "tests/agl/multi_file/entry_inference.agl": "1985660ae94ebc35dbe0eb0a9250bc0ca4b029f9f3ffde9fee7bc2fb60caac27",
   "tests/agl/multi_file/entry_noncyclic_recursive_inference.agl": "3922caddec3ad8e24e00fa9166231f1baf49fd03fba5ed3933174d0f3e69662f",
   "tests/agl/multi_file/entry_qualified.agl": "72dd23625f1ad194d454ac72a87f09b775d387ceb0c7265b8bcb7d81fb184da2",
