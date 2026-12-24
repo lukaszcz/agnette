@@ -8,7 +8,12 @@ from decimal import Decimal
 
 import pytest
 
-from agnette.core.parse import parse_positive_timeout, parse_timeout, read_duration
+from agnette.core.parse import (
+    parse_positive_timeout,
+    parse_timeout,
+    positive_timeout,
+    read_duration,
+)
 from agnette.core.process import run_capture_result
 
 # ---------------------------------------------------------------------------
@@ -103,6 +108,20 @@ class TestParsePositiveTimeout:
         """The message says which of the three ways the value is wrong."""
         with pytest.raises(ValueError, match=problem):
             parse_positive_timeout(value)
+
+
+class TestPositiveTimeout:
+    def test_seconds_become_the_wait(self) -> None:
+        assert positive_timeout(Decimal("90.5")) == 90.5
+
+    @pytest.mark.parametrize(
+        ("seconds", "problem"),
+        [("0", "positive"), ("-1", "positive"), ("1e-400", "positive"), ("1e400", "too long")],
+    )
+    def test_unusable_seconds_raise_naming_them(self, seconds: str, problem: str) -> None:
+        with pytest.raises(ValueError, match=problem) as caught:
+            positive_timeout(Decimal(seconds))
+        assert Decimal(seconds) == Decimal(str(caught.value).split("'")[1])
 
 
 # ---------------------------------------------------------------------------

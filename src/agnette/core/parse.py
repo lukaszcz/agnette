@@ -85,10 +85,19 @@ def parse_timeout(value: str) -> float:
     return float(read_duration(value))
 
 
+def positive_timeout(seconds: decimal.Decimal, text: str | None = None) -> float:
+    """Return *seconds* as a delay a thread wait can take: positive and representable.
+
+    Raises:
+        InvalidTimeoutError: they are not, naming *text*, or else the seconds.
+    """
+    wait = float(seconds)
+    if not 0 < wait <= TIMEOUT_MAX:
+        problem = "expected a positive duration" if wait <= 0 else _TOO_LONG
+        raise InvalidTimeoutError(str(seconds) if text is None else text, problem)
+    return wait
+
+
 def parse_positive_timeout(value: str) -> float:
-    """:func:`parse_timeout` restricted to a positive delay a thread wait can represent."""
-    seconds = parse_timeout(value)
-    if not 0 < seconds <= TIMEOUT_MAX:
-        problem = "expected a positive duration" if seconds <= 0 else _TOO_LONG
-        raise InvalidTimeoutError(value, problem)
-    return seconds
+    """:func:`positive_timeout` of :func:`read_duration`."""
+    return positive_timeout(read_duration(value), value)
