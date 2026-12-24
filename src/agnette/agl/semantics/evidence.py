@@ -7,11 +7,14 @@ non-erased entries; lowering turns the terms into operands.
 
 - :class:`GivenEv` is evidence the enclosing declaration received: a constraint entry,
   reached through ``path`` through ``TraitDef.supertraits``.
+- :class:`ImpliedEv` is evidence the enclosing function received without a written entry,
+  for one of its type parameters. A function's hidden entries follow its written ones, in
+  the order of :func:`implied_order`.
 - :class:`DecodableEv` is a type descriptor: the closed *type*, or a template over the type
   variables it mentions, whose descriptors ``args`` supply (one per variable of
   :func:`type_var_leaves`).
 - :class:`DerivedEv` is the derived behaviour of a builtin trait with members, on a type
-  no instance matches.
+  no instance matches, with the evidence ``args`` for the type's variables.
 - :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
 - :class:`InstanceEv` is the trait value of an instance, resolved implicitly or named as a
   value: the instance's declaration and the evidence its context takes, one term per
@@ -20,7 +23,7 @@ non-erased entries; lowering turns the terms into operands.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from agnette.agl.builtin_traits import BuiltinTrait
@@ -41,10 +44,14 @@ __all__ = [
     "EvidenceTerm",
     "ExplicitEv",
     "GivenEv",
+    "ImpliedEv",
+    "NeedKind",
     "InstanceEv",
     "evidence_entries",
+    "evidence_reads",
     "evidence_term",
     "given_entries",
+    "implied_order",
     "instance_decls",
     "instance_terms",
     "instance_reads",
@@ -62,6 +69,18 @@ class GivenEv:
 
     entry: int
     path: tuple[SuperStep, ...] = ()
+
+
+#: What hidden evidence provides for a type parameter: the behaviour of an implied trait.
+type NeedKind = BuiltinTrait
+
+
+@dataclass(frozen=True, slots=True)
+class ImpliedEv:
+    """Hidden evidence of the enclosing function: *kind* for its type parameter *type_var*."""
+
+    kind: NeedKind
+    type_var: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,7 +115,19 @@ class InstanceEv:
     args: tuple[EvidenceTerm, ...] = ()
 
 
-EvidenceTerm = GivenEv | DecodableEv | DerivedEv | ExplicitEv | InstanceEv
+EvidenceTerm = GivenEv | ImpliedEv | DecodableEv | DerivedEv | ExplicitEv | InstanceEv
+
+
+def implied_order(
+    needs: Collection[ImpliedEv], type_params: Sequence[str]
+) -> tuple[ImpliedEv, ...]:
+    """Order hidden entries: by type parameter of the signature, then by kind."""
+    return tuple(
+        need
+        for name in type_params
+        for kind in BuiltinTrait
+        if (need := ImpliedEv(kind, name)) in needs
+    )
 
 
 def type_var_leaves(typ: Type) -> tuple[str, ...]:
@@ -126,9 +157,23 @@ def given_entries(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
     return (term.entry for term in walk_evidence(terms) if isinstance(term, GivenEv))
 
 
+def evidence_reads(terms: Iterable[EvidenceTerm]) -> Iterator[int | ImpliedEv]:
+    """Yield the evidence parameters *terms* read: constraint entries and hidden entries."""
+    for term in walk_evidence(terms):
+        if isinstance(term, GivenEv):
+            yield term.entry
+        elif isinstance(term, ImpliedEv):
+            yield term
+
+
 def is_closed(term: EvidenceTerm) -> bool:
-    """Whether *term* reads no given and no explicit entry: it denotes one value everywhere."""
-    return not any(isinstance(node, (GivenEv, ExplicitEv)) for node in walk_evidence((term,)))
+    """Whether *term* reads no evidence parameter and no explicit entry.
+
+    Such a term denotes one value everywhere.
+    """
+    return not any(
+        isinstance(node, (GivenEv, ImpliedEv, ExplicitEv)) for node in walk_evidence((term,))
+    )
 
 
 def instance_terms(terms: Iterable[EvidenceTerm]) -> Iterator[InstanceEv]:
@@ -174,21 +219,26 @@ def evidence_entries(
 
 
 def evidence_term(
-    goal: TraitType, solved: Solved, table: TypeTable, givens: Givens
+    goal: TraitType,
+    solved: Solved,
+    table: TypeTable,
+    givens: Givens,
+    implied: Callable[[ImpliedEv], EvidenceTerm],
 ) -> EvidenceTerm | None:
     """Return the evidence for *goal*, solved as *solved* under *givens*; ``None`` if erased.
 
     An instance is its declaration applied to the evidence of its context goals. A given solves
     the goal by itself. A derived ``Decodable`` is the type's descriptor, built
-    from the givens that supply each of its type-variable leaves; a derived trait with members
-    is a :class:`DerivedEv`. An instance use shared
+    from the givens that supply each of its type-variable leaves. A derived trait with members
+    is a :class:`DerivedEv` over the evidence of those leaves, and on a bare type variable
+    whatever *implied* answers, as for each leaf no given covers. An instance use shared
     between contexts yields one :class:`InstanceEv`, shared by identity, so the term is a DAG
     and never unfolds into a tree.
     """
     if not takes_evidence(goal, table):
         return None
     if (use := solved.instance) is None:
-        return _leaf_evidence(goal, solved, table, givens)
+        return _leaf_evidence(goal, solved, table, givens, implied)
 
     memo: dict[int, InstanceEv] = {}
     pending: list[tuple[InstanceUse, Iterator[tuple[TraitType, Solved]], list[EvidenceTerm]]] = [
@@ -200,7 +250,7 @@ def evidence_term(
             if not takes_evidence(required, table):
                 continue
             if (child := result.instance) is None:
-                args.append(_leaf_evidence(required, result, table, givens))
+                args.append(_leaf_evidence(required, result, table, givens, implied))
             elif (cached := memo.get(id(child))) is not None:
                 args.append(cached)
             else:
@@ -216,17 +266,37 @@ def evidence_term(
 
 
 def _leaf_evidence(
-    goal: TraitType, solved: Solved, table: TypeTable, givens: Givens
-) -> GivenEv | DecodableEv | DerivedEv:
+    goal: TraitType,
+    solved: Solved,
+    table: TypeTable,
+    givens: Givens,
+    implied: Callable[[ImpliedEv], EvidenceTerm],
+) -> EvidenceTerm:
     if solved.given is not None:
         return GivenEv(solved.given.entry, solved.given.path)
     typ = goal.type_args[0]
     kind = table.builtin_trait_kind(goal)
+
+    def variable(name: str) -> tuple[TraitType, Solved]:
+        leaf_goal = replace(goal, type_args=(TypeVarType(name),))
+        leaf = solve_goal(leaf_goal, table, givens)
+        assert isinstance(leaf, Solved)
+        return leaf_goal, leaf
+
     if kind is not None and kind.has_members:
-        return DerivedEv(kind, typ)
+        if isinstance(typ, TypeVarType):
+            return implied(ImpliedEv(kind, typ.name))
+        return DerivedEv(
+            kind,
+            typ,
+            tuple(
+                _leaf_evidence(*variable(name), table, givens, implied)
+                for name in type_var_leaves(typ)
+            ),
+        )
     leaves = []
     for name in type_var_leaves(typ):
-        leaf = solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens)
-        assert isinstance(leaf, Solved) and leaf.given is not None
-        leaves.append(GivenEv(leaf.given.entry, leaf.given.path))
+        given = variable(name)[1].given
+        assert given is not None
+        leaves.append(GivenEv(given.entry, given.path))
     return DecodableEv(typ, tuple(leaves))

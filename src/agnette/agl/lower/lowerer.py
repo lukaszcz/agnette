@@ -186,9 +186,10 @@ from agnette.agl.semantics.evidence import (
     EvidenceTerm,
     ExplicitEv,
     GivenEv,
+    ImpliedEv,
     InstanceEv,
     evidence_entries,
-    given_entries,
+    evidence_reads,
     instance_decls,
     instance_terms,
     is_closed,
@@ -478,7 +479,13 @@ class InitializerOrigin:
     is_function: bool
 
 
-type _InstanceShape = tuple[int, tuple[int | GivenEv | DecodableEv | DerivedEv | ExplicitEv, ...]]
+#: An evidence parameter of a function: a constraint entry, or a hidden entry.
+type _EvidenceKey = int | ImpliedEv
+
+
+type _InstanceShape = tuple[
+    int, tuple[int | GivenEv | ImpliedEv | DecodableEv | DerivedEv | ExplicitEv, ...]
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -499,7 +506,7 @@ class _FreeUses:
     """An expression's free bindings, evidence reads and exits targeting enclosing code."""
 
     bindings: dict[int, BindingRef] = field(default_factory=dict)
-    evidence: set[int] = field(default_factory=set)
+    evidence: set[_EvidenceKey] = field(default_factory=set)
     return_exit: Return | None = None
     loop_exit: Break | Continue | None = None
 
@@ -770,7 +777,7 @@ def _int_against_decimal(operand: Type, expected: Type) -> bool:
     return isinstance(expected, DecimalType) and isinstance(operand, IntType)
 
 
-def _evidence_params(env: Mapping[int, SymbolId]) -> tuple[IrFunctionParam, ...]:
+def _evidence_params(env: Mapping[_EvidenceKey, SymbolId]) -> tuple[IrFunctionParam, ...]:
     return tuple(IrFunctionParam(symbol=sym, default=None) for sym in env.values())
 
 
@@ -853,9 +860,9 @@ class _Lowerer:
         self._substituting_constants = False
         # ``_free_bindings`` by function node id: each enclosing function rescans nested lambdas.
         self._free_bindings_by_node: dict[int, _FreeUses] = {}
-        # The evidence parameters of the function being lowered, by constraint-block entry.
+        # The evidence parameters of the function being lowered.
         # A closure that uses one captures it like any other binding (``_compute_captures_for``).
-        self._evidence_env: dict[int, SymbolId] = {}
+        self._evidence_env: dict[_EvidenceKey, SymbolId] = {}
         # Occurrences whose evidence is already lowered, by node id: their operands reuse it
         # (a load of what a closure captured at creation, or an operand lowered ahead of the
         # call) instead of lowering the evidence again. ``None`` marks an entry still to lower.
@@ -886,8 +893,8 @@ class _Lowerer:
             self._return_expected_stack.pop()
 
     @contextmanager
-    def _evidence_scope(self, env: dict[int, SymbolId]) -> Iterator[None]:
-        """Lower code that reads the evidence parameters *env* (constraint entry → symbol)."""
+    def _evidence_scope(self, env: dict[_EvidenceKey, SymbolId]) -> Iterator[None]:
+        """Lower code that reads the evidence parameters *env* (key → symbol)."""
         previous = self._evidence_env
         self._evidence_env = env
         try:
@@ -903,18 +910,23 @@ class _Lowerer:
         if own is None:
             yield
             return
-        env = {**self._evidence_env, **dict(zip(own.entries, symbols, strict=True))}
+        env = dict(self._evidence_env)
+        env.update(zip(own.entries, symbols, strict=True))
         with self._evidence_scope(env):
             yield
 
     def _allocate_evidence_params(
-        self, constraints: tuple[ConstraintSpec, ...], fn_id: FunctionId
-    ) -> dict[int, SymbolId]:
-        """Allocate one evidence parameter per evidence-taking entry of *constraints*."""
-        return {
-            entry: self._alloc_synthetic_sym(mutable=False, owner=fn_id)
-            for entry in evidence_entries(constraints, self._type_table)
-        }
+        self,
+        constraints: tuple[ConstraintSpec, ...],
+        fn_id: FunctionId,
+        implied: tuple[ImpliedEv, ...] = (),
+    ) -> dict[_EvidenceKey, SymbolId]:
+        """Allocate one parameter per evidence-taking entry of *constraints*, then of *implied*."""
+        keys: tuple[_EvidenceKey, ...] = (
+            *evidence_entries(constraints, self._type_table),
+            *implied,
+        )
+        return {key: self._alloc_synthetic_sym(mutable=False, owner=fn_id) for key in keys}
 
     def _with_evidence_bound(
         self,
@@ -1007,7 +1019,9 @@ class _Lowerer:
         on prior assignments, an explicit entry is as observable as its expression, and a
         composed descriptor can fail.
         """
-        if isinstance(operand, (GivenEv, ExplicitEv, DecodableEv, DerivedEv, InstanceEv)):
+        if isinstance(
+            operand, (GivenEv, ImpliedEv, ExplicitEv, DecodableEv, DerivedEv, InstanceEv)
+        ):
             return any(
                 self._evidence_node_is_observable(term) for term in walk_evidence((operand,))
             )
@@ -1024,7 +1038,7 @@ class _Lowerer:
 
     def _evidence_node_is_observable(self, term: EvidenceTerm) -> bool:
         """Whether the evidence node itself is observable, independently of its operands."""
-        if isinstance(term, (GivenEv, DerivedEv)):
+        if isinstance(term, (GivenEv, ImpliedEv, DerivedEv)):
             return False
         if isinstance(term, ExplicitEv):
             return self._is_observable(self._explicit_entries[term.entry])
@@ -1072,6 +1086,8 @@ class _Lowerer:
                     current.path,
                     location,
                 )
+            elif isinstance(current, ImpliedEv):
+                value = IrLoad(location=location, symbol=self._evidence_env[current])
             elif isinstance(current, ExplicitEv):
                 value = self.lower_expr(self._explicit_entries[current.entry])
             elif isinstance(current, DerivedEv):
@@ -1399,7 +1415,7 @@ class _Lowerer:
         leakage into sibling branches can never produce a false local/false capture.
         Also records evidence reads and control exits targeting outside the scanned expression.
         """
-        captured.evidence.update(given_entries(self._checked.evidence.get(node.node_id, ())))
+        captured.evidence.update(evidence_reads(self._checked.evidence.get(node.node_id, ())))
         match node:
             case VarRef():
                 self._record_capture(node.node_id, local_ids, captured)
@@ -1614,6 +1630,10 @@ class _Lowerer:
         param_labels, result_label = _signature_labels(sig)
         return tuple(ir_params), sig, param_labels, result_label
 
+    def _implied_constraints(self, declaration_id: int) -> tuple[ImpliedEv, ...]:
+        """The hidden evidence entries of the module's function *declaration_id*."""
+        return self._checked.implied_constraints.get(declaration_id, ())
+
     def _lower_funcdef(self, funcdef: "FuncDef") -> IrExpr:
         """Lower a FuncDef to IrBind(sym, IrMakeClosure(fn_id, captures)).
 
@@ -1628,7 +1648,9 @@ class _Lowerer:
         constraints = self._function_signature(funcdef.node_id).constraints
         self._note_named_entries(funcdef.constraints, constraints)
         captures = self._compute_captures_for(body, funcdef.params, funcdef.node_id)
-        evidence_env = self._allocate_evidence_params(constraints, fn_id)
+        evidence_env = self._allocate_evidence_params(
+            constraints, fn_id, self._implied_constraints(funcdef.node_id)
+        )
         with self._function_scope():
             with (
                 self._evidence_scope(evidence_env),
@@ -1682,7 +1704,7 @@ class _Lowerer:
         self,
         declaration_id: int,
         fn_id: FunctionId,
-        evidence_env: dict[int, SymbolId],
+        evidence_env: dict[_EvidenceKey, SymbolId],
         declared_params: tuple[IrFunctionParam, ...],
         body: IrExpr,
         *,
@@ -1913,7 +1935,8 @@ class _Lowerer:
         fn_sym = self._link.fn_node_to_sym[funcdef.node_id]
 
         constraints = self._function_signature(funcdef.node_id).constraints
-        evidence_env = self._allocate_evidence_params(constraints, fn_id)
+        implied = self._implied_constraints(funcdef.node_id)
+        evidence_env = self._allocate_evidence_params(constraints, fn_id, implied)
         with (
             self._function_scope(),
             self._evidence_scope(evidence_env),
@@ -1923,7 +1946,7 @@ class _Lowerer:
                 funcdef, fn_id
             )
 
-        evidence = tuple(evidence_env)
+        evidence = evidence_entries(constraints, self._type_table)
         loc = self._loc(funcdef.span)
         traits = ((entry, constraints[entry].trait) for entry in evidence)
         callables = tuple(
@@ -1941,7 +1964,8 @@ class _Lowerer:
             impl=ExternFunctionBody(
                 name=funcdef.name,
                 companion_name=self._checked.resolved.attributes.extern_names[funcdef.node_id],
-                evidence_count=len(evidence),
+                evidence_count=len(evidence_env),
+                hidden_count=len(implied),
                 result=result,
                 result_display=result_display,
                 result_leaves=tuple(

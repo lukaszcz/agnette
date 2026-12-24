@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "values_carry_the_evidence",
+      "expect": {
+        "stdout": "21 C\n21 C\npart 21 C\nbound 21 C\nheld 21 C\n21 C\n21 C\nlabel 21 C\nlabel 21 C\n21 C/LOUD\n21 C\n"
+      }
+    }
+  ]
+}

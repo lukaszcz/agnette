@@ -58,7 +58,7 @@ from agnette.agl.scope.type_names import (
 )
 from agnette.agl.scope.type_owners import beneath
 from agnette.agl.self_validation import self_validation_enabled
-from agnette.agl.semantics.evidence import DecodableEv, DerivedEv, EvidenceTerm
+from agnette.agl.semantics.evidence import DecodableEv, DerivedEv, EvidenceTerm, ImpliedEv
 from agnette.agl.semantics.instances import heads_overlap
 from agnette.agl.semantics.persistent import PersistentDict
 from agnette.agl.semantics.traits import ConstraintSpec
@@ -632,6 +632,9 @@ class CheckedModule(_Record):
         call (the call's id), a constructor used as a function value (the reference's id) and
         a record update (its id). Lowering reads field names, types and member schemes here
         instead of re-deriving them.
+    ``implied_constraints``
+        The hidden evidence entries of the module's generic functions, by declaration id
+        (``typecheck/implied.py``).
     ``published_binding_types``
         This module's exported static ``let``/``var`` binding types, keyed by
         declaration node id (see ``syntax.nodes.static_binding_node_id``). Lets
@@ -662,6 +665,7 @@ class CheckedModule(_Record):
     partial_calls: dict[int, PartialCallSpec]
     published_signatures: dict[int, FunctionSignatureRecord] | None = None
     published_binding_types: dict[int, Type] | None = None
+    implied_constraints: dict[int, tuple[ImpliedEv, ...]] = field(default_factory=dict)
     module_id: ModuleId = ENTRY_ID
     source_text: str = ""
     slot_resolution: dict[int, BindingRef] = field(default_factory=dict)
@@ -859,6 +863,9 @@ class PublishedModuleSurface(Protocol):
 
     @property
     def published_binding_types(self) -> dict[int, Type] | None: ...
+
+    @property
+    def implied_constraints(self) -> dict[int, tuple[ImpliedEv, ...]]: ...
 
 
 # ---------------------------------------------------------------------------
@@ -1095,6 +1102,7 @@ class CheckedModuleImage(_Record):
     environment_facts: EnvironmentFacts
     published_signatures: dict[int, FunctionSignatureRecord] | None
     published_binding_types: dict[int, Type] | None
+    implied_constraints: dict[int, tuple[ImpliedEv, ...]]
     module_id: ModuleId
     slot_resolution: dict[int, BindingRef]
     slot_constructor_refs: dict[int, ConstructorRef]
@@ -1290,6 +1298,9 @@ class TypeEnvironment:
         self._function_signatures_by_node_id: dict[int, FunctionSignature] = (
             {} if declared_seed is None else dict(declared_seed.signatures_by_node_id)
         )
+        #: The hidden entries of the generic functions checked so far, by declaration id:
+        #: what a later REPL entry completes its uses of them with.
+        self.implied_constraints: dict[int, tuple[ImpliedEv, ...]] = {}
         # Receiver methods of trait self-members by member node id, each with the signature it
         # was built from: a re-registered signature makes the entry stale.
         self._receiver_methods: dict[int, tuple[FunctionSignature, MethodDef]] = {}
@@ -2662,6 +2673,7 @@ class TypeEnvironment:
         self._alias_spans.update(kept(other._alias_spans))
         self._alias_ids.update(kept(other._alias_ids))
         self._function_signatures_by_node_id.update(other._function_signatures_by_node_id)
+        self.implied_constraints.update(other.implied_constraints)
 
     def rewind_from(
         self,

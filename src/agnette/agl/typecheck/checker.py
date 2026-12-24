@@ -95,8 +95,10 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import (
+    DerivedEv,
     EvidenceTerm,
     ExplicitEv,
+    ImpliedEv,
     evidence_term,
     source_names_evidence,
     takes_evidence,
@@ -107,6 +109,7 @@ from agnette.agl.semantics.traits import (
     ConstraintSpec,
     Givens,
     GoalFailure,
+    Solved,
     Unsolved,
     builtin_goal_obstacle,
     find_trait_member,
@@ -308,6 +311,7 @@ from agnette.agl.typecheck.function_inference import (
     resolve_function_header,
     validate_required_after_defaulted,
 )
+from agnette.agl.typecheck.implied import GenericUse, NeedNode, complete_implied
 from agnette.agl.typecheck.inference import (
     ConstraintRole,
     InferenceEngine,
@@ -836,6 +840,7 @@ class _InferenceRegion:
         default_factory=list
     )
     operator_values: list[tuple[OperatorRef, FunctionType]] = field(default_factory=list)
+    generic_uses: list[GenericUse] = field(default_factory=list)
     binding_types: dict[int, Type] = field(default_factory=dict)
     """Pattern binders typed with solver-owned parts, published zonked at region close."""
 
@@ -1310,6 +1315,13 @@ class _Checker:
         self._module_constants: ModuleConstantBindings | None = None
         self._inference_region: _InferenceRegion | None = None
         self._evidence: dict[int, tuple[EvidenceTerm, ...]] = {}
+        # The generic function whose body is being checked, those checked so far, and the
+        # uses of generic declarations: the input of ``complete_implied``.
+        self._need_node: NeedNode | None = None
+        self.need_nodes: dict[int, NeedNode] = {}
+        self.generic_uses: dict[int, GenericUse] = {}
+        # The hidden entries of this module's functions, set once they are inferred.
+        self.implied_constraints: dict[int, tuple[ImpliedEv, ...]] = {}
         # The terms recorded so far per occurrence by slot (``_record_evidence``).
         self._evidence_slots: dict[int, dict[int, EvidenceTerm]] = {}
         # The first entry of a polymorphic member argument's own evidence, by argument node.
@@ -1725,7 +1737,9 @@ class _Checker:
         if isinstance(item, FuncDef):
             # Signature already registered in pre-pass; check body now. It is looked up by
             # node id: an imported declaration may share this one's spelling.
-            self._check_funcdef_body(item, self._env.function_signature_of(item.node_id))
+            signature = self._env.function_signature_of(item.node_id)
+            with self._need_scope(item.node_id, signature.type_params):
+                self._check_funcdef_body(item, signature)
             if item.is_program:
                 self._check_program_config(item)
             self._check_test_cases(item)
@@ -1828,6 +1842,45 @@ class _Checker:
                 self._checked_candidate = None
             if not node.is_synthetic and not isinstance(body_type, BottomType):
                 self._assert_assignable_from(body_type, sig.result, node.span, body)
+
+    @contextmanager
+    def _need_scope(self, decl: int, type_params: tuple[str, ...]) -> Iterator[None]:
+        """Check the function *decl*, which may take hidden evidence if it is generic."""
+        if not type_params:
+            yield
+            return
+        self._need_node = self.need_nodes[decl] = NeedNode(decl, type_params)
+        try:
+            yield
+        finally:
+            self._need_node = None
+
+    def _implied_evidence(self, caller: NeedNode | None, need: ImpliedEv) -> EvidenceTerm:
+        """Record that *caller* needs *need* and return the evidence naming it.
+
+        Code whose own evidence parameters are all written (trait members, instances) renders
+        the derived way instead.
+        """
+        if caller is None or need.type_var not in caller.type_params:
+            return DerivedEv(need.kind, TypeVarType(need.type_var))
+        caller.needs[need] = None
+        return need
+
+    def implied_evidence(self, use: GenericUse, need: ImpliedEv) -> EvidenceTerm:
+        """Solve the callee's *need* at *use*: implied traits hold for every type."""
+        table = self._env.type_table
+        goal = table.builtin_trait(need.kind, (use.type_args[need.type_var],))
+        solved = solve_goal(goal, table, use.givens)
+        assert isinstance(solved, Solved)
+        term = evidence_term(
+            goal, solved, table, use.givens, partial(self._implied_evidence, use.caller)
+        )
+        assert term is not None
+        return term
+
+    def complete_evidence(self, node_id: int, terms: Iterable[EvidenceTerm]) -> None:
+        """Append the callee's hidden *terms* to the evidence at *node_id*."""
+        self._evidence[node_id] = (*self._evidence.get(node_id, ()), *terms)
 
     @contextmanager
     def _declaration_scope(
@@ -2553,6 +2606,14 @@ class _Checker:
                     )
                 else:
                     self._finalize_trait_obligation(region, obligation)
+            for use in region.generic_uses:
+                self.generic_uses[use.node_id] = replace(
+                    use,
+                    type_args={
+                        name: region.engine.zonk(arg) for name, arg in use.type_args.items()
+                    },
+                    givens=self._zonk_givens(use.givens),
+                )
             if region.engine.has_variables():
                 final_type = region.engine.zonk(typ)
                 final_node_types = {
@@ -2612,12 +2673,14 @@ class _Checker:
         subject: str,
         receiver_params: Collection[str] = (),
         callee: str | None = None,
+        decl: int | None = None,
     ) -> None:
         """Queue *constraints* at *type_args* to be solved once the region resolves them.
 
         *receiver_params* are the dot-selected method's receiver type parameters, which only
         the receiver fixes; *callee* is how the source spells the function whose type
-        parameters are *type_args*, when they can be given as ``callee::[…]``.
+        parameters are *type_args*, when they can be given as ``callee::[…]``. *decl* is
+        the declaration used, if it may be a function with hidden entries.
 
         Every instantiation site calls this once its type arguments are
         chosen, whether already concrete or still solver-owned
@@ -2630,6 +2693,10 @@ class _Checker:
         such an instantiation would report a spurious bound failure instead
         of "cannot infer".
         """
+        if decl is not None and type_args and self._candidate is None:
+            self._active_region().generic_uses.append(
+                GenericUse(node_id, decl, type_args, self._need_node, self._current_givens)
+            )
         if not constraints:
             return
         engine = self._active_inference_engine()
@@ -2871,7 +2938,9 @@ class _Checker:
                 related=self._declaration_related(result.candidates),
             )
             raise self._frame_with_provenance(error, set(provenance))
-        term = evidence_term(goal, result, table, givens)
+        term = evidence_term(
+            goal, result, table, givens, partial(self._implied_evidence, self._need_node)
+        )
         if term is not None:
             self._record_evidence(node_id, slotted.slot, term)
 
@@ -3184,6 +3253,7 @@ class _Checker:
                     node_id=node.node_id,
                     span=node.span,
                     subject=ref.name,
+                    decl=ref.decl_node_id,
                 )
                 if expected is not None:
                     engine.complete_from_context(
@@ -3527,7 +3597,12 @@ class _Checker:
             owner_name=ref.name, type_params=type_params, type_args=node.type_args, span=node.span
         )
         self._register_trait_obligation(
-            constraints, subst, node_id=ref_node.node_id, span=node.span, subject=ref.name
+            constraints,
+            subst,
+            node_id=ref_node.node_id,
+            span=node.span,
+            subject=ref.name,
+            decl=ref.decl_node_id,
         )
         return subst
 
@@ -4545,6 +4620,7 @@ class _Checker:
                 span=node.span,
                 subject=func_name,
                 callee=spelled_callee,
+                decl=callee_declaration_id,
             )
             return self._finish_declared_call(node, params, result, binding, hole_indices)
 
@@ -4583,6 +4659,7 @@ class _Checker:
             span=node.span,
             subject=func_name,
             callee=spelled_callee,
+            decl=callee_declaration_id,
         )
 
         # Check every supplied argument before allowing expected-result context
@@ -6058,6 +6135,7 @@ class _Checker:
             span=span,
             subject=method.name,
             receiver_params=method.type_params[: method.receiver_type_param_arity],
+            decl=method.decl_node_id,
         )
         specialized = substitute(method.signature, combined) if combined else method.signature
         parameter_indices = tuple(range(1, len(specialized.params)))
@@ -8127,6 +8205,7 @@ class _Checker:
             node_types=self._node_types,
             evidence=self._evidence,
             member_evidence_bases=self._member_evidence_bases,
+            implied_constraints=self.implied_constraints,
             warnings=tuple(warnings),
             type_env=self._env,
             function_signatures=self._env.all_function_signatures(),
@@ -8202,15 +8281,31 @@ class _ModuleBodies:
             self.checker.initialized_result()
 
 
-def _complete_import_scc(bodies: Sequence[_ModuleBodies]) -> None:
-    """Complete what an import SCC's bodies record only jointly, before any is finalized."""
+def _complete_import_scc(
+    bodies: Sequence[_ModuleBodies], constraints: dict[int, tuple[ImpliedEv, ...]]
+) -> None:
+    """Complete what an import SCC's bodies record only jointly, before any is finalized.
+
+    *constraints* holds the hidden entries of every already final function, and gains the
+    SCC's.
+    """
+    checkers = [module_bodies.checker for module_bodies in bodies]
+    complete_implied(checkers, constraints)
+    for checker in checkers:
+        checker.implied_constraints = {
+            decl: constraints[decl] for decl in checker.need_nodes if decl in constraints
+        }
+        checker.env.implied_constraints.update(checker.implied_constraints)
 
 
-def _finalize_import_scc(pending: Iterable[_ModuleBodies]) -> list[CheckedModule]:
+def _finalize_import_scc(
+    pending: Iterable[_ModuleBodies], constraints: dict[int, tuple[ImpliedEv, ...]]
+) -> list[CheckedModule]:
     """Finalize an import SCC's modules, drawing all of *pending*'s bodies first.
 
     *pending* checks each module's bodies as it is drawn, in dependency order.
     A failing body does not preempt an earlier module's initialization error.
+    *constraints* is as for :func:`_complete_import_scc`.
     """
     bodies: list[_ModuleBodies] = []
     try:
@@ -8220,7 +8315,7 @@ def _finalize_import_scc(pending: Iterable[_ModuleBodies]) -> list[CheckedModule
         for module_bodies in bodies:
             module_bodies.check_initialization()
         raise
-    _complete_import_scc(bodies)
+    _complete_import_scc(bodies, constraints)
     return [module_bodies.finalize() for module_bodies in bodies]
 
 

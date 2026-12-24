@@ -1,0 +1,46 @@
+# A generic function that shows a value, directly or through calls, uses the instance of the
+# type it is called with, at any depth.
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+record Holder[T]
+  value: T
+
+def Holder::describe[T](self) -> text = "holds " ++ shown(self.value)
+
+def shown[T](x: T) -> text = show(x)
+def twice[T](x: T) = shown(x) ++ ", " ++ shown(x)
+def pair[A, B](a: A, b: B) -> text = shown(b) ++ " before " ++ shown(a)
+
+# Mutual recursion: the need of one reaches the other, whichever is declared first.
+def even-step[T](x: T, n: int) -> text = if n == 0 => show(x) else => odd-step(x, n - 1)
+def odd-step[T](x: T, n: int) -> text = even-step(x, n)
+
+# Polymorphic recursion: each level shows at a bigger type.
+def deepen[T](x: T, n: int) -> text = if n == 0 => show(x) else => deepen([x], n - 1)
+
+# A need arising from the elements of a compound type.
+def all-of[T](xs: array[T]) -> text = show(xs)
+def all-twice[T](xs: array[T]) -> text = all-of(xs) ++ all-of([xs])
+
+# A written entry, then a hidden one for the other parameter.
+def mixed[A, B]{Show[B]}(a: A, b: B) -> text = show(a) ++ "/" ++ show(b)
+def through-mixed[A, B](a: A, b: B) -> text = mixed(a, b)
+
+program def main() -> unit =
+  let c = Celsius(21)
+  print(shown(c))
+  print(shown(7))
+  print(shown("plain"))
+  print(twice(c))
+  print(pair(c, Celsius(5)))
+  print(even-step(c, 3))
+  print(deepen(1, 2))
+  print(all-twice([1, 2]))
+  print(through-mixed(c, c))
+  print(Holder(c).describe())
+  print(Holder::describe(Holder(c)))
+  print(shown::[Celsius](c))

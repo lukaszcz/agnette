@@ -552,7 +552,7 @@ def _derives(
     Even phantom arguments' variables must be ``Decodable``, and the schema must be finite.
     """
     if kind.implied:
-        return not isinstance(argument, TypeVarType) or derives_unconstrained_variable(kind)
+        return True
     if kind is BuiltinTrait.DECODABLE:
         if isinstance(argument, UnitType):
             return True
@@ -565,14 +565,6 @@ def _derives(
             and table.has_finite_schema(argument)
         )
     )
-
-
-def derives_unconstrained_variable(kind: BuiltinTrait) -> bool:
-    """Whether *kind* is derived for a type variable that no given constrains.
-
-    It is for ``Show``: generic code renders such a value the derived way.
-    """
-    return kind is BuiltinTrait.SHOW
 
 
 def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:

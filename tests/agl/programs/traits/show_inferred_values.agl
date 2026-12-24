@@ -1,0 +1,66 @@
+# Function values, partial applications, bound methods, lambdas and default arguments of a
+# generic function that shows values carry its caller's `Show`.
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+record Holder[T]
+  value: T
+
+def Holder::describe[T](self, prefix: text) -> text = prefix ++ show(self.value)
+
+def shown[T](x: T) -> text = show(x)
+def tagged[T](tag: text, x: T) -> text = tag ++ show(x)
+def apply[T](f: (T) -> text, x: T) -> text = f(x)
+
+def by-value[T](x: T) -> text = apply(shown, x)
+
+def as-value[T](x: T) -> text =
+  let f: (T) -> text = shown
+  f(x)
+
+def partially[T](x: T) -> text = apply(tagged("part ", ?), x)
+
+def bound[T](x: T) -> text =
+  let describe = Holder(x).describe
+  describe("bound ")
+
+def method-partial[T](x: T) -> text =
+  let describe = Holder(x).describe(?)
+  describe("held ")
+
+def by-lambda[T](x: T) -> text = apply(fn(y: T) => show(y), x)
+
+def nested-lambda[T](x: T) -> text =
+  let outer = fn() => fn() => shown(x)
+  outer()()
+
+# A default runs in the callee, so what it shows is a need of the function.
+def labelled[T](x: T, label: text = show(x)) -> text = "label " ++ label
+
+def over-default[T](x: T) -> text = labelled(x)
+
+# `::{…}` supplies the written entry; the hidden one follows it.
+def written[A, B]{Show[B]}(a: A, b: B) -> text = show(a) ++ "/" ++ show(b)
+
+def chosen[T](x: T) -> text =
+  let loud: Show[Celsius] = Show(show = fn(self) => "LOUD")
+  let f = written::[T, Celsius]::{loud}
+  f(x, Celsius(0))
+
+program def main() -> unit =
+  let c = Celsius(21)
+  print(by-value(c))
+  print(as-value(c))
+  print(partially(c))
+  print(bound(c))
+  print(method-partial(c))
+  print(by-lambda(c))
+  print(nested-lambda(c))
+  print(labelled(c))
+  print(over-default(c))
+  print(chosen(c))
+  let f: (Celsius) -> text = shown
+  print(f(c))

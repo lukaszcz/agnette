@@ -532,7 +532,7 @@ def check_resolved(
             candidate_records=records,
             declaration_spans=spans,
         )
-    (checked,) = _finalize_import_scc((bodies,))
+    (checked,) = _finalize_import_scc((bodies,), {})
     checked.type_env.assert_shared_tables_closed()
     return checked
 

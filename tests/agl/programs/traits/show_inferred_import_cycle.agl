@@ -1,0 +1,16 @@
+# Needs cross the modules of an import cycle.
+import cyc/a::*
+import cyc/b::*
+
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+def shown[T](x: T) -> text = show-b(x, 0)
+
+program def main() -> unit =
+  print(shown(Celsius(3)))
+  print(show-a(Celsius(4), 1))
+  print(show-a([1], 2))

@@ -107,6 +107,7 @@ from agnette.agl.scope.program import ResolvedProgram, Speller, TopLevelSpeller
 from agnette.agl.scope.symbols import DeclarationKey, ModuleResolution, ScopePath
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.analyses import compute_uninhabited, uninhabitable_message
+from agnette.agl.semantics.evidence import ImpliedEv
 from agnette.agl.semantics.persistent import PersistentDict
 from agnette.agl.semantics.type_table import (
     DeclId,
@@ -1765,6 +1766,14 @@ def check_program(
     reused_modules: set[ModuleId] = set()
     sealed_modules: set[ModuleId] = set()
 
+    # The hidden entries of every final function: a session's and reused modules', then
+    # those each import SCC infers.
+    implied: dict[int, tuple[ImpliedEv, ...]] = (
+        {} if entry_seed_env is None else dict(entry_seed_env.implied_constraints)
+    )
+    for retained in cached_checked_modules.values():
+        implied.update(retained.implied_constraints)
+
     def check_bodies(mid: ModuleId) -> _ModuleBodies:
         env = module_envs[mid]
         # The journal starts immediately before the module's own body check, once
@@ -1800,7 +1809,7 @@ def check_program(
                 checked_modules[mid] = cached.rehydrate(resolved.modules[mid], module_envs[mid])
             else:
                 fresh.append(mid)
-        for cp in _finalize_import_scc(check_bodies(mid) for mid in fresh):
+        for cp in _finalize_import_scc((check_bodies(mid) for mid in fresh), implied):
             mid = cp.module_id
             rmod = resolved.modules[mid]
             sealed_modules.add(mid)

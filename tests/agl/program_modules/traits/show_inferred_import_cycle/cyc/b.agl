@@ -1,0 +1,3 @@
+import cyc/a::*
+
+def show-b[T](x: T, n: int) -> text = if n == 0 => "b:" ++ show-a(x, 0) else => show-a(x, n - 1)

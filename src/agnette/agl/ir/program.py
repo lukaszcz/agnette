@@ -302,6 +302,8 @@ class ExternFunctionBody:
                           leading parameters, so defaults can read them. Value occurrences
                           with evidence eta-expand around a direct call, so the raw closure
                           is never loaded or called indirectly.
+    ``hidden_count``    — how many of those, the last ones, only defaults read: the
+                          companion does not receive them.
     ``result``          — the declared return type, with its type-variable leaves numbered in
                           order of first occurrence; the self-validation return check reads it.
     ``result_display``  — the display term of ``result``, which names a mismatch.
@@ -318,6 +320,7 @@ class ExternFunctionBody:
     result_display: TypeTerm
     result_leaves: tuple[int | None, ...]
     callables: tuple[EvidenceCallable, ...] = ()
+    hidden_count: int = 0
 
 
 FunctionImpl = IrFunctionBody | ExternFunctionBody

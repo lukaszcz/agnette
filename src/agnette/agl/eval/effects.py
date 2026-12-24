@@ -325,6 +325,9 @@ class EffectHandlers:
                     function_id=adapted.closure.function_id,
                     captures=((capture.symbol, args[adapted.operand]),),
                 )
+        received = extern.evidence_count - extern.hidden_count
+        if extern.hidden_count:
+            args = (*args[:received], *args[extern.evidence_count :])
         from agnette.agl.runtime.host_agents import HostAgentServices, active_agent_services
 
         with (
@@ -354,7 +357,7 @@ class EffectHandlers:
                     resolve_span=self._ctx._user_site,
                     effect_policy=self._ctx._host.policy,
                 ),
-                accepts_descriptors=extern.evidence_count > 0,
+                accepts_descriptors=received > 0,
                 returns=self._expected_return(extern, args) if self_validation_enabled() else None,
                 shapes=self._ctx._program.nominal_shapes,
             )

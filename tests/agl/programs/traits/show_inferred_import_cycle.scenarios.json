@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {
+      "name": "needs_cross_an_import_cycle",
+      "module_roots": ["program_modules/traits/show_inferred_import_cycle"],
+      "expect": {"stdout": "b:a:3 C\nb:a:4 C\na:[1]\n"}
+    }
+  ]
+}
