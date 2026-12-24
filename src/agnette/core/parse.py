@@ -6,9 +6,9 @@ import decimal
 import re
 from threading import TIMEOUT_MAX
 
-from agnette.util.decimal import AGL_DECIMAL_CONTEXT
+from agnette.util.decimal import AGL_DECIMAL_CONTEXT, decimal_in_range
 
-_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
+_UNIT_SECONDS = {"m": 60, "h": 3600}
 _TOO_LONG = "duration is too long"
 
 
@@ -44,10 +44,11 @@ class InvalidTimeoutError(ValueError):
 
 
 def read_duration(value: str) -> decimal.Decimal:
-    """Read a duration as its exact number of seconds, in AgL's decimal context.
+    """Read a duration as its number of seconds.
 
     Supports plain numbers (treated as seconds) and durations with
-    suffixes: ``s`` (seconds), ``m`` (minutes), ``h`` (hours).
+    suffixes: ``s`` (seconds), ``m`` (minutes), ``h`` (hours). Seconds are the number
+    exactly as written; minutes and hours are converted in AgL's decimal context.
 
     Examples::
 
@@ -57,7 +58,8 @@ def read_duration(value: str) -> decimal.Decimal:
         read_duration("2h")    -> Decimal("7200")
 
     Raises:
-        InvalidTimeoutError: *value* is not such text, or its seconds overflow.
+        InvalidTimeoutError: *value* is not such text, or its seconds are outside the AgL
+            decimal range.
     """
     match = re.fullmatch(r"(\d+(?:\.\d+)?)(s|m|h)?", value.strip())
     if match is None:
@@ -65,9 +67,15 @@ def read_duration(value: str) -> decimal.Decimal:
             value,
             "expected a number of seconds, or a number with unit s, m or h, such as 30, 10m or 2h",
         )
-    unit: str = match.group(2) or "s"
+    amount = decimal.Decimal(match.group(1))
+    factor = _UNIT_SECONDS.get(match.group(2))
+    if factor is None:
+        if not decimal_in_range(amount):
+            problem = _TOO_LONG if amount > 1 else "duration is too small"
+            raise InvalidTimeoutError(value, problem)
+        return amount
     try:
-        return AGL_DECIMAL_CONTEXT.multiply(decimal.Decimal(match.group(1)), _UNIT_SECONDS[unit])
+        return AGL_DECIMAL_CONTEXT.multiply(amount, factor)
     except decimal.Overflow as exc:
         raise InvalidTimeoutError(value, _TOO_LONG) from exc
 
