@@ -361,6 +361,11 @@ class TestAliasHeads:
         assert aliased is not None and same_identity(aliased["A"], name)
         assert mixed is not None and same_identity(mixed["A"], IntType())
 
+    def test_a_repeated_variable_takes_one_structure(self) -> None:
+        head = _head(DictType(A, A))
+
+        assert match_head(head, ("A",), _head(DictType(IntType(), TextType()))) is None
+
     def test_a_goal_never_gains_an_alias(self) -> None:
         name = _named("Name", IntType())
 

@@ -432,7 +432,7 @@ def entailed_entries(
     entries: dict[DeclId, list[int]] = {}
     for index, constraint in enumerate(constraints):
         entries.setdefault(constraint.trait.decl_id, []).append(index)
-    if len(entries) < 2:
+    if len(constraints) < 2:
         return ()
 
     definitions = table.traits_by_id()
