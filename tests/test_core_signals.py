@@ -167,6 +167,7 @@ def _assert_holds_only_handled(mask: set[signal.Signals]) -> None:
     assert not {signal.SIGQUIT, signal.SIGTSTP} & mask
 
 
+@pytest.mark.usefixtures("default_sigint")
 def test_only_signals_with_a_python_handler_are_held() -> None:
     """A default disposition runs no Python code: holding it only takes Ctrl-\\ or Ctrl-Z away."""
     masks: list[set[signal.Signals]] = []
@@ -188,6 +189,7 @@ def test_only_signals_with_a_python_handler_are_held() -> None:
         _assert_holds_only_handled(mask)
 
 
+@pytest.mark.usefixtures("default_sigint")
 def test_a_signal_free_thread_takes_no_handled_signal() -> None:
     masks: list[set[signal.Signals]] = []
     with _default_dispositions():
@@ -228,6 +230,7 @@ def test_held_signals_are_released_if_a_handler_raises_as_they_are_blocked() -> 
     assert _USR1 not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
 
 
+@pytest.mark.usefixtures("default_sigint")
 def test_the_wakeup_pipe_is_released_if_a_handler_raises_as_a_poll_holds_signals_again() -> None:
     fds = open_fd_count()
     with (

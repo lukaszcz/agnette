@@ -76,6 +76,7 @@ def test_reading_an_entry_keeps_it_alive(cache: Path) -> None:
 def test_a_recently_used_entry_is_served_without_a_timestamp_update(cache: Path) -> None:
     entry, identity = artifact_entry(b"recent", "ir")
     write_payload(entry, identity, b"payload")
+    _settle()
     _age(entry, 60)
     before = entry.stat().st_mtime_ns
     assert read_payload(entry, identity) == b"payload"
@@ -181,14 +182,15 @@ def test_a_prune_does_not_block_the_writer(cache: Path, monkeypatch: pytest.Monk
     _settle()
 
 
+@pytest.mark.usefixtures("default_sigint")
 def test_the_prune_takes_no_signal(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A signal it took would run a handler in the main thread even where that holds them."""
     masks: list[set[signal.Signals]] = []
     real_scandir = os.scandir
 
     def scandir(path: Path) -> Iterator[os.DirEntry[str]]:
-        # Only the prune's: the main thread scans too, e.g. for the compiler digest's metadata.
-        if threading.current_thread() is not threading.main_thread():
+        # Not the scans of the main thread or of another test's prune still running.
+        if path == cache:
             masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, []))
         return real_scandir(path)
 
