@@ -3186,11 +3186,10 @@ class TestBuiltinAgentMethodSelection:
 
 class TestExec:
     def test_exec_text_default(self) -> None:
-        # exec without annotation → ExecResult (structured) form by default
         r = resolve_and_check_repl_entry('let x = exec("ls")\nx')
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
-        assert decodable_targets(r)[decl.value.node_id] == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[decl.value.node_id] == TextType()
 
     def test_exec_with_text_annotation(self) -> None:
         r = resolve_and_check_repl_entry('let x: text = exec("ls")\nx')
@@ -3234,13 +3233,18 @@ class TestExec:
     def test_exec_accepts_zero_retries(self) -> None:
         resolve_and_check_repl_entry('let n: int = exec("ls", parse-error-retries = 0)\nn')
 
+    def test_unannotated_exec_follows_the_text_target_option_rules(self) -> None:
+        r = resolve_and_check_repl_entry('let x = exec("ls", parse-error-retries = 0)\nx')
+        assert [w.warning_name for w in r.warnings] == ["noop-parse-retries"]
+        reject_at('let x = exec("ls", strict-json = true)\nx', "strict-json = true")
+
     def test_exec_strict_json_without_json_raises(self) -> None:
         reject_at('let x: text = exec("ls", strict-json = true)\nx', "strict-json = true")
 
     def test_exec_structured_parse_option_diagnostic_targets_the_argument(self) -> None:
-        # A default (structured ExecResult) exec rejects parse-shaping options,
-        # underlining the offending argument rather than the whole call.
-        src = 'let r = exec("ls", format = "text")\nr'
+        # A structured exec rejects parse-shaping options, underlining the
+        # offending argument rather than the whole call.
+        src = 'let r: ExecResult = exec("ls", format = "text")\nr'
         err = reject_type(src)
         assert err.span is not None
         fragment = src[err.span.start_offset : err.span.end_offset]
@@ -3364,7 +3368,7 @@ class TestVerbatimLiteralTypingParity:
             pytest.param(
                 "let result = exec $ true\nresult",
                 'let result = exec("true")\nresult',
-                "ExecResult",
+                TextType(),
                 id="exec",
             ),
             pytest.param(
@@ -9111,7 +9115,7 @@ class TestFieldAnnotationTypes:
 
     def test_record_field_of_builtin_record_type(self) -> None:
         r = resolve_and_check_repl_entry(
-            'record Wrapper\n  result: ExecResult\nlet x = exec("ls")\nWrapper(result = x)'
+            'record Wrapper\n  result: ExecResult\nlet x = exec::[ExecResult]("ls")\nWrapper(result = x)'
         )
         fields = _constructed_record_fields(r, r.resolved.program.body.items[2].node_id)
         result_field = fields["result"]
@@ -10344,22 +10348,22 @@ class TestExecSandbox:
 
 
 class TestExecStructured:
-    def test_exec_no_annotation_targets_exec_result(self) -> None:
+    def test_exec_no_annotation_targets_text(self) -> None:
         r = resolve_and_check_repl_entry('exec("ls")')
-        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_exec_exec_result_annotation_targets_exec_result(self) -> None:
         r = resolve_and_check_repl_entry('let x: ExecResult = exec("ls")\nx')
         assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
 
     def test_exec_structured_format_rejected(self) -> None:
-        reject_at('exec("ls", format = "json")', 'format = "json"')
+        reject_at('exec::[ExecResult]("ls", format = "json")', 'format = "json"')
 
     def test_exec_structured_strict_json_rejected(self) -> None:
-        reject_at('exec("ls", strict-json = true)', "strict-json = true")
+        reject_at('exec::[ExecResult]("ls", strict-json = true)', "strict-json = true")
 
     def test_exec_structured_parse_error_retries_rejected(self) -> None:
-        reject_at('exec("ls", parse-error-retries = 0)', "parse-error-retries = 0")
+        reject_at('exec::[ExecResult]("ls", parse-error-retries = 0)', "parse-error-retries = 0")
 
 
 # ---------------------------------------------------------------------------
@@ -11175,23 +11179,14 @@ class TestGenerics:
             "def identity[T](value: T) -> T = value\nlet run = identity(exec)\nrun"
         )
         result = checked.resolved.program.body.items[-1]
-        exec_result = checked.type_env.type_table.builtin_declaration("ExecResult")
-        assert exec_result is not None
-        assert checked.node_types[result.node_id] == FunctionType(
-            (TextType(),), exec_result.handle()
-        )
+        assert checked.node_types[result.node_id] == FunctionType((TextType(),), TextType())
 
     @pytest.mark.parametrize("body", ("ask", "exec"))
     def test_d3_builtin_defaults_contribute_function_return_evidence(self, body: str) -> None:
         checked = resolve_and_check_repl_entry(f"def operation() = {body}\noperation")
         result = checked.resolved.program.body.items[-1]
-        expected_result: Type = TextType()
-        if body == "exec":
-            contract = checked.type_env.type_table.builtin_declaration("ExecResult")
-            assert contract is not None
-            expected_result = contract.handle()
         assert checked.node_types[result.node_id] == FunctionType(
-            (), FunctionType((TextType(),), expected_result)
+            (), FunctionType((TextType(),), TextType())
         )
 
     def test_d3_bound_builtin_default_contributes_function_return_evidence(self) -> None:
@@ -11220,8 +11215,12 @@ class TestGenerics:
             FunctionType((TextType(),), IntType())
         )
 
-    def test_d3_conflicting_builtin_value_defaults_are_rejected(self) -> None:
-        reject_type("let values = [ask, exec]\nvalues")
+    def test_d3_ask_and_exec_values_share_one_default_type(self) -> None:
+        checked = resolve_and_check_repl_entry("let values = [ask, exec]\nvalues")
+        result = checked.resolved.program.body.items[-1]
+        assert checked.node_types[result.node_id] == ArrayType(
+            FunctionType((TextType(),), TextType())
+        )
 
     def test_d3_ask_value_uses_later_generic_context(self) -> None:
         checked = resolve_and_check_repl_entry(
@@ -13894,15 +13893,14 @@ class TestBuiltinCallInGenericSlot:
 
     Such a call's own ``expected`` type is the slot's still-open solver
     variable (no annotation or sibling argument has pinned it yet). A bare
-    unresolved variable gets the call's documented default (``text`` for
-    ``ask``, ``ExecResult`` for ``exec``) registered as a region-close
-    fallback, applied only if nothing else pins the slot first.
+    unresolved variable gets the call's documented default (``text``)
+    registered as a region-close fallback, applied only if nothing else pins the slot first.
     """
 
     def test_pipe_into_print_exec(self) -> None:
         r = resolve_and_check_repl_entry('print <| exec "echo hi"')
         node_id = _sole_evidence_node_id(r)
-        assert decodable_targets(r)[node_id] == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[node_id] == TextType()
 
     def test_pipe_into_print_ask(self) -> None:
         r = resolve_and_check_repl_entry('print <| ask "hi"')
@@ -13910,11 +13908,11 @@ class TestBuiltinCallInGenericSlot:
 
     def test_forward_pipe_exec_into_print(self) -> None:
         r = resolve_and_check_repl_entry('exec "echo hi" |> print')
-        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_generic_function_argument_exec(self) -> None:
         r = resolve_and_check_repl_entry('def id[A](x: A) -> A = x\nid(exec "echo hi")')
-        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_catch_all_case_leaves_exec_default_open_for_array_element(self) -> None:
         r = resolve_and_check_repl_entry(
@@ -13947,7 +13945,7 @@ class TestBuiltinCallInGenericSlot:
             'def id[A](x: A) -> A = x\ncase id(exec "echo hi") of | _ as n => n'
         )
         case = r.resolved.program.body.items[-1]
-        default = _expected_type(r, "ExecResult")
+        default = TextType()
         assert r.node_types[case.node_id] == default
         assert decodable_targets(r)[_sole_evidence_node_id(r)] == default
 
@@ -13957,7 +13955,7 @@ class TestBuiltinCallInGenericSlot:
 
     def test_constructor_argument_exec(self) -> None:
         r = resolve_and_check_repl_entry('Some(exec "echo hi")')
-        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_annotated_binder_through_generic_still_infers_annotation(self) -> None:
         """A concrete binder annotation still wins over the builtin default (no regression)."""
@@ -13969,28 +13967,21 @@ class TestBuiltinCallInGenericSlot:
     def test_higher_order_apply_print_exec(self) -> None:
         src = 'def apply[A, B](f: (A) -> B, x: A) -> B = f(x)\napply(print, exec "echo hi")'
         r = resolve_and_check_repl_entry(src)
-        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_dollar_verbatim_exec_in_generic_slot(self) -> None:
         r = resolve_and_check_repl_entry("print <| exec $ echo hi")
-        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_dollar_verbatim_session_ask_in_generic_slot(self) -> None:
         src = "let s = Session::default()\nprint <| s.ask $ hi"
         r = resolve_and_check_repl_entry(src)
         assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
-    def test_conflicting_defaults_on_shared_generic_slot_is_a_type_error(self) -> None:
-        """ask's text default and exec's ExecResult default can't share one variable.
-
-        The primary error span points at the second (conflicting) call, ``exec
-        "y"``, not at the enclosing ``f(...)`` call.
-        """
-        source = 'def f[A](a: A, b: A) -> unit = ()\nf(ask "x", exec "y")'
-        err = reject_type(source)
-        assert isinstance(err, AglTypeError)
-        assert err.span is not None
-        assert source[err.span.start_offset : err.span.end_offset] == 'exec "y"'
+    def test_ask_and_exec_defaults_agree_on_a_shared_generic_slot(self) -> None:
+        r = resolve_and_check_repl_entry('def f[A](a: A, b: A) -> unit = ()\nf(ask "x", exec "y")')
+        assert len(decodable_targets(r)) == 2
+        assert set(decodable_targets(r).values()) == {TextType()}
 
     def test_sibling_argument_overrides_default(self) -> None:
         """A sibling argument sharing the generic slot pins the type before defaults apply."""
@@ -14011,7 +14002,7 @@ class TestBuiltinCallInGenericSlot:
             "g(0)"
         )
         r = resolve_and_check_repl_entry(src)
-        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
     def test_explicit_type_argument_through_generic_slot(self) -> None:
         """An explicit ``::[T]`` on the builtin call itself overrides the generic default."""
@@ -14038,25 +14029,8 @@ class TestBuiltinCallInGenericSlot:
         call = r.resolved.program.body.items[-1]
         assert r.node_types[call.node_id] == DecimalType()
 
-    def test_if_branches_with_conflicting_defaults_in_generic_slot_is_a_type_error(self) -> None:
-        """exec's and ask's defaults can't share the if-expression's single result slot."""
-        err = reject_type(
+    def test_if_branches_with_ask_and_exec_share_the_default(self) -> None:
+        r = resolve_and_check_repl_entry(
             'def id[A](x: A) -> A = x\nlet b = true\nid(if b => exec "a" else => ask "b")'
         )
-        assert isinstance(err, AglTypeError)
-
-    def test_conflicting_default_note_points_at_the_first_applied_builtin_call(self) -> None:
-        """The related note names the builtin call whose default first fixed the slot.
-
-        Not the unrelated ``print`` value reference the call was piped through.
-        """
-        source = (
-            'def id[A](x: A) -> A = x\nlet b = true\nprint <| id(if b => exec "a" else => ask "b")'
-        )
-        err = reject_type(source)
-        assert isinstance(err, AglTypeError)
-        assert err.span is not None
-        assert source[err.span.start_offset : err.span.end_offset] == 'ask "b"'
-        assert len(err.related) == 1
-        _, related_span = err.related[0]
-        assert source[related_span.start_offset : related_span.end_offset] == 'exec "a"'
+        assert set(decodable_targets(r).values()) == {TextType()}

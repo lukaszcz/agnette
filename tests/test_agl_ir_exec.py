@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
 from agnette.core.process import CapturedOutput, ProcessCaptureResult
 from tests._agl_helpers import (
     agl_roots,
@@ -104,7 +105,6 @@ def test_text_exec_strips_trailing_newline(source: str) -> None:
     """exec() with text output strips a trailing newline, in call and verbatim-literal form."""
     commands = {"echo hello": _ok("hello\n")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hello")
 
@@ -119,7 +119,6 @@ def test_typed_exec_decodes_json_output() -> None:
     source = 'let n: int = exec("echo 42")\nn'
     commands = {"echo 42": _ok("42\n")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import IntValue
 
     assert ir["n"] == IntValue(42)
 
@@ -134,7 +133,6 @@ def test_structured_exec_returns_an_exec_result() -> None:
     source = 'let r: ExecResult = exec("exit 1")\nr'
     commands = {"exit 1": _fail(1, stdout="", stderr="error msg")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import IntValue, RecordValue
 
     assert isinstance(ir["r"], RecordValue)
     assert ir["r"].fields["exit-code"] == IntValue(1)
@@ -147,11 +145,84 @@ def test_structured_exec_returns_streams_as_is() -> None:
     source = 'let r: ExecResult = exec("cmd")\nr'
     commands = {"cmd": _fail(2, stdout="a\n\n", stderr="e\n")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import RecordValue, TextValue
 
     assert isinstance(ir["r"], RecordValue)
     assert ir["r"].fields["stdout"] == TextValue("a\n\n")
     assert ir["r"].fields["stderr"] == TextValue("e\n")
+
+
+# ---------------------------------------------------------------------------
+# An exec with no type from context is a text exec
+# ---------------------------------------------------------------------------
+
+_UNANNOTATED_EXECS = (
+    pytest.param('let result = exec("cmd")\nresult', id="let"),
+    pytest.param('var result = exec("cmd")\nresult', id="var"),
+    pytest.param('let run = exec\nlet result = run("cmd")\nresult', id="function_value"),
+    pytest.param('let result = "%{exec("cmd")}"\nresult', id="interpolation_hole"),
+    pytest.param('let result = exec("cmd").trim()\nresult', id="member_receiver"),
+)
+
+
+@pytest.mark.parametrize("source", _UNANNOTATED_EXECS)
+def test_unannotated_exec_returns_stdout_as_text(source: str) -> None:
+    ir = evaluate_ir_with_shell(source, {"cmd": _ok("out\n")})
+
+    assert ir["result"] == TextValue("out")
+
+
+@pytest.mark.parametrize(
+    "source",
+    (*_UNANNOTATED_EXECS, pytest.param('let _ = exec("cmd")\n()', id="wildcard_let")),
+)
+def test_unannotated_exec_raises_exec_error_on_nonzero_exit(source: str) -> None:
+    ir_exc = evaluate_ir_raises_with_shell(source, {"cmd": _fail(3)})
+
+    assert ir_exc.type_name == "ExecError"
+
+
+def test_unannotated_exec_failure_is_catchable() -> None:
+    source = """\
+let result = try
+  exec("cmd")
+catch ExecError as e =>
+  "exit %{e.exit-code}"
+result
+"""
+    ir = evaluate_ir_with_shell(source, {"cmd": _fail(3)})
+
+    assert ir["result"] == TextValue("exit 3")
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        pytest.param('let result: ExecResult = exec("cmd")\nresult', id="annotation"),
+        pytest.param('let result = exec::[ExecResult]("cmd")\nresult', id="type_argument"),
+        pytest.param(
+            'let run: text -> ExecResult = exec\nlet result = run("cmd")\nresult',
+            id="function_value",
+        ),
+        pytest.param(
+            'def take(r: ExecResult) -> ExecResult = r\nlet result = take(exec("cmd"))\nresult',
+            id="parameter",
+        ),
+        pytest.param(
+            'def run() -> ExecResult = exec("cmd")\nlet result = run()\nresult',
+            id="function_result",
+        ),
+        pytest.param(
+            'record Box\n  r: ExecResult\nlet result = Box(r = exec("cmd")).r\nresult',
+            id="field",
+        ),
+    ),
+)
+def test_exec_expected_as_exec_result_does_not_raise(source: str) -> None:
+    ir = evaluate_ir_with_shell(source, {"cmd": _fail(3)})
+
+    result = ir["result"]
+    assert isinstance(result, RecordValue)
+    assert result.fields["exit-code"] == IntValue(3)
 
 
 # ---------------------------------------------------------------------------
@@ -268,7 +339,6 @@ def test_retry_succeeds_after_unparseable_output() -> None:
     call_count[0] = 0
     ir_snap = completed_bindings(run_inline_ir_with_shell(source, fake_shell))
 
-    from agnette.agl.semantics.values import IntValue
 
     assert ir_snap["n"] == IntValue(99)
 
@@ -301,7 +371,6 @@ def test_retry_forwards_spawn_settings_on_every_attempt() -> None:
     )
     snapshot = completed_bindings(run_inline_ir_with_shell(source, fake_shell))
 
-    from agnette.agl.semantics.values import IntValue
 
     assert snapshot["n"] == IntValue(9)
     assert calls == [
@@ -367,7 +436,6 @@ def test_exec_inside_function() -> None:
     source = 'def get-output() -> text = exec("echo from_fn")\nlet result: text = get-output()\n()'
     commands = {"echo from_fn": _ok("from_fn\n")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("from_fn")
 
@@ -687,22 +755,19 @@ def test_timeout_with_invalid_bytes_elsewhere_still_raises_a_decode_note() -> No
 # default target end to end.
 
 
-def test_exec_in_a_generic_argument_slot_defaults_to_exec_result() -> None:
-    """``id(exec "…")`` infers ``ExecResult`` and executes it."""
+def test_exec_in_a_generic_argument_slot_defaults_to_text() -> None:
+    """``id(exec "…")`` infers ``text`` and executes it."""
     source = 'def id[A](x: A) -> A = x\nlet result = id(exec "echo hi")\nresult'
     commands = {"echo hi": _ok("hi\n")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import IntValue, RecordValue
 
-    assert isinstance(ir["result"], RecordValue)
-    assert ir["result"].fields["exit-code"] == IntValue(0)
+    assert ir["result"] == TextValue("hi")
 
 
 def test_ask_in_a_generic_argument_slot_defaults_to_text() -> None:
     """``id(ask "…")`` infers ``text`` and executes it."""
     source = 'def id[A](x: A) -> A = x\nlet result = id(ask "hi")\nresult'
     ir = evaluate_ir_with_agents(source, {}, default_responses=["hello"])
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hello")
 
@@ -732,7 +797,6 @@ def test_sandboxed_exec_wraps_argv_and_selects_profile_from_first_shell_word(
         argv_log=argv_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hi")
     assert len(argv_log) == 1
@@ -766,7 +830,6 @@ def test_sandboxed_exec_honours_run_config_memory_for_the_selected_profile(
         argv_log=argv_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("ok")
     argv = argv_log[0]
@@ -781,7 +844,6 @@ def test_unsandboxed_exec_never_requests_a_sandbox_context() -> None:
     source = 'let result: text = exec("echo hi")\nresult'
     commands = {"echo hi": _ok("hi\n")}
     ir = evaluate_ir_with_shell(source, commands, get_sandbox_context=unavailable_sandbox_context)
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hi")
 
@@ -880,7 +942,6 @@ def test_sandboxed_exec_retry_reprepares_the_sandbox_on_every_attempt(
             source, fake_shell, get_sandbox_context=session_sandbox_context(home)
         )
     )
-    from agnette.agl.semantics.values import IntValue
 
     assert ir["n"] == IntValue(99)
     assert len(argv_log) == 2
@@ -913,7 +974,6 @@ def test_sandboxed_exec_structured_form_also_honours_sandbox(
         argv_log=argv_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import IntValue, RecordValue
 
     assert isinstance(ir["r"], RecordValue)
     assert ir["r"].fields["exit-code"] == IntValue(0)
@@ -953,7 +1013,6 @@ def test_sandboxed_exec_forwards_prepared_env_cwd_and_interrupt_cleanup_cmd(
         call_log=call_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hi")
     assert len(call_log) == 1
@@ -999,7 +1058,6 @@ def test_sandboxed_exec_cwd_never_selects_sandbox_settings(
         call_log=call_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hi")
     argv = argv_log[0]

@@ -51,7 +51,7 @@ body must have type `unit` — an else-less `if` is for effects:
 
 ```agl
 program def main() -> unit =
-  let res = exec "make test"
+  let res: ExecResult = exec "make test"
   if res.exit-code != 0 =>
     print "command failed: %{res.stderr}"
 ```

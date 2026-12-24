@@ -377,8 +377,8 @@ the declaring enum's: `Some(1).map(f)` is `Option::map`. Annotate the value
 
 ### `ExecResult`
 
-The record an unannotated `exec` returns, with the command's output, exit
-code, and timeout status ([Shell execution](shell-execution.md)).
+The record an `exec` expected to return it yields, with the command's output,
+exit code, and timeout status ([Shell execution](shell-execution.md)).
 
 ### `Agent`
 
@@ -1330,7 +1330,7 @@ default standard library cannot redeclare one at the same path ([Builtin
 declarations](scopes.md#builtin-declarations)).
 
 A builtin type declaration also names the type of the values the host
-produces under that name: an unannotated `exec` returns the program's
+produces under that name: a structured `exec` returns the program's
 `ExecResult`, `ask-request` builds its `AgentRequest`, and a built-in
 exception the host raises is its `builtin exception` of that name. Such a
 value carries that declaration's path, so it renders under it and a `catch`

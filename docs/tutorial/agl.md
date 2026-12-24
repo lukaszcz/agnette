@@ -13,7 +13,7 @@ Save this as `check.agl`:
 ```agl
 program def main() -> unit =
   let project: text = exec $ uv version
-  let tests = exec $ uv run pytest -q
+  let tests: ExecResult = exec $ uv run pytest -q
   if tests.exit-code == 0 =>
     print "%{project}: tests pass"
   else =>
@@ -55,8 +55,8 @@ The two `exec` calls above behave differently because their results have differe
 
 | Expected type | `exec` returns | A nonzero exit |
 |---|---|---|
-| none, or `ExecResult` | a record with `stdout`, `stderr`, and `exit-code` | is data: check `exit-code` |
-| `text` | stdout, without its trailing newline | raises `ExecError` |
+| `ExecResult` | a record with `stdout`, `stderr`, and `exit-code` | is data: check `exit-code` |
+| `text`, also when nothing says otherwise | stdout, without its trailing newline | raises `ExecError` |
 | any other type | stdout parsed as JSON and validated against the type | raises `ExecError` |
 | `unit`: the result is not used | nothing | raises `ExecError` |
 
@@ -78,7 +78,7 @@ needs quoting. `%!{expr}` inserts it as one quoted shell word, whatever it conta
 
 ```agl
 program def main(file: path) -> unit =
-  let report = exec $ uv run linkcheck %!{file}
+  let report: ExecResult = exec $ uv run linkcheck %!{file}
   print report.stdout
 ```
 
@@ -111,7 +111,7 @@ import std/git
 
 program def main() -> unit =
   let pages = git::files().select(.ends-with(".md"))
-  let report = exec $ uv run linkcheck %{shell-join(pages)}
+  let report: ExecResult = exec $ uv run linkcheck %{shell-join(pages)}
   if report.exit-code == 0 =>
     print "No broken links in %{pages.size()} files."
   else =>

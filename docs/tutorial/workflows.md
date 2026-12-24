@@ -20,7 +20,7 @@ program def main(
   @doc("Fix attempts before giving up.")
   max-rounds: int = 3
 ) -> unit =
-  var tests = exec test-command
+  var tests: ExecResult = exec test-command
   for round in 1 to max-rounds while tests.exit-code != 0 do
     let outcome: Outcome = ask """
       `%{test-command}` fails. Fix the code, not the tests.

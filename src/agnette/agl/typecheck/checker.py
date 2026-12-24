@@ -833,7 +833,7 @@ class _InferenceRegion:
     finalization_obligations: list[_PendingFinalization]
     added_side_table_keys: dict[str, set[int]] = field(default_factory=dict)
     warnings_start: int = 0
-    builtin_defaults: list[tuple[InferenceVarType, Type, SourceSpan, str]] = field(
+    builtin_defaults: list[tuple[InferenceVarType, SourceSpan, str]] = field(
         default_factory=list
     )
     operator_values: list[tuple[OperatorRef, FunctionType]] = field(default_factory=list)
@@ -2528,7 +2528,7 @@ class _Checker:
     def _apply_builtin_defaults(
         self, region: _InferenceRegion, only: frozenset[InferenceVarType] | None = None
     ) -> None:
-        """Apply builtin defaults to variables no constraint has pinned.
+        """Apply the ``text`` default of ``ask``/``exec`` to variables no constraint has pinned.
 
         With *only*, restricted to those variables. A variable already bound to a partially
         resolved type keeps it; the region-close requirements report what remains unresolved.
@@ -2539,10 +2539,10 @@ class _Checker:
             if isinstance(variable := region.engine.zonk(item[0]), InferenceVarType)
             and (only is None or variable in only)
         )
-        for variable, default, span, subject in pending:
+        for variable, span, subject in pending:
             region.engine.unify(
                 variable,
-                default,
+                TextType(),
                 region.engine.origin(span, role=ConstraintRole.BUILTIN_DEFAULT, subject=subject),
             )
 
@@ -2597,11 +2597,11 @@ class _Checker:
         return repr(typ)
 
     def _defer_builtin_default(
-        self, variable: InferenceVarType, default: Type, span: SourceSpan, subject: str
+        self, variable: InferenceVarType, span: SourceSpan, subject: str
     ) -> None:
-        """Register *default* as *variable*'s fallback, applied only if unsolved at region close."""
+        """Default *variable* to ``text`` if still unsolved at region close."""
         region = self._active_region()
-        region.builtin_defaults.append((variable, default, span, subject))
+        region.builtin_defaults.append((variable, span, subject))
 
     def _check_expr(self, expr: Expr, *, expected: Type | None) -> Type:
         """Infer/check an expression, finalizing its owning inference region."""
@@ -3205,9 +3205,7 @@ class _Checker:
 
         if isinstance(target, InferenceVarType):
             # Only an ask/exec result target is an inference variable.
-            self._defer_builtin_default(
-                target, self._builtins.default_target(cast(BuiltinKind, kind)), span, ref.name
-            )
+            self._defer_builtin_default(target, span, ref.name)
 
         concrete: FunctionType
         if signature.type_params:
@@ -3221,9 +3219,7 @@ class _Checker:
                 for type_param in signature.type_params:
                     variable = instantiation.variables[type_param]
                     if kind is BuiltinKind.ASK or kind is BuiltinKind.EXEC:
-                        self._defer_builtin_default(
-                            variable, self._builtins.default_target(kind), span, ref.name
-                        )
+                        self._defer_builtin_default(variable, span, ref.name)
                     engine.require_solved(
                         variable,
                         engine.origin(
@@ -6208,9 +6204,8 @@ class _Checker:
             return bound
 
         if required_only and method.is_builtin and method.name in {"ask", "ask-request"}:
-            default = self._builtins.default_target(BuiltinKind.ASK)
             for name in own_type_params:
-                self._defer_builtin_default(own_fresh[name], default, span, method.name)
+                self._defer_builtin_default(own_fresh[name], span, method.name)
         for name in own_type_params:
             engine.require_solved(
                 own_fresh[name],

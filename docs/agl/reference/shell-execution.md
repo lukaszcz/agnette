@@ -12,8 +12,8 @@ record PullRequest
   title: text
 
 program def main() -> unit =
-  let diff = exec "git diff --quiet"                           # ExecResult; nonzero exit is data
-  let branch: text = exec "git branch --show-current"          # stdout; raises on nonzero exit
+  let diff: ExecResult = exec "git diff --quiet"               # ExecResult; nonzero exit is data
+  let branch = exec "git branch --show-current"                # stdout; raises on nonzero exit
   let pr: PullRequest = exec "gh pr view --json number,title"  # stdout parsed as JSON
   exec "make build"                                            # unit; raises on nonzero exit
   let state = if diff.exit-code == 0 => "clean" else => "uncommitted changes"
@@ -22,8 +22,8 @@ program def main() -> unit =
 
 `exec` is a built-in call name ([Keywords](lexical-structure.md#keywords));
 it remains legal as a field or method name. Referenced without a call, it is
-a `text -> T` function value with default options, `T` defaulting to
-`ExecResult` ([Built-in functions](functions.md#built-in-functions)). A host
+a `text -> T` function value with default options, `T` defaulting to `text`
+([Built-in functions](functions.md#built-in-functions)). A host
 may statically disallow shell execution, in which case every `exec` call or
 value is a static error.
 
@@ -44,7 +44,7 @@ exec[T]{Decodable[T]}(
 ```
 
 `command` is positional-only and every option named-only. `T` defaults to
-`ExecResult`.
+`text`.
 See [Named parameters](#named-parameters) for the parsing options.
 
 - **`env`** is the complete environment of the shell; it replaces rather than
@@ -116,7 +116,7 @@ program def main(directory: text) -> unit =
       printf '%s\n' "$file"
     done
   print "Sources:\n%{sources}\nScripts:\n%{scripts}"
-  print <| exec::[text] $ date
+  print <| exec $ date
 ```
 
 ## Interpolation in shell templates
@@ -202,12 +202,12 @@ reached through a binding, a pipe, or an operator is not checked.
 
 `exec`'s behavior depends on its **target type**, determined from context as
 for `ask` ([Target types](agent-calls.md#target-types-types-as-contracts)),
-except that the default is `ExecResult` instead of `text`.
+the default being `text`.
 
 | Form | Target | Result | Nonzero exit | [Parsing options](#named-parameters) |
 | ---- | ------ | ------ | ------------ | ------------------------------------ |
-| [Structured](#structured-form-target-is-execresult) | `ExecResult` (the default) | the `ExecResult` record | data: branch on `exit-code` | rejected |
-| [Parsed](#parsed-form-any-other-non-unit-target) | any other non-`unit` type | stdout parsed into the target | raises `ExecError` | apply |
+| [Structured](#structured-form-target-is-execresult) | `ExecResult` | the `ExecResult` record | data: branch on `exit-code` | rejected |
+| [Parsed](#parsed-form-any-other-non-unit-target) | any other non-`unit` type; `text` is the default | stdout parsed into the target | raises `ExecError` | apply |
 | [Unit](#unit-form-target-is-unit) | `unit` | `()`; stdout is discarded | raises `ExecError` | rejected |
 
 In every form, a spawn failure, a sandbox preparation failure, and a timeout
@@ -222,15 +222,14 @@ type at runtime.
 
 ### Structured form — target is `ExecResult`
 
-Without an expected type (also as in `print <| exec "…"`; see [Built-in
-functions](functions.md#built-in-functions)) or with the annotation
-`ExecResult`, `exec` returns the
+Where the target is `ExecResult` (from an annotation, another expected type or
+`exec::[ExecResult]`), `exec` returns the
 [`ExecResult`](types.md#execresult) record (`stdout`, `exit-code`, `stderr`,
 `timed-out`). A **nonzero exit does not raise**; branch on `exit-code`:
 
 ```agl
 program def main() -> unit =
-  let res = exec "ls -la"
+  let res: ExecResult = exec "ls -la"
   print(res.stdout)
   if res.exit-code != 0 =>
     print("command failed: %{res.stderr}")
@@ -247,12 +246,14 @@ function compiled before such a declaration takes the parsed form afterwards.
 
 `exec` parses stdout into the target type (honouring `format`,
 `strict-json`, and `parse-error-retries`). A nonzero exit and unparseable
-output both raise `ExecError`:
+output both raise `ExecError`. Without an expected type (also as in
+`print <| exec "…"`; see [Built-in functions](functions.md#built-in-functions))
+the target is `text`:
 
 ```agl
 program def main() -> unit =
   let file = "README.md"
-  let out: text = exec "cat %!{file}"         # stdout verbatim
+  let out = exec "cat %!{file}"               # text: stdout verbatim
   let counts: dict[text, int] = exec(         # JSON parsed
     "compute-stats --json",
     parse-error-retries = 1,

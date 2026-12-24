@@ -293,8 +293,7 @@ to one another regardless of order, so they may be mutually recursive. See
 - With an annotation, the initializer is checked against the annotated type
   (`int → decimal` widening applies; see [Types](types.md)).
 - Without an annotation, the type is inferred from the initializer. **An
-  untyped `ask` defaults to `text`; an untyped `exec` defaults to
-  `ExecResult`**:
+  untyped `ask` or `exec` defaults to `text`**:
 
   ```agl
   program def main() -> unit =

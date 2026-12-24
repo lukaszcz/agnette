@@ -727,9 +727,8 @@ def request[T]{Decodable[T]}(agent: Agent, prompt: text) -> AgentRequest =
 
 - **The constraint is required.** Without it the target is an unsolved
   `Decodable[…]` goal, a static error.
-- **No default.** A constrained parameter is never defaulted: `ask` defaults
-  to `text` and `exec` to `ExecResult` only for an otherwise unconstrained
-  call-site target.
+- **No default.** A constrained parameter is never defaulted: `ask` and `exec`
+  default to `text` only for an otherwise unconstrained call-site target.
 - **Options.** Options that depend on the target are checked statically when
   it is concrete. For a target built from a constrained parameter, an option
   the instantiation does not accept raises `RangeError` at the call instead,

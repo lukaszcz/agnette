@@ -190,8 +190,7 @@ class BuiltinKind(enum.Enum):
     ``RENDER``
         ``render(expr)`` — renders a value to ``text``.
     ``EXEC``
-        ``exec(command, ...)`` — shell execution; yields ``ExecResult`` or
-        a context-typed value.
+        ``exec(command, ...)`` — shell execution; yields a context-typed value.
     ``ASK``
         ``ask(prompt, ...)`` — invokes an agent; yields a context-typed value.
     ``ASK_REQUEST``

@@ -301,12 +301,12 @@ program def main() -> unit =
 ```
 
 - **Type arguments.** A generic built-in value needs an expected function
-  type or explicit type arguments, except that an unconstrained `ask` value
-  defaults its result to `text`, like a direct `ask` call, and `ask-request`
-  its output contract to `text`; `exec` defaults to `ExecResult`.
+  type or explicit type arguments, except that unconstrained `ask` and `exec`
+  values default their result to `text`, like direct calls, and `ask-request`
+  its output contract to `text`.
 - **Unconstrained expectations.** For calls and values alike, an expectation
   that is a type parameter nothing else in the enclosing expression pins
-  counts as unconstrained: `print <| exec "date"` prints an `ExecResult`.
+  counts as unconstrained: `print <| exec "date"` prints the output text.
 - **Options.** To capture non-default options, wrap a direct call in a
   lambda.
 - **Methods.** Built-in methods produce receiver-capturing values, and

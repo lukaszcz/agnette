@@ -159,7 +159,7 @@ class BuiltinCheckCtx(HoleCheckCtx, Protocol):
     def _active_inference_engine(self) -> InferenceEngine: ...
 
     def _defer_builtin_default(
-        self, variable: InferenceVarType, default: Type, span: SourceSpan, subject: str
+        self, variable: InferenceVarType, span: SourceSpan, subject: str
     ) -> None: ...
 
     def _record_cast_spec(self, node_id: int, spec: CastSpec) -> None: ...
@@ -765,9 +765,7 @@ class BuiltinCallChecker:
         target_type: Type = (
             explicit
             if explicit is not None
-            else self._defaulted_contextual_target(
-                expected, self.default_target(BuiltinKind.ASK), node.span, "ask"
-            )
+            else self._defaulted_contextual_target(expected, node.span, "ask")
         )
         self._register_declared_bound(node, "ask", target_type, signature)
         self._register_ask_like_obligation(
@@ -986,9 +984,7 @@ class BuiltinCallChecker:
         target_type: Type = (
             explicit
             if explicit is not None
-            else self._defaulted_contextual_target(
-                expected, self.default_target(BuiltinKind.EXEC), node.span, "exec"
-            )
+            else self._defaulted_contextual_target(expected, node.span, "exec")
         )
         self._register_declared_bound(node, "exec", target_type, signature)
         command, named = self._bind_declared(node, "exec", signature)
@@ -1221,27 +1217,18 @@ class BuiltinCallChecker:
         self._ctx._record_explicit_builtin_target(node.node_id, resolved)
         return resolved
 
-    def default_target(self, kind: BuiltinKind) -> Type:
-        """The context-free default target for *kind*: ``text`` for ``ask``/``ask-request``,
-        ``ExecResult`` for ``exec``.
-
-        The single source of truth every direct-call and eta-expanded-value
-        default goes through, so the two forms can never drift apart.
-        """
-        return self.contract_type("ExecResult") if kind is BuiltinKind.EXEC else TextType()
-
     def _defaulted_contextual_target(
-        self, expected: Type | None, default: Type, span: SourceSpan, subject: str
+        self, expected: Type | None, span: SourceSpan, subject: str
     ) -> Type:
-        """Contextual ``ask``/``exec`` target: *default* without context; a bare unsolved
-        variable gets *default* registered as its region-close fallback; otherwise the
+        """Contextual ``ask``/``exec`` target: ``text`` without context; a bare unsolved
+        variable gets ``text`` registered as its region-close fallback; otherwise the
         zonked expected type.
         """
         if expected is None:
-            return default
+            return TextType()
         zonked = self._ctx._active_inference_engine().zonk(expected)
         if isinstance(zonked, InferenceVarType):
-            self._ctx._defer_builtin_default(zonked, default, span, subject)
+            self._ctx._defer_builtin_default(zonked, span, subject)
         return zonked
 
     # --- shared parse-option handling (ask / exec) ---

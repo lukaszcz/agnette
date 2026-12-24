@@ -134,7 +134,7 @@ directly; pipe the result instead of nesting another call after it:
 ```agl
 program def main() -> unit =
   let dir = "."
-  print <| exec::[text] $ printf '%s' %!{dir}
+  print <| exec $ printf '%s' %!{dir}
 ```
 
 [Shell execution](shell-execution.md) and [Agent calls](agent-calls.md) show
