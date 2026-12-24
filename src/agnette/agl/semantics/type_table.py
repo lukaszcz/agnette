@@ -3710,13 +3710,13 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
     # A trait type is a non-data handle: nothing converts to or from it.
     if isinstance(source, TraitType) or isinstance(target, TraitType):
         return CastKind.STATIC_ERROR
-    # Assignable sources (the parameter itself) need no descriptor. Otherwise text or json
-    # decode through the parameter's ``Decodable`` evidence, with
-    # :func:`agnette.agl.ir.wire_casts.wire_cast` choosing the conversion at runtime.
+    # Assignable sources (the parameter itself) need no descriptor. Otherwise only ``parse``
+    # reads text into a parameter, through its ``Decodable`` evidence; casts involving
+    # variables are left to :func:`as_cast_classification`.
     if isinstance(target, TypeVarType):
         if is_assignable(source, target):
             return CastKind.TOTAL_NOOP
-        if decode_source_of(source) is not None:
+        if isinstance(source, TextType):
             return CastKind.FALLIBLE
         return CastKind.STATIC_ERROR
     # Non-data values neither convert nor are converted to, and an exception is never

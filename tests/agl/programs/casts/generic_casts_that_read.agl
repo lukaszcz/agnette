@@ -28,7 +28,15 @@ record Celsius
 instance Show[Celsius]
   def show(self) = self.degrees as text ++ " C"
 
-def convert[A, T]{Decodable[T]}(x: A) -> Option[T] = x as? T
+def forced[A, T]{Decodable[T]}(x: A) -> Option[T] =
+  try
+    Some(x as T)
+  catch CastError => None
+
+def convert[A, T]{Decodable[T]}(x: A) -> Option[T] =
+  let tested = x as? T
+  if render(forced::[A, T](x)) != render(tested) => print("`as` differs from %{render(tested)}")
+  tested
 
 def from[S](x: S) -> Option[int] = x as? int
 def items[S](x: S) -> Option[array[int]] = x as? array[int]

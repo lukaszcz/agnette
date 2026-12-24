@@ -176,9 +176,7 @@ def _run(cast: _Cast, value: Value) -> Value:
     if isinstance(cast.node, IrConvert):
         return run_convert(cast.node, value, _EMPTY_DESCRIPTORS, default_resolver=_no_defaults)
     assert cast.descriptor is not None
-    return run_decode(
-        cast.node, value, cast.descriptor, _EMPTY_DESCRIPTORS, default_resolver=_no_defaults
-    )
+    return run_decode(cast.node, value, cast.descriptor, default_resolver=_no_defaults)
 
 
 def _lower(source: str):
@@ -864,7 +862,7 @@ def test_decimal_narrowing_agrees_with_decoding_the_int_descriptor(narrowed: Dec
         try:
             return _run(cast, value)
         except AglCastConversion as exc:
-            return type(exc), exc.message, exc.source_label, exc.target_label, exc.raw
+            return type(exc), exc.message
 
     assert outcome(narrow, DecimalValue(narrowed)) == outcome(via_decode, JsonValue(narrowed))
     if narrowed in _NARROW_FAILURES:

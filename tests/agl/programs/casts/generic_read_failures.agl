@@ -10,6 +10,12 @@ enum Link
 instance Show[Celsius]
   def show(self) = self.degrees as text ++ " C"
 
+record Mute
+  degrees: int
+
+instance Show[Mute]
+  def show(self) = raise Abort(message = "mute")
+
 def convert[A, T]{Decodable[T]}(x: A) -> T = x as T
 def read-array[T]{Decodable[T]}(s: text) -> array[T] = s as array[T]
 
@@ -21,6 +27,8 @@ def failing[A, T]{Decodable[T]}(x: A) -> unit =
     let _ = convert::[A, T](x)
     print("no failure")
   catch CastError as e => report(e)
+
+def tested[A, T]{Decodable[T]}(x: A) -> Option[T] = x as? T
 
 def concrete(x: text) -> unit =
   try
@@ -40,6 +48,18 @@ program def main() -> unit =
   failing::[Celsius, int](Celsius(3))
   failing::[text, unit]("()")
   failing::[unit, int](())
+  # A `Show` that raises leaves the type's name, and is not run for a test.
+  failing::[Mute, int](Mute(1))
+  print(render(tested::[Mute, int](Mute(1))))
+  # Converting to `text` runs it, so what it raises passes through.
+  try
+    let _ = convert::[Mute, text](Mute(1))
+    print("no failure")
+  catch Abort as e => print(e.message)
+  try
+    let _ = tested::[Mute, text](Mute(1))
+    print("no failure")
+  catch Abort as e => print(e.message)
   # A cyclic value cannot be rendered into the error.
   failing::[Link, int](link)
   try

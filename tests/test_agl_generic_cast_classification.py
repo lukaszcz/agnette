@@ -6,7 +6,10 @@ from functools import cache
 from itertools import product
 
 from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.semantics.type_table import (
+    TypeDef,
+    TypeTable,
     as_cast_classification,
     cast_classification,
     create_seeded_type_table,
@@ -19,6 +22,7 @@ from agnette.agl.semantics.types import (
     FunctionType,
     IntType,
     JsonType,
+    RecordType,
     TextType,
     Type,
     TypeVarType,
@@ -26,6 +30,77 @@ from agnette.agl.semantics.types import (
     free_type_vars,
     substitute,
 )
+from agnette.agl.zones import ParamZone
+
+
+def nominal_pairs(table: TypeTable) -> tuple[list[Type], list[Type]]:
+    """Declare two enums sharing a member, a two-parameter record and two exceptions.
+
+    Returns their open types and closed ones.
+    """
+    shared = TypeDef(kind="record", name="Shared", module_id=ENTRY_ID, decl_node_id=800001)
+    phantom = TypeDef(
+        kind="record",
+        name="Ph",
+        module_id=ENTRY_ID,
+        type_params=("T", "U"),
+        fields=(("value", TypeVarType("T")),),
+        field_kinds=(ParamZone.STANDARD,),
+        decl_node_id=800002,
+    )
+    enums = [
+        TypeDef(
+            kind="enum",
+            name=name,
+            module_id=ENTRY_ID,
+            type_params=("T",),
+            members=(
+                shared.record_handle(),
+                RecordType(own, (TypeVarType("T"),), scope_path=(name,), decl_id=member_id),
+            ),
+            decl_node_id=decl_id,
+        )
+        for name, own, decl_id, member_id in (
+            ("Left", "left", 800003, 800004),
+            ("Right", "right", 800005, 800006),
+        )
+    ]
+    for member in (
+        TypeDef(
+            kind="record",
+            name=own,
+            scope_path=(enum.name,),
+            module_id=ENTRY_ID,
+            type_params=("T",),
+            fields=(("value", TypeVarType("T")),),
+            field_kinds=(ParamZone.STANDARD,),
+            decl_node_id=member_id,
+        )
+        for enum, own, member_id in zip(enums, ("left", "right"), (800004, 800006), strict=True)
+    ):
+        table.register(member)
+    base = TypeDef(kind="exception", name="Base", module_id=ENTRY_ID, decl_node_id=800007)
+    derived = TypeDef(
+        kind="exception", name="Derived", module_id=ENTRY_ID, base=800007, decl_node_id=800008
+    )
+    for typedef in (shared, phantom, *enums, base, derived):
+        table.register(typedef)
+
+    t, u = TypeVarType("T"), TypeVarType("U")
+    exceptions: list[Type] = [base.exception_handle(), derived.exception_handle()]
+    opened: list[Type] = [
+        phantom.record_handle((t, u)),
+        phantom.record_handle((u, t)),
+        *(enum.enum_handle((var,)) for enum in enums for var in (t, u)),
+        *(ArrayType(e) for e in exceptions),
+    ]
+    closed: list[Type] = [
+        shared.record_handle(),
+        phantom.record_handle((IntType(), TextType())),
+        *(enum.enum_handle((IntType(),)) for enum in enums),
+        *exceptions,
+    ]
+    return opened, closed
 
 
 def test_open_casts_are_valid_iff_some_instantiation_is() -> None:
@@ -56,7 +131,14 @@ def test_open_casts_are_valid_iff_some_instantiation_is() -> None:
         ArrayType(ArrayType(TypeVarType("T"))),
         DictType(TextType(), TypeVarType("T")),
     ]
-    closed = [*atoms, *wrapped([IntType(), TextType()]), ArrayType(ArrayType(IntType()))]
+    opened, closed_nominals = nominal_pairs(table)
+    types += [*opened, *closed_nominals]
+    closed = [
+        *atoms,
+        *wrapped([IntType(), TextType()]),
+        ArrayType(ArrayType(IntType())),
+        *closed_nominals,
+    ]
 
     @cache
     def valid(source: Type, target: Type) -> bool:

@@ -4,11 +4,10 @@
 ``run_decode`` an ``IrDecode``'s decode against a runtime ``Value``, reading the
 decode recipe from the target type descriptor; each returns the converted ``Value``.
 On an expected decode failure ``run_decode`` raises the module-private ``AglCastConversion``
-sentinel (carrying the message + user-facing source/target labels + rendered raw value); the
-caller wraps it into the appropriate ``CastError`` / ``ValueParseError`` /
-``BoolValue(False)``.  ``WIDEN_INT_TO_DECIMAL`` instead raises
-``AglArithmeticSignal`` when the int is too large for the pinned decimal
-context (see ``semantics.arithmetic.int_to_decimal``); the caller converts it
+sentinel carrying the reason only; the caller, which names the cast and renders its value,
+makes it the appropriate ``CastError`` / ``ValueParseError`` / ``Option::None``.
+``WIDEN_INT_TO_DECIMAL`` instead raises ``AglArithmeticSignal`` when the int is too large for
+the pinned decimal context (see ``semantics.arithmetic.int_to_decimal``); the caller converts it
 to the catchable ``ArithmeticError``.
 
 It reuses the existing runtime leaf primitives (rendering, JSON serialization,
@@ -71,17 +70,12 @@ _INT_RECIPE = DecodeRecipe(
 class AglCastConversion(Exception):
     """Sentinel: a fallible cast conversion failed for an expected reason.
 
-    Carries the reason (a clause the evaluator appends to the cast it names),
-    source/target labels, and raw value text used to build a ``CastError`` or
-    ``ValueParseError``.
+    Carries the reason, a clause the evaluator appends to the cast it names.
     """
 
-    def __init__(self, message: str, *, source_label: str, target_label: str, raw: str) -> None:
+    def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
-        self.source_label = source_label
-        self.target_label = target_label
-        self.raw = raw
 
 
 def run_convert(
@@ -107,13 +101,7 @@ def run_convert(
         case ConversionStrategy.WIDEN_INT_TO_DECIMAL:
             return widen_int(value)
         case ConversionStrategy.NARROW_DECIMAL_TO_INT:
-            return narrow_decimal(
-                value,
-                node.source_label,
-                node.target_label,
-                descriptors,
-                default_resolver=default_resolver,
-            )
+            return narrow_decimal(value, default_resolver=default_resolver)
         case ConversionStrategy.RENDER_TO_TEXT:
             return TextValue(render_value(value, descriptors))
         case _ as unreachable:  # pragma: no cover
@@ -125,24 +113,9 @@ def widen_int(value: Value) -> DecimalValue:
     return DecimalValue(int_to_decimal(cast(IntValue, value).value))
 
 
-def narrow_decimal(
-    value: Value,
-    source_label: str,
-    target_label: str,
-    descriptors: ValueDescriptors,
-    *,
-    default_resolver: DefaultResolver,
-) -> Value:
+def narrow_decimal(value: Value, *, default_resolver: DefaultResolver) -> Value:
     """Narrow a ``decimal`` to ``int``; raise ``AglCastConversion`` if it is none."""
-    return _decode_from_json(
-        _INT_RECIPE,
-        cast(DecimalValue, value).value,
-        value,
-        source_label,
-        target_label,
-        descriptors,
-        default_resolver,
-    )
+    return _decode_from_json(_INT_RECIPE, cast(DecimalValue, value).value, default_resolver)
 
 
 def run_encode(plan: EncodePlan, value: Value, descriptors: ValueDescriptors) -> JsonValue:
@@ -154,7 +127,6 @@ def run_decode(
     node: IrDecode,
     value: Value,
     target: TypeDescriptor,
-    descriptors: ValueDescriptors,
     *,
     default_resolver: DefaultResolver,
 ) -> Value:
@@ -167,31 +139,17 @@ def run_decode(
         case WireCast.IDENTITY:
             return value
         case WireCast.REJECT:
-            raise AglCastConversion(
-                f"a {node.source.value} value cannot be decoded into this type",
-                source_label=node.source_label,
-                target_label=target.label,
-                raw=render_value(value, descriptors),
-            )
+            raise AglCastConversion(f"a {node.source.value} value cannot be decoded into this type")
         case WireCast.DECODE:
-            return decode_wire(
-                node.source,
-                node.source_label,
-                value,
-                target,
-                descriptors,
-                default_resolver=default_resolver,
-            )
+            return decode_wire(node.source, value, target, default_resolver=default_resolver)
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 
 
 def decode_wire(
     source: DecodeSource,
-    source_label: str,
     value: Value,
     target: TypeDescriptor,
-    descriptors: ValueDescriptors,
     *,
     default_resolver: DefaultResolver,
 ) -> Value:
@@ -210,31 +168,12 @@ def decode_wire(
                 agent_command_fallback=False,
             )
         except ValueError as exc:
-            raise AglCastConversion(
-                str(exc),
-                source_label=source_label,
-                target_label=target.label,
-                raw=render_value(value, descriptors),
-            ) from exc
-    return _decode_from_json(
-        recipe,
-        obj,
-        value,
-        source_label,
-        target.label,
-        descriptors,
-        default_resolver,
-    )
+            raise AglCastConversion(str(exc)) from exc
+    return _decode_from_json(recipe, obj, default_resolver)
 
 
 def _decode_from_json(
-    recipe: DecodeRecipe,
-    obj: object,
-    value: Value,
-    source_label: str,
-    target_label: str,
-    descriptors: ValueDescriptors,
-    default_resolver: DefaultResolver,
+    recipe: DecodeRecipe, obj: object, default_resolver: DefaultResolver
 ) -> Value:
     """JSON-Schema validate → decode."""
     defs = dict(recipe.defs)
@@ -242,19 +181,9 @@ def _decode_from_json(
         validator_for_schema(recipe.json_schema).iter_errors(obj), recipe.decode, defs
     )
     if errors:
-        raise AglCastConversion(
-            violations_summary(errors),
-            source_label=source_label,
-            target_label=target_label,
-            raw=render_value(value, descriptors),
-        )
+        raise AglCastConversion(violations_summary(errors))
 
     try:
         return decode_value(recipe.decode, obj, defs, default_resolver=default_resolver)
     except ValueError as exc:
-        raise AglCastConversion(
-            str(exc),
-            source_label=source_label,
-            target_label=target_label,
-            raw=render_value(value, descriptors),
-        ) from exc
+        raise AglCastConversion(str(exc)) from exc

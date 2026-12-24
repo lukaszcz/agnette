@@ -1195,8 +1195,9 @@ class IrGenericCast:
 
     Evaluates ``value``, then ``source`` and ``target``, operands evaluating to type terms,
     and converts as ``ir.cast_plans.cast_plan`` of the two chooses, which is what the cast
-    written with those types does. ``show``, evaluated only when the cast fails, is the
-    source type's ``Show`` evidence, which renders the value in the error. ``failure_mode``
+    written with those types does. ``show``, evaluated only when needed, is the
+    source type's ``Show`` evidence: it converts a value to ``text`` and renders the value of
+    a failed cast. ``failure_mode``
     is as for ``IrConvert``.
     """
 

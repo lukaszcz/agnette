@@ -15,7 +15,7 @@ import os
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
 from functools import partial
-from typing import TYPE_CHECKING, ContextManager, TypeVar, assert_never, cast
+from typing import TYPE_CHECKING, ContextManager, NamedTuple, TypeVar, assert_never, cast
 from weakref import proxy
 
 from agnette.agl.eval.arith import (
@@ -340,6 +340,14 @@ _MAX_PYTHON_RECURSION_LIMIT = 1_000_000
 _HOST_TERMINATIONS = (KeyboardInterrupt, SystemExit)
 
 _TEXT_TERM = ScalarTerm(ScalarKind.TEXT)
+
+
+class CastFacts(NamedTuple):
+    """The labels and source rendering a failed cast reports."""
+
+    source_label: str
+    target_label: str
+    raw: str
 
 
 # ---------------------------------------------------------------------------
@@ -834,7 +842,6 @@ class IrInterpreter:
                 node,
                 source_value,
                 target,
-                self._descriptors,
                 default_resolver=self.default_for_field,
             )
 
@@ -844,21 +851,27 @@ class IrInterpreter:
             except AglNonDataValue as exc:
                 # `as json` on a runtime exception subtype whose own
                 # field has no JSON form fails like any other cast.
-                raise AglCastConversion(
-                    str(exc),
-                    source_label=node.source_label,
-                    target_label=target_label,
-                    raw=self._cast_raw(source_value),
-                ) from exc
+                raise AglCastConversion(str(exc)) from exc
 
-        return self._run_cast(node.failure_mode, convert_data)
+        def facts() -> CastFacts:
+            return CastFacts(node.source_label, target_label, self._cast_raw(source_value))
 
-    def _run_cast(self, failure_mode: ConversionFailureMode, convert: Callable[[], Value]) -> Value:
-        """Run *convert*, mapping its failures per *failure_mode*."""
+        return self._run_cast(node.failure_mode, convert_data, facts)
+
+    def _run_cast(
+        self,
+        failure_mode: ConversionFailureMode,
+        convert: Callable[[], Value],
+        facts: Callable[[], CastFacts],
+    ) -> Value:
+        """Run *convert*, mapping its failures per *failure_mode*.
+
+        *facts* describes the cast, and is asked only when a failure is raised.
+        """
         try:
             converted = convert()
         except AglCastConversion as exc:
-            return self._on_cast_failure(failure_mode, exc)
+            return self._on_cast_failure(failure_mode, exc.message, facts)
         except AglCyclicValue:
             # A conversion test reports a cycle as failure; ordinary
             # `as` still reports the catchable CyclicValueError.
@@ -918,31 +931,22 @@ class IrInterpreter:
             )
         shapes = self._program.nominal_shapes
 
-        def failure(reason: str) -> AglCastConversion:
-            return AglCastConversion(
-                reason,
-                source_label=render_term(source.display, shapes),
-                target_label=render_term(target.display, shapes),
-                # A conversion test discards it, so no custom ``show`` runs for one.
-                raw=""
-                if node.failure_mode is ConversionFailureMode.RETURN_OPTION
-                else self._failed_raw(node, source, value),
+        def facts() -> CastFacts:
+            return CastFacts(
+                render_term(source.display, shapes),
+                render_term(target.display, shapes),
+                self._failed_raw(node, source, value),
             )
 
         def read(kind: DecodeSource) -> Value:
             if not is_decodable(target.term, self._nominal_world):
-                raise failure("there is no such cast")
-            try:
-                return decode_wire(
-                    kind,
-                    render_term(source.display, shapes),
-                    value,
-                    self._term_descriptors.of(target.term, target.display),
-                    self._descriptors,
-                    default_resolver=self.default_for_field,
-                )
-            except AglCastConversion as exc:
-                raise failure(exc.message) from exc
+                raise AglCastConversion("there is no such cast")
+            return decode_wire(
+                kind,
+                value,
+                self._term_descriptors.of(target.term, target.display),
+                default_resolver=self.default_for_field,
+            )
 
         def convert() -> Value:
             match plan.action:
@@ -951,16 +955,7 @@ class IrInterpreter:
                 case CastAction.WIDEN:
                     return widen_int(value)
                 case CastAction.NARROW:
-                    try:
-                        return narrow_decimal(
-                            value,
-                            render_term(source.display, shapes),
-                            render_term(target.display, shapes),
-                            self._descriptors,
-                            default_resolver=self.default_for_field,
-                        )
-                    except AglCastConversion as exc:
-                        raise failure(exc.message) from exc
+                    return narrow_decimal(value, default_resolver=self.default_for_field)
                 case CastAction.SHOW:
                     # ``text`` and its aliases are kept above, so their ``Show`` never runs.
                     return TextValue(self._shown(node, value))
@@ -976,13 +971,13 @@ class IrInterpreter:
                     if self._conforms(value, plan.nominals):
                         return value
                     found = self._program.nominals[nominal].display_name
-                    raise failure(f"the value is a '{found}'")
+                    raise AglCastConversion(f"the value is a '{found}'")
                 case CastAction.NONE:
-                    raise failure("there is no such cast")
+                    raise AglCastConversion("there is no such cast")
                 case _ as unreachable:  # pragma: no cover
                     assert_never(unreachable)
 
-        return self._run_cast(node.failure_mode, convert)
+        return self._run_cast(node.failure_mode, convert, facts)
 
     def _shown(self, node: IrGenericCast, value: Value) -> str:
         """Render *value* by the source's ``Show`` evidence."""
@@ -1000,6 +995,8 @@ class IrInterpreter:
             return self._shown(node, value)
         except AglCyclicValue:
             return "<cyclic value>"
+        except AglRaise:
+            return f"<{render_term(source.display, self._program.nominal_shapes)}>"
 
     def _conforms(self, value: Value, nominals: tuple[NominalId, ...]) -> bool:
         """Whether *value*, a record or exception, is one of *nominals* or descends from one."""
@@ -1010,14 +1007,14 @@ class IrInterpreter:
         )
 
     def _on_cast_failure(
-        self, failure_mode: ConversionFailureMode, exc: AglCastConversion
+        self, failure_mode: ConversionFailureMode, reason: str, facts: Callable[[], CastFacts]
     ) -> Value:
         """Handle a fallible-cast failure per the conversion failure mode."""
         match failure_mode:
             case ConversionFailureMode.RAISE_CAST_ERROR:
-                raise self._cast_conversion_raise("CastError", exc)
+                raise self._cast_conversion_raise("CastError", reason, facts())
             case ConversionFailureMode.RAISE_VALUE_PARSE_ERROR:
-                raise self._cast_conversion_raise("ValueParseError", exc)
+                raise self._cast_conversion_raise("ValueParseError", reason, facts())
             case ConversionFailureMode.RETURN_OPTION:
                 return self._option_none()
             case _ as unreachable:  # pragma: no cover
@@ -1031,28 +1028,30 @@ class IrInterpreter:
         """Build the ``Option::None`` a failed ``as?`` conversion evaluates to."""
         return none_value(nominals=self._program.builtin_nominals, declared=True)
 
-    def _cast_conversion_raise(self, exception_name: str, exc: AglCastConversion) -> AglRaise:
+    def _cast_conversion_raise(
+        self, exception_name: str, reason: str, facts: CastFacts
+    ) -> AglRaise:
         """Build the ``AglRaise`` for a failed cast-like conversion, by exception name.
 
         Shared by ``RAISE_CAST_ERROR`` (``CastError``) and
         ``RAISE_VALUE_PARSE_ERROR`` (``ValueParseError``): both exceptions carry
         the identical ``source-type``/``target-type``/``raw`` field shape, and a
-        message naming the conversion before *exc*'s reason.
+        message naming the conversion before *reason*.
         """
         conversion = (
-            f"cast {_conversion_label(exc.source_label, exc.target_label)}"
+            f"cast {_conversion_label(facts.source_label, facts.target_label)}"
             if exception_name == "CastError"
-            else f"parse '{exc.source_label}' as '{exc.target_label}'"
+            else f"parse '{facts.source_label}' as '{facts.target_label}'"
         )
         return AglRaise(
             _make_exc_value(
                 exception_name,
-                f"Cannot {conversion}: {exc.message}",
+                f"Cannot {conversion}: {reason}",
                 nominals=self._program.builtin_nominals,
                 fields={
-                    "source-type": TextValue(exc.source_label),
-                    "target-type": TextValue(exc.target_label),
-                    "raw": TextValue(exc.raw),
+                    "source-type": TextValue(facts.source_label),
+                    "target-type": TextValue(facts.target_label),
+                    "raw": TextValue(facts.raw),
                 },
             ),
         )

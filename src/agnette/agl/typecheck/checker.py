@@ -3863,7 +3863,7 @@ class _Checker:
     def _record_generic_cast_evidence(self, node: Cast, source: Type, target: Type) -> None:
         """Record a generic cast's evidence: the source's ``Show``, then both types' terms.
 
-        ``Show`` renders the value of a failed cast.
+        ``Show`` converts to ``text`` and renders the value of a failed cast.
         """
         self._require_builtin_trait(
             BuiltinTrait.SHOW, (source,), node_id=node.node_id, span=node.span, subject="A cast"
