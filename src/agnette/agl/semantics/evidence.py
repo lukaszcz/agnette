@@ -62,6 +62,7 @@ __all__ = [
     "ExplicitEv",
     "GivenEv",
     "HostEvidenceTerms",
+    "HostTerm",
     "ImpliedEv",
     "NeedKind",
     "InstanceEv",
@@ -216,15 +217,26 @@ EvidenceTerm = (
 
 
 @dataclass(frozen=True, slots=True)
-class HostEvidenceTerms:
-    """The evidence the host reads a parameter with.
+class HostTerm:
+    """The evidence of one trait that the host uses a parameter's type with.
 
-    ``parse`` reads the parameter's type, or with ``wraps`` the value type of its
+    ``evidence`` is that of the type, or with ``wraps`` of the value type of its
     ``Option``/``Optional``.
     """
 
-    parse: EvidenceTerm
+    evidence: EvidenceTerm
     wraps: bool
+
+
+@dataclass(frozen=True, slots=True)
+class HostEvidenceTerms:
+    """What the host reads a parameter with, one optional entry per trait."""
+
+    parse: HostTerm | None = None
+
+    def entries(self) -> tuple[HostTerm, ...]:
+        """The entries it has."""
+        return tuple(entry for entry in (self.parse,) if entry is not None)
 
 
 def term_evidence(typ: Type, leaf: Callable[[str], EvidenceTerm]) -> EvidenceTerm:

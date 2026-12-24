@@ -2,18 +2,31 @@
 
 from __future__ import annotations
 
+import io
+import signal
 from collections.abc import Callable
+from contextlib import redirect_stderr
 from pathlib import Path
 
 import pytest
 
 import agnette.agl.host_interpreter as host_interpreter
 import agnette.agm.commands.exec as exec_command
-from tests._agl_helpers import write_file_program
+from agnette.agl.pipeline import ArgumentPreflightFailure, PipelineDriver
+from tests._agl_helpers import agl_roots, host_values, prepare_inline_code, write_file_program
 from tests._exec_helpers import ORIGIN_TAG, exec_args_no_trace, write_home_config
+from tests.agl.isolated_runner import run_callable
 from tests.conftest import FakeAgentTransport
 
 Run = Callable[..., str]
+
+
+def _execute(workdir: Path, *, tokens: list[str]) -> str:
+    """Run ``prog.agl``; return what it writes to standard error."""
+    errors = io.StringIO()
+    with redirect_stderr(errors):
+        exec_command.run(exec_args_no_trace(workdir / "prog.agl", argument_tokens=tokens))
+    return errors.getvalue()
 
 
 @pytest.fixture()
@@ -96,7 +109,8 @@ def test_a_type_whose_instance_context_fails_is_refused_before_anything_runs(
     source = (
         "trait Marked[T]\n  def mark(self) -> text\n"
         "record Box[T]\n  value: T\n"
-        'instance[T]{Marked[T]} Parse[Box[T]]\n  def parse(source, origin) = raise Abort("no")\n'
+        "instance[T]{Marked[T]} Parse[Box[T]]\n"
+        '  def parse(source, origin) = raise Abort(message = "no")\n'
         'program def main(box: Box[int]) = print("started")\n'
     )
 
@@ -128,6 +142,21 @@ class TestParametersOnlyAParseReads:
         )
 
         assert run(source, "--unit-name", "u", "--extra", "e") == "e declared\n"
+
+    def test_a_bindings_parse_alone_keeps_an_option(self, run: Run, tmp_path: Path) -> None:
+        (tmp_path / "lib.agl").write_text(
+            '@param let unit-name: text = "declared"\n'
+            "record Tag\n  text: text\n"
+            "instance Parse[Tag]\n"
+            '  def parse(source, origin) = Tag("%{source} %{unit-name}")\n'
+        )
+        source = (
+            "import lib::*\n"
+            '@param let bound: Tag = Tag("unset")\n'
+            "program def main() = print(bound.text)\n"
+        )
+
+        assert run(source, "--bound", "b", "--unit-name", "u") == "b declared\n"
 
     def test_a_parameter_of_a_binding_is_read_and_kept(self, run: Run) -> None:
         source = ORIGIN_TAG + (
@@ -167,6 +196,24 @@ program def main(@arg-named point: Point) = print(point.x)
         assert "not the origin" in error
         assert "nowhere" in error
 
+    def test_only_a_command_line_failure_prints_the_usage(
+        self,
+        run: Run,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        with pytest.raises(SystemExit):
+            run(self._PICKY, "--point=nowhere")
+        from_command_line = capsys.readouterr().err
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\npoint = "nowhere"\n')
+        with pytest.raises(SystemExit):
+            run(self._PICKY)
+        from_config = capsys.readouterr().err
+
+        assert "Usage" in from_command_line
+        assert "Usage" not in from_config
+
     def test_a_refused_config_value_names_its_parameter(
         self,
         run: Run,
@@ -183,6 +230,79 @@ program def main(@arg-named point: Point) = print(point.x)
         assert exc_info.value.code == 1
         assert "point" in error
         assert "not the origin" in error
+
+
+class TestFailedBeforehand:
+    _NOISY = """\
+record Tag
+  text: text
+
+instance Parse[Tag]
+  def parse(source, origin) =
+    print("reading")
+    Tag(source)
+
+program def main(tag: Tag, other: int = 0, @arg-named need: text) = ()
+"""
+
+    @pytest.mark.parametrize(
+        ("tokens", "named"),
+        [
+            (["x"], "need"),
+            (["x", "--need=n", "--nope"], "--nope"),
+            (["x", "1", "2", "--need=n"], "positional"),
+            (["x", "--need=n", "--timeout=never"], "timeout"),
+        ],
+        ids=["missing", "unknown", "too-many", "engine-setting"],
+    )
+    def test_no_parse_runs_once_the_invocation_is_refused(
+        self, run: Run, capsys: pytest.CaptureFixture[str], tokens: list[str], named: str
+    ) -> None:
+        with pytest.raises(SystemExit):
+            run(self._NOISY, *tokens)
+
+        captured = capsys.readouterr()
+        assert "reading" not in captured.out
+        assert named in captured.err
+
+    def test_no_parse_runs_once_a_host_names_a_positional_only_argument(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        prepared = prepare_inline_code(
+            "record Tag\n  text: text\n"
+            "instance Parse[Tag]\n"
+            "  def parse(source, origin) =\n"
+            '    print("reading")\n'
+            "    Tag(source)\n"
+            "program def main(@arg-pos first: int = 0, @arg-named tag: Tag) = ()\n",
+            roots=agl_roots(),
+        )
+        discovery = driver.discover_programs(prepared)
+        [program] = discovery.programs
+
+        outcome = driver.preflight_arguments(
+            prepared,
+            program,
+            compiled=discovery.compiled,
+            param_values=host_values(
+                {program.param_key("first"): 1, program.param_key("tag"): "x"}
+            ),
+        )
+
+        assert isinstance(outcome, ArgumentPreflightFailure)
+        assert capsys.readouterr().out == ""
+
+    def test_values_read_without_a_parse_are_still_reported(
+        self, run: Run, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit):
+            run(self._NOISY, "x", "many")
+
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "many" in captured.err
+        assert "need" in captured.err
 
 
 class TestWhatAParseMayDo:
@@ -239,7 +359,7 @@ class TestWhatAParseMayDo:
 
         out = run(source, "a", "b", "--unit-name", "supplied")
 
-        assert out == "a declared true 1\nb declared true 2\nsupplied\n0\n"
+        assert out == "a declared true 1\nb declared true 1\nsupplied\n0\n"
 
     def test_an_environment_the_program_cannot_hold_stops_the_reading(
         self, run: Run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -258,6 +378,85 @@ class TestWhatAParseMayDo:
         captured = capsys.readouterr()
         assert captured.out == ""
         assert "UNHELD" in captured.err
+
+    def test_a_forked_child_it_never_waits_for_is_only_warned_about(self, tmp_path: Path) -> None:
+        source = (
+            "import std/ps\n"
+            "record Tag\n  text: text\n"
+            'def bad() -> int = raise Abort(message = "boom")\n'
+            "instance Parse[Tag]\n"
+            "  def parse(source, origin) =\n"
+            "    let _ = ps::fork(bad)\n"
+            "    Tag(source)\n"
+            "program def main(tag: Tag) = print(tag.text)\n"
+        )
+        write_file_program(tmp_path / "prog.agl", source)
+
+        # Forking needs a process without other threads.
+        run = run_callable(_execute, tmp_path, {"tokens": ["x"]})
+
+        assert run.stdout == "x\n"
+        assert "warning" in run.value
+
+    def test_debug_keeps_the_temporary_paths_it_makes(self, run: Run) -> None:
+        source = (
+            "import std/fs\n"
+            "record Tag\n  text: text\n"
+            "instance Parse[Tag]\n"
+            '  def parse(source, origin) = Tag("%{fs::temp-dir()}")\n'
+            "program def main(tag: Tag) = print(tag.text)\n"
+        )
+
+        kept = Path(run(source, "x", "--debug").strip())
+        removed = Path(run(source, "x").strip())
+
+        assert kept.is_dir()
+        assert not removed.exists()
+        kept.rmdir()
+
+    def test_a_companion_is_imported_once_for_the_reading_and_the_run(
+        self, run: Run, tmp_path: Path
+    ) -> None:
+        (tmp_path / "prog.py").write_text(
+            "from pathlib import Path\n\n"
+            'with (Path(__file__).parent / "imports").open("a") as log:\n'
+            '    log.write("imported\\n")\n\n\n'
+            "def shout(value):\n    return value.upper()\n"
+        )
+        source = (
+            "extern def shout(value: text) -> text\n"
+            "record Tag\n  text: text\n"
+            "instance Parse[Tag]\n  def parse(source, origin) = Tag(shout(source))\n"
+            "program def main(tag: Tag) = print(shout(tag.text))\n"
+        )
+
+        assert run(source, "x") == "X\n"
+        assert (tmp_path / "imports").read_text() == "imported\n"
+
+    def test_a_termination_signal_unwinds_through_its_cleanup(
+        self, run: Run, tmp_path: Path
+    ) -> None:
+        (tmp_path / "prog.py").write_text(
+            "import signal\nfrom pathlib import Path\n\nfrom agl import runtime\n\n\n"
+            "def terminate(value):\n"
+            '    marker = Path(__file__).parent / "closed"\n'
+            '    runtime.state("marker", lambda: marker, close=Path.touch)\n'
+            "    if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:\n"
+            "        signal.raise_signal(signal.SIGTERM)\n"
+            "    return value\n"
+        )
+        source = (
+            "extern def terminate(value: text) -> text\n"
+            "record Tag\n  text: text\n"
+            "instance Parse[Tag]\n  def parse(source, origin) = Tag(terminate(source))\n"
+            "program def main(tag: Tag) = print(tag.text)\n"
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            run(source, "x")
+
+        assert exc_info.value.code == 128 + signal.SIGTERM
+        assert (tmp_path / "closed").exists()
 
     def test_it_calls_a_companion_function(self, run: Run, tmp_path: Path) -> None:
         (tmp_path / "prog.py").write_text("def shout(text):\n    return text.upper()\n")

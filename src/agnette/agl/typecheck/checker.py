@@ -100,6 +100,7 @@ from agnette.agl.semantics.evidence import (
     ExplicitEv,
     GivenEv,
     HostEvidenceTerms,
+    HostTerm,
     ImpliedEv,
     InstanceEv,
     RigidTermEv,
@@ -2434,7 +2435,7 @@ class _Checker:
             [value_type] = cast(EnumType, typ).type_args
             term = self._host_parse_evidence(value_type, span, node_id)
         if any(instance_decls((term,))):
-            self._host_evidence[node_id] = HostEvidenceTerms(term, wraps)
+            self._host_evidence[node_id] = HostEvidenceTerms(parse=HostTerm(term, wraps))
 
     def _host_parse_evidence(self, typ: Type, span: SourceSpan, node_id: int) -> EvidenceTerm:
         """Return the ``Parse`` evidence of the closed *typ*, or raise for its failed goal."""

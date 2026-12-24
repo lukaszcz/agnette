@@ -145,6 +145,7 @@ from agnette.agl.ir.program import (
     ExternFunctionBody,
     FunctionDescriptor,
     HostEvidence,
+    HostOperand,
     IrFunctionBody,
     NominalDescriptor,
     SourceFile,
@@ -199,6 +200,7 @@ from agnette.agl.semantics.evidence import (
     ExplicitEv,
     GivenEv,
     HostEvidenceTerms,
+    HostTerm,
     ImpliedEv,
     InstanceEv,
     ParseTargetEv,
@@ -1217,7 +1219,12 @@ class _Lowerer:
 
     def lower_host_evidence(self, terms: HostEvidenceTerms, span: SourceSpan) -> HostEvidence:
         """Lower what the host reads a parameter declared at *span* with."""
-        return HostEvidence(self._evidence_operand(terms.parse, self._loc(span)), terms.wraps)
+        location = self._loc(span)
+
+        def operand(term: HostTerm) -> HostOperand:
+            return HostOperand(self._evidence_operand(term.evidence, location), term.wraps)
+
+        return HostEvidence(parse=None if terms.parse is None else operand(terms.parse))
 
     def _evidence_operands(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
         """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""

@@ -600,9 +600,9 @@ class PipelineDriver:
         the same driver instance :meth:`preflight_arguments` already ran
         on — the instance :meth:`run_prepared` must reuse to resume a
         preflighted executable (see :class:`ArgumentPreflight`). Safe any
-        time before execution: :meth:`discover_programs` and
-        :meth:`preflight_arguments` never read these fields, only the
-        eventual :meth:`run_prepared` call does. Invalidates the cached host
+        time before execution: of these, :meth:`discover_programs` reads none
+        and :meth:`preflight_arguments` only ``get_sandbox_context``, so give it
+        one at construction. Invalidates the cached host
         environment so the new dispatcher/session host take effect.
         ``get_sandbox_context`` is required (``None`` is a deliberate "no
         sandbox capability"), so a sandboxed ``exec`` raises ``ExecError``

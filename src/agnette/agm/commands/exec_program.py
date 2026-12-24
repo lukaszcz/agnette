@@ -559,13 +559,13 @@ def run(
         )
     )
 
-    # strict-json/agent-dispatch/session/timeout are wired in below, once the
+    # Strict JSON and agent dispatch, sessions and timeout are wired in below, once the
     # selected program's own ``@config`` entries are known (see
     # ``configure_execution_services``); discovery and preflight never read them.
-    # Built once and shared by every sandboxing consumer this invocation
-    # dispatches through -- host parameter reading, the agent factory, the session
-    # host, and the execution services -- so they all resolve sandbox configuration
-    # from the same `SandboxContext` and the `[run.*]` config loads at most once.
+    #
+    # One sandbox context serves every consumer of this invocation -- preflight's
+    # parameter reading, the agent factory, the session host and the execution
+    # services -- so they resolve alike and the ``[run.*]`` config loads at most once.
     get_sandbox_context = lazy_sandbox_context(ctx)
     runtime = PipelineDriver(
         default_call_depth_limit=resolved_call_depth_limit,

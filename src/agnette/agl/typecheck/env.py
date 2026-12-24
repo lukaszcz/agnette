@@ -820,7 +820,10 @@ def _assert_checked_module_annotations_closed(checked: CheckedModule) -> None:
         node_types=checked.node_types,
         evidence={
             **checked.evidence,
-            **{node_id: (terms.parse,) for node_id, terms in checked.host_evidence.items()},
+            **{
+                node_id: tuple(entry.evidence for entry in terms.entries())
+                for node_id, terms in checked.host_evidence.items()
+            },
         },
         function_signatures=checked.function_signatures,
         cast_specs=checked.cast_specs,

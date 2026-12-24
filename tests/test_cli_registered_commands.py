@@ -521,6 +521,26 @@ def test_a_registered_command_reads_its_values_with_the_programs_own_parse(
     assert result.output == f"argument a\nconfig c in {home / '.agm'}\n"
 
 
+def test_a_registered_command_reads_its_packages_configured_value_with_its_parse(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    module = write_installed_package(
+        home,
+        "tools",
+        source=ORIGIN_TAG + "program def main(one: Tag) = print(one.text)\n",
+        commands={"tools run": "tools/main::main"},
+    )
+    manifest = next(p / "package.toml" for p in module.parents if (p / "package.toml").exists())
+    manifest.write_text(manifest.read_text() + '\n[config.tools.run]\none = "m"\n')
+    monkeypatch.setenv("HOME", str(home))
+
+    result = invoke(CliRunner(), ["tools", "run", "--no-trace"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output == f"config m in {manifest.parent}\n"
+
+
 def test_registered_command_help_does_not_dispatch_program(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

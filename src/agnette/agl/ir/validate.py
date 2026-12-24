@@ -1937,7 +1937,8 @@ def _validate_program_tables(ctx: _Context) -> None:
             _validate_expr(value, ctx)
 
     for evidence in program.host_evidence.values():
-        _validate_expr(evidence.parse, ctx)
+        for operand in evidence.entries():
+            _validate_expr(operand.expr, ctx)
 
     # 13. tests — each names a body-backed function taking the parameter its cases fill.
     for declaration_id, test in program.tests.items():

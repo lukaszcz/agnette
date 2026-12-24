@@ -431,15 +431,26 @@ class IrProgramParam:
 
 
 @dataclass(frozen=True, slots=True)
-class HostEvidence:
-    """What the host reads a parameter with.
+class HostOperand:
+    """One trait the host uses a parameter's type with.
 
-    ``parse`` evaluates to the ``Parse`` trait value of the parameter's type, or with
-    ``wraps`` of the value type of its ``Option``/``Optional``.
+    ``expr`` evaluates to the trait value of that type, or with ``wraps`` of the value type
+    of its ``Option``/``Optional``.
     """
 
-    parse: IrExpr
+    expr: IrExpr
     wraps: bool
+
+
+@dataclass(frozen=True, slots=True)
+class HostEvidence:
+    """What the host reads a parameter with, one optional entry per trait."""
+
+    parse: HostOperand | None = None
+
+    def entries(self) -> tuple[HostOperand, ...]:
+        """The entries it has."""
+        return tuple(entry for entry in (self.parse,) if entry is not None)
 
 
 @dataclass(frozen=True, slots=True)

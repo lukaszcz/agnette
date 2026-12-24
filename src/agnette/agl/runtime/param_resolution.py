@@ -22,6 +22,7 @@ from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, split_host_param_values
 from agnette.agl.runtime.arguments import (
     ParamTier,
+    TextReader,
     bind_positional_arguments,
     complete_program_arguments,
     decode_host_param,
@@ -50,7 +51,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.nodes import UseDefault
     from agnette.agl.ir.program import ExecutableProgram
     from agnette.agl.ir.static_keys import StaticBindingKey
-    from agnette.agl.runtime.arguments import TextReader
+    from agnette.agl.runtime.arguments import ProgramParameter
     from agnette.agl.runtime.convert import DefaultResolver
     from agnette.agl.runtime.types import ProgramDeclInfo
     from agnette.agl.semantics.values import Value
@@ -108,16 +109,18 @@ class DecodedParams[K]:
 
 def _decode_ranked[K: HostParamKey](
     ranked: "Mapping[K, tuple[ParamTier, HostValue | _Typed]]",
-    decode: "Callable[[K, ParamTier, HostValue], Value | Diagnostic]",
-    on_engine: "Callable[[EngineSettings], None] | None" = None,
+    decode: "Callable[[K, ParamTier, HostValue], Value | Diagnostic | None]",
+    on_engine: "Callable[[EngineSettings, bool], None] | None" = None,
 ) -> DecodedParams[K]:
     """Decode every raw winner of *ranked* with *decode*, which returns a value or a diagnostic.
 
-    The engine settings are decoded first and handed to *on_engine*, so that decoding the rest
-    can depend on them. The results keep the order of *ranked*.
+    The engine settings are decoded first and handed to *on_engine*, with whether all of them
+    decoded, so that decoding the rest can depend on them. The results keep the order of
+    *ranked*. A value *decode* returns ``None`` for is left unread: it fails without a
+    diagnostic of its own, so the caller must have one already.
     """
 
-    def outcome(key: K) -> "Value | Diagnostic":
+    def outcome(key: K) -> "Value | Diagnostic | None":
         tier, raw = ranked[key]
         return raw.value if isinstance(raw, _Typed) else decode(key, tier, raw)
 
@@ -128,9 +131,10 @@ def _decode_ranked[K: HostParamKey](
                 {
                     key: (ranked[key][0], value)
                     for key, value in outcomes.items()
-                    if not isinstance(value, Diagnostic)
+                    if value is not None and not isinstance(value, Diagnostic)
                 }
-            )
+            ),
+            not any(isinstance(value, Diagnostic) for value in outcomes.values()),
         )
     outcomes.update({key: outcome(key) for key in ranked if key not in outcomes})
 
@@ -140,7 +144,9 @@ def _decode_ranked[K: HostParamKey](
     failed: set[K] = set()
     for key, (tier, _raw) in ranked.items():
         decoded = outcomes[key]
-        if isinstance(decoded, Diagnostic):
+        if decoded is None:
+            failed.add(key)
+        elif isinstance(decoded, Diagnostic):
             diagnostics.append(decoded)
             if tier is ParamTier.SUPPLIED:
                 usage.append(decoded)
@@ -150,6 +156,27 @@ def _decode_ranked[K: HostParamKey](
     return DecodedParams(
         values, tuple(diagnostics), tuple(usage), frozenset(failed), engine_settings_from(values)
     )
+
+
+class _Unread(Exception):
+    """A text of a refused invocation is not handed to the program."""
+
+
+def _leave_unread(_text: str) -> "Value":
+    raise _Unread
+
+
+def _arguments_bind(
+    parameters: "Mapping[str, ProgramParameter]",
+    named: "Mapping[str, HostParamKey]",
+    positional: "Mapping[HostParamKey, HostValue]",
+) -> bool:
+    """Whether the program arguments *named*, by name to key, bind to *parameters*."""
+    for name, key in named.items():
+        param = parameters.get(name)
+        if param is None or (param.kind is ParamZone.POSITIONAL_ONLY and key not in positional):
+            return False
+    return all(param.has_default or name in named for name, param in parameters.items())
 
 
 def resolve_host_params[K: HostParamKey](
@@ -226,7 +253,8 @@ def resolve_program_params(
     """Rank and decode every host parameter value of *program*, whatever its kind.
 
     *readers* supplies the program's own reading of a parameter's text, if it has one.
-    Engine settings are decoded first.
+    Engine settings are decoded first. No reading of the program's own runs if an engine
+    setting is invalid or the arguments do not bind.
 
     The tiers, lowest first: *lower* (the declaration route), *config* (the program's own
     ``@config`` values, already typed), *inherited*, then *upper* split by *supplied* into
@@ -287,17 +315,35 @@ def resolve_program_params(
             },
         },
     }
+    ranked = _rank_param_tiers(tiers)
     decode_engine = engine_setting_decoder(engine_decoders)
     engine = EngineSettings({}, {})
+    refused = bool(positional_diagnostics or duplicate_diagnostics or config_diagnostics) or (
+        not _arguments_bind(
+            parameters,
+            {arg.name: key for key in ranked if isinstance(arg := kind(key), _Argument)},
+            positional_values,
+        )
+    )
 
-    def keep_engine(settings: EngineSettings) -> None:
-        nonlocal engine
+    def keep_engine(settings: EngineSettings, valid: bool) -> None:
+        nonlocal engine, refused
         engine = settings
+        refused = refused or not valid
 
     def reader(key: HostParamKey, subject: str, raw: "HostValue") -> "TextReader | None":
-        return None if readers is None else readers(key, subject, raw.origin, engine)
+        found = None if readers is None else readers(key, subject, raw.origin, engine)
+        if found is None or not refused:
+            return found
+        return TextReader(_leave_unread, found.wraps)
 
-    def decode(key: HostParamKey, tier: ParamTier, raw: "HostValue") -> "Value | Diagnostic":
+    def decode(key: HostParamKey, tier: ParamTier, raw: "HostValue") -> "Value | Diagnostic | None":
+        try:
+            return decode_value(key, tier, raw)
+        except _Unread:
+            return None
+
+    def decode_value(key: HostParamKey, tier: ParamTier, raw: "HostValue") -> "Value | Diagnostic":
         match kind(key):
             case _Engine():
                 return decode_engine(key, tier, raw)
@@ -324,7 +370,7 @@ def resolve_program_params(
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
 
-    decoded = _decode_ranked(_rank_param_tiers(tiers), decode, keep_engine)
+    decoded = _decode_ranked(ranked, decode, keep_engine)
 
     named = {
         arg.name: value

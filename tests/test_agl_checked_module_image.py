@@ -2,6 +2,7 @@
 
 Builds one multi-module program (generics, aliases, an enum with a method, a
 scoped record and function, extern declarations (one type-directed), a self-method, a
+parameter with its own ``Parse``, a
 cross-module candidate-function dependency, and a static ``let``/``var`` pair with
 an unannotated ``let``), compiles it once, then checks that turning each
 non-entry module into a ``CheckedModuleImage``
@@ -140,6 +141,14 @@ def Point::label(self) -> text = "%{self.x}"
 
 @shell-quoted
 def quoted(value: text) -> text = value
+
+record Label
+  text: text
+
+instance Parse[Label]
+  def parse(source, origin) = Label(source)
+
+@param let default-label: Label = Label("none")
 """
 
 _CANDIDATE_CALLEE_SRC = "def factorial(n: int) = if n <= 1 => 1 else => n * factorial(n - 1)\n"

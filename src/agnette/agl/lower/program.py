@@ -583,7 +583,13 @@ def lower_program(
                 for ref in (*cm.resolved.resolution.values(), *cm.slot_resolution.values())
             } | {method.decl_node_id for method in cm.method_selections.values()}
             references.update(instance_decls(chain.from_iterable(cm.evidence.values())))
-            references.update(instance_decls(terms.parse for terms in cm.host_evidence.values()))
+            references.update(
+                instance_decls(
+                    entry.evidence
+                    for terms in cm.host_evidence.values()
+                    for entry in terms.entries()
+                )
+            )
             handles = tuple(
                 (node, link.decl_to_sym.get(node), link.fn_node_to_id.get(node))
                 for node in sorted(references)

@@ -2,8 +2,8 @@
 
 :func:`host_interpreter` opens a fresh interpreter over a lowered program: module bindings
 have their initial values, each initialised on first read, ``@param`` values their declared
-defaults, and agent calls and HTTP are blocked while the shell is real. Nothing it changes
-reaches a later run. The caller wires the program's extern companions first.
+defaults, and agent calls and HTTP are blocked while the shell is real. Each call has its
+own such state, over one host session. The caller wires the program's extern companions first.
 
 :class:`HostReading` reads host parameters with their ``Parse`` on such an interpreter,
 opening it only when a text needs one.
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
-    from agnette.agl.ir.program import ExecutableProgram, HostEvidence
+    from agnette.agl.ir.program import ExecutableProgram, HostEvidence, HostOperand
     from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.runtime.engine_config import EngineSettings
     from agnette.agl.runtime.externs import ExternRegistry
@@ -40,30 +40,36 @@ __all__ = ["HostInterpreter", "HostReading", "host_interpreter"]
 
 
 class HostInterpreter:
-    """An interpreter for the host's calls; open one with :func:`host_interpreter`."""
+    """The host's calls into a program; open one with :func:`host_interpreter`.
+
+    The first call runs on *first*, every later one on an interpreter of its own from
+    *build*.
+    """
 
     def __init__(
         self,
-        interpreter: IrInterpreter,
+        first: IrInterpreter,
+        build: "Callable[[], IrInterpreter]",
         describe: "Callable[[str], None]",
         program: "ExecutableProgram",
     ) -> None:
-        self._interpreter = interpreter
+        self._unused: IrInterpreter | None = first
+        self._build = build
         self._describe = describe
         self._program = program
 
-    def read(self, evidence: "HostEvidence", text: str, origin: "ValueOrigin", use: str) -> "Value":
-        """Read *text*, written at *origin*, as *evidence*'s ``parse`` does while *use*.
+    def read(self, parse: "HostOperand", text: str, origin: "ValueOrigin", use: str) -> "Value":
+        """Read *text*, written at *origin*, as *parse*'s trait value does while *use*.
 
         Raises ``ValueError`` with the reason if it has no value or raises.
         """
         self._describe(use)
-        interpreter = self._interpreter
+        interpreter, self._unused = self._unused or self._build(), None
         try:
             with interpreter.evaluating(own=False):
-                parse = interpreter.evaluate_constant(evidence.parse)
+                evidence = interpreter.evaluate_constant(parse.expr)
                 return interpreter.run_parse(
-                    cast("TraitValue", parse),
+                    cast("TraitValue", evidence),
                     text,
                     parse_origin_value(
                         origin.kind, origin.config_dir, nominals=self._program.builtin_nominals
@@ -95,27 +101,30 @@ def host_interpreter(
     settings: dict[str | BuiltinVarKey, Value] = {}
     settings.update(builtin_host_settings)
     host = HostSession(PolicySessionHost(policy), fallback_debug=lambda: False, policy=policy)
-    with host.owned():
-        interpreter = IrInterpreter(
+
+    def build() -> IrInterpreter:
+        return IrInterpreter(
             program,
             host=host,
             get_sandbox_context=get_sandbox_context,
             extern_registry=extern_registry,
-            builtin_host_settings=settings,
+            builtin_host_settings=dict(settings),
             process_environment=process_environment,
             max_call_depth=max_call_depth,
         )
-        # Served beyond the calls, so ending the host still follows the program's settings.
-        with host.serving(interpreter):
-            yield HostInterpreter(interpreter, policy.describe, program)
+
+    first = build()
+    # Served beyond the calls, so ending the host still follows the program's settings.
+    with host.serving(first), host.owned():
+        yield HostInterpreter(first, build, policy.describe, program)
 
 
 class HostReading:
-    """The readers of a preflight's parameters; a context manager that ends their interpreter.
+    """The readers of a preflight's parameters; a context manager that ends their host.
 
     Calling it returns the reading of one parameter's text, ``None`` for a parameter without
-    ``Parse`` evidence. The interpreter, given by *open* for the decoded engine settings, is
-    opened on the first text read and shared by every later one.
+    ``Parse`` evidence. The host, given by *open* for the decoded engine settings, is opened
+    on the first text read and shared by every later one.
     """
 
     def __init__(
@@ -144,12 +153,13 @@ class HostReading:
     ) -> TextReader | None:
         """Return the reading of the text *origin* supplies for *key*, named *subject*."""
         evidence = self._evidence.get(key)
-        if evidence is None:
+        if evidence is None or evidence.parse is None:
             return None
+        parse = evidence.parse
 
         def read(text: str) -> "Value":
             if self._interpreter is None:
                 self._interpreter = self._exit.enter_context(self._open(engine))
-            return self._interpreter.read(evidence, text, origin, f"reading {subject}")
+            return self._interpreter.read(parse, text, origin, f"reading {subject}")
 
-        return TextReader(read, evidence.wraps)
+        return TextReader(read, parse.wraps)

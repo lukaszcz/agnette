@@ -115,7 +115,7 @@ class _Collector:
             walk(root, visit)
         for node_id in host:
             if (terms := self._checked.host_evidence.get(node_id)) is not None:
-                functions.update(self._instances((terms.parse,)))
+                functions.update(self._instances(entry.evidence for entry in terms.entries()))
         return References(
             frozenset(functions), frozenset(params), frozenset(bindings), frozenset(field_defaults)
         )

@@ -239,12 +239,17 @@ program def main(ticket: Ticket) = print(ticket.id)
   file that sets it.
 - **Only text.** A declared default, an `@config` value and a native config
   value that is not a string are not read by `parse`.
-- **Before the run.** `parse` runs while the host reads the values, so it sees
-  module-level bindings at their initial values, the resolved
+- **Before the run.** `parse` runs while the host reads the values, so each
+  reading sees module-level bindings at their initial values, the resolved
   [engine settings](#engine-settings), and `@param` parameters at their declared
   defaults, never the supplied values. Shell commands run and `print` writes to
   standard output; agent calls and HTTP requests are refused
-  (`BlockedEffectError`). Nothing it changes is seen by the program.
+  (`BlockedEffectError`). No AgL state it changes is seen by another reading or
+  by the program. A companion module is imported once for all of them, so what it
+  keeps in its own globals does persist; values held in
+  [`runtime.state`](ffi.md#companion-state) do not reach the program.
+- **Refused invocations.** No `parse` runs if an engine setting is invalid or the
+  program arguments do not bind (one is missing, unknown or in excess).
 - **Errors.** A text that neither `parse` nor the derived reading accepts, and a
   refused effect, are errors of that parameter, reported as for any other value.
 
