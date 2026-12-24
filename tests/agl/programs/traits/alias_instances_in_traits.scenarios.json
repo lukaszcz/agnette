@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "aliases_render_by_their_own_instance",
+      "expect": {
+        "stdout": "point 1\npoint 1, origin 0\npoint 1\norigin 0\norigin 0\norigin 0, point 1\n"
+      }
+    }
+  ]
+}

@@ -621,8 +621,10 @@ value, that passes it to a callee.
 ### Casts of generic types
 
 A cast whose source or target type mentions type parameters gives what the same
-cast gives at the actual type arguments, which a generic `def`, and each lambda
-in it, receives implicitly:
+cast gives at the actual type arguments, which a generic `def`, trait member,
+[default body](traits.md#default-bodies) or
+[contextual instance](traits.md#instances), and each lambda in them, receives
+implicitly:
 
 ```agl
 def convert[A, T]{Decodable[T]}(x: A) -> T = x as T
@@ -653,11 +655,7 @@ program def main() -> unit =
   Otherwise the two types could be equal, one could widen or narrow to the
   other, or either could be `text` or `json` and the cast then exists.
 
-A cast that needs no types, such as `as text` or an upcast, takes none. Trait
-and instance members have run-time types for their own or their instance's
-type parameters only where `Decodable` is given for them: casts there treat the
-other parameters as distinct opaque types, as do the generic functions they call
-with them.
+A cast that needs no types, such as `as text` or an upcast, takes none.
 
 ### `Parse` and `Decodable` in generic code
 

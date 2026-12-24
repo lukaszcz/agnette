@@ -1,0 +1,41 @@
+# Trait members, default bodies and contextual instances render an alias by its own instance.
+record Point
+  x: int
+
+type Origin = Point
+
+instance Show[Point]
+  def show(self) = "point %{self.x}"
+
+instance Show[Origin]
+  def show(self) = "origin %{self.x}"
+
+trait Named[T]
+  def name(self) -> text = show(self)
+  def pair[U](self, other: U) -> text = show(self) ++ ", " ++ show(other)
+
+instance Named[Point]
+
+trait Label[A]
+  def label(self) -> text
+
+instance[T] Label[array[T]]
+  def label(self) = show(self[0])
+
+def main-point() -> Point = Point(x = 1)
+def main-origin() -> Origin = Point(x = 0)
+
+def named[T]{Named[T]}(value: T) -> text = value.name()
+
+program def main() -> unit =
+  let point = main-point()
+  let origin = main-origin()
+  let points: array[Point] = [point]
+  let origins: array[Origin] = [origin]
+  print(point.name())
+  print(point.pair(origin))
+  print(points.label())
+  print(origins.label())
+  let value: Named[Origin] = Named()
+  print(value.name(origin))
+  print(value.pair(origin, point))

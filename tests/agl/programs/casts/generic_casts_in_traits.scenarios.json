@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "casts_in_members_and_instances",
+      "expect": {
+        "stdout": "Option::Some(value = 1)\nOption::None\n[1, \"x\"]\n2\n[[1], \"y\"]\n[1, [true]]\n[3, [\"z\"]]\n[{\"$case\": \"Some\", \"value\": 2}, [2, [2]]]\n[{\"$case\": \"None\"}, [\"two\", [\"two\"]]]\n"
+      }
+    }
+  ]
+}

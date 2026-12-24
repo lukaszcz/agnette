@@ -1,5 +1,0 @@
-trait Encode[A]
-  def encode[U](x: A, other: U) -> json = other as json
-
-program def main() -> unit =
-  ()

@@ -1,0 +1,45 @@
+# Trait members, default bodies and contextual instances cast by the actual types too.
+trait Narrow[T]
+  def narrow(self) -> Option[int] =
+    case Some(self) as? Option[int] of
+      | Option::Some(Option::Some(value)) => Some(value)
+      | _ => None
+  def encoded[U](self, other: U) -> json = [self as json, other as json] as json
+
+instance Narrow[int]
+instance Narrow[text]
+
+trait Encode[A]
+  def encode[U](x: A, other: U) -> json
+
+instance Encode[bool]
+  def encode[U](x, other: U) = other as json
+
+instance[T] Encode[array[T]]
+  def encode[U](x, other: U) = [x as json, other as json] as json
+
+# A given `Decodable` supplies the type, for members' and instances' parameters alike.
+trait Reveal[A]
+  def reveal[U]{Decodable[U]}(x: A, other: U) -> json
+
+record Wrap[T]
+  value: T
+
+instance[T]{Decodable[T]} Reveal[Wrap[T]]
+  def reveal[U]{Decodable[U]}(x, other: U) = [x.value as json, other as json] as json
+
+def relayed[T]{Narrow[T]}(x: T) -> json = [x.narrow() as json, x.encoded([x]) as json] as json
+
+# So does a lambda supplied to a member with type parameters of its own.
+def by-lambda() -> Encode[int] = Encode(encode = fn(x, other) => [x as json, [other] as json] as json)
+
+program def main() -> unit =
+  print(1.narrow())
+  print("one".narrow())
+  print(1.encoded("x"))
+  print(Encode::encode(true, 2))
+  print(Encode::encode([1], "y"))
+  print(Reveal::reveal(Wrap(value = 1), [true]))
+  print(by-lambda().encode(3, "z"))
+  print(relayed(2))
+  print(relayed("two"))

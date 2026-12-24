@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "member_parameter_casts",
+      "expect": {
+        "stdout": "Option::Some(value = 1)\nOption::None\n"
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+trait M[T]
+  def m(self) -> json = [self] as json
+
+record R[T]
+  v: T
+  f: M[T] = M()
+
+program def main() -> unit = ()

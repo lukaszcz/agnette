@@ -1,0 +1,12 @@
+# An optional completes as its value type does, so an ambiguity there is one of the optional.
+type Name = text
+
+record Triple[X, Y, Z]
+  first: X
+  second: Y
+  third: Z
+
+def offered[T]{Complete[Triple[Name, text, T]], Complete[Triple[text, Name, T]]}(tag: T) -> array[text] =
+  completions::[Option[Triple[Name, Name, T]]]("")
+
+program def main() -> unit = ()

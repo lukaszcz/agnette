@@ -111,6 +111,11 @@ for line in sys.stdin.buffer:
 """
 
 
+# Only a failure waits this long: what comes before a stub starts, compiling a program
+# among it, takes several seconds on a loaded machine.
+_STUB_DEADLINE = 60
+
+
 class RpcStub:
     """A small stateful JSONL Pi child controlled through files in one tmp directory."""
 
@@ -155,7 +160,7 @@ class RpcStub:
         return [cast(int, record["pid"]) for record in self.wait_for("starts.jsonl", count)]
 
     def wait_for(self, name: str, count: int = 1) -> list[dict[str, object]]:
-        deadline = monotonic() + 5
+        deadline = monotonic() + _STUB_DEADLINE
         while monotonic() < deadline:
             records = self.records(name)
             if len(records) >= count:
@@ -164,7 +169,7 @@ class RpcStub:
         raise AssertionError(f"stub did not write {name}")
 
     def wait_for_file(self, name: str) -> None:
-        deadline = monotonic() + 5
+        deadline = monotonic() + _STUB_DEADLINE
         while monotonic() < deadline:
             if (self.root / name).exists():
                 return

@@ -1,0 +1,7 @@
+record Job[T]
+  input: T
+  run: () -> int
+
+def encode[T](job: Job[T]) -> json = job as json
+
+program def main() -> unit = ()

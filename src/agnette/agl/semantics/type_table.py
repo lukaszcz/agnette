@@ -2943,20 +2943,21 @@ class TypeTable:
     def json_representation_obstacle(self, t: Type) -> str | None:
         """Return why *t* has no JSON representation, as a diagnostic clause.
 
-        Thin formatter over :meth:`representation_culprit`: ``None``
+        Thin formatter over the culprit search of :meth:`representation_culprit`, with every
+        type variable standing for data, as the cast to ``json`` takes it: ``None``
         when *t* converts, otherwise its structural culprit rendered into a
         clause for a caller to splice into its own sentence. Names the innermost
         declaration field only; the rest of the culprit's path is for
         :class:`~agnette.agl.semantics.wire.WireObstacle`.
         """
-        culprit = self.representation_culprit(t)
+        culprit = self._culprit(
+            t, DataProperty.JSON_CONVERTIBLE, no_builtin_given, vars_are_data=True
+        )
         if culprit is None:
             return None
+        # Only ``Hashable`` flags a ``var`` field.
+        assert not isinstance(culprit, MutableField)
         match culprit:
-            case (
-                NonDataLeaf(leaf=TypeVarType(name=name)) | NonDataField(leaf=TypeVarType(name=name))
-            ):
-                return f"type variable '{name}' may stand for a type with no JSON representation"
             case NonDataLeaf(leaf=leaf):
                 return f"'{spell_bounded(leaf)}' has no JSON representation"
             case NonDataField(typedef=typedef, field_name=field_name, field_type=field_type):
@@ -3028,9 +3029,16 @@ class TypeTable:
         """
         return self._culprit(t, _trait_data_property(kind), has_given)
 
-    def _culprit(self, t: Type, prop: DataProperty, has_given: BuiltinGiven) -> TraitCulprit | None:
+    def _culprit(
+        self,
+        t: Type,
+        prop: DataProperty,
+        has_given: BuiltinGiven,
+        *,
+        vars_are_data: bool = False,
+    ) -> TraitCulprit | None:
         with self.shared_nominal_verdicts():
-            search = _CulpritSearch(self, prop, has_given, t)
+            search = _CulpritSearch(self, prop, has_given, t, vars_are_data)
             return None if search.holds(t) else search.culprit(t)
 
     def _decl_id_sort_key(self, decl_id: DeclId) -> tuple[tuple[str, ...], tuple[str, ...], str]:
@@ -3213,7 +3221,15 @@ class _CulpritSearch:
     :class:`LeafPolicy` and the oracle.
     """
 
-    def __init__(self, table: TypeTable, prop: DataProperty, oracle: BuiltinGiven, t: Type) -> None:
+    def __init__(
+        self,
+        table: TypeTable,
+        prop: DataProperty,
+        oracle: BuiltinGiven,
+        t: Type,
+        vars_are_data: bool,
+    ) -> None:
+        self.vars_are_data = vars_are_data
         self.table = table
         self.prop = prop
         self.policy = LEAF_POLICIES[prop]
@@ -3234,7 +3250,9 @@ class _CulpritSearch:
 
     def var_ok(self, name: str) -> bool:
         trait = self.policy.var_trait
-        return trait is not None and self.oracle(TypeVarType(name), trait)
+        if trait is None:
+            return self.vars_are_data
+        return self.oracle(TypeVarType(name), trait)
 
     def holds(self, t: Type) -> bool:
         return self.decide(t, self.table, self.oracle)

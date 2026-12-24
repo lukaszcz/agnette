@@ -8,6 +8,7 @@ type Tagged[T] = int
 
 def listed[T]{Decodable[T]}(xs: array[T]) -> json = xs as json
 def as-ints[T]{Decodable[T]}(x: Option[T]) -> Option[int] = x as Option[int]
+def bare[T]{Decodable[T]}(x: T) -> json = x as json
 def forwarded[T]{Decodable[T]}(x: T) -> json = listed([x])
 
 def untagged[T](x: Option[Tagged[T]]) -> Option[int] = x as Option[int]
@@ -30,3 +31,4 @@ program def main() -> unit =
   try print(as-ints(Some("three"))) catch CastError as e => print(e.message)
   print(untagged::[text](Some(4)))
   describe(Box(value = 5))
+  print(bare(Celsius(degrees = 6)))
