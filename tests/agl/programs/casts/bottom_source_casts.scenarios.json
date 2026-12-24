@@ -1,0 +1,11 @@
+{
+  "scenarios": [
+    {
+      "name": "only_the_raise_happens",
+      "expect": {
+        "stdout": "unit\nfunction\ntrait\nexception\njson\nas?\n",
+        "calls": {}
+      }
+    }
+  ]
+}

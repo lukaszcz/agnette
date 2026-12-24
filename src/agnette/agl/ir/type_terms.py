@@ -34,14 +34,15 @@ __all__ = [
     "FieldShape",
     "FunctionTerm",
     "NominalDisplay",
+    "NominalFacts",
     "NominalShape",
     "NominalTerm",
+    "NominalWorld",
     "OpaqueTerm",
     "ParamTerm",
     "RecordShape",
     "ScalarKind",
     "ScalarTerm",
-    "ShapeFacts",
     "TraitTerm",
     "TypeTerm",
     "UnitTerm",
@@ -199,21 +200,6 @@ class FieldShape:
 
 
 @dataclass(frozen=True, slots=True)
-class ShapeFacts:
-    """What a declaration allows of a type applying it, type arguments aside.
-
-    A nominal term has a property when the declaration's flag holds, every argument at a
-    ``relevant`` position has it, and every argument at a ``key_params`` position, which
-    fills a ``dict`` key, is hashable.
-    """
-
-    json_ok: bool
-    hashable: bool
-    decodable: bool
-    key_params: tuple[int, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class RecordShape:
     """A record, or an enum member.
 
@@ -230,7 +216,6 @@ class RecordShape:
     aliases: tuple[str, ...]
     json_tag: str
     doc: str | None
-    facts: ShapeFacts
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,7 +236,6 @@ class EnumShape:
     members: tuple[EnumMember, ...]
     doc: str | None
     host_agent: bool
-    facts: ShapeFacts
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,7 +249,6 @@ class ExceptionShape:
     display: NominalDisplay
     fields: tuple[tuple[str, TypeTerm], ...]
     base: NominalId | None
-    facts: ShapeFacts
 
     @property
     def param_count(self) -> int:
@@ -279,6 +262,32 @@ class ExceptionShape:
 
 
 NominalShape = RecordShape | EnumShape | ExceptionShape
+
+
+@dataclass(frozen=True, slots=True)
+class NominalFacts:
+    """What a declaration allows of a type applying it, type arguments aside.
+
+    A nominal term has a property when the declaration's flag holds, every argument at a
+    ``relevant`` position of its shape has it, and every argument at a ``key_params``
+    position, which fills a ``dict`` key, is hashable.
+
+    Facts depend on the whole program, an exception lacking a property when any descendant
+    does, so they must never be stored per module.
+    """
+
+    json_ok: bool
+    hashable: bool
+    decodable: bool
+    key_params: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NominalWorld:
+    """A program's nominals: their shapes and facts."""
+
+    shapes: Mapping[NominalId, NominalShape]
+    facts: Mapping[NominalId, NominalFacts]
 
 
 @dataclass(frozen=True, slots=True)

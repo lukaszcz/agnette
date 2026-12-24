@@ -3,12 +3,13 @@
 :class:`ShapeBuilder` reads a :class:`~agnette.agl.semantics.type_table.TypeTable` and records
 everything a term consumer needs from it: field and member types as terms over the
 declaration's own parameters, JSON names, zones, default presence, docs, external names,
-schema-relevant parameters, display data, exception bases and declaration facts.
+schema-relevant parameters, display data and exception bases; and, apart from the shapes,
+what the whole program allows of each nominal.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from typing import assert_never
 
 from agnette.agl.ir.ids import NominalId
@@ -21,14 +22,15 @@ from agnette.agl.ir.type_terms import (
     FieldShape,
     FunctionTerm,
     NominalDisplay,
+    NominalFacts,
     NominalShape,
     NominalTerm,
+    NominalWorld,
     OpaqueTerm,
     ParamTerm,
     RecordShape,
     ScalarKind,
     ScalarTerm,
-    ShapeFacts,
     TraitTerm,
     TypeTerm,
     UnitTerm,
@@ -71,20 +73,24 @@ _SCALARS: dict[type[Type], ScalarKind] = {
 }
 
 
-class _LazyShapes(Mapping[NominalId, NominalShape]):
-    """A builder's shapes by nominal, each built on first lookup."""
+class _OnLookup[V](Mapping[NominalId, V]):
+    """Entries by nominal, each computed on first lookup."""
 
-    def __init__(self, builder: "ShapeBuilder") -> None:
-        self._builder = builder
+    def __init__(self, compute: Callable[[NominalId], V]) -> None:
+        self._compute = compute
+        self._entries: dict[NominalId, V] = {}
 
-    def __getitem__(self, nominal: NominalId) -> NominalShape:
-        return self._builder.shape(nominal)
+    def __getitem__(self, nominal: NominalId) -> V:
+        entry = self._entries.get(nominal)
+        if entry is None:
+            entry = self._entries[nominal] = self._compute(nominal)
+        return entry
 
     def __iter__(self) -> Iterator[NominalId]:
-        return iter(self._builder.built)
+        return iter(self._entries)
 
     def __len__(self) -> int:
-        return len(self._builder.built)
+        return len(self._entries)
 
 
 class ShapeBuilder:
@@ -96,8 +102,8 @@ class ShapeBuilder:
 
     def __init__(self, type_table: TypeTable) -> None:
         self._table = type_table
-        self._shapes: dict[NominalId, NominalShape] = {}
-        self._lazy = _LazyShapes(self)
+        self._shapes = _OnLookup(self._build_shape)
+        self._world = NominalWorld(self._shapes, _OnLookup(self._build_facts))
 
     @property
     def type_table(self) -> TypeTable:
@@ -105,14 +111,9 @@ class ShapeBuilder:
         return self._table
 
     @property
-    def shapes(self) -> Mapping[NominalId, NominalShape]:
-        """Shapes by nominal, built on lookup; an unregistered nominal is absent."""
-        return self._lazy
-
-    @property
-    def built(self) -> Collection[NominalId]:
-        """The nominals whose shapes are built."""
-        return self._shapes.keys()
+    def world(self) -> NominalWorld:
+        """Shapes and facts, built on lookup; an unregistered nominal is absent."""
+        return self._world
 
     def term(self, typ: Type, leaves: dict[str, int] | None = None) -> TypeTerm:
         """Return *typ* as a term.
@@ -171,27 +172,24 @@ class ShapeBuilder:
 
     def shape(self, nominal: NominalId) -> NominalShape:
         """Return the shape of the registered declaration *nominal*."""
-        shape = self._shapes.get(nominal)
-        if shape is None:
-            typedef = self._table.typedef_of(nominal.value)
-            if typedef.kind == "record":
-                shape = self._record_shape(typedef)
-            elif typedef.kind == "enum":
-                shape = self._enum_shape(typedef)
-            else:
-                shape = ExceptionShape(
-                    self._display(typedef),
-                    tuple(
-                        (name, self.term(field_type))
-                        for name, _json_name, field_type in self._table.json_fields(
-                            typedef.exception_handle()
-                        )
-                    ),
-                    None if typedef.base is None else NominalId(typedef.base),
-                    self._facts(typedef),
+        return self._shapes[nominal]
+
+    def _build_shape(self, nominal: NominalId) -> NominalShape:
+        typedef = self._table.typedef_of(nominal.value)
+        if typedef.kind == "record":
+            return self._record_shape(typedef)
+        if typedef.kind == "enum":
+            return self._enum_shape(typedef)
+        return ExceptionShape(
+            self._display(typedef),
+            tuple(
+                (name, self.term(field_type))
+                for name, _json_name, field_type in self._table.json_fields(
+                    typedef.exception_handle()
                 )
-            self._shapes[nominal] = shape
-        return shape
+            ),
+            None if typedef.base is None else NominalId(typedef.base),
+        )
 
     @staticmethod
     def _display(nominal: TypeDef | TraitType) -> NominalDisplay:
@@ -202,14 +200,15 @@ class ShapeBuilder:
             spells_bare(nominal.module_id, nominal.name),
         )
 
-    def _facts(self, typedef: TypeDef) -> ShapeFacts:
+    def _build_facts(self, nominal: NominalId) -> NominalFacts:
         table = self._table
+        typedef = table.typedef_of(nominal.value)
         decl_id = typedef.decl_node_id
         json = table.declaration_flags(DataProperty.JSON_CONVERTIBLE)
         hashable = table.declaration_flags(DataProperty.HASHABLE)
         decodable = table.declaration_flags(DataProperty.DECODABLE)
         keys = json.key_params[decl_id]
-        return ShapeFacts(
+        return NominalFacts(
             json_ok=decl_id not in json.flagged,
             hashable=decl_id not in hashable.flagged,
             decodable=(
@@ -254,7 +253,6 @@ class ShapeBuilder:
             aliases=external.extra_names,
             json_tag=external.json(typedef.name),
             doc=table.declaration_doc(handle),
-            facts=self._facts(typedef),
         )
 
     def _enum_shape(self, typedef: TypeDef) -> EnumShape:
@@ -274,5 +272,4 @@ class ShapeBuilder:
             ),
             doc=table.declaration_doc(handle),
             host_agent=is_standard_agent_enum(handle),
-            facts=self._facts(typedef),
         )

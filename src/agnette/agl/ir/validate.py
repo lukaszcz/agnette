@@ -205,6 +205,7 @@ from agnette.agl.ir.program import (
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
 from agnette.agl.ir.type_terms import (
     EnumShape,
+    ExceptionShape,
     NominalTerm,
     ParamTerm,
     RecordShape,
@@ -1991,7 +1992,7 @@ def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:
 
 
 def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> None:
-    """Deep tier: templates are well formed and every shape's terms and members are shaped."""
+    """Deep tier: templates are well formed and shapes' terms, members and bases are shaped."""
     for template in program.descriptor_templates.values():
         if set(param_indices(template.term)) != set(range(template.arity)) or isinstance(
             template.term, ParamTerm
@@ -2016,6 +2017,11 @@ def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> No
                         f"enum {shape.display.name} applies a member to"
                         f" {len(member.args)} arguments"
                     )
+        elif isinstance(shape, ExceptionShape) and shape.base is not None:
+            if not isinstance(program.nominal_shapes.get(shape.base), ExceptionShape):
+                raise InvalidIrError(
+                    f"exception {shape.display.name} has a base without an exception shape"
+                )
 
 
 # ---------------------------------------------------------------------------

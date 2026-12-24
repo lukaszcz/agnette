@@ -1,7 +1,7 @@
 """The one classification of casts between types, over their terms.
 
 :func:`cast_plan` chooses the conversion a cast from one type into another performs,
-from the two terms and the shapes of the nominals they name.
+from the two terms and the shapes and facts of the nominals they name.
 
 Imports nothing beyond the IR leaves.
 """
@@ -19,13 +19,14 @@ from agnette.agl.ir.type_terms import (
     EnumShape,
     ExceptionShape,
     FunctionTerm,
+    NominalFacts,
     NominalShape,
     NominalTerm,
+    NominalWorld,
     OpaqueTerm,
     RecordShape,
     ScalarKind,
     ScalarTerm,
-    ShapeFacts,
     TraitTerm,
     TypeTerm,
     UnitTerm,
@@ -63,13 +64,11 @@ class CastPlan:
     nominals: tuple[NominalId, ...] = ()
 
 
-def cast_plan(
-    source: TypeTerm, target: TypeTerm, shapes: Mapping[NominalId, NominalShape]
-) -> CastPlan:
+def cast_plan(source: TypeTerm, target: TypeTerm, world: NominalWorld) -> CastPlan:
     """Plan the cast from *source* into *target*.
 
-    *shapes* must cover the registered nominals of both terms and, transitively, their
-    members and exception bases; it may build them on lookup.
+    *world* must cover the nominals of both terms and, transitively, their members and
+    exception bases; it may build its entries on lookup.
     """
     if source == target:
         return CastPlan(CastAction.KEEP)
@@ -82,7 +81,7 @@ def cast_plan(
     if target == _JSON:
         # A type mentioning a parameter has no JSON form: casts are compiled once.
         convertible = next(param_indices(source), None) is None and _has(
-            source, shapes, lambda facts: facts.json_ok
+            source, world, lambda facts: facts.json_ok
         )
         return CastPlan(CastAction.ENCODE if convertible else CastAction.NONE)
     if isinstance(target, (UnitTerm, FunctionTerm, TraitTerm, OpaqueTerm)):
@@ -91,11 +90,11 @@ def cast_plan(
         return CastPlan(CastAction.PARSE)
     if source == _JSON:
         exception = isinstance(target, NominalTerm) and isinstance(
-            shapes.get(target.nominal), ExceptionShape
+            world.shapes[target.nominal], ExceptionShape
         )
         return CastPlan(CastAction.NONE if exception else CastAction.DECODE)
     if isinstance(source, NominalTerm) and isinstance(target, NominalTerm):
-        return _nominal_plan(source, target, shapes)
+        return _nominal_plan(source, target, world.shapes)
     return CastPlan(CastAction.NONE)
 
 
@@ -144,55 +143,46 @@ def _extends(
     return False
 
 
-def is_decodable(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> bool:
+def is_decodable(term: TypeTerm, world: NominalWorld) -> bool:
     """Whether the closed type *term* can be read from its wire form.
 
     :func:`cast_plan` does not consult it: the checker requires decodability itself.
     """
-    return _has(term, shapes, lambda facts: facts.decodable)
+    return _has(term, world, lambda facts: facts.decodable)
 
 
-def _has(
-    term: TypeTerm,
-    shapes: Mapping[NominalId, NominalShape],
-    flag: Callable[[ShapeFacts], bool],
-) -> bool:
+def _has(term: TypeTerm, world: NominalWorld, flag: Callable[[NominalFacts], bool]) -> bool:
     """Whether *term* has the data property whose declaration flag *flag* reads."""
     match term:
         case ScalarTerm():
             return True
         case ArrayTerm(elem=elem):
-            return _has(elem, shapes, flag)
+            return _has(elem, world, flag)
         case DictTerm(key=key, value=value):
-            return (
-                _is_hashable(key, shapes) and _has(key, shapes, flag) and _has(value, shapes, flag)
-            )
+            return _is_hashable(key, world) and _has(key, world, flag) and _has(value, world, flag)
         case NominalTerm():
-            return _nominal_has(term, shapes, flag, lambda arg: _has(arg, shapes, flag))
+            return _nominal_has(term, world, flag, lambda arg: _has(arg, world, flag))
         case _:
             return False
 
 
-def _is_hashable(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> bool:
+def _is_hashable(term: TypeTerm, world: NominalWorld) -> bool:
     if isinstance(term, ScalarTerm):
         return True
     return isinstance(term, NominalTerm) and _nominal_has(
-        term, shapes, lambda facts: facts.hashable, lambda arg: _is_hashable(arg, shapes)
+        term, world, lambda facts: facts.hashable, lambda arg: _is_hashable(arg, world)
     )
 
 
 def _nominal_has(
     term: NominalTerm,
-    shapes: Mapping[NominalId, NominalShape],
-    flag: Callable[[ShapeFacts], bool],
+    world: NominalWorld,
+    flag: Callable[[NominalFacts], bool],
     arg_has: Callable[[TypeTerm], bool],
 ) -> bool:
-    shape = shapes.get(term.nominal)
-    # An identity no declaration carries has nothing flagged against it.
-    if shape is None:
-        return True
+    shape, facts = world.shapes[term.nominal], world.facts[term.nominal]
     return (
-        flag(shape.facts)
+        flag(facts)
         and all(arg_has(term.args[i]) for i in shape.relevant)
-        and all(_is_hashable(term.args[i], shapes) for i in shape.facts.key_params)
+        and all(_is_hashable(term.args[i], world) for i in facts.key_params)
     )

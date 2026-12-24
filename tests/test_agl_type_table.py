@@ -3873,6 +3873,7 @@ def _bad_record_table() -> TypeTable:
             name="Bad",
             module_id=ENTRY_ID,
             fields=(("a", FunctionType(params=(), result=UnitType())), ("x", IntType())),
+            field_kinds=(ParamZone.STANDARD, ParamZone.STANDARD),
             decl_node_id=700029,
         )
     )
@@ -3882,6 +3883,7 @@ def _bad_record_table() -> TypeTable:
             name="Good",
             module_id=ENTRY_ID,
             fields=(("x", IntType()),),
+            field_kinds=(ParamZone.STANDARD,),
             decl_node_id=700030,
         )
     )
@@ -3950,8 +3952,10 @@ class TestCastClassification:
         assert cast_classification(TextType(), r, TypeTable()) == CastKind.FALLIBLE
 
     def test_json_to_record_fallible(self) -> None:
-        r = RecordType(name="R", decl_id=700035)
-        assert cast_classification(JsonType(), r, TypeTable()) == CastKind.FALLIBLE
+        table = TypeTable()
+        table.register(TypeDef(kind="record", name="R", module_id=ENTRY_ID, decl_node_id=700035))
+        r = RecordType(name="R", module_id=ENTRY_ID, decl_id=700035)
+        assert cast_classification(JsonType(), r, table) == CastKind.FALLIBLE
 
     def test_exception_as_target_static_error(self) -> None:
         exc = ExceptionType(name="MyError")
@@ -3987,7 +3991,7 @@ class TestCastClassification:
 
     def test_exception_to_json_total(self) -> None:
         table = create_seeded_type_table()
-        source = ExceptionType(name="Abort", module_id=RESERVED_ID)
+        source = table.named(RESERVED_ID, "Abort").exception_handle()
         assert cast_classification(source, JsonType(), table) == CastKind.TOTAL_JSON
 
     def test_array_of_record_to_json_total(self) -> None:

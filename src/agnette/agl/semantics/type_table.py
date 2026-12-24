@@ -537,7 +537,7 @@ class TypeDef:
     ``field_kinds`` — each field's own ``ParamZone``, in ``fields`` order;
                    for an exception, its OWN kinds only (see
                    :meth:`TypeTable.field_kinds` for the flattened base
-                   chain). Omitted, every field is ``STANDARD``.
+                   chain).
     ``field_has_default`` — whether each field has a declared default,
                    strictly paired with ``fields`` like ``field_kinds``.
                    Construction may leave it ``None``, which
@@ -616,7 +616,7 @@ class TypeDef:
     field_docs: tuple[tuple[str, str], ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
-        """Normalize an omitted ``field_kinds`` and ``field_has_default``.
+        """Normalize an omitted ``field_has_default`` into all-``False``.
 
         Every construction site that declares no defaulted field may simply
         leave ``field_has_default`` unset; this fills the length ``fields``
@@ -626,8 +626,6 @@ class TypeDef:
         argument and a source declaration whose builder computed an explicit
         all-``False`` tuple end up holding the identical value.
         """
-        if not self.field_kinds:
-            object.__setattr__(self, "field_kinds", (ParamZone.STANDARD,) * len(self.fields))
         if self.field_has_default is None:
             object.__setattr__(self, "field_has_default", (False,) * len(self.fields))
 
@@ -3537,7 +3535,7 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
 
     builder = table.shape_builder()
     leaves: dict[str, int] = {}
-    plan = cast_plan(builder.term(source, leaves), builder.term(target, leaves), builder.shapes)
+    plan = cast_plan(builder.term(source, leaves), builder.term(target, leaves), builder.world)
     match plan.action:
         case CastAction.KEEP:
             # A member record or an exception keeps its value under a wider type.

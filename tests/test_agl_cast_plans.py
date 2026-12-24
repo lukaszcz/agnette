@@ -1,4 +1,4 @@
-"""Casts classified over type terms, and the shape facts they read."""
+"""Casts classified over type terms, and the nominal facts they read."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from agnette.agl.ir.cast_plans import CastAction, CastPlan, cast_plan, is_decoda
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.type_terms import (
     ExceptionShape,
+    NominalFacts,
     NominalTerm,
     ParamTerm,
-    ShapeFacts,
     TypeTerm,
     shape_nominals,
 )
@@ -96,6 +96,7 @@ _TYPES = (
     "dict[array[int], int]",
     "Color",
     "Color::Red",
+    "Color::Green",
     "Wide",
     "Part",
     "Single",
@@ -316,7 +317,7 @@ def test_parse_kinds(matrix: _Matrix, target: str, kind: CastKind) -> None:
         ("text", "int -> int", CastAction.NONE, ()),
         ("Color", "Wide", CastAction.KEEP, ()),
         ("Color", "Part", CastAction.CHECK, ("Color::Red",)),
-        ("Wide", "Color", CastAction.CHECK, ("Color::Red",)),
+        ("Wide", "Color", CastAction.CHECK, ("Color::Red", "Color::Green")),
         ("E2", "Exception", CastAction.KEEP, ()),
         ("Exception", "E2", CastAction.CHECK, ("E2",)),
         ("E2", "E3", CastAction.NONE, ()),
@@ -325,13 +326,9 @@ def test_parse_kinds(matrix: _Matrix, target: str, kind: CastKind) -> None:
 def test_cast_plans(
     matrix: _Matrix, source: str, target: str, action: CastAction, nominals: tuple[str, ...]
 ) -> None:
-    plan = cast_plan(matrix.term(source), matrix.term(target), matrix.builder().shapes)
+    plan = cast_plan(matrix.term(source), matrix.term(target), matrix.builder().world)
 
-    assert plan.action == action
-    if source == "Wide":
-        assert matrix.nominal("Color::Red") in plan.nominals
-    else:
-        assert plan == CastPlan(action, tuple(matrix.nominal(name) for name in nominals))
+    assert plan == CastPlan(action, tuple(matrix.nominal(name) for name in nominals))
 
 
 @pytest.mark.parametrize(
@@ -359,35 +356,31 @@ def test_cast_plans(
     ),
 )
 def test_is_decodable(matrix: _Matrix, name: str, decodable: bool) -> None:
-    assert is_decodable(matrix.term(name), matrix.builder().shapes) == decodable
-
-
-def test_an_undeclared_nominal_has_every_property() -> None:
-    assert is_decodable(NominalTerm(NominalId(10**9)), TypeTable().shape_builder().shapes)
+    assert is_decodable(matrix.term(name), matrix.builder().world) == decodable
 
 
 def test_a_parameter_is_not_decodable(matrix: _Matrix) -> None:
-    assert not is_decodable(ParamTerm(0), matrix.builder().shapes)
+    assert not is_decodable(ParamTerm(0), matrix.builder().world)
 
 
 @pytest.mark.parametrize(
     ("name", "facts"),
     (
-        ("P", ShapeFacts(json_ok=True, hashable=True, decodable=True, key_params=())),
-        ("VP", ShapeFacts(json_ok=True, hashable=False, decodable=True, key_params=())),
-        ("HasFn", ShapeFacts(json_ok=False, hashable=False, decodable=False, key_params=())),
-        ("Handle", ShapeFacts(json_ok=False, hashable=False, decodable=False, key_params=())),
-        ("KBox[int]", ShapeFacts(json_ok=True, hashable=False, decodable=True, key_params=(0,))),
-        ("KBox2[P]", ShapeFacts(json_ok=True, hashable=False, decodable=True, key_params=(0,))),
-        ("Color", ShapeFacts(json_ok=True, hashable=True, decodable=True, key_params=())),
-        ("Grow[int]", ShapeFacts(json_ok=True, hashable=False, decodable=False, key_params=())),
-        ("HasGrow", ShapeFacts(json_ok=True, hashable=False, decodable=False, key_params=())),
-        ("E1", ShapeFacts(json_ok=True, hashable=True, decodable=False, key_params=())),
-        ("E3", ShapeFacts(json_ok=False, hashable=False, decodable=False, key_params=())),
+        ("P", NominalFacts(json_ok=True, hashable=True, decodable=True, key_params=())),
+        ("VP", NominalFacts(json_ok=True, hashable=False, decodable=True, key_params=())),
+        ("HasFn", NominalFacts(json_ok=False, hashable=False, decodable=False, key_params=())),
+        ("Handle", NominalFacts(json_ok=False, hashable=False, decodable=False, key_params=())),
+        ("KBox[int]", NominalFacts(json_ok=True, hashable=False, decodable=True, key_params=(0,))),
+        ("KBox2[P]", NominalFacts(json_ok=True, hashable=False, decodable=True, key_params=(0,))),
+        ("Color", NominalFacts(json_ok=True, hashable=True, decodable=True, key_params=())),
+        ("Grow[int]", NominalFacts(json_ok=True, hashable=False, decodable=False, key_params=())),
+        ("HasGrow", NominalFacts(json_ok=True, hashable=False, decodable=False, key_params=())),
+        ("E1", NominalFacts(json_ok=True, hashable=True, decodable=False, key_params=())),
+        ("E3", NominalFacts(json_ok=False, hashable=False, decodable=False, key_params=())),
     ),
 )
-def test_shape_facts(matrix: _Matrix, name: str, facts: ShapeFacts) -> None:
-    assert matrix.builder().shapes[matrix.nominal(name)].facts == facts
+def test_nominal_facts(matrix: _Matrix, name: str, facts: NominalFacts) -> None:
+    assert matrix.builder().world.facts[matrix.nominal(name)] == facts
 
 
 def test_exception_shapes_lead_to_their_ancestors(matrix: _Matrix) -> None:
@@ -401,15 +394,17 @@ def test_exception_shapes_lead_to_their_ancestors(matrix: _Matrix) -> None:
     assert matrix.nominal("E1") in set(shape_nominals(leaf))
 
 
-def test_shapes_are_built_on_lookup(matrix: _Matrix) -> None:
-    builder = matrix.builder()
-    assert not list(builder.shapes)
+def test_the_world_is_built_on_lookup(matrix: _Matrix) -> None:
+    world = matrix.builder().world
+    assert not list(world.shapes) and not list(world.facts)
 
-    builder.shapes[matrix.nominal("P")]
+    world.shapes[matrix.nominal("P")]
 
-    assert list(builder.shapes) == [matrix.nominal("P")]
-    assert len(builder.shapes) == 1
-    assert builder.shapes.get(NominalId(10**9)) is None
+    assert list(world.shapes) == [matrix.nominal("P")]
+    assert len(world.shapes) == 1
+    assert not world.facts
+    assert world.shapes.get(NominalId(10**9)) is None
+    assert world.facts.get(NominalId(10**9)) is None
 
 
 def test_a_table_rebuilds_its_shapes_after_a_declaration() -> None:
@@ -432,7 +427,7 @@ def test_a_table_rebuilds_its_shapes_after_a_declaration() -> None:
 
 
 def test_a_table_that_classified_casts_is_cacheable(matrix: _Matrix) -> None:
-    matrix.table.shape_builder().shapes[matrix.nominal("P")]
+    matrix.table.shape_builder().world.shapes[matrix.nominal("P")]
     key = b"cast-plan-table"
 
     artifact_serialization.save(key, "cast-table-test", matrix.table)

@@ -1,0 +1,37 @@
+# A `raise` has no value to convert, so casting it into any type is accepted and
+# only the raise happens.
+trait Named[A]
+  def name(x: A) -> text
+
+exception Boom extends Exception
+  at: text
+
+def boom(at: text) -> unit = raise Boom(message = "boom", at = at)
+
+def to-unit() -> unit = (raise Boom(message = "boom", at = "unit")) as unit
+def to-function() -> int -> int = (raise Boom(message = "boom", at = "function")) as int -> int
+def to-trait() -> Named[int] = (raise Boom(message = "boom", at = "trait")) as Named[int]
+def to-exception() -> Boom = (raise Boom(message = "boom", at = "exception")) as Boom
+def to-json() -> json = (raise Boom(message = "boom", at = "json")) as json
+def optional() -> Option[int] = (raise Boom(message = "boom", at = "as?")) as? int
+
+def attempt(kind: text) -> unit =
+  try
+    if
+      | kind == "unit" => to-unit()
+      | kind == "function" =>
+          let _ = to-function()
+      | kind == "trait" =>
+          let _ = to-trait()
+      | kind == "exception" =>
+          let _ = to-exception()
+      | kind == "json" =>
+          let _ = to-json()
+      | else =>
+          let _ = optional()
+  catch Boom as e =>
+    print(e.at)
+
+program def main() -> unit =
+  for kind in ["unit", "function", "trait", "exception", "json", "as?"] do
+    attempt(kind)

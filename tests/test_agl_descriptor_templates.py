@@ -43,9 +43,9 @@ from agnette.agl.ir.type_terms import (
     NominalDisplay,
     NominalTerm,
     ParamTerm,
+    RecordShape,
     ScalarKind,
     ScalarTerm,
-    ShapeFacts,
     UnitTerm,
     render_term,
 )
@@ -688,9 +688,8 @@ def test_validation_rejects_a_stray_parameter_beside_an_unshaped_nominal() -> No
 
 def test_derivation_rejects_terms_without_a_wire_form() -> None:
     boom = NominalId(1)
-    facts = ShapeFacts(json_ok=True, hashable=True, decodable=False, key_params=())
     display = NominalDisplay("Boom", ENTRY_ID, (), True)
-    shapes = {boom: ExceptionShape(display, (), None, facts)}
+    shapes = {boom: ExceptionShape(display, (), None)}
     for term in (UnitTerm(), NominalTerm(boom)):
         with pytest.raises(NoWireFormError):
             derive_schema_and_decode(term, shapes)
@@ -717,6 +716,20 @@ def test_shallow_validation_does_not_consult_the_template_table() -> None:
     broken = replace(compose, template_id=DescriptorId("missing"))
     program = _program((IrBind(_LOC, SymbolId(0), _decode(broken, "[]")),), tables)
     validate_ir(program, deep=False)
+
+
+@pytest.mark.parametrize("base_shape", [None, RecordShape])
+def test_validation_rejects_an_exception_shape_whose_base_is_no_exception_shape(
+    base_shape: type[RecordShape] | None,
+) -> None:
+    compose, tables = _array_template()
+    base = NominalId(987654)
+    display = NominalDisplay("Boom", ENTRY_ID, (), True)
+    shapes = {**tables.shapes, NominalId(1): ExceptionShape(display, (), base)}
+    if base_shape is not None:
+        shapes[base] = base_shape(display, 0, (), (), None, (), "Boom", None)
+    with pytest.raises(InvalidIrError):
+        _validates(compose, replace(tables, shapes=shapes))
 
 
 def test_validation_rejects_a_parameter_in_a_descriptor_term() -> None:

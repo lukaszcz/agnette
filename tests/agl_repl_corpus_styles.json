@@ -398,6 +398,7 @@
   "tests/agl/programs/canonical/one_liner.agl": "00b0b9df869ad3efa7b9311e590e2050ff3517f28306d628099cc4f78eb384ce",
   "tests/agl/programs/canonical/review_fix.agl": "f9c0e7e5cca4100e5138b2fb7ae3635577b4810008680d5f2b0425b0a73ff4df",
   "tests/agl/programs/casts/as_test_across_shapes.agl": "057e8b79828139e786334aa5e7a7abbcfe64a30688ae87419b867e20a06eadaf",
+  "tests/agl/programs/casts/bottom_source_casts.agl": "e9d1212217f5d6b92be6ec80434dcbe29ccc3b1bf8f0da142b011f6471da6fa5",
   "tests/agl/programs/casts/cast_error_fields.agl": "2080c9b95af324815031c747019cffb2d555662329ac760e9c0c54afc107b213",
   "tests/agl/programs/casts/casts_in_exprs.agl": "04f899dc31fc37355ca6bd1662bc33db41edd6e128f021da3ea9b89eaab6b58f",
   "tests/agl/programs/casts/casts_with_functions_and_agents.agl": "1d172691ae366e0a8fb07895bbe8be762874a406f0e25782f356e0d289b3c70e",
