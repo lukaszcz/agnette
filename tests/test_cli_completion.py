@@ -1383,6 +1383,28 @@ program def main(
 """
 
 
+_PARSED_ONLY_PROGRAM = """\
+enum Step
+  | Skip
+  | Run(action: () -> unit)
+
+record Matcher
+  accepts: (text) -> bool
+
+instance Parse[Step]
+  def parse(source, origin) = Step::Skip
+
+instance Parse[Matcher]
+  def parse(source, origin) = Matcher(fn(value) => value == source)
+
+program def main(
+  @arg-named step: Step = Step::Skip,
+  @arg-named steps: Option[Step] = None,
+  @arg-named matcher: Option[Matcher] = None,
+) -> unit = ()
+"""
+
+
 class TestDerivedValueCompletion:
     """A value completes the candidates its type derives, in every slot taking one."""
 
@@ -1415,6 +1437,17 @@ class TestDerivedValueCompletion:
             "default",
         ]
         assert _completion_values(["exec", program, "true"], "d") == ["default"]
+
+    @pytest.mark.parametrize(
+        ("flag", "expected"), [("--step", ["Skip"]), ("--matcher", []), ("--steps", ["Skip"])]
+    )
+    def test_a_type_read_only_by_its_parse(
+        self, tmp_path: Path, flag: str, expected: list[str]
+    ) -> None:
+        source = tmp_path / "parsed.agl"
+        source.write_text(_PARSED_ONLY_PROGRAM, encoding="utf-8")
+
+        assert _completion_values(["exec", str(source), flag], "") == expected
 
     @pytest.mark.parametrize("command", [["repl"], ["exec"]])
     @pytest.mark.parametrize(
