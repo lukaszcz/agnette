@@ -816,6 +816,9 @@ def from_yaml(target, source):
   text as `show` does: `lines(show_item, items)` for
   `extern def lines[T]{Show[T]}(items: array[T]) -> text`. Without the entry
   nothing is passed for it.
+- **`Complete` entries.** A [`Complete[T]`](traits.md#complete) entry likewise
+  passes a function taking a prefix and returning the candidates as `completions`
+  does.
 - **Other entries.** `Eq` and `Hashable` entries pass nothing. An extern's
   constraint block may name only builtin traits, never a user trait.
 - **No source form.** There is no attribute to write and no AgL value for a

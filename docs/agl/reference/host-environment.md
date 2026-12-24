@@ -311,6 +311,12 @@ record's or enum member's declaration sits at top level or directly inside one
 scope or enum — so its rendered qualifier is the single name value syntax
 accepts.
 
+### Completion
+
+A command line completes the value of a parameter or engine setting with the
+[derived candidates](traits.md#complete) of its type, after `--x`, `--x=` and a short
+spelling, and in a positional slot; a `path` completes filesystem entries.
+
 ### Presentation attributes
 
 `@opt-name`, `@opt-short`, `@opt-env`, `@opt-metavar`, `@opt-hidden`, and

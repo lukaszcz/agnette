@@ -305,7 +305,8 @@ A value whose static type is a **bare type parameter** `T` is **opaque**: the
 generic body may **pass it, return it, and store it**. It may also render the
 value (`print`, interpolation, `as text`) and copy it, which every value
 supports. Rendering is the one operation that sees what `T` was instantiated
-with: `show` reaches the [instance of that type](#omitted-show-constraints).
+with: `show` and `completions` reach the
+[instance of that type](#omitted-show-and-complete-constraints).
 Every other operation that depends on what `T` is, is a static error:
 
 - `==`, `!=`, and `in` — unless a [constraint block](#constraint-blocks)
@@ -325,7 +326,7 @@ decide.
 def bad[T](x: T) -> bool = x == x     # static error: '==' needs 'Eq' for 'T'
 ```
 
-Apart from rendering, a generic definition therefore behaves uniformly at every
+Apart from rendering and completion, a generic definition therefore behaves uniformly at every
 instantiation. A structure built around `T` — a `Box[T]` or `array[T]` —
 supports every operation except those needing `Eq`/`Hashable` on the nested `T`,
 such as `==` or `in` over `array[T]`.
@@ -336,12 +337,15 @@ parametricity ([Python FFI](ffi.md#returns)). A `Decodable`-constrained
 extern type parameter reaches its companion as a descriptor ([Type
 descriptors](ffi.md#type-descriptors)).
 
-### Omitted `Show` constraints
+### Omitted `Show` and `Complete` constraints
 
 A function or method needs no `{Show[T]}` entry to call `show` on a `T`, or on a
-type containing one. The requirement is inferred from its body and its
-parameter defaults, including what the generic functions they use require, and
-every call or function value supplies the `Show` of its own type arguments:
+type containing one, and no `{Complete[T]}` entry to call `completions` on a
+`T`, an `Option[T]` or an `Optional[T]`; other types containing `T` offer no
+candidates and require nothing of it. The requirement is inferred from its body
+and its parameter defaults, including what the generic functions they use
+require, and every call or function value supplies the instance of its own type
+arguments:
 
 <!-- agl-context: record Point -->
 <!-- agl-context:   x: int -->
@@ -357,8 +361,8 @@ program def main() -> unit =
 ```
 
 The inferred requirement is no part of the signature: it cannot be named, and
-[`::{…}`](#explicit-evidence) lists written entries only. A function that renders
-nothing of `T` requires nothing of it.
+[`::{…}`](#explicit-evidence) lists written entries only. A function that neither
+renders nor completes anything of `T` requires nothing of it.
 
 ### Constraint blocks
 
@@ -417,9 +421,9 @@ goal is solved by the entry that spells it exactly, so that entry provides
 The two kinds of entry differ in what they carry and how a caller satisfies
 them:
 
-| | `Eq[T]`, `Hashable[T]` | `Decodable[T]` | `Show[T]` | User trait, `Display[T]` |
+| | `Eq[T]`, `Hashable[T]` | `Decodable[T]` | `Show[T]`, `Complete[T]` | User trait, `Display[T]` |
 | --- | --- | --- | --- | --- |
-| Lets the body | compare: `==`, `!=`, `in` | decode: `parse`, `try-parse`, `as`, `as?`, `ask` and `exec` targets | call `show` | call the trait's members |
+| Lets the body | compare: `==`, `!=`, `in` | decode: `parse`, `try-parse`, `as`, `as?`, `ask` and `exec` targets | call `show`, `completions` | call the trait's members |
 | Evidence | none at run time | the type's wire descriptor | a trait value | a trait value |
 | A caller satisfies it with | a type that [qualifies](#which-types-are-eq-and-hashable), or its own given | a type with a wire form, or its own given | any type: its own given, an instance, explicit evidence, or derivation | its own given, an instance, or [explicit evidence](#explicit-evidence) |
 | Entry may be named | no | no | yes | yes |
@@ -451,7 +455,7 @@ def twice[A]{Display[A]}(x: A) -> text = describe(x) ++ describe(x)
 **Named entries.** A user-trait entry may be named, `{shower: Display[T]}`: the
 name is a value of `Display[T]` in the declaration's body and parameter defaults,
 and it cannot repeat a parameter's or another entry's name. A
-[`Show`](traits.md#show) entry may be named too; one of `Eq`, `Hashable` or
+[`Show`](traits.md#show) or [`Complete`](traits.md#complete) entry may be named too; one of `Eq`, `Hashable` or
 `Decodable` cannot.
 
 #### Givens and goals
@@ -462,13 +466,13 @@ Inside a declaration with a constraint block, a goal is solved in this order:
    to it (`xs.map(display)`) resolves through the givens, and a call of a generic
    function whose own entries a given spells passes the given on (`describe(x)`
    in `twice` above). A given also provides its trait's supertraits.
-2. **By an instance**, for a user-trait or `Show` goal no given provides
+2. **By an instance**, for a user-trait, `Show` or `Complete` goal no given provides
    ([instance resolution](traits.md#instance-resolution)).
 3. **By derivation**, for a builtin trait: from the type, using the givens for
-   the type parameters it mentions. A [`Show`](traits.md#show) goal that no
-   instance matches is always derived, except on a function's own unconstrained
-   `T`, which its caller supplies
-   ([omitted `Show` constraints](#omitted-show-constraints)).
+   the type parameters it mentions. A [`Show`](traits.md#show) or
+   [`Complete`](traits.md#complete) goal that no instance matches is always derived, except
+   on a function's own unconstrained `T`, which its caller supplies
+   ([omitted constraints](#omitted-show-and-complete-constraints)).
 
 A goal that none solves is a static error. So is a user-trait goal the
 givens provide along two different supertrait paths; for a builtin trait the

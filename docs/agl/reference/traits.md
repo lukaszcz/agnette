@@ -82,7 +82,8 @@ its own, whose first constraint is its trait.
 - **Body.** A member may have a [default body](#default-bodies).
 
 A `builtin trait` declares exactly the members of the host-known trait it names; `Eq`,
-`Hashable` and `Decodable` have none, and [`Show`](#show) has `show`.
+`Hashable` and `Decodable` have none, [`Show`](#show) has `show` and
+[`Complete`](#complete) has `completions`.
 
 ### The `self` parameter
 
@@ -143,7 +144,7 @@ Whichever spelling is used, the call needs evidence of the member's trait: a cal
 `display(1)` needs a `Display[int]` that a [given](generics.md#constraint-blocks) of
 the enclosing declaration, an instance ([instance resolution](#instance-resolution))
 or [explicit evidence](generics.md#explicit-evidence) provides, and is a type error
-while none does; [`Show`](#show) is also derived. On a trait value, the value itself
+while none does; [`Show`](#show) and [`Complete`](#complete) are also derived. On a trait value, the value itself
 is the evidence.
 
 The bare name is injected by the same rules as
@@ -259,8 +260,8 @@ module or scope region; it is not allowed inside a nested block. Forms:
   definitions, `def member(params) -> result = body`. A member's own type parameters
   and constraint block follow its name.
 
-`Head` is an application of a user trait or of [`Show`](#show), possibly through a
-type alias; `Eq`, `Hashable` and `Decodable` have no user instances. A named
+`Head` is an application of a user trait, of [`Show`](#show) or of
+[`Complete`](#complete), possibly through a type alias; `Eq`, `Hashable` and `Decodable` have no user instances. A named
 instance is a declaration in the value namespace of its scope; an unnamed one cannot
 be named. `@doc` and `@allow` are the only attributes an instance, an instance
 member, or a parameter of an instance member takes; parameters of instance members
@@ -323,7 +324,7 @@ entries as givens.
 
 ### Instance resolution
 
-A goal for a user trait `Display[T]`, or for [`Show`](#show), arises where a call, a
+A goal for a user trait `Display[T]`, or for [`Show`](#show) or [`Complete`](#complete), arises where a call, a
 trait constructor or an instance needs the evidence of a trait application: a call
 of a function with `{Display[T]}` or of a member (`display(x)`), a construction of a
 trait with supertraits, the context of an instance, and a `_` in explicit evidence
@@ -338,10 +339,10 @@ trait with supertraits, the context of an instance, and a `_` in explicit eviden
    `Display[T]` for a parameter `T` matches only `instance[A] Display[A]`, not
    `Display[int]`. The match that expands least is applied, and the entries of its context
    are goals solved the same way.
-3. By derivation, for a [`Show`](#show) goal that no instance head matches. A matching
-   instance whose context fails is an error. A function's own unconstrained `T` is not
-   derived: its caller supplies it
-   ([omitted `Show` constraints](generics.md#omitted-show-constraints)).
+3. By derivation, for a [`Show`](#show) or [`Complete`](#complete) goal that no instance
+   head matches. A matching instance whose context fails is an error. A function's own
+   unconstrained `T` is not derived: its caller supplies it
+   ([omitted constraints](generics.md#omitted-show-and-complete-constraints)).
 
 ```agl
 trait Display[A]
@@ -650,7 +651,7 @@ value's members ([Member calls](#member-calls)).
 
 **Applicable traits.** For a receiver whose type is `R`, a trait applies when
 
-- the trait is [`Show`](#show), which every type has,
+- the trait is [`Show`](#show) or [`Complete`](#complete), which every type has,
 - the trait is a builtin trait (`Eq`, `Hashable`, `Decodable`) that holds for `R` by
   derivation, by its structure or, for a type variable inside `R`, by a constraint of the
   enclosing declaration (`1.same(1)`, or `x.same(x)` for `x: array[A]` under `{Eq[A]}`,
@@ -669,7 +670,8 @@ selected, and a qualified call (`Display::shout(x)`) selects one. Several are am
 two traits, two routes to differently declared methods, or one trait applying to several
 owning enums.
 
-**`Show` comes last.** The methods of [`Show`](#show), its derived methods included
+**`Show` and `Complete` come last.** The methods of the traits every type has,
+[`Show`](#show) and [`Complete`](#complete), their derived methods included
 (`def Show::f(self)`), are candidates only when the receiver has no own method and no other
 trait's method of that name applies. A trait of your own named `Show` does not hide the
 builtin one's method: `x.show()` on a receiver your trait does not apply to selects the
@@ -772,14 +774,14 @@ unambiguously.
 
 ## Builtin traits
 
-The host-known traits `Eq`, `Hashable`, `Decodable`, and `Show` are available bare
+The host-known traits `Eq`, `Hashable`, `Decodable`, `Show`, and `Complete` are available bare
 through the prelude. Their declarations are in `packages/stdlib/src/value.agl`.
 
 A `builtin trait` declaration is identified by its bare name, wherever it is
 declared: the name must be that of a host-known trait, and the declaration must
 match it in parameter count and in the traits its `extends` list resolves to,
 however they are spelled, and in its members. A builtin trait is declared once per
-program. All four
+program. All of them
 may appear in a [constraint block](generics.md#constraint-blocks).
 
 `Eq` and `Hashable` are decided from the type alone and cost nothing at run
@@ -823,18 +825,56 @@ Every type is `Show`. Its member `show` returns the result of the type's
 `render(value, pretty = false, quote-strings = false)` writes it. It is called, passed as evidence
 and built into [trait values](#trait-values) like any trait's member. A generic
 function needs no `{Show[T]}` entry: it uses the instance of the type it is
-called at ([omitted `Show` constraints](generics.md#omitted-show-constraints)). In
+called at ([omitted constraints](generics.md#omitted-show-and-complete-constraints)). In
 a trait's default body or an instance member without such an entry, `show(x)` on
 a value of type `T` writes it the derived way.
 
-An instance of `Show` is for every value of one declared type:
+### Complete
+
+```agl
+record Branch
+  name: text
+
+instance Complete[Branch]
+  def completions(prefix) = [prefix ++ "main", prefix ++ "dev"]
+
+enum Color | Red | Green
+
+program def main() -> unit =
+  print(completions::[Branch]("release/"))
+  print(completions::[Optional[Color]](""))
+```
+
+Every type is `Complete`. Its member `completions` returns the candidates for a value
+of the type starting with `prefix`: the result of the type's [instance](#instances)
+where there is one, as it returns it, and otherwise the derived candidates:
+
+| Type | Derived candidates |
+|---|---|
+| `bool` | `true`, `false` |
+| an enum | its members that need no arguments, by their [value-syntax](host-environment.md#value-syntax) names |
+| `Option[T]` | those of `T` |
+| `Optional[T]` | those of `T`, then `default` |
+| an optional of an optional | none |
+| any other type | none |
+
+Derived candidates are those starting with `prefix` that hold no line break. An
+`Option[T]` or `Optional[T]` uses `T`'s instance where there is one. A generic
+function needs no `{Complete[T]}` entry: it uses the instance of the type it is
+called at ([omitted constraints](generics.md#omitted-show-and-complete-constraints)). In
+a trait's default body or an instance member without such an entry, a value of
+type `T` has no candidates.
+
+### Instances for every type
+
+An instance of `Show` or `Complete` is for every value of one declared type:
 
 - each argument of its head is a declared type applied to distinct type parameters
   (`Show[Box[T]]`, not `Show[Box[int]]`). An argument written as an alias is judged by
   the alias: `Show[IntBox]` for `type IntBox = Box[int]` is allowed, `Show[Wrapped[int]]`
   for `type Wrapped[T] = Box[T]` is not;
-- its context names only `Show`;
-- a built-in type has no module, so only the module declaring `Show` gives it an instance;
+- its context names only `Show` and `Complete`;
+- a built-in type has no module, so only the module declaring the trait gives it an instance;
   an alias of one belongs to the alias's module.
 
 ## Constraint entries
@@ -848,7 +888,8 @@ trait works: `Eq[T]`, `value::Eq[T]`, or a renamed import
 Entries are rejected when they name a non-trait, have the wrong number of type
 arguments, repeat, or mention no type parameter of the declaration. A trait may be
 applied to any type over the declaration's parameters (`{Eq[array[T]]}`), and a goal
-is solved by the entry that spells it exactly. An entry of a user trait or of `Show`
-may be named (`{shower: Display[T]}`). A written `{Show[T]}` entry is never
-redundant or unnecessary, although every type has `Show`. An `extern def` or
+is solved by the entry that spells it exactly. An entry of a user trait, of `Show` or of
+`Complete` may be named (`{shower: Display[T]}`). A written `{Show[T]}` or
+`{Complete[T]}` entry is never redundant or unnecessary, although every type has both
+traits. An `extern def` or
 `builtin def` may name builtin traits only.
