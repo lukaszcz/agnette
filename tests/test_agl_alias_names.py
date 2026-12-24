@@ -325,12 +325,12 @@ def session() -> Iterator[ReplSession]:
 @pytest.mark.parametrize(
     ("declaration", "annotation", "value", "pattern", "remainder"),
     [
-        pytest.param("record R(n: Count)", "R", "R(n = 1)", "R(n = 1)", "'n' is", id="field"),
+        pytest.param("record R\n  n: Count", "R", "R(n = 1)", "R(n = 1)", "'n' is", id="field"),
         pytest.param(
-            "record R[T](n: T)", "R[Count]", "R(n = 1)", "R(n = 1)", "'n' is", id="generic"
+            "record R[T]\n  n: T", "R[Count]", "R(n = 1)", "R(n = 1)", "'n' is", id="generic"
         ),
         pytest.param(
-            "record Box[T](value: T)\nrecord R(n: Box[Count])",
+            "record Box[T]\n  value: T\nrecord R\n  n: Box[Count]",
             "R",
             "R(n = Box(value = 1))",
             "R(n = Box(value = 1))",
