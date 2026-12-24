@@ -353,7 +353,7 @@ attempt fails to parse, `ExecError` is raised.
 | Nonzero exit | parsed, unit | `ExecError` |
 | Output that is not valid UTF-8 | per [Output decoding](#output-decoding) | `ExecError` |
 | Output that fails to parse on every attempt | parsed | `ExecError`, with `exit-code` `0`, the last output in `stdout`, and the parse errors in `stderr` |
-| `timeout` text that is not a positive duration | every form | `TypeError`, before the command is spawned |
+| `timeout` of zero or less, or too long for the host to wait | every form | `TypeError`, before the command is spawned |
 | Negative `parse-error-retries`; computed `format` or `strict-json` conflicting with the target | every form | `RangeError`, before the command is spawned |
 
 Catch `ExecError` like any exception ([`ExecError`](exceptions.md#execerror)):

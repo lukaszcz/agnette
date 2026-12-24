@@ -242,7 +242,8 @@ def native_raw_value(
     ``T``) is encoded into JSON text, preserving its distinction from AgL
     value syntax; every other native string is host text, decoded the same
     way a CLI token or ``@opt-env`` value is; a non-string native is already
-    decoded data. With *option_text* (an ``Option[text]`` slot), *raw* reads as
+    decoded data. With *option_text* (an ``Option[text]`` or ``Option[duration]``
+    setting's slot), *raw* reads as
     :func:`~agnette.core.parse.normalize_option_text` says: the explicit ``None``
     envelope, or ``Some`` of the normalized text.
     """

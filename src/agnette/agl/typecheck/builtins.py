@@ -24,6 +24,7 @@ from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import DeclId, TypeDef, parse_classification
 from agnette.agl.semantics.types import (
     BUILTIN_ALIAS_TYPES,
+    DURATION_TYPE_NAME,
     BoolType,
     CastKind,
     CastSpec,
@@ -1028,7 +1029,10 @@ class BuiltinCallChecker:
             self._ctx._assert_assignable_from(
                 actual, env_type, named["env"].span, named["env"].value
             )
-        for name, inner in (("cwd", TextType()), ("timeout", BUILTIN_ALIAS_TYPES["duration"])):
+        for name, inner in (
+            ("cwd", TextType()),
+            ("timeout", BUILTIN_ALIAS_TYPES[DURATION_TYPE_NAME]),
+        ):
             if name not in named:
                 continue
             expected = self._ctx._env.type_table.option_handle(inner, standard=True)

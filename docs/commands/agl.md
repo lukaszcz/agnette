@@ -172,8 +172,7 @@ anchor at the declaring module's directory or owning package root, so calling th
 - **`--timeout DURATION`** overrides the initial shell-exec and agent idle timeouts, seeding
   `std/config::timeout` with `Some(DURATION)`. `DURATION` is a positive number of seconds with
   an optional `s`, `m`, or `h` suffix; zero is rejected. Completion offers the units after a
-  number. **`--no-timeout`** removes configured
-  ones, seeding `None`.
+  number. **`--no-timeout`** removes configured ones, seeding `None`.
 - **`--trace` / `--trace-file PATH` / `--no-trace`** are mutually exclusive. Tracing is **off by
   default** (on under `debug`).
     - `--trace` writes to an auto-timestamped path under `.agent-files/logs/`.

@@ -148,6 +148,7 @@ from agnette.agl.semantics.types import (
     BUILTIN_ALIAS_TYPES,
     BUILTIN_EXCEPTIONS,
     BUILTIN_PRELUDE_TYPES,
+    DURATION_TYPE_NAME,
     OPTION_TEXT_TYPE,
     ArrayType,
     BoolType,
@@ -1112,7 +1113,9 @@ def _builtin_function_signature(
                     _subject_param("command", TextType()),
                     _option_param("env", RecordType(name="Environ")),
                     _option_param("cwd", OPTION_TEXT_TYPE),
-                    _option_param("timeout", standard_option_type(BUILTIN_ALIAS_TYPES["duration"])),
+                    _option_param(
+                        "timeout", standard_option_type(BUILTIN_ALIAS_TYPES[DURATION_TYPE_NAME])
+                    ),
                     _option_param(
                         "sandbox", standard_option_type(BUILTIN_PRELUDE_TYPES["Sandbox"])
                     ),
