@@ -110,25 +110,25 @@ program def main() -> unit =
 """
 
 _KIT = """\
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
   def tag(self) -> text = "t"
 
-trait Named[A] extends Show[A]
+trait Named[A] extends Display[A]
 
-def Show::describe(self) -> text = show(self)
+def Display::describe(self) -> text = display(self)
 
-instance Show[int]
-  def show(self) = "%{self}"
+instance Display[int]
+  def display(self) = "%{self}"
 
 instance Named[int]
 
-instance show-text: Show[text]
-  def show(self) = self
+instance show-text: Display[text]
+  def display(self) = self
 
-instance def show-bool: Show[bool] = Show(show = fn(x: bool) => "b")
+instance def show-bool: Display[bool] = Display(display = fn(x: bool) => "b")
 
-def display[T]{Show[T]}(x: T) -> text = show(x)
+def present[T]{Display[T]}(x: T) -> text = display(x)
 
 trait not[A]
 trait Child[A] extends not[A]
@@ -140,9 +140,9 @@ import kit::*
 
 program def main() -> unit =
   let n = 1
-  print(n.show() ++ n.describe() ++ Show::tag(n))
-  print(show::{show-text}("a") ++ show::{show-bool}(true))
-  print(display(n))
+  print(n.display() ++ n.describe() ++ Display::tag(n))
+  print(display::{show-text}("a") ++ display::{show-bool}(true))
+  print(present(n))
 """
 
 _FILES = {
@@ -244,30 +244,30 @@ def _at(
         ("main.agl", "p.norm", 2, "lib.agl", "Point::norm", 7),
         ("lib.agl", "self.x", 5, "lib.agl", "x: int", 0),
         # Trait, member, derived-method and named-instance declarations name themselves.
-        ("kit.agl", "trait Show", 6, "kit.agl", "trait Show", 6),
+        ("kit.agl", "trait Display", 6, "kit.agl", "trait Display", 6),
         ("kit.agl", "Named[A] extends", 0, "kit.agl", "Named[A] extends", 0),
-        ("kit.agl", "show(self) -> text", 0, "kit.agl", "show(self) -> text", 0),
+        ("kit.agl", "display(self) -> text", 0, "kit.agl", "display(self) -> text", 0),
         ("kit.agl", "describe", 0, "kit.agl", "describe", 0),
         ("kit.agl", "instance show-text", 9, "kit.agl", "instance show-text", 9),
         ("kit.agl", "instance def show-bool", 13, "kit.agl", "instance def show-bool", 13),
         # Traits, members and named instances from their uses.
-        ("kit.agl", "extends Show", 8, "kit.agl", "trait Show", 6),
-        ("kit.agl", "instance Show[int]", 9, "kit.agl", "trait Show", 6),
+        ("kit.agl", "extends Display", 8, "kit.agl", "trait Display", 6),
+        ("kit.agl", "instance Display[int]", 9, "kit.agl", "trait Display", 6),
         ("kit.agl", "instance Named[int]", 9, "kit.agl", "trait Named", 6),
-        ("kit.agl", "{Show[T]}", 1, "kit.agl", "trait Show", 6),
+        ("kit.agl", "{Display[T]}", 1, "kit.agl", "trait Display", 6),
         ("kit.agl", "extends not[A]", 8, "kit.agl", "trait not[A]", 6),
         ("kit.agl", "{not[A]}", 1, "kit.agl", "trait not[A]", 6),
-        ("kit.agl", "= show(x)\n", 2, "kit.agl", "show(self) -> text", 0),
-        ("use.agl", "Show::tag", 0, "kit.agl", "trait Show", 6),
-        ("use.agl", "Show::tag", 6, "kit.agl", "tag(self)", 0),
-        ("use.agl", "n.show()", 2, "kit.agl", "show(self) -> text", 0),
+        ("kit.agl", "= display(x)\n", 2, "kit.agl", "display(self) -> text", 0),
+        ("use.agl", "Display::tag", 0, "kit.agl", "trait Display", 6),
+        ("use.agl", "Display::tag", 9, "kit.agl", "tag(self)", 0),
+        ("use.agl", "n.display()", 2, "kit.agl", "display(self) -> text", 0),
         ("use.agl", "n.describe", 2, "kit.agl", "describe", 0),
         ("use.agl", "{show-text}", 1, "kit.agl", "instance show-text", 9),
         ("use.agl", "{show-bool}", 1, "kit.agl", "instance def show-bool", 13),
-        ("use.agl", "display(n)", 0, "kit.agl", "display[T]", 0),
+        ("use.agl", "present(n)", 0, "kit.agl", "present[T]", 0),
         # An instance member goes to the trait member it implements.
-        ("kit.agl", 'show(self) = "%{self}"', 0, "kit.agl", "show(self) -> text", 0),
-        ("kit.agl", "show(self) = self", 0, "kit.agl", "show(self) -> text", 0),
+        ("kit.agl", 'display(self) = "%{self}"', 0, "kit.agl", "display(self) -> text", 0),
+        ("kit.agl", "display(self) = self", 0, "kit.agl", "display(self) -> text", 0),
         # A named constraint entry.
         ("lib.agl", "::{shower}", 3, "lib.agl", "shower: Show", 0),
         # Patterns, annotations, and scope closers.
@@ -632,8 +632,8 @@ enum Tree[T]
   | Leaf(value: T)
   | Node(left: Tree[T], right: Tree[T])
 
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
 
 trait Same[A]
   def same(self, other: A) -> bool
@@ -660,7 +660,7 @@ scope geo
 end geo
 
 def Point::scaled(self, by: int = 1) -> int = self.x * by
-def Show::twin(self, other: Self) -> text = other.show()
+def Display::twin(self, other: Self) -> text = other.display()
 def mk(x: int, y: int = 0) -> Point = Point(x = x, y = y)
 def keep[T](value: T) -> T = value
 def label[T]{n: Named[T]}(x: T) -> text = n.name(x)
@@ -671,16 +671,16 @@ def dict[_, V]::sizes(self) -> V = self.values()[0]
 """,
     "client.agl": """\
 import decls::*
-import decls::{Point as P, Show as S}
+import decls::{Point as P, Display as S}
 use decls::geo as g
 
 def P::m1(self) -> int = self.x
 def g::Spot::m3(self) -> int = self.z
-def S::m4(self) -> text = self.show()
+def S::m4(self) -> text = self.display()
 def Point::double(self) -> int = self.x * 2
 def geo::Spot::far(self) -> int = self.z
 def decls::Point::abs(self) -> int = self.x
-def Show::plain(self, other: Self) -> text = self.show() ++ other.show()
+def Display::plain(self, other: Self) -> text = self.display() ++ other.display()
 
 scope zone
   record Cell
@@ -690,13 +690,13 @@ end zone
 
 def zone::loose(self: int) -> int = self
 
-instance[A]{Show[A]} Show[array[A]]
-  def show(self) = "a"
+instance[A]{Display[A]} Display[array[A]]
+  def display(self) = "a"
 
 program def main() -> unit =
   let p = mk(x = 1)
   let q = Point(x = 1, y = 2)
-  let t = Show(show = fn(x: int) => "i")
+  let t = Display(display = fn(x: int) => "i")
   let e = Duo(first = 1, second = "a")
   let l = Tree::Leaf(value = 1)
   print(p.scaled(by = 2) + decls::mk(x = 1, y = 3).x)
@@ -712,13 +712,13 @@ program def main() -> unit =
     [
         # Method owners: types, derived-method traits, qualified and scope-region owners.
         ("client.agl", "Point::double", 0, "decls.agl", "record Point", 7),
-        ("client.agl", "Show::plain", 0, "decls.agl", "trait Show[A]", 6),
+        ("client.agl", "Display::plain", 0, "decls.agl", "trait Display[A]", 6),
         ("client.agl", "geo::Spot::far", 0, "decls.agl", "scope geo", 6),
         ("client.agl", "geo::Spot::far", 5, "decls.agl", "record Spot", 7),
         ("client.agl", "P::m1", 0, "decls.agl", "record Point", 7),
         ("client.agl", "g::Spot::m3", 0, "decls.agl", "scope geo", 6),
         ("client.agl", "g::Spot::m3", 3, "decls.agl", "record Spot", 7),
-        ("client.agl", "S::m4", 0, "decls.agl", "trait Show[A]", 6),
+        ("client.agl", "S::m4", 0, "decls.agl", "trait Display[A]", 6),
         ("client.agl", "decls::Point::abs", 0, "decls.agl", "record Point", 0),
         ("client.agl", "decls::Point::abs", 7, "decls.agl", "record Point", 7),
         ("client.agl", "Cell::val", 0, "client.agl", "record Cell", 7),
@@ -748,8 +748,8 @@ program def main() -> unit =
         ("decls.agl", "ev: T[T]", 4, "decls.agl", "trait T[T]", 6),
         ("decls.agl", "ev: T[T]", 6, "decls.agl", "preserve[T]", 9),
         ("decls.agl", "Named[T]}", 6, "decls.agl", "label[T]", 6),
-        ("client.agl", "Show[array[A]]", 11, "client.agl", "instance[A]", 9),
-        ("client.agl", "{Show[A]}", 6, "client.agl", "instance[A]", 9),
+        ("client.agl", "Display[array[A]]", 14, "client.agl", "instance[A]", 9),
+        ("client.agl", "{Display[A]}", 9, "client.agl", "instance[A]", 9),
         # A builtin receiver's parameter is bound in its head.
         ("decls.agl", "-> V = self", 3, "decls.agl", "dict[_, V]", 8),
         ("decls.agl", "-> E = self", 3, "decls.agl", "array[E]::first-of", 6),
@@ -761,8 +761,8 @@ program def main() -> unit =
         ("decls.agl", "(E) -> U", 1, "decls.agl", "array[E]::mapped", 6),
         ("decls.agl", "array[E]::mapped", 6, "decls.agl", "array[E]::mapped", 6),
         # The implicit Self of a derived method is the trait's first parameter.
-        ("decls.agl", "other: Self", 7, "decls.agl", "trait Show[A]", 11),
-        ("client.agl", "other: Self", 7, "decls.agl", "trait Show[A]", 11),
+        ("decls.agl", "other: Self", 7, "decls.agl", "trait Display[A]", 14),
+        ("client.agl", "other: Self", 7, "decls.agl", "trait Display[A]", 14),
         # Named arguments of calls, constructors, methods and qualified calls.
         ("client.agl", "mk(x = 1)", 3, "decls.agl", "mk(x: int", 3),
         ("client.agl", "decls::mk(x = 1, y = 3)", 10, "decls.agl", "mk(x: int", 3),
@@ -773,7 +773,7 @@ program def main() -> unit =
         ("client.agl", "Duo(first = 1", 4, "decls.agl", "first: A", 0),
         ("client.agl", 'second = "a"', 0, "decls.agl", "second: B", 0),
         ("client.agl", "Leaf(value = 1)", 5, "decls.agl", "Leaf(value: T)", 5),
-        ("client.agl", "Show(show = fn", 5, "decls.agl", "show(self) -> text", 0),
+        ("client.agl", "Display(display = fn", 8, "decls.agl", "display(self) -> text", 0),
         ("client.agl", "p.scaled(by = 2)", 10, "decls.agl", "by: int = 1", 0),
         # Fields named in a record update, found from the updated expression's type.
         ("decls.agl", "y = 2", 0, "decls.agl", "y: int\n\nrecord Duo", 0),

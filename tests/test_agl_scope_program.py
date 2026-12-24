@@ -2263,16 +2263,16 @@ class TestMethodOrphanRule:
         graph = _make_graph_from_files(
             tmp_path,
             {
-                "entry": "import kit::*\n\ndef Show::tag(self) -> int = 1",
-                "kit": "trait Show[A]\n  def show(x: A) -> text",
+                "entry": "import kit::*\n\ndef Display::tag(self) -> int = 1",
+                "kit": "trait Display[A]\n  def display(x: A) -> text",
             },
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
 
         assert resolved.method_declarations == {
-            (ENTRY_ID, ("Show",), "tag"): ReceiverOwner(
-                ModuleId.from_path("kit"), ("Show",), trait=True
+            (ENTRY_ID, ("Display",), "tag"): ReceiverOwner(
+                ModuleId.from_path("kit"), ("Display",), trait=True
             ),
         }
 

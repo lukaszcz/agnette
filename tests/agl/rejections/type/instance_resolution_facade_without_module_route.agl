@@ -4,4 +4,4 @@ import kit
 import shapes
 import narrow
 
-def main() -> text = kit::show(shapes::Circle(radius = 1))
+def main() -> text = kit::display(shapes::Circle(radius = 1))

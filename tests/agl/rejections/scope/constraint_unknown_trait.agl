@@ -1,4 +1,4 @@
-def keep[T]{Show[T]}(a: T) -> T = a
+def keep[T]{Missing[T]}(a: T) -> T = a
 
 program def main() -> unit =
   print(keep(1))

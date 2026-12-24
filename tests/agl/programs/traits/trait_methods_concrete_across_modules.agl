@@ -5,7 +5,7 @@ import kit
 import shapes
 import facade
 
-def show-circle(c: shapes::Circle) -> text = c.show()
+def show-circle(c: shapes::Circle) -> text = c.display()
 
 program def main(mode: text) -> unit =
   if
@@ -14,7 +14,7 @@ program def main(mode: text) -> unit =
         print(n.shout())
     | mode == "orphan-through-a-re-export" =>
         let c = shapes::Circle(radius = 2)
-        print(c.show())
+        print(c.display())
         print(c.shout())
     | mode == "inside-a-function" => print(show-circle(shapes::Circle(radius = 3)))
     | else => print("done")

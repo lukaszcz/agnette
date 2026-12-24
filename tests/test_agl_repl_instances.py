@@ -162,10 +162,13 @@ def test_a_contextual_block_instance_survives_an_earlier_runtime_failure(constra
 def test_an_interrupted_import_can_replace_an_overlapping_instance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "kit.agl").write_text(f"{_SHOW}\n{_SHOW_INT}\n")
+    (tmp_path / "kit.agl").write_text(
+        "trait Display[A]\n  def display(x: A) -> text\n"
+        'instance Display[int]\n  def display(x) = "i%{x}"\n'
+    )
     worker = tmp_path / "worker.agl"
     worker.write_text(
-        'import kit::*\ninstance[A] Show[array[A]]\n  def show(x) = "old"\nlet pending = 0\n'
+        'import kit::*\ninstance[A] Display[array[A]]\n  def display(x) = "old"\nlet pending = 0\n'
     )
     s = repl_session_with_root(tmp_path)
     original = IrInterpreter._eval_and_record_initializer
@@ -186,8 +189,8 @@ def test_an_interrupted_import_can_replace_an_overlapping_instance(
         assert not s.eval_entry("import worker").ok
     assert interrupted
 
-    worker.write_text('import kit::*\ninstance Show[array[int]]\n  def show(x) = "new"\n')
-    retried = s.eval_entry("import kit::*\nimport worker\nshow(1) ++ show([1])")
+    worker.write_text('import kit::*\ninstance Display[array[int]]\n  def display(x) = "new"\n')
+    retried = s.eval_entry("import kit::*\nimport worker\ndisplay(1) ++ display([1])")
 
     assert retried.ok, retried.diagnostics
     assert retried.value == TextValue("i1new")

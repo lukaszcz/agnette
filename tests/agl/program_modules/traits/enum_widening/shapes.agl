@@ -6,7 +6,7 @@ enum Shape = Circle(r: int) | Square(s: int)
 instance Describe[Shape]
   def describe(self) = "shape"
 
-def show[A]{Describe[A]}(a: A) -> text = a.describe()
+def display[A]{Describe[A]}(a: A) -> text = a.describe()
 
 def circle() -> Shape::Circle = Circle(r = 1)
 

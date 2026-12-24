@@ -1,11 +1,11 @@
-trait Show[A]
-  def show(x: A) -> text
+trait Display[A]
+  def display(x: A) -> text
 
 trait Label[A]
-  def label(x: A) -> text = "label " ++ show(1)
+  def label(x: A) -> text = "label " ++ display(1)
 
-instance Show[int]
-  def show(x) = "base%{x}"
+instance Display[int]
+  def display(x) = "base%{x}"
 
-instance[A]{Show[A]} Show[array[A]]
-  def show(x) = "[" ++ x.map(fn(e) => show(e)).foldl("", fn(acc, s) => acc ++ s) ++ "]"
+instance[A]{Display[A]} Display[array[A]]
+  def display(x) = "[" ++ x.map(fn(e) => display(e)).foldl("", fn(acc, s) => acc ++ s) ++ "]"

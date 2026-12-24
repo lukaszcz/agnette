@@ -4,13 +4,13 @@
 # `hiding` its route restores the single candidate.
 import kit
 import facade
-import rival hiding Show::shout
+import rival hiding Display::shout
 
-def banner[A]{kit::Show[A]}(x: A) -> text = x.banner()
+def banner[A]{kit::Display[A]}(x: A) -> text = x.banner()
 
-def self-member[A]{kit::Show[A]}(x: A) -> text = x.show()
+def self-member[A]{kit::Display[A]}(x: A) -> text = x.display()
 
-def shout[A]{kit::Show[A]}(x: A) -> text = x.shout()
+def shout[A]{kit::Display[A]}(x: A) -> text = x.shout()
 
 program def main(mode: text) -> unit =
   if

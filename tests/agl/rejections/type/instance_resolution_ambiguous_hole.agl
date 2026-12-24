@@ -1,6 +1,6 @@
 import kit
 import rival
 
-def display[A]{kit::Show[A]}(x: A) -> text = kit::show(x)
+def present[A]{kit::Display[A]}(x: A) -> text = kit::display(x)
 
-def main() -> text = display::{_}(1)
+def main() -> text = present::{_}(1)

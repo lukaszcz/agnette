@@ -9,7 +9,7 @@ import quiet
 program def main(mode: text) -> unit =
   if
     | mode == "hidden-name" =>
-        print(kit::show(1))
+        print(kit::display(1))
         print(generic::twice(2))
     | else =>
         print(generic::labelled(true))

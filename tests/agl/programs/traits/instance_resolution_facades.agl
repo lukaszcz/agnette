@@ -7,5 +7,5 @@ import quiet
 import generic
 
 program def main() -> unit =
-  print(kit::show(shapes::Circle(radius = 1)))
+  print(kit::display(shapes::Circle(radius = 1)))
   print(generic::twice(2))

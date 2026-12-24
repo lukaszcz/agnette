@@ -1,2 +1,2 @@
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text

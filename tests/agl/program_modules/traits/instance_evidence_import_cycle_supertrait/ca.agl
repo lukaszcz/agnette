@@ -1,15 +1,15 @@
 import cb::*
 
-trait Show[A]
-  def show(x: A) -> text
+trait Display[A]
+  def display(x: A) -> text
 
-trait Conv[A, B] extends Show[B]
+trait Conv[A, B] extends Display[B]
   def conv(x: A) -> B
 
-instance Show[int]
-  def show(x) = "i%{x}"
+instance Display[int]
+  def display(x) = "i%{x}"
 
-instance[A]{Show[A]} Conv[A, Foo]
+instance[A]{Display[A]} Conv[A, Foo]
   def conv(x) = Foo(n = 7)
 
-def use-a() -> text = show(conv::[int, Foo](1))
+def use-a() -> text = display(conv::[int, Foo](1))

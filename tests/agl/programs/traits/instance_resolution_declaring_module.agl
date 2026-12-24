@@ -1,5 +1,5 @@
-# A default body resolves in the trait's module: with a rival `Show[int]` also visible here,
-# `label(true)` still uses the base one, while a direct `show(1)` here would be ambiguous.
+# A default body resolves in the trait's module: with a rival `Display[int]` also visible here,
+# `label(true)` still uses the base one, while a direct `display(1)` here would be ambiguous.
 import kit
 import rival
 import generic

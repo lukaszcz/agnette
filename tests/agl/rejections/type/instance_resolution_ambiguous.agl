@@ -1,4 +1,4 @@
 import kit
 import rival
 
-def main() -> text = kit::show(1)
+def main() -> text = kit::display(1)

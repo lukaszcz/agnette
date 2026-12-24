@@ -11,16 +11,16 @@ import facade
 program def main(mode: text) -> unit =
   if
     | mode == "base" =>
-        print(kit::show(1))
+        print(kit::display(1))
         print(generic::fixed())
         print(generic::twice(2))
     | mode == "outermost-site" =>
-        print(kit::show("a"))
+        print(kit::display("a"))
         print(generic::twice("b"))
-        print(kit::show(["c", "d"]))
+        print(kit::display(["c", "d"]))
     | mode == "instance-bodies" =>
         print(generic::labelled("x"))
     | else =>
-        print(kit::show(shapes::Circle(radius = 3)))
+        print(kit::display(shapes::Circle(radius = 3)))
         print(generic::twice(shapes::Circle(radius = 4)))
-        print(kit::show([shapes::Circle(radius = 5)]))
+        print(kit::display([shapes::Circle(radius = 5)]))

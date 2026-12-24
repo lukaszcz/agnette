@@ -3,5 +3,5 @@ import ca::*
 record Foo
   n: int
 
-instance cb-show-foo: Show[Foo]
-  def show(x) = "F%{x.n}"
+instance cb-show-foo: Display[Foo]
+  def display(x) = "F%{x.n}"

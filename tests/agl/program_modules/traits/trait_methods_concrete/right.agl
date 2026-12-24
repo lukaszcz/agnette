@@ -1,4 +1,4 @@
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
 
-def Show::label(self) -> text = "right"
+def Display::label(self) -> text = "right"

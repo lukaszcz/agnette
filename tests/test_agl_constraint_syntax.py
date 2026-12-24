@@ -374,7 +374,7 @@ class TestConstraintEntryRejections:
         assert span.start_line == 1
 
     def test_unknown_trait_rejected(self) -> None:
-        err = reject_unknown_type("def f[K]{Show[K]}(x: K) -> K = x\n()\n")
+        err = reject_unknown_type("def f[K]{Missing[K]}(x: K) -> K = x\n()\n")
         span = err.span
         assert span is not None
         assert span.start_line == 1

@@ -3,4 +3,4 @@ import shapes
 
 def main() -> text =
   let c = shapes::Circle(radius = 1)
-  c.show()
+  c.display()

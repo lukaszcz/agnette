@@ -1,9 +1,9 @@
-trait Show[A]
-  def show(self) -> text
+trait Display[A]
+  def display(self) -> text
 
-instance Show[int]
-  def show(self) = "i%{self}"
+instance Display[int]
+  def display(self) = "i%{self}"
 
-def Show::shout(self) -> text = self.show() ++ "!"
+def Display::shout(self) -> text = self.display() ++ "!"
 
-def shouted[A]{Show[A]}(x: A) -> text = x.shout()
+def shouted[A]{Display[A]}(x: A) -> text = x.shout()

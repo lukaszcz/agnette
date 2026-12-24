@@ -1,9 +1,9 @@
 import cb::*
 
-trait Show[A]
-  def show(x: A) -> text
+trait Display[A]
+  def display(x: A) -> text
 
-instance[A]{Show[A]} Show[array[A]]
-  def show(x) = "[" ++ x.map(fn(e) => show(e)).foldl("", fn(acc, s) => acc ++ s) ++ "]"
+instance[A]{Display[A]} Display[array[A]]
+  def display(x) = "[" ++ x.map(fn(e) => display(e)).foldl("", fn(acc, s) => acc ++ s) ++ "]"
 
-def show-foos() -> text = show([Foo(n = 1)])
+def show-foos() -> text = display([Foo(n = 1)])

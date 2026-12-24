@@ -1,1 +1,1 @@
-{"module_roots": ["program_modules/traits/enum_widening"], "diagnostic": {"message_contains": ["show::[shapes::Shape]"], "message_excludes": ["show::[Shape]"]}}
+{"module_roots": ["program_modules/traits/enum_widening"], "diagnostic": {"message_contains": ["display::[shapes::Shape]"], "message_excludes": ["display::[Shape]"]}}
