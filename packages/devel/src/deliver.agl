@@ -435,4 +435,7 @@ program def implement-plan-main(
   instructions: text = ""
 ) -> unit =
   agent.make-tasks(plan-file, tasks-dir, instructions)
+  let progress-file = "%{tasks-dir}/PROGRESS.md"
+  if not fs::is-file(progress-file) =>
+    raise Abort(message = "Task creation did not produce %{progress-file}")
   agent.implement-tasks(plan-file, tasks-dir, impl-model, review-model, jobs, interactive)
