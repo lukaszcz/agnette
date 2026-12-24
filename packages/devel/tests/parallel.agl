@@ -1,0 +1,223 @@
+import std/exec::{exec, shell-quote}
+import std/fs
+import std/git
+import std/os
+import std/test::*
+import devel/parallel
+import devel/tests/helpers::*
+
+# A FIFO blocks whoever opens one end until the other end is opened: a rendezvous of two jobs.
+# A parsed target raises on failure, so a rendezvous cannot be skipped silently.
+def make-fifo(name: text) -> unit = exec::[text]("mkfifo %{shell-quote(name)}") |> ignore
+
+def open-to-read(name: text) -> unit = exec::[text](": < %{shell-quote(name)}") |> ignore
+
+def open-to-write(name: text) -> unit = exec::[text](": > %{shell-quote(name)}") |> ignore
+
+scope map
+  # The first element waits for the last, which starts only once the second was collected.
+  def wait-for-the-last(x: int) -> int =
+    case x of
+      | 1 => open-to-read("go")
+      | 3 => open-to-write("go")
+      | _ => ()
+    x * 10
+
+  @test
+  def keeps-the-order-of-elements-that-finish-out-of-order() -> unit =
+    make-fifo("go")
+    assert-eq(parallel::map(2, wait-for-the-last, [1, 2, 3]), [10, 20, 30])
+
+  @test
+  def maps-nothing-to-nothing() -> unit =
+    assert-eq(parallel::map(2, fn(x: int) => x, []), [])
+end map
+
+scope schedule
+  # Offer every job that is neither collected nor running.
+  def offer(jobs: array[int], results: dict[int, int], running: array[int]) -> array[int] =
+    jobs.select(fn(job) => not results.contains(job) and not running.contains(job))
+
+  def keep(results: dict[int, int], job: int, result: int) -> dict[int, int] =
+    results.merge({job: result})
+
+  # Log the start of a job, as `1`, or its end, as `-1`.
+  def log-job(changes: array[int], change: int, job: int) -> int =
+    changes.push(change)
+    job
+
+  # The highest number of jobs that had started and not ended.
+  def most-at-once(changes: array[int]) -> int =
+    var running: int = 0
+    var most: int = 0
+    for change in changes do
+      running := running + change
+      if running > most =>
+        most := running
+    done
+    most
+
+  # Each job of a pair waits for the other, so the two must run at once.
+  def meet-partner(job: int) -> int =
+    let fifo = if job < 2 => "pair-0" else => "pair-1"
+    if job == 0 or job == 2 =>
+      open-to-read(fifo)
+    else =>
+      open-to-write(fifo)
+    job * 10
+
+  @test
+  def runs-at-most-the-limit-at-once-and-collects-every-result() -> unit =
+    make-fifo("pair-0")
+    make-fifo("pair-1")
+    let changes: array[int] = []
+    let worker = parallel::Worker(
+      log-job(changes, 1, ?),
+      meet-partner,
+      fn(job: int) => ignore(log-job(changes, -1, job)))
+    let results = parallel::schedule(2, worker, {}, offer([0, 1, 2, 3], ?, ?), keep)
+    assert-eq(most-at-once(changes), 2)
+    assert-eq(changes.size(), 8)
+    assert-eq(results, {0: 0, 1: 10, 2: 20, 3: 30})
+
+  @test
+  @cases([0, -1])
+  def rejects-a-limit-below-one(limit: int) -> unit =
+    let acquired: array[int] = []
+    let worker = parallel::Worker(
+      log-job(acquired, 1, ?),
+      fn(job: int) => job,
+      fn(job: int) => ())
+    let error = raised(fn() => parallel::schedule(limit, worker, {}, offer([1], ?, ?), keep))
+    assert(error is RangeError)
+    assert(acquired.is-empty())
+
+  def fail-at(failing: text, point: text) -> unit =
+    if point == failing =>
+      raise Abort(message = point)
+
+  # Job 2 cannot be acquired when three jobs are offered.
+  def acquire-or-fail(failing: text, job: int) -> int =
+    if job == 2 =>
+      fail-at(failing, "acquire")
+    job
+
+  # Job 1 runs until the scheduler terminates it.
+  def work-or-fail(failing: text, job: int) -> int =
+    if job == 1 =>
+      open-to-read("never")
+    else =>
+      fail-at(failing, "work")
+    job
+
+  # Offer the jobs once; a later call, after a job ended, may fail.
+  def offer-or-fail(failing: text, ended: int, running: array[int]) -> array[int] =
+    if ended > 0 =>
+      fail-at(failing, "next")
+    if ended == 0 and running.is-empty() => [0, 1, 2] else => []
+
+  def collect-or-fail(failing: text, ended: int, job: int, result: int) -> int =
+    fail-at(failing, "collect")
+    ended + 1
+
+  @test
+  @cases(["acquire", "work", "next", "collect"])
+  def releases-every-acquired-job-after-a-failure(failing: text) -> unit =
+    make-fifo("never")
+    let released: array[int] = []
+    let worker = parallel::Worker(
+      acquire-or-fail(failing, ?),
+      work-or-fail(failing, ?),
+      fn(job: int) => released.push(job))
+    # A third free worker lets job 2 reach the failing acquisition.
+    let limit = if failing == "acquire" => 3 else => 2
+    let next = offer-or-fail(failing, ?, ?)
+    let collect = collect-or-fail(failing, ?, ?, ?)
+    let error = raised(fn() => parallel::schedule(limit, worker, 0, next, collect))
+    assert(error is Abort)
+    assert-eq(error.message, failing)
+    released.sort!(fn(a, b) => a - b)
+    assert-eq(released, [0, 1])
+end schedule
+
+scope run
+  @test
+  def runs-the-jobs-for-their-effects() -> unit =
+    let collected: array[int] = []
+    parallel::run(
+      2,
+      parallel::worker(fn(job: int) => job * 10),
+      (),
+      fn(_, running) => if collected.is-empty() and running.is-empty() => [1] else => [],
+      fn(state, job, result) => collected.push(result))
+    assert-eq(collected, [10])
+end run
+
+scope Checkout
+  def branches() -> array[text] = git::branch::list().map(.name)
+
+  def write-work(job: text) -> unit = commit-file("work.txt", "finished\n") |> ignore
+
+  def give-up(job: text) -> unit =
+    fs::write("work.txt", "unfinished\n")
+    raise Abort(message = "gave up")
+
+  # Offer the one job until it was collected.
+  def offer-once(collected: bool, running: array[parallel::Checkout[text]]) -> array[text] =
+    if collected or not running.is-empty() => [] else => ["the job"]
+
+  def collect-branch(merge: bool, collected: bool, checkout: parallel::Checkout[text],
+      result: unit) -> bool =
+    if merge =>
+      ignore(git::merge(checkout.branch))
+    true
+
+  # Run one job in a worktree, merging its branch before the release if `merge`.
+  def deliver(work: text -> unit, merge: bool = false) -> unit =
+    parallel::run(
+      1,
+      parallel::in-worktrees("job", work),
+      false,
+      offer-once,
+      collect-branch(merge, ?, ?, ?))
+
+  @test
+  def runs-the-job-on-a-new-branch-in-a-temporary-worktree() -> unit =
+    init-repo()
+    let main = os::cwd()
+    let checkout = parallel::Checkout::open("job", "the job")
+    assert(checkout.branch.starts-with("job-"), checkout.branch)
+    let seen = checkout.run(fn(job) => [job, os::cwd(), git::branch::current().unwrap()])
+    os::chdir(main)
+    assert-eq(seen, ["the job", os::canonicalize(checkout.worktree), checkout.branch])
+    checkout.remove()
+    assert(not fs::exists(checkout.worktree))
+    assert-eq(git::worktree::list().size(), 1)
+    assert-eq(branches(), ["main"])
+
+  @test
+  def removes-the-worktree-and-a-merged-branch() -> unit =
+    init-repo()
+    deliver(write-work, true)
+    assert(fs::is-file("work.txt"))
+    assert-eq(git::worktree::list().size(), 1)
+    assert-eq(branches(), ["main"])
+
+  @test
+  def keeps-an-unmerged-branch() -> unit =
+    init-repo()
+    deliver(write-work)
+    assert(not fs::exists("work.txt"))
+    assert-eq(git::worktree::list().size(), 1)
+    let kept = branches().select(fn(name) => name != "main")
+    assert-eq(kept.size(), 1)
+    assert-eq(git::read-file("work.txt", kept[0]), "finished\n")
+
+  @test
+  def discards-uncommitted-changes-of-a-failed-job() -> unit =
+    init-repo()
+    assert(raised(fn() => deliver(give-up)) is Abort)
+    assert-eq(git::worktree::list().size(), 1)
+    assert-eq(branches(), ["main"])
+    assert(git::is-clean())
+end Checkout

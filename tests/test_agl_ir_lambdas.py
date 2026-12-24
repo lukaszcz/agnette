@@ -65,7 +65,7 @@ program def main() -> unit =
 """
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
-    ir = IrInterpreter(executable).run(program_symbol=main_symbol)
+    ir = IrInterpreter(executable).run(entry=executable.program_functions[main_symbol])
     assert ir["count"] == ir["count"] == IntValue(2)
 
 
@@ -300,7 +300,7 @@ def test_recursion_depth_custom_limit_indirect() -> None:
     executable = lower_inline_ir(source)
     interp = IrInterpreter(executable, max_call_depth=5)
     with pytest.raises(AglRaise) as exc_info:
-        interp.run(program_symbol=executable.synthetic_main_symbol)
+        interp.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     exc = exc_info.value.exc
     assert exc.nominal == nominal_id_for(executable, "RecursionError")
     assert exc.fields["message"] == TextValue("Maximum call depth (5) exceeded")

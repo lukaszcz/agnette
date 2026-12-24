@@ -14,7 +14,7 @@ Every CLI token or TOML string typed as `Agent` (including `--agent`) decodes th
 
 ## Agent Defaults
 
-Empty native fields (Pi provider, model, effort) are filled when an agent is *used*, from the most specific `[agent.<cli>[.<provider>][.<model>]]` table (`agent/spec_defaults.py`). The same lookup yields the agent's default `sandbox`, which applies to calls omitting `sandbox` and ranks just above `[exec]` ([config.md](config.md)), and bounds Claude's wait for background subagents, which is otherwise unlimited. AgL hosts validate `[agent]` strictly at startup and pass both lookups to the interpreter as host services.
+Empty native fields (Pi provider, model, effort) are filled when an agent is *used*, from the most specific `[agent.<cli>[.<provider>][.<model>]]` table (`agent/spec_defaults.py`). The same lookup yields the agent's default `sandbox`, which applies to calls omitting `sandbox` and ranks just above `[exec]` ([config.md](config.md)), and bounds Claude's wait for background subagents, which is otherwise unlimited. AgL hosts validate `[agent]` strictly at startup (`agm test`: when a test allowing real agents first needs it) and pass both lookups to the interpreter as host services.
 
 ## Dispatch and Sessions
 
@@ -23,7 +23,7 @@ Every AgL `ask` dispatches through a session; a one-shot call opens an ephemeral
 - **CLI adapters** map the lifecycle to each agent CLI's create/continue/chat/compact/fork flags, preparing a fresh sandboxed command per prompt.
 - **Pi RPC** owns one persistent streaming JSONL child process (`agent/session/rpc.py`), pumped on the calling thread without helper threads.
 
-Structured responses carry a per-ask schema: `agent/output_schema.py` adapts closed schemas to Claude's and Codex's native response-schema flags, and every other case uses prompt instructions. AgL validates the result either way.
+Structured responses carry a per-ask schema: `agent/output_schema.py` adapts closed schemas to Claude's and Codex's native response-schema flags, and every other case uses prompt instructions. The schema is a request, not a guarantee: a nonconforming answer is still a reply, which AgL validates and retries.
 
 Sessions belong to the process that opened them: in a forked child every inherited session is inert and the default session reopens fresh unless carried. **Portable sessions** let a fork carry chosen sessions into its child: a backend snapshots a conversation as data only (`PortableSession`, `agent/session/protocol.py`), and the child materializes an independent backend from it on first use. Backends without a native fork (Codex, custom commands) refuse.
 

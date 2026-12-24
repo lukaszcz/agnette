@@ -74,3 +74,13 @@ class TestDisplayPath:
         path = tmp_path / ".agent-files" / "exec-20250101-120000.log"
         result = display_path(path, cwd=tmp_path)
         assert result == str(Path(".agent-files") / "exec-20250101-120000.log")
+
+    def test_path_is_unchanged_once_the_cwd_is_gone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        gone = tmp_path / "gone"
+        gone.mkdir()
+        monkeypatch.chdir(gone)
+        gone.rmdir()
+
+        assert display_path(gone / "a.log") == str(gone / "a.log")

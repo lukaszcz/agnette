@@ -48,7 +48,6 @@ from agnette.agl.attributes import is_param_declaration
 from agnette.agl.infix import Fixity
 from agnette.agl.modules.ids import (
     ModuleId,
-    expand_module_wildcard,
     render_route_member,
     spell_declaration,
     spell_scope_path,
@@ -904,9 +903,7 @@ def _decl_to_import_target(decl: ImportDecl | ExportDecl, graph: ModuleGraph) ->
     if not decl.wildcard:
         mid = ModuleId(segments=tuple(decl.module_path))
         return SingleTarget(module=mid)
-    return WildcardTarget(
-        modules=frozenset(expand_module_wildcard(tuple(decl.module_path), graph.modules))
-    )
+    return WildcardTarget(modules=frozenset(graph.wildcard_targets[tuple(decl.module_path)]))
 
 
 # ---------------------------------------------------------------------------

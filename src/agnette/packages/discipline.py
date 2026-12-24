@@ -11,7 +11,8 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, TypeVar
 
 from agnette import stdlib_locator
-from agnette.agl.diagnostics import AglError, format_diagnostic_location
+from agnette.agl.attributes import TEST_ATTRIBUTE
+from agnette.agl.diagnostics import AglError, Diagnostic, format_diagnostic_location
 from agnette.agl.ir.static_keys import (
     FunctionParamKey,
     StaticBindingKey,
@@ -22,7 +23,14 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.loader import ModuleGraph, build_repl_graph
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser.parser import parse_program_seeded
-from agnette.agl.scope import BuiltinKind, ModuleResolution, resolve_program
+from agnette.agl.recursion import frontend_recursion_boundary
+from agnette.agl.scope import (
+    BuiltinKind,
+    ModuleResolution,
+    recognize_program_registration,
+    resolve_program,
+)
+from agnette.agl.syntax.module_constants import ModuleConstants
 from agnette.agl.syntax.nodes import (
     Call,
     FuncDef,
@@ -49,10 +57,10 @@ from agnette.packages.command_registry import (
     command_registry,
     split_command_address,
 )
-from agnette.packages.distribution import MANIFEST_NAME, distribution_files
+from agnette.packages.distribution import MANIFEST_NAME, distribution_files, normalized_manifest
 from agnette.packages.errors import DisciplineError as DisciplineError
 from agnette.packages.errors import error_detail
-from agnette.packages.layout import MODULE_TREE_DIRNAME
+from agnette.packages.layout import MODULE_TREE_DIRNAME, TEST_TREE_DIRNAME
 from agnette.packages.manifest import (
     PackageManifest,
     describe_unknown_fields,
@@ -62,8 +70,9 @@ from agnette.packages.manifest import (
     registered_command_paths,
     split_program_reference,
 )
-from agnette.packages.model import PackageInfo, is_std_package_name
-from agnette.util.graph import reachable_nodes
+from agnette.packages.model import ModuleTree, PackageInfo, is_std_package_name
+from agnette.packages.walk import iter_module_files
+from agnette.util.graph import reachable_from, reachable_nodes
 from agnette.util.ident import is_identifier
 from agnette.util.text import normalize_newlines
 
@@ -77,8 +86,14 @@ _ModuleResolutions = Mapping[ModuleId, ModuleResolution]
 def located(exc: AglError) -> str:
     """Render *exc*'s diagnostics as ``path:line:col: message``, notes indented beneath."""
 
+    return _render(exc.diagnostics())
+
+
+def _render(diagnostics: Iterable[Diagnostic]) -> str:
+    """Render *diagnostics* as :func:`located` does."""
+
     lines: list[str] = []
-    for diagnostic in exc.diagnostics():
+    for diagnostic in diagnostics:
         location = format_diagnostic_location(diagnostic, source_name=None)
         lines.append(": ".join(filter(None, (location, diagnostic.message))))
         lines.extend(
@@ -96,19 +111,20 @@ def _source_site(module_path: object, span: SourceSpan) -> str:
 
 @dataclass(frozen=True, slots=True)
 class PackageResolution:
-    """One name resolution of a package's module tree, reusable by later checks.
+    """One name resolution of a package's modules, reusable by later checks.
 
     Validating what a package *ships* needs the same names as validating the
     tree it ships from, so the resolution is handed on rather than recomputed:
     a distribution is that tree minus excluded files, and no module in it is
-    ever loaded or resolved twice. ``all_resolutions`` covers every module the
-    graph reached — package, dependencies, and ``std`` — for checks over the
-    whole dependency closure (manifest ``[config]`` parameter spellings);
-    ``resolutions`` is its restriction to ``modules``, the package's own.
+    ever loaded or resolved twice. ``modules`` are the module tree's, and
+    ``test_modules`` the test tree's, empty unless tests were validated.
+    ``all_resolutions`` covers every module the graph reached — package,
+    dependencies, and ``std``; ``resolutions`` is its restriction to ``modules``.
     """
 
     package: PackageInfo
     modules: Mapping[ModuleId, Path] = field(default_factory=dict)
+    test_modules: Mapping[ModuleId, Path] = field(default_factory=dict)
     all_resolutions: _ModuleResolutions = field(default_factory=dict)
     adjacency: Mapping[ModuleId, tuple[ModuleId, ...]] = field(default_factory=dict)
     # Source-authored edges only: a program's closure, as at run time.
@@ -120,27 +136,44 @@ class PackageResolution:
         """This package's own module resolutions, restricted from ``all_resolutions``."""
         return {module_id: self.all_resolutions[module_id] for module_id in self.modules}
 
+    @property
+    def shipped_resolutions(self) -> _ModuleResolutions:
+        """Resolutions of ``modules`` and everything they import, without what only tests reach."""
+        closure = reachable_from(self.modules, lambda module_id: self.adjacency.get(module_id, ()))
+        return {module_id: self.all_resolutions[module_id] for module_id in closure}
+
 
 def validate_package(
-    package: PackageInfo, *, dependency_packages: Iterable[PackageInfo] = ()
+    package: PackageInfo,
+    *,
+    dependency_packages: Iterable[PackageInfo] = (),
+    include_tests: bool = False,
 ) -> PackageResolution:
     """Validate a package's module tree, commands, imports, resources, and references.
 
+    With *include_tests*, its test modules are loaded with the rest, so
+    *dependency_packages* must cover its test dependencies too. A package that
+    has test modules is also type-checked and match-compiled. Commands, ``[config]``, and
+    ``@inherit`` are validated against the module tree alone.
+
     The resolution it performed is returned so a caller that goes on to check
-    this package's distribution reuses it.
+    this package's distribution reuses it. Raises :class:`DisciplineError`.
     """
 
     _validate_manifest_schema(package)
     modules = validate_package_structure(package)
+    test_modules = package_test_files(package) if include_tests else {}
     dependencies = tuple(dependency_packages)
-    resolution = _resolve_package_modules(package, modules, dependency_packages=dependencies)
-    _validate_inherit_addresses(resolution, modules, dependency_packages=dependencies)
-    _validate_resolved_package(
-        package.manifest,
-        modules,
-        resolution,
-        exists=lambda relative: _resource_exists(package.root, relative),
+    resolution = _resolve_package_modules(
+        package, modules, test_modules=test_modules, dependency_packages=dependencies
     )
+    _validate_inherit_addresses(resolution, modules, dependency_packages=dependencies)
+
+    def exists(relative: str) -> bool:
+        return _resource_exists(package.root, relative)
+
+    _validate_resolved_package(package.manifest, modules, resolution, exists=exists)
+    _validate_test_modules(resolution, exists=exists)
     return resolution
 
 
@@ -151,11 +184,37 @@ def _validate_resolved_package(
     *,
     exists: Callable[[str], bool],
 ) -> None:
-    """Validate a resolved package's commands, manifest config, and resources."""
+    """Validate a resolved package's tests, commands, manifest config, and resources."""
+    _validate_no_tests(modules, resolution.resolutions)
     _validate_command_programs(manifest, resolution.resolutions)
     _validate_program_param_spellings(manifest, resolution)
-    _validate_manifest_config(manifest, resolution.all_resolutions)
+    _validate_manifest_config(manifest, resolution)
     _validate_resources(modules, resolution.resolutions, exists=exists)
+
+
+def _validate_test_modules(resolution: PackageResolution, *, exists: Callable[[str], bool]) -> None:
+    """Validate the resources of test modules and that they register no command."""
+
+    for module_id, path in resolution.test_modules.items():
+        module = resolution.all_resolutions[module_id]
+        constants = ModuleConstants(module.program)
+        for function in _program_declarations(module).values():
+            if recognize_program_registration(function, constants).command is not None:
+                raise DisciplineError(
+                    f"{_source_site(path, function.span)}: a test module cannot register "
+                    "a command, as tests are not distributed"
+                )
+    _validate_resources(resolution.test_modules, resolution.all_resolutions, exists=exists)
+
+
+def _validate_no_tests(modules: Mapping[ModuleId, object], resolutions: _ModuleResolutions) -> None:
+    """Reject a ``@test`` function in the module tree, which ships with the package."""
+    for module_id, resolution in resolutions.items():
+        for function in resolution.test_functions():
+            raise DisciplineError(
+                f"{_source_site(modules[module_id], function.span)}: "
+                f"'@{TEST_ATTRIBUTE}' is not allowed under {MODULE_TREE_DIRNAME}/"
+            )
 
 
 def validate_package_distribution(resolution: PackageResolution) -> None:
@@ -262,31 +321,59 @@ def validate_package_structure(package: PackageInfo) -> dict[ModuleId, Path]:
 
     validate_unreserved_package_name(package.manifest.name)
     _validate_command_paths(package.manifest)
-    return package_module_files(package)
+    modules = package_module_files(package)
+    tests_directory = package.module_root / TEST_TREE_DIRNAME
+    _validate_no_tests_in_module_tree(
+        package.manifest.name,
+        present=fs.is_dir(tests_directory) or fs.is_file(tests_directory.with_suffix(".agl")),
+    )
+    return modules
+
+
+def _validate_no_tests_in_module_tree(name: str, *, present: bool) -> None:
+    """Reject a package whose module tree has a ``tests`` directory or module."""
+
+    if present:
+        raise DisciplineError(
+            f"package {name!r} has {MODULE_TREE_DIRNAME}/{TEST_TREE_DIRNAME}; "
+            f"test modules belong in {TEST_TREE_DIRNAME}/, beside {MODULE_TREE_DIRNAME}/"
+        )
 
 
 def _resolve_package_modules(
     package: PackageInfo,
     modules: Mapping[ModuleId, Path],
     *,
+    test_modules: Mapping[ModuleId, Path],
     dependency_packages: tuple[PackageInfo, ...],
 ) -> PackageResolution:
     """Load and name-resolve a package under runtime package-visibility rules.
 
-    A synthetic wildcard entry pulls the whole module tree into one graph, so
-    every module is parsed exactly once and later checks read the compiler's
-    own name resolution instead of re-deriving it.
+    A synthetic entry with a wildcard import per non-empty tree pulls all the
+    modules into one graph, so every module is parsed exactly once and later
+    checks read the compiler's own name resolution instead of re-deriving it.
+    With test modules, that graph is statically checked too.
     """
 
-    if not modules:
+    name = package.manifest.name
+    prefixes: list[tuple[str, ...]] = [(name,)] if modules else []
+    if test_modules:
+        prefixes.append((name, TEST_TREE_DIRNAME))
+    if not prefixes:
         return PackageResolution(package)
-    entry, next_id = _graph_entry([(package.manifest.name,)], wildcard=True)
+    entry, next_id = _graph_entry(prefixes, wildcard=True)
     graph, resolved = _load_resolved(
-        package, dependency_packages, entry, next_id, subject=f"package {package.manifest.name!r}"
+        package,
+        dependency_packages,
+        entry,
+        next_id,
+        subject=f"package {name!r}",
+        check=bool(test_modules),
     )
     return PackageResolution(
         package,
         modules=dict(modules),
+        test_modules=dict(test_modules),
         all_resolutions=resolved,
         adjacency=dict(graph.adjacency),
         source_adjacency=dict(graph.source_adjacency),
@@ -301,10 +388,12 @@ def _load_resolved(
     next_id: int,
     *,
     subject: str,
+    check: bool = False,
 ) -> tuple[ModuleGraph, dict[ModuleId, ModuleResolution]]:
     """Load and name-resolve *entry*'s graph with *package* and its dependencies mounted.
 
-    A failure is reported as one resolving *subject*.
+    With *check*, the graph is type-checked and match-compiled as well. A
+    failure is reported as one resolving, or checking, *subject*.
     """
 
     stdlib_root = (
@@ -318,17 +407,24 @@ def _load_resolved(
         stdlib_roots=frozenset({stdlib_root}),
     )
     try:
-        graph, _next_id, _loaded = build_repl_graph(
-            entry,
-            next_id,
-            path=None,
-            cached={},
-            roots=roots,
-            source_text="",
-        )
-        resolved = resolve_program(graph)
+        with frontend_recursion_boundary():
+            graph, _next_id, _loaded = build_repl_graph(
+                entry,
+                next_id,
+                path=None,
+                cached={},
+                roots=roots,
+                source_text="",
+            )
+            resolved = resolve_program(graph)
     except AglError as exc:
         raise DisciplineError(f"cannot resolve {subject}: {located(exc)}") from exc
+    if check:
+        from agnette.agl.pipeline import check_resolved_statically
+
+        diagnostics = check_resolved_statically(resolved)
+        if diagnostics:
+            raise DisciplineError(f"cannot check {subject}: {_render(diagnostics)}")
     return graph, {
         module_id: resolved_module.resolved
         for module_id, resolved_module in resolved.modules.items()
@@ -379,6 +475,14 @@ def validate_archive_package(
         raise DisciplineError(
             f"package {manifest.name!r} ships no file under its module tree {MODULE_TREE_DIRNAME!r}"
         )
+    tests_directory = module_root + TEST_TREE_DIRNAME
+    _validate_no_tests_in_module_tree(
+        manifest.name,
+        present=any(
+            path == f"{tests_directory}.agl" or path.startswith(f"{tests_directory}/")
+            for path in paths
+        ),
+    )
     modules: dict[ModuleId, str] = {}
     for path in paths:
         if not path.startswith(module_root) or not path.endswith(".agl"):
@@ -407,14 +511,15 @@ def _validate_archive_content(
     read_module: Callable[[str], str],
     dependency_packages: tuple[PackageInfo, ...],
 ) -> None:
-    """Materialize archived modules so the filesystem graph loader can resolve them."""
+    """Materialize the archived manifest and modules to validate them as a package tree."""
 
     try:
         with TemporaryDirectory(prefix="agm-package-check-") as temporary:
             package = PackageInfo(Path(temporary), manifest)
+            (package.root / MANIFEST_NAME).write_bytes(normalized_manifest(manifest))
             materialized: dict[ModuleId, Path] = {}
             for module_id, archive_path in modules.items():
-                module_path = package.module_path(module_id.segments)
+                module_path = package.root / PurePosixPath(archive_path)
                 module_path.parent.mkdir(parents=True, exist_ok=True)
                 module_path.write_text(read_module(archive_path), encoding="utf-8")
                 companion_path = str(PurePosixPath(archive_path).with_suffix(".py"))
@@ -422,21 +527,21 @@ def _validate_archive_content(
                     module_path.with_suffix(".py").write_text("", encoding="utf-8")
                 materialized[module_id] = module_path
             resolution = _resolve_package_modules(
-                package, materialized, dependency_packages=dependency_packages
+                package, materialized, test_modules={}, dependency_packages=dependency_packages
             )
             _validate_inherit_addresses(
                 resolution, modules, dependency_packages=dependency_packages
+            )
+            _validate_resolved_package(
+                manifest,
+                modules,
+                resolution,
+                exists=lambda relative: _archive_resource_exists(relative, archive_paths),
             )
     except (OSError, UnicodeDecodeError) as exc:
         raise DisciplineError(
             f"cannot load archive package {manifest.name!r}: {error_detail(exc)}"
         ) from exc
-    _validate_resolved_package(
-        manifest,
-        modules,
-        resolution,
-        exists=lambda relative: _archive_resource_exists(relative, archive_paths),
-    )
 
 
 def _archive_resource_exists(relative: str, paths: frozenset[str]) -> bool:
@@ -517,26 +622,48 @@ def package_module_files(package: PackageInfo) -> dict[ModuleId, Path]:
             f"{display_path(package.root / MODULE_TREE_DIRNAME)} is not a directory"
         )
 
+    files = (path for path in sorted(fs.rglob(module_root, "*.agl")) if fs.is_file(path))
+    return _tree_modules(package.manifest.name, package.module_trees[0], files)
+
+
+def package_test_files(package: PackageInfo) -> dict[ModuleId, Path]:
+    """Return every ``.agl`` file under *package*'s test tree, keyed by module id.
+
+    Nested packages keep their files, and a package without a test tree has
+    none. Raises :class:`DisciplineError` for a file or tree that escapes, or a
+    path that names no module.
+    """
+    test_root = package.test_root
+    if not test_root.is_relative_to(package.root):
+        raise DisciplineError(
+            f"package {package.manifest.name!r} test tree escapes the package root"
+        )
+    return _tree_modules(
+        package.manifest.name, package.module_trees[1], iter_module_files(test_root)
+    )
+
+
+def _tree_modules(name: str, tree: ModuleTree, files: Iterable[Path]) -> dict[ModuleId, Path]:
+    """Key each of *files*, found under *tree*, by its module id in package *name*."""
     modules: dict[ModuleId, Path] = {}
-    for path in sorted(fs.rglob(module_root, "*.agl")):
-        if not fs.is_file(path):
-            continue
-        relative = path.relative_to(module_root).with_suffix("").as_posix()
+    for path in files:
+        relative = path.relative_to(tree.root).with_suffix("").as_posix()
         target = path.resolve()
-        if not target.is_relative_to(module_root):
+        if not target.is_relative_to(tree.root):
             raise DisciplineError(f"package module {relative!r} escapes its module tree")
-        modules[_package_module_id(package.manifest.name, relative)] = target
+        modules[_package_module_id(name, relative, tree.segments)] = target
     return modules
 
 
-def _package_module_id(name: str, relative: str) -> ModuleId:
-    """Build the module id a package gives one of its module-tree relative paths."""
+def _package_module_id(name: str, relative: str, segments: tuple[str, ...] = ()) -> ModuleId:
+    """Build the module id a package gives a relative path of one of its trees."""
 
     try:
-        return ModuleId.from_path(f"{name}/{relative}")
+        return ModuleId.from_path("/".join((name, *segments, relative)))
     except ValueError as exc:
+        directory = "/".join(segments) or MODULE_TREE_DIRNAME
         raise DisciplineError(
-            f"invalid module path {MODULE_TREE_DIRNAME}/{relative}.agl: every path "
+            f"invalid module path {directory}/{relative}.agl: every path "
             "component must be an identifier (a letter or '_', then letters, digits, "
             "'_' or '-')"
         ) from exc
@@ -721,15 +848,15 @@ def _level_argument_spellings(
     )
 
 
-def _validate_manifest_config(manifest: PackageManifest, resolutions: _ModuleResolutions) -> None:
+def _validate_manifest_config(manifest: PackageManifest, resolution: PackageResolution) -> None:
     """Validate ``[config]``'s nested command tables and leaves.
 
     A nested table's key names a registered command, group, or alias path
     (*manifest*'s own, ``@command`` merged in); every other leaf spells an
     engine setting, a ``@param`` binding or ``@param`` function parameter in the
-    package's resolved dependency closure (*resolutions*: package, dependencies,
-    and ``std``) or, at a level a command's program is reached from, one of that
-    program's arguments.
+    package's resolved dependency closure (*resolution*: package, dependencies,
+    and ``std``, without what only tests reach) or, at a level a command's
+    program is reached from, one of that program's arguments.
     Per-program reachability, precedence and cross-route ambiguity are a run-time
     concern: a leaf the selected program does not consume is warned about there.
     """
@@ -738,6 +865,7 @@ def _validate_manifest_config(manifest: PackageManifest, resolutions: _ModuleRes
     from agnette.agl.type_schema import engine_setting_decoders
     from agnette.agl.typecheck.builtin_contracts import loaded_builtin_names
 
+    resolutions = resolution.shipped_resolutions
     registered = registered_command_paths(manifest)
     param_spellings = _closure_param_spellings(resolutions)
     arguments = _command_argument_spellings(manifest, resolutions)
@@ -745,7 +873,7 @@ def _validate_manifest_config(manifest: PackageManifest, resolutions: _ModuleRes
     # some programs; its value is then decoded per program at run time.
     engine_spellings = _engine_spellings(excluding=param_spellings)
     _validate_config_level(
-        manifest.config,
+        resolution.package.config(),
         (),
         registered,
         param_spellings,

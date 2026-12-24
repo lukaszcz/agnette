@@ -36,11 +36,11 @@ def display_path(path: Path, *, cwd: Path | None = None) -> str:
     """Return a user-facing string for *path*.
 
     If *path* is under *cwd*, return a relative path; otherwise return the
-    absolute path unchanged.  When *cwd* is ``None``, ``Path.cwd()`` is used.
+    absolute path unchanged.  When *cwd* is ``None``, ``Path.cwd()`` is used;
+    if that directory is gone, *path* is returned unchanged.
     """
 
-    base = cwd if cwd is not None else Path.cwd()
     try:
-        return str(path.relative_to(base))
-    except ValueError:
+        return str(path.relative_to(cwd if cwd is not None else Path.cwd()))
+    except (FileNotFoundError, ValueError):
         return str(path)

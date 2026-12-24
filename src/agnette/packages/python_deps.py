@@ -2,10 +2,11 @@
 
 The activation index is the source of truth. A global store's active packages
 are synced into the running interpreter's environment as one union of their
-``[python] dependencies``; nothing is ever uninstalled. A project store's
-packages instead get a per-project *overlay* holding that union, rebuilt on
-activation changes (unless the union and the pins are as built), so project
-requirements never alter AgM's own environment.
+``[python] dependencies`` (and the ``[test.python]`` ones of packages that are
+not installed); nothing is ever uninstalled. A project store's packages instead
+get a per-project *overlay* holding that union, rebuilt on activation changes
+(unless the union and the pins are as built), so project requirements never
+alter AgM's own environment.
 
 The overlay is the symlink :attr:`PackageStore.python_overlay_path` to a
 generation directory ``.python-<token>`` beside it, which also records the
@@ -30,6 +31,7 @@ from __future__ import annotations
 import fcntl
 import os
 import secrets
+import shlex
 import site
 import sys
 from collections.abc import Iterable, Iterator, Sequence
@@ -47,7 +49,7 @@ from agnette.packages.activation import (
 from agnette.packages.errors import error_detail
 from agnette.packages.layout import StoreScope
 from agnette.packages.model import PackageInfo
-from agnette.packages.store import PackageStore, context_layers
+from agnette.packages.store import PackageStore, context_layers, project_flag
 
 #: A generation's lock file: processes using it hold it shared, a deleter exclusive.
 GENERATION_LOCK = ".lock"
@@ -64,11 +66,16 @@ _held: dict[Path, int] = {}
 
 
 def python_dependencies(packages: Iterable[PackageInfo]) -> tuple[str, ...]:
-    """Union of *packages*' requirements in package then manifest order; duplicates once."""
+    """Union of *packages*' requirements in package then manifest order; duplicates once.
+
+    A package that is not installed also contributes its test requirements.
+    """
 
     specs: dict[str, None] = {}
     for package in packages:
-        for spec in package.manifest.python_dependencies:
+        manifest = package.manifest
+        tests = () if package.installed else manifest.test_python_dependencies
+        for spec in (*manifest.python_dependencies, *tests):
             specs[spec] = None
     return tuple(specs)
 
@@ -94,6 +101,41 @@ def requirement_status(spec: str, overlay: Path | None = None) -> pyenv.Requirem
     if overlay is not None and overlay_is_stale(overlay):
         return pyenv.RequirementStatus(pyenv.RequirementState.STALE)
     return pyenv.requirement_status(spec, overlay)
+
+
+def module_python_requirements(
+    package: PackageInfo, *, test_module: bool
+) -> tuple[tuple[bool, tuple[str, ...]], ...]:
+    """The non-empty requirement tables a module of *package* needs.
+
+    Each is paired with whether it holds test requirements, which only a
+    *test_module* needs.
+    """
+
+    tables = [(False, package.manifest.python_dependencies)]
+    if test_module:
+        tables.append((True, package.manifest.test_python_dependencies))
+    return tuple((test, specs) for test, specs in tables if specs)
+
+
+def python_requirement_failure(
+    package: PackageInfo, specs: Iterable[str], *, test: bool, overlay: Path | None
+) -> str | None:
+    """Say which of *package*'s requirements *specs* do not hold, and how to repair that.
+
+    *test* tells that they are its test requirements; *overlay* is as for
+    :func:`requirement_status`. ``None`` when all hold.
+    """
+
+    unsatisfied = unsatisfied_python_dependencies(specs, overlay)
+    if not unsatisfied:
+        return None
+    listed = "; ".join(f"{spec}: {status.describe()}" for spec, status in unsatisfied)
+    kind = "test Python" if test else "Python"
+    return (
+        f"package {package.manifest.name!r} has unsatisfied {kind} requirements ({listed}); "
+        f"{requirement_repair(package, test=test)}"
+    )
 
 
 def sync_python_dependencies(specs: Sequence[str]) -> tuple[str, ...]:
@@ -145,17 +187,20 @@ def sync_covers(store: PackageStore, package: PackageInfo) -> bool:
     return any(is_package_tree(package, other.root) for other in covered)
 
 
-def requirement_repair(package: PackageInfo) -> str:
+def requirement_repair(package: PackageInfo, *, test: bool = False) -> str:
     """How to install *package*'s requirements: sync when a sync covers it, else pin or install.
 
-    A package outside the store's sync (see :func:`sync_covers`) gets a hint to bring it in.
+    A package outside the store's sync (see :func:`sync_covers`) gets a hint to
+    bring it in. *test* tells that they are test requirements.
     """
 
     store = requirement_store(package)
     if store is None:
-        return f"install the package with `agm pkg install [--editable] {package.root}`"
+        editable = "--editable" if test else "[--editable]"
+        root = shlex.quote(str(package.root))
+        return f"install the package with `agm pkg install {editable} {root}`"
     project = store.scope is StoreScope.PROJECT
-    flag = " --project" if project else ""
+    flag = project_flag(store)
     sync = f"`agm pkg sync{flag}`"
     if sync_covers(store, package):
         return f"run {sync} to install them"

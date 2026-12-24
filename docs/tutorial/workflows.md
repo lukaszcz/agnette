@@ -2,7 +2,7 @@
 
 This chapter writes two workflows for `linkcheck`: one has an agent fix the code until the
 tests pass, the other reviews the source from several angles in parallel. They introduce
-enums, loops, functions, parallel processes, and exceptions.
+enums, loops, functions, parallel processes, exceptions, and tests.
 
 ## Loop until the tests pass
 
@@ -209,6 +209,45 @@ def review(aspect: text) -> array[Finding] =
 - **A handler** names the exception type it catches, subtypes included; `catch _ as e` catches
   every exception, and a bare `raise` in a handler passes the exception on.
 - **`finally => …`** after the handlers runs however the `try` ends.
+
+## Testing workflows
+
+A test is a function marked `@test`. `std/test` provides the assertions, and stand-ins for
+the agent. Save this as `review-test.agl`, beside `review.agl`:
+
+<!-- agl-check: fragment -->
+```agl
+import std/test::*
+import review::*
+
+@test
+@doc("The agent's findings are what `review` returns.")
+def returns-the-findings() -> unit =
+  let found = [Finding("src/linkcheck/__init__.py", 12, "A missing file ends in a traceback.")]
+  let calls = script-agent(["%{found as json}"])
+  assert-eq(review("error handling"), found)
+  assert-eq(calls.size(), 1)
+```
+
+```bash
+agm test review-test.agl
+```
+
+```text
+PASS review-test.agl::returns-the-findings (0.20s)
+1 passed, 0 failed, 0 not run
+```
+
+- **`import review::*`** makes the names of `review.agl` visible without a qualifier, and
+  `as json` turns `found` into JSON, the form an agent replies in.
+- **`script-agent`** answers the agent calls with the given replies, one each, and returns the
+  calls made. The reply is validated against the output contract, as an agent's is.
+- **`assert-eq`** fails the test unless its two arguments are equal, and shows both.
+- **No real agent runs** unless the test allows it: a call that nothing answers fails the
+  test. Shell commands and the filesystem are real.
+
+The [`agm test` reference](../commands/agl.md#agm-test) covers how tests are selected, run,
+and reported.
 
 ## AgL for Python programmers
 

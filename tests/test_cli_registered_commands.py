@@ -1225,8 +1225,9 @@ def test_installed_package_dispatches_its_own_source_declared_command(
         assert result.stdout == "set\n"
 
 
+@pytest.mark.parametrize("builtin", ["dev", "test"])
 def test_installed_legacy_dev_alias_does_not_break_commands_or_package_listing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, builtin: str
 ) -> None:
     source = tmp_path / "source"
     (source / MODULE_TREE_DIRNAME).mkdir(parents=True)
@@ -1241,14 +1242,14 @@ def test_installed_legacy_dev_alias_does_not_break_commands_or_package_listing(
     installed = install_directory(source, home=home, env={})
     manifest = installed.root / "package.toml"
     manifest.write_text(
-        manifest.read_text(encoding="utf-8") + '\n[aliases]\ndev = "devel"\n',
+        manifest.read_text(encoding="utf-8") + f'\n[aliases]\n{builtin} = "devel"\n',
         encoding="utf-8",
     )
     index_path = global_store(home=home, env={}).index_path
     with index_path.open("a", encoding="utf-8") as index_file:
         index_file.write(
-            '\n[commands.dev]\npackage = "tools"\n'
-            '\n[commands."dev review"]\n'
+            f'\n[commands.{builtin}]\npackage = "tools"\n'
+            f'\n[commands."{builtin} review"]\n'
             'package = "tools"\nprogram = "tools/review::main"\n'
         )
     monkeypatch.setenv("HOME", str(home))
@@ -2645,6 +2646,27 @@ def test_manifest_trace_file_missing_in_the_package_is_anchored_to_the_current_d
     assert result.exit_code == 0
     assert (workdir / "manifest.log").read_text(encoding="utf-8")
     assert not (installed.root / "manifest.log").exists()
+
+
+def test_manifest_config_expands_environment_variables_at_run_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each run reads its own environment, not the one the package was installed in."""
+    home = tmp_path / "home"
+    root = tmp_path / "tools"
+    _write_manifest_config_package(root, '[config]\ntrace-file = "$LOG_DIR/manifest.log"\n')
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "at-install"))
+    install_directory(root, home=home)
+    monkeypatch.setenv("HOME", str(home))
+    log_dir = tmp_path / "at-run"
+    log_dir.mkdir()
+    monkeypatch.setenv("LOG_DIR", str(log_dir))
+
+    result = invoke(CliRunner(), ["devel", "review"])
+
+    assert result.exit_code == 0
+    assert (log_dir / "manifest.log").read_text(encoding="utf-8")
+    assert not (tmp_path / "at-install").exists()
 
 
 def test_manifest_trace_file_existing_in_the_package_is_anchored_to_the_package(

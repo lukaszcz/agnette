@@ -1,0 +1,94 @@
+{
+  "scenarios": [
+    {
+      "name": "passing_assertions_return",
+      "params": {
+        "mode": "passing"
+      },
+      "expect": {
+        "stdout": "passed\n"
+      }
+    },
+    {
+      "name": "assert_messages_default_and_given",
+      "params": {
+        "mode": "messages"
+      },
+      "expect": {
+        "stdout": "true\none is not greater\n"
+      }
+    },
+    {
+      "name": "single_line_values_are_shown_whole",
+      "params": {
+        "mode": "single-line"
+      },
+      "expect": {
+        "stdout": "  expected: 2\n  actual: 3\n  expected: \"a c\"\n  actual: \"a b\"\n  expected: \"a\\nc\"\n  actual: \"a\\nb\"\n"
+      }
+    },
+    {
+      "name": "multi_line_values_are_diffed_by_line",
+      "params": {
+        "mode": "several-lines"
+      },
+      "expect": {
+        "stdout": "  [\n    1,\n-   2,\n+   5,\n    3\n  ]\n--\n  [\n    1,\n-   2,\n-   3\n+   2\n  ]\n--\n  [\n-   1\n+   1,\n+   2,\n+   3\n  ]\n--\n  [\n+   0,\n    1\n  ]\n--\n  Point(\n    x = 1,\n-   y = 3\n+   y = 2\n  )\n"
+      }
+    },
+    {
+      "name": "a_diff_is_used_when_one_side_spans_lines",
+      "params": {
+        "mode": "one-side"
+      },
+      "expect": {
+        "stdout": "- Shape::Dot\n+ Shape::Line(\n+   points = [\n+     Point(\n+       x = 1,\n+       y = 2\n+     )\n+   ]\n+ )\n"
+      }
+    },
+    {
+      "name": "raised_returns_exceptions_and_lets_assertion_failures_through",
+      "params": {
+        "mode": "raised"
+      },
+      "expect": {
+        "stdout": "true: boom\ntrue\nlet through: inner\n"
+      }
+    },
+    {
+      "name": "a_failed_assert_is_located_at_the_call",
+      "params": {
+        "mode": "uncaught-assert"
+      },
+      "expect": {
+        "raises": {
+          "type": "AssertionError",
+          "line": 85
+        }
+      }
+    },
+    {
+      "name": "a_failed_assert_eq_is_located_at_the_call",
+      "params": {
+        "mode": "uncaught-assert-eq"
+      },
+      "expect": {
+        "raises": {
+          "type": "AssertionError",
+          "line": 86
+        }
+      }
+    },
+    {
+      "name": "raised_fails_at_the_call_when_the_action_returns",
+      "params": {
+        "mode": "unraised"
+      },
+      "expect": {
+        "raises": {
+          "type": "AssertionError",
+          "line": 33
+        }
+      }
+    }
+  ]
+}

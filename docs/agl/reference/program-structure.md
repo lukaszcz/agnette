@@ -125,6 +125,13 @@ arguments and engine settings, in source. It has no effect unless that
 [Host-configurable settings](host-environment.md#host-configurable-settings)
 for where it ranks.
 
+## Tests
+
+A `def` marked [`@test`](attributes.md#test-and-cases) is a test: a function a
+host can find and run by itself, where a `program def` is one it runs as an
+entry point. A module may hold both, and a test may sit in a named scope region
+beside the code it exercises.
+
 ## Module items
 
 ### Import declarations

@@ -1,0 +1,51 @@
+import std/config
+import std/fs
+import std/os::LaunchError
+import std/regex
+import std/session::Session
+import std/test::*
+import devel/utils
+import devel/tests/helpers::*
+
+@test
+def new-path-is-a-timestamped-agent-file() -> unit =
+  let file = utils::new-path("reviews/review", ".json")
+  let shape = "^[.]agent-files/reviews/review-[0-9]{8}-[0-9]{6}-[0-9]{6}[.]json$"
+  assert(std/regex::test(shape, file), file)
+
+scope ask-or-chat
+  @test
+  @cases([true, false])
+  def chats-only-when-interactive(interactive: bool) -> unit =
+    let calls = script-agent([""])
+    config::agent.ask-or-chat("Tidy up", interactive)
+    assert-eq(calls.size(), 1)
+    let call = calls.all()[0]
+    assert-eq(call.interactive, interactive)
+    assert(call.prompt.starts-with("Tidy up"), call.prompt)
+
+  @test
+  @cases([true, false])
+  def keeps-to-the-given-session(interactive: bool) -> unit =
+    let calls = script-agent([""])
+    let session = Session::open(config::agent)
+    session.ask-or-chat("Tidy up", interactive)
+    assert-eq(calls.all()[0].session, session.id)
+end ask-or-chat
+
+scope edit-and-chat
+  @test
+  def sends-the-edited-prompt-to-a-chat() -> unit =
+    use-editor("echo 'Added by hand.' >> \"$1\"")
+    let calls = script-agent([""])
+    config::agent.edit-and-chat("The draft.\n")
+    assert-eq(calls.all().map(.prompt), ["The draft.\nAdded by hand.\n"])
+    assert(calls.all()[0].interactive)
+
+  @test
+  def sends-nothing-when-the-editor-fails() -> unit =
+    use-editor("exit 1")
+    let calls = script-agent([])
+    assert(raised(fn() => config::agent.edit-and-chat("The draft.")) is LaunchError)
+    assert-eq(calls.size(), 0)
+end edit-and-chat

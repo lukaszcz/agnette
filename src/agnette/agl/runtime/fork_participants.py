@@ -29,8 +29,10 @@ class StdioFlushParticipant(ForkParticipant[None]):
     """Flushes stdout and stderr before the fork, so the child never repeats buffered output."""
 
     def prepare(self, request: ForkRequest) -> None:
-        sys.stdout.flush()
-        sys.stderr.flush()
+        # A stream is ``None`` when its descriptor was closed at startup.
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None:
+                stream.flush()
 
 
 class CompanionStateParticipant(ForkParticipant[ForkedEntries]):

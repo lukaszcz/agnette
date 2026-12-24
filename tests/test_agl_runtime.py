@@ -884,7 +884,9 @@ class TestRenderValue:
         from tests.agl.ir_harness import lower_inline_ir
 
         executable = lower_inline_ir(source)
-        bindings = IrInterpreter(executable).run(program_symbol=executable.synthetic_main_symbol)
+        bindings = IrInterpreter(executable).run(
+            entry=executable.program_functions[executable.synthetic_main_symbol]
+        )
         closure = bindings[name]
         assert isinstance(closure, IrClosureValue)
         return closure, ValueDescriptors.from_program(executable)

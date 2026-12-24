@@ -16,7 +16,6 @@ __all__ = [
     "Literal",
     "Segment",
     "interp",
-    "interp_preserving",
     "interp_segments",
     "split_template",
 ]
@@ -65,19 +64,13 @@ class InterpolationError(ValueError):
         return f"{message} ({self.context})" if self.context else message
 
 
-def _scan(text: str, *, lenient: bool) -> tuple[list[Segment], bool]:
-    """Split *text* into segments, and report whether any hole was malformed.
-
-    In lenient mode malformed and unterminated holes remain literal text and
-    set the flag; in strict mode they raise instead, so the flag is always
-    ``False``.
-    """
+def split_template(text: str) -> list[Segment]:
+    """Split *text* into literal and named-hole segments; malformed holes raise."""
     # Every construct the scan recognises — a ``%{`` hole and its ``\%{``
     # escape — contains the trigger, so text without one is wholly literal.
     if INTERP_TRIGGER not in text:
-        return ([Literal(text)] if text else []), False
+        return [Literal(text)] if text else []
 
-    malformed_hole = False
     segments: list[Segment] = []
     literal: list[str] = []
     position = 0
@@ -108,51 +101,27 @@ def _scan(text: str, *, lenient: bool) -> tuple[list[Segment], bool]:
         else:
             end = text.find("}", trigger + len(INTERP_OPEN))
             if end == -1:
-                if not lenient:
-                    raise InterpolationError("unterminated hole", text[trigger:], trigger)
-                malformed_hole = True
-                add_literal(text[position:])
-                break
+                raise InterpolationError("unterminated hole", text[trigger:], trigger)
             name = text[trigger + len(INTERP_OPEN) : end]
-            if is_identifier(name):
-                add_literal(text[position:trigger])
-                flush_literal()
-                segments.append(Hole(name, trigger))
-            elif not lenient:
+            if not is_identifier(name):
                 raise InterpolationError("invalid hole name", name, trigger)
-            else:
-                malformed_hole = True
-                add_literal(text[position : end + 1])
+            add_literal(text[position:trigger])
+            flush_literal()
+            segments.append(Hole(name, trigger))
             position = end + 1
 
     flush_literal()
-    return segments, malformed_hole
+    return segments
 
 
-def split_template(text: str) -> list[Segment]:
-    """Split *text* into literal and named-hole segments; malformed holes raise."""
-    return _scan(text, lenient=False)[0]
-
-
-def interp_segments(
-    segments: Iterable[Segment],
-    variables: Mapping[str, str],
-    *,
-    lenient: bool = False,
-) -> str:
-    """Render *segments*, resolving each named hole from *variables*.
-
-    A hole with no matching variable raises, or is preserved verbatim in
-    lenient mode.
-    """
+def interp_segments(segments: Iterable[Segment], variables: Mapping[str, str]) -> str:
+    """Render *segments*, resolving each named hole from *variables*; an absent one raises."""
     parts: list[str] = []
     for segment in segments:
         if isinstance(segment, Literal):
             parts.append(segment.text)
         elif segment.name in variables:
             parts.append(variables[segment.name])
-        elif lenient:
-            parts.append(f"{INTERP_OPEN}{segment.name}}}")
         else:
             raise InterpolationError("missing variable", segment.name, segment.offset)
     return "".join(parts)
@@ -161,17 +130,3 @@ def interp_segments(
 def interp(template: str, variables: Mapping[str, str]) -> str:
     """Strictly interpolate named holes in *template* from *variables*."""
     return interp_segments(split_template(template), variables)
-
-
-def interp_preserving(template: str, variables: Mapping[str, str]) -> tuple[str, bool]:
-    """Interpolate leniently, reporting whether anything stayed unresolved.
-
-    The flag is set when a hole names an unavailable variable or is malformed —
-    that is, whenever the result still carries interpolation syntax that this
-    mapping could not fill in.
-    """
-    segments, malformed_hole = _scan(template, lenient=True)
-    unresolved = malformed_hole or any(
-        isinstance(segment, Hole) and segment.name not in variables for segment in segments
-    )
-    return interp_segments(segments, variables, lenient=True), unresolved

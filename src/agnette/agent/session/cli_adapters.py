@@ -18,16 +18,15 @@ from agnette.agent.output_schema import unwrap_native_output
 from agnette.agent.runner import (
     PromptDelivery,
     cleanup_temp_files,
-    command_targets_session_id,
     prompt_run_result_error,
     result_stderr_tail,
 )
+from agnette.agent.session.command_rules import command_session_rules
 from agnette.agent.session.protocol import (
     BackendSettings,
     PortableBackend,
     PortableSession,
     SandboxFixture,
-    SessionAgentError,
     SessionAskError,
     SessionAskRequest,
     SessionAskResponse,
@@ -40,7 +39,12 @@ from agnette.agent.session.protocol import (
 )
 from agnette.agent.spec import AgentClaude, AgentCodex, AgentCommand, AgentPi
 from agnette.agent.spec_defaults import AgentConfig, prompt_env
-from agnette.agent.stream import ClaudeOutputStream, CodexOutputStream, decode_claude_stream_json
+from agnette.agent.stream import (
+    ClaudeOutputStream,
+    CodexOutputStream,
+    claude_schema_unmet,
+    decode_claude_stream_json,
+)
 from agnette.agent.transport import (
     AgentCallInfo,
     AgentOutputCallback,
@@ -168,6 +172,7 @@ class _CliPromptBackend(SandboxFixture):
         stdout_finalizer: Callable[[], None] | None = None,
         decode_stdout: Callable[[str], str] | None = None,
         reported_failure: Callable[[str], _ReportedFailure | None] | None = None,
+        schema_unmet: Callable[[str], bool] | None = None,
         stdout_to_file: bool = False,
         output_schema: str | None = None,
         interactive: bool = False,
@@ -175,8 +180,10 @@ class _CliPromptBackend(SandboxFixture):
         """Run one prepared prompt and translate process failures for sessions.
 
         *reported_failure* reads the failure an agent reported on stdout before
-        exiting nonzero; it replaces the stderr tail when present. *interactive*
-        hands the terminal to the agent, capturing nothing.
+        exiting nonzero; it replaces the stderr tail when present. *schema_unmet*
+        recognizes a nonzero exit that only reports an answer not matching
+        *output_schema*, which is decoded as a reply. *interactive* hands the
+        terminal to the agent, capturing nothing.
         """
         permission_mode = self._settings.permission_mode
         temp_files: list[Path] = []
@@ -238,7 +245,12 @@ class _CliPromptBackend(SandboxFixture):
                 ) from exc
             if stdout_finalizer is not None:
                 stdout_finalizer()
-            if failure := prompt_run_result_error(result):
+            failure = prompt_run_result_error(result)
+            if failure and not (
+                schema_unmet is not None
+                and failure.cause == "nonzero_exit"
+                and schema_unmet(result.stdout.text_or_note("agent output")[0])
+            ):
                 reported = (
                     reported_failure(result.stdout.text_or_note("agent output")[0])
                     if reported_failure is not None and failure.cause == "nonzero_exit"
@@ -324,27 +336,12 @@ class AgentCommandSessionBackend(_CliPromptBackend):
         ephemeral: bool = False,
     ) -> Self:
         """Validate *agent*'s command and open a session over it."""
-        if name:
-            raise SessionHostError("Command sessions do not support names", "open")
-        try:
-            command = agent.argv()
-        except ValueError as exc:
-            raise SessionAgentError(str(exc), "open") from exc
-        try:
-            targets_session_id = command_targets_session_id(command)
-        except InterpolationError as exc:
-            raise SessionAgentError(str(exc), "open") from exc
-        if not targets_session_id and not (single_prompt or ephemeral):
-            raise SessionHostError(
-                "A continuing command session requires a %{SESSION_ID} placeholder in its "
-                "command; without one, ask through the agent value: AgentCommand(...).ask(...)",
-                "open",
-            )
+        rules = command_session_rules(agent, name=name, single_use=single_prompt or ephemeral)
         backend = cls(
-            _CommandSession(command=command, session_id=str(uuid4())),
+            _CommandSession(command=rules.command, session_id=str(uuid4())),
             settings,
         )
-        backend.continues_conversation = targets_session_id
+        backend.continues_conversation = rules.continues_conversation
         return backend
 
     def ask(self, request: SessionAskRequest) -> SessionAskResponse:
@@ -421,6 +418,11 @@ class _SessionIdCliBackend(_CliPromptBackend, Generic[_SessionAgentT], ABC):
                     partial(_decode_claude_reply, structured=request.output_schema is not None)
                     if isinstance(session.agent, AgentClaude)
                     and (stdout_stream is not None or request.output_schema is not None)
+                    else None
+                ),
+                schema_unmet=(
+                    claude_schema_unmet
+                    if isinstance(session.agent, AgentClaude) and request.output_schema is not None
                     else None
                 ),
                 output_schema=request.output_schema,
@@ -670,16 +672,12 @@ class CodexCliSessionBackend(_CliPromptBackend):
             ) from exc
         if starting:
             session.session_id = turn.thread_id
-        if request.output_schema is not None:
-            try:
-                reply = unwrap_native_output(turn.reply)
-            except ValueError as exc:
-                raise _codex_ask_error(
-                    response, "protocol_failure", _ReportedFailure(str(exc))
-                ) from exc
-        else:
-            reply = turn.reply
-        return replace(response, content=reply)
+        return replace(
+            response,
+            content=(
+                turn.reply if request.output_schema is None else unwrap_native_output(turn.reply)
+            ),
+        )
 
     def chat(self, prompt: str) -> None:
         """Resume the thread in Codex's terminal UI.

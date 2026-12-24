@@ -1,0 +1,241 @@
+import std/fs
+import std/test::*
+import devel/review::*
+import devel/tests/helpers::*
+
+let issue = Issue(HIGH, "main.agl:3:1", "Off by one")
+let other-issue = Issue(NIT, "util.agl:7:2", "Unclear name")
+
+def found() -> text = "%{Review([issue]) as json}"
+def response(value: ReviseIssueResponse) -> text = "%{value as json}"
+def fixed() -> text = response(Valid("Fixed the bound"))
+def rejected() -> text = response(Invalid("Already handled"))
+
+let reviewer: Agent = AgentCommand("reviewer")
+let reviser: Agent = AgentCommand("reviser")
+
+def assert-sent-issue(call: AgentCall, sent: Issue) -> unit =
+  assert-sent(call, [sent.location, sent.description])
+
+@test
+def review-returns-the-reported-issues() -> unit =
+  let calls = script-agent(["%{Review([issue, other-issue]) as json}"])
+  assert-eq(reviewer.review("last commit", "correctness"), Review([issue, other-issue]))
+  assert-sent(calls.all()[0], ["last commit", "correctness"])
+
+scope single-issue
+  @test
+  def returns-the-response() -> unit =
+    let calls = script-agent([rejected()])
+    assert-eq(reviser.revise-issue(issue), Invalid("Already handled"))
+    assert-sent-issue(calls.all()[0], issue)
+end single-issue
+
+record SeverityCase
+  name: text
+  severity: Severity
+  valid: bool
+  serious: bool
+
+let severity-cases = [
+  SeverityCase("valid nit", NIT, true, false),
+  SeverityCase("valid low", LOW, true, false),
+  SeverityCase("valid medium", MEDIUM, true, true),
+  SeverityCase("valid high", HIGH, true, true),
+  SeverityCase("valid critical", CRITICAL, true, true),
+  SeverityCase("invalid nit", NIT, false, false),
+  SeverityCase("invalid low", LOW, false, false),
+  SeverityCase("invalid medium", MEDIUM, false, false),
+  SeverityCase("invalid high", HIGH, false, false),
+  SeverityCase("invalid critical", CRITICAL, false, false),
+]
+
+scope individual-revision
+  @test
+  @doc("Only a valid issue of at least MEDIUM severity is serious.")
+  @cases(severity-cases)
+  def reports-a-serious-valid-issue(case-data: SeverityCase) -> unit =
+    ignore(script-agent([if case-data.valid => fixed() else => rejected()]))
+    let review = Review([Issue(case-data.severity, "main.agl:3:1", "Off by one")])
+    assert-eq(reviser.revise-review(review), case-data.serious)
+
+  @test
+  def revises-every-issue-in-order() -> unit =
+    let calls = script-agent([fixed(), rejected()])
+    assert(reviser.revise-review(Review([issue, other-issue])))
+    assert-eq(calls.size(), 2)
+    assert-sent-issue(calls.all()[0], issue)
+    assert-sent-issue(calls.all()[1], other-issue)
+
+  @test
+  def does-nothing-without-issues() -> unit =
+    let calls = script-agent([])
+    assert(not reviser.revise-review(Review([])))
+    assert-eq(calls.size(), 0)
+end individual-revision
+
+scope whole-revision
+  @test
+  @cases([true, false])
+  def returns-the-reply(serious: bool) -> unit =
+    let calls = script-agent(["%{serious}"])
+    assert-eq(reviser.revise-whole-review("The parser drops the last line"), serious)
+    assert-sent(calls.all()[0], ["The parser drops the last line"])
+end whole-revision
+
+def refine-with(max-steps: int, fresh-sessions: bool = false, save-reviews: bool = false) -> unit =
+  refine("last commit", "correctness", reviewer, reviser, max-steps, fresh-sessions, save-reviews)
+
+def saved-reviews() -> array[Review] =
+  fs::list(".agent-files/reviews").map(fn(file) => fs::read(file) as Review)
+
+scope refine-loop
+  @test
+  @doc("The loop ends once a revision finds no valid serious issue.")
+  def stops-when-nothing-is-valid() -> unit =
+    let calls = script-agent([found(), "true", found(), "false"])
+    refine-with(8)
+    assert-eq(calls.all().map(.agent), [reviewer, reviser, reviewer, reviser])
+    assert-sent(calls.all()[0], ["last commit", "correctness"])
+    assert-sent-issue(calls.all()[1], issue)
+
+  @test
+  @doc("The loop ends normally at the limit, whatever the last revision found; at 0 it does nothing.")
+  @cases([0, 2])
+  def ends-after-max-steps(max-steps: int) -> unit =
+    let calls = fake-agent(fn(call) => if call.agent == reviewer => found() else => "true")
+    refine-with(max-steps)
+    assert-eq(calls.size(), 2 * max-steps)
+
+  @test
+  @doc("Each issue is revised by a call of its own, and no call continues a session.")
+  def revises-issues-in-fresh-sessions() -> unit =
+    let two-issues = "%{Review([issue, other-issue]) as json}"
+    let calls = script-agent([two-issues, fixed(), rejected(), found(), rejected()])
+    refine-with(8, fresh-sessions = true)
+    assert-eq(calls.all().map(.agent), [reviewer, reviser, reviser, reviewer, reviser])
+    let sessions = calls.all().map(.session)
+    for i in 0 to sessions.size() - 1 do
+      assert(not sessions.drop(i + 1).contains(sessions[i]))
+    done
+    assert-sent-issue(calls.all()[1], issue)
+    assert-sent-issue(calls.all()[2], other-issue)
+
+  @test
+  def saves-every-review() -> unit =
+    let empty = "%{Review([]) as json}"
+    ignore(script-agent([found(), "true", empty, "false"]))
+    refine-with(8, save-reviews = true)
+    let saved = saved-reviews()
+    assert-eq(saved.size(), 2)
+    assert(saved.contains(Review([issue])))
+    assert(saved.contains(Review([])))
+
+  @test
+  def saves-no-review-unless-asked() -> unit =
+    ignore(script-agent([found(), "false"]))
+    refine-with(8)
+    assert(not fs::exists(".agent-files"))
+end refine-loop
+
+record AspectsCase
+  name: text
+  extra: text
+  sent: array[text]
+  unsent: array[text]
+
+let aspects-cases = [
+  AspectsCase("alone", "", ["speed only"], ["speed only,"]),
+  AspectsCase("with extra ones", "simplicity", ["speed only, simplicity"], []),
+]
+
+scope review-program
+  @test
+  @cases(aspects-cases)
+  def reviews-for-the-aspects(case-data: AspectsCase) -> unit =
+    let calls = script-agent([found()])
+    review-main(scope = "against main", aspects = "speed only", extra-aspects = case-data.extra,
+      agent = reviewer)
+    assert-eq(calls.all().map(.agent), [reviewer])
+    assert-sent(calls.all()[0], case-data.sent.concat(["against main"]))
+    for value in case-data.unsent do
+      assert(not calls.all()[0].prompt.contains(value))
+    done
+
+  @test
+  def adds-extra-aspects-to-the-default-ones() -> unit =
+    let calls = script-agent([found()])
+    review-main(scope = "against main", extra-aspects = "simplicity")
+    assert-sent(calls.all()[0], ["%{default-aspects}, simplicity"])
+end review-program
+
+def write-review(content: text) -> path =
+  fs::write("review.json", content)
+  "review.json"
+
+def review-file-content() -> text = "%{Review([issue, other-issue]) as json}"
+
+scope revise-program
+  @test
+  def revises-a-json-review-as-a-whole() -> unit =
+    let calls = script-agent(["true"])
+    revise-main(review-file = write-review(review-file-content()), agent = reviser)
+    assert-eq(calls.all().map(.agent), [reviser])
+    assert-sent-issue(calls.all()[0], issue)
+    assert-sent-issue(calls.all()[0], other-issue)
+
+  @test
+  def revises-a-json-review-issue-by-issue() -> unit =
+    let calls = script-agent([fixed(), rejected()])
+    revise-main(review-file = write-review(review-file-content()), fresh-sessions = true,
+      agent = reviser)
+    assert-eq(calls.all().map(.agent), [reviser, reviser])
+    assert-sent-issue(calls.all()[0], issue)
+    assert-sent-issue(calls.all()[1], other-issue)
+
+  @test
+  @doc("A review that is not JSON goes to the agent as written, whatever the sessions.")
+  @cases([true, false])
+  def revises-a-free-text-review-as-a-whole(fresh-sessions: bool) -> unit =
+    let calls = script-agent(["false"])
+    revise-main(review-file = write-review("The parser drops the last line"),
+      fresh-sessions = fresh-sessions, agent = reviser)
+    assert-eq(calls.size(), 1)
+    assert-sent(calls.all()[0], ["The parser drops the last line"])
+end revise-program
+
+scope refine-program
+  @test
+  def ends-after-eight-steps-by-default() -> unit =
+    let calls = fake-agent(fn(call) => if call.agent == reviewer => found() else => "true")
+    refine-main(scope = "last commit", review-agent = reviewer, revise-agent = reviser)
+    assert-eq(calls.size(), 16)
+
+  @test
+  def refines-with-both-agents() -> unit =
+    let calls = script-agent([found(), "false"])
+    refine-main(scope = "last commit", aspects = "speed only", extra-aspects = "simplicity",
+      review-agent = reviewer, revise-agent = reviser)
+    assert-eq(calls.all().map(.agent), [reviewer, reviser])
+    assert-sent(calls.all()[0], ["last commit", "speed only, simplicity"])
+    assert-eq(saved-reviews(), [Review([issue])])
+
+  @test
+  def honours-the-loop-options() -> unit =
+    let calls = script-agent([found(), fixed()])
+    refine-main(scope = "last commit", max-steps = 1, fresh-sessions = true, save-reviews = false)
+    assert-eq(calls.size(), 2)
+    assert-sent(calls.all()[0], [default-aspects])
+    assert-sent-issue(calls.all()[1], issue)
+    assert(not fs::exists(".agent-files"))
+end refine-program
+
+scope test-refinement
+  @test
+  @cases([true, false])
+  def chats-only-when-interactive(interactive: bool) -> unit =
+    let calls = script-agent(["done"])
+    refine-tests-main(agent = reviser, interactive = interactive)
+    assert-eq(calls.all().map(.agent), [reviser])
+    assert-eq(calls.all().map(.interactive), [interactive])
+end test-refinement

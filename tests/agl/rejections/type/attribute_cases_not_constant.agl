@@ -1,0 +1,5 @@
+def numbers() -> array[int] = [1]
+
+@test
+@cases(numbers())
+def check(n: int) -> unit = ()

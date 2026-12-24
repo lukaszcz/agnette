@@ -361,6 +361,42 @@ def test_info_command_reports_whether_python_requirements_hold(
     assert "not applicable" in line("agm-test-inapplicable")
 
 
+@pytest.mark.parametrize("editable", [True, False], ids=["editable", "installed"])
+def test_info_command_lists_test_dependencies_of_live_source_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], editable: bool
+) -> None:
+    home = _context(tmp_path).home
+    _package(tmp_path, "fixtures")
+    _package(tmp_path, "helpers")
+    alpha = _package(tmp_path)
+    (alpha.root / "package.toml").write_text(
+        '[package]\nname = "alpha"\nversion = "1.0.0"\n\n'
+        '[test.dependencies]\nfixtures = { version = "1", path = "../fixtures" }\n'
+        'helpers = { version = "1", path = "../helpers" }\n\n'
+        '[test.python]\ndependencies = ["packaging>=1"]\n',
+        encoding="utf-8",
+    )
+    if editable:
+        install_directory(alpha.root, home=home, env={}, editable=True)
+    else:
+        install_directory(alpha.root, home=home, env={})
+
+    info_command.run(PkgInfoArgs("alpha"))
+
+    output = capsys.readouterr().out
+    if not editable:
+        assert output == "alpha 1.0.0\n"
+        return
+    assert output.splitlines() == [
+        "alpha 1.0.0",
+        "test dependencies:",
+        "  requires fixtures >= 1.0.0: active 1.0.0",
+        "  requires helpers >= 1.0.0: active 1.0.0",
+        "test python requirements:",
+        f"  requires python package packaging>=1: installed {metadata.version('packaging')}",
+    ]
+
+
 def test_info_command_rejects_immutable_store_escapes_and_identity_mismatches(
     tmp_path: Path,
 ) -> None:
@@ -702,6 +738,23 @@ def test_check_command_reports_unsatisfied_python_requirements(
     assert python_installer.runs == []
 
 
+def test_check_command_reports_unsatisfied_test_python_requirements(
+    tmp_path: Path, python_installer: PythonInstaller, capsys: pytest.CaptureFixture[str]
+) -> None:
+    alpha = write_python_package(
+        tmp_path / "alpha", "alpha", test_specs=("packaging>=1", "agm-test-absent-alpha>=1")
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        check_command.run(PkgCheckArgs(directory=str(alpha)))
+
+    err = capsys.readouterr().err
+    assert exc_info.value.code == 1
+    assert "agm-test-absent-alpha>=1" in err
+    assert "packaging>=1" not in err
+    assert python_installer.runs == []
+
+
 def test_check_command_passes_satisfied_python_requirements(
     tmp_path: Path, python_installer: PythonInstaller
 ) -> None:
@@ -710,3 +763,20 @@ def test_check_command_passes_satisfied_python_requirements(
     check_command.run(PkgCheckArgs(directory=str(alpha)))
 
     assert python_installer.runs == []
+
+
+@pytest.mark.parametrize("operation", ["create", "install"])
+def test_creating_and_installing_ignore_tests(tmp_path: Path, operation: str) -> None:
+    package = _package(tmp_path)
+    manifest = package.root / "package.toml"
+    manifest.write_text(manifest.read_text() + '\n[test.dependencies]\nabsent = "1"\n')
+    tests = package.root / "tests"
+    tests.mkdir()
+    (tests / "entry.agl").write_text("import absent/main\ndef broken( =\n")
+
+    if operation == "create":
+        create_command.run(PkgCreateArgs(directory=str(package.root), output="alpha.agmpkg"))
+        assert (tmp_path / "alpha.agmpkg").is_file()
+    else:
+        install_command.run(PkgInstallArgs(str(package.root), editable=False, shadow=False))
+        assert "alpha" in load_activation_index(global_store(home=_context(tmp_path).home)).packages

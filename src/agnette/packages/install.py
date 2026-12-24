@@ -93,6 +93,7 @@ from agnette.packages.store import (
     StoreLayers,
     describe_store,
     iter_store_version_dirs,
+    met_by_tested_package,
     satisfying_inherited,
     satisfying_installed_package,
     unsatisfied_requirement,
@@ -238,6 +239,8 @@ class _InstallState:
     installed: tuple[PackageInfo, ...] | None = None
     retained_registration_order: int | None = None
     resolved_active: tuple[PackageInfo, ...] | None = None
+    #: The package whose test dependencies are being resolved.
+    tested: PackageInfo | None = None
 
 
 def install_directory_with_plan(
@@ -252,7 +255,9 @@ def install_directory_with_plan(
 
     Dependencies: the highest installed satisfying version is selected first;
     otherwise a declared local path is installed recursively or a URL archive
-    is fetched, hash-verified, and installed. Returns the activation plan.
+    is fetched, hash-verified, and installed. An editable install is the
+    development install, so it also resolves *source*'s own test dependencies.
+    Returns the activation plan.
 
     *layers*: see :class:`~agnette.packages.store.StoreLayers`. The inherited
     selection satisfies dependencies the target store does not, and completes
@@ -797,9 +802,14 @@ def _install_directory(
     _validate_managed_stdlib_install(
         package.manifest, store=state.store, source=root, editable=editable
     )
-    _validate_agm_compatibility(package.manifest)
-    _resolve_dependencies(package, state)
-    dependency_packages = tuple(state.resource_packages.values())
+    _validate_agm_compatibility(package.manifest, include_tests=editable)
+    _resolve_dependencies(package, state, include_tests=editable)
+    # A test dependency may require the package itself, which is not its own dependency.
+    dependency_packages = tuple(
+        dependency
+        for name, dependency in state.resource_packages.items()
+        if name != package.manifest.name
+    )
     try:
         resolution = validate_package(package, dependency_packages=dependency_packages)
     except DisciplineError as exc:
@@ -1025,9 +1035,12 @@ def _install_archive(
         raise PackageInstallError(f"cannot install package archive {archive}: {exc}") from exc
 
 
-def _validate_agm_compatibility(manifest: PackageManifest) -> None:
-    """Reject packages outside their ``std`` requirement's AgM release line."""
-    requirement = manifest.dependencies.get(STD_PACKAGE_NAME)
+def _validate_agm_compatibility(manifest: PackageManifest, *, include_tests: bool = False) -> None:
+    """Reject packages outside their ``std`` requirement's AgM release line.
+
+    With *include_tests*, the requirement may be a test dependency.
+    """
+    requirement = manifest.required_dependencies(include_tests).get(STD_PACKAGE_NAME)
     if requirement is None:
         return
     unmet = unmet_std_requirement(requirement)
@@ -1135,7 +1148,9 @@ def _record_transient_package(state: _InstallState, name: str, package: PackageI
     state.resolved_active = None
 
 
-def _resolve_dependencies(package: PackageInfo, state: _InstallState) -> None:
+def _resolve_dependencies(
+    package: PackageInfo, state: _InstallState, *, include_tests: bool = False
+) -> None:
     # Resolving a package is idempotent within a transaction, so a shared
     # dependency reached again through another path needs no second traversal.
     # Without this a diamond-shaped graph would be walked exponentially.
@@ -1146,17 +1161,30 @@ def _resolve_dependencies(package: PackageInfo, state: _InstallState) -> None:
         return
     state.installing.add(root)
     try:
-        _resolve_dependency_requirements(package, state)
+        _resolve_dependency_requirements(package, package.manifest.dependencies, state)
+        if include_tests:
+            state.tested = package
+            _resolve_dependency_requirements(package, package.manifest.test_dependencies, state)
+            state.tested = None
     finally:
         state.installing.remove(root)
     state.resolved.add(root)
 
 
-def _resolve_dependency_requirements(package: PackageInfo, state: _InstallState) -> None:
-    for name, requirement in package.manifest.dependencies.items():
+def _resolve_dependency_requirements(
+    package: PackageInfo, requirements: Mapping[str, DependencySpec], state: _InstallState
+) -> None:
+    for name, requirement in requirements.items():
         # ``std`` is an AgM compatibility contract, already checked before
         # dependency resolution. It is not a package-store dependency.
         if is_std_package_name(name):
+            continue
+        tested = state.tested
+        if tested is not None and met_by_tested_package(
+            package, name, requirement, tested, PackageInstallError
+        ):
+            # Not installed again, but its dependents are validated against it.
+            state.resource_packages.setdefault(name, tested)
             continue
         selected = _installed_satisfying(name, requirement, state)
         inherited = selected is not None and selected in state.inherited

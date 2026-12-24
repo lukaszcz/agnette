@@ -10,7 +10,7 @@ Start here for the system shape, then read only the subsystem documents relevant
 - **Command layer** — one module per command or group; orchestrates domain logic, holds little of its own.
 - **Domain layer** — project layout, packages, git, sandboxing, tmux, configuration, and agent invocation.
 - **Primitive layer** — process, environment, filesystem, TOML, HTTP, and dry-run primitives, plus pure utilities.
-- **AgL subsystem** — a complete language implementation (lexer → parser → AST → scope → typecheck → match compilation → lower → IR eval) and its host runtime, used by `agm exec`, `agm repl`, `agm check`, package validation, and package-registered commands.
+- **AgL subsystem** — a complete language implementation (lexer → parser → AST → scope → typecheck → match compilation → lower → IR eval) and its host runtime, used by `agm exec`, `agm repl`, `agm check`, `agm test`, package validation, and package-registered commands.
 
 ## Architecture and Design Decisions
 
@@ -44,6 +44,7 @@ Start here for the system shape, then read only the subsystem documents relevant
 - `src/agnette/host_params/` — CLI-free host-parameter resolution (projection, spelling claims, config and `@inherit` values).
 - `src/agnette/agent/`, `src/agnette/vcs/`, `src/agnette/packages/`, `src/agnette/sandbox/` — agents, git, packages, sandboxing.
 - `src/agnette/agl/` — AgL implementation and host runtime; `packages/stdlib/src/` — the AgL standard library and its Python companions; `packages/sysone/` — the `sysone/jev` package; `packages/devel/` — the development-workflow package.
+- `src/agnette/agl/testing/` — test discovery, target selection, the forking runner and report behind `agm test`.
 - `src/agnette/agl/highlight/` — shared highlighting, Pygments/Markdown adapters and generated targets; `tools/install_highlighting.py`, `tools/install_emacs_mode.py` — installation hooks.
 - `src/agnette/version.py` — release version, kept in lockstep with package and project metadata.
 - `tests/`, `docs/`, `config/` (templates, editor modes), `stubs/` (typing stubs), `tools/` (repository tooling).

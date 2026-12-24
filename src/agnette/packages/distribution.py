@@ -1,8 +1,8 @@
 """The distribution view of a package source directory.
 
 A package is stored and shipped as a *distribution*: its normalized manifest
-plus the source files a portable archive carries, leaving behind dotfiles,
-ignored files, tool caches, VCS metadata, and archives. Archive creation,
+plus the source files a portable archive carries, leaving behind the test tree,
+dotfiles, ignored files, tool caches, VCS metadata, and archives. Archive creation,
 immutable directory staging, and store cleanup all read that one selection from
 here, so a source directory yields the same stored tree and the same content
 hash whichever route installs it.
@@ -22,6 +22,7 @@ from pathspec import PathSpec
 
 from agnette.core.toml import TomlDict
 from agnette.packages.errors import error_detail
+from agnette.packages.layout import TEST_TREE_DIRNAME
 from agnette.packages.manifest import PackageManifest
 from agnette.packages.record import (
     RECORD_NAME,
@@ -190,7 +191,9 @@ def normalized_manifest(manifest: PackageManifest) -> bytes:
 
 
 def manifests_equivalent(a: PackageManifest, b: PackageManifest) -> bool:
-    """Return whether two manifests carry the same schema-defined content.
+    """Return whether two manifests distribute the same schema-defined content.
+
+    What :func:`normalized_manifest` leaves out, such as ``[test]``, does not count.
 
     Compares normalized renderings rather than dataclass equality, so a
     ``[config]`` leaf holding a float that is unequal to itself (``nan``)
@@ -285,7 +288,8 @@ def _prefixed_pattern(pattern: str, parent: str) -> str:
 def _excluded(path: str, ignored: PathSpec) -> bool:
     parts = PurePosixPath(path).parts
     if (
-        any(part.startswith(".") for part in parts)
+        (len(parts) > 1 and parts[0] == TEST_TREE_DIRNAME)
+        or any(part.startswith(".") for part in parts)
         or is_cache_or_vcs_path(path)
         or path.casefold().endswith(_ARCHIVE_SUFFIX)
     ):

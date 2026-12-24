@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
@@ -180,6 +180,28 @@ def unsatisfied_requirement(
     return f"{need}, but {found} and the dependency declares no path or url to install it from"
 
 
+def met_by_tested_package(
+    requirer: PackageInfo,
+    name: str,
+    requirement: DependencySpec,
+    tested: PackageInfo | None,
+    error: Callable[[str], Exception],
+) -> bool:
+    """Return whether *requirer*'s dependency on *name* is met by the package under test.
+
+    *tested* is the package whose test dependencies led to *requirer*, ``None``
+    outside them. A requirement on its name is met by *tested* itself, which is
+    then neither resolved nor mounted again; raises *error* when its version is
+    too low.
+    """
+
+    if tested is None or tested.manifest.name != name:
+        return False
+    if tested.manifest.version < requirement.version:
+        raise error(unsatisfied_requirement(requirer, name, requirement, source=tested))
+    return True
+
+
 def global_store(*, home: Path, env: Mapping[str, str] | None = None) -> PackageStore:
     """Return the global package store: the one beneath the AgM home.
 
@@ -195,6 +217,12 @@ def project_store(proj_dir: Path) -> PackageStore:
     """Return *proj_dir*'s package store, which may not exist yet."""
 
     return PackageStore(project_packages_dir(proj_dir), StoreScope.PROJECT)
+
+
+def project_flag(store: PackageStore | None) -> str:
+    """The option that makes an ``agm pkg`` command act on *store*: empty but for a project's."""
+
+    return " --project" if store is not None and store.scope is StoreScope.PROJECT else ""
 
 
 @dataclass(frozen=True, slots=True)

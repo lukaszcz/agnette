@@ -1,0 +1,5 @@
+@test
+@cases([1], [2])
+def check(n: int) -> unit = ()
+
+program def main() -> unit = ()

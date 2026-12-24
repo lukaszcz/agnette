@@ -2114,6 +2114,23 @@ class _Lowerer:
         """Wrap *node*'s lowered *ir* in ``IrCoerce`` if its checked type needs *expected*."""
         return self._coerce_ir(ir, self._node_type(node.node_id), expected, self._loc(node.span))
 
+    def lower_array_items(self, node: Expr, element_type: Type) -> IrMakeArray:
+        """Lower the constant array *node*, with every item coerced to *element_type*.
+
+        The array is located at *node*, even when *node* refers to a named constant.
+        Call under :meth:`substituted_constants`, where a constant array lowers to
+        an ``IrMakeArray``. The item type of *node* must be assignable to
+        *element_type*.
+        """
+        array_type = self._node_type(node.node_id)
+        array = self.lower_expr(node)
+        assert isinstance(array_type, ArrayType) and isinstance(array, IrMakeArray)
+        items = tuple(
+            self._coerce_ir(item, array_type.elem, element_type, item.location)
+            for item in array.items
+        )
+        return replace(array, location=self._loc(node.span), items=items)
+
     def lower_expr(self, node: Expr) -> IrExpr:
         """Lower an AST expression node to its own-typed IR (no outer coercion)."""
         match node:
@@ -2179,7 +2196,7 @@ class _Lowerer:
                     return self._lower_occurrence_value(ref, nid, span)
                 declaration = self._binding_references.declarations.get(ref.decl_node_id)
                 if self._substituting_constants and declaration is not None:
-                    return self.lower_expr(declaration.value)
+                    return self.lower_coerced(declaration.value, self._node_type(nid))
                 sym = self._sym_for_decl(ref.decl_node_id)
                 return IrLoad(location=self._loc(span), symbol=sym)
 

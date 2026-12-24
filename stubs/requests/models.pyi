@@ -8,6 +8,7 @@ this stub's own concrete stand-in, typed without ``Any``.
 """
 
 from collections.abc import Iterator, Mapping, MutableMapping
+from io import BytesIO
 
 from requests.cookies import RequestsCookieJar
 
@@ -40,7 +41,7 @@ class Response:
     cookies: RequestsCookieJar
     history: list[Response]
     request: PreparedRequest | None
-    raw: _RawStream
+    raw: _RawStream | BytesIO
     @property
     def content(self) -> bytes: ...
     def iter_content(self, chunk_size: int | None = ...) -> Iterator[bytes]: ...

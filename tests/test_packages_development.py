@@ -281,3 +281,44 @@ def test_containing_development_package_accepts_a_group_completed_by_source(
 
     assert package is not None
     assert package.manifest.name == "alpha"
+
+
+def _write_test_dependency_packages(tmp_path: Path) -> Path:
+    """``alpha`` test-depends on ``bravo``, which depends on ``charlie`` and test-depends on
+    ``delta``; all by path."""
+
+    def entry(name: str) -> str:
+        return f'{name} = {{ version = "1", path = "../{name}" }}\n'
+
+    alpha = tmp_path / "alpha"
+    _write_package(alpha, "alpha", "\n[test.dependencies]\n" + entry("bravo"))
+    _write_package(
+        tmp_path / "bravo",
+        "bravo",
+        "\n[dependencies]\n" + entry("charlie") + "\n[test.dependencies]\n" + entry("delta"),
+    )
+    _write_package(tmp_path / "charlie", "charlie")
+    _write_package(tmp_path / "delta", "delta")
+    (alpha / "tests").mkdir()
+    (alpha / "tests" / "entry.agl").write_text("", encoding="utf-8")
+    return alpha
+
+
+@pytest.mark.parametrize(
+    ("anchor", "expected"),
+    [
+        ("tests/entry.agl", ("alpha", "bravo", "charlie")),
+        ("tests/unsaved.agl", ("alpha", "bravo", "charlie")),
+        ("src/main.agl", ("alpha",)),
+        ("tests", ("alpha",)),
+        (".", ("alpha",)),
+    ],
+)
+def test_discovery_follows_the_seed_test_dependencies_for_a_test_module_only(
+    tmp_path: Path, anchor: str, expected: tuple[str, ...]
+) -> None:
+    alpha = _write_test_dependency_packages(tmp_path)
+
+    packages = discover_development_packages(global_store(home=tmp_path / "home"), alpha / anchor)
+
+    assert tuple(package.manifest.name for package in packages) == expected

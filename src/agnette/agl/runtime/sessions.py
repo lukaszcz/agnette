@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, NoReturn, Protocol, TypeVar, runtime_checkable
 from uuid import uuid4
 
+from agnette.agent.session import protocol
 from agnette.agent.session.protocol import PortableSet
 from agnette.agent.spec import PermissionMode, SessionTransport
 from agnette.agent.transport import AgentCallInfo
@@ -15,14 +17,17 @@ from agnette.agl.runtime.request import AgentCallHostError, AgentRequest, AgentR
 from agnette.agl.semantics.exceptions import make_builtin_exception
 from agnette.agl.semantics.values import ExceptionValue, TextValue
 from agnette.core.cleanup import preserve_primary_error
+from agnette.util.scoping import ScopedVar
 
 if TYPE_CHECKING:
     from agnette.agent.spec import AgentSpec
     from agnette.agl.ir.builtin_nominals import BuiltinNominals
+    from agnette.agl.ir.ids import Location
     from agnette.agl.runtime.agents import AgentFn
     from agnette.sandbox.request import SandboxLimits
 
 __all__ = [
+    "AgentChatHost",
     "AgentDispatcherSessionHost",
     "NativeOutputSessionHost",
     "SessionAgentError",
@@ -32,11 +37,29 @@ __all__ = [
     "SessionHostError",
     "SessionSnapshot",
     "default_session_transport",
+    "from_backend_error",
+    "effect_location",
+    "performing_effect",
     "session_error_value",
     "with_ephemeral_session",
 ]
 
 _T = TypeVar("_T")
+
+_EFFECT_LOCATION: ContextVar["Location | None"] = ContextVar("agl_session_effect_location")
+
+
+def performing_effect(location: "Location | None") -> ScopedVar["Location | None"]:
+    """Publish where the effect the session host is asked to perform is written."""
+    return ScopedVar(_EFFECT_LOCATION, location)
+
+
+def effect_location() -> "Location | None":
+    """Return the location published by :func:`performing_effect`.
+
+    Valid only within that scope; raises ``LookupError`` outside.
+    """
+    return _EFFECT_LOCATION.get()
 
 
 def default_session_transport(spec: "AgentSpec") -> "SessionTransport":
@@ -82,13 +105,20 @@ class SessionHostError(Exception):
         super().__init__(message)
 
 
+def from_backend_error(error: protocol.SessionHostError) -> SessionHostError:
+    """The host error that reports the backend layer's *error*."""
+    agent = isinstance(error, protocol.SessionAgentError)
+    return (SessionAgentError if agent else SessionHostError)(error.message, error.operation)
+
+
 def session_error_value(error: SessionHostError, nominals: "BuiltinNominals") -> ExceptionValue:
     """The AgL ``SessionError`` value that reports the host failure *error*."""
     return make_builtin_exception(
         "SessionError",
         error.message,
         nominals=nominals,
-        fields={"operation": TextValue(error.operation)},
+        # A plain string: an enum member could not cross to another process.
+        fields={"operation": TextValue(str(error.operation))},
     )
 
 
@@ -135,7 +165,7 @@ class SessionRequestHost(Protocol):
 class NativeOutputSessionHost(Protocol):
     """Optional host seam for native response schemas."""
 
-    def output_schema(self, agent: "AgentSpec", schema: str) -> str | None: ...
+    def output_schema(self, handle: str, agent: "AgentSpec", schema: str) -> str | None: ...
 
 
 @runtime_checkable
@@ -153,6 +183,18 @@ class EphemeralSessionHost(Protocol):
         sandbox: "SandboxLimits | None" = None,
         env: dict[str, str],
     ) -> _T: ...
+
+
+@runtime_checkable
+class AgentChatHost(Protocol):
+    """Optional host seam for a chat outside any session."""
+
+    def agent_chat(self, request: AgentRequest) -> AgentResponse:
+        """Hand the terminal to a fresh conversation of *request*'s agent.
+
+        Raises as ``run_agent_chat`` does.
+        """
+        ...
 
 
 class SessionHost(Protocol):

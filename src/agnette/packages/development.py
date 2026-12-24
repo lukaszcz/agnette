@@ -11,13 +11,16 @@ the other mounted packages' only to resolve ``@inherit`` (``commands/exec_progra
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import semver
 
 from agnette.core.path import display_path
+from agnette.packages.manifest import DependencySpec
 from agnette.packages.model import PackageInfo
 from agnette.packages.store import StoreLayers
+from agnette.packages.walk import is_package
 
 
 def containing_development_package(stores: StoreLayers, anchor: Path) -> PackageInfo | None:
@@ -44,10 +47,12 @@ def discover_development_packages(stores: StoreLayers, anchor: Path) -> tuple[Pa
 
     A development package is selected only by an ancestor ``package.toml`` of
     the host's source directory. Its mounted dependencies are the manifests at
-    explicitly declared relative ``[dependencies]`` ``path`` sources. This
-    deliberately does not scan loose module roots. Each path source must match
-    its dependency key and minimum version. An immutable store entry is left to
-    active package selection rather than being reclassified as development source.
+    explicitly declared relative ``[dependencies]`` ``path`` sources, plus the
+    containing package's own ``[test.dependencies]`` ones when *anchor* is one of
+    its test modules. This deliberately does not scan loose module roots. Each
+    path source must match its dependency key and minimum version. An immutable
+    store entry is left to active package selection rather than being
+    reclassified as development source.
     """
 
     seed = containing_development_package(stores, anchor)
@@ -56,7 +61,7 @@ def discover_development_packages(stores: StoreLayers, anchor: Path) -> tuple[Pa
     packages: dict[Path, PackageInfo] = {}
     roots_by_name: dict[str, Path] = {}
 
-    def add(package: PackageInfo) -> None:
+    def add(package: PackageInfo, declared: Mapping[str, DependencySpec]) -> None:
         canonical_root = package.root
         manifest = package.manifest
         if stores.is_package_root(canonical_root, manifest.name, manifest.version):
@@ -70,7 +75,7 @@ def discover_development_packages(stores: StoreLayers, anchor: Path) -> tuple[Pa
                 f"{display_path(previous_root)} and {display_path(canonical_root)}"
             )
         packages[canonical_root] = package
-        for dependency_name, dependency in manifest.dependencies.items():
+        for dependency_name, dependency in declared.items():
             if dependency.path is None:
                 continue
             dependency_root = canonical_root / dependency.path
@@ -80,14 +85,14 @@ def discover_development_packages(stores: StoreLayers, anchor: Path) -> tuple[Pa
                     f"symbolic-link path {display_path(dependency_root)}"
                 )
             dependency_root = dependency_root.resolve()
-            if (dependency_root / "package.toml").is_file():
-                add(
-                    _declared_dependency(
-                        dependency_root, dependency_name, dependency.version, owner=manifest.name
-                    )
+            if is_package(dependency_root):
+                found = _declared_dependency(
+                    dependency_root, dependency_name, dependency.version, owner=manifest.name
                 )
+                add(found, found.manifest.dependencies)
 
-    add(seed)
+    # A directory anchor names no module, even one inside the test tree.
+    add(seed, seed.manifest.dependencies if anchor.is_dir() else seed.visible_dependencies(anchor))
     return tuple(packages.values())
 
 
@@ -118,7 +123,7 @@ def _containing_package_root(anchor: Path) -> Path | None:
     if not directory.is_dir():
         directory = directory.parent
     while True:
-        if (directory / "package.toml").is_file():
+        if is_package(directory):
             return directory
         if directory == directory.parent:
             return None

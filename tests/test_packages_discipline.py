@@ -18,7 +18,7 @@ from agnette.packages.discipline import (
     validate_archive_package,
     validate_package,
 )
-from agnette.packages.layout import MODULE_TREE_DIRNAME
+from agnette.packages.layout import MODULE_TREE_DIRNAME, TEST_TREE_DIRNAME
 from agnette.packages.manifest import (
     CommandSpec,
     DependencySpec,
@@ -28,7 +28,7 @@ from agnette.packages.manifest import (
 )
 from agnette.packages.model import PackageInfo, owning_package
 from agnette.packages.source_commands import package_with_source_commands
-from tests._package_helpers import package_info
+from tests._package_helpers import install_directory, package_info, write_tree
 from tests._timeouts import fail_if_slow
 
 FIXTURES = Path(__file__).parent / "agl" / "packages"
@@ -85,6 +85,38 @@ class TestPackageDiscipline:
     def test_rejects_invalid_module_tree_or_reserved_name(self, fixture: str) -> None:
         with pytest.raises(DisciplineError):
             validate_package(_package(fixture))
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "@test\ndef check() -> unit = ()\n",
+            "scope inner\n  @test\n  @cases([1])\n  def check(n: int) -> unit = ()\nend inner\n",
+        ],
+    )
+    def test_rejects_a_test_in_the_module_tree(self, tmp_path: Path, source: str) -> None:
+        package = _custom_package(tmp_path)
+        (package.module_root / "main.agl").write_text(source)
+
+        with pytest.raises(DisciplineError, match="main.agl"):
+            validate_package(package)
+
+    def test_accepts_a_test_in_the_test_tree(self, tmp_path: Path) -> None:
+        package = _custom_package(tmp_path)
+        (package.module_root / "main.agl").write_text("def value() -> int = 1\n")
+        tests = package.root / TEST_TREE_DIRNAME
+        tests.mkdir()
+        (tests / "checks.agl").write_text("@test\ndef check() -> unit = ()\n")
+
+        validate_package(package, include_tests=True)
+
+    def test_rejects_a_test_in_an_archived_module(self) -> None:
+        modules = {f"{MODULE_TREE_DIRNAME}/main.agl": "@test\ndef check() -> unit = ()\n"}
+        manifest = PackageManifest("custom", semver.Version.parse("1.0.0"))
+
+        with pytest.raises(DisciplineError, match="main.agl"):
+            validate_archive_package(
+                manifest, archive_paths=modules, read_module=modules.__getitem__
+            )
 
     def test_rejects_unresolvable_command_program_reference(self) -> None:
         with pytest.raises(DisciplineError):
@@ -222,7 +254,10 @@ class TestPackageDiscipline:
         with pytest.raises(DisciplineError):
             validate_package(package)
 
-    def test_rejects_a_new_alias_using_the_legacy_dev_name(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("builtin", ["dev", "test"])
+    def test_rejects_a_new_alias_using_a_name_older_packages_registered(
+        self, tmp_path: Path, builtin: str
+    ) -> None:
         package = _custom_package(tmp_path, command_path="devel")
         package = PackageInfo(
             package.root,
@@ -230,7 +265,7 @@ class TestPackageDiscipline:
                 "custom",
                 semver.Version.parse("1.0.0"),
                 commands={"devel": CommandSpec("custom/main::main")},
-                aliases={"dev": "devel"},
+                aliases={builtin: "devel"},
             ),
         )
         (package.module_root / "main.agl").write_text("program def main() -> unit = ()\n")
@@ -1037,6 +1072,24 @@ class TestManifestConfigDiscipline:
         with pytest.raises(DisciplineError):
             validate_package(package)
 
+    def test_validates_engine_values_with_environment_variables_expanded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        package = self._write(
+            tmp_path / "package",
+            '[package]\nname = "custom"\nversion = "1.0.0"\n\n'
+            '[commands]\nstart = { program = "custom/main::main" }\n\n'
+            '[config]\ntimeout = "$TASK_TIMEOUT"\n',
+            "program def main() -> unit = ()\n",
+        )
+
+        monkeypatch.setenv("TASK_TIMEOUT", "1h")
+        validate_package(package)
+
+        monkeypatch.setenv("TASK_TIMEOUT", "not-a-duration")
+        with pytest.raises(DisciplineError):
+            validate_package(package)
+
     def test_rejects_a_bad_timeout_value(self, tmp_path: Path) -> None:
         package = self._write(
             tmp_path / "package",
@@ -1818,3 +1871,235 @@ def test_an_unknown_manifest_field_names_the_manifest(tmp_path: Path) -> None:
         validate_package(package_info(root))
 
     assert display_path(manifest) in str(error.value)
+
+
+_UNIT_PROGRAM = "program def main() -> unit = ()\n"
+_DEEP_SOURCE = f"def deep() -> int = {' + '.join(['1'] * 600)}\n"
+
+
+def _tested_package(tmp_path: Path, files: dict[str, str], manifest: str = "") -> Path:
+    """Write package ``custom``, with a ``helper`` path package beside it, and return its root."""
+    write_tree(
+        tmp_path / "helper",
+        {
+            "package.toml": '[package]\nname = "helper"\nversion = "1.0.0"\n'
+            '\n[test.dependencies]\nabsent = "1"\n',
+            "src/main.agl": "@param let helper-depth: int = 1\ndef one() -> int = 1\n",
+        },
+    )
+    root = tmp_path / "package"
+    write_tree(
+        root,
+        {
+            "package.toml": f'[package]\nname = "custom"\nversion = "1.0.0"\n{manifest}',
+            "src/main.agl": _UNIT_PROGRAM,
+            **files,
+        },
+    )
+    return root
+
+
+_HELPER_TEST_DEPENDENCY = '\n[test.dependencies]\nhelper = { version = "1", path = "../helper" }\n'
+
+
+def _check(root: Path) -> int:
+    """Run ``agm pkg check`` on *root* and return its exit status."""
+    try:
+        check_command.run(PkgCheckArgs(directory=str(root)))
+    except SystemExit as exit_:
+        assert isinstance(exit_.code, int)
+        return exit_.code
+    return 0
+
+
+class TestPackageCheckTestModules:
+    """``agm pkg check`` validates a package's test modules along with ``src/``."""
+
+    @pytest.fixture(autouse=True)
+    def _home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        _use_temp_home(monkeypatch, tmp_path)
+
+    def test_accepts_valid_test_modules_using_a_test_dependency(self, tmp_path: Path) -> None:
+        root = _tested_package(
+            tmp_path,
+            {
+                "tests/helpers.agl": "import helper/main::*\ndef two() -> int = one() + one()\n",
+                "tests/nested/entry.agl": "import custom/main\nimport custom/tests/helpers::*\n"
+                'def data() -> path = resource("tests/data.txt")\n'
+                "def four() -> int = two() + two()\n",
+                "tests/data.txt": "data",
+                "tests/fixture/package.toml": '[package]\nname = "fixture"\nversion = "1.0.0"\n',
+                "tests/fixture/src/broken.agl": "def broken( = \n",
+            },
+            _HELPER_TEST_DEPENDENCY,
+        )
+
+        assert _check(root) == 0
+
+    def test_accepts_test_modules_of_a_package_without_source_modules(self, tmp_path: Path) -> None:
+        root = _tested_package(tmp_path, {"tests/entry.agl": _UNIT_PROGRAM})
+        (root / "src" / "main.agl").unlink()
+
+        assert _check(root) == 0
+
+    @pytest.mark.parametrize(
+        ("files", "reported"),
+        [
+            pytest.param(
+                {"tests/entry.agl": 'def f() -> int = "text"\n'}, "entry.agl", id="type-error"
+            ),
+            pytest.param(
+                {"tests/entry.agl": "import helper/main\n"}, "helper", id="missing-dependency"
+            ),
+            pytest.param(
+                {"tests/entry.agl": '@command("run-it")\nprogram def entry() -> unit = ()\n'},
+                "entry.agl:1",
+                id="command",
+            ),
+            pytest.param(
+                {"tests/entry.agl": 'def data() -> path = resource("absent.txt")\n'},
+                "absent.txt",
+                id="missing-resource",
+            ),
+            pytest.param(
+                {
+                    "tests/entry.agl": "def f(flag: bool) -> int =\n"
+                    "  case flag of\n    | true => 1\n"
+                },
+                "entry.agl:2",
+                id="non-exhaustive-case",
+            ),
+            pytest.param({"tests/entry.agl": _DEEP_SOURCE}, "custom", id="deep-test-module"),
+            pytest.param({"src/main.agl": _DEEP_SOURCE}, "custom", id="deep-source-module"),
+            pytest.param({"tests/bad name.agl": ""}, "tests/bad name.agl", id="module-path"),
+            pytest.param({"src/tests/entry.agl": ""}, "src/", id="src-tests-directory"),
+            pytest.param({"src/tests.agl": ""}, "src/", id="src-tests-module"),
+        ],
+    )
+    def test_reports_an_invalid_package(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        files: dict[str, str],
+        reported: str,
+    ) -> None:
+        root = _tested_package(tmp_path, files)
+
+        assert _check(root) == 1
+        assert reported in capsys.readouterr().err
+
+    def test_reports_a_test_module_escaping_the_test_tree(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        root = _tested_package(tmp_path, {"tests/entry.agl": "", "outside.agl": ""})
+        (root / "tests" / "linked.agl").symlink_to(root / "outside.agl")
+
+        assert _check(root) == 1
+        assert "linked" in capsys.readouterr().err
+
+    def test_reports_a_test_tree_escaping_the_package(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        root = _tested_package(tmp_path, {})
+        write_tree(tmp_path / "elsewhere", {"entry.agl": ""})
+        (root / "tests").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+
+        assert _check(root) == 1
+        assert "custom" in capsys.readouterr().err
+
+    def test_a_test_dependency_is_not_one_of_the_shipped_modules_dependencies(
+        self, tmp_path: Path
+    ) -> None:
+        root = _tested_package(
+            tmp_path, {"src/main.agl": "import helper/main\n"}, _HELPER_TEST_DEPENDENCY
+        )
+
+        assert _check(root) == 1
+
+    @pytest.mark.parametrize("key", ["test-rounds", "helper-depth", "limit"])
+    def test_config_keys_cover_the_shipped_modules_only(self, tmp_path: Path, key: str) -> None:
+        root = _tested_package(
+            tmp_path,
+            {
+                "tests/entry.agl": "import helper/main\n@param let test-rounds: int = 1\n"
+                "program def entry(limit: int = 1) -> unit = ()\n"
+            },
+            _HELPER_TEST_DEPENDENCY + f"\n[config]\n{key} = 2\n",
+        )
+
+        assert _check(root) == 1
+
+    def test_a_command_cannot_name_a_test_module_program(self, tmp_path: Path) -> None:
+        root = _tested_package(
+            tmp_path,
+            {"tests/entry.agl": "program def entry() -> unit = ()\n"},
+            '\n[commands]\nrun-it = { program = "custom/tests/entry::entry" }\n',
+        )
+
+        assert _check(root) == 1
+
+    def test_inherit_addresses_cover_the_shipped_modules_only(self, tmp_path: Path) -> None:
+        root = _tested_package(
+            tmp_path,
+            {
+                "tests/entry.agl": "program def entry(\n"
+                '    @inherit("no.such") n: int = 1\n) -> unit = ()\n'
+            },
+        )
+
+        assert _check(root) == 0
+
+    def test_test_modules_are_held_apart_from_the_shipped_modules(self, tmp_path: Path) -> None:
+        root = _tested_package(tmp_path, {"tests/entry.agl": _UNIT_PROGRAM})
+
+        resolution = validate_package(package_info(root), include_tests=True)
+
+        assert [m.path_str() for m in resolution.modules] == ["custom/main"]
+        assert [m.path_str() for m in resolution.test_modules] == ["custom/tests/entry"]
+        assert resolution.resolutions.keys() == resolution.modules.keys()
+        assert not resolution.test_modules.keys() & resolution.shipped_resolutions.keys()
+
+    def test_a_package_without_tests_is_not_type_checked(self, tmp_path: Path) -> None:
+        root = _tested_package(tmp_path, {"src/main.agl": 'def f() -> int = "text"\n'})
+
+        assert _check(root) == 0
+
+    @pytest.mark.parametrize("stored", [False, True], ids=["path", "store"])
+    def test_accepts_a_test_dependency_depending_back_on_the_package(
+        self, tmp_path: Path, stored: bool
+    ) -> None:
+        root = _tested_package(
+            tmp_path,
+            {"tests/entry.agl": "import testing/main::*\ndef f() -> int = two()\n"},
+            '\n[test.dependencies]\ntesting = { version = "1", path = "../testing" }\n',
+        )
+        write_tree(
+            tmp_path / "testing",
+            {
+                "package.toml": '[package]\nname = "testing"\nversion = "1.0.0"\n'
+                '\n[dependencies]\ncustom = { version = "1", path = "../package" }\n',
+                "src/main.agl": "import custom/main\ndef two() -> int = 2\n",
+            },
+        )
+        if stored:
+            home = tmp_path / "home"
+            install_directory(root, home=home)
+            install_directory(tmp_path / "testing", home=home)
+            manifest = root / "package.toml"
+            manifest.write_text(manifest.read_text().replace('"1.0.0"', '"1.1.0"'))
+
+        assert _check(root) == 0
+
+    def test_tests_are_ignored_by_default(self, tmp_path: Path) -> None:
+        root = _tested_package(tmp_path, {"tests/entry.agl": 'def f() -> int = "text"\n'})
+
+        assert not validate_package(package_info(root)).test_modules
+
+
+@pytest.mark.parametrize("entry", ["tests/entry.agl", "tests.agl"])
+def test_an_archive_with_tests_under_src_is_rejected(tmp_path: Path, entry: str) -> None:
+    manifest = PackageManifest("custom", semver.Version.parse("1.0.0"))
+    paths = ("src/main.agl", f"src/{entry}")
+
+    with pytest.raises(DisciplineError, match="src/"):
+        validate_archive_package(manifest, archive_paths=paths, read_module=lambda _path: "")

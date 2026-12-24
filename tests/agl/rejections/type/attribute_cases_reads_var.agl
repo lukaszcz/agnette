@@ -1,0 +1,5 @@
+var limit = 1
+
+@test
+@cases([limit])
+def check(n: int) -> unit = ()

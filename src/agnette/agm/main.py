@@ -7,6 +7,9 @@ import gc
 
 def main() -> None:
     """Run the CLI, its dataclasses served from the compiled-code cache."""
+    from agnette.core.std_streams import open_closed_standard_streams
+
+    open_closed_standard_streams()
     from agnette.core.dataclass_code import install_code_cache
     from agnette.core.heap import defer_collection
 

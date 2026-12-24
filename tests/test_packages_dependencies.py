@@ -317,3 +317,94 @@ def test_dependency_check_rejects_linked_store_sources(tmp_path: Path) -> None:
     )
     with pytest.raises(DependencyError):
         validate_dependencies(global_layers(tmp_path / "other-home", {}), linked_package)
+
+
+def test_dependency_check_covers_the_test_dependencies_of_the_checked_package_only(
+    tmp_path: Path,
+) -> None:
+    _package(
+        tmp_path / "bravo",
+        "bravo",
+        "1.0.0",
+        '\n[test.dependencies]\nabsent = "1"\n',
+    )
+    alpha = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[test.dependencies]\nbravo = { version = "1", path = "../bravo" }\n',
+    )
+    layers = global_layers(tmp_path / "home", {})
+
+    resolved = validate_dependencies(layers, alpha, include_tests=True)
+
+    assert [package.manifest.name for package in resolved] == ["bravo"]
+    assert validate_dependencies(layers, alpha) == ()
+
+
+def test_dependency_check_rejects_an_unsatisfied_test_dependency_only_with_tests(
+    tmp_path: Path,
+) -> None:
+    alpha = _package(tmp_path / "alpha", "alpha", "1.0.0", '\n[test.dependencies]\nabsent = "1"\n')
+    layers = global_layers(tmp_path / "home", {})
+
+    with pytest.raises(DependencyError, match="absent"):
+        validate_dependencies(layers, alpha, include_tests=True)
+    assert validate_dependencies(layers, alpha) == ()
+
+
+@pytest.mark.parametrize("through", ["direct", "transitive"])
+def test_a_test_dependency_requiring_the_checked_package_is_met_by_it(
+    tmp_path: Path, through: str
+) -> None:
+    requirement = '\n[dependencies]\nalpha = { version = "1", path = "../alpha" }\n'
+    if through == "transitive":
+        _package(tmp_path / "charlie", "charlie", "1.0.0", requirement)
+        requirement = '\n[dependencies]\ncharlie = { version = "1", path = "../charlie" }\n'
+    _package(tmp_path / "bravo", "bravo", "1.0.0", requirement)
+    alpha = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[test.dependencies]\nbravo = { version = "1", path = "../bravo" }\n',
+    )
+
+    resolved = validate_dependencies(
+        global_layers(tmp_path / "home", {}), alpha, include_tests=True
+    )
+
+    expected = ["bravo"] if through == "direct" else ["bravo", "charlie"]
+    assert [package.manifest.name for package in resolved] == expected
+
+
+def test_a_test_dependency_requiring_a_newer_checked_package_is_rejected(tmp_path: Path) -> None:
+    _package(tmp_path / "bravo", "bravo", "1.0.0", '\n[dependencies]\nalpha = "2"\n')
+    alpha = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[test.dependencies]\nbravo = { version = "1", path = "../bravo" }\n',
+    )
+
+    with pytest.raises(DependencyError, match="alpha"):
+        validate_dependencies(global_layers(tmp_path / "home", {}), alpha, include_tests=True)
+
+
+def test_a_cycle_of_ordinary_dependencies_stays_an_error_when_tests_are_included(
+    tmp_path: Path,
+) -> None:
+    _package(
+        tmp_path / "bravo",
+        "bravo",
+        "1.0.0",
+        '\n[dependencies]\nalpha = { version = "1", path = "../alpha" }\n',
+    )
+    alpha = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[dependencies]\nbravo = { version = "1", path = "../bravo" }\n',
+    )
+
+    with pytest.raises(DependencyError, match="cyclic"):
+        validate_dependencies(global_layers(tmp_path / "home", {}), alpha, include_tests=True)

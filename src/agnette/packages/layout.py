@@ -26,6 +26,12 @@ Fixed for every package, so a module id's leading segment names the package
 while the rest of the id is a path beneath this directory.
 """
 
+TEST_TREE_DIRNAME = "tests"
+"""The directory holding a package's test modules, directly beneath its root.
+
+A file in it has the module id ``<package>/tests/<path>``.
+"""
+
 
 class StoreScope(Enum):
     """Which store a package comes from: AgM's global store or the current project's."""

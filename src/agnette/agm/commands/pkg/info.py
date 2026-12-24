@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import textwrap
+from collections.abc import Iterator, Mapping
 
 from agnette.agm.cli_support.args import PkgInfoArgs
 from agnette.agm.cli_support.pkg_store import (
@@ -20,7 +21,7 @@ from agnette.packages.activation import (
     resolve_active_package,
 )
 from agnette.packages.layout import StoreScope
-from agnette.packages.manifest import ManifestError
+from agnette.packages.manifest import DependencySpec, ManifestError
 from agnette.packages.model import (
     is_std_package_name,
     std_compatibility_upper_bound,
@@ -45,7 +46,7 @@ def run(args: PkgInfoArgs) -> None:
         manifest = package.manifest
         active_versions = {
             name: active_package_version(selections[name][1])
-            for name in manifest.dependencies
+            for name in (*manifest.dependencies, *manifest.test_dependencies)
             if name in selections
         }
         replaced = [
@@ -87,26 +88,44 @@ def run(args: PkgInfoArgs) -> None:
                         subsequent_indent="      ",
                     )
                 )
-    for name, dependency in sorted(manifest.dependencies.items()):
-        requirement = f">= {dependency.version}"
-        if is_std_package_name(name):
-            requirement += f", < {std_compatibility_upper_bound(dependency)}"
-            status = f"running AgM {AGM_VERSION}"
-            if unmet_std_requirement(dependency) is not None:
-                status += " (unsatisfied)"
-        else:
-            selected = selections.get(name)
-            if selected is None:
-                status = "missing"
-            elif active_versions[name] < dependency.version:
-                status = f"active {active_versions[name]} (unsatisfied)"
-            else:
-                kind = "editable" if selected[1].editable is not None else "active"
-                status = f"{kind} {active_versions[name]}"
-        print(f"requires {name} {requirement}: {status}")
     overlay = overlay_for(package)
-    for spec in manifest.python_dependencies:
-        print(f"requires python package {spec}: {requirement_status(spec, overlay).describe()}")
+
+    def describe_dependencies(dependencies: Mapping[str, DependencySpec]) -> Iterator[str]:
+        for name, dependency in sorted(dependencies.items()):
+            requirement = f">= {dependency.version}"
+            if is_std_package_name(name):
+                requirement += f", < {std_compatibility_upper_bound(dependency)}"
+                status = f"running AgM {AGM_VERSION}"
+                if unmet_std_requirement(dependency) is not None:
+                    status += " (unsatisfied)"
+            else:
+                selected = selections.get(name)
+                if selected is None:
+                    status = "missing"
+                elif active_versions[name] < dependency.version:
+                    status = f"active {active_versions[name]} (unsatisfied)"
+                else:
+                    kind = "editable" if selected[1].editable is not None else "active"
+                    status = f"{kind} {active_versions[name]}"
+            yield f"requires {name} {requirement}: {status}"
+
+    def describe_python(specs: tuple[str, ...]) -> Iterator[str]:
+        for spec in specs:
+            status = requirement_status(spec, overlay).describe()
+            yield f"requires python package {spec}: {status}"
+
+    for line in describe_dependencies(manifest.dependencies):
+        print(line)
+    for line in describe_python(manifest.python_dependencies):
+        print(line)
+    for title, lines in (
+        ("test dependencies", describe_dependencies(manifest.test_dependencies)),
+        ("test python requirements", describe_python(manifest.test_python_dependencies)),
+    ):
+        for index, line in enumerate(lines):
+            if not index:
+                print(f"{title}:")
+            print(f"  {line}")
 
 
 def _shadow_note(replaced: list[tuple[StoreScope, ActivePackage]]) -> str:

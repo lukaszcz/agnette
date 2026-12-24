@@ -19,6 +19,7 @@ from agnette.core import dry_run
 from agnette.core.process import (
     CapturedOutput,
     capture_or_exit,
+    end_subprocesses_by,
     exit_for_command_failure,
     foreground_or_exit,
     kill_group,
@@ -30,35 +31,22 @@ from agnette.core.process import (
     run_foreground,
     run_subprocess,
     spawn_error_message,
+    stop_process,
     terminate_process,
     terminating_signals_exit,
     terminating_signals_raise_interrupt,
 )
-from tests._proc_helpers import SLEEP_UNTIL_SIGNALLED_SNIPPET, signal_when_sleeping_script
-
-
-def _process_alive(pid: int) -> bool:
-    """Return whether *pid* names a process that has not yet died.
-
-    A reaped-but-not-yet-collected zombie counts as dead: it holds no resources
-    and can no longer run, which is what process-group teardown is asked to
-    guarantee.
-    """
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return stat.rpartition(")")[2].split()[0] != "Z"
+from tests._proc_helpers import (
+    SLEEP_UNTIL_SIGNALLED_SNIPPET,
+    process_alive,
+    signal_when_sleeping_script,
+)
 
 
 def _wait_until_dead(pid: int, *, timeout: float = 5.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not _process_alive(pid):
+        if not process_alive(pid):
             return True
         time.sleep(0.01)
     return False
@@ -471,7 +459,7 @@ class TestKillProcessGroup:
         # The parent shell exited, but the background sleep child is alive.
         child_pid = int(child_pid_file.read_text().strip())
         # The orphan sleeps far longer than the test, so it is alive by construction.
-        assert _process_alive(child_pid)
+        assert process_alive(child_pid)
 
         try:
             kill_process_group(proc)
@@ -531,11 +519,11 @@ class TestKillProcessGroup:
             _wait_for_file(leader_ready)
             child_pid = int(child_pid_file.read_text().strip())
             assert proc.poll() is None
-            assert _process_alive(child_pid)
+            assert process_alive(child_pid)
 
             kill_process_group(proc)
 
-            assert not _process_alive(proc.pid)
+            assert not process_alive(proc.pid)
             assert _wait_until_dead(child_pid), "straggler survived process-group teardown"
         finally:
             for pid in (child_pid, proc.pid):
@@ -1035,6 +1023,33 @@ def test_an_interrupt_runs_the_cleanup_command_before_stopping_the_child(
         run(_signalling_child(pid_file, signal.SIGINT), _liveness_record(pid_file, record))
     assert record.read_text(encoding="utf-8") == "alive\n"
     assert _wait_until_dead(int(pid_file.read_text(encoding="utf-8")))
+
+
+def test_a_process_out_of_time_still_runs_the_cleanup_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = subprocess.run
+
+    def unhurried(cmd: list[str], *, timeout: float, **kwargs: Any) -> object:
+        """Stretch the time the command is given, if any, past any load of the machine."""
+        return run(cmd, timeout=timeout * 1000, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", unhurried)
+    record = tmp_path / "record"
+    child = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    end_subprocesses_by(time.monotonic())
+    try:
+        stop_process(
+            child,
+            isolate_process_group=True,
+            interrupt_cleanup_cmd=["sh", "-c", f'echo cleaned > "{record}"'],
+            cwd=None,
+            env=None,
+        )
+    finally:
+        end_subprocesses_by(None)
+    assert record.read_text(encoding="utf-8") == "cleaned\n"
+    assert child.returncode is not None
 
 
 def test_a_cleanup_timeout_warns_and_still_stops_the_child(

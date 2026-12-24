@@ -24,6 +24,7 @@ from agnette.agl.ir.program import (
     ExecutableProgram,
     FunctionDescriptor,
     IrProgramParam,
+    IrTest,
     NominalDescriptor,
     NominalKind,
     SourceFile,
@@ -285,6 +286,24 @@ def _param_tables(
     return bindings, function_bindings, decoders, spans
 
 
+def _lower_tests(
+    lowerer: _Lowerer, cm: CheckedModule, fn_node_to_id: Mapping[int, FunctionId]
+) -> dict[int, IrTest]:
+    """Lower each test function of *cm*, with its cases, by declaration node id."""
+    lowered: dict[int, IrTest] = {}
+    for item in cm.resolved.test_functions():
+        cases = cm.resolved.attributes.tests[item.node_id]
+        lowered[item.node_id] = IrTest(
+            fn_node_to_id[item.node_id],
+            None
+            if cases is None
+            else lowerer.lower_array_items(
+                cases, cm.type_env.function_signature_of(item.node_id).params[0].type
+            ),
+        )
+    return lowered
+
+
 def _live_functions_and_symbols(
     link: _LinkState,
     live_modules: Iterable[ModuleId],
@@ -457,6 +476,7 @@ def lower_program(
     }
     builtin_setting_defaults: dict[BuiltinVarKey | str, IrExpr] = {}
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = {}
+    tests: dict[int, IrTest] = {}
     # Each library's retained IR artifact, reused or published here (the entry is never retained).
     library_artifacts: dict[ModuleId, module_cache.LoweredModule] = {}
     for mid in ordered_mids:
@@ -507,6 +527,7 @@ def lower_program(
             executable_modules[mid] = cached.module
             builtin_setting_defaults.update(cached.defaults)
             program_configs.update(cached.program_configs)
+            tests.update(cached.tests)
             continue
         body = cm.resolved.program.body
         # Host constants can introduce shared evidence before initializer assembly freezes it.
@@ -529,11 +550,13 @@ def lower_program(
                 for _mid, _cm, item in program_funcdefs({mid: cm})
                 if (raw_entries := cm.resolved.attributes.program_configs.get(item.node_id, ()))
             }
+            module_tests = _lower_tests(lowerer, cm, link.fn_node_to_id)
         initializers = lowerer.lower_initializers(body)
         executable_module = ExecutableModule(module_id=mid, initializers=initializers)
         executable_modules[mid] = executable_module
         builtin_setting_defaults.update(defaults)
         program_configs.update(module_program_configs)
+        tests.update(module_tests)
         if key is not None:
             # Every allocated table uses this source version's namespace;
             # module ownership alone would also capture older REPL versions.
@@ -543,6 +566,7 @@ def lower_program(
                 link,
                 defaults,
                 module_program_configs,
+                module_tests,
                 tuple(lowerer.resources),
                 seed,
                 seed + (1 << 32),
@@ -679,6 +703,7 @@ def lower_program(
         exception_field_encodes=dict(link.exception_field_encodes),
         builtin_setting_defaults=builtin_setting_defaults,
         program_configs=program_configs,
+        tests=tests,
     )
     if self_validation_enabled():
         _validate(program, library_artifacts, checked.module_dependencies)

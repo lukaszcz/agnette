@@ -8,13 +8,7 @@ import semver
 
 from agnette.packages.distribution import distribution_files, materialize_distribution
 from agnette.packages.manifest import PackageManifest
-
-
-def _write_tree(root: Path, files: dict[str, str]) -> None:
-    for relative, content in files.items():
-        path = root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+from tests._package_helpers import write_tree
 
 
 def _selected(root: Path) -> set[str]:
@@ -38,7 +32,7 @@ def test_materialize_distribution_dereferences_a_symlinked_file(tmp_path: Path) 
 
 
 def test_nested_directory_rule_excludes_matching_descendants(tmp_path: Path) -> None:
-    _write_tree(
+    write_tree(
         tmp_path,
         {
             "sub/.gitignore": "build/\n",
@@ -54,7 +48,7 @@ def test_nested_directory_rule_excludes_matching_descendants(tmp_path: Path) -> 
 
 
 def test_anchored_nested_directory_rule_excludes_only_that_level(tmp_path: Path) -> None:
-    _write_tree(
+    write_tree(
         tmp_path,
         {
             "sub/.gitignore": "/build/\n",
@@ -67,7 +61,7 @@ def test_anchored_nested_directory_rule_excludes_only_that_level(tmp_path: Path)
 
 
 def test_nested_rule_with_a_middle_separator_stays_relative_to_its_file(tmp_path: Path) -> None:
-    _write_tree(
+    write_tree(
         tmp_path,
         {
             "sub/.gitignore": "a/b\n",
@@ -80,7 +74,7 @@ def test_nested_rule_with_a_middle_separator_stays_relative_to_its_file(tmp_path
 
 
 def test_deeper_negation_reincludes_a_directory_its_parent_rule_excluded(tmp_path: Path) -> None:
-    _write_tree(
+    write_tree(
         tmp_path,
         {
             "sub/.gitignore": "tmp/\n",
@@ -91,3 +85,19 @@ def test_deeper_negation_reincludes_a_directory_its_parent_rule_excluded(tmp_pat
     )
 
     assert _selected(tmp_path) == {"sub/a/deep/tmp/out.txt"}
+
+
+def test_only_the_top_level_test_tree_is_left_out(tmp_path: Path) -> None:
+    write_tree(
+        tmp_path,
+        {
+            "tests/test_main.agl": "",
+            "tests/fixtures/data.txt": "",
+            "tests/.gitignore": "",
+            "src/tests/x.agl": "",
+            "prompts/tests/case.md": "",
+            "tests.md": "",
+        },
+    )
+
+    assert _selected(tmp_path) == {"src/tests/x.agl", "prompts/tests/case.md", "tests.md"}

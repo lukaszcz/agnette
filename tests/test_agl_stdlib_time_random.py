@@ -15,7 +15,7 @@ from uuid import UUID
 import pytest
 
 from agnette.agl.eval.ir_interpreter import IrInterpreter
-from agnette.agl.ir.ids import SymbolId
+from agnette.agl.ir.ids import FunctionId
 from agnette.agl.ir.program import ExecutableProgram
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.runtime.externs import ExternRegistry
@@ -122,11 +122,11 @@ class _LoadedProgram:
     executable: ExecutableProgram
     registry: ExternRegistry
     companion: ModuleType
-    program_symbol: SymbolId
+    entry: FunctionId
 
     def run(self, *arguments: IntValue) -> None:
         IrInterpreter(self.executable, extern_registry=self.registry).run(
-            program_symbol=self.program_symbol, arguments=arguments
+            entry=self.entry, arguments=arguments
         )
 
 
@@ -139,7 +139,8 @@ def _load_program(tmp_path: Path, source: str, companion_source: str) -> _Loaded
     registry.set_nominals(executable.nominals)
     registry.load_companion(_RANDOM_MODULE, _STDLIB_ROOT / "src" / "random.py")
     companion = registry.load_companion(ENTRY_ID, entry_path.with_suffix(".py"))
-    return _LoadedProgram(executable, registry, companion, next(iter(executable.program_functions)))
+    [entry] = executable.program_functions.values()
+    return _LoadedProgram(executable, registry, companion, entry)
 
 
 def test_random_state_is_isolated_between_concurrent_real_interpreters(tmp_path: Path) -> None:

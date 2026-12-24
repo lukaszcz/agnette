@@ -38,14 +38,15 @@ Which attributes a declaration admits is given per attribute in the
 only attributes of an `enum`, a `type` alias, a `builtin var`, a `trait`, an
 `instance`, an instance member or its parameter, and a lambda parameter.
 
-**Arguments.** An attribute takes one of four argument shapes:
+**Arguments.** An attribute takes one of five argument shapes:
 
 | Shape | Attributes |
 | ----- | ---------- |
-| no argument list | `@arg-pos`, `@arg-std`, `@arg-named`, `@param`, `@opt-hidden`, `@shell-quoted`, `@opaque` |
+| no argument list | `@arg-pos`, `@arg-std`, `@arg-named`, `@param`, `@opt-hidden`, `@shell-quoted`, `@opaque`, `@test` |
 | exactly one [constant text expression](#constant-arguments) | `@doc`, `@extern-name`, `@opt-metavar`, `@json-name` |
 | one or more constant text expressions, none repeated: `@allow("a", "b")` | `@name`, `@opt-name`, `@opt-short`, `@opt-env`, `@command`, `@inherit`, `@allow`, `@exempts` |
 | one or more `key = value` entries | [`@config`](#config) |
+| exactly one expression | [`@cases`](#test-and-cases) |
 
 **Errors.** An unknown name, a misplaced, repeated, or conflicting attribute,
 and an argument list the attribute does not admit are static errors.
@@ -154,6 +155,8 @@ let default-command = "devel review"
 | `@shell-quoted` | none | any `def` form or trait member | Declares the function's call results complete, quoted shell words. |
 | `@opaque` | none | `record` | Declares a host-created handle type that source cannot construct or update and that is not data. |
 | `@config(key = value, ...)` | one or more keyed entries | `program def` | States the values module parameters, function parameters, program arguments and engine settings take when this program is selected. |
+| `@test` | none | `def` | Marks the function as a test a host can run. |
+| `@cases(array)` | one constant array | `@test` `def` | Runs the test once per element, passed to its parameter. |
 
 ## Zone attributes
 
@@ -520,6 +523,45 @@ position](bindings-and-scope.md#folded-positions), so it reads no `var`.
   statically and apply nothing.
 - **Rank.** Where `@config` ranks against the command line and configuration
   files: [Precedence](host-environment.md#precedence).
+
+## `@test` and `@cases`
+
+`@test` marks a function as a test that a host can find and run; `@cases` gives
+it a table of arguments, one run each; [`agm test`](../../commands/agl.md#agm-test) is
+such a host. Neither changes what the function means:
+it is called like any other function, and `agm exec`, `agm check` and the REPL
+treat it as one.
+
+- **Placement.** A `def` at module root or in a named scope region. A `program`,
+  `extern`, or `builtin` def, a method, and a trait or instance member cannot be
+  a test.
+- **Signature.** No type parameters, and the result is `unit`, written or
+  inferred. Without `@cases` a test has no parameters; with it, exactly one,
+  without a default. That parameter cannot carry `@param`.
+- **`@cases`.** One positional expression of type `array[T]`, where `T` is
+  assignable to the parameter's type. It is a [constant
+  expression](bindings-and-scope.md#constant-expressions) and a [folded
+  position](bindings-and-scope.md#folded-positions), so it reads no `var`, and
+  it is resolved in the scope that declares the test, not the test's own
+  parameter scope. `@cases` without `@test` is a static error. An empty array is
+  not a static error; `agm test` reports it.
+
+```agl
+record Duration
+  name: text
+  seconds: int
+
+let hour = Duration("1h", 3600)
+
+@test
+@cases([hour, Duration("1m", 60)])
+def is-positive(duration: Duration) -> unit =
+  if duration.seconds <= 0 => raise Abort(message = "%{duration.name} is not positive")
+
+@test
+@doc("The zero duration is valid.")
+def accepts-zero() -> unit = print Duration("0s", 0)
+```
 
 ## `@inherit`
 

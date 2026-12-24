@@ -80,7 +80,7 @@ from agnette.agl.modules.ids import (
     render_route_member,
     spell_scope_path,
 )
-from agnette.agl.scope.attributes import recognize_attributes
+from agnette.agl.scope.attributes import recognize_attributes, resolvable_case_expression
 from agnette.agl.scope.imports import (
     ImportEnv,
     ItemDeclaration,
@@ -2620,6 +2620,7 @@ class _Resolver(ModuleSources):
             self._validate_qualifier_chains(node, type_params)
             self._validate_constraints(node, type_params)
             self._resolve_program_config(node)
+            self._resolve_test_cases(node)
             self._resolve_params_and_body(node)
 
     def _resolve_trait_member(self, trait: TraitDef, node: FuncDef) -> None:
@@ -2681,6 +2682,16 @@ class _Resolver(ModuleSources):
             for entry in attribute.keyed_args:
                 self._resolve_config_key(entry.key, node)
                 self._resolve_expr(entry.value)
+
+    def _resolve_test_cases(self, node: FuncDef) -> None:
+        """Resolve the ``@cases`` expression of *node*, if it is validly placed.
+
+        It resolves in the scope that declares the function, before its
+        parameter scope opens.
+        """
+        expression = resolvable_case_expression(node)
+        if expression is not None and not self._declares_receiver(node):
+            self._resolve_expr(expression)
 
     def _resolve_config_key(self, key: VarRef, program: FuncDef) -> None:
         """Resolve a ``@config`` key of *program* as a binding, else as ``function::parameter``.

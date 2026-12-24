@@ -75,6 +75,7 @@ from agnette.util.unicode import visible_text
 
 if TYPE_CHECKING:
     from agnette.agl.ir.ids import Location
+    from agnette.agl.runtime.test_context import TestContext
     from agnette.agl.runtime.trace import TraceStore
 
 # These companion module attributes are APIs, never synthesized nominal aliases.
@@ -234,7 +235,7 @@ class ActiveCall:
     record uses -- the interpreter's ``_user_site``, bound once per
     interpreter and reused across every call, so activating a call never
     allocates a closure. Called only when a companion actually reads the
-    span (a trace record is written).
+    span (a trace record is written). *tests* is the context of the running test.
     """
 
     state: ExternRuntimeState
@@ -243,6 +244,7 @@ class ActiveCall:
     module_id: ModuleId
     location: "Location | None"
     resolve_span: "Callable[[Location | None], tuple[Location | None, ModuleId | None]]"
+    tests: "TestContext | None" = None
 
 
 class _CompanionRuntime:
@@ -300,6 +302,12 @@ class _CompanionRuntime:
         if active is None:
             raise ProcessHostError("runtime.processes is available only during an extern call")
         return active.processes
+
+    @property
+    def tests(self) -> "TestContext | None":
+        """The context of the running test; ``None`` outside a test or an extern call."""
+        active = self._active_call.get()
+        return None if active is None else active.tests
 
     def tracing(self) -> bool:
         """Whether :meth:`trace` would record: an active call whose store is writing.
@@ -519,6 +527,11 @@ class _FunctionInvoker(Protocol):
     def __call__(self, args: tuple[Value, ...]) -> Value: ...
 
 
+def companion_exception(raised: AglRaise) -> AglException:
+    """The exception an AgL raise is to the companion frames it unwinds through."""
+    return AglException(raised.exc, span=raised.span)
+
+
 class AglCallableProxy:
     """A Python callable backed by an AgL function value during an extern call.
 
@@ -555,7 +568,7 @@ class AglCallableProxy:
         try:
             return encode_boundary_value(self._invoke(values), current_descriptors())
         except AglRaise as exc:
-            raise AglException(exc.exc, span=exc.span) from exc
+            raise companion_exception(exc) from exc
 
 
 class ExternCallable(Protocol):

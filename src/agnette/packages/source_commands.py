@@ -26,6 +26,7 @@ from agnette.agl.diagnostics import AglError
 from agnette.agl.modules.errors import ModuleReadError
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.loader import load_parsed_module
+from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.scope import recognize_program_registration
 from agnette.agl.syntax.module_constants import ModuleConstants
 from agnette.agl.syntax.nodes import FuncDef, Program, scope_names, static_function_items
@@ -211,11 +212,14 @@ def _parse_module(module_id: ModuleId, path: Path) -> Program:
     loader already parsed is never parsed again here.
     """
     try:
-        return load_parsed_module(module_id, path).program
+        with frontend_recursion_boundary():
+            return load_parsed_module(module_id, path).program
     except ModuleReadError as exc:
         raise DisciplineError(str(exc)) from exc
     except AglError as exc:
-        raise DisciplineError(f"cannot parse package module: {located(exc)}") from exc
+        raise DisciplineError(
+            f"cannot parse package module {module_id.path_str()}: {located(exc)}"
+        ) from exc
 
 
 def _declaration_reference(module_id: ModuleId, function: FuncDef) -> str:

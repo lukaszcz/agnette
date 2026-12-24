@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, ContextManager, Literal, NoReturn, Protocol, assert_never, cast
 
@@ -49,18 +51,25 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.agents import (
     agent_member_name,
     decode_agent_value,
+    run_agent_chat,
 )
 from agnette.agl.runtime.agents import agent_value as encode_agent_value
 from agnette.agl.runtime.codec import OutputSource, ParseResult, violations_summary
 from agnette.agl.runtime.engine_config import restamp_engine_setting, timeout_seconds
-from agnette.agl.runtime.externs import ActiveCall, ExternRegistry
+from agnette.agl.runtime.externs import (
+    ActiveCall,
+    ExternRegistry,
+    active_call_location,
+    companion_exception,
+)
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.option import none_value, option_text, some_value
+from agnette.agl.runtime.option import none_value, option_text, optional_value, some_value
 from agnette.agl.runtime.render import render_value
 from agnette.agl.runtime.request import (
     AgentCallHostError,
     AgentCancelled,
     AgentRequest,
+    AgentResponse,
     compose_agent_prompt,
     compose_initial_agent_prompt,
     compose_session_corrective_follow_up,
@@ -79,15 +88,18 @@ from agnette.agl.runtime.sandbox_values import (
 )
 from agnette.agl.runtime.serialize import value_to_trace_json_obj
 from agnette.agl.runtime.sessions import (
+    AgentChatHost,
     NativeOutputSessionHost,
     SessionAgentError,
     SessionAskError,
     SessionHostError,
     SessionRequestHost,
     default_session_transport,
+    performing_effect,
     session_error_value,
     with_ephemeral_session,
 )
+from agnette.agl.runtime.test_context import EffectKind, TestContext
 from agnette.agl.runtime.trace import TraceStore
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
@@ -107,7 +119,7 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.core.process import CapturedOutput
+from agnette.core.process import CapturedOutput, ProcessCaptureResult
 from agnette.sandbox.backend import SANDBOX_PREPARATION_ERRORS
 from agnette.sandbox.profile import profile_name_for_shell
 from agnette.sandbox.request import (
@@ -312,8 +324,8 @@ class EffectHandlers:
                 HostAgentServices(
                     self._ctx._program.builtin_nominals,
                     self._ctx._resolve_agent_spec,
-                    self._ctx._get_sandbox_context,
                     self.default_agent_sandbox,
+                    self._agent_chat,
                 )
             ),
         ):
@@ -331,11 +343,26 @@ class EffectHandlers:
                     module_id=module_id,
                     location=location,
                     resolve_span=self._ctx._user_site,
+                    tests=self._ctx._host.tests,
                 ),
                 accepts_descriptors=extern.evidence_count > 0,
                 returns=self._expected_return(extern, args) if self_validation_enabled() else None,
                 shapes=self._ctx._program.nominal_shapes,
             )
+
+    def _agent_chat(self, request: AgentRequest) -> AgentResponse:
+        """Run a chat outside any session, on the session host if it takes them.
+
+        A companion makes this call, so what the host raises reaches it as such.
+        """
+        host = self._ctx._host.sessions
+        if isinstance(host, AgentChatHost):
+            try:
+                with performing_effect(active_call_location()):
+                    return host.agent_chat(request)
+            except AglRaise as exc:
+                raise companion_exception(exc) from exc
+        return run_agent_chat(request, get_sandbox_context=self._ctx._get_sandbox_context)
 
     def _expected_return(self, extern: ExternFunctionBody, args: Sequence[Value]) -> ExpectedReturn:
         """Return *extern*'s declared result type, its leaves resolved by the call's evidence."""
@@ -808,15 +835,16 @@ class EffectHandlers:
         call_info: dict[str, object] | None = None
         try:
             host = self._ctx._host.sessions
-            if isinstance(host, SessionRequestHost):
-                response = host.ask_request(handle, request)
-                raw = response.content
-                metadata = response.metadata
-                call_info = (
-                    response.call_info.to_trace() if response.call_info is not None else None
-                )
-            else:
-                raw = host.ask(handle, request.prompt)
+            with performing_effect(node.location):
+                if isinstance(host, SessionRequestHost):
+                    response = host.ask_request(handle, request)
+                    raw = response.content
+                    metadata = response.metadata
+                    call_info = (
+                        response.call_info.to_trace() if response.call_info is not None else None
+                    )
+                else:
+                    raw = host.ask(handle, request.prompt)
         except SessionAskError as error:
             call_info = error.call_info.to_trace() if error.call_info is not None else None
             if call_info is None:
@@ -1009,7 +1037,9 @@ class EffectHandlers:
             if isinstance(host, NativeOutputSessionHost) and isinstance(
                 output_contract, JsonContractRequest
             ):
-                request.native_output_schema = host.output_schema(spec, output_contract.json_schema)
+                request.native_output_schema = host.output_schema(
+                    handle, spec, output_contract.json_schema
+                )
             request.prompt = self._compose_session_prompt(
                 request, continues=snapshot.continues_conversation
             )
@@ -1057,40 +1087,41 @@ class EffectHandlers:
         argument = self._text_of(self._ctx._eval(node.arg)) if node.arg is not None else ""
         host = self._ctx._host.sessions
         try:
-            match node.op:
-                case IrSessionOpKind.CHAT:
-                    self._ctx._trace.session_chat(
-                        agent=self._agent_trace_value(agent),
-                        prompt=argument,
-                        span=self._ctx._user_location(node.location),
-                    )
-                    host.chat(handle, argument)
-                case IrSessionOpKind.COMPACT:
-                    host.compact(handle, argument)
-                case IrSessionOpKind.RESET:
-                    host.reset(handle)
-                case IrSessionOpKind.SET_NAME:
-                    host.set_name(handle, argument)
-                case IrSessionOpKind.CLOSE:
-                    host.close(handle)
-                case IrSessionOpKind.FORK:
-                    # Fork inherits the parent's already-embedded sandbox
-                    # value verbatim: no decode/re-encode round trip needed.
-                    return self._session_value(host.fork(handle), agent, transport, sandbox)
-                case IrSessionOpKind.STATS:
-                    stats = host.stats(handle)
-                    declared = self._ctx._program.builtin_nominals.resolve("SessionStats")
-                    return RecordValue(
-                        nominal=declared,
-                        fields={
-                            "input-tokens": IntValue(stats.input_tokens),
-                            "output-tokens": IntValue(stats.output_tokens),
-                            "cost": DecimalValue(stats.cost),
-                            "context-percent": DecimalValue(stats.context_percent),
-                        },
-                    )
-                case _ as unreachable:  # pragma: no cover
-                    assert_never(unreachable)
+            with performing_effect(node.location):
+                match node.op:
+                    case IrSessionOpKind.CHAT:
+                        self._ctx._trace.session_chat(
+                            agent=self._agent_trace_value(agent),
+                            prompt=argument,
+                            span=self._ctx._user_location(node.location),
+                        )
+                        host.chat(handle, argument)
+                    case IrSessionOpKind.COMPACT:
+                        host.compact(handle, argument)
+                    case IrSessionOpKind.RESET:
+                        host.reset(handle)
+                    case IrSessionOpKind.SET_NAME:
+                        host.set_name(handle, argument)
+                    case IrSessionOpKind.CLOSE:
+                        host.close(handle)
+                    case IrSessionOpKind.FORK:
+                        # Fork inherits the parent's already-embedded sandbox
+                        # value verbatim: no decode/re-encode round trip needed.
+                        return self._session_value(host.fork(handle), agent, transport, sandbox)
+                    case IrSessionOpKind.STATS:
+                        stats = host.stats(handle)
+                        declared = self._ctx._program.builtin_nominals.resolve("SessionStats")
+                        return RecordValue(
+                            nominal=declared,
+                            fields={
+                                "input-tokens": IntValue(stats.input_tokens),
+                                "output-tokens": IntValue(stats.output_tokens),
+                                "cost": DecimalValue(stats.cost),
+                                "context-percent": DecimalValue(stats.context_percent),
+                            },
+                        )
+                    case _ as unreachable:  # pragma: no cover
+                        assert_never(unreachable)
             return UNIT_VALUE
         except SessionAskError as error:
             self._raise_agent_call_error(agent, _agent_call_host_error(error))
@@ -1119,13 +1150,11 @@ class EffectHandlers:
                 "prompt": TextValue(prompt_text),
                 "target-type": some_value(TextValue(contract.target_type_label), nominals=nominals),
                 "format-instructions": self._optional_text(contract.format_instructions),
-                "json-schema": (
-                    none_value(nominals=nominals)
+                "json-schema": optional_value(
+                    None
                     if json_schema is None
-                    else some_value(
-                        JsonValue(cast(object, json.loads(json_schema))),
-                        nominals=nominals,
-                    )
+                    else JsonValue(cast(object, json.loads(json_schema))),
+                    nominals=nominals,
                 ),
                 "attempt": IntValue(0),
                 "previous-error": none_value(nominals=nominals),
@@ -1143,10 +1172,9 @@ class EffectHandlers:
 
     def _optional_text(self, text: str) -> Value:
         """Wrap a contract's optional text field, treating empty as absent."""
-        nominals = self._ctx._program.builtin_nominals
-        if not text:
-            return none_value(nominals=nominals)
-        return some_value(TextValue(text), nominals=nominals)
+        return optional_value(
+            TextValue(text) if text else None, nominals=self._ctx._program.builtin_nominals
+        )
 
     # ------------------------------------------------------------------
     # Exec call helper
@@ -1261,7 +1289,7 @@ class EffectHandlers:
         )
         self._raise_exec_error(prefixed, command=cmd, exit_code=-1, stdout="", stderr=prefixed)
 
-    def _run_exec_shell(
+    def _spawn_exec_shell(
         self,
         cmd: str,
         env: dict[str, str],
@@ -1269,18 +1297,14 @@ class EffectHandlers:
         timeout: float | None,
         spec: SandboxSpec | None,
         location: Location,
-    ) -> tuple[CapturedOutput, CapturedOutput, int | None]:
-        """Run *cmd* via the shell; raise ``ExecError`` on spawn failure, sandbox
-        preparation failure, or timeout.
+    ) -> ProcessCaptureResult:
+        """Run *cmd* in a shell process and return what it did.
 
-        Returns ``(stdout, stderr, returncode)`` — a non-zero exit code is NOT
-        raised here so that the structured-exec path can treat it as data.
-        Streams are returned undecoded: each caller decodes exactly the streams
-        it turns into an AgL value. When *spec* is given, the command runs
-        under the sandbox library: its prepared argv/env/cwd replace the plain
-        ``sh -c`` invocation, and the prepared command is closed in
-        ``finally``. A preparation failure is reported exactly like a spawn
-        failure — exit code -1, no process ever started.
+        When *spec* is given, the command runs under the sandbox library: its
+        prepared argv/env/cwd replace the plain ``sh -c`` invocation, and the
+        prepared command is closed in ``finally``. A preparation failure raises
+        ``ExecError`` exactly like a spawn failure — exit code -1, no process
+        ever started.
         """
         from agnette.core.process import run_capture_result
 
@@ -1306,7 +1330,7 @@ class EffectHandlers:
             interrupt_cleanup_cmd = prepared.interrupt_cleanup_cmd
 
         try:
-            result = run_capture_result(
+            return run_capture_result(
                 argv,
                 idle_timeout=timeout,
                 cwd=run_cwd,
@@ -1316,6 +1340,74 @@ class EffectHandlers:
         finally:
             if prepared is not None:
                 prepared.close()
+
+    def _fake_exec_shell(
+        self,
+        tests: TestContext,
+        handler: FunctionValue,
+        cmd: str,
+        env: dict[str, str],
+        cwd: Path | None,
+        timeout: float | None,
+        sandbox: RecordValue,
+        location: Location,
+    ) -> ProcessCaptureResult:
+        """Return what *handler* answers for *cmd* as the outcome of a process."""
+        nominals = self._ctx._program.builtin_nominals
+        args = (
+            TextValue(cmd),
+            optional_value(None if cwd is None else TextValue(str(cwd)), nominals=nominals),
+            DictValue({name: TextValue(value) for name, value in env.items()}),
+            optional_value(
+                None if timeout is None else DecimalValue(Decimal(str(timeout))),
+                nominals=nominals,
+            ),
+            sandbox,
+        )
+        started = time.monotonic()
+        answer = cast(RecordValue, tests.call_handler(handler, args, location)).fields
+        stdout, stderr = (
+            CapturedOutput(
+                cast(TextValue, answer[name]).value.encode(),
+                truncated=False,
+            )
+            for name in ("stdout", "stderr")
+        )
+        return ProcessCaptureResult(
+            returncode=cast(IntValue, answer["exit-code"]).value,
+            stdout=stdout,
+            stderr=stderr,
+            elapsed=time.monotonic() - started,
+            timed_out=cast(BoolValue, answer["timed-out"]).value,
+            spawn_error=None,
+        )
+
+    def _run_exec_shell(
+        self,
+        cmd: str,
+        env: dict[str, str],
+        cwd: Path | None,
+        timeout: float | None,
+        sandbox: RecordValue,
+        spec: SandboxSpec | None,
+        location: Location,
+    ) -> tuple[CapturedOutput, CapturedOutput, int | None]:
+        """Run *cmd*, or have the running test's shell fake answer for it; raise
+        ``ExecError`` on spawn failure, sandbox preparation failure, or timeout.
+
+        Returns ``(stdout, stderr, returncode)`` — a non-zero exit code is NOT
+        raised here so that the structured-exec path can treat it as data.
+        Streams are returned undecoded: each caller decodes exactly the streams
+        it turns into an AgL value.
+        """
+        tests = self._ctx._host.tests
+        handler = None if tests is None else tests.handler(EffectKind.SHELL, location)
+        if tests is None or handler is None:
+            result = self._spawn_exec_shell(cmd, env, cwd, timeout, spec, location)
+        else:
+            result = self._fake_exec_shell(
+                tests, handler, cmd, env, cwd, timeout, sandbox, location
+            )
         if result.spawn_error is not None:
             spawn_error = str(result.spawn_error)
             self._ctx._trace.exec_command(
@@ -1395,7 +1487,7 @@ class EffectHandlers:
 
         # Run shell once (raises on spawn error or timeout).
         stdout, stderr, returncode = self._run_exec_shell(
-            cmd, env, cwd, timeout, spec, node.location
+            cmd, env, cwd, timeout, sandbox_value, spec, node.location
         )
 
         # 3. Structured exec: return ExecResult regardless of exit code
@@ -1448,7 +1540,7 @@ class EffectHandlers:
                 # ``PreparedSandboxCommand`` (temp settings, scope name) for
                 # each spawn, never reused across attempts.
                 stdout2, stderr2, rc2 = self._run_exec_shell(
-                    cmd, env, cwd, timeout, spec, node.location
+                    cmd, env, cwd, timeout, sandbox_value, spec, node.location
                 )
                 if rc2 is not None and rc2 != 0:
                     self._raise_nonzero_exit_error(cmd, rc2, stdout2, stderr2)

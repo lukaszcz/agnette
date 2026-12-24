@@ -18,12 +18,14 @@ import pytest
 from agnette.agl.attributes import ProgramOptionSpec, ProgramRegistration
 from agnette.agl.parser.parser import parse_program_seeded
 from agnette.agl.scope import ModuleResolution, recognize_program_registration
-from agnette.agl.scope.attributes import recognize_attributes
+from agnette.agl.scope.attributes import module_allow_regions, recognize_attributes
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.syntax.module_constants import ModuleConstants
 from agnette.agl.syntax.nodes import (
+    ArrayLit,
     Attribute,
     BuiltinVarDecl,
+    Call,
     EnumDef,
     ExceptionDef,
     FuncDef,
@@ -1042,3 +1044,115 @@ class TestProgramConfigRecognition:
             resolve_entry(
                 "import std/config\n\n@config(config::trace = true)\ndef helper() -> unit = ()\n"
             )
+
+
+class TestTestRecognition:
+    """``@test`` and ``@cases``, filed into ``tests`` keyed by the function."""
+
+    def test_a_test_maps_to_its_case_expression(self) -> None:
+        resolution = resolve_entry(
+            "@test\ndef plain() -> unit = ()\n\n"
+            "@test\n@cases([1, 2])\ndef table(n: int) -> unit = ()\n\n"
+            "def helper() -> unit = ()\n"
+        )
+
+        plain = _program(resolution, "plain")
+        table = _program(resolution, "table")
+        (cases,) = table.attributes[1].args
+        assert resolution.attributes.tests == {plain.node_id: None, table.node_id: cases}
+
+    def test_a_scoped_test_is_recorded_beside_other_attributes(self) -> None:
+        resolution = resolve_entry(
+            "scope Tools\n"
+            "\n"
+            '  @test\n  @doc("d")\n  @allow("tab-indentation")\n  @exempts("unquoted-exec-hole")\n'
+            "  def check() -> unit = ()\n"
+            "end Tools\n"
+        )
+
+        check = _program(resolution, "check")
+        assert resolution.attributes.tests == {check.node_id: None}
+        assert resolution.attributes.docs[check.node_id] == "d"
+
+    def test_cases_read_the_names_of_the_declaring_scope(self) -> None:
+        resolution = resolve_entry(
+            "let outer = 1\n"
+            "\n"
+            "scope Tools\n"
+            "  let inner = 2\n"
+            "\n"
+            "  @test\n  @cases([outer, inner])\n  def check(n: int) -> unit = ()\n"
+            "end Tools\n"
+        )
+
+        check = _program(resolution, "check")
+        cases = resolution.attributes.tests[check.node_id]
+        assert cases is not None
+        references: list[VarRef] = []
+        walk(cases, lambda node: references.append(node) if isinstance(node, VarRef) else None)
+        assert [resolution.resolution[ref.node_id].name for ref in references] == [
+            "outer",
+            "inner",
+        ]
+
+    @pytest.mark.parametrize("name", ["missing", "n"])
+    def test_cases_cannot_read_an_undefined_name_or_the_parameters(self, name: str) -> None:
+        with pytest.raises(AglScopeError) as raised:
+            resolve_entry(f"@test\n@cases([{name}])\ndef check(n: int) -> unit = ()\n")
+
+        assert raised.value.span is not None
+        assert raised.value.span.start_line == 2
+
+    def test_param_on_a_test_parameter_is_rejected_at_the_marker(self) -> None:
+        source = "@test\n@cases([1])\ndef check(@param n: int = 1) -> unit = ()\n"
+
+        with pytest.raises(AglScopeError) as raised:
+            resolve_entry(source)
+
+        assert raised.value.span is not None
+        assert span_text(source, raised.value.span) == "@param"
+
+    def test_allow_regions_of_a_module_with_tests_need_no_resolution(self) -> None:
+        source = '@test\n@allow("tab-indentation")\ndef check() -> unit = ()\n'
+        program, _ = parse_program_seeded(source, start_id=0)
+
+        regions = module_allow_regions(program, source_text=source)
+
+        assert [region.names for region in regions] == [frozenset({"tab-indentation"})]
+
+    @pytest.mark.parametrize(
+        ("prefix", "declaration", "rejected"),
+        [
+            ("@cases(missing)\n", "program def check() -> unit = ()\n", "@cases"),
+            ("@cases(missing)\n", "def check(n: int) -> unit = ()\n", "@cases"),
+            (
+                "record Box\n  x: int\n\n@test\n@cases(missing)\n",
+                "def Box::check(self) -> unit = ()\n",
+                "@test",
+            ),
+            ("@test\n@cases([1], missing)\n", "def check(n: int) -> unit = ()\n", "@cases"),
+        ],
+        ids=["program", "without-test", "method", "two-arguments"],
+    )
+    def test_invalid_cases_are_reported_before_their_names(
+        self, prefix: str, declaration: str, rejected: str
+    ) -> None:
+        source = prefix + declaration
+
+        with pytest.raises(AglScopeError) as raised:
+            resolve_entry(source)
+
+        assert raised.value.span is not None
+        assert source[raised.value.span.start_offset :].startswith(rejected)
+
+    def test_cases_may_apply_the_operators_of_their_module(self) -> None:
+        resolution = resolve_entry(
+            "infixl <+> at 20\n\n"
+            "def <+>(a: int, b: int) -> int = a\n\n"
+            "@test\n@cases([1 <+> 2 <+> 3])\ndef check(n: int) -> unit = ()\n"
+        )
+
+        cases = resolution.attributes.tests[_program(resolution, "check").node_id]
+        assert isinstance(cases, ArrayLit)
+        (applied,) = cases.elements
+        assert isinstance(applied, Call)

@@ -342,16 +342,17 @@ def _exec_values(home: Path, cwd: Path) -> dict[str, object]:
     }
 
 
-def test_config_path_interpolation_runs_once_and_leaves_program_tables_as_written(
-    tmp_path: Path,
+def test_an_escaped_reference_in_a_config_path_stays_literal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("PROMPT_DIR", "expanded")
     home = tmp_path / "home"
     config_dir = home / ".agm"
     config_dir.mkdir(parents=True)
-    (config_dir / "%{PROMPT_DIR}").mkdir()
-    (config_dir / "%{PROMPT_DIR}" / "prompt.md").write_text("prompt")
+    (config_dir / "$PROMPT_DIR").mkdir()
+    (config_dir / "$PROMPT_DIR" / "prompt.md").write_text("prompt")
     (config_dir / "config.toml").write_text(
-        'version = 1\n[exec]\ntrace-file = "\\\\%{PROMPT_DIR}/prompt.md"\n'
+        'version = 1\n[exec]\ntrace-file = "\\\\$PROMPT_DIR/prompt.md"\n'
         '[program]\ntrace-file = "program.log"\n',
         encoding="utf-8",
     )
@@ -359,8 +360,50 @@ def test_config_path_interpolation_runs_once_and_leaves_program_tables_as_writte
     merged = load_merged_config(home=home, proj_dir=None, cwd=tmp_path)
 
     exec_values = _exec_values(home, tmp_path)
-    assert exec_values["trace-file"] == str(config_dir / "%{PROMPT_DIR}" / "prompt.md")
+    assert exec_values["trace-file"] == str(config_dir / "$PROMPT_DIR" / "prompt.md")
     assert merged["program"]["trace-file"] == "program.log"
+
+
+def test_config_strings_expand_defined_environment_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROJ_DIR", "/proj")
+    monkeypatch.delenv("UNDEFINED_DIR", raising=False)
+    config_dir = tmp_path / ".agm"
+    config_dir.mkdir()
+    (config_dir / "config.toml").write_text(
+        "[review.main]\n"
+        'file = "$PROJ_DIR/notes/plans/*.md"\n'
+        'files = ["${PROJ_DIR}/a", { b = "$PROJ_DIR/b" }]\n'
+        'missing = "$UNDEFINED_DIR/a"\n'
+        "literal = '\\$PROJ_DIR'\n"
+        "count = 3\n",
+        encoding="utf-8",
+    )
+
+    merged = load_merged_config(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
+
+    assert merged["review"] == {
+        "main": {
+            "file": "/proj/notes/plans/*.md",
+            "files": ["/proj/a", {"b": "/proj/b"}],
+            "missing": "$UNDEFINED_DIR/a",
+            "literal": "$PROJ_DIR",
+            "count": 3,
+        }
+    }
+
+
+def test_config_expansion_uses_the_given_environment(tmp_path: Path) -> None:
+    config_dir = tmp_path / ".agm"
+    config_dir.mkdir()
+    (config_dir / "config.toml").write_text('[a]\nb = "$GIVEN_VALUE"\n', encoding="utf-8")
+
+    merged = load_merged_config(
+        home=tmp_path / "home", proj_dir=None, cwd=tmp_path, env={"GIVEN_VALUE": "given"}
+    )
+
+    assert merged["a"] == {"b": "given"}
 
 
 def test_every_path_valued_engine_key_anchors_when_read_from_the_exec_section(
@@ -421,25 +464,41 @@ def test_a_later_layer_replaces_a_key_whose_kind_changed(
     assert merged["workflow"] == expected
 
 
-def test_a_path_with_an_unresolved_hole_is_kept_as_written(
+def test_percent_holes_in_config_paths_are_literal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOG_SUBDIR", "logs")
+    home = tmp_path / "home"
+    (home / ".agm").mkdir(parents=True)
+    (home / ".agm" / "config.toml").write_text(
+        '[exec]\ntrace-file = "/%{LOG_SUBDIR}/agm.log"\n[modules]\nroots = ["%{LOG_SUBDIR}"]\n',
+        encoding="utf-8",
+    )
+
+    assert _exec_values(home, tmp_path)["trace-file"] == "/%{LOG_SUBDIR}/agm.log"
+    roots = load_module_roots(home=home, proj_dir=None, cwd=tmp_path)
+    assert [raw for raw, _ in roots.extra] == ["%{LOG_SUBDIR}"]
+
+
+def test_a_path_keeps_a_reference_to_an_undefined_variable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("AGM_TEST_UNSET_DIR", raising=False)
     home = tmp_path / "home"
     (home / ".agm").mkdir(parents=True)
     (home / ".agm" / "config.toml").write_text(
-        '[exec]\ntrace-file = "%{AGM_TEST_UNSET_DIR}/agm.log"\n', encoding="utf-8"
+        '[exec]\ntrace-file = "$AGM_TEST_UNSET_DIR/agm.log"\n', encoding="utf-8"
     )
 
-    assert _exec_values(home, tmp_path)["trace-file"] == "%{AGM_TEST_UNSET_DIR}/agm.log"
+    assert _exec_values(home, tmp_path)["trace-file"] == str(
+        tmp_path / "$AGM_TEST_UNSET_DIR" / "agm.log"
+    )
 
 
-def test_exec_trace_file_expands_tilde_and_interpolates(
+def test_exec_trace_file_expands_tilde_and_environment_variables(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pins the [exec] trace-file behavior: tilde expansion and
-    ``%{name}`` interpolation both apply, same as every other path field."""
     home_dir = tmp_path / "user-home"
     home_dir.mkdir()
     monkeypatch.setenv("HOME", str(home_dir))
@@ -447,12 +506,28 @@ def test_exec_trace_file_expands_tilde_and_interpolates(
 
     home = tmp_path / "home"
     (home / ".agm").mkdir(parents=True)
-    (home / ".agm" / "config.toml").write_text('[exec]\ntrace-file = "~/%{LOG_SUBDIR}/agm.log"\n')
+    (home / ".agm" / "config.toml").write_text('[exec]\ntrace-file = "~/$LOG_SUBDIR/agm.log"\n')
 
     cwd = tmp_path / "work"
     cwd.mkdir()
 
     assert _exec_values(home, cwd)["trace-file"] == str(home_dir / "logs" / "agm.log")
+
+
+def test_config_loads_from_a_removed_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_dir = tmp_path / "home" / ".agm"
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.toml").write_text('[run]\nmemory = "8G"\n', encoding="utf-8")
+    removed = tmp_path / "removed"
+    removed.mkdir()
+    monkeypatch.chdir(removed)
+    removed.rmdir()
+
+    config = load_run_config(home=tmp_path / "home", proj_dir=None, cwd=removed)
+
+    assert config.memory.default == "8G"
 
 
 class TestConfigFileErrors:

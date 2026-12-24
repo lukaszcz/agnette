@@ -59,8 +59,12 @@ from __future__ import annotations
 
 import email.message
 import http.cookies
+import http.server
+import socketserver
+import threading
 import warnings
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -306,3 +310,17 @@ class _FakeRaw:
 
     def release_conn(self) -> None:
         pass
+
+
+@contextmanager
+def loopback_server(handler: Callable[..., socketserver.BaseRequestHandler]) -> Iterator[str]:
+    """Serve *handler* on an ephemeral loopback port; yield the server's base URL."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

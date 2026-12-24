@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from agnette.packages.model import PackageInfo, is_std_package_name, unmet_std_r
 from agnette.packages.store import (
     PackageStore,
     StoreLayers,
+    met_by_tested_package,
     satisfying_inherited,
     satisfying_installed_package,
     unsatisfied_requirement,
@@ -32,6 +34,8 @@ class DependencyError(ValueError):
 class _CheckState:
     store: PackageStore
     inherited: tuple[PackageInfo, ...] = ()
+    # The package under test while its test dependencies are checked.
+    tested: PackageInfo | None = None
     checking: set[Path] = field(default_factory=set)
     checked: set[Path] = field(default_factory=set)
     resolved: dict[str, PackageInfo] = field(default_factory=dict)
@@ -39,7 +43,9 @@ class _CheckState:
     index: ActivationIndex | None = None
 
 
-def validate_dependencies(layers: StoreLayers, package: PackageInfo) -> tuple[PackageInfo, ...]:
+def validate_dependencies(
+    layers: StoreLayers, package: PackageInfo, *, include_tests: bool = False
+) -> tuple[PackageInfo, ...]:
     """Ensure every requirement has a usable store, path, or URL source.
 
     A requirement the target store does not satisfy may be satisfied by the
@@ -50,6 +56,11 @@ def validate_dependencies(layers: StoreLayers, package: PackageInfo) -> tuple[Pa
     requirement, a local path source is recursively checked. A URL with its
     required digest is a satisfiable
     deferred source; validation never fetches it.
+
+    With *include_tests*, *package*'s own test dependencies are required too,
+    but never those of the packages it depends on; a requirement on *package*
+    reached through them is met by *package* itself. Returns the packages that
+    satisfy the requirements, sorted by name; raises :class:`DependencyError`.
     """
 
     try:
@@ -57,11 +68,13 @@ def validate_dependencies(layers: StoreLayers, package: PackageInfo) -> tuple[Pa
     except PackageActivationError as exc:
         raise DependencyError(str(exc)) from exc
     state = _CheckState(layers.stores[0], inherited)
-    _validate_package_dependencies(package, state)
+    _validate_package_dependencies(package, state, include_tests=include_tests)
     return tuple(state.resolved[name] for name in sorted(state.resolved))
 
 
-def _validate_package_dependencies(package: PackageInfo, state: _CheckState) -> None:
+def _validate_package_dependencies(
+    package: PackageInfo, state: _CheckState, *, include_tests: bool = False
+) -> None:
     # A package reached again through a second path resolves identically, so
     # revisiting it would only re-walk its subtree exponentially.
     root = package.root.resolve()
@@ -71,31 +84,43 @@ def _validate_package_dependencies(package: PackageInfo, state: _CheckState) -> 
         return
     state.checking.add(root)
     try:
-        for name, requirement in package.manifest.dependencies.items():
-            # The standard library is supplied by a compatible running AgM
-            # release rather than the package store.
-            if is_std_package_name(name):
-                unmet = unmet_std_requirement(requirement)
-                if unmet is not None:
-                    raise DependencyError(f"package {package.manifest.name!r} {unmet}")
-                continue
-            selected = _selected_satisfying(name, requirement, state)
-            if selected is not None:
-                _validate_package_dependencies(selected, state)
-            if selected is None and requirement.path is not None:
-                selected = _path_package(package, name, requirement, state)
-            if selected is None and requirement.url is not None:
-                continue
-            if selected is None:
-                raise DependencyError(
-                    unsatisfied_requirement(
-                        package, name, requirement, stored=_cached_installed_packages(state)
-                    )
-                )
-            state.resolved[selected.manifest.name] = selected
+        _validate_requirements(package, package.manifest.dependencies, state)
+        if include_tests:
+            state.tested = package
+            _validate_requirements(package, package.manifest.test_dependencies, state)
+            state.tested = None
     finally:
         state.checking.remove(root)
     state.checked.add(root)
+
+
+def _validate_requirements(
+    package: PackageInfo, requirements: Mapping[str, DependencySpec], state: _CheckState
+) -> None:
+    for name, requirement in requirements.items():
+        # The standard library is supplied by a compatible running AgM
+        # release rather than the package store.
+        if is_std_package_name(name):
+            unmet = unmet_std_requirement(requirement)
+            if unmet is not None:
+                raise DependencyError(f"package {package.manifest.name!r} {unmet}")
+            continue
+        if met_by_tested_package(package, name, requirement, state.tested, DependencyError):
+            continue
+        selected = _selected_satisfying(name, requirement, state)
+        if selected is not None:
+            _validate_package_dependencies(selected, state)
+        if selected is None and requirement.path is not None:
+            selected = _path_package(package, name, requirement, state)
+        if selected is None and requirement.url is not None:
+            continue
+        if selected is None:
+            raise DependencyError(
+                unsatisfied_requirement(
+                    package, name, requirement, stored=_cached_installed_packages(state)
+                )
+            )
+        state.resolved[selected.manifest.name] = selected
 
 
 def _cached_installed_packages(state: _CheckState) -> tuple[PackageInfo, ...]:

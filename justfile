@@ -101,13 +101,14 @@ check_packages_batch := "4"
 # An empty AgM home makes the packages resolve the checkout's standard library
 # rather than one installed in the user's store.
 #
-# Run `agm pkg check` and `agm check` on every bundled package, in parallel
+# Check every bundled package and run its AgL tests, in parallel
 check-packages:
     @agm_home=$(mktemp -d); \
     trap 'rm -rf "$agm_home"' EXIT; \
     { \
         for manifest in packages/*/package.toml; do echo "pkg check ${manifest%/package.toml}"; done; \
         find packages -name '*.agl' | sort | xargs -n {{check_packages_batch}} echo check; \
+        for tests in packages/*/tests; do echo "test --quiet ${tests%/tests}"; done; \
     } | env -u AGM_STDLIB AGM_HOME="$agm_home" xargs -L 1 -P {{num_cpus()}} uv run agm
 
 # Install the AgL Emacs mode into the user's Emacs (requires emacs)

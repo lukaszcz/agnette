@@ -30,12 +30,22 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 `runtime/processes.py` is the eval-free `ProcessHost` behind `std/ps`: `os.fork`ed children (forking requires a single Python thread) that run a callable and report an opaque outcome over a private pipe. It knows no AgL values.
 
-- **Lifetime.** A child leads its own process group. Termination signals the group, drains until a shared deadline, then kills stragglers; a child tears down its own children the same way with half the grace, so descendants end within the parent's deadline. `scope()` terminates the processes forked inside it when it exits by an exception.
+- **Lifetime.** A child leads its own process group. Termination signals the group, drains until a shared deadline, then kills stragglers; a child tears down its own children the same way with half the grace and, once terminated, bounds its other subprocess stops (`core/process.py`). Terminations and subprocess stops fit the parent's deadline; cleanup that outlasts the grace period is killed and can orphan descendants. `scope()` terminates the processes forked inside it when it exits by an exception. `start_termination` begins one without waiting; later waits complete it.
 - **Session end.** `end` either settles — awaiting attached processes and reporting unconsumed failures — or terminates them.
 - **Fork participants** (`runtime/fork_participants.py`) extend a fork with other services' state: stdio flushing, companion state ([ffi.md](ffi.md)), and agent-session ownership ([../../agents.md](../../agents.md)).
 - **Signals** are held across ownership changes and taken only in blocking waits ([../../core.md](../../core.md)).
 
 `runtime/host_session.py` bundles one session host, companion state bag, and `ProcessHost` as a `HostSession`. An interpreter owns one unless supplied; the REPL supplies one across entries. Teardown ends processes, then closes agent sessions, then companion state.
+
+## Test Context
+
+A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test. Each effect kind is blocked (agents and HTTP by default), real (the shell) or faked by an AgL handler; a running handler sees the defaults. A blocked effect raises `BlockedEffectError` and is logged, caught or not. The seams:
+
+- **Shell** — the evaluator's `exec` (`eval/effects.py`).
+- **Agents** — the test's session host (`runtime/test_sessions.py`), `std/agent::chat` included. A session stays fake (in memory) or real (the embedder's `RealAgents`, from `agm.cli_support.real_agents`) as it was opened.
+- **HTTP** — the `std/http` companion.
+
+The calls a fake receives (recorded by `std/test`) and the refusals are logged in files (`agnette.core.record_log`) shared with forked processes.
 
 ## Code Entry Points
 
@@ -44,4 +54,5 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 - `src/agnette/agl/runtime/codec.py`, `convert.py`, `render.py`, `serialize.py`, `descriptors.py`, `accepted_values.py`, `messages.py` — output parsing, conversion, rendering, JSON serialization, descriptor composition, the accepted-value cache, shared error wording.
 - `src/agnette/agl/runtime/trace.py`, `host_settings.py`, `types.py`, `option.py` — tracing, live settings, host types, `Option` construction.
 - `src/agnette/agl/runtime/processes.py`, `process_records.py`, `fork_participants.py`, `host_session.py` — processes, outcome records, fork participants, and shared service ownership.
+- `src/agnette/agl/runtime/test_context.py`, `test_sessions.py` — effect control and fake or real sessions of tests.
 - `src/agnette/agl/runtime/externs.py`, `boundary.py` — the FFI ([ffi.md](ffi.md)); `host_fs.py`, `host_text.py` — helpers shared by standard-library companions.

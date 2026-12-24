@@ -488,3 +488,52 @@ def test_active_sync_of_an_unresolvable_activation_is_a_package_install_error(
     with pytest.raises(PackageInstallError):
         sync_active_python_dependencies(global_store(home=home, env={}))
     assert python_installer.runs == []
+
+
+_TEST_ONLY = "agm-test-absent-test-only"
+
+
+def _install_test_requiring(tmp_path: Path, home: Path, *, editable: bool) -> None:
+    source = write_python_package(tmp_path / "alpha", "alpha", _ABSENT_A, test_specs=(_TEST_ONLY,))
+    install_directory(source, home=home, env={}, editable=editable)
+
+
+def test_editable_install_and_sync_install_test_requirements(
+    tmp_path: Path, python_installer: PythonInstaller
+) -> None:
+    home = python_installer.home
+
+    _install_test_requiring(tmp_path, home, editable=True)
+
+    assert python_installer.specs == [[_ABSENT_A, _TEST_ONLY]]
+    python_installer.runs.clear()
+    assert sync_active_python_dependencies(global_store(home=home, env={})) == (
+        _ABSENT_A,
+        _TEST_ONLY,
+    )
+    assert python_installer.specs == [[_ABSENT_A, _TEST_ONLY]]
+
+
+def test_store_install_and_sync_ignore_test_requirements(
+    tmp_path: Path, python_installer: PythonInstaller
+) -> None:
+    home = python_installer.home
+
+    _install_test_requiring(tmp_path, home, editable=False)
+
+    assert python_installer.specs == [[_ABSENT_A]]
+    python_installer.runs.clear()
+    assert sync_active_python_dependencies(global_store(home=home, env={})) == (_ABSENT_A,)
+    assert python_installer.specs == [[_ABSENT_A]]
+
+
+def test_dry_run_store_install_does_not_report_test_requirements(
+    tmp_path: Path, python_installer: PythonInstaller, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dry_run.set_enabled(True)
+
+    _install_test_requiring(tmp_path, python_installer.home, editable=False)
+
+    out = capsys.readouterr().out
+    assert _ABSENT_A in out
+    assert _TEST_ONLY not in out

@@ -44,6 +44,7 @@ from agnette.agl.modules import disk_cache
 from agnette.agl.modules.errors import (
     AmbiguousModule,
     ImportEntryError,
+    ImportOfTestModuleError,
     MissingExternCompanion,
     ModuleNotFound,
     ModuleReadError,
@@ -69,7 +70,6 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.spans import SourceId, SourceSpan
 from agnette.core import fs
-from agnette.packages.model import owning_package
 from agnette.util.graph import reachable_nodes
 from agnette.util.graph import sccs as _compute_sccs
 
@@ -165,6 +165,9 @@ class ModuleGraph:
     source_adjacency:
         The subset of direct dependency edges authored in source. Loader
         injections are absent, retaining provenance for runtime inventories.
+    wildcard_targets:
+        The modules each wildcard prefix among the graph's imports and exports
+        expanded to. A loaded module under a prefix need not be one of them.
     """
 
     modules: dict[ModuleId, LoadedModule]
@@ -173,6 +176,7 @@ class ModuleGraph:
     adjacency: dict[ModuleId, tuple[ModuleId, ...]]
     source_adjacency: dict[ModuleId, tuple[ModuleId, ...]] = field(default_factory=dict)
     roots: RootSet = field(default_factory=lambda: RootSet(roots=frozenset()))
+    wildcard_targets: dict[tuple[str, ...], tuple[ModuleId, ...]] = field(default_factory=dict)
     # Memo for dependency_closures. The graph is frozen, so a closure computed
     # once holds for its lifetime; it takes no part in equality or repr, and
     # being init-less it is never carried over by `replace`, which is free to
@@ -269,7 +273,7 @@ class ModuleGraph:
             return None
         try:
             _check_package_import_visibility(importer, path, module_id, roots=self.roots, span=None)
-        except PackageImportVisibilityError:
+        except (ImportOfTestModuleError, PackageImportVisibilityError):
             return None
         return path
 
@@ -282,7 +286,7 @@ class ModuleGraph:
         path = self.modules[module_id].path
         if path is None:
             return None
-        package = owning_package(path, self.roots.packages)
+        package = self.roots.owning_package(path)
         if package is not None:
             return package.root
         return next(
@@ -428,32 +432,44 @@ def _check_package_import_visibility(
     roots: RootSet,
     span: SourceSpan | None,
 ) -> None:
-    """Reject package-to-package edges missing a manifest dependency.
+    """Reject edges into hidden test modules and undeclared package-to-package edges.
 
-    Canonical paths establish ownership, keeping ad-hoc entry and loose-root
-    modules open even when they import mounted packages. A dependency key is
-    not enough: the resolved target must actually be owned by its mounted
-    package, so a loose module cannot borrow package visibility by sharing a
-    declared dependency's leading path segment.
+    A package module may import a test module only if it is itself a test module
+    of the same package. Canonical paths establish ownership, keeping ad-hoc
+    entry and loose-root modules open even when they import mounted packages. A
+    dependency key is not enough: the resolved target must actually be owned by
+    its mounted package, so a loose module cannot borrow package visibility by
+    sharing a declared dependency's leading path segment.
     """
     if source_path is None:
         return
-    source_package = owning_package(source_path, roots.packages)
-    if source_package is None:
+    source = roots.owned_tree(source_path)
+    if source is None:
         return
+    source_tree, source_package = source
+    target_tree, target_package = roots.owned_tree(target_path) or (None, None)
+    if target_tree is not None and target_package is not None and target_tree.tests:
+        if not (source_tree.tests and source_package == target_package):
+            raise ImportOfTestModuleError(target_package.manifest.name, target_id, span=span)
     if roots.is_standard_library_path(target_path):
         return
-    target_package = owning_package(target_path, roots.packages)
     if target_package == source_package and target_id.segments[0] == source_package.manifest.name:
         return
     if target_package is None or target_package == source_package:
         raise PackageImportVisibilityError(
-            source_package.manifest.name, target_id.segments[0], span=span
+            source_package.manifest.name,
+            target_id.segments[0],
+            test_importer=source_tree.tests,
+            span=span,
         )
     target_name = target_package.manifest.name
-    if target_id.segments[0] == target_name and target_name in source_package.manifest.dependencies:
+    if target_id.segments[0] == target_name and target_name in (
+        source_package.manifest.required_dependencies(source_tree.tests)
+    ):
         return
-    raise PackageImportVisibilityError(source_package.manifest.name, target_name, span=span)
+    raise PackageImportVisibilityError(
+        source_package.manifest.name, target_name, test_importer=source_tree.tests, span=span
+    )
 
 
 def _tarjan_sccs(
@@ -652,6 +668,11 @@ def _load_into_graph(
         adjacency={mid: tuple(targets) for mid, targets in adj.items()},
         source_adjacency={mid: tuple(targets) for mid, targets in source_adj.items()},
         roots=roots,
+        wildcard_targets={
+            prefix: tuple(targets)
+            for (prefix, wildcard), targets in dependency_paths.items()
+            if wildcard
+        },
     )
     return graph, next_id, newly_loaded
 
@@ -704,8 +725,8 @@ def parse_entry_module(
 def _entry_module_id(canonical_entry_path: Path | None, roots: RootSet) -> ModuleId:
     """Return the identity the graph's entry module is keyed by.
 
-    A mounted package's manifest declares a module tree, so a file inside one
-    is that package's module however it was reached: it keeps its declared id,
+    A mounted package declares its module trees, so a file inside one is that
+    package's module however it was reached: it keeps its declared id,
     and the rest of the package may import it back.  Every other entry — inline
     ``-c`` source, a REPL splice, a file under a loose root — has no module
     identity and takes :data:`~agnette.agl.modules.ids.ENTRY_ID`.

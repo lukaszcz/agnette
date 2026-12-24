@@ -36,6 +36,7 @@ from agnette.agm.cli_support.args import (
     PkgUninstallArgs,
     ReplArgs,
     RunArgs,
+    TestArgs,
     TmuxCloseArgs,
     TmuxLayoutArgs,
     TmuxOpenArgs,
@@ -49,6 +50,7 @@ from agnette.agm.parser import (
     print_help_for_command_path,
     print_overview,
 )
+from agnette.core.parse import InvalidTimeoutError, parse_positive_timeout
 
 if TYPE_CHECKING:
     from agnette.agl.runtime.types import ProgramDeclInfo
@@ -908,6 +910,60 @@ def check_cmd(
     )
 
 
+@app.command(name="test")
+def test_cmd(
+    target: list[str] | None = typer.Argument(
+        None,
+        metavar="TARGET...",
+        autocompletion=completion.complete_agl_file,
+    ),
+    module_paths: list[str] = _module_path_option(),
+    no_stdlib: bool = _no_stdlib_option(),
+    warning: list[str] = _warning_option(),
+    jobs: int | None = typer.Option(
+        None, "--jobs", metavar="N", min=1, help="Run N tests at a time."
+    ),
+    timeout: str = typer.Option(
+        "60",
+        "--timeout",
+        metavar="DURATION",
+        help="Limit each test's wall-clock time.",
+    ),
+    fail_fast: bool = typer.Option(False, "--fail-fast", help="Stop after the first failure."),
+    show_output: bool = typer.Option(
+        False, "--show-output", help="Show the output of passing tests too."
+    ),
+    quiet: bool = typer.Option(
+        False, "--quiet", help="Show progress as one character per test; name only failures."
+    ),
+    list_only: bool = typer.Option(False, "--list", help="List the selected tests."),
+    _help: bool = _help_option(),
+) -> None:
+    del _help
+    try:
+        seconds = parse_positive_timeout(timeout)
+    except InvalidTimeoutError as exc:
+        exit_with_usage_error(["test"], f"error: invalid --timeout {exc.value!r}: {exc.problem}")
+    # Imported lazily: pulls in the AgL DSL and the test runner.
+    import agnette.agm.commands.test as test_command
+    from agnette.agm.cli_support.warning_levels import flag_warning_policy
+
+    test_command.run(
+        TestArgs(
+            targets=list(target or ()),
+            module_paths=module_paths,
+            no_stdlib=no_stdlib,
+            jobs=jobs,
+            timeout=seconds,
+            fail_fast=fail_fast,
+            show_output=show_output,
+            quiet=quiet,
+            list_only=list_only,
+        ),
+        warning_policy=flag_warning_policy(["test"], warning),
+    )
+
+
 @worktree_app.command(name="rm")
 def worktree_rm(
     branch: str | None = typer.Argument(
@@ -1599,10 +1655,11 @@ class _ClickError(Protocol):
 
 
 def _exit_for_click_error(error: _ClickError, *, usage: bool) -> NoReturn:
-    """Report a Click error in AgM's own shape and exit with status 1.
+    """Report a Click error in AgM's own shape and exit with a failure status.
 
     Click's sentence becomes an ``error:`` line; a usage error adds the usage lines of the
-    command it was raised in. Click's option parser raises without a context, so the
+    command it was raised in and exits with that command's usage status, any other error
+    with 1. Click's option parser raises without a context, so the
     command is then the one the command line names.
     """
     sentence = error.format_message().removesuffix(".")
@@ -1619,11 +1676,12 @@ def _exit_for_click_error(error: _ClickError, *, usage: bool) -> NoReturn:
 
 
 def _exit_for_cli_error(error: BaseException) -> None:
-    """Report a usage or environment failure as an ``error:`` line and exit 1, else return.
+    """Report a usage or environment failure as an ``error:`` line and exit, else return.
 
     Covers what a command line or its surroundings can cause -- bad arguments, an
     unparsable TOML file, a failed filesystem or process operation -- so that only a
-    defect in AgM itself still ends in a traceback.
+    defect in AgM itself still ends in a traceback. A usage error exits with the status of
+    its command (see :func:`~agnette.agm.parser.exit_with_usage_error`), the rest with 1.
     """
     from agnette.agm.cli_dispatch import is_click_error
     from agnette.core.fs import os_error_text

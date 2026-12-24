@@ -169,10 +169,9 @@ def replace_infix_chains(program: Program, grouped: Mapping[int, Expr]) -> Progr
     """Replace every chain of *program* by its grouping in *grouped*, keyed by chain id.
 
     A grouping holds its operands as written, so the chains nested in them
-    are replaced too; a subtree holding no chain is kept as it is. A chain
-    scope does not resolve -- one in an attribute argument other than a
-    program's ``@config`` value -- has no grouping and stays as written, for
-    attribute recognition to reject as no constant.
+    are replaced too; a subtree holding no chain is kept as it is. A chain in
+    an attribute argument that scope does not resolve has no grouping and stays
+    as written, for attribute recognition to reject.
     """
 
     def rewrite(node: object) -> object:

@@ -1,0 +1,4 @@
+@test("fast")
+def check() -> unit = ()
+
+program def main() -> unit = ()

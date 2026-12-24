@@ -16,12 +16,13 @@ the addresses they inherit from, from ``@inherit``; a declaration's documentatio
 from ``@doc``; a field, inline enum member, or record declaration's external spellings,
 from ``@name``/``@json-name``; the records only a companion or host may construct, from
 ``@opaque``; a ``program def``'s ``@config`` entries, filed raw for resolution and type
-checking to give meaning to; the static warnings each declaration allows within itself,
-from ``@allow``; and the warnings each function's call results are exempt from, from
-``@exempts`` — both validated against the warning catalog — and the functions returning
-shell words, from ``@shell-quoted``; and the module's and each scope region's
-documentation and allowed warnings, from their inner attributes (``@!doc``,
-``@!allow``), validated like any prefix. ``@command`` is validated but yields no fact:
+checking to give meaning to; the test functions, from ``@test``, with the case expression
+``@cases`` gives them, filed raw likewise; the static warnings each declaration allows
+within itself, from ``@allow``; and the warnings each function's call results are exempt
+from, from ``@exempts`` — both validated against the warning catalog — and the functions
+returning shell words, from ``@shell-quoted``; and the module's and each scope region's
+documentation and allowed warnings, from their inner attributes (``@!doc``, ``@!allow``),
+validated like any prefix. ``@command`` is validated but yields no fact:
 package command discovery reads it through :func:`recognize_program_registration`. The
 walk is the seam a further attribute meaning joins through — a new fact reads the
 attributes the walk already hands it and fills a table of its own, so it costs one more
@@ -37,6 +38,7 @@ from dataclasses import dataclass, replace
 from agnette.agl.attributes import (
     ALLOW_ATTRIBUTE,
     BUILTIN_ATTRIBUTES,
+    CASES_ATTRIBUTE,
     COMMAND_ATTRIBUTE,
     CONFIG_ATTRIBUTE,
     DOC_ATTRIBUTE,
@@ -55,6 +57,7 @@ from agnette.agl.attributes import (
     PARAM_ATTRIBUTE,
     PARAM_RETARGETS,
     SHELL_QUOTED_ATTRIBUTE,
+    TEST_ATTRIBUTE,
     ZONE_ATTRIBUTES,
     AttributeArguments,
     AttributeSpec,
@@ -108,6 +111,7 @@ __all__ = [
     "module_allowed_names",
     "recognize_attributes",
     "recognize_program_registration",
+    "resolvable_case_expression",
 ]
 
 
@@ -161,6 +165,7 @@ _ZONE_LABEL: Mapping[ParamZone, str] = {
 _BUILTIN_PARAM_REJECTION = "cannot be attached to a parameter of a builtin def"
 _OPERATOR_PARAM_REJECTION = "cannot be attached to a parameter of an operator-named def"
 _TRAIT_MEMBER_PARAM_REJECTION = "cannot be attached to a parameter of a trait member"
+_TEST_PARAM_REJECTION = "cannot be attached to a parameter of a test"
 
 
 def _article(label: str) -> str:
@@ -260,6 +265,26 @@ def recognize_program_registration(
     )
 
 
+def resolvable_case_expression(node: FuncDef) -> Expr | None:
+    """Return the ``@cases`` expression of *node* for scope to resolve, if it has one.
+
+    ``None`` unless *node* is a ``def`` form ``@cases`` admits, carries
+    ``@test``, and carries ``@cases`` once with exactly one positional argument.
+    Whether *node* is a method, which also rules a test out, is the caller's to
+    say. A ``@cases`` this rejects is left for recognition to report, ahead of
+    anything wrong with the names in it.
+    """
+    if _function_target(node) not in BUILTIN_ATTRIBUTES[CASES_ATTRIBUTE].targets:
+        return None
+    if all(attribute.name != TEST_ATTRIBUTE for attribute in node.attributes):
+        return None
+    match [attribute for attribute in node.attributes if attribute.name == CASES_ATTRIBUTE]:
+        case [Attribute(args=(expression,), keyed_args=())]:
+            return expression
+        case _:
+            return None
+
+
 def recognize_attributes(
     program: Program, *, declares_receiver: Callable[[FuncDef], bool], source_text: str
 ) -> AttributeFacts:
@@ -284,6 +309,7 @@ def recognize_attributes(
         docs=recognizer.docs,
         external_names=recognizer.external_names,
         program_configs=recognizer.program_configs,
+        tests=recognizer.tests,
         warning_allows=recognizer.warning_allows,
         warning_exemptions=recognizer.warning_exemptions,
         shell_quoted=recognizer.shell_quoted,
@@ -382,6 +408,7 @@ class _Recognizer:
         self.docs: dict[int, str] = {}
         self.external_names: dict[int, ExternalName] = {}
         self.program_configs: dict[int, tuple[AttributeKeyedArg, ...]] = {}
+        self.tests: dict[int, Expr | None] = {}
         self.warning_allows: list[AllowRegion] = []
         self.warning_exemptions: dict[int, frozenset[str]] = {}
         self.shell_quoted: set[int] = set()
@@ -417,6 +444,7 @@ class _Recognizer:
             if node.is_program:
                 self._command_registration(recognized)
                 self._program_config(node, recognized)
+            self._test(node, recognized)
             self._entries(
                 node.params,
                 _zone_attribute(recognized),
@@ -436,6 +464,8 @@ class _Recognizer:
                 param_rejection=(
                     _TRAIT_MEMBER_PARAM_REJECTION
                     if member_target is AttributeTarget.TRAIT_MEMBER
+                    else _TEST_PARAM_REJECTION
+                    if node.node_id in self.tests
                     else _def_param_rejection(node)
                 ),
             )
@@ -689,6 +719,30 @@ class _Recognizer:
         attribute = recognized.nodes.get(CONFIG_ATTRIBUTE)
         if attribute is not None:
             self.program_configs[node.node_id] = attribute.keyed_args
+
+    # ------------------------------------------------------------------
+    # Fact builder: tests
+    # ------------------------------------------------------------------
+
+    def _test(self, node: FuncDef, recognized: _Recognized) -> None:
+        """Record a ``@test`` function and the case expression ``@cases`` gives it.
+
+        The catalog admits both attributes on plain functions, a method among
+        them, so a method is rejected here.
+        """
+        marker = recognized.nodes.get(TEST_ATTRIBUTE)
+        cases = recognized.nodes.get(CASES_ATTRIBUTE)
+        if marker is None:
+            if cases is not None:
+                raise AglScopeError(
+                    f"Attribute '{cases.spelling}' requires '@{TEST_ATTRIBUTE}'.", span=cases.span
+                )
+            return
+        if self._declares_receiver is not None and self._declares_receiver(node):
+            raise AglScopeError(
+                f"Attribute '{marker.spelling}' cannot be attached to a method.", span=marker.span
+            )
+        self.tests[node.node_id] = None if cases is None else cases.args[0]
 
     # ------------------------------------------------------------------
     # Fact builder: parameter zones
@@ -1009,9 +1063,9 @@ def _check_arguments(
 ) -> str | tuple[str, ...] | None:
     """Reject arguments a built-in attribute's constant schema does not admit.
 
-    Returns the text an attribute taking one argument carries, the texts, in
+    Returns the text of an attribute taking one text argument, the texts, in
     written order, of one taking a list, and ``None`` for an attribute whose
-    schema takes none or keyed entries. Each argument is a constant text
+    schema takes none, keyed entries or one value. Each text argument is a constant
     expression: a literal, a template whose holes name the module's own
     constants, or a reference to one, folded here so everything downstream
     reads plain text. A schema narrowing that text to a spelling a host has to
@@ -1051,11 +1105,14 @@ def _check_arguments(
         )
         _check_list_elements(attribute, spec, texts)
         return texts
+    takes_value = spec.arguments is AttributeArguments.ONE_VALUE
     if len(attribute.args) != 1:
+        noun = "argument" if takes_value else "text argument"
         raise AglScopeError(
-            f"Attribute '{attribute.spelling}' takes exactly one text argument.",
-            span=attribute.span,
+            f"Attribute '{attribute.spelling}' takes exactly one {noun}.", span=attribute.span
         )
+    if takes_value:
+        return None
     folded = _fold_text(attribute, attribute.args[0], constants, scope_path)
     _check_text_pattern(attribute, spec, folded, attribute.span)
     return folded

@@ -327,7 +327,8 @@ fixed without running the program:
   root](modules.md#library-modules-and-cycles);
 - a `builtin var` default;
 - an [attribute argument](attributes.md#constant-arguments);
-- a [`@config`](attributes.md#config) value;
+- a [`@config`](attributes.md#config) value or a
+  [`@cases`](attributes.md#test-and-cases) array;
 - a [record field default](types.md#record-types).
 
 ```agl
@@ -362,8 +363,8 @@ the host settled on, including in a root `let` or `var` initializer.
 
 ### Folded positions
 
-An attribute argument, a `@config` value, a `builtin var` default, and a
-record field default are **folded**: their value is fixed before any binding
+An attribute argument, a `@config` value, a `@cases` array, a `builtin var`
+default, and a record field default are **folded**: their value is fixed before any binding
 initializes.
 
 - **No `var`.** A folded position never reads a `var` — a plain `var`, an

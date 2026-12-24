@@ -109,7 +109,7 @@ decides both what to fix and whether to stop; a fifth failed round raises
 | [Static warnings](warnings.md) | The warning catalog, levels, `@allow` regions, `@exempts`, host control |
 | [Modules](modules.md) | File-based module system: module identity, import forms, `use`, qualified access, re-exports and visibility, the prelude, cyclic imports, REPL imports |
 | [Named scopes](scopes.md) | Nestable declaration namespaces, qualifier paths, visibility, and `use` |
-| [Packages](packages.md) | Package module trees and identity, package-qualified paths, import visibility, programs as commands, params and qualified configuration keys, resources and companions |
+| [Packages](packages.md) | Package module trees and identity, test modules, package-qualified paths, import visibility, programs as commands, params and qualified configuration keys, resources and companions |
 | [Python FFI](ffi.md) | `extern def`, the companion Python file, value mapping across the boundary, callbacks, `ExternError`, companion state, the trace hook, `Decodable`-constrained type parameters |
 | [Host environment](host-environment.md) | The execution pipeline, agents, program arguments and value syntax, host parameters, engine settings and their precedence, tracing |
 | [Grammar](grammar.md) | The complete EBNF |

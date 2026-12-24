@@ -123,13 +123,16 @@ class AgentResponse:
     call_info: AgentCallInfo | None = None
 
 
+_NATIVE_ENVELOPE_INSTRUCTION = (
+    "Return the requested value in the result field of the response object."
+)
+
+
 def compose_initial_agent_prompt(request: AgentRequest) -> str:
     """Compose the initial prompt and its optional output-format instructions."""
     parts = [request.prompt]
     if request.native_output_schema is not None:
-        return "\n\n".join(
-            (*parts, "Return the requested value in the result field of the response object.")
-        )
+        return "\n\n".join((*parts, _NATIVE_ENVELOPE_INSTRUCTION))
     if request.output_contract is not None and request.output_contract.format_instructions:
         parts.append(request.output_contract.format_instructions)
     return "\n\n".join(parts)
@@ -151,12 +154,18 @@ def _validation_summary(errors: list[ValidationError]) -> str:
 def _compose_corrective_feedback(
     request: AgentRequest, *, include_previous_output: bool, include_intro: bool
 ) -> str:
-    """Compose corrective feedback with a sanitized validation summary."""
+    """Compose corrective feedback with a sanitized validation summary.
+
+    A native response schema is spelled out: the initial prompt left it to the agent CLI.
+    """
     parts = [f"Validation errors:\n{_validation_summary(request.validation_errors)}"]
     if include_intro:
         parts.insert(0, "Your previous response did not match the required output format.")
     if include_previous_output:
         parts.append(f"Previous response:\n{request.previous_invalid_output or ''}")
+    if request.native_output_schema is not None:
+        parts.append(_NATIVE_ENVELOPE_INSTRUCTION)
+        parts.append(f"JSON Schema:\n```json\n{request.native_output_schema}\n```")
     parts.append("Return only valid JSON matching the schema.")
     return "\n\n".join(parts)
 

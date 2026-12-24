@@ -8,16 +8,19 @@ from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlencode
 
-from agl import AglException, nominals, runtime
+from agl import AglException, array, nominals, runtime
 from agl import dict as agl_dict
 
+from agnette.agl.runtime.boundary import current_descriptors, encode_boundary_value
 from agnette.agl.runtime.host_fs import raise_fs_error
 from agnette.agl.runtime.serialize import dumps_exact
+from agnette.agl.runtime.test_context import EffectKind, companion_handler
 from agnette.core import http as core_http
 from agnette.core.parse import parse_positive_timeout
 from agnette.util.text import sentence_case
 
 Option = nominals.std.option.Option
+Pair = nominals.std.pair.Pair
 Headers = nominals.std.http.Headers
 Method = nominals.std.http.Method
 Auth = nominals.std.http.Auth
@@ -174,6 +177,40 @@ def _trace_failure(error_type: str, message: str, elapsed: float) -> None:
     )
 
 
+def _exchange(
+    session: core_http._Session, spec: core_http.RequestSpec, method: object, body_text: str | None
+) -> tuple[core_http.StreamedResponse, object, Decimal]:
+    """Perform *spec*, or have the running test's fake answer it.
+
+    Return the received response, its ``Method`` and its elapsed seconds.
+    """
+    tests = runtime.tests
+    handler = None if tests is None else companion_handler(tests, EffectKind.HTTP)
+    if tests is None or handler is None:
+        streamed = core_http.perform(session, spec)
+        return streamed, _response_method(streamed.method), Decimal(str(streamed.elapsed))
+    outgoing = core_http.outgoing(session, spec)
+    proxy = encode_boundary_value(handler, current_descriptors())
+    with tests.handling():
+        reply = proxy(
+            method,
+            spec.url,
+            array([Pair(first=name, second=value) for name, value in outgoing.params]),
+            Headers(entries=agl_dict(outgoing.headers)),
+            body_text or "",
+        )
+    streamed = core_http.receive_reply(
+        spec,
+        status=reply.status,
+        headers=_unwrap_headers(reply.headers),
+        text=reply.body,
+        url=reply.url,
+        cookies=dict(reply.cookies),
+        elapsed=float(reply.elapsed),
+    )
+    return streamed, reply.method, reply.elapsed
+
+
 def request(
     method_text: str,
     method: object,
@@ -239,7 +276,7 @@ def request(
 
     started = time.monotonic()
     try:
-        streamed = core_http.perform(session, spec)
+        streamed, response_method, elapsed = _exchange(session, spec, method, body_text)
     except core_http.TransportError as exc:
         nominal, _ = _TRANSPORT_ERRORS[exc.kind]
         _trace_failure(nominal.__name__, exc.message, time.monotonic() - started)
@@ -283,9 +320,9 @@ def request(
         headers=Headers(entries=agl_dict(streamed.headers)),
         body=streamed.text,
         url=streamed.url,
-        method=_response_method(streamed.method),
+        method=response_method,
         cookies=agl_dict(streamed.cookies),
-        elapsed=Decimal(str(streamed.elapsed)),
+        elapsed=elapsed,
     )
 
 

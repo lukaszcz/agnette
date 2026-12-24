@@ -1,0 +1,249 @@
+import std/agent::Agent
+import std/array
+import std/env::Environ
+import std/errors::Exception
+import std/exec::{ExecResult, exec}
+import std/fun::ignore
+import std/option::Option
+import std/os
+import std/path
+import std/path::path
+import std/sandbox::Sandbox
+import std/text
+import std/value
+export std/errors::{BlockedEffectError}
+
+@doc("A test assertion failed.")
+exception AssertionError extends Exception
+
+@doc("""
+  A function of this module or of `std/test-http` that needs a running test was called outside
+  `agm test`.
+""")
+exception OutsideTestError extends Exception
+
+@doc("The calls a fake received, in order of arrival, those of forked processes included.")
+@opaque
+record Calls[C]
+  log: text
+
+@doc("Return the number of calls.")
+def Calls::size[C](self) -> int = TestInternals::count(self.log)
+
+@doc("Return the calls.")
+def Calls::all[C](self) -> array[C] = TestInternals::entries(self.log)
+
+@doc("A prompt the code under test sent to an agent.")
+record AgentCall
+  agent: Agent
+  @doc("The prompt as sent: with its format instructions, or the follow-up of a retry.")
+  prompt: text
+  @doc("The session's id; empty for `std/agent::chat` and `Agent::chat`.")
+  session: text
+  @doc("The number of earlier replies to this request that could not be parsed.")
+  attempt: int
+  @doc("Whether this opens the agent's terminal UI, which ignores the reply.")
+  interactive: bool
+
+@doc("A shell command run by the code under test.")
+record ShellCall
+  command: text
+  @doc("The directory the command would run in.")
+  cwd: path
+  env: dict[text, text]
+  @doc("The idle timeout in seconds.")
+  timeout: Option[decimal]
+  sandbox: Option[Sandbox]
+
+@doc("""
+  Run the command in a real shell, faked or not, in its sandbox, and return its result.
+
+  A non-zero exit is part of the result; other failures raise `ExecError`, as those of `exec`
+  do. Raises `OutsideTestError` outside `agm test`.
+""")
+def ShellCall::run(self) -> ExecResult =
+  let timeout = self.timeout.map(fn(seconds) => "%{seconds}s")
+  TestInternals::suspended(
+    "shell",
+    fn() =>
+      exec(self.command, env = Environ(self.env), cwd = Some(self.cwd), timeout = timeout,
+        sandbox = self.sandbox))
+
+@doc("Raise `AssertionError` with `message` unless `condition` holds.")
+def assert(condition: bool, message: text = "Assertion failed") -> unit =
+  if not condition =>
+    raise AssertionError(message = message)
+
+scope TestInternals
+  @doc("Fake effects of `kind` with `handler` until the test ends.")
+  extern def install[H](kind: text, handler: H) -> unit
+
+  @doc("Perform effects of `kind` for real until the test ends.")
+  extern def allow(kind: text) -> unit
+
+  @extern-name("new_log")
+  @doc("Create the empty log of one fake.")
+  extern def new-log[C]() -> Calls[C]
+
+  @doc("Append `call` to `log` and return its index.")
+  extern def append[C](log: text, call: C) -> int
+
+  @doc("Return the number of calls of `log`.")
+  extern def count(log: text) -> int
+
+  @doc("Return the calls of `log`.")
+  extern def entries[C](log: text) -> array[C]
+
+  @doc("Run `action` with the fake of and the permission for `kind` effects suspended.")
+  extern def suspended[T](kind: text, action: () -> T) -> T
+
+  @doc("Return the reply of `replies` for the call at `index`.")
+  def scripted[R](replies: array[R], index: int) -> R =
+    if index >= replies.size() =>
+      raise AssertionError(message = "No reply left: the script has %{replies.size()}")
+    replies[index]
+
+  @doc("Record an agent call and answer it with `reply`, given the call and its index.")
+  def call-agent(log: text, reply: (AgentCall, int) -> text, agent: Agent, prompt: text,
+      session: text, attempt: int, interactive: bool) -> text =
+    let call = AgentCall(agent, prompt, session, attempt, interactive)
+    reply(call, append(log, call))
+
+  @doc("Record a shell command and answer it with `reply`, given the command and its index.")
+  def call-shell(log: text, reply: (ShellCall, int) -> ExecResult, command: text,
+      cwd: Option[path], env: dict[text, text], timeout: Option[decimal],
+      sandbox: Option[Sandbox]) -> ExecResult =
+    let directory = case cwd of
+      | Some(value) =>
+        if std/path::is-absolute(value) => value
+        else => std/path::join([std/os::cwd(), value])
+      | None => std/os::cwd()
+    let call = ShellCall(command, directory, env, timeout, sandbox)
+    reply(call, append(log, call))
+
+  @doc("Fake agents with `reply` and return the calls.")
+  def fake-agents(reply: (AgentCall, int) -> text) -> Calls[AgentCall] =
+    let calls = new-log::[AgentCall]()
+    install("agent", call-agent(calls.log, reply, ?, ?, ?, ?, ?))
+    calls
+
+  @doc("Fake the shell with `reply` and return the calls.")
+  def fake-shell(reply: (ShellCall, int) -> ExecResult) -> Calls[ShellCall] =
+    let calls = new-log::[ShellCall]()
+    install("shell", call-shell(calls.log, reply, ?, ?, ?, ?, ?))
+    calls
+
+  @doc("Prefix every line with `marker`.")
+  def marked(marker: text, lines: array[text]) -> array[text] =
+    lines.map(fn(line) => "%{marker}%{line}")
+
+  @doc("Render the lines of both sides, marking those outside their common start and end.")
+  def line-diff(expected: array[text], actual: array[text]) -> text =
+    let shorter = if expected.size() < actual.size() => expected.size() else => actual.size()
+    var leading = 0
+    while leading < shorter and expected[leading] == actual[leading] do
+      leading := leading + 1
+    var trailing = 0
+    while trailing < shorter - leading
+        and expected[expected.size() - 1 - trailing] == actual[actual.size() - 1 - trailing] do
+      trailing := trailing + 1
+    std/text::join(
+      marked("  ", expected.take(leading))
+        .concat(marked("- ", expected.slice(leading, expected.size() - trailing)))
+        .concat(marked("+ ", actual.slice(leading, actual.size() - trailing)))
+        .concat(marked("  ", expected.drop(expected.size() - trailing))),
+      "\n")
+
+  @doc("Describe two unequal rendered values.")
+  def difference(actual: text, expected: text) -> text =
+    let actual-lines = actual.lines()
+    let expected-lines = expected.lines()
+    if actual-lines.size() > 1 or expected-lines.size() > 1 =>
+      "Values differ (- expected, + actual):\n%{line-diff(expected-lines, actual-lines)}"
+    else =>
+      "Values differ:\n  expected: %{expected}\n  actual: %{actual}"
+
+  @doc("Return the exception `action` raises, if any, letting `AssertionError` through.")
+  def exception-of[T](action: () -> T) -> Option[Exception] =
+    try
+      ignore(action())
+      None
+    catch AssertionError =>
+      raise
+    catch _ as e =>
+      Some(e)
+end TestInternals
+
+@doc("""
+  Raise `AssertionError` unless `actual` equals `expected`, showing both.
+
+  Values rendered on several lines are compared line by line. A text renders quoted
+  on one line.
+""")
+def assert-eq[T]{Eq[T]}(actual: T, expected: T) -> unit =
+  if actual != expected =>
+    raise AssertionError(message = TestInternals::difference(render(actual), render(expected)))
+
+@doc("""
+  Return the exception that `action` raises.
+
+  Raises `AssertionError` if `action` returns. An `AssertionError` that `action` raises
+  is not returned but propagates.
+""")
+def raised[T](action: () -> T) -> Exception =
+  case TestInternals::exception-of(action) of
+    | Some(value) => value
+    | None => raise AssertionError(message = "Expected an exception, but the action returned")
+
+@doc("""
+  Answer every agent call with `handler` for the rest of the test, and return the calls.
+
+  Replaces any earlier agent fake or permission, but a session opened real stays real. Replies
+  are decoded and retried as an agent's are, and an exception `handler` raises is that of the
+  call. While `handler` runs, shell commands are real, and agents and HTTP are blocked. Raises
+  `OutsideTestError` outside `agm test`.
+""")
+def fake-agent(handler: AgentCall -> text) -> Calls[AgentCall] =
+  TestInternals::fake-agents(fn(call, _) => handler(call))
+
+@doc("""
+  Answer the agent calls of the rest of the test with `replies`, one each in order, and
+  return the calls.
+
+  Replaces any earlier agent fake or permission, as `fake-agent` does. A retry after an
+  unparsable reply takes the next reply. A call beyond the last one raises `AssertionError`.
+  Raises `OutsideTestError` outside `agm test`.
+""")
+def script-agent(replies: array[text]) -> Calls[AgentCall] =
+  TestInternals::fake-agents(fn(_, index) => TestInternals::scripted(replies, index))
+
+@doc("""
+  Answer every shell command with `handler` for the rest of the test, and return the calls.
+
+  Replaces any earlier shell fake. A result is treated as a real command's: its exit status,
+  output and timeout included. An exception `handler` raises is that of the command. While
+  `handler` runs, commands are real, and agents and HTTP are blocked. Raises
+  `OutsideTestError` outside `agm test`.
+""")
+def fake-exec(handler: ShellCall -> ExecResult) -> Calls[ShellCall] =
+  TestInternals::fake-shell(fn(call, _) => handler(call))
+
+@doc("""
+  Answer the shell commands of the rest of the test with `results`, one each in order, and
+  return the calls.
+
+  Replaces any earlier shell fake. A command beyond the last result raises `AssertionError`.
+  Raises `OutsideTestError` outside `agm test`.
+""")
+def script-exec(results: array[ExecResult]) -> Calls[ShellCall] =
+  TestInternals::fake-shell(fn(_, index) => TestInternals::scripted(results, index))
+
+@doc("""
+  Let the agent calls of the rest of the test reach real agents, replacing any fake.
+
+  The host's agent and sandbox configuration then applies to them. A session stays real or
+  fake as it was opened: one opened before this call raises `BlockedEffectError`, unless a
+  fake answers it. Within a handler, this takes effect once the handler returns. Raises
+  `OutsideTestError` outside `agm test`.
+""")
+def allow-real-agents() -> unit = TestInternals::allow("agent")

@@ -2,27 +2,39 @@
 
 Eval-free: the host forks a child that runs a callable returning bytes and transports what
 the child delivers; it knows nothing about AgL values. A child never returns into the
-caller's stack: every path ends in ``os._exit`` or a re-raised signal.
+caller's stack: every path ends in ``os._exit`` or a re-raised signal. The pipe a child
+delivers on belongs to its process, not to a host: a fork by any host closes it in the new
+child, so it stays open only as long as the process that owns it.
 
 A child delivers one framed record on a private pipe (tag, length, body), so a truncated
 record is detectable; a complete record wins over the exit status. A child closes its pipe
-only by exiting, so EOF is followed by a reaping. Waiting drains the pipes of all attached
-children, so a child blocked on a full pipe never stalls behind another wait. Signals are
-held wherever a descriptor or child changes owner (the fork and attach, detach, the final kill)
-and throughout a wait but for its blocking calls (:func:`signal_wakeup`): an interrupt then
-propagates promptly, from a blocking call only, and never parts a read from its chunk or a
-reaping from its status. Completion predicates avoid generators: short-circuit finalization
-can swallow signal-handler exceptions.
+only by exiting, so EOF is followed by a reaping. A descendant forked without exec (by a
+companion) can hold the pipe past the child's exit, so waits also look for children that have
+exited, whose pipe then holds all they wrote. Waiting drains the pipes
+of all attached children, so a child blocked on a full pipe never stalls behind another wait.
+Signals are held wherever a descriptor or child changes owner (the fork and attach, detach, the
+final kill) and throughout a wait but for its blocking calls (:func:`signal_wakeup`): an
+interrupt then propagates promptly, from a blocking call only, and never parts a read from its
+chunk or a reaping from its status. Completion predicates avoid generators: short-circuit
+finalization can swallow signal-handler exceptions.
 
-*Lifetime.* Terminating processes sends SIGTERM to each child and its group, keeps draining
-and reaping until one shared deadline, then SIGKILLs the stragglers; an interrupt meanwhile
-SIGKILLs at once. That kill is owned by a generator, so it runs even if CPython skips the
-terminating frame's handlers. Process groups remain targets after their leaders are reaped.
+*Lifetime.* Terminating processes sends SIGTERM to each child and its group and sets one
+shared deadline, after which whichever wait is running SIGKILLs the stragglers.
+:meth:`ProcessHost.start_termination` returns at once; the other terminations wait until then,
+and an interrupt of their wait SIGKILLs at once. That kill is owned by a generator, so it runs
+even if CPython skips the terminating frame's handlers. Process groups remain targets after
+their leaders are reaped.
 :meth:`ProcessHost.scope` terminates the processes forked inside it when
 left by an exception, and :meth:`ProcessHost.end` settles or terminates all of them. A child
-tears down the same way before it exits, with half its parent's grace period, so it ends its
-own processes within the deadline its parent gives it. Only a SIGKILL that arrives at once (a
-second interrupt, or after the whole grace period) can orphan a child's descendants.
+tears down the same way before it exits, with half its parent's grace period.
+
+Once terminated, a child also bounds its waits for ending other subprocesses
+(:func:`end_subprocesses_by`). While processes of its hosts are owed their part, the bound is a
+quarter of its parent's grace period. Otherwise it is seven eighths, which also caps its own
+terminations. The grace period is a budget, and only terminations and stops of subprocesses are
+bounded by it. Cleanup that outlasts it (several terminations in turn, or a ``finally`` that
+runs a long command or waits for a fork) is killed and can orphan descendants, as can a second
+interrupt.
 
 *Participants* extend the fork with other services' state (see :class:`ForkParticipant`).
 """
@@ -42,8 +54,9 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from types import FrameType
-from typing import ClassVar, NamedTuple, NoReturn, TypeAlias
+from typing import ClassVar, NamedTuple, NoReturn, TypeAlias, overload
 from uuid import uuid4
+from weakref import WeakSet
 
 from agnette.agl.artifact_storage import finish_prune
 from agnette.agl.runtime.process_records import (
@@ -57,10 +70,9 @@ from agnette.agl.runtime.process_records import (
 )
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 from agnette.core.fs import write_all
-from agnette.core.process import kill_group
+from agnette.core.process import end_subprocesses_by, kill_group
 from agnette.core.signals import (
     SignalMask,
-    SignalWakeup,
     handled_signals,
     held_signals,
     signal_wakeup,
@@ -88,8 +100,32 @@ _UNEXPECTED_EXIT = 70
 _TERMINATING = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # Seconds between SIGTERM and SIGKILL when terminating processes.
 TERMINATION_GRACE = 10.0
-# Group members can exit without writing to an attached outcome pipe.
-_GROUP_POLL_INTERVAL = 0.05
+# A forked process's grace period, as a share of its parent's.
+_CHILD_SHARE = 0.5
+# Shares of its parent's grace period in which a terminated process ends other subprocesses:
+# while its hosts' processes are owed their part, and in all.
+_OWED_SHARE = 1 / 4
+_FINAL_SHARE = 7 / 8
+# How often a wait looks for what no pipe reports: the exit of a group member, or of a child whose
+# pipe a descendant holds.
+_RECHECK_INTERVAL = 0.05
+# The grace period of this process's hosts, unless given one: a child's share of its parent's.
+_process_grace = TERMINATION_GRACE
+# The write end of the pipe this process delivers its record on, if a host forked it.
+_outcome_fd: int | None = None
+
+
+class _Termination(NamedTuple):
+    """When a forked process was terminated, and its parent's grace period."""
+
+    at: float
+    parent_grace: float
+
+
+# Set from a forked process's terminating signal until its callable has survived it.
+_termination: _Termination | None = None
+# The hosts that forked in this process: a terminated process's runs share one time budget.
+_forking_hosts: WeakSet[ProcessHost] = WeakSet()
 
 
 class ProcessHostError(Exception):
@@ -205,7 +241,8 @@ def _leave(exit_code: int, number: int | None) -> NoReturn:
 
 @dataclass(slots=True)
 class _Entry:
-    """An attached child: running until its pipe reaches EOF, then holding its outcome.
+    """An attached child: running until reaped (at its pipe's EOF, or once seen to have
+    exited), then holding its outcome.
 
     ``fd`` is ``-1`` once closed. A child at EOF that is not yet reaped keeps ``result``
     ``None`` until a wait completes it, so an interrupt can strike between the two steps.
@@ -225,6 +262,8 @@ class _Entry:
     decoded: object = None
     has_decoded: bool = False
     group_pending: bool = True
+    # When it was reaped (``time.monotonic``).
+    reaped_at: float = 0.0
 
     @property
     def done(self) -> bool:
@@ -243,6 +282,32 @@ def _signal(entry: _Entry, number: int = signal.SIGKILL) -> None:
                 os.kill(entry.pid, number)
     if entry.group_pending:
         entry.group_pending = kill_group(entry.pid, number) and number != signal.SIGKILL
+
+
+def _await_exit(entry: _Entry) -> None:
+    """Block until *entry*'s unreaped child has exited; it stays unreaped."""
+    os.waitid(os.P_PID, entry.pid, os.WEXITED | os.WNOWAIT)
+
+
+def _read_chunk(entry: _Entry) -> bool:
+    """Read once from *entry*'s pipe into its buffer; ``False`` at EOF."""
+    chunk = os.read(entry.fd, _READ_CHUNK)
+    entry.buffer += chunk
+    return bool(chunk)
+
+
+def _drain(entry: _Entry) -> None:
+    """Read what *entry*'s pipe holds now into its buffer, if it is open."""
+    if entry.fd >= 0:
+        poller = select.poll()
+        poller.register(entry.fd, select.POLLIN)
+        while poller.poll(0) and _read_chunk(entry):
+            pass
+
+
+def _has_exited(pid: int) -> bool:
+    """Whether the unreaped child *pid* has exited; it stays unreaped."""
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 
 
 def _group_exists(entry: _Entry) -> bool:
@@ -277,13 +342,36 @@ def _exit_hooks(entered: Sequence[_Prepared], disposition: Disposition) -> None:
     )
 
 
+def _final_deadline() -> float | None:
+    """By when a terminated process must be done ending processes and subprocesses."""
+    if _termination is None:
+        return None
+    return _termination.at + _FINAL_SHARE * _termination.parent_grace
+
+
+def _bound_subprocess_waits() -> None:
+    """Bound a terminated process's waits for its subprocesses other than hosts' processes."""
+    if _termination is None:
+        return
+    owed = any(host._has_processes() for host in list(_forking_hosts))
+    share = _OWED_SHARE if owed else _FINAL_SHARE
+    end_subprocesses_by(_termination.at + share * _termination.parent_grace)
+
+
+def _forget_termination() -> None:
+    global _termination
+    _termination = None
+    end_subprocesses_by(None)
+
+
 class ProcessHost:
     """Forks children and transports their outcomes, for one host session.
 
     Not thread-safe. A forked child gets an empty process table: handles of its parent
     are foreign to it. Outcome types and the disposition enum are class attributes, reached
     through the host a companion holds. *grace* is the seconds between SIGTERM and SIGKILL when
-    terminating processes (halved in each forked child). *reporter*, if given, is called with
+    terminating processes (halved in each forked child, there also for new hosts); by default,
+    this process's own. *reporter*, if given, is called with
     the one-line problem text of each outcome :meth:`end` reports, after its stderr warning.
     *locator*, if given, names the code forking a process (``path:line:col``, or ``None`` if
     unknown); the warning names a process by that site, else by its pid.
@@ -297,20 +385,20 @@ class ProcessHost:
     def __init__(
         self,
         *,
-        grace: float = TERMINATION_GRACE,
+        grace: float | None = None,
         reporter: Callable[[ProcessInfo, str], None] | None = None,
         locator: Callable[[], str | None] = lambda: None,
     ) -> None:
-        self._grace = grace
+        self._grace = _process_grace if grace is None else grace
         self._locator = locator
         self._participants: list[Callable[[ForkRequest], _Prepared]] = []
         self._entries: dict[str, _Entry] = {}
         # The entries not reaped yet: a wait visits these only, however many have finished.
         self._unfinished: dict[str, _Entry] = {}
+        # Entries sent SIGTERM, each with the time at which a wait SIGKILLs what remains.
+        self._terminating: dict[str, tuple[_Entry, float]] = {}
         self._detached: list[int] = []
         self._reporter = reporter
-        # In a child: the write end of the pipe it delivers its record on.
-        self._outcome_fd: int | None = None
         # In a child: the last terminating signal received, while its interrupt is in flight.
         self._received_signal: int | None = None
         # In a child: set once it is past the last point where an interrupt may unwind it.
@@ -402,6 +490,7 @@ class ProcessHost:
             entry = _Entry(uuid4().hex, pid, read_fd, label)
             self._entries[entry.id] = entry
             self._unfinished[entry.id] = entry
+            _forking_hosts.add(self)
             try:
                 os.close(write_fd)
                 try:
@@ -422,6 +511,7 @@ class ProcessHost:
         """Kill *entry*'s child and its process group, reap it, and forget it."""
         del self._entries[entry.id]
         del self._unfinished[entry.id]
+        self._terminating.pop(entry.id, None)
         _signal(entry)
         _close_pipe(entry)
         os.waitpid(entry.pid, 0)
@@ -478,6 +568,7 @@ class ProcessHost:
         # First, while signals are held: an interrupt of the child must never find its
         # parent's processes in the table.
         self._enter_child_table(read_fd, write_fd)
+        _forget_termination()
         self._received_signal = None
         # The parent's wakeup pipe is not the child's to write to.
         signal.set_wakeup_fd(-1)
@@ -519,6 +610,8 @@ class ProcessHost:
             record = None
             end, disposition = _ChildEnd(_UNEXPECTED_EXIT, None), Disposition.TERMINATE
         # An interrupt the callable survived is over.
+        if record is not None:
+            _forget_termination()
         self._received_signal = None
         try:
             self._teardown(entered, disposition)
@@ -550,22 +643,31 @@ class ProcessHost:
         The grace period halves, so the child terminates its own processes within the
         deadline its parent gives it.
         """
-        self._grace /= 2
+        global _process_grace
+        self._grace *= _CHILD_SHARE
+        _process_grace = self._grace
         inherited = list(self._entries.values())
         self._entries.clear()
         self._unfinished.clear()
+        self._terminating.clear()
+        _forking_hosts.clear()
         self._detached.clear()
         for entry in inherited:
             _close_pipe(entry)
         os.close(read_fd)
-        if self._outcome_fd is not None:
-            os.close(self._outcome_fd)
-        self._outcome_fd = write_fd
+        global _outcome_fd
+        if _outcome_fd is not None:
+            os.close(_outcome_fd)
+        _outcome_fd = write_fd
 
     def _on_terminate(self, number: int, frame: FrameType | None) -> None:
         if self._leaving:
             _leave(128 + number, number)
         self._received_signal = number
+        global _termination
+        if _termination is None:
+            _termination = _Termination(time.monotonic(), self._grace / _CHILD_SHARE)
+            _bound_subprocess_waits()
         raise KeyboardInterrupt
 
     # -- waiting ------------------------------------------------------------
@@ -574,16 +676,24 @@ class ProcessHost:
         """Block until process *id* has finished."""
         self.settle_any([id])
 
-    def settle_any(self, ids: Sequence[str]) -> int:
+    @overload
+    def settle_any(self, ids: Sequence[str]) -> int: ...
+
+    @overload
+    def settle_any(self, ids: Sequence[str], deadline: float | None) -> int | None: ...
+
+    def settle_any(self, ids: Sequence[str], deadline: float | None = None) -> int | None:
         """Block until one of *ids* has finished; return the lowest finished index.
 
-        Outcomes are not consumed. Raises :class:`ProcessHostError` for no ids.
+        With a *deadline* (``time.monotonic`` seconds), return ``None`` if it passes first;
+        a process that has finished by then still counts. Outcomes are not consumed. Raises
+        :class:`ProcessHostError` for no ids.
         """
         self._reap_detached()
         if not ids:
             raise ProcessHostError("settle_any needs at least one process")
         entries = [self._entry(id) for id in ids]
-        finished_index = 0
+        finished_index: int | None = None
 
         def finished() -> bool:
             nonlocal finished_index
@@ -593,7 +703,7 @@ class ProcessHost:
                     return True
             return False
 
-        self._pump(finished)
+        self._pump(finished, deadline)
         return finished_index
 
     def outcome(self, id: str) -> Outcome:
@@ -631,6 +741,7 @@ class ProcessHost:
             _close_pipe(entry)
             del self._entries[id]
             self._unfinished.pop(id, None)
+            self._terminating.pop(id, None)
 
     # -- termination, scopes, session end -----------------------------------
 
@@ -647,6 +758,26 @@ class ProcessHost:
         self._terminate(entries)
         for entry in entries:
             entry.consumed = True
+
+    def start_termination(self, *ids: str) -> None:
+        """:meth:`terminate` *ids* without waiting for them.
+
+        SIGTERM goes out now; SIGKILL goes to what remains after the grace period, from
+        whichever later wait of this host is running then. :meth:`terminate` and :meth:`end`
+        wait for the termination to be over, keeping its deadline. Detaching a process first
+        abandons its termination.
+        """
+        self._reap_detached()
+        entries = [self._entry(id) for id in ids]
+        with held_signals():
+            self._signal_termination(entries)
+            for entry in entries:
+                entry.consumed = True
+
+    def reaped_at(self, id: str) -> float:
+        """Block until process *id* has finished; return when it was reaped (``time.monotonic``)."""
+        self.settle(id)
+        return self._entries[id].reaped_at
 
     @contextmanager
     def scope(self) -> Iterator[None]:
@@ -704,6 +835,13 @@ class ProcessHost:
             self._terminate(targets())
             raise
 
+    def _has_processes(self) -> bool:
+        """Whether anything is left of the attached processes."""
+        for entry in list(self._entries.values()):
+            if not entry.done or _group_exists(entry):
+                return True
+        return False
+
     @staticmethod
     def _all_done(entries: Sequence[_Entry], *, groups: bool = False) -> Callable[[], bool]:
         def done() -> bool:
@@ -723,24 +861,56 @@ class ProcessHost:
         the remaining ones are killed and reaped, and it propagates. The kill is owned by a
         generator: it runs even when CPython skips this frame's handlers.
         """
-        with cleanup_on_failure(functools.partial(self._kill, entries), label="process kill"):
-            targets = [entry for entry in entries if not entry.done or _group_exists(entry)]
-            done = self._all_done(targets, groups=True)
-            for entry in targets:
+        try:
+            with cleanup_on_failure(functools.partial(self._kill, entries), label="process kill"):
+                targets = self._signal_termination(entries)
+                self._pump(self._all_done(targets, groups=True))
+        finally:
+            # What was owed to them may be free now.
+            _bound_subprocess_waits()
+
+    def _signal_termination(self, entries: Sequence[_Entry]) -> list[_Entry]:
+        """Send SIGTERM once to what is left of *entries*, under one new deadline; return that."""
+        targets = [entry for entry in entries if not entry.done or _group_exists(entry)]
+        deadline = time.monotonic() + self._grace
+        for entry in targets:
+            if entry.id not in self._terminating:
+                self._terminating[entry.id] = (entry, deadline)
                 _signal(entry, signal.SIGTERM)
-            self._pump(done, time.monotonic() + self._grace)
-        if not done():
-            self._kill(targets)
+        return targets
+
+    def _kill_overdue(self) -> None:
+        """Kill the terminating processes past their deadline; forget those that are over.
+
+        A terminated process's own deadline (:func:`_final_deadline`) caps theirs.
+        """
+        now = time.monotonic()
+        final = _final_deadline()
+        overdue = []
+        for id, (entry, deadline) in list(self._terminating.items()):
+            over = entry.done and not _group_exists(entry)
+            if over or (deadline if final is None else min(deadline, final)) <= now:
+                del self._terminating[id]
+                if not over:
+                    overdue.append(entry)
+        self._kill(overdue)
 
     def _kill(self, targets: Sequence[_Entry]) -> None:
         """SIGKILL pending groups and unreaped children, then reap the children.
 
-        Signals are held: SIGKILL ends the wait, and a pending interrupt then propagates.
+        Each child's exit is awaited, not its pipe's EOF, which a descendant outside the group
+        can postpone indefinitely; what the pipe holds by then is all the child wrote.
+        Signals are held: SIGKILL ends the waits, and a pending interrupt then propagates.
         """
         with held_signals():
             for entry in targets:
                 _signal(entry)
-            self._pump(self._all_done(targets))
+            for entry in targets:
+                if entry.done:
+                    continue
+                _await_exit(entry)
+                _drain(entry)
+                self._reap(entry)
 
     def _entry(self, id: str) -> _Entry:
         try:
@@ -751,8 +921,9 @@ class ProcessHost:
     def _pump(self, done: Callable[[], bool], deadline: float | None = None) -> None:
         """Read the pipes of all running children until *done*; an interrupt propagates.
 
-        With a *deadline* (``time.monotonic`` seconds), it also returns when that has passed.
-        Bounded polls recheck groups whose members have no attached outcome pipe.
+        With a *deadline* (``time.monotonic`` seconds), it also returns when that has passed,
+        after reaping the children that have exited by then. Terminating processes past their
+        deadline are killed meanwhile. Bounded polls recheck for exits that no pipe reports.
 
         Signals are taken only in the wait's blocking calls (see :func:`signal_wakeup`), where
         any of them wakes it, so a Python handler that raises interrupts the wait at once and
@@ -765,35 +936,51 @@ class ProcessHost:
             for entry in list(self._unfinished.values()):
                 if entry.fd < 0:
                     # At EOF, but an interrupt cut its reaping short.
-                    self._reap(entry, wakeup)
+                    self._reap(entry, wakeup.unheld)
             running = {entry.fd: entry for entry in self._unfinished.values()}
             poller = select.poll()
             for fd in running:
                 poller.register(fd, select.POLLIN)
-            while not done() and (deadline is None or time.monotonic() < deadline):
-                poll_deadline = deadline
-                if deadline is not None:
-                    poll_deadline = min(deadline, time.monotonic() + _GROUP_POLL_INTERVAL)
-                ready = wakeup.poll(poller, poll_deadline)
-                for fd in ready or ():
-                    entry = running[fd]
-                    chunk = os.read(fd, _READ_CHUNK)
-                    if chunk:
-                        entry.buffer += chunk
-                    else:
-                        poller.unregister(fd)
-                        del running[fd]
-                        self._reap(entry, wakeup)
+            while True:
+                self._kill_overdue()
+                for fd in [fd for fd, entry in running.items() if entry.done]:
+                    poller.unregister(fd)
+                    del running[fd]
+                if done():
+                    break
+                now = time.monotonic()
+                expired = deadline is not None and now >= deadline
+                ready: list[int] = []
+                if not expired:
+                    recheck = now + _RECHECK_INTERVAL
+                    ready = (
+                        wakeup.poll(poller, recheck if deadline is None else min(deadline, recheck))
+                        or []
+                    )
+                finished = [fd for fd in ready if not _read_chunk(running[fd])]
+                if not ready:
+                    finished = [fd for fd, entry in running.items() if _has_exited(entry.pid)]
+                    if expired and not finished:
+                        break
+                    for fd in finished:
+                        _drain(running[fd])
+                for fd in finished:
+                    entry = running.pop(fd)
+                    poller.unregister(fd)
+                    self._reap(entry, wakeup.unheld)
 
-    def _reap(self, entry: _Entry, wakeup: SignalWakeup) -> None:
-        """Reap *entry*'s child at EOF (the child closes its pipe only by exiting).
+    def _reap(
+        self, entry: _Entry, unheld: Callable[[Callable[[], None]], None] = lambda wait: wait()
+    ) -> None:
+        """Close *entry*'s pipe and reap its child, which is exiting or has exited.
 
-        Only the wait for the exit, which consumes no status, takes signals; an interrupt
-        there leaves the entry completable.
+        Only the wait for the exit, which consumes no status, runs through *unheld*; an
+        interrupt there leaves the entry completable.
         """
         _close_pipe(entry)
-        wakeup.unheld(functools.partial(os.waitid, os.P_PID, entry.pid, os.WEXITED | os.WNOWAIT))
+        unheld(functools.partial(_await_exit, entry))
         _, status = os.waitpid(entry.pid, 0)
+        entry.reaped_at = time.monotonic()
         entry.result = classify(entry.buffer, status)
         del self._unfinished[entry.id]
         entry.buffer.clear()

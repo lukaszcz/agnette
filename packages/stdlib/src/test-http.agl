@@ -1,0 +1,55 @@
+import std/http::{Headers, Method, Response}
+import std/fun::ignore
+import std/pair::Pair
+import std/test::{Calls, TestInternals}
+
+@doc("""
+  An HTTP request made by the code under test, as it would be sent.
+
+  The headers the transport adds itself (`user-agent`, `accept`, `accept-encoding`, `connection`,
+  `content-length`, `host`) are absent.
+""")
+record HttpCall
+  method: Method
+  @doc("The URL as requested.")
+  url: text
+  @doc("The query pairs in order: the URL's own, then those of `query`.")
+  params: array[Pair[text, text]]
+  @doc("""
+    The request's headers, with lowercase names, including `content-type`, `authorization` and
+    `cookie` when sent.
+  """)
+  headers: Headers
+  @doc("The encoded body, empty when there is none.")
+  body: text
+
+scope HttpInternals
+  @doc("Answer a request with `handler`, recording it.")
+  def call-http(log: text, handler: HttpCall -> Response, method: Method, url: text,
+      params: array[Pair[text, text]], headers: Headers, body: text) -> Response =
+    let call = HttpCall(method, url, params, headers, body)
+    TestInternals::append(log, call) |> ignore
+    handler(call)
+end HttpInternals
+
+@doc("""
+  Answer every `std/http` request with `handler` for the rest of the test, and return the calls.
+
+  Replaces any earlier HTTP fake or permission. The handler's response is the final one:
+  redirects are not followed. It is received as the request's `receive` mode says, as a real
+  one is, and an exception `handler` raises is that of the request. Agents and HTTP are blocked
+  while `handler` runs, and shell commands are real. Raises `OutsideTestError` outside
+  `agm test`.
+""")
+def fake-http(handler: HttpCall -> Response) -> Calls[HttpCall] =
+  let calls = TestInternals::new-log::[HttpCall]()
+  TestInternals::install("http", HttpInternals::call-http(calls.log, handler, ?, ?, ?, ?, ?))
+  calls
+
+@doc("""
+  Send the `std/http` requests of the rest of the test for real, replacing any fake.
+
+  Within a handler, this takes effect once the handler returns. Raises `OutsideTestError`
+  outside `agm test`.
+""")
+def allow-real-http() -> unit = TestInternals::allow("http")

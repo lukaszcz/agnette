@@ -33,6 +33,11 @@ def none_value(*, nominals: BuiltinNominals, declared: bool = False) -> RecordVa
     return RecordValue(nominal=_member(nominals, "None", declared=declared), fields={})
 
 
+def optional_value(value: Value | None, *, nominals: BuiltinNominals) -> RecordValue:
+    """Build the ``Option`` member record of *value*: ``None`` for ``None``, else ``Some``."""
+    return none_value(nominals=nominals) if value is None else some_value(value, nominals=nominals)
+
+
 def option_text(value: RecordValue, *, nominals: BuiltinNominals) -> str | None:
     """Return the text an ``Option[text]`` member record carries, or ``None``."""
     if resolve_standard_member_name(value.nominal, "Option", ("Some",), nominals) is None:

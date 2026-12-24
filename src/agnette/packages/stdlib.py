@@ -359,7 +359,7 @@ def _anchoring_std_checkout(anchor: Path, store: PackageStore) -> Path | None:
     """Return the development ``std`` checkout whose modules contain *anchor*.
 
     *anchor* is a file being compiled or a working directory. It selects a
-    checkout only from inside that checkout's own module tree, so an unrelated
+    checkout only from inside that checkout's own module or test tree, so an unrelated
     package that happens to be named ``std`` stays inert for the files beside
     it: a standard-library module resolves the library it belongs to, and
     nothing else does.

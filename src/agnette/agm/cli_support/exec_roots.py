@@ -128,7 +128,7 @@ def _mounted_stdlib_package(
     stdlib root.) A root without a readable ``std`` manifest, such as a synthetic
     override tree, is not a package and is not mounted.
 
-    Mounting is scoped to an entry inside the package's module tree, so an
+    Mounting is scoped to an entry inside the package's module or test tree, so an
     invocation that is not compiling a standard-library module keeps exactly
     the package selection it would have had. The root is already the stdlib
     root, so it stays a single root either way.
@@ -146,6 +146,35 @@ def _mounted_stdlib_package(
     return candidate if owning_package(entry_path, (candidate,)) is not None else None
 
 
+def try_effective_exec_roots(
+    *,
+    entry_path: Path | None,
+    module_paths: list[str],
+    cwd: Path,
+    home: Path,
+    proj_dir: Path | None,
+) -> ExecRoots | str:
+    """Build the effective module roots, or say why the configuration is invalid.
+
+    Same parameters as :func:`effective_exec_roots`. Returns, instead of raising,
+    the message of a ``ConfigKeyError``, ``StdlibResolutionError`` or ``ValueError``
+    (a config file, key, ``-I`` root, package, or standard-library failure, each
+    naming its own cause). Reports nothing.
+    """
+    try:
+        return effective_exec_roots(
+            entry_path=entry_path,
+            module_paths=module_paths,
+            cwd=cwd,
+            home=home,
+            proj_dir=proj_dir,
+        )
+    except ConfigKeyError as exc:
+        return config_key_error_message(exc)
+    except (StdlibResolutionError, ValueError) as exc:
+        return str(exc)
+
+
 def effective_exec_roots_or_none(
     *,
     entry_path: Path | None,
@@ -157,27 +186,22 @@ def effective_exec_roots_or_none(
     """Build the effective module roots, reporting an invalid configuration.
 
     Same parameters as :func:`effective_exec_roots`. Prints each configured-root
-    warning. Catches ``StdlibResolutionError``/``ValueError`` (a config file, key,
-    ``-I`` root, package, or standard-library failure, each naming its own cause),
-    prints it as one ``error:`` line to stderr, and returns ``None`` instead of
-    raising — so every caller of this helper reports the same message the same way.
+    warning, or the failure of :func:`try_effective_exec_roots` as one ``error:``
+    line to stderr, returning ``None`` — so every caller of this helper reports
+    the same message the same way.
     """
-    try:
-        exec_roots = effective_exec_roots(
-            entry_path=entry_path,
-            module_paths=module_paths,
-            cwd=cwd,
-            home=home,
-            proj_dir=proj_dir,
-        )
-    except ConfigKeyError as exc:
-        print(f"error: {config_key_error_message(exc)}", file=sys.stderr)
-    except (StdlibResolutionError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-    else:
-        print_warnings(exec_roots.warnings)
-        return exec_roots
-    return None
+    exec_roots = try_effective_exec_roots(
+        entry_path=entry_path,
+        module_paths=module_paths,
+        cwd=cwd,
+        home=home,
+        proj_dir=proj_dir,
+    )
+    if isinstance(exec_roots, str):
+        print(f"error: {exec_roots}", file=sys.stderr)
+        return None
+    print_warnings(exec_roots.warnings)
+    return exec_roots
 
 
 def print_warnings(warnings: tuple[str, ...]) -> None:

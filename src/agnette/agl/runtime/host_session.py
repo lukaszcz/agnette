@@ -5,13 +5,16 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from agnette.agl.runtime.externs import ExternRuntimeState
 from agnette.agl.runtime.fork_participants import build_process_host
 from agnette.agl.runtime.processes import Disposition, ProcessInfo
 from agnette.agl.runtime.sessions import SessionHost
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
+
+if TYPE_CHECKING:
+    from agnette.agl.runtime.test_context import TestContext
 
 
 class ServingRun(Protocol):
@@ -24,15 +27,28 @@ class ServingRun(Protocol):
 
 
 class HostSession:
-    """Own processes, agent sessions, and companion state with one teardown order."""
+    """Own processes, agent sessions, and companion state with one teardown order.
 
-    def __init__(self, sessions: SessionHost, *, fallback_debug: Callable[[], bool]) -> None:
+    *tests* is the context of a test.
+    """
+
+    def __init__(
+        self,
+        sessions: SessionHost,
+        *,
+        fallback_debug: Callable[[], bool],
+        tests: TestContext | None = None,
+    ) -> None:
+        self.tests = tests
         self.sessions = sessions
         self.state = ExternRuntimeState()
         self._fallback_debug = fallback_debug
         self._run: ServingRun | None = None
         self.processes = build_process_host(
-            state=self.state, sessions=sessions, debug=self.debug, reporter=self._report_unconsumed
+            state=self.state,
+            sessions=sessions,
+            debug=self.debug,
+            reporter=self._report_unconsumed,
         )
 
     def debug(self) -> bool:

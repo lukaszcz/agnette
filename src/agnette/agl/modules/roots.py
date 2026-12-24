@@ -9,7 +9,14 @@ from pathlib import Path
 
 from agnette.agl.modules.ids import ModuleId
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from agnette.packages.model import STD_PACKAGE_NAME, PackageInfo, owning_package
+from agnette.packages.model import (
+    STD_PACKAGE_NAME,
+    ModuleTree,
+    OwnedTree,
+    PackageInfo,
+    find_owner,
+    owned_trees,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,13 +24,14 @@ class RootSet:
     """The module-search surface of one invocation: loose roots plus mounts.
 
     A *loose* root in :attr:`roots` resolves any id as ``<root>/<id>.agl``.  A
-    *mount* binds one top-level id segment to a module-tree directory, so
-    ``<name>/<rest>`` resolves as ``<tree>/<rest>.agl`` and nothing else under
-    the mounted package's root is a module unless the same directory is also
-    supplied as a loose root.  Each package in :attr:`packages` mounts its
-    declared name, and each standard-library root in :attr:`stdlib_roots`
-    mounts ``std``; a library root that is also mounted as a package
-    contributes the same tree once.  :attr:`invocation_root` is the loose root
+    *mount* binds one top-level id segment to module trees
+    (:class:`~agnette.packages.model.ModuleTree`), so ``<name>/<rest>`` resolves
+    inside them and nothing else under the mounted package's root is a module
+    unless the same directory is also supplied as a loose root.  Each package in
+    :attr:`packages` mounts its declared name with its module and test trees, and
+    each standard-library root in :attr:`stdlib_roots` mounts ``std`` with its
+    module tree only; a library root that is also mounted as a package
+    contributes that tree once.  :attr:`invocation_root` is the loose root
     the invocation started from (an entry file's directory, or the cwd for
     inline code); ``None`` when it is absent or the entry is a package's file.
 
@@ -31,17 +39,18 @@ class RootSet:
     applied).  The set is unordered by design — an AgL module id must resolve
     to *at most one* file across every loose root and mount (ambiguity is an
     error).  Use :meth:`sorted_roots` for deterministic output in diagnostics
-    and :meth:`module_tree_roots` for the mounts a resolution consults.
+    and :meth:`module_trees` for the mounts a resolution consults.
 
-    A module's *origin* is installed or local. A file in the module tree of an
+    A module's *origin* is installed or local. A file in a tree of an
     installed package (:attr:`PackageInfo.installed`) is installed, as is a file
     of a standard-library root when :attr:`stdlib_installed` (the store or
     shipped tree); everything else — development checkouts, a host override,
     loose roots — is local. The innermost owning package decides.
 
-    The mount table is derived once here in ``__post_init__``, since a module
-    id is resolved against the same :class:`RootSet` many times (once per
-    import edge, and once per matched file during wildcard expansion).
+    The mount and ownership tables are derived once here in ``__post_init__``,
+    and each path's owner is looked up once, since a module id is resolved
+    against the same :class:`RootSet` many times (once per import edge, and
+    once per matched file during wildcard expansion).
     """
 
     roots: frozenset[Path]
@@ -50,40 +59,55 @@ class RootSet:
     stdlib_installed: bool = False
     invocation_root: Path | None = None
     _sorted_roots: tuple[Path, ...] = field(init=False, repr=False, compare=False)
-    _module_trees: dict[str, tuple[Path, ...]] = field(init=False, repr=False, compare=False)
+    _module_trees: dict[str, tuple[ModuleTree, ...]] = field(init=False, repr=False, compare=False)
+    _owned_trees: tuple[OwnedTree, ...] = field(init=False, repr=False, compare=False)
+    _owners: dict[Path, OwnedTree | None] = field(
+        init=False, repr=False, compare=False, default_factory=dict
+    )
 
     def __post_init__(self) -> None:
-        trees: dict[str, set[Path]] = {}
+        trees: dict[str, set[ModuleTree]] = {}
         for package in self.packages:
-            trees.setdefault(package.manifest.name, set()).add(package.module_root)
+            trees.setdefault(package.manifest.name, set()).update(package.module_trees)
         for stdlib_root in self.stdlib_roots:
             trees.setdefault(STD_PACKAGE_NAME, set()).add(
-                (stdlib_root / MODULE_TREE_DIRNAME).resolve()
+                ModuleTree((stdlib_root / MODULE_TREE_DIRNAME).resolve())
             )
         sorted_roots: tuple[Path, ...] = tuple(sorted(self.roots))
-        module_trees: dict[str, tuple[Path, ...]] = {
-            name: tuple(sorted(paths)) for name, paths in trees.items()
+        module_trees: dict[str, tuple[ModuleTree, ...]] = {
+            name: tuple(sorted(found, key=_tree_root)) for name, found in trees.items()
         }
         object.__setattr__(self, "_sorted_roots", sorted_roots)
         object.__setattr__(self, "_module_trees", module_trees)
+        object.__setattr__(self, "_owned_trees", owned_trees(self.packages))
+
+    def owned_tree(self, path: Path) -> OwnedTree | None:
+        """Return the mounted package tree holding *path*, with its package, if any."""
+        if path not in self._owners:
+            self._owners[path] = find_owner(path, self._owned_trees)
+        return self._owners[path]
+
+    def owning_package(self, path: Path) -> PackageInfo | None:
+        """Return the mounted package whose tree holds *path*, if any."""
+        owned = self.owned_tree(path)
+        return None if owned is None else owned[1]
 
     def sorted_roots(self) -> tuple[Path, ...]:
         """Return the loose roots sorted lexicographically for deterministic diagnostics."""
         return self._sorted_roots
 
-    def module_tree_roots(self, name: str) -> tuple[Path, ...]:
-        """Return the module-tree directories mounted for a top-level id segment.
+    def module_trees(self, name: str) -> tuple[ModuleTree, ...]:
+        """Return the module trees mounted for a top-level id segment.
 
-        Sorted and deduplicated by canonical path, so a library root mounted
-        both as the standard library and as its own ``std`` package is searched
-        once.
+        Sorted by directory and deduplicated, so a library root mounted both as
+        the standard library and as its own ``std`` package is searched once.
         """
         return self._module_trees.get(name, ())
 
     def package_module_id_for(self, path: Path) -> ModuleId | None:
         """Return the module id a mounted package gives *path*, if one owns it.
 
-        A package manifest declares a module tree, so a file inside one has a
+        A package declares its module trees, so a file inside one has a
         module identity independent of how it was reached: the loader keys a
         directly executed or checked package file by this id rather than by the
         anonymous entry sentinel, and the command layer routes its
@@ -91,7 +115,7 @@ class RootSet:
         package owns — a loose root is where the user happened to invoke the
         tool, not a declaration that its files are modules.
         """
-        package = owning_package(path, self.packages)
+        package = self.owning_package(path)
         if package is None:
             return None
         return ModuleId(segments=package.module_id_segments(path))
@@ -99,21 +123,21 @@ class RootSet:
     def owner_of(self, module_id: ModuleId, path: Path | None) -> Path | None:
         """Return the owner of the module *module_id* loaded from the canonical *path*.
 
-        The owner is the root or mount the module resolved through: the module
-        tree of the package mounting its id (the standard library's tree for
+        The owner is the root or mount the module resolved through: the tree of
+        the package mounting its id (the standard library's tree for
         ``std``), else the loose root holding it.  An entry has no resolvable
         id: it belongs to the package owning its file, else to the invocation
         root (the cwd for an inline entry); likewise ``None`` when nothing does.
         """
         if module_id.is_entry:
-            package = None if path is None else owning_package(path, self.packages)
-            return self.invocation_root if package is None else package.module_root
+            owned = None if path is None else self.owned_tree(path)
+            return self.invocation_root if owned is None else owned[0].root
         segments = module_id.segments
         if len(segments) > 1:
-            mounted = os.sep.join(segments[1:]) + ".agl"
-            for tree in self.module_tree_roots(segments[0]):
-                if (tree / mounted).resolve() == path:
-                    return tree
+            for tree in self.module_trees(segments[0]):
+                file = tree.file_for(segments[1:])
+                if file is not None and file.resolve() == path:
+                    return tree.root
         relative = module_id.relpath().replace("/", os.sep)
         return next(
             (root for root in self._sorted_roots if (root / relative).resolve() == path), None
@@ -125,7 +149,7 @@ class RootSet:
         The origin the dependency warning cap keys on
         (:mod:`agnette.agl.warning_policy`).
         """
-        package = owning_package(path, self.packages)
+        package = self.owning_package(path)
         if package is not None:
             return package.installed
         return self.stdlib_installed and self.is_standard_library_path(path)
@@ -138,6 +162,10 @@ class RootSet:
         """
         canonical_path = path.resolve()
         return any(canonical_path.is_relative_to(stdlib_root) for stdlib_root in self.stdlib_roots)
+
+
+def _tree_root(tree: ModuleTree) -> Path:
+    return tree.root
 
 
 def _canonicalize(path: Path) -> Path:
@@ -191,7 +219,7 @@ def assemble_roots(
     package_roots:
         Packages to mount, regardless of whether their roots come from a
         development directory or a package store.  A mount exposes only the
-        package's module tree; the root itself becomes a loose root only when
+        package's module and test trees; the root itself becomes a loose root only when
         some other source supplies the same path.  A ``std`` package belongs
         here only when *stdlib_root* already selected that very tree, so the
         standard library keeps exactly one mount while still owning the files

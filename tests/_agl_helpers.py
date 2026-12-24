@@ -873,7 +873,8 @@ def write_transparent_sandbox_shims(directory: Path, *, log_dir: Path) -> None:
     """Write silent, flag-skipping ``systemd-run``/``srt`` fakes into *directory*.
 
     Each exec's onward to the command it wraps after touching a marker file
-    under *log_dir* first, so a test can confirm the wrap chain actually ran,
+    under *log_dir* first (``systemd-run``'s lists its arguments, one per line),
+    so a test can confirm the wrap chain actually ran,
     not merely that the wrapped command happened to start anyway. Unlike
     ``TestSandbox``'s diagnostic fakes (which print captured settings/command
     for ``agm run`` assertions), these run silently, so a sandboxed call's
@@ -885,7 +886,7 @@ def write_transparent_sandbox_shims(directory: Path, *, log_dir: Path) -> None:
     systemd_run = directory / "systemd-run"
     systemd_run.write_text(
         "#!/bin/bash\n"
-        f'touch "{log_dir}/systemd-run"\n'
+        f'printf "%s\\n" "$@" >> "{log_dir}/systemd-run"\n'
         "while [[ $# -gt 0 ]]; do\n"
         '  case "$1" in\n'
         "    --user|--scope|-q) shift ;;\n"

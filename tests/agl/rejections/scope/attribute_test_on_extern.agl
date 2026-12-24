@@ -1,0 +1,4 @@
+@test
+extern def probe() -> unit
+
+program def main() -> unit = ()

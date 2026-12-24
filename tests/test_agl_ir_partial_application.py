@@ -32,7 +32,7 @@ program def main() -> unit =
 """
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
-    result = IrInterpreter(executable).run(program_symbol=main_symbol)
+    result = IrInterpreter(executable).run(entry=executable.program_functions[main_symbol])
     assert result["builds"] == IntValue(1)
     assert result["first"] == IntValue(7)
     assert result["second"] == IntValue(9)

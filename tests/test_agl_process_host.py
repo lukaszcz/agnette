@@ -10,7 +10,9 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
+import functools
 import io
+import itertools
 import json
 import os
 import resource
@@ -49,9 +51,11 @@ from agnette.agl.runtime.fork_participants import (
     SessionParticipant,
     StdioFlushParticipant,
 )
+from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.process_records import parse_record
 from agnette.agl.runtime.processes import (
     _READ_CHUNK,
+    TERMINATION_GRACE,
     ChildResult,
     Delivered,
     Disposition,
@@ -68,10 +72,15 @@ from agnette.agl.runtime.processes import (
 )
 from agnette.agl.runtime.request import AgentResponse
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost, SessionHostError
-from agnette.core.process import kill_group
+from agnette.core.process import _MIN_CLEANUP_WAIT, kill_group, run_capture_result, stop_process
 from agnette.core.signals import SignalWakeup, held_signals
 from tests._agl_helpers import unavailable_sandbox_context
-from tests._proc_helpers import open_fd_count, read_until_signalled, sleep_until_signalled
+from tests._proc_helpers import (
+    open_fd_count,
+    process_alive,
+    read_until_signalled,
+    sleep_until_signalled,
+)
 from tests._rpc_helpers import RpcStub, option_value
 from tests._signal_helpers import before_each_poll, monitoring, trip_signal_off_thread
 from tests.agl.ir_harness import write_companion_file
@@ -412,6 +421,15 @@ def test_stdio_is_flushed_before_the_fork_and_at_child_exit(tmp_path: Path) -> N
     result = run_callable(_child_stdout_is_flushed, tmp_path, timeout=RUN_TIMEOUT)
 
     assert result.stdout == "before-child-tail"
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_stream_closed_at_startup_is_not_flushed(
+    monkeypatch: pytest.MonkeyPatch, stream: str
+) -> None:
+    monkeypatch.setattr(sys, stream, None)
+
+    StdioFlushParticipant().prepare(ForkRequest(()))
 
 
 # ---------------------------------------------------------------------------
@@ -1151,6 +1169,142 @@ def test_settle_any_returns_the_lowest_finished_index_without_consuming_outcomes
     }
 
 
+def _wait_for_exit(info: ProcessInfo) -> None:
+    """Block until *info*'s child has exited, leaving it for the host to reap."""
+    os.waitid(os.P_PID, info.pid, os.WEXITED | os.WNOWAIT)
+
+
+def _settle_with_the_pipe_held(workdir: Path, bounded: bool, killed: bool) -> list[Any]:
+    release = _Gate()
+
+    def child() -> bytes:
+        if os.fork() == 0:
+            # Holds the outcome pipe until released.
+            release.pass_through()
+            os._exit(0)
+        if killed:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return b"done"
+
+    with _host() as host:
+        info = host.fork(child, ())
+        deadline = None
+        if bounded:
+            _wait_for_exit(info)
+            deadline = time.monotonic()
+        index = host.settle_any([info.id], deadline)
+        release.open()
+        return [index, _show(host.outcome(info.id))]
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+@pytest.mark.parametrize("killed", [False, True])
+def test_a_process_has_finished_though_a_descendant_holds_its_pipe(
+    tmp_path: Path, bounded: bool, killed: bool
+) -> None:
+    result = run_callable(
+        _settle_with_the_pipe_held,
+        tmp_path,
+        {"bounded": bounded, "killed": killed},
+        timeout=RUN_TIMEOUT,
+    ).value
+
+    assert result == [0, ["E", None, signal.SIGKILL] if killed else ["D", "done"]]
+
+
+def _settle_any_deadlines(workdir: Path) -> dict[str, Any]:
+    gate = _Gate()
+    with _host() as host:
+        slow = host.fork(gate.wait_then(b"slow"), ())
+        deadline = time.monotonic() + 0.1
+        passed = host.settle_any([slow.id], deadline)
+        waited = time.monotonic() >= deadline
+        fast = host.fork(lambda: b"fast", ())
+        met = host.settle_any([slow.id, fast.id], time.monotonic() + RUN_TIMEOUT)
+        # Exited, but nothing has read its record yet.
+        unread = host.fork(lambda: b"unread", ())
+        _wait_for_exit(unread)
+        expired = time.monotonic() - 1
+        result = {
+            "passed": passed,
+            "waited": waited,
+            "met": met,
+            "finished": host.settle_any([slow.id, fast.id], expired),
+            "exited": host.settle_any([slow.id, unread.id], expired),
+            "running": host.settle_any([slow.id], expired),
+        }
+        gate.open()
+        result["slow"] = _show(host.outcome(slow.id))
+        # Live, and blocked writing a record far larger than its pipe.
+        payload = bytes(range(256)) * 4096
+        big = host.fork(lambda: payload, ())
+        finished = None
+        # Reading as little as a page per call would complete the record within these.
+        for _ in range(1000):
+            select.select([host._entries[big.id].fd], [], [])
+            finished = host.settle_any([big.id], expired)
+            if finished is not None:
+                break
+        result["big"] = finished
+        # Waiting for another process takes part of the record.
+        host.settle(host.fork(lambda: b"", ()).id)
+        result["intact"] = host.outcome(big.id) == Delivered(payload)
+    return result
+
+
+def test_settle_any_gives_up_at_its_deadline_but_not_on_finished_processes(
+    tmp_path: Path,
+) -> None:
+    result = run_callable(_settle_any_deadlines, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert result == {
+        "passed": None,
+        "waited": True,
+        "met": 1,
+        "finished": 1,
+        "exited": 1,
+        "running": None,
+        "slow": ["D", "slow"],
+        "big": None,
+        "intact": True,
+    }
+
+
+def _settle_any_signalled_while_reaping(workdir: Path) -> int | None:
+    """A handled signal lands as a child is reaped, in a wait whose deadline then passes."""
+    gate = _Gate()
+    signal.signal(signal.SIGUSR1, lambda number, frame: None)
+    with _host() as host:
+        fast = host.fork(lambda: b"fast", ())
+        slow = host.fork(gate.wait_then(b"slow"), ())
+        clock, await_exit = time.monotonic, processes._await_exit
+        late = 0.0
+
+        def signalled(entry: Any) -> None:
+            nonlocal late
+            await_exit(entry)
+            os.kill(os.getpid(), signal.SIGUSR1)
+            late = 2 * RUN_TIMEOUT
+
+        with (
+            mock.patch.object(time, "monotonic", lambda: clock() + late),
+            mock.patch.object(processes, "_await_exit", signalled),
+        ):
+            result = host.settle_any([slow.id], time.monotonic() + RUN_TIMEOUT)
+        assert host.settle_any([fast.id]) == 0
+        gate.open()
+        host.settle(slow.id)
+    return result
+
+
+def test_a_handled_signal_as_a_child_is_reaped_does_not_break_a_wait_with_a_deadline(
+    tmp_path: Path,
+) -> None:
+    result = run_callable(_settle_any_signalled_while_reaping, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert result is None
+
+
 def _many_descriptors(workdir: Path) -> list[Any]:
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 4096), hard))
@@ -1796,6 +1950,23 @@ def test_a_wait_completes_the_reaping_an_interrupt_cut_short(tmp_path: Path) -> 
     assert outcomes == [["D", "payload"]] * 2
 
 
+def _terminated_after_interrupted_reap(workdir: Path) -> list[Any]:
+    with _host() as host:
+        info = host.fork(lambda: b"payload", ())
+        with _interrupt_once_in_waitpid(), pytest.raises(KeyboardInterrupt):
+            host.outcome(info.id)
+        with mock.patch.object(ProcessHost, "_pump", side_effect=KeyboardInterrupt):
+            with pytest.raises(KeyboardInterrupt):
+                host.terminate(info.id)
+        return _show(host.outcome(info.id))
+
+
+def test_a_kill_completes_the_reaping_an_interrupt_cut_short(tmp_path: Path) -> None:
+    outcome = run_callable(_terminated_after_interrupted_reap, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert outcome == ["D", "payload"]
+
+
 def _teardown_interrupts(workdir: Path) -> dict[str, Any]:
     result = {}
     cases: dict[str, BaseException | signal.Signals] = {
@@ -2014,11 +2185,12 @@ def _wait_for_the_exit_unheld(workdir: Path) -> dict[str, Any]:
     interrupts = [signal.SIGINT]
     held: list[bool] = []
 
-    def waitid(*args: Any) -> Any:
-        held.append(signal.SIGINT in signal.pthread_sigmask(signal.SIG_BLOCK, []))
-        if interrupts:
-            os.kill(os.getpid(), interrupts.pop())
-        return real(*args)
+    def waitid(idtype: int, id: int, options: int) -> Any:
+        if not options & os.WNOHANG:
+            held.append(signal.SIGINT in signal.pthread_sigmask(signal.SIG_BLOCK, []))
+            if interrupts:
+                os.kill(os.getpid(), interrupts.pop())
+        return real(idtype, id, options)
 
     with _host() as host:
         info = host.fork(lambda: b"payload", ())
@@ -2221,14 +2393,6 @@ def _stubborn(ready: _Gate, gate: _Gate, termed: _Gate | None = None) -> Callabl
     return child
 
 
-def _pid_is_gone(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    return False
-
-
 def _terminate_one(workdir: Path) -> dict[str, Any]:
     gate, ready = _Gate(), _Gate()
     report = {}
@@ -2367,6 +2531,111 @@ def test_terminating_a_process_ends_it_by_sigterm_then_sigkill_and_spares_finish
     }
 
 
+def _start_terminating(workdir: Path) -> dict[str, Any]:
+    ready, gate, other_ready, other_gate = _Gate(), _Gate(), _Gate(), _Gate()
+    with _host(grace=0.2) as host:
+        stubborn = host.fork(_stubborn(ready, gate), ())
+        abandoned = host.fork(_stubborn(other_ready, other_gate), ())
+        ready.wait()
+        other_ready.wait()
+        host.start_termination(stubborn.id, abandoned.id)
+        running = not _is_reaped(stubborn.pid)
+        host.detach(abandoned.id)
+        # A wait for it sees the deadline through.
+        started = time.monotonic()
+        finished = host.reaped_at(stubborn.id)
+        outcome = _show(host.outcome(stubborn.id))
+        spared = not _is_reaped(abandoned.pid)
+        other_gate.open()
+        os.waitpid(abandoned.pid, 0)
+    return {
+        "running": running,
+        "outcome": outcome,
+        "spared": spared,
+        "stamped": started <= finished <= time.monotonic(),
+    }
+
+
+def test_a_started_termination_is_completed_by_later_waits_unless_abandoned(
+    tmp_path: Path,
+) -> None:
+    report = run_callable(_start_terminating, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert report == {
+        "running": True,
+        "outcome": ["E", None, signal.SIGKILL],
+        "spared": True,
+        "stamped": True,
+    }
+
+
+def _wait_late_for_a_started_termination(workdir: Path, how: str) -> dict[str, Any]:
+    """Start a termination and, as its deadline nears, wait for it through *how*."""
+    ready, release, termed = _Gate(), _Gate(), _Gate()
+    grace = 40.0
+    with _host(grace=grace) as host:
+        info = host.fork(_stubborn(ready, release, termed), ())
+        ready.wait()
+        host.start_termination(info.id)
+        termed.wait()
+        clock = time.monotonic
+        with mock.patch.object(time, "monotonic", lambda: clock() + grace - 0.25):
+            started = time.perf_counter()
+            if how == "terminate":
+                host.terminate(info.id)
+            else:
+                host.end(Disposition.TERMINATE)
+            elapsed = time.perf_counter() - started
+        outcome = _show(host.outcome(info.id))
+    os.close(termed.write_fd)
+    return {"outcome": outcome, "sigterms": 1 + len(os.read(termed.read_fd, 16)), "took": elapsed}
+
+
+@pytest.mark.parametrize("how", ["terminate", "end"])
+def test_waiting_for_a_started_termination_keeps_its_signal_and_deadline(
+    tmp_path: Path, how: str
+) -> None:
+    report = run_callable(
+        _wait_late_for_a_started_termination, tmp_path, {"how": how}, timeout=RUN_TIMEOUT
+    ).value
+
+    assert report["outcome"] == ["E", None, signal.SIGKILL]
+    assert report["sigterms"] == 1
+    # A new deadline would be a whole grace period away.
+    assert report["took"] < 20.0
+
+
+def _host_session_grace(workdir: Path) -> dict[str, Any]:
+    ready, gate = _Gate(), _Gate()
+
+    def terminate_a_child_of_its_own() -> bytes:
+        host = HostSession(AgentDispatcherSessionHost(None), fallback_debug=lambda: False)
+        info = host.processes.fork(_stubborn(ready, gate), ())
+        ready.wait()
+        started = time.monotonic()
+        host.processes.terminate(info.id)
+        elapsed = time.monotonic() - started
+        outcome = _show(host.processes.outcome(info.id))
+        host.close(Disposition.TERMINATE)
+        return json.dumps({"outcome": outcome, "elapsed": elapsed}).encode()
+
+    with _host(grace=0.4) as parent:
+        child = parent.fork(terminate_a_child_of_its_own, ())
+        parent.settle(child.id)
+        outcome = parent.outcome(child.id)
+        assert isinstance(outcome, Delivered)
+        return cast("dict[str, Any]", json.loads(outcome.payload))
+
+
+def test_a_host_session_in_a_forked_process_has_half_its_parents_grace_period(
+    tmp_path: Path,
+) -> None:
+    report = run_callable(_host_session_grace, tmp_path, timeout=RUN_TIMEOUT).value
+
+    assert report["outcome"] == ["E", None, signal.SIGKILL]
+    assert 0.2 <= report["elapsed"] < TERMINATION_GRACE / 2
+
+
 def _concurrent_termination(workdir: Path) -> dict[str, list[Any]]:
     """Each child leaves only after the other has been told to terminate."""
     hold = _Gate()
@@ -2500,7 +2769,9 @@ def _termination_cut_short_by_a_jump_monitor(workdir: Path) -> dict[str, Any]:
         ready.wait()
         with (
             mock.patch.object(processes, "kill_group", kill_group),
-            monitoring(ProcessHost._terminate.__code__, {sys.monitoring.events.JUMP: jumped}),
+            monitoring(
+                ProcessHost._signal_termination.__code__, {sys.monitoring.events.JUMP: jumped}
+            ),
             pytest.raises(KeyboardInterrupt),
         ):
             host.terminate(stubborn.id)
@@ -2513,7 +2784,7 @@ def _termination_cut_short_by_a_jump_monitor(workdir: Path) -> dict[str, Any]:
 def test_a_termination_unwound_by_a_jump_monitor_still_kills_the_children(
     tmp_path: Path,
 ) -> None:
-    """CPython skips the terminating frame's handlers for an exception from a jump callback."""
+    """An exception from a jump callback skips the handlers of the frame that signals."""
     report = run_callable(
         _termination_cut_short_by_a_jump_monitor, tmp_path, timeout=RUN_TIMEOUT
     ).value
@@ -2844,7 +3115,7 @@ def _child_settles_its_grandchildren(workdir: Path) -> dict[str, Any]:
         return {
             "delivered": isinstance(outcome, Delivered),
             "marker": marker.exists(),
-            "gone": isinstance(outcome, Delivered) and _pid_is_gone(int(outcome.payload)),
+            "gone": isinstance(outcome, Delivered) and not _is_alive(int(outcome.payload)),
         }
 
 
@@ -2881,7 +3152,7 @@ def _child_terminates_its_grandchildren(workdir: Path, stubborn: bool) -> dict[s
         return {
             "outcome": outcome[0],
             "unwound": unwound.exists(),
-            "gone": _pid_is_gone(int(pid_file.read_text())),
+            "gone": not _is_alive(int(pid_file.read_text())),
         }
 
 
@@ -3010,7 +3281,7 @@ def _terminate_above_a_stubborn_grandchild(workdir: Path) -> dict[str, Any]:
         pid = int(pid_file.read_text())
         try:
             host.terminate(child.id)
-            return {"outcome": _show(host.outcome(child.id)), "gone": _pid_is_gone(pid)}
+            return {"outcome": _show(host.outcome(child.id)), "gone": not _is_alive(pid)}
         finally:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
@@ -3245,3 +3516,404 @@ def _decoded_outcomes(workdir: Path) -> dict[str, Any]:
 
 def test_decoded_outcomes_retry_failures_and_retain_only_the_decoded_value(tmp_path: Path) -> None:
     assert run_callable(_decoded_outcomes, tmp_path).value == {"calls": 2, "reports": []}
+
+
+def _pipe_held_outside_the_group(workdir: Path, how: str, state: str) -> dict[str, Any]:
+    """Terminate a child whose outcome pipe a descendant in its own session keeps open.
+
+    The child is then *state*: ``running``, ``writing`` a record larger than the pipe, or
+    ``exited`` with its record delivered.
+    """
+    ready, release = _Gate(), _Gate()
+    alive_read, alive_write = os.pipe()
+
+    def child() -> bytes:
+        if state != "exited":
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if os.fork() == 0:
+            # Holds the outcome pipe and `alive_write` until released.
+            os.setsid()
+            ready.open()
+            release.pass_through()
+            os._exit(0)
+        if state == "running":
+            release.pass_through()
+        return b"x" * (1 << 20) if state == "writing" else b"done"
+
+    try:
+        # No grace for a writing child: it is killed before anything reads its record out.
+        with _host(grace=0.0 if state == "writing" else 0.1) as host:
+            info = host.fork(child, ())
+            ready.wait()
+            if state == "writing":
+                select.select([host._entries[info.id].fd], [], [])
+            elif state == "exited":
+                _wait_for_exit(info)
+            if how == "end":
+                host.end(Disposition.TERMINATE)
+            else:
+                host.terminate(info.id)
+            os.close(alive_write)
+            alive = not select.select([alive_read], [], [], 0)[0]
+            outcome = _show(host.outcome(info.id))
+    finally:
+        release.open()
+    # EOF: the descendant is gone.
+    return {"alive": alive, "outcome": outcome, "rest": os.read(alive_read, 1).decode()}
+
+
+@pytest.mark.parametrize("state", ["running", "writing", "exited"])
+@pytest.mark.parametrize("how", ["terminate", "end"])
+def test_termination_does_not_wait_for_a_descendant_that_left_the_group(
+    tmp_path: Path, how: str, state: str
+) -> None:
+    report = run_callable(
+        _pipe_held_outside_the_group,
+        tmp_path,
+        {"how": how, "state": state},
+        timeout=RUN_TIMEOUT,
+    ).value
+
+    assert report == {
+        "alive": True,
+        "outcome": ["D", "done"] if state == "exited" else ["E", None, signal.SIGKILL],
+        "rest": "",
+    }
+
+
+def _stubborn_shell(fifo: Path) -> list[str]:
+    """A shell command that ignores SIGTERM, reports its pid on *fifo*, and never ends."""
+    return ["sh", "-c", f"trap '' TERM; echo $$ > {fifo}; exec sleep 600"]
+
+
+def _kill_survivors(pids: Sequence[int]) -> int:
+    """How many of *pids* still run; they are killed."""
+    survivors = [pid for pid in pids if process_alive(pid)]
+    for pid in survivors:
+        os.kill(pid, signal.SIGKILL)
+    return len(survivors)
+
+
+_STUBBORN_CLEANUP = ["sh", "-c", "trap '' TERM; exec sleep 600"]
+
+
+def _rush_the_clock() -> None:
+    """Make each reading of this process's clock an hour after the last: bounded waits end at once.
+
+    For a forked process that waits for none of its own, as it would kill them at once too.
+    """
+    mock.patch.object(time, "monotonic", itertools.count(step=3600.0).__next__).start()
+
+
+def _terminate_a_child_running_a_shell(workdir: Path, kind: str, grace: float, depth: int) -> int:
+    """Terminate a child whose descendant *depth* forks down waits for stubborn shells.
+
+    Each shell is in a session of its own and has a stubborn cleanup command, as a sandboxed
+    ``exec`` or agent session has. *kind* says which the descendant has: one ``exec``; one, and a
+    forked child running another, of its own host (``forking``) or of a further one, as a test has
+    (``hosting``); or three sessions, stopped only as it exits (``session``). The descendant that
+    forks nothing rushes its clock. Returns how many shells survive.
+    """
+    count = {"exec": 1, "forking": 2, "hosting": 2, "session": 3}[kind]
+    fifos = [workdir / f"shell{index}" for index in range(count)]
+    for fifo in fifos:
+        os.mkfifo(fifo)
+    sessions: list[subprocess.Popen[bytes]] = []
+    # Opened once every session is in `sessions`: a shell can report before its `Popen` returns.
+    opened = _Gate()
+
+    class _ClosesSessions(ForkParticipant[None]):
+        def prepare(self, request: ForkRequest) -> None:
+            pass
+
+        def child_exit(self, disposition: Disposition) -> None:
+            for process in sessions:
+                stop_process(
+                    process,
+                    isolate_process_group=True,
+                    interrupt_cleanup_cmd=_STUBBORN_CLEANUP,
+                    cwd=None,
+                    env=None,
+                )
+
+    with _host(_ClosesSessions(), grace=grace) as host:
+
+        def run(fifo: Path, rush: bool) -> bytes:
+            if rush:
+                _rush_the_clock()
+            run_capture_result(_stubborn_shell(fifo), interrupt_cleanup_cmd=_STUBBORN_CLEANUP)
+            return b""
+
+        def descend(level: int) -> bytes:
+            if level > 1:
+                host.settle(host.fork(functools.partial(descend, level - 1), ()).id)
+                return b""
+            if kind == "session":
+                _rush_the_clock()
+                sessions.extend(
+                    subprocess.Popen(_stubborn_shell(fifo), start_new_session=True)
+                    for fifo in fifos
+                )
+                opened.open()
+                sessions[0].wait()
+            if kind == "exec":
+                return run(fifos[0], True)
+            forks = ProcessHost(grace=grace / 2) if kind == "hosting" else host
+            forks.fork(functools.partial(run, fifos[1], True), ())
+            try:
+                return run(fifos[0], False)
+            finally:
+                if forks is not host:
+                    forks.end(Disposition.TERMINATE)
+
+        info = host.fork(functools.partial(descend, depth), ())
+        shells = [int(fifo.read_text()) for fifo in fifos]
+        if kind == "session":
+            opened.wait()
+        host.terminate(info.id)
+        return _kill_survivors(shells)
+
+
+# Each grace period is shorter than the unbounded waits take. The rushed waits take no time, and
+# the rest leave a loaded machine some margin.
+@pytest.mark.parametrize(
+    ("kind", "grace", "depth"),
+    [
+        ("exec", 1.0, 1),
+        ("forking", 2.0, 1),
+        ("hosting", 2.0, 1),
+        ("session", 6.0, 1),
+        ("session", 16.0, 3),
+    ],
+)
+def test_a_terminated_child_ends_its_subprocesses_within_its_grace_period(
+    tmp_path: Path, kind: str, grace: float, depth: int
+) -> None:
+    survivors = run_callable(
+        _terminate_a_child_running_a_shell,
+        tmp_path,
+        {"kind": kind, "grace": grace, "depth": depth},
+        timeout=RUN_TIMEOUT,
+    ).value
+
+    assert survivors == 0
+
+
+def _stop_a_process(mark: Path) -> None:
+    """Stop a new process as a session is closed; create *mark* if there is time left for it."""
+    process = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    run = subprocess.run
+
+    def timed(cmd: list[str], *, timeout: float, **kwargs: Any) -> object:
+        if timeout > _MIN_CLEANUP_WAIT:
+            mark.touch()
+        return run(cmd, timeout=timeout, **kwargs)
+
+    with mock.patch.object(subprocess, "run", timed):
+        stop_process(
+            process,
+            isolate_process_group=True,
+            interrupt_cleanup_cmd=["true"],
+            cwd=None,
+            env=None,
+        )
+
+
+class _StopsAtChildExit(ForkParticipant[None]):
+    def __init__(self, mark: Path) -> None:
+        self.mark = mark
+
+    def prepare(self, request: ForkRequest) -> None:
+        pass
+
+    def child_exit(self, disposition: Disposition) -> None:
+        _stop_a_process(self.mark)
+
+
+def _stop_after_the_forks_took_their_half(workdir: Path, how: str) -> bool:
+    """A terminated child stops a process of its own after its fork has used up its half.
+
+    *how* says when the fork is terminated and the process stopped: both as the child exits
+    (``teardown``), or before that, by leaving a ``scope`` or through ``terminate``.
+    """
+    ready, waiting, release = _Gate(), _Gate(), _Gate()
+    mark = workdir / "cleaned"
+    participants = [_StopsAtChildExit(mark)] if how == "teardown" else []
+    with _host(*participants, grace=2.0) as host:
+
+        def fork_and_wait() -> ProcessInfo:
+            info = host.fork(_stubborn(ready, release), ())
+            ready.wait()
+            waiting.open()
+            return info
+
+        def child() -> bytes:
+            if how == "teardown":
+                fork_and_wait()
+                release.pass_through()
+                return b""
+            try:
+                if how == "scope":
+                    with host.scope():
+                        fork_and_wait()
+                        release.pass_through()
+                else:
+                    info = fork_and_wait()
+                    try:
+                        release.pass_through()
+                    finally:
+                        host.terminate(info.id)
+            finally:
+                _stop_a_process(mark)
+            return b""
+
+        info = host.fork(child, ())
+        waiting.wait()
+        host.terminate(info.id)
+    return mark.exists()
+
+
+def _stop_after_a_survived_interrupt(workdir: Path) -> bool:
+    mark = workdir / "cleaned"
+    # No grace period: what an interrupt leaves of it is over at once.
+    with _host(_StopsAtChildExit(mark), grace=0.0) as host:
+
+        def child() -> bytes:
+            for _ in range(2):
+                with contextlib.suppress(KeyboardInterrupt):
+                    os.kill(os.getpid(), signal.SIGTERM)
+            return b""
+
+        host.settle(host.fork(child, ()).id)
+    return mark.exists()
+
+
+@pytest.mark.parametrize("how", ["teardown", "scope", "terminate"])
+def test_a_child_still_has_time_to_stop_its_subprocesses_after_its_forks_took_their_half(
+    tmp_path: Path, how: str
+) -> None:
+    assert run_callable(
+        _stop_after_the_forks_took_their_half, tmp_path, {"how": how}, timeout=RUN_TIMEOUT
+    ).value
+
+
+def test_a_child_still_has_time_to_stop_its_subprocesses_after_a_survived_interrupt(
+    tmp_path: Path,
+) -> None:
+    assert run_callable(_stop_after_a_survived_interrupt, tmp_path, timeout=RUN_TIMEOUT).value
+
+
+def _leave_a_group_member() -> bytes:
+    subprocess.Popen(["sleep", "600"])
+    return b""
+
+
+def _stop_late_in_a_terminated_child(workdir: Path, case: str) -> bool:
+    """A terminated child stops a process of its own half its grace period after the signal.
+
+    *case* is what else there is: nothing (``alone``); a process of another host of its parent
+    (``another host``); a finished process of its own whose group lives on (``group left``). Or
+    the whole grace period has passed, and the child is signalled ``again``, or a fork made
+    then does the stopping (``fork``).
+    """
+    idle = _Gate()
+    mark = workdir / "cleaned"
+    grace = 40.0
+    with _host(grace=grace) as other, _host(grace=grace) as host:
+        others = [other.fork(idle.wait_then(b""), ())] if case == "another host" else []
+
+        def child() -> bytes:
+            clock, passed = time.monotonic, 0.0
+
+            def interrupt() -> None:
+                with contextlib.suppress(KeyboardInterrupt):
+                    os.kill(os.getpid(), signal.SIGTERM)
+
+            def stop() -> bytes:
+                _stop_a_process(mark)
+                return b""
+
+            with mock.patch.object(time, "monotonic", lambda: clock() + passed):
+                if case == "group left":
+                    left = host.fork(_leave_a_group_member, ())
+                    host.settle(left.id)
+                interrupt()
+                passed = grace if case in ("again", "fork") else grace / 2
+                if case == "again":
+                    interrupt()
+                if case == "fork":
+                    host.settle(host.fork(stop, ()).id)
+                else:
+                    stop()
+            if case == "group left":
+                host.terminate(left.id)
+            return b""
+
+        host.settle(host.fork(child, ()).id)
+        idle.open()
+        for info in others:
+            other.settle(info.id)
+    return mark.exists()
+
+
+@pytest.mark.parametrize(
+    ("case", "stopped"),
+    [
+        ("alone", True),
+        ("another host", True),
+        ("group left", False),
+        ("again", False),
+        ("fork", True),
+    ],
+)
+def test_a_terminated_childs_time_to_stop_subprocesses_runs_from_its_first_signal(
+    tmp_path: Path, case: str, stopped: bool
+) -> None:
+    report = run_callable(
+        _stop_late_in_a_terminated_child, tmp_path, {"case": case}, timeout=RUN_TIMEOUT
+    )
+
+    assert report.value is stopped
+
+
+def _terminate_late_in_a_terminated_child(workdir: Path, own: bool) -> float:
+    """A terminated child, its time all but over, terminates a stubborn process of its own.
+
+    The process is of the child's host (*own*) or of a further one. Returns how long that took.
+    """
+    waiting, release = _Gate(), _Gate()
+    took = workdir / "took"
+    grace = 40.0
+    with _host(grace=grace) as host:
+
+        def child() -> bytes:
+            forks = host if own else ProcessHost(grace=grace / 2)
+            ready = _Gate()
+            info = forks.fork(_stubborn(ready, release), ())
+            ready.wait()
+            with contextlib.suppress(KeyboardInterrupt):
+                waiting.open()
+                release.pass_through()
+            # As if almost the whole grace period had passed.
+            clock = time.monotonic
+            with mock.patch.object(time, "monotonic", lambda: clock() + 0.9 * grace):
+                started = time.perf_counter()
+                forks.start_termination(info.id)
+                forks.terminate(info.id)
+                took.write_text(str(time.perf_counter() - started))
+            return b""
+
+        info = host.fork(child, ())
+        waiting.wait()
+        host.terminate(info.id)
+    return float(took.read_text())
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_terminated_child_cuts_its_late_terminations_short(tmp_path: Path, own: bool) -> None:
+    took = run_callable(
+        _terminate_late_in_a_terminated_child, tmp_path, {"own": own}, timeout=RUN_TIMEOUT
+    ).value
+
+    # The grace period of the child's processes, which a late termination does not get.
+    assert took < 20.0 / 2

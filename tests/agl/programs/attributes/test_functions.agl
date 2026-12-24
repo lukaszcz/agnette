@@ -1,0 +1,64 @@
+# `@test` and `@cases` mark a function without changing what it means: it is
+# called like any other function, and the cases are not applied by the call.
+
+record Duration
+  name: text
+  ms: int
+
+let hour = 3600000
+let durations = [Duration("1h", hour), Duration("5s", 5000)]
+
+@test
+def announces() -> unit = print "test"
+
+@test
+@cases(durations)
+def shows(case-data: Duration) -> unit =
+  print "%{case-data.name}=%{case-data.ms}"
+
+scope limits
+  let cap = 3
+  let caps = [cap, hour]
+
+  @test
+  @doc("Uses the constants of its scope.")
+  @cases(caps)
+  def below(limit: int) -> unit = print limit
+
+  @test
+  @cases([Duration("cap", cap)])
+  def literal(case-data: Duration) -> unit = print case-data.name
+end limits
+
+# Constants of another element type widen to the parameter's, as at any call.
+
+enum Shape
+  | Square
+      side: int
+  | Circle
+
+let squares = [Shape::Square(1)]
+let counts = [1, 2]
+
+@test
+@cases(squares)
+def widens-members(shape: Shape) -> unit = print shape
+
+@test
+@cases(counts)
+def widens-ints(amount: decimal) -> unit = print amount
+
+@test
+@cases(counts)
+def widens-scalars(value: json) -> unit = print value
+
+program def main() -> unit =
+  announces()
+  for duration in durations do
+    shows(duration)
+  done
+  limits::below(2)
+  limits::literal(Duration("direct", 0))
+  widens-members(Shape::Circle)
+  widens-ints(3)
+  widens-scalars(4)

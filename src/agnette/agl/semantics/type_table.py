@@ -4272,6 +4272,12 @@ _EXCEPTION_SHAPES: Mapping[str, TypeDef] = {
         module_id=RESERVED_ID,
         base=_EXCEPTION_ROOT_ID,
     ),
+    "BlockedEffectError": TypeDef(
+        kind="exception",
+        name="BlockedEffectError",
+        module_id=RESERVED_ID,
+        base=_EXCEPTION_ROOT_ID,
+    ),
 }
 
 BUILTIN_EXCEPTION_TYPE_DEFS: Mapping[str, TypeDef] = _with_reserved_ids(_EXCEPTION_SHAPES)

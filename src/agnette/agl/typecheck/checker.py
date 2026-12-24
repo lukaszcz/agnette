@@ -56,6 +56,7 @@ from functools import partial
 from typing import Literal, Protocol, assert_never, cast
 from weakref import proxy
 
+from agnette.agl.attributes import CASES_ATTRIBUTE
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import (
     Diagnostic,
@@ -1540,7 +1541,7 @@ class _Checker:
         if node.return_type is None:
             inferred_sig = self._env.get_function_signature_by_node_id(node.node_id)
             if inferred_sig is not None:
-                self._validate_program_signature(node, inferred_sig)
+                self._validate_entry_signature(node, inferred_sig)
                 self._validate_host_parameters(node, inferred_sig)
             return
 
@@ -1553,7 +1554,7 @@ class _Checker:
         )
         if node.is_extern:
             self._validate_extern_signature(node, sig)
-        self._validate_program_signature(node, sig)
+        self._validate_entry_signature(node, sig)
         self._validate_host_parameters(node, sig)
         self._register_funcdef_signature(
             node, sig, func_type, is_method=is_method, receiver=receiver
@@ -1592,11 +1593,46 @@ class _Checker:
                     span=node.span,
                 )
 
-    def _validate_program_signature(self, node: FuncDef, sig: FunctionSignature) -> None:
-        """Ensure a ``program def`` resolves to the required unit result."""
-        if node.is_program and not isinstance(sig.result, UnitType):
+    def _validate_entry_signature(self, node: FuncDef, sig: FunctionSignature) -> None:
+        """Ensure a function a host runs, a ``program def`` or test, has the signature it needs.
+
+        Both return ``unit``. A test takes no type parameters and exactly the
+        parameter its ``@cases`` fill: none without them, and one without a
+        default with them.
+        """
+        tests = self._resolved.attributes.tests
+        if node.is_program:
+            self._require_unit_result(node, sig, "Program function")
+        if node.node_id not in tests:
+            return
+        if sig.type_params:
             raise AglTypeError(
-                f"Program function '{node.name}' must return 'unit'; got '{sig.result!r}'.",
+                f"Test function '{node.name}' takes no type parameters.", span=node.span
+            )
+        self._require_unit_result(node, sig, "Test function")
+        if tests[node.node_id] is None:
+            if node.params:
+                raise AglTypeError(
+                    f"Test function '{node.name}' takes parameters only with '@{CASES_ATTRIBUTE}'.",
+                    span=node.span,
+                )
+        elif len(node.params) != 1:
+            raise AglTypeError(
+                f"Test function '{node.name}' with '@{CASES_ATTRIBUTE}' takes exactly one "
+                "parameter.",
+                span=node.span,
+            )
+        elif node.params[0].default is not None:
+            raise AglTypeError(
+                f"The parameter of test function '{node.name}' cannot have a default.",
+                span=node.params[0].span,
+            )
+
+    def _require_unit_result(self, node: FuncDef, sig: FunctionSignature, subject: str) -> None:
+        """Raise unless *node*, described as a *subject*, returns ``unit``."""
+        if not isinstance(sig.result, UnitType):
+            raise AglTypeError(
+                f"{subject} '{node.name}' must return 'unit'; got '{sig.result!r}'.",
                 span=node.span,
             )
 
@@ -1815,6 +1851,7 @@ class _Checker:
             self._check_funcdef_body(item, self._env.function_signature_of(item.node_id))
             if item.is_program:
                 self._check_program_config(item)
+            self._check_test_cases(item)
             return UnitType()
         if isinstance(item, TypeNamespaceDeclaration):
             if isinstance(item, (RecordDef, ExceptionDef)):
@@ -2049,6 +2086,24 @@ class _Checker:
             self._assert_assignable_from(value_type, key_type, entry.value.span, entry.value)
             self._require_folded_constant(entry.value, "'@config' value")
 
+    def _check_test_cases(self, node: FuncDef) -> None:
+        """Check the ``@cases`` expression of a test, if *node* carries one.
+
+        It is a constant ``array[T]`` with ``T`` assignable to the parameter's type,
+        checked against an array of that type so that literals take it.
+        """
+        cases = self._resolved.attributes.tests.get(node.node_id)
+        if cases is None:
+            return
+        param_type = self._env.function_signature_of(node.node_id).params[0].type
+        expected = ArrayType(elem=param_type)
+        value_type = self._check_boundary_expr(cases, expected=expected)
+        if isinstance(value_type, ArrayType):
+            self._assert_assignable_from(value_type.elem, param_type, cases.span, cases)
+        else:
+            self._assert_assignable_from(value_type, expected, cases.span, cases)
+        self._require_folded_constant(cases, f"'@{CASES_ATTRIBUTE}' value")
+
     def _config_target(self, key: VarRef) -> tuple[HostParamKey, str, Type]:
         """Return the target a ``@config`` *key* names, its name, and its type.
 
@@ -2212,7 +2267,7 @@ class _Checker:
     def _require_folded_constant(self, expr: Expr, subject: str) -> None:
         """Raise unless *expr* is a constant expression that reads no ``var``.
 
-        A field default, ``@config`` value and ``builtin var`` default fold before any
+        A field default, ``@config`` or ``@cases`` value and ``builtin var`` default fold before any
         binding initializes, so a ``var`` read there, directly or through another
         binding, would fold to a value the program may since have reassigned.
         """

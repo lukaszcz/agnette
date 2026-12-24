@@ -3703,3 +3703,139 @@ def test_installing_a_directory_parses_each_module_once(
         by_name[Path(path).name] += count
     assert by_name["main.agl"] == 1
     assert by_name["helper.agl"] == 1
+
+
+def _active_names(home: Path) -> set[str]:
+    return set(load_activation_index(global_store(home=home, env={})).packages)
+
+
+_UNAVAILABLE_TEST_DEPENDENCY = '\n[test.dependencies]\nabsent = "1"\n'
+
+
+def test_editable_install_resolves_the_test_dependencies(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _package(tmp_path / "helpers", "helpers", "1.0.0", _UNAVAILABLE_TEST_DEPENDENCY)
+    source = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[test.dependencies]\nhelpers = { version = "1", path = "../helpers" }\n',
+    )
+
+    install_directory(source, home=home, env={}, editable=True)
+
+    # The test dependency's own test dependencies are not needed.
+    assert _active_names(home) == {"alpha", "helpers"}
+    uninstall_package(global_layers(home, {}), "helpers")
+    assert _active_names(home) == {"alpha"}
+
+
+def test_editable_install_requires_the_test_dependencies(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    source = _package(tmp_path / "alpha", "alpha", "1.0.0", _UNAVAILABLE_TEST_DEPENDENCY)
+
+    with pytest.raises(PackageInstallError):
+        install_directory(source, home=home, env={}, editable=True)
+
+    assert _active_names(home) == set()
+
+
+def test_store_install_ignores_the_test_dependencies(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    source = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        f'{_UNAVAILABLE_TEST_DEPENDENCY}std = "{_newer_agm_requirement()}"\n',
+    )
+
+    install_directory(source, home=home, env={})
+
+    assert _active_names(home) == {"alpha"}
+
+
+def test_editable_install_rejects_a_test_std_requirement_the_running_agm_misses(
+    tmp_path: Path,
+) -> None:
+    source = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        f'\n[test.dependencies]\nstd = "{_newer_agm_requirement()}"\n',
+    )
+
+    with pytest.raises(PackageInstallError):
+        install_directory(source, home=tmp_path / "home", env={}, editable=True)
+
+
+def test_editable_dependencies_do_not_need_their_test_dependencies(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    bravo = _package(tmp_path / "bravo", "bravo", "1.0.0")
+    install_directory(bravo, home=home, env={}, editable=True)
+    with (bravo / "package.toml").open("a", encoding="utf-8") as manifest:
+        manifest.write(_UNAVAILABLE_TEST_DEPENDENCY)
+    alpha = _package(tmp_path / "alpha", "alpha", "1.0.0", '\n[dependencies]\nbravo = "1"\n')
+
+    install_directory(alpha, home=home, env={}, editable=True)
+
+    assert _active_names(home) == {"alpha", "bravo"}
+
+
+def _mutually_testing_packages(tmp_path: Path, required: str) -> Path:
+    """Write ``alpha``, whose test dependency ``helpers`` imports it and declares *required*."""
+    helpers = _package(
+        tmp_path / "helpers", "helpers", "1.0.0", f"\n[dependencies]\nalpha = {required}\n"
+    )
+    (helpers / MODULE_TREE_DIRNAME / "main.agl").write_text(
+        "import alpha/main\nprogram def main() -> unit = ()\n", encoding="utf-8"
+    )
+    return _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[test.dependencies]\nhelpers = { version = "1", path = "../helpers" }\n',
+    )
+
+
+@pytest.mark.parametrize(
+    "required", ['{ version = "1", path = "../alpha" }', '"1"'], ids=["path", "store"]
+)
+def test_editable_install_meets_a_test_dependencys_requirement_on_the_installed_package(
+    tmp_path: Path, required: str
+) -> None:
+    home = tmp_path / "home"
+    source = _mutually_testing_packages(tmp_path, required)
+
+    install_directory(source, home=home, env={}, editable=True)
+
+    assert _active_names(home) == {"alpha", "helpers"}
+    assert not _store_root(home, "alpha", "1.0.0").exists()
+
+
+def test_editable_install_rejects_a_test_dependency_requiring_a_newer_version_of_the_package(
+    tmp_path: Path,
+) -> None:
+    source = _mutually_testing_packages(tmp_path, '"2"')
+
+    with pytest.raises(PackageInstallError):
+        install_directory(source, home=tmp_path / "home", env={}, editable=True)
+
+    assert _active_names(tmp_path / "home") == set()
+
+
+def test_editable_install_rejects_a_cycle_of_ordinary_dependencies(tmp_path: Path) -> None:
+    _package(
+        tmp_path / "helpers",
+        "helpers",
+        "1.0.0",
+        '\n[dependencies]\nalpha = { version = "1", path = "../alpha" }\n',
+    )
+    source = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[dependencies]\nhelpers = { version = "1", path = "../helpers" }\n',
+    )
+
+    with pytest.raises(PackageInstallError):
+        install_directory(source, home=tmp_path / "home", env={}, editable=True)

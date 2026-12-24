@@ -1,7 +1,8 @@
 # Packages
 
 A package is a portable, versioned collection of AgL modules that can register `agm` commands: a
-directory holding a `package.toml` [manifest](#manifest) and a module tree in `src/`. `agm pkg`
+directory holding a `package.toml` [manifest](#manifest), a module tree in `src/`, and optionally
+[test modules](../agl/reference/packages.md#test-modules) in `tests/`. `agm pkg`
 scaffolds, validates, archives, and installs packages. See the
 [AgL package reference](../agl/reference/packages.md) for what a package means to AgL source
 (module identity, import visibility, resources).
@@ -99,20 +100,28 @@ review-tools/
   src/                # module tree: modules import as review-tools/...
     main.agl
     main.py           # optional extern companion beside its module
-  prompts/            # resources: anything outside the module tree
+  tests/              # optional test modules: import as review-tools/tests/...
+    main.agl
+  prompts/            # resources: anything outside src/ and tests/
 ```
 
 - **Package name.** One AgL identifier segment and not a reserved keyword. `pkg check`,
   `pkg create`, and `pkg install` also reject a name AgM reserves: a built-in command or root
   alias (`wsp`, `wt`), or one of AgM's own config sections (`agent`, `deps`, `modules`,
   `packages`, `params`, `warnings`).
-- **Imports.** Package modules may import only their own tree, packages declared in
-  [`[dependencies]`](#dependencies), and `std`.
+- **Imports.** Package modules may import only their own package, packages declared in
+  [`[dependencies]`](#dependencies), and `std`. Test modules may also import
+  [test dependencies](#test-dependencies), and nothing else may import them
+  ([Test modules](../agl/reference/packages.md#test-modules)). [`agm test`](agl.md#agm-test)
+  runs their tests.
+- **Tests are not distributed.** Archives and installed copies leave out `tests/` and the
+  manifest's `[test]` tables, and neither affects the content hash.
 
 ## Manifest
 
-`package.toml` supports `[package]` (required), `[dependencies]`, `[python]`, `[commands]`,
-`[aliases]`, and `[config]`.
+`package.toml` supports `[package]` (required), `[dependencies]`, `[python]`,
+[`[test.dependencies]` and `[test.python]`](#test-dependencies), `[commands]`, `[aliases]`, and
+`[config]`.
 `pkg check`, `pkg create`, and `pkg install` reject a key the schema does not define, so a
 misspelled field is an error rather than silently ignored.
 
@@ -196,7 +205,8 @@ Companions run in AgM's own interpreter, so requirements are checked against its
 | The same with `--project` | Install a [project](#project-store) package's requirements into the project's [Python overlay](#python-overlay) instead, which a run consults before AgM's environment |
 
 `sync` installs the requirements of the store's index selection and of the packages its
-[sync-layer pins](#version-pins) select.
+[sync-layer pins](#version-pins) select, with the [`[test.python]`](#test-dependencies) ones of
+editable packages.
 
 **Unsatisfied at run time**
 
@@ -209,6 +219,37 @@ a repair that depends on where the package comes from:
 | Covered by a sync | `agm pkg sync` (`agm pkg sync --project` for a project package) |
 | Another store package | Pin it under `[packages]` in the AgM home config (the project config, for a project package) then run that sync, or select it with `agm pkg switch` (`--project`) |
 | In no store, such as a development checkout | `agm pkg install [--editable] <root>` |
+
+### Test dependencies
+
+```toml
+[test.dependencies]
+helpers = { version = "1.0.0", path = "../helpers" }
+
+[test.python]
+dependencies = ["hypothesis>=6"]
+```
+
+What only the package's [test modules](../agl/reference/packages.md#test-modules) need.
+
+- **Same form.** `[test.dependencies]` takes the values of [`[dependencies]`](#dependencies), and
+  `[test.python]` the requirements of [`[python]`](#python). A package name cannot be in both
+  `[dependencies]` and `[test.dependencies]`.
+- **Visibility.** Test modules see both dependency tables; `src/` modules see `[dependencies]`
+  only. When the file run or checked is a test module, its package's test `path` dependencies
+  are mounted from the checkout too.
+- **Installing.** An [editable install](#agm-pkg-install) is the development install: it resolves
+  the package's `[test.dependencies]`, never those of its dependencies. A requirement on the
+  package itself reached through them is met by the package. Other installs ignore
+  `[test.dependencies]`, and neither activation nor a run checks them;
+  [`agm test`](agl.md#module-resolution-and-requirements) does.
+- **Python requirements.** `[test.python]` belongs to an editable package's requirements: every
+  sync covering it installs them, including the one [`install`](#agm-pkg-install) and
+  [`switch`](#agm-pkg-switch) do. [`check`](#agm-pkg-check) reports the unsatisfied ones.
+- **At run time.** `[test.python]` is needed only for the companions of test modules. A run that
+  would import one while a requirement is unsatisfied fails before running, like a
+  [`[python]`](#python) one. The repair is [`sync`](#agm-pkg-sync) when a sync covers the
+  editable package, else `agm pkg install --editable <root>`.
 
 ### `[commands]`
 
@@ -382,6 +423,9 @@ reserved flag shadows) is ignored with a run-time warning, like an unused config
   tables, `@inherit` and `@config`, and above `[exec]` and a parameter's declaration route (see
   the [precedence chain](../agl/reference/host-environment.md#precedence)). A program argument
   it sets is beaten by its CLI value, `@opt-env` and those tables.
+- **Environment variables.** String values expand `$VAR` and `${VAR}` as in `config.toml`
+  ([Environment variables](config.md#environment-variables)), from the environment of each run;
+  a distribution keeps the references. Validation expands them from its own environment.
 - **Relative paths.** A relative path-valued setting, such as `trace-file` or a `path`
   parameter, resolves against the package root, else the current working directory when that
   path does not exist there.
@@ -513,12 +557,16 @@ Creates `DIR` when missing and writes `package.toml` (with no dependencies) plus
 agm pkg check [DIR]
 ```
 
-Validates a package without modifying anything — the same diagnostics `install` reports.
+Validates a package without modifying anything. It reports the diagnostics `install` does and,
+unlike `install` and `create`, also validates the test modules. For a package that has them, it
+type-checks the package and checks match exhaustiveness, `src/` included.
 
 **What is validated.** `check` scans the module tree for `@command`-registered programs, merges
 them with `[commands]`, then validates:
 
-- the manifest and the `src/` module tree;
+- the manifest and the `src/` module tree (`src/tests/` and `src/tests.agl` are errors);
+- the test modules in `tests/`: their imports and literal `resource` targets, and that they
+  register no `@command`; a package that has them is type-checked, tests included;
 - command program references;
 - literal `resource` targets;
 - import visibility;
@@ -528,11 +576,17 @@ them with `[commands]`, then validates:
 - dependency satisfiability.
 
 **Dependencies.** The `std` floor is checked against the running AgM; other dependencies
-resolve from the store, then a `path`; a `url` counts as satisfiable and is not fetched.
+resolve from the store, then a `path`; a `url` counts as satisfiable and is not fetched. The
+package's own [`[test.dependencies]`](#test-dependencies) must be satisfiable too, but not
+those of its dependencies.
 
-**Python requirements.** Each `[python]` requirement AgM's interpreter environment does not
-satisfy is reported with its status (as [`info`](#agm-pkg-info) shows it) and fails the check;
-`check` never installs it — `sync` does, once the package is active.
+**Python requirements.** Each `[python]` or `[test.python]` requirement AgM's interpreter
+environment does not satisfy is reported with its status (as [`info`](#agm-pkg-info) shows it)
+and fails the check; `check` never installs it — `sync` does, once the package is active (as an
+editable one, for `[test.python]`).
+
+**Tests.** A [`@test`](../agl/reference/attributes.md#test-and-cases) function belongs under
+`tests/`; one in a module under `src/` is an error.
 
 **`@inherit` addresses.** An [`@inherit`](../agl/reference/attributes.md#inherit) address must
 start with a command or alias path that runs a program and that the package or a declared
@@ -554,12 +608,13 @@ Validates the package's *distribution*, then writes a deterministic archive and 
 | `-o FILE`, `--output FILE` | Archive path. Default: `<name>-<version>.agmpkg` beside `DIR` |
 | `--dry-run` | Validate and report the archive path without writing it |
 
-- **Validation** is the same as [`check`](#agm-pkg-check)'s, run on the distribution after
-  merging the module tree's `@command` registrations into the manifest. The archived manifest
-  already carries that merged command table. `[python]` requirements are not checked.
-- **Exclusions.** The distribution excludes hidden paths, VCS and cache directories, `.agmpkg`
-  files, and anything matched by `.gitignore` files; a resource excluded this way fails
-  creation.
+- **Validation** is [`check`](#agm-pkg-check)'s without the test modules and the static check,
+  run on the distribution after merging the module tree's `@command` registrations into the
+  manifest. The archived manifest already carries that merged command table. `[python]`
+  requirements are not checked, and test dependencies are not needed.
+- **Exclusions.** The distribution excludes the top-level `tests/` directory, hidden paths, VCS
+  and cache directories, `.agmpkg` files, and anything matched by `.gitignore` files; a
+  resource excluded this way fails creation. The archived manifest has no `[test]` tables.
 - **`path` dependencies.** The archived manifest drops `path` sources, so every path-only
   dependency needs a stored version or `url` first.
 
@@ -574,7 +629,7 @@ Installs the package directory or `.agmpkg` archive `SRC` into the store and act
 | Option | Meaning |
 |---|---|
 | `--project` | Use the current project's store, not the global one ([Project store](#project-store)); not for `std` |
-| `--editable` | Activate the `SRC` directory in place instead of copying it |
+| `--editable` | Activate the `SRC` directory in place instead of copying it, with its [test dependencies](#test-dependencies) |
 | `--reinstall` | Replace the installation of the same name and version; not with `--editable` |
 | `--shadow` | Replace conflicting registered commands instead of failing ([Conflicts and shadowing](#conflicts-and-shadowing)) |
 | `--dry-run` | Validate and report; fetches nothing and prints the Python installer command instead of running it |
@@ -583,10 +638,11 @@ An install proceeds in this order:
 
 1. **Resolve the dependency closure.** Dependencies resolve from the store first, then a
    declared `path` (installed alongside), then a `url` (fetched and hash-verified; never in
-   `--dry-run`).
-2. **Validate**, as [`check`](#agm-pkg-check) does. From a directory source it first merges the
-   module tree's `@command` registrations into the manifest, so the stored package carries one
-   complete command table.
+   `--dry-run`). With `--editable`, the closure includes the
+   [`[test.dependencies]`](#test-dependencies) of `SRC` itself.
+2. **Validate**, as [`check`](#agm-pkg-check) does, but skipping the test modules and the static
+   check. From a directory source it first merges the module tree's `@command` registrations
+   into the manifest, so the stored package carries one complete command table.
 3. **Store** the distribution in `<AgM-home>/packages/<name>/<version>/` (with `--project`, the
    [project store](#project-store)) with a SHA-256 `RECORD`. Versions are kept side by side, one
    per identity (build metadata included, as [above](#package)).
@@ -605,11 +661,14 @@ it again. Until then, every other operation that needs the selection (another in
 [uninstall](#agm-pkg-uninstall) it.
 
 **`--editable`** activates the source directory in place: no copy, no `RECORD`, edits visible
-immediately, and its command table is re-derived from source on each dispatch.
+immediately, and its command table is re-derived from source on each dispatch. It is the
+development install, so it also installs the [test dependencies](#test-dependencies).
 
 **Python requirements.** Before activation is published, if AgM's interpreter environment does
-not satisfy some `[python]` requirement of a package in the new selection (or of another package
-a [`sync`](#agm-pkg-sync) covers), the union of all their requirements is installed into it:
+not satisfy some requirement of a package in the new selection (or of another package a
+[`sync`](#agm-pkg-sync) covers), the union of all their requirements is installed into it. A
+package's requirements are its `[python]` ones, plus its `[test.python]` ones while it is
+editable.
 
 - The installer is `uv pip install --python <interpreter>` (`<interpreter> -m pip install` when
   `uv` is not on `PATH`).
@@ -694,7 +753,10 @@ Shows an active package's:
 - `[python]` requirements, as `requires python package SPEC: STATUS`. The status is taken in
   AgM's interpreter environment (a project package's overlay first) and is one of
   `installed VERSION`, `installed VERSION (unsatisfied)`, `missing`, `stale overlay`, or
-  `not applicable` (its marker does not hold).
+  `not applicable` (its marker does not hold);
+- for an editable package, [test dependencies](#test-dependencies) and test Python
+  requirements, reported the same way in `test dependencies:` and `test python requirements:`
+  sections. An installed package has none.
 
 It looks the package up in the same effective selection as [`list`](#agm-pkg-list) (indexes,
 then pins; inside a project the project's over the global one) and resolves dependency status
@@ -717,9 +779,10 @@ Restores Python requirements in AgM's interpreter environment.
 - **Coverage.** A global sync covers the global index's selection (store or editable packages)
   and the global-store packages that `[packages]` pins from the install-prefix and AgM home
   config layers select ([Version pins](#version-pins)).
-- **When something is unsatisfied.** When some `[python]` requirement of a covered package is
-  unsatisfied, the union of every covered package's requirements is installed exactly as
-  [`install`](#agm-pkg-install) does, and each requirement needing installation is listed.
+- **When something is unsatisfied.** When some requirement (`[python]`, or an editable package's
+  `[test.python]`) of a covered package is unsatisfied, the union of every covered package's
+  requirements is installed exactly as [`install`](#agm-pkg-install) does, and each requirement
+  needing installation is listed.
 - **Otherwise** it reports that all are satisfied and runs no installer.
 - **Nothing is uninstalled.**
 - **Failure.** An installer failure exits non-zero.

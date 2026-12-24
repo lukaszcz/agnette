@@ -109,8 +109,7 @@ class Location:
     ``source_id`` is a handle into ``ExecutableProgram.sources``, except
     :data:`HOST_SOURCE_ID`, which has no entry there. Offsets are byte
     (character) positions in the normalised source text;
-    ``start_line`` and ``start_col`` are 1-based and 0-based respectively
-    (matching the conventions used by the lexer/parser).
+    ``start_line`` and ``start_col`` are 1-based, as in a ``SourceSpan``.
     """
 
     source_id: SourceId

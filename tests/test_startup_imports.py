@@ -18,8 +18,16 @@ from agnette.packages.store import global_store
 
 # Third-party modules a run imports only for the work that needs them: schema
 # validation, format-preserving TOML edits, Python requirement checks, parsing,
-# lenient output decoding, and package file selection.
-_DEFERRED = ("jsonschema", "tomlkit", "packaging", "lark", "json_repair", "pathspec")
+# lenient output decoding, and package file selection; and AgM's test runner.
+_DEFERRED = (
+    "jsonschema",
+    "tomlkit",
+    "packaging",
+    "lark",
+    "json_repair",
+    "pathspec",
+    "agnette.agl.testing.runner",
+)
 
 # The settle window guards against edits within timestamp granularity; a store
 # installed a moment ago would otherwise keep the stdlib check off its fast path.
@@ -34,7 +42,9 @@ try:
 except SystemExit as exit:
     assert not exit.code, exit.code
 deferred = {deferred!r}
-loaded = sorted(name for name in sys.modules if name.split(".")[0] in deferred)
+loaded = sorted(
+    name for name in sys.modules if any(f"{{name}}.".startswith(f"{{d}}.") for d in deferred)
+)
 assert not loaded, loaded
 """
 
@@ -69,5 +79,14 @@ def test_a_repeated_trivial_run_imports_no_deferred_module(
 
     argv = [sys.executable, "-c", _RUN.format(deferred=_DEFERRED), *command]
     result = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_help_does_not_load_the_agl_front_end(tmp_path: Path, env: dict[str, str]) -> None:
+    script = _RUN.format(deferred=("agnette.agl.syntax", "agnette.agl.diagnostics"))
+    argv = [sys.executable, "-c", script, "--help"]
+
+    result = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr

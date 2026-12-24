@@ -9,7 +9,7 @@ from agl import AglException, json, nominals, runtime
 from agnette.agent.spec import AgentSpec
 from agnette.agent.transport import transport_failure_text
 from agnette.agent.values import agent_spec_shape
-from agnette.agl.runtime.agents import decode_agent_value, run_agent_chat
+from agnette.agl.runtime.agents import decode_agent_value
 from agnette.agl.runtime.boundary import (
     current_descriptors,
     decode_boundary_value,
@@ -64,7 +64,7 @@ def chat(prompt: str, agent: object, sandbox: object, env: object) -> None:
         },
     )
     try:
-        response = run_agent_chat(request, get_sandbox_context=services.get_sandbox_context)
+        response = services.chat(request)
     except AgentCallHostError as error:
         metadata = {
             "exit_code": error.exit_code,

@@ -1381,3 +1381,11 @@ def test_classify_reports_the_underlying_cause_not_the_wrappers_around_it(
 
     assert result.kind == kind
     assert result.message == message
+
+
+def test_outgoing_reports_the_authorization_of_a_basic_auth_tuple() -> None:
+    spec = http.RequestSpec(method="GET", url="https://x/y", auth=("u", "p"), timeout_seconds=None)
+
+    outgoing = http.outgoing(http.open_session(), spec)
+
+    assert outgoing.headers == {"authorization": "Basic dTpw"}

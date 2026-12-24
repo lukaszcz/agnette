@@ -1,0 +1,5 @@
+@test
+@cases(case 1 of
+  | 1 => [1]
+  | _ => [2])
+def check(n: int) -> unit = ()

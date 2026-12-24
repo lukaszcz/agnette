@@ -270,6 +270,16 @@ def test_internal_imports_resolve_relative_and_namespace_imports(
     assert _imported_modules(SRC_ROOT / "agnette/core/dotenv.py", node) == expected
 
 
+def test_the_testing_framework_does_not_import_the_manager() -> None:
+    violations = [
+        (path, module)
+        for path, module in _agnette_imports("testing")
+        if _is_allowed(module, ("agnette.agm",))
+    ]
+
+    assert violations == []
+
+
 @pytest.mark.parametrize("package", ("core", "util"))
 def test_shared_primitives_do_not_import_manager_or_language(package: str) -> None:
     """Keep shared primitives below both application subsystems."""
@@ -538,3 +548,10 @@ def test_the_agl_runtime_loads_no_session_service() -> None:
     result = subprocess.run([sys.executable, "-c", probe], capture_output=True, check=False)
 
     assert result.returncode == 0
+
+
+@pytest.mark.parametrize("module", ["discovery", "labels"])
+def test_the_leaves_of_testing_sit_below_the_pipeline(module: str) -> None:
+    imported = _imports_of_file(AGL_ROOT / "testing" / f"{module}.py")
+
+    assert not {name for name in imported if name.startswith("agnette.agl.pipeline")}

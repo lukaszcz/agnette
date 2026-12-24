@@ -7,6 +7,8 @@ The suite mirrors the architecture: AgL is tested pass by pass plus whole-progra
 - **AgL passes** have their own suites. Scope and typecheck suites build a real `ModuleGraph` (`tests/agl/module_graph.py`); evaluation helpers (`tests/agl/ir_harness.py`) run programs through `PipelineDriver` with fake agents and shells.
 - **AgL corpora** under `tests/agl/` (format: `tests/agl/README.md`): programs with multi-scenario sidecars run through one scenario harness (`tests/agl/scenario_harness.py`), which scripts agents, shells, and HTTP and asserts each scenario's expectations, exact static warnings included. Static rejections, multi-file programs, and package fixtures have their own suites.
 - **Isolated runner** (`tests/agl/isolated_runner.py`) runs a scenario or callable in a fresh single-threaded process, because AgL forking requires a single-threaded process and xdist workers carry a second thread. Runs fork from a preloaded per-worker zygote; a cold subprocess is the fallback and, under `AGM_TEST_NO_ZYGOTE`, the proof that behavior does not depend on inherited state. A scenario can script each forked process by fork path.
+- **The test runner** forks, so its suites and `agm test`'s run through the isolated runner.
+- **Test effects** (fakes, blocking, real agents) run one `@test` in-process through `PipelineDriver` on a `TestContext` (`tests/_agl_testing_helpers.py`); "real" agents are fake CLIs and transports, "real" HTTP a scripted or loopback server.
 - **Commands** are tested at the CLI boundary; multi-command user workflows live in `tests/test_e2e.py`. The e2e harness runs the checkout's CLI without installation, each invocation in its own process forked from a preloaded launcher that shares its framework with the isolated runner (`tests/_zygote.py`).
 - **Domain and primitives** have unit tests using real archives, manifests, git, filesystem, and loopback HTTP; external boundaries (agents, unavailable tools, remote HTTP) are faked.
 
@@ -16,17 +18,17 @@ Tests assert behavior, never exact help, warning, or error text.
 
 - **Static typing and lint** — strict mypy and ruff, configured in `pyproject.toml`.
 - **Package layering** — `tests/test_agl_dependencies.py` asserts the AgL import contract ([agl/index.md](agl/index.md)) and keeps `core`/`util` below both subsystems.
-- **Startup imports** — `tests/test_startup_imports.py` keeps costly third-party modules out of a trivial `agm` run.
+- **Startup imports** — `tests/test_startup_imports.py` keeps costly third-party modules and the AgL test runner out of a trivial `agm` run.
 - **Coverage** — 100% line and branch coverage of `src/` and `packages/stdlib/src/` via `sys.monitoring` (hence Python 3.14). Isolated children are measured and combined; e2e `agm` processes are not. `packages/sysone`'s companion is not measured.
 - **Command coverage** — every leaf command must be dispatched by an e2e run, observed by `tests/_command_coverage.py`; help and parser rejections do not count.
 - **Documented examples compile** — every `agl` fence under `docs/agl/reference/` and `docs/tutorial/` runs through the static pipeline (`tests/test_agl_doc_snippets.py`).
 - **Docs build** — strict `mkdocs build` (`just docs-build`), which also validates cross-links.
 - **Grammar conformance** — `tests/test_agl_highlight_conformance.py` compares the portable grammar with the exact lexical tier ([highlighting.md](highlighting.md)).
-- **AgL layout style** — `tools/agl_style.py` formats and checks `.agl` sources, doc fences, and embedded snippets in its `SOURCE_DIRS`; the standard library is the only bundled package covered.
+- **AgL layout style** — `tools/agl_style.py` formats and checks `.agl` sources, doc fences, and embedded snippets in its `SOURCE_DIRS`; of the bundled packages, the standard library and `devel` are covered.
 - **Self-validation** — compiler invariant self-checks, the extern return-type check, and completion's error re-raising are gated by `agnette.agl.self_validation`: on for in-process tests, off in e2e subprocesses and production.
 - **Hermeticity** — autouse fixtures give each test an empty `HOME`, strip inherited AgM context, pin `AGM_STDLIB` to the repository stdlib, and bound git discovery.
 - **No real agents or network** — spawning an agent or sandbox CLI, unscripted HTTP, or a package installer fails the test (`tests/_isolation.py`, `tests/conftest.py`); e2e subprocesses are guarded by `PATH` shims (`tests/test_e2e.py`).
-- **Bundled packages check** — `just check-packages` runs `agm pkg check` and `agm check` over every package in `packages/`.
+- **Bundled packages** — `just check-packages` runs `agm pkg check` and `agm check` over every package in `packages/`, and `agm test` over those with a `tests/` directory (`packages/devel`, tested in AgL).
 - **Dead code** — `tools/vulture_check.py` (`just vulture`); use from tests alone does not count.
 - **Vacuous-assertion guard** — `just test-neutral-tmp`, outside `just check`, reruns with neutrally named temp directories.
 - **Optional mutation gate** — `tools/mutation_check.py` replays the pinned semantic mutants in `tools/mutations.json`, outside `just check`.

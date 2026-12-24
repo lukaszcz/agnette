@@ -113,6 +113,9 @@ Settings are layered TOML files, merged by key, later layers overriding earlier 
 4. in a branch workspace, its `config/worktrees/<branch>/config.toml`;
 5. `.agm/config.toml` in the directory `agm` is invoked from.
 
+String values expand `$VAR` and `${VAR}` when the variable is defined
+([Environment variables](config.md#environment-variables)).
+
 | Table | Configures | Reference |
 | --- | --- | --- |
 | `[project]` | `name`: the project name, used for tmux session names; read from the project's `config.toml` only | [Workspaces](workspaces.md) |
@@ -205,6 +208,7 @@ Keep everything current, and run commands and workflows:
 agm sync pull                 # fetch, then merge in every workspace and dependency
 agm run claude                # run a command in the sandbox
 agm exec workflow.agl         # run an AgL program
+agm test                      # run the tests of the package here
 ```
 
 ## Command reference
@@ -230,7 +234,7 @@ agm <command> [options] [args]
 | [Sandboxing](run.md) | `agm run` |
 | [Worktrees](worktrees.md) | `agm worktree`/`wt` |
 | [tmux sessions](tmux.md) | `agm tmux` |
-| [AgL workflow DSL](agl.md) | `agm exec`, `agm check`, `agm repl` |
+| [AgL workflow DSL](agl.md) | `agm exec`, `agm check`, `agm test`, `agm repl` |
 | [Packages](pkg.md) | `agm pkg` init/check/create/install/switch/uninstall/list/info/sync |
 | [Development tooling](dev.md) | `agm dev highlight`, `agm dev definition` |
 

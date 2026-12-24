@@ -6,6 +6,8 @@ AgM's entry point is a Typer application that defines the command tree, parses a
 
 A root app plus one sub-app per command group. `src/agnette/agm/commands/` mirrors the tree (`agm pkg check` → `commands/pkg/check.py`); the Typer wiring stays in `cli.py`. Startup is lazy: handlers are imported at dispatch, and a run builds only the built-in commands its command line names (`cli_support/command_tree.py`).
 
+`agm test` (`commands/test.py`) supplies the test runner ([agl/hosting.md](agl/hosting.md)) with a driver per file, on that file's module roots, after checking the requirements its package declares. Its command-line errors exit 2; other commands' exit 1.
+
 `agm dev` owns development and integration tooling: highlighting export ([highlighting.md](highlighting.md)) and go-to-definition ([agl/hosting.md](agl/hosting.md)).
 
 When no built-in command matches, a lazy fallback (`cli_dispatch.py`) resolves the longest registered package command path, then shows group help or runs the program through the same host as `agm exec` ([packages.md](packages.md)). Resolving a built-in command never loads the package command index or the AgL pipeline.

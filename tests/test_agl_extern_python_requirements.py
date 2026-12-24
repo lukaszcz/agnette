@@ -440,3 +440,92 @@ def test_repl_companion_loaded_while_satisfied_survives_the_requirement_lapsing(
     result = session.eval_entry("let r = python_requirement/double::double(4)")
     assert result.ok, result.diagnostics
     assert session.eval_entry("import python_requirement/negate").ok is False
+
+
+def _write_test_requiring_package(
+    root: Path, *, specs: tuple[str, ...] = (), test_specs: tuple[str, ...] = (_REQUIREMENT,)
+) -> Path:
+    """Write package ``checked``, by default with a test requirement no environment satisfies.
+
+    It requires *specs*, and *test_specs* for its tests; ``checked/double`` and
+    ``checked/tests/helpers`` both have companions.
+    """
+    write_python_package(root, "checked", *specs, test_specs=test_specs)
+    for directory, name in ((root / "src", "double"), (root / "tests", "helpers")):
+        write_module_file(directory, name, f"extern def {name}(x: int) -> int")
+        write_companion_file(directory, name, f"def {name}(x):\n    return 2 * x\n")
+    return root
+
+
+def test_test_requirements_do_not_concern_the_companions_of_other_modules(tmp_path: Path) -> None:
+    package = _write_test_requiring_package(tmp_path / "checked")
+
+    result = _run("import checked/double\nlet r = checked/double::double(2)", package=package)
+
+    assert result.ok, result.diagnostics
+    assert result.bindings["r"] == IntValue(4)
+
+
+def test_an_unsatisfied_test_requirement_fails_a_test_modules_companion_before_evaluation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    package = _write_test_requiring_package(tmp_path / "checked")
+
+    result = _run(
+        "import std/io\nimport checked/double\nimport checked/tests/helpers\n"
+        'std/io::print("evaluated")\n'
+        "checked/tests/helpers::helpers(checked/double::double(2))",
+        package=package,
+    )
+
+    assert result.ok is False
+    assert "evaluated" not in capsys.readouterr().out
+    [diagnostic] = result.diagnostics
+    assert "checked" in diagnostic.message
+    assert _REQUIREMENT in diagnostic.message
+    assert f"{_INSTALL} --editable" in diagnostic.message
+
+
+def test_a_sync_repairs_the_test_requirements_of_the_active_editable_package(
+    tmp_path: Path,
+) -> None:
+    package = _write_test_requiring_package(tmp_path / "checked")
+    active = ActivePackage(_package(package).manifest.version, editable=package)
+    write_activation_index(global_store(home=Path.home()), ActivationIndex({"checked": active}))
+
+    result = _run("import checked/tests/helpers", package=package)
+
+    assert result.ok is False
+    [diagnostic] = result.diagnostics
+    assert _SYNC in diagnostic.message
+    assert _INSTALL not in diagnostic.message
+
+
+_LOAD_BOTH = "import checked/double\nimport checked/tests/helpers"
+
+
+@pytest.mark.usefixtures("requirement_installed")
+def test_a_satisfied_python_table_does_not_vouch_for_the_test_table(tmp_path: Path) -> None:
+    package = _write_test_requiring_package(
+        tmp_path / "checked", specs=(_REQUIREMENT,), test_specs=("agm-test-absent-test-only",)
+    )
+
+    result = _run(_LOAD_BOTH, package=package)
+
+    assert result.ok is False
+    [diagnostic] = result.diagnostics
+    assert "agm-test-absent-test-only" in diagnostic.message
+    assert _REQUIREMENT not in diagnostic.message
+
+
+def test_each_unsatisfied_requirement_table_is_reported_once(tmp_path: Path) -> None:
+    package = _write_test_requiring_package(
+        tmp_path / "checked", specs=(_REQUIREMENT,), test_specs=("agm-test-absent-test-only",)
+    )
+
+    result = _run(_LOAD_BOTH, package=package)
+
+    assert result.ok is False
+    python, test = sorted(result.diagnostics, key=lambda d: "test-only" in d.message)
+    assert _REQUIREMENT in python.message
+    assert "agm-test-absent-test-only" in test.message

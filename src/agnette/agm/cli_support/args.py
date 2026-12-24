@@ -194,6 +194,19 @@ class CheckArgs:
 
 
 @dataclass(slots=True)
+class TestArgs:
+    targets: list[str] = field(default_factory=list)
+    module_paths: list[str] = field(default_factory=list)
+    no_stdlib: bool = False
+    jobs: int | None = None
+    timeout: float = 60.0
+    fail_fast: bool = False
+    show_output: bool = False
+    quiet: bool = False
+    list_only: bool = False
+
+
+@dataclass(slots=True)
 class ExecArgs:
     file: str | None
     echo: bool | None = None

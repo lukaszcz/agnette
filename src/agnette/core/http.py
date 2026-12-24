@@ -14,6 +14,7 @@ import email.message
 import email.utils
 import hashlib
 import http.cookiejar
+import io
 import re
 import time
 import warnings
@@ -23,12 +24,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import requests
 import requests.auth
 import requests.cookies
 import requests.exceptions
+import requests.structures
 import requests.utils
 import urllib3.exceptions
 
@@ -375,34 +377,10 @@ def perform(
     streamed. A caller bounding the connect phase by something other than the
     transport's own timeout releases that bound here.
     """
-    _validate_method(spec.method)
-    headers = _headers_for(spec)
-    _validate_headers(headers)
-    rendered_cookies = _validate_cookies(spec.cookies)
-    existing_cookies = "; ".join(
-        headers.pop(name) for name in tuple(headers) if name.lower() == "cookie"
-    )
-    if existing_cookies:
-        headers["Cookie"] = existing_cookies
-    if rendered_cookies:
-        headers["Cookie"] = (
-            f"{existing_cookies}; {rendered_cookies}" if existing_cookies else rendered_cookies
-        )
-    caller_cookie_header = headers.get("Cookie", "")
-    timeout = None if spec.timeout_seconds is None else (spec.timeout_seconds, spec.timeout_seconds)
     started = time.monotonic()
+    prepared, _ = _prepare(session, spec)
+    timeout = None if spec.timeout_seconds is None else (spec.timeout_seconds, spec.timeout_seconds)
     try:
-        request = requests.Request(
-            method=spec.method,
-            url=spec.url,
-            params=spec.params,
-            headers=headers,
-            data=spec.body,
-            auth=spec.auth if isinstance(spec.auth, tuple) else None,
-        )
-        prepared = session.prepare_request(request)
-        prepared.method = spec.method
-        session.track_caller_cookies(prepared, caller_cookie_header)
         settings = session.merge_environment_settings(prepared.url, {}, True, spec.verify_tls, None)
         with _insecure_warning_suppressed(spec.verify_tls):
             response = session.send(
@@ -425,13 +403,117 @@ def perform(
     cookies = {
         name: value for name, value in response.cookies.get_dict().items() if value is not None
     }
+    return _streamed(response, body, method=final_method, cookies=cookies, elapsed=elapsed)
+
+
+def _prepare(
+    session: _Session, spec: RequestSpec
+) -> tuple[requests.PreparedRequest, dict[str, str]]:
+    """Check *spec* and prepare it; return the request and the headers *spec* gives it."""
+    _validate_method(spec.method)
+    headers = _headers_for(spec)
+    _validate_headers(headers)
+    rendered_cookies = _validate_cookies(spec.cookies)
+    existing_cookies = "; ".join(
+        headers.pop(name) for name in tuple(headers) if name.lower() == "cookie"
+    )
+    if existing_cookies:
+        headers["Cookie"] = existing_cookies
+    if rendered_cookies:
+        headers["Cookie"] = (
+            f"{existing_cookies}; {rendered_cookies}" if existing_cookies else rendered_cookies
+        )
+    try:
+        request = requests.Request(
+            method=spec.method,
+            url=spec.url,
+            params=spec.params,
+            headers=headers,
+            data=spec.body,
+            auth=spec.auth if isinstance(spec.auth, tuple) else None,
+        )
+        prepared = session.prepare_request(request)
+        session.get_adapter(prepared.url)  # rejects a scheme nothing can send
+    except requests.exceptions.RequestException as exc:
+        raise _classify(exc, session) from exc
+    prepared.method = spec.method
+    session.track_caller_cookies(prepared, headers.get("Cookie", ""))
+    return prepared, headers
+
+
+@dataclass(frozen=True, slots=True)
+class OutgoingRequest:
+    """What :func:`perform` would send: the request's own headers and the whole query."""
+
+    headers: dict[str, str]
+    params: list[tuple[str, str]]
+
+
+def outgoing(session: _Session, spec: RequestSpec) -> OutgoingRequest:
+    """Describe *spec* without sending it, raising as :func:`perform` does for an invalid one.
+
+    Header names are lowercased.
+    """
+    prepared, headers = _prepare(session, spec)
+    own = {name.lower(): value for name, value in headers.items()}
+    # An auth pair, or one in the url, is rendered only on the prepared request.
+    if "Authorization" in prepared.headers:
+        own["authorization"] = prepared.headers["Authorization"]
+    query = urlsplit(prepared.url).query
+    return OutgoingRequest(
+        headers=own,
+        params=parse_qsl(query, keep_blank_values=True),
+    )
+
+
+def receive_reply(
+    spec: RequestSpec,
+    *,
+    status: int,
+    headers: Mapping[str, str],
+    text: str,
+    url: str,
+    cookies: dict[str, str],
+    elapsed: float,
+) -> StreamedResponse:
+    """Receive a response decided locally as :func:`perform` receives one from a server.
+
+    Header names are lowercase. *text* travels in the charset *headers* declare; a body to be read
+    that the charset cannot carry raises :class:`DecodeFailure`.
+    """
+    response = requests.Response()
+    response.status_code = status
+    response.headers = requests.structures.CaseInsensitiveDict(headers)
+    response.url = url
+    if isinstance(spec.receive, Ignore) or spec.method == "HEAD":
+        data = text.encode("utf-8")  # never decoded
+    else:
+        encoding = resolve_charset(headers.get("content-type"))
+        try:
+            data = text.encode(encoding)
+        except (LookupError, ValueError) as exc:
+            raise DecodeFailure(status=status, headers=headers, encoding=encoding, url=url) from exc
+    response.raw = io.BytesIO(data)
+    body = _consume(response, spec.receive, spec.method)
+    return _streamed(response, body, method=spec.method, cookies=cookies, elapsed=elapsed)
+
+
+def _streamed(
+    response: requests.Response,
+    body: _Body,
+    *,
+    method: str,
+    cookies: dict[str, str],
+    elapsed: float,
+) -> StreamedResponse:
+    """Describe *response*, whose *body* has been consumed."""
     return StreamedResponse(
         status=response.status_code,
         headers=_response_headers(response),
         text=body.text,
         body_bytes=body.byte_count,
         url=response.url,
-        method=final_method,
+        method=method,
         cookies=cookies,
         elapsed=elapsed,
         body_sha256=body.sha256,

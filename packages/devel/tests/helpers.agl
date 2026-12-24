@@ -1,0 +1,76 @@
+@!doc("Fixtures shared by the tests of `devel`.")
+
+import std/env
+import std/exec::shell-quote
+import std/fs
+import std/git
+import std/test::*
+
+@doc("""
+  Make the working directory a git repository on branch `main` with one commit.
+
+  Identity and signing are set in the repository, and for the rest of the test git reads no
+  configuration, ignore or attributes file of the user's and no inherited `GIT_` variable.
+""")
+def init-repo() -> unit =
+  # Inherited ones redirect git, as those git hooks set do, or reconfigure it.
+  for name in env::environ.vars.keys().select(fn(name) => name.starts-with("GIT_")) do
+    env::unsetenv(name)
+  env::setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+  env::setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+  git::init(branch = Some("main"))
+  git::config::set("user.name", "Test")
+  git::config::set("user.email", "test@example.com")
+  git::config::set("commit.gpgsign", "false")
+  # Git reads the user's default files unless these settings name others.
+  git::config::set("core.excludesFile", "/dev/null")
+  git::config::set("core.attributesFile", "/dev/null")
+  commit-file("README.md", "# Test repository\n") |> ignore
+
+@doc("Write `content` to `file`, commit it, and return the commit.")
+def commit-file(file: path, content: text) -> git::ref =
+  fs::write(file, content)
+  git::add([file])
+  git::commit("Change %{file}")
+
+@doc("""
+  Commit on a new branch `branch` and on the current one so that merging `branch` conflicts in
+  `file`.
+""")
+def diverge(branch: git::ref, file: path = "shared.txt") -> unit =
+  let base = git::branch::current().unwrap()
+  git::branch::create(branch)
+  git::checkout(branch)
+  commit-file(file, "theirs\n") |> ignore
+  git::checkout(base)
+  commit-file(file, "ours\n") |> ignore
+
+@doc("Check that the prompt of `call` carries each of `values`.")
+def assert-sent(call: AgentCall, values: array[text]) -> unit =
+  for value in values do
+    assert(call.prompt.contains(value), "Prompt lacks %{value}: %{call.prompt}")
+  done
+
+@doc("Return the calls of `agent`, in order.")
+def calls-of(calls: Calls[AgentCall], agent: Agent) -> array[AgentCall] =
+  calls.all().select(fn(call) => call.agent == agent)
+
+@doc("Commit `file` with its conflicts replaced, finishing the merge in progress.")
+def resolve-conflict(file: path = "shared.txt") -> unit =
+  commit-file(file, "resolved\n") |> ignore
+
+@doc("Make `std/os::edit` run the shell `script`, which gets the edited file as `$1`.")
+def use-editor(script: text) -> unit =
+  let file = fs::temp-file(".sh")
+  fs::write(file, script)
+  env::setenv("VISUAL", "")
+  env::setenv("EDITOR", "sh %{shell-quote(file)}")
+
+@doc("Answer a merge request by resolving the conflict `diverge` makes.")
+def resolver(call: AgentCall) -> text =
+  resolve-conflict()
+  ""
+
+def commit-all() -> unit =
+  git::add(["."])
+  git::commit("Commit the changes") |> ignore

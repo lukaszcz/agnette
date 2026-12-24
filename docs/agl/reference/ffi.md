@@ -77,7 +77,8 @@ may resolve to the same companion name.
   begins. In a REPL session a companion is imported once until `:reset`.
 - Missing companions, missing callables, import failures, and unsatisfied
   [`[python]` requirements](packages.md#resources-and-companions) of the owning
-  package are load-time diagnostics.
+  package (for a [test module](packages.md#test-modules)'s companion, its
+  `[test.python]` ones too) are load-time diagnostics.
 
 ### The `agl` module
 
@@ -251,7 +252,9 @@ pairs with `agl.transfer`:
   `except Exception` would turn it into `ExternError`. The extern call then
   raises AgL `SessionError` with operation `fork`.
 - `settle(id)` blocks until the process has finished; `settle_any(ids)` until
-  one has, and returns the lowest index of a finished one.
+  one has, and returns the lowest index of a finished one. An optional
+  `deadline` (`time.monotonic` seconds) makes `settle_any` return `None` if it
+  passes first.
 - `outcome(id)` blocks, then returns `Delivered(payload)` if `child`
   returned, `Failed(message)` if it raised a Python `Exception` (also a
   failing `close` of its companion state at exit), or `Ended(exit_code, signal)`

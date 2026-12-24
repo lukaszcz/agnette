@@ -606,15 +606,10 @@ class _Navigator:
 
     def modules(self, declaration: ImportDecl | ExportDecl) -> list[ModuleId]:
         path = declaration.module_path
-        return sorted(
-            (
-                module_id
-                for module_id in self.program.graph.modules
-                if module_id.segments == path
-                or (declaration.wildcard and module_id.segments[: len(path)] == path)
-            ),
-            key=str,
-        )
+        graph = self.program.graph
+        if declaration.wildcard:
+            return sorted(graph.wildcard_targets[path], key=str)
+        return [module_id for module_id in graph.modules if module_id.segments == path]
 
     def at(self, offset: int) -> Iterator[_Target | ModuleId]:
         entry = self.program.entry_id

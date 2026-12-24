@@ -1,0 +1,47 @@
+import std/agent::Agent
+import std/test::*
+import devel/plan
+import devel/tests/helpers::*
+
+# The only call a planning program makes: a chat on the prompt the user edited.
+def assert-chat(calls: Calls[AgentCall], agent: Agent, values: array[text]) -> unit =
+  assert-eq(calls.size(), 1)
+  let call = calls.all()[0]
+  assert(call.interactive)
+  assert-eq(call.agent, agent)
+  assert-sent(call, values.concat(["Build a widget."]))
+
+let planner: Agent = AgentClaude("planner")
+
+# Have the user describe the problem in the editor, and the agent answer one call.
+def start-planning() -> Calls[AgentCall] =
+  use-editor("echo 'Build a widget.' >> \"$1\"")
+  script-agent([""])
+
+scope plan-main
+  @test
+  def chats-about-a-plan-saved-to-the-default-file() -> unit =
+    let calls = start-planning()
+    plan::plan-main(agent = planner)
+    assert-chat(calls, planner, [".agent-files/PLAN.md"])
+
+  @test
+  def chats-about-a-plan-saved-to-the-given-file() -> unit =
+    let calls = start-planning()
+    plan::plan-main(agent = planner, file = "docs/widget.md")
+    assert-chat(calls, planner, ["docs/widget.md"])
+end plan-main
+
+scope plan-design
+  @test
+  def chats-about-a-design-saved-to-the-default-paths() -> unit =
+    let calls = start-planning()
+    plan::plan-design(agent = planner)
+    assert-chat(calls, planner, [".agent-files/DESIGN.md", ".agent-files/reports/"])
+
+  @test
+  def chats-about-a-design-saved-to-the-given-paths() -> unit =
+    let calls = start-planning()
+    plan::plan-design(agent = planner, file = "docs/widget.md", reports-dir = "docs/research")
+    assert-chat(calls, planner, ["docs/widget.md", "docs/research/"])
+end plan-design

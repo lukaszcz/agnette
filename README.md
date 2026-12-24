@@ -90,12 +90,13 @@ agm sync pull               # fetch and merge all workspaces and dependencies
 agm exec workflow.agl "add login"   # run a program; its parameters become CLI arguments
 agm exec -c 'print("hello")'        # run inline source
 agm check lib/*.agl                 # static check only
+agm test                            # run a package's AgL tests
 agm repl                            # interactive session
 ```
 
 Agent calls run inside the `agm run` sandbox by default. See the
 [AgL language reference](docs/agl/reference/index.md) and
-[`agm exec`/`check`/`repl`](docs/commands/agl.md).
+[`agm exec`/`check`/`test`/`repl`](docs/commands/agl.md).
 
 ## Commands
 
@@ -105,7 +106,7 @@ Agent calls run inside the `agm run` sandbox by default. See the
 | `agm workspace` (`wsp`) | List, open, close, and set up workspaces | [workspaces](docs/commands/workspaces.md) |
 | `agm init` | Initialize a project, optionally cloning a repo | [workspaces](docs/commands/workspaces.md) |
 | `agm sync` | Fetch and merge the project's repositories | [workspaces](docs/commands/workspaces.md) |
-| `agm exec`, `agm check`, `agm repl` | Run, check, or explore AgL | [agl](docs/commands/agl.md) |
+| `agm exec`, `agm check`, `agm test`, `agm repl` | Run, check, test, or explore AgL | [agl](docs/commands/agl.md) |
 | `agm pkg` | Create, check, install, and manage AgL packages | [pkg](docs/commands/pkg.md) |
 | `agm dev` | Export AgL highlighting definitions; find AgL declarations | [dev](docs/commands/dev.md) |
 | `agm config` | Copy config files, print workspace env, update config | [config](docs/commands/config.md) |

@@ -75,7 +75,7 @@ from agnette.agl.syntax.nodes import Program
 INDENT_WIDTH = 2
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SOURCE_DIRS = ("docs", "src", "packages/stdlib", "tests", "tools")
+SOURCE_DIRS = ("docs", "src", "packages/devel", "packages/stdlib", "tests", "tools")
 SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", "dist", "htmlcov", "node_modules"})
 # Modules exercising the parenthesized, inline, and empty `()` field-list forms
 # on purpose, which the `fields` rule would rewrite away.

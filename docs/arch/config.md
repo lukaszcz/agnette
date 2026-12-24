@@ -1,6 +1,6 @@
 # Configuration
 
-AgM is configured through layered TOML files resolved relative to a *config context* — the user home (from which the AgM home derives), the current project directory, and the invocation directory, which together determine the workspace — and merged so that more specific scopes override more general ones. Commands read only the sections they need.
+AgM is configured through layered TOML files resolved relative to a *config context* — the user home (from which the AgM home derives), the current project directory, and the invocation directory, which together determine the workspace — and merged so that more specific scopes override more general ones. Commands read only the sections they need. `load_config_toml` (`core/toml.py`) is the one function that reads, parses and expands a config file, including a package manifest's `[config]`; the manifest model keeps that table as written, for distribution.
 
 ## Config Context
 
@@ -14,7 +14,7 @@ The standard library resolves from `AGM_STDLIB` (unchecked override), then a dev
 
 ## Layering and Precedence
 
-General configuration merges from least to most specific: install prefix, AgM home, project config directory, the current branch workspace's `worktrees/<branch>/` subdirectory of it (`workspace_config_dir`), then the invocation directory's `.agm/config.toml`. Tables merge by key. A relative path-valued setting resolves against its defining file's directory when it exists there, else the invocation directory; `%{VAR}` interpolation is lenient, so an irrelevant section never prevents loading.
+General configuration merges from least to most specific: install prefix, AgM home, project config directory, the current branch workspace's `worktrees/<branch>/` subdirectory of it (`workspace_config_dir`), then the invocation directory's `.agm/config.toml`. Tables merge by key. A relative path-valued setting resolves against its defining file's directory when it exists there, else the invocation directory; `$VAR` references in string values expand leniently as each file loads, so an irrelevant section never prevents loading.
 
 Sections are consumed by specific features: `[run]`, `[exec]`, `[repl]`, `[agent]` ([agents.md](agents.md)), `[modules]`, `[packages]` (exact package-version pins), `[deps]` (workspace dependency branches), `[warnings]` (static-warning levels). The `agm config` group copies project config into a workspace, prints its environment, and creates missing files.
 
@@ -25,7 +25,7 @@ The remaining tables address AgL declarations. A **program route** is the select
 | Kind | Precedence (highest first) |
 | --- | --- |
 | Host parameters (program arguments, function and module parameters, engine settings) | CLI > `@opt-env` > program route > `@inherit` > `@config` > manifest `[config]` > declaration route > default |
-| Static-warning levels | source `@allow` > `--warning` (`exec`, `check`, `repl`) > `[warnings]` > catalog default |
+| Static-warning levels | source `@allow` > `--warning` (`exec`, `check`, `repl`) > `[warnings]` > catalog default; `agm test`: no `[warnings]` |
 
 An engine setting takes no `@opt-env` or `@inherit`, and a source write to one outranks every tier from its program point onward. For a call omitting `sandbox`, the agent's `[agent]` `sandbox` ranks between manifest `[config]` and `[exec]` ([agents.md](agents.md)).
 

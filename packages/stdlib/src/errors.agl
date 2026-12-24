@@ -77,6 +77,14 @@ exception ValueParseError extends Exception
   target-type: text
   raw: text
 
+@doc("""
+  A test attempted an effect that is blocked in tests.
+
+  The attempt also fails the test when the exception is caught.
+""")
+builtin
+exception BlockedEffectError extends Exception
+
 # Host text (an OS path, name, or variable) was not valid Unicode; `raw` shows it with
 # undecodable bytes escaped.
 exception EncodingError extends Exception

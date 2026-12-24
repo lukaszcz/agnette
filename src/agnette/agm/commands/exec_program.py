@@ -620,9 +620,7 @@ def run(
         entry_segments=config_entry_segments,
         command_paths=command_paths,
         package_command_paths=package_command_paths,
-        package_config=(
-            owning_package_info.manifest.config if owning_package_info is not None else None
-        ),
+        package_config=(owning_package_info.config() if owning_package_info is not None else None),
         manifest_anchor=(
             PathAnchor(owning_package_info.root, ctx.cwd)
             if owning_package_info is not None

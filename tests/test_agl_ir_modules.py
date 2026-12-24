@@ -116,7 +116,7 @@ def test_synthetic_main_runs_only_when_explicitly_selected() -> None:
     assert output.getvalue() == ""
 
     with contextlib.redirect_stdout(output):
-        IrInterpreter(executable).run(program_symbol=synthetic_main)
+        IrInterpreter(executable).run(entry=executable.program_functions[synthetic_main])
     assert output.getvalue() == "1\n"
 
 
@@ -125,7 +125,7 @@ def test_empty_synthetic_main_lowers_and_runs_as_unit() -> None:
     synthetic_main = executable.synthetic_main_symbol
     assert synthetic_main is not None
 
-    assert IrInterpreter(executable).run(program_symbol=synthetic_main) == {}
+    assert IrInterpreter(executable).run(entry=executable.program_functions[synthetic_main]) == {}
 
 
 def test_inline_user_main_coexists_with_host_synthetic_entry() -> None:
@@ -133,7 +133,7 @@ def test_inline_user_main_coexists_with_host_synthetic_entry() -> None:
     synthetic_main = executable.synthetic_main_symbol
     assert synthetic_main is not None
 
-    result = IrInterpreter(executable).run(program_symbol=synthetic_main)
+    result = IrInterpreter(executable).run(entry=executable.program_functions[synthetic_main])
 
     assert result["answer"] == IntValue(42)
     synthetic_symbol = executable.symbols[synthetic_main]
@@ -184,7 +184,7 @@ program def main() -> unit =
     executable = lower_inline_ir(source)
     (main_symbol,) = executable.program_functions
 
-    result = IrInterpreter(executable).run(program_symbol=main_symbol)
+    result = IrInterpreter(executable).run(entry=executable.program_functions[main_symbol])
 
     assert result == {"constant": IntValue(1)}
 
@@ -205,7 +205,7 @@ def test_library_const_captured_by_library_function(
     executable = lower_program(_compiled_checked(checked))
     (main_symbol,) = executable.program_functions
 
-    IrInterpreter(executable).run(program_symbol=main_symbol)
+    IrInterpreter(executable).run(entry=executable.program_functions[main_symbol])
 
     assert capsys.readouterr().out == "5\n"
 

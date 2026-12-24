@@ -21,7 +21,7 @@ def resume_collection() -> None:
     """Freeze the heap built so far and collect again, if :func:`defer_collection` stopped it.
 
     Called when evaluation starts, so a long run collects its own cycles without rescanning
-    startup's.
+    startup's; and before forking a process per test, as the children share the frozen heap.
     """
     if _deferred[0]:
         _deferred[0] = False

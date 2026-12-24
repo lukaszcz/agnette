@@ -40,6 +40,7 @@ The checker selects the concrete behavior the evaluator relies on and publishes 
 - **`exec` command holes** — `typecheck/shell_holes.py` warns on command-template holes that are not `int`/`decimal`/`bool`, constant, a `@shell-quoted` call, or `@exempts`-exempt, and on quoting holes inside author-written shell quotes, judged by the pure quote-state scan in `util/posix_shell.py`.
 - **Reference summaries** — `typecheck/references.py` summarizes what each callable, initializer, and default reads; `typecheck/reachability.py` walks the summaries across modules to compute the functions and `@param`s reachable from a program ([hosting.md](../hosting.md)).
 - **`@config`** — keys resolve by ordinary scope lookup; values are checked as constants against the target's type.
+- **`@test`** — the checker enforces the test signature, and checks `@cases` as a constant array assignable element-wise to the parameter.
 
 Checked artifacts hold concrete types and no solver state. Each checked module owns one immutable type interface and a journal of its own declarations, replayed onto later environments ([modules.md](../modules.md)).
 

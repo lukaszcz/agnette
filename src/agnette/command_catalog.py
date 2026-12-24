@@ -26,6 +26,7 @@ COMMAND_OVERVIEW: tuple[tuple[str, str], ...] = (
     ("exec", "Run an AgL program"),
     ("repl", "Start the AgL REPL"),
     ("check", "Statically check AgL files"),
+    ("test", "Run AgL tests"),
     ("run", "Run a command in a sandbox"),
     ("config", "Manage project configuration"),
     ("worktree", "Manage Git worktrees"),
@@ -41,9 +42,9 @@ COMMAND_ALIASES: tuple[str, ...] = ("wsp", "wt")
 
 RESERVED_COMMAND_NAMES: frozenset[str] = frozenset(COMMAND_NAMES) | frozenset(COMMAND_ALIASES)
 
-# ``dev`` was added after packages could already register it as an alias.
+# ``dev`` and ``test`` were added after packages could already register them.
 # Package validation still uses the full set; readers use this set for persisted registrations.
-LEGACY_RESERVED_COMMAND_NAMES: frozenset[str] = RESERVED_COMMAND_NAMES - {"dev"}
+LEGACY_RESERVED_COMMAND_NAMES: frozenset[str] = RESERVED_COMMAND_NAMES - {"dev", "test"}
 
 # Top-level config sections that describe AgM's configuration schema rather than
 # AgL modules: their keys are AgM's own or user-chosen names (an agent CLI, a

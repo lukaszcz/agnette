@@ -256,20 +256,6 @@ class MissingBuiltinVarSeedError(HostConfigurationError):
         )
 
 
-# Engine-key defaults, built on first use.  The evaluator owns no default of its
-# own: a register falls back to the ``builtin var`` declaration's initializer and
-# then to these host-runtime values.  They are fixed data, so they are built once
-# and shared.
-_ENGINE_DEFAULT_SETTINGS: dict[str, Value] = {}
-
-
-def _engine_default_settings() -> Mapping[str, Value]:
-    """Return the host runtime's engine-key defaults."""
-    if not _ENGINE_DEFAULT_SETTINGS:
-        _ENGINE_DEFAULT_SETTINGS.update(engine_default_settings())
-    return _ENGINE_DEFAULT_SETTINGS
-
-
 # Memos for :func:`_literal_key_value`, keyed by the frozen, hashable case key:
 # one for an int subject, one for every other subject.
 _LITERAL_KEY_VALUES: dict[IrLiteralCaseKey, Value] = {}
@@ -479,6 +465,13 @@ class IrInterpreter:
             )
         )
         self._get_sandbox_context = get_sandbox_context
+        if self._host.tests is not None:
+            self._host.tests.bind(
+                nominals=program.builtin_nominals,
+                sources=program.sources,
+                user_site=self._user_site,
+                invoke=self._invoke_crossed_function,
+            )
         self._resolve_agent_spec = resolve_agent_spec
         # Dropped by a source ``sandbox`` write, which outranks it from then on.
         self._resolve_agent_sandbox = resolve_agent_sandbox
@@ -507,9 +500,11 @@ class IrInterpreter:
         }
         self._host_reconfigurer = host_reconfigurer
         self._install_function_closures()
+        # The evaluator owns no default of its own: a register falls back to the ``builtin var``
+        # declaration's initializer and then to the host runtime's value.
         defaults: dict[BuiltinVarKey, Value] = {
             builtin_var_key(STD_CONFIG_ID, (), key): value
-            for key, value in _engine_default_settings().items()
+            for key, value in engine_default_settings().items()
         }
         defaults.update(
             {
@@ -1142,29 +1137,32 @@ class IrInterpreter:
         fields = self._program.nominals[constructor.nominal].fields
         return self._make_record(constructor.nominal, dict(zip(fields, values, strict=True)))
 
-    def _invoke_crossed_function(self, function: FunctionValue, args: tuple[Value, ...]) -> Value:
-        """Re-enter this interpreter to execute an AgL callback from an extern.
+    def _invoke_crossed_function(
+        self,
+        function: FunctionValue,
+        args: tuple[Value, ...],
+        location: Location | None = None,
+    ) -> Value:
+        """Re-enter this interpreter to execute an AgL function value for the host.
 
-        A constructor builds its record. A closure's callback has no AgL call
-        site of its own -- it is invoked directly by the companion holding it,
-        not through an ``IrCall`` node -- so it is entered at the enclosing
-        active call's raw location (the outer call that handed the companion
-        this closure, ``None`` outside any active call). That location belongs
-        to the module current during the callback, so :meth:`_user_site`
-        resolves it like any other call site.
+        A constructor builds its record. A closure called this way has no AgL call
+        site of its own -- it is not invoked through an ``IrCall`` node -- so it is
+        entered at *location*, by default the enclosing active extern call's raw
+        location (the outer call that handed the companion this closure, ``None``
+        outside any active call). That location belongs to the module current during
+        the call, so :meth:`_user_site` resolves it like any other call site.
         """
         if isinstance(function, ConstructorValue):
             return self._construct(function, args)
         desc = self._program.functions[function.function_id]
+        site = location or active_call_location()
         match desc.impl:
             case ExternFunctionBody() as extern:
-                return self._effects.eval_extern_call(
-                    desc.module_id, extern, args, location=active_call_location()
-                )
+                return self._effects.eval_extern_call(desc.module_id, extern, args, location=site)
             case IrFunctionBody(body=body):
                 self._check_call_depth(desc)
                 previous_module = self._enter_call(
-                    desc.module_id, active_call_location(), dispatcher=desc.is_dispatcher
+                    desc.module_id, site, dispatcher=desc.is_dispatcher
                 )
                 try:
                     return self._bind_and_invoke(desc, body, function, list(args))
@@ -1358,34 +1356,31 @@ class IrInterpreter:
     # Public entry point
     # ------------------------------------------------------------------
 
-    def _program_entry(self, symbol: SymbolId) -> "tuple[FunctionDescriptor, IrFunctionBody]":
-        """Look up a selected ``program def``'s descriptor and body."""
-        descriptor = self._program.functions[self._program.program_functions[symbol]]
+    def _entry(self, function_id: FunctionId) -> "tuple[FunctionDescriptor, IrFunctionBody]":
+        """Look up an entry function's descriptor and body."""
+        descriptor = self._program.functions[function_id]
         return descriptor, cast(IrFunctionBody, descriptor.impl)
 
-    def _program_entry_location(self, symbol: SymbolId) -> Location:
-        return self._program_entry(symbol)[1].body.location
-
-    def _invoke_program(
-        self, symbol: SymbolId, arguments: "tuple[Value | UseDefault, ...]"
+    def _invoke_entry(
+        self, function_id: FunctionId, arguments: "tuple[Value | UseDefault, ...]"
     ) -> Value:
-        """Invoke a selected linked ``program def`` with pre-evaluated arguments.
+        """Invoke an entry function with pre-evaluated arguments.
 
         Reuses :meth:`_resolve_defaults_and_invoke`, the same tail an ordinary
         direct call uses, so the entry point binds exactly like a call to the
         same function descriptor. A depth-limit error (no span of its own) is
-        attributed to the program body's own location here; a body error
+        attributed to the entry body's own location here; a body error
         already carries its innermost failing node's span from :meth:`_eval`.
-        The pushed call site uses the program body's own location -- there is
+        The pushed call site uses the entry body's own location -- there is
         no real caller expression -- so a default or an extern call reached
         only through this entry still has a concrete site to report if the
         whole chain proves to be standard-library code (:meth:`_user_site`).
         """
-        desc, impl = self._program_entry(symbol)
+        desc, impl = self._entry(function_id)
         location = impl.body.location
         try:
             self._check_call_depth(desc)
-            closure_val = self._get_closure_for(desc.function_id)
+            closure_val = self._get_closure_for(function_id)
             return self._resolve_defaults_and_invoke(
                 desc,
                 impl.body,
@@ -1393,7 +1388,7 @@ class IrInterpreter:
                 arguments,
                 lambda value: value,
                 location=location,
-                retain_frame=symbol == self._program.synthetic_main_symbol,
+                retain_frame=desc.is_synthetic_main,
             )
         except AglRaise as exc:
             if exc.span is None:
@@ -1403,25 +1398,25 @@ class IrInterpreter:
     def evaluate_constant(self, expr: IrExpr) -> Value:
         """Evaluate a checked constant expression: no binding, setting, or host effect.
 
-        Shared by ``builtin var`` default bootstrap and ``@config`` preflight
-        evaluation, both of which consume only checker-proven-constant IR.
+        Shared by ``builtin var`` default bootstrap, ``@config`` preflight and
+        ``@cases`` evaluation, which all consume only checker-proven-constant IR.
         """
         return self._eval(expr)
 
     def run(
         self,
         *,
-        program_symbol: SymbolId | None = None,
+        entry: FunctionId | None = None,
         arguments: "tuple[Value | UseDefault, ...]" = (),
     ) -> dict[str, Value]:
         """Execute all modules in order and return the entry module's public bindings.
 
         Iterates over all modules in insertion order (library modules first,
         entry last), executing each module's initializers. When
-        *program_symbol* is provided, invokes that selected ``program def``
-        with *arguments* — its own pre-evaluated parameter values, positionally
-        matching its signature, with ``UseDefault`` in place of an omitted
-        defaulted parameter — before leaving the same managed execution
+        *entry* is provided, invokes that function (a selected ``program def``
+        or a test) with *arguments* — its own pre-evaluated parameter values,
+        positionally matching its signature, with ``UseDefault`` in place of an
+        omitted defaulted parameter — before leaving the same managed execution
         boundary. Arguments are bound after every module initializer has run,
         so a defaulted parameter's default may read module bindings. All
         evaluation runs under the pinned AgL decimal context.
@@ -1456,12 +1451,12 @@ class IrInterpreter:
                                     self._eval_and_record_initializer(mod.module_id, node)
                         finally:
                             self._current_module = previous_module
-                    if program_symbol is not None:
+                    if entry is not None:
                         try:
-                            self._invoke_program(program_symbol, arguments)
+                            self._invoke_entry(entry, arguments)
                         except RecursionError:
                             error = self._recursion_error()
-                            error.span = self._program_entry_location(program_symbol)
+                            error.span = self._entry(entry)[1].body.location
                             raise error from None
                 return self._collect_results()
             except RecursionError:

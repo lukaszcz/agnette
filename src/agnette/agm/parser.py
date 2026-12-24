@@ -18,9 +18,13 @@ _MODULE_PATH_ROW = (
     "                         (repeatable; relative to the working directory).\n"
 )
 _NO_STDLIB_ROW = "  --no-stdlib            Disable the automatic `import std/prelude::*`.\n"
+_WARNING_LEVEL_ROW = "  --warning NAME=LEVEL   Set a static warning's level: allow, warn, or deny\n"
 _WARNING_ROW = (
-    "  --warning NAME=LEVEL   Set a static warning's level: allow, warn, or deny\n"
-    "                         (repeatable; overrides [warnings] config).\n"
+    _WARNING_LEVEL_ROW + "                         (repeatable; overrides [warnings] config).\n"
+)
+_TEST_WARNING_ROW = (
+    _WARNING_LEVEL_ROW
+    + "                         (repeatable; [warnings] config does not apply).\n"
 )
 
 _HELP_TEXTS: dict[str, str] = {
@@ -150,9 +154,10 @@ _HELP_TEXTS: dict[str, str] = {
             worktrees/<branch>/config.toml
           ./.agm/config.toml
 
-        Path-valued settings, including [modules] lib_root and roots, expand ~
-        and %{VAR} from the environment; an unresolved or malformed hole stays
-        literal.
+        String values expand $VAR and ${VAR} from the environment; a reference to
+        an undefined variable stays literal, and \\$VAR is a literal $VAR.
+        Path-valued settings, including [modules] lib_root and roots, also
+        expand a leading ~.
     """),
     "worktree": textwrap.dedent("""\
         agm worktree COMMAND
@@ -266,6 +271,45 @@ _HELP_TEXTS: dict[str, str] = {
           0  No errors (warnings do not count; denied ones are errors).
           1  An error diagnostic, an unreadable FILE, invalid module roots, or an
              invalid [warnings] config.
+    """),
+    "test": textwrap.dedent("""\
+        agm test [OPTIONS] [TARGET...]
+
+        Run AgL tests (`@test` functions), each in its own process. With no
+        TARGET, run the tests/ directory of the package containing the current
+        directory.
+
+        Targets:
+          DIR                      The test files under DIR (a package: its tests/)
+          FILE.agl                 All tests of FILE
+          FILE.agl::PATH           The test, or all tests of the scope, at PATH
+          'FILE.agl::PATH[LABEL]'  One case
+
+        A test gets empty working and temporary directories and no input.
+        Settings and @param bindings have their declared defaults. Agent calls
+        and std/http requests are blocked unless the test fakes or allows them.
+        exec and the filesystem are real; a test can fake exec.
+
+        Options:
+        """)
+    + _MODULE_PATH_ROW
+    + _NO_STDLIB_ROW
+    + _TEST_WARNING_ROW
+    + textwrap.dedent("""\
+          --jobs N               Run N tests at a time (default: the CPU count).
+          --timeout DURATION     Time limit per test, such as 30, 10m or 2h (default: 60).
+          --fail-fast            Stop after the first failure.
+          --show-output          Show the output of passing tests too.
+          --quiet                Show progress as one character per test, and
+                                 name only failures.
+          --list                 List the selected tests without running them.
+
+        Exit codes:
+          0      Every selected test passed.
+          1      A test failed, a file did not compile, a TARGET matched nothing,
+                 or nothing was selected.
+          2      Command-line error.
+          128+N  Terminated by signal N, after cleanup.
     """),
     "help": textwrap.dedent("""\
         agm help [COMMAND...]
@@ -553,7 +597,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         agm pkg check [DIR]
 
         Validate the package in DIR (default: the current directory): manifest,
-        module-tree discipline, registered program references, and [python]
+        module-tree discipline, registered program references, test modules in
+        tests/ with [test.dependencies], and [python] and [test.python]
         requirements, which are reported, not installed (see agm pkg sync).
     """),
     ("pkg", "create"): textwrap.dedent("""\
@@ -561,6 +606,7 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
 
         Validate the package in DIR (default: the current directory) and write
         a deterministic <name>-<version>.agmpkg archive beside it, or to FILE.
+        tests/ and the manifest's [test] tables are left out.
 
         Options:
           -o, --output FILE  Write the archive to FILE.
@@ -587,7 +633,9 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         Options:
           --project    Use the current project's store, not the global one;
                        not for std.
-          --editable   Activate the SRC directory in place.
+          --editable   Activate the SRC directory in place. This development
+                       install also resolves its [test.dependencies] and
+                       installs its [test.python] requirements.
           --reinstall  Replace the installation of the same name and version;
                        not with --editable.
           --shadow     Replace conflicting registered commands instead of
@@ -629,7 +677,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         Show an active package's metadata, registered commands, direct
         dependencies, and [python] requirements, each installed VERSION,
         installed VERSION (unsatisfied), missing, stale overlay, or not
-        applicable (marker false).
+        applicable (marker false). An editable package's test dependencies and
+        [test.python] requirements follow in sections of their own.
 
         Look NAME up in the effective selection (as for list), check
         dependencies against it, and print a "store: global|project" line
@@ -642,7 +691,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         If any [python] requirement of the global index selection (and of the
         global packages pinned in the install-prefix or AgM home config) is
         unsatisfied, install all of them together into AgM's interpreter (uv,
-        else pip) and list the unsatisfied ones. Nothing is uninstalled.
+        else pip) and list the unsatisfied ones. Editable packages' [test.python]
+        requirements count as theirs. Nothing is uninstalled.
 
         Options:
           --project  Instead rebuild the Python overlay of the current project
@@ -790,8 +840,14 @@ def command_path_named_by(args: Sequence[str]) -> list[str]:
     )
 
 
+# Commands whose command-line errors exit with a status other than 1.
+_USAGE_STATUS: dict[tuple[str, ...], int] = {("test",): 2}
+
+
 def exit_with_usage_error(command_path: Sequence[str], message: str) -> NoReturn:
     """Report *message*, the command's usage lines, and where its help is; exit with status 1.
+
+    ``agm test`` exits with status 2 instead.
 
     The empty path is ``agm`` itself, and a path without a help page here (a package
     command) has no usage lines to show.
@@ -805,4 +861,4 @@ def exit_with_usage_error(command_path: Sequence[str], message: str) -> NoReturn
         print(f"Run 'agm help {' '.join(command_path)}' for details.", file=sys.stderr)
     else:
         print("Run 'agm help' to see available commands.", file=sys.stderr)
-    raise SystemExit(1)
+    raise SystemExit(_USAGE_STATUS.get(tuple(command_path), 1))

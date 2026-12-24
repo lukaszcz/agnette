@@ -132,7 +132,8 @@ class PackageImportVisibilityError(AglError):
 
     ``importer`` and ``target`` identify the mounted packages on either side
     of the rejected edge. ``target`` is the required key in the importer's
-    manifest ``[dependencies]`` table.
+    manifest ``[dependencies]`` table; for an importer that is a test module
+    (``test_importer``), ``[test.dependencies]`` serves too.
     """
 
     def __init__(
@@ -140,14 +141,33 @@ class PackageImportVisibilityError(AglError):
         importer: str,
         target: str,
         *,
+        test_importer: bool,
         span: SourceSpan | None,
     ) -> None:
+        tables = "[dependencies] or [test.dependencies]" if test_importer else "[dependencies]"
         super().__init__(
             f"Package '{importer}' imports package '{target}' without a "
-            f"[dependencies] entry for '{target}' in its manifest.",
+            f"{tables} entry for '{target}' in its manifest.",
             span=span,
         )
         self.importer = importer
+        self.target = target
+
+
+class ImportOfTestModuleError(AglError):
+    """A package module imports a test module it may not see.
+
+    Only the test modules of its own package may. ``owner`` names that package
+    and ``target`` the test module.
+    """
+
+    def __init__(self, owner: str, target: ModuleId, *, span: SourceSpan | None) -> None:
+        super().__init__(
+            f"Cannot import test module '{target.path_str()}': only test modules of package "
+            f"'{owner}' may import it.",
+            span=span,
+        )
+        self.owner = owner
         self.target = target
 
 
