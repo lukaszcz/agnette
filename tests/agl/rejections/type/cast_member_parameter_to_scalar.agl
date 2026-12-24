@@ -1,0 +1,8 @@
+trait Reader[A]
+  def read[B](self, value: B) -> int
+
+instance Reader[bool]
+  def read[B](self, value: B) = value as int
+
+program def main() -> unit =
+  ()

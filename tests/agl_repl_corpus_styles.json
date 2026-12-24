@@ -1600,6 +1600,7 @@
   "tests/agl/rejections/type/cast_int_to_bool.agl": "8b6579b5a248fc95e75ae55c2261aca37094a2254d0366406aab9bba41875147",
   "tests/agl/rejections/type/cast_int_to_generic_array.agl": "f164eb837c8f3cca6a9b4fc06c9ef62f95fa2d156fa87aa74ddb1d5f9fff25c9",
   "tests/agl/rejections/type/cast_json_as_exception.agl": "2d883c25ea1fba7ef54b4571c43fcaca220049debb6ef64bd3f8d831add18e70",
+  "tests/agl/rejections/type/cast_member_parameter_to_scalar.agl": "cc4248c8b2465220b9c2638f9170a2c87fd824d8ab166a505071f19f600f8f41",
   "tests/agl/rejections/type/cast_nested_parameter_array.agl": "b41874c256ab6e8d272cc4430828399a1c440ca9fdb0f630369c807b3fa664d8",
   "tests/agl/rejections/type/cast_nonmember.agl": "27d6c2f74a3920502c0e846277e2dcfb8a64e08bef5a8a6f10c587153f358977",
   "tests/agl/rejections/type/cast_parameter_source_to_unit.agl": "b6fabe8465567d005a02bfbbc7bf9f62468fe84103ffd1e6bb82838675f33b29",
