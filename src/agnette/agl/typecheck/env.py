@@ -1453,7 +1453,9 @@ class TypeEnvironment:
         """Return *body*, the resolved target of this module's alias *name*, reached through it."""
         scope_path, bare = _split_scoped_type_name(name)
         args = tuple(TypeVarType(param) for param in type_params)
-        ref = AliasRef(bare, self._module_id, scope_path, self._alias_ids[name], args)
+        decl_id = self._alias_ids[name]
+        self._type_table.define_alias(decl_id, body, type_params)
+        ref = AliasRef(bare, self._module_id, scope_path, decl_id, args)
         return prepend_aliases(body, (ref,))
 
     def has_alias_registration(

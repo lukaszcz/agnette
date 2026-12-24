@@ -145,7 +145,8 @@ class TraitTerm:
 class AliasTerm:
     """An alias application, by the alias's qualified name; only in display terms.
 
-    ``target`` is the display term with this one alias removed.
+    ``target`` is the display term of the alias's body over the alias's own parameters,
+    ``ParamTerm(i)`` for the ``i``-th; substituting ``args`` into it removes this one alias.
     """
 
     name: str
@@ -379,12 +380,8 @@ def substitute_params(term: TypeTerm, args: tuple[TypeTerm, ...]) -> TypeTerm:
             return DictTerm(substitute_params(key, args), substitute_params(value, args))
         case NominalTerm() | TraitTerm():
             return replace(term, args=tuple(substitute_params(arg, args) for arg in term.args))
-        case AliasTerm(name=name, args=applied, target=target):
-            return AliasTerm(
-                name,
-                tuple(substitute_params(arg, args) for arg in applied),
-                substitute_params(target, args),
-            )
+        case AliasTerm():
+            return replace(term, args=tuple(substitute_params(arg, args) for arg in term.args))
         case FunctionTerm(params=params, result=result):
             return FunctionTerm(
                 tuple(substitute_params(param, args) for param in params),
@@ -407,16 +404,17 @@ def member_display(member: EnumMember, args: tuple[TypeTerm, ...]) -> NominalTer
 
 
 def term_children(term: TypeTerm) -> tuple[TypeTerm, ...]:
-    """Return the immediate subterms in spelling order, an alias's target last."""
+    """Return the immediate subterms in spelling order.
+
+    An alias's ``target`` is not one: it is over the alias's parameters, not the term's.
+    """
     match term:
         case ArrayTerm(elem=elem):
             return (elem,)
         case DictTerm(key=key, value=value):
             return key, value
-        case NominalTerm(args=args) | TraitTerm(args=args):
+        case NominalTerm(args=args) | TraitTerm(args=args) | AliasTerm(args=args):
             return args
-        case AliasTerm(args=args, target=target):
-            return (*args, target)
         case FunctionTerm(params=params, result=result):
             return (*params, result)
         case ScalarTerm() | UnitTerm() | ParamTerm() | OpaqueTerm() | UnknownTerm():
@@ -434,9 +432,11 @@ def param_indices(term: TypeTerm) -> Iterator[int]:
 
 
 def free_nominals(term: TypeTerm) -> Iterator[NominalId]:
-    """Yield every shaped nominal occurring in *term*, including inside arguments."""
+    """Yield every shaped nominal occurring in *term*, in arguments and alias targets too."""
     if isinstance(term, NominalTerm):
         yield term.nominal
+    elif isinstance(term, AliasTerm):
+        yield from free_nominals(term.target)
     for child in term_children(term):
         yield from free_nominals(child)
 

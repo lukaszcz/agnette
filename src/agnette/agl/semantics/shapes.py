@@ -40,7 +40,7 @@ from agnette.agl.ir.type_terms import (
     share_display,
 )
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME
-from agnette.agl.semantics.type_table import DataProperty, TypeDef, TypeTable
+from agnette.agl.semantics.type_table import DataProperty, DeclId, TypeDef, TypeTable
 from agnette.agl.semantics.types import (
     AliasRef,
     ArrayType,
@@ -63,7 +63,6 @@ from agnette.agl.semantics.types import (
     is_standard_agent_enum,
     runtime_label,
     spells_bare,
-    with_aliases,
 )
 
 __all__ = ["ShapeBuilder"]
@@ -106,6 +105,7 @@ class ShapeBuilder:
 
     def __init__(self, type_table: TypeTable) -> None:
         self._table = type_table
+        self._alias_targets: dict[DeclId, TypeTerm] = {}
         self._shapes = _OnLookup(self._build_shape)
         self._world = NominalWorld(self._shapes, _OnLookup(self._build_facts))
 
@@ -144,7 +144,7 @@ class ShapeBuilder:
             return AliasTerm(
                 self._display(alias).qualified_name,
                 tuple(of(arg) for arg in alias.type_args),
-                of(with_aliases(typ, typ.aliases[1:])),
+                self._alias_target(alias),
             )
         if isinstance(typ, ArrayType):
             return ArrayTerm(of(typ.elem))
@@ -175,6 +175,16 @@ class ShapeBuilder:
         if isinstance(typ, (BottomType, InferenceVarType)):
             return OpaqueTerm(runtime_label(typ))
         assert_never(typ)  # pragma: no cover
+
+    def _alias_target(self, alias: AliasRef) -> TypeTerm:
+        """Return the display term of *alias*'s body over its parameters, one per alias."""
+        target = self._alias_targets.get(alias.decl_id)
+        if target is None:
+            body, params = self._table.alias_body(alias)
+            target = self._alias_targets[alias.decl_id] = self.display_term(
+                body, {name: index for index, name in enumerate(params)}
+            )
+        return target
 
     def _described(
         self, typ: Type, params: Mapping[str, int] | None = None

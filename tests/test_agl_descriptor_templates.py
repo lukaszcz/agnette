@@ -61,7 +61,7 @@ from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.runtime.descriptors import DescriptorComposer, NoWireFormError
 from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.shapes import ShapeBuilder
-from agnette.agl.semantics.type_table import TypeDef
+from agnette.agl.semantics.type_table import AliasDef, TypeDef
 from agnette.agl.semantics.types import (
     AliasRef,
     ArrayType,
@@ -633,8 +633,10 @@ def test_validation_rejects_malformed_templates() -> None:
         DescriptorTemplate(
             ArrayTerm(ScalarTerm(ScalarKind.INT)), ArrayTerm(ScalarTerm(ScalarKind.INT))
         ),
-        DescriptorTemplate(ArrayTerm(leaf), ArrayTerm(AliasTerm("A", (ParamTerm(1),), leaf))),
-        DescriptorTemplate(ArrayTerm(AliasTerm("A", (leaf,), leaf)), ArrayTerm(leaf)),
+        DescriptorTemplate(
+            ArrayTerm(leaf), ArrayTerm(AliasTerm("A", (ParamTerm(1),), ParamTerm(0)))
+        ),
+        DescriptorTemplate(ArrayTerm(AliasTerm("A", (leaf,), ParamTerm(0))), ArrayTerm(leaf)),
         DescriptorTemplate(leaf, leaf),
     ):
         tables.templates[compose.template_id] = template
@@ -759,7 +761,10 @@ def test_validation_rejects_a_parameter_in_a_descriptor_term() -> None:
 
 
 def _alias(typ: Type, name: str, *args: Type) -> Type:
-    return prepend_aliases(typ, (AliasRef(name, ENTRY_ID, (), next_decl_id(), args),))
+    decl_id = next_decl_id()
+    params = tuple(f"P{index}" for index in range(len(args)))
+    _TABLE.register_alias(AliasDef(name, ENTRY_ID, (), decl_id, params, typ))
+    return prepend_aliases(typ, (AliasRef(name, ENTRY_ID, (), decl_id, args),))
 
 
 _A_ALIAS = _alias(TextType(), "A")

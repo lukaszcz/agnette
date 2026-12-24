@@ -96,6 +96,7 @@ from agnette.agl.semantics.types import (
     BUILTIN_PRELUDE_TYPES,
     EXCEPTION_BASE,
     PATH_TYPE_NAME,
+    AliasRef,
     ArrayType,
     BoolType,
     BottomType,
@@ -809,12 +810,17 @@ class ExceptionNesting:
 
 @dataclass(frozen=True, slots=True)
 class AliasDef:
-    """A type alias declaration: what spelling one needs. Its target is the checker's."""
+    """A type alias declaration.
+
+    ``body`` is its resolved target over ``type_params``, ``None`` until that is resolved.
+    """
 
     name: str
     module_id: ModuleId
     scope_path: tuple[str, ...]
     decl_node_id: DeclId
+    type_params: tuple[str, ...] = ()
+    body: Type | None = None
 
     @property
     def declaration_key(self) -> DeclKey:
@@ -1162,11 +1168,31 @@ class TypeTable:
 
     def register_alias(self, alias: AliasDef) -> None:
         """Register *alias* under its identity, superseding whatever holds its name path."""
-        key = alias.declaration_key
-        if alias.decl_node_id not in self._aliases:
-            self._type_generations.setdefault(key, []).append(alias.decl_node_id)
-        self._aliases[alias.decl_node_id] = alias
-        self._claim_name(self._alias_name_index, key, alias.decl_node_id)
+        self._store_alias(alias)
+        self._claim_name(self._alias_name_index, alias.declaration_key, alias.decl_node_id)
+
+    def _store_alias(self, alias: AliasDef) -> None:
+        """Store *alias* under its identity, keeping a resolved body it does not carry."""
+        stored = self._aliases.get(alias.decl_node_id)
+        if stored is None:
+            self._type_generations.setdefault(alias.declaration_key, []).append(alias.decl_node_id)
+        if stored is None or alias.body is not None:
+            self._aliases[alias.decl_node_id] = alias
+
+    def define_alias(self, decl_id: DeclId, body: Type, type_params: tuple[str, ...]) -> None:
+        """Record the resolved target of the registered alias *decl_id*, over *type_params*."""
+        self._aliases[decl_id] = replace(self._aliases[decl_id], type_params=type_params, body=body)
+
+    def alias_body(self, alias: AliasRef) -> tuple[Type, tuple[str, ...]]:
+        """Return the target *alias* stands for and the parameters it is over.
+
+        *alias* is one a checked type carries: a declared alias with its target resolved, or
+        a builtin one no source declares.
+        """
+        declared = self._aliases.get(alias.decl_id)
+        if declared is None:
+            return with_aliases(BUILTIN_ALIAS_TYPES[alias.name], ()), ()
+        return cast(Type, declared.body), declared.type_params
 
     def alias_defs(self) -> Iterable[AliasDef]:
         """Every registered alias declaration, current or superseded."""
@@ -3049,10 +3075,8 @@ class TypeTable:
         self._traits.update(other._traits)
         for name_key, decl_id in other._trait_name_index.items():
             self._claim_name(self._trait_name_index, name_key, decl_id)
-        for alias_id, alias in other._aliases.items():
-            if alias_id not in self._aliases:
-                self._type_generations.setdefault(alias.declaration_key, []).append(alias_id)
-            self._aliases[alias_id] = alias
+        for alias in other._aliases.values():
+            self._store_alias(alias)
         for name_key, decl_id in other._alias_name_index.items():
             self._claim_name(self._alias_name_index, name_key, decl_id)
         for name, trait_ids in other._trait_methods_by_name.items():

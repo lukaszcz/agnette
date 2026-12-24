@@ -1982,8 +1982,10 @@ def _check_term(term: TypeTerm, arity: int | None, ctx: _Context, *, display: bo
     pending = [term]
     while pending:
         current = pending.pop()
-        if isinstance(current, AliasTerm) and not display:
-            raise InvalidIrError(f"type term names alias {current.name!r}")
+        if isinstance(current, AliasTerm):
+            if not display:
+                raise InvalidIrError(f"type term names alias {current.name!r}")
+            _check_term(current.target, len(current.args), ctx, display=True)
         if isinstance(current, NominalTerm):
             shape = shapes.get(current.nominal)
             if shape is None:

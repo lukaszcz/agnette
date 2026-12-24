@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.diagnostics import AglTypeError
+from agnette.agl.ir.type_terms import render_term
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.type_table import AliasDef, TypeTable
@@ -20,7 +21,11 @@ from tests._agl_helpers import (
     repl_session,
     type_table_for,
 )
-from tests.agl.ir_harness import evaluate_ir_graph_raises, evaluate_ir_raises_with_externs
+from tests.agl.ir_harness import (
+    evaluate_ir_graph_raises,
+    evaluate_ir_raises_with_externs,
+    lower_modules,
+)
 from tests.agl.module_graph import resolve_and_check_repl_entry
 
 
@@ -267,6 +272,15 @@ record Holder
   cells: array[Cell[Key]]
 record Wrapper[T]
   value: Rows[T]
+record Other
+  x: int
+type Hidden[X] = int
+type Hiddens = array[Hidden[Other]]
+type Twice[X] = Rows[Rows[X]]
+record Tagged
+  plain: Hidden[Key]
+  inner: Hiddens
+  twice: Twice[Key]
 enum Item
   One(n: Key)
 exception Bad
@@ -298,6 +312,24 @@ exception Bad
             "lib::Key",
             id="inside-an-aliased-field",
         ),
+        pytest.param(
+            "Tagged",
+            'agl.Tagged(plain="x", inner=agl.array([]), twice=agl.array([]))',
+            "lib::Hidden[lib::Key]",
+            id="phantom-argument",
+        ),
+        pytest.param(
+            "Tagged",
+            'agl.Tagged(plain=1, inner=agl.array(["x"]), twice=agl.array([]))',
+            "lib::Hidden[lib::Other]",
+            id="nominal-only-in-a-target",
+        ),
+        pytest.param(
+            "Tagged",
+            "agl.Tagged(plain=1, inner=agl.array([]), twice=agl.array([1]))",
+            "lib::Rows[lib::Key]",
+            id="chain-of-parameterised-aliases",
+        ),
         pytest.param("Item", 'agl.Item.One(n="x")', "lib::Key", id="member-field"),
         pytest.param("Bad", 'agl.Bad(message="m", n="x")', "lib::Key", id="exception-field"),
     ],
@@ -315,6 +347,36 @@ def test_an_extern_return_mismatch_names_each_part_by_its_alias(
     )
 
     assert f"expected {expected}, found" in str(error.fields)
+
+
+_DEPTH = 40
+_DEEP = f"{'Rows[' * _DEPTH}int{']' * _DEPTH}"
+
+
+def test_a_cast_through_nested_aliases_describes_each_alias_once(tmp_path: Path) -> None:
+    program = lower_modules(
+        f"type Rows[T] = array[T]\nlet j: json = 1\nlet w = j as {_DEEP}", {}, tmp_path
+    )
+
+    (descriptor,) = (
+        d for d in program.type_descriptors.values() if render_term(d.display, {}) == _DEEP
+    )
+
+    # Each level adds a bounded amount: a shared target, not a copy of the levels beneath.
+    assert len(repr(descriptor.display)) < 200 * _DEPTH
+
+
+def test_an_extern_return_through_nested_aliases_names_an_element(tmp_path: Path) -> None:
+    returned = f"{'agl.array([' * _DEPTH}'x'{'])' * _DEPTH}"
+
+    error = evaluate_ir_raises_with_externs(
+        f"type Key = int\ntype Rows[T] = array[T]\nextern def bad() -> "
+        f"{_DEEP.replace('int', 'Key')}\nlet v = bad()\nv\n",
+        f"import agl\ndef bad(): return {returned}\n",
+        tmp_path,
+    )
+
+    assert "expected Key, found" in str(error.fields)
 
 
 @pytest.fixture

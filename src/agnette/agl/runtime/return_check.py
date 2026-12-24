@@ -127,7 +127,7 @@ step deriving its display term. A step to the same value under another type has 
 def _structure(display: TypeTerm) -> TypeTerm:
     """Return *display* without the aliases naming it."""
     while isinstance(display, AliasTerm):
-        display = display.target
+        display = substitute_params(display.target, display.args)
     return display
 
 
