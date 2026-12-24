@@ -2508,5 +2508,6 @@
   "tests/agl/rejections/type/spell_type_shadowed_by_type_parameter.agl": "4b7c9958f54993241f4f8d0cec52b89bbba90064bc07bd608bd363b538008e58",
   "tests/agl/rejections/type/spell_unimported_type_by_path.agl": "040515454dce62e67f48cff31e16ce1cb34e8129068d27180e2a2a6e546f6e46",
   "tests/agl/programs/stdlib/path_argument_errors.agl": "c429e20ea8d04e9d4f1716db98a592b8206e2b68481be4d6535a3801758888a1",
-  "tests/agl/programs/basics/annotated_wildcard.agl": "b8dc8ff968db92b9f3a0e7ffbf1c9a30257d5d7512e589abedf51b6ac5ed8eab"
+  "tests/agl/programs/basics/annotated_wildcard.agl": "b8dc8ff968db92b9f3a0e7ffbf1c9a30257d5d7512e589abedf51b6ac5ed8eab",
+  "tests/agl/rejections/scope/attribute_constant_wildcard.agl": "3e4a3a97c87f86412c0e99a990878442d96de6f936d1202dbb5558b3488e5769"
 }
