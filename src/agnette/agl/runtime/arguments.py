@@ -275,7 +275,6 @@ def decode_param_value(
         host_param_text_to_json,
         option_some_field_schema,
         option_some_json_name,
-        option_some_nominal,
     )
     from agnette.agl.semantics.values import RecordValue
 
@@ -293,12 +292,7 @@ def decode_param_value(
         value = reader.read(require_scalar_text(text), encoded)
         if not (reader.wraps and wrapped):
             return value
-        nominal = (
-            dict(decoder.envelopes)["Some"]
-            if decoder.decode is None
-            else option_some_nominal(decoder.decode, defs)
-        )
-        return RecordValue(nominal=nominal, fields={"value": value})
+        return RecordValue(nominal=dict(decoder.envelopes)["Some"], fields={"value": value})
     schema = decoder.decode
     if schema is None:
         # Only the ``None`` and ``default`` envelopes are not text.

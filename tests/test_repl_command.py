@@ -38,7 +38,7 @@ import agnette.agm.commands.repl as repl_command
 from agnette.agent.spec import AgentPi, AgentSpec, PermissionMode
 from agnette.agl.repl import ReplSession
 from agnette.agl.runtime.sessions import SessionSnapshot
-from agnette.agl.semantics.values import DecimalValue
+from agnette.agl.semantics.values import DecimalValue, TextValue
 from agnette.agm.cli_support.args import ReplArgs
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.stdlib import StdlibSelection
@@ -1450,6 +1450,7 @@ class TestReplModuleParameterConfig:
         config: str,
         module_source: str,
         modules: Mapping[str, str] | None = None,
+        no_stdlib: bool = True,
     ) -> ReplSession:
         """Open a session over library module ``A/logging`` and the extra *modules*.
 
@@ -1473,7 +1474,7 @@ class TestReplModuleParameterConfig:
         monkeypatch.setenv("PROJ_DIR", str(project))
         monkeypatch.chdir(project)
 
-        repl_command.run(_args(no_stdlib=True))
+        repl_command.run(_args(no_stdlib=no_stdlib))
 
         session = fake_plain_console[0]["session"]
         assert isinstance(session, ReplSession)
@@ -1498,6 +1499,34 @@ class TestReplModuleParameterConfig:
         assert result.ok, result.diagnostics
         assert result.value is not None
         assert result.value.value is True
+
+    def test_a_configured_value_is_read_by_the_parse_of_its_type(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_plain_console: list[dict[str, object]],
+    ) -> None:
+        session = self._open_session(
+            monkeypatch,
+            tmp_path,
+            fake_plain_console,
+            config='[A.logging]\nwanted = "w"\n',
+            module_source="import std/value::ParseOrigin\n"
+            "record Tag\n  text: text\n"
+            "instance Parse[Tag]\n"
+            "  def parse(source, origin) =\n"
+            "    case origin of\n"
+            '      | ParseOrigin::Config(dir) => Tag("%{source} in %{dir}")\n'
+            '      | _ => Tag("elsewhere")\n'
+            '@param let wanted: Tag = Tag("unset")\n',
+            no_stdlib=False,
+        )
+
+        result = session.eval_entry("import A/logging\nA/logging::wanted.text")
+
+        assert result.ok, result.diagnostics
+        assert isinstance(result.value, TextValue)
+        assert result.value.value == f"w in {tmp_path / 'project' / 'config'}"
 
     def test_scope_region_table_seeds_an_imported_parameter(
         self,

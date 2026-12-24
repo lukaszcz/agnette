@@ -54,6 +54,7 @@ from agnette.agl.semantics.types import (
     IntType,
     JsonType,
     TextType,
+    UnitType,
 )
 from agnette.agl.semantics.types import Type as AglType
 from agnette.agl.semantics.values import (
@@ -496,6 +497,13 @@ class TestDecodeParamValue:
 
         assert isinstance(value, RecordValue)
         assert value.fields == {"x": IntValue(1)}
+
+    def test_a_type_without_data_form_takes_no_data(self) -> None:
+        decoder = _decoder(UnitType())
+
+        assert decoder.target_type_label == "unit"
+        with pytest.raises(ValueError, match="text"):
+            decode_param_value(decoder, 5)
 
     def test_lone_surrogate_raw_value_is_rejected(self) -> None:
         from agnette.util.unicode import LoneSurrogateError

@@ -16,7 +16,12 @@ from agnette.agl.attributes import ProgramOptionSpec
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
 from agnette.agl.modules.ids import ENTRY_ID, STD_CONFIG_ID, ModuleId
-from agnette.agl.runtime.arguments import OptionSome, decode_param_value, option_none_raw
+from agnette.agl.runtime.arguments import (
+    NativeText,
+    OptionSome,
+    decode_param_value,
+    option_none_raw,
+)
 from agnette.agl.runtime.engine_config import (
     engine_setting_params,
     split_engine_values,
@@ -1098,17 +1103,17 @@ class TestNativeRawValue:
 
         assert native_raw_value(projected, tagged) == OptionSome(tagged)
 
-    def test_config_json_typed_option_encodes_a_native_string_as_json_data(self) -> None:
+    def test_config_json_typed_option_marks_a_native_string_as_json_data(self) -> None:
         """A native string for a ``json``-typed ``Option[T]`` slot stays JSON data."""
         projected = project_option("payload", _option_type(JsonType()))
 
-        assert native_raw_value(projected, "hello") == OptionSome('"hello"')
+        assert native_raw_value(projected, "hello") == OptionSome(NativeText("hello"))
 
-    def test_config_json_typed_value_encodes_a_native_string_as_json_data(self) -> None:
+    def test_config_json_typed_value_marks_a_native_string_as_json_data(self) -> None:
         """A native string for a top-level ``json``-typed slot stays JSON data."""
         projected = project_option("payload", JsonType())
 
-        assert native_raw_value(projected, "hello") == '"hello"'
+        assert native_raw_value(projected, "hello") == NativeText("hello")
 
     def test_config_non_json_typed_value_is_host_text(self) -> None:
         """A native string for any other slot is host text, decoded like a CLI token."""

@@ -1,0 +1,138 @@
+"""REPL module parameters read with their type's own ``Parse``."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agnette.agl.ir.static_keys import HostParamKey
+from agnette.agl.repl import ReplSession
+from agnette.agl.runtime.arguments import OptionSome
+from agnette.agl.runtime.types import HostParamInfo
+from agnette.agl.semantics.values import ArrayValue, IntValue, TextValue
+from agnette.core.origin import HostValue
+from tests._agl_helpers import agent_value, declared_value, repl_session_with_root
+
+_TAGS = """\
+record Tag
+  text: text
+
+instance Parse[Tag]
+  def parse(source, origin) = Tag("parsed " ++ source)
+"""
+
+
+def _session(root: Path, seeds: Mapping[str, object], **options: Any) -> ReplSession:
+    """A session over *root* whose configuration sets each named parameter of *seeds*."""
+
+    def resolve(
+        params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
+    ) -> Mapping[HostParamKey, HostValue]:
+        return {p.key: declared_value(seeds[p.name]) for p in params if p.name in seeds}
+
+    return repl_session_with_root(root, param_seed_resolver=resolve, **options)
+
+
+def _write(root: Path, **modules: str) -> None:
+    for name, source in modules.items():
+        (root / f"{name}.agl").write_text(source, encoding="utf-8")
+
+
+def _value(session: ReplSession, entry: str) -> object:
+    result = session.eval_entry(entry)
+    assert result.ok, result.diagnostics
+    return result.value
+
+
+def test_a_seed_is_read_by_the_parse_of_an_imported_module(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        tags=_TAGS,
+        settings="import tags::*\n@param let wanted: Option[Tag] = None\n"
+        'def shown() -> text = case wanted of | Some(value) => value.text | None => "none"\n',
+    )
+    session = _session(tmp_path, {"wanted": OptionSome("w")})
+
+    assert session.eval_entry("for n in [1] do\n  ()").ok
+    assert session.eval_entry("import settings").ok
+
+    assert _value(session, "settings::shown()") == TextValue("parsed w")
+
+
+def test_reading_sees_the_session_and_changes_nothing_in_it(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        state="var hits: int = 0\nvar seen: array[text] = []\n",
+        tags="import state\n"
+        "record Tag\n  text: text\n"
+        "instance Parse[Tag]\n"
+        "  def parse(source, origin) =\n"
+        "    state::hits := state::hits + 1\n"
+        "    state::seen.push(source)\n"
+        '    Tag("%{source} %{state::hits}")\n',
+        settings='import tags::*\n@param let wanted: Tag = Tag("unset")\n',
+    )
+    session = _session(tmp_path, {"wanted": "w"})
+    assert session.eval_entry("import state\nstate::hits := 5").ok
+
+    assert session.eval_entry("import settings").ok
+
+    assert _value(session, "settings::wanted.text") == TextValue("w 6")
+    assert _value(session, "state::hits") == IntValue(5)
+    assert _value(session, "state::seen") == ArrayValue([])
+
+
+def test_a_companion_type_is_wired_before_its_seed_is_read(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        patterns="@opaque\nrecord Pattern\n  source: text\n"
+        "extern def compile(source: text) -> Pattern\n"
+        "instance Parse[Pattern]\n  def parse(source, origin) = compile(source)\n"
+        "@param let wanted: Option[Pattern] = None\n"
+        'def shown() -> text = case wanted of | Some(value) => value.source | None => "none"\n',
+    )
+    (tmp_path / "patterns.py").write_text(
+        "from agl import Pattern\n\ndef compile(source):\n    return Pattern(source=source)\n"
+    )
+    session = _session(tmp_path, {"wanted": OptionSome("a+")})
+
+    assert _value(session, "import patterns\npatterns::shown()") == TextValue("a+")
+
+
+@pytest.mark.parametrize(
+    ("raised", "reported"),
+    [('ValueError("unbalanced")', "unbalanced"), ("KeyboardInterrupt", "interrupted")],
+)
+def test_a_reading_that_fails_rejects_the_entry(tmp_path: Path, raised: str, reported: str) -> None:
+    _write(
+        tmp_path,
+        patterns="@opaque\nrecord Pattern\n"
+        "extern def compile(source: text) -> Pattern\n"
+        "instance Parse[Pattern]\n  def parse(source, origin) = compile(source)\n"
+        "@param let wanted: Option[Pattern] = None\n",
+    )
+    (tmp_path / "patterns.py").write_text(f"def compile(source):\n    raise {raised}\n")
+    session = _session(tmp_path, {"wanted": OptionSome("(")})
+
+    result = session.eval_entry("import patterns")
+
+    assert not result.ok
+    assert reported in " ".join(diagnostic.message for diagnostic in result.diagnostics)
+    assert _value(session, "1 + 1") == IntValue(2)
+
+
+def test_an_undispatchable_agent_setting_rejects_the_entry(tmp_path: Path) -> None:
+    _write(tmp_path, settings=_TAGS + '@param let wanted: Tag = Tag("unset")\n')
+    session = _session(
+        tmp_path,
+        {"wanted": "w"},
+        engine_base={"agent": agent_value("AgentCommand", command="'")},
+    )
+
+    result = session.eval_entry("import settings")
+
+    assert not result.ok
+    assert "agent" in " ".join(diagnostic.message for diagnostic in result.diagnostics)

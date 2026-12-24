@@ -250,7 +250,9 @@ program def main(ticket: Ticket) = print(ticket.id)
   (`BlockedEffectError`). No AgL state it changes is seen by another reading or
   by the program. A companion module is imported once for all of them, so what it
   keeps in its own globals does persist; values held in
-  [`runtime.state`](ffi.md#companion-state) do not reach the program.
+  [`runtime.state`](ffi.md#companion-state) do not reach the program. In the
+  REPL it runs before the entry that loads the parameter's module, and sees the
+  session's bindings and settings as they are.
 - **Refused invocations.** No `parse` runs if an engine setting is invalid or the
   program arguments do not bind (one is missing, unknown or in excess).
 - **Errors.** A text that neither `parse` nor the derived reading accepts, and a
@@ -258,10 +260,19 @@ program def main(ticket: Ticket) = print(ticket.id)
 
 ### Parameter types
 
-- **JSON-wire-serializable.** The declared type must be
-  JSON-wire-serializable, even for a parameter whose default is always used:
-  `unit`, function types, and a type reaching a dict whose key is not
-  `Hashable` or not decodable (an exception key) are rejected.
+- **Readable.** The declared type must be
+  [`Decodable`](generics.md#decodable-type-parameters) or have its own
+  [`Parse`](traits.md#parse) instance (as an `Option` or `Optional` parameter,
+  its value type may have it instead), even for a parameter whose default is
+  always used. Otherwise `unit`, function types, and a type reaching a dict
+  whose key is not `Hashable` or not decodable (an exception key) are rejected,
+  as is a container of a type that only its `Parse` reads.
+- **Text only.** A type that is not `Decodable`, such as an
+  [opaque record](ffi.md#opaque-values), takes only text: a number, boolean,
+  array, or table from a config file is a configuration error.
+- **`json` aliases.** A config string for a `json` parameter is the value
+  itself. A `json` alias with its own `Parse` instead reads that string as
+  written; if `parse` raises, the string is the value.
 - **Recursive types.** A [recursive](types.md#recursive-types) record or enum
   decodes normally, subject to the
   [finite-schema boundary](generics.md#the-finite-schema-boundary).

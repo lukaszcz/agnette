@@ -505,6 +505,10 @@ def id_of(handle):
 Whatever else the companion needs to associate with the handle belongs in
 [companion state](#companion-state), keyed by a field of the handle.
 
+An opaque record with a [`Parse`](traits.md#parse) instance, whose `parse`
+typically calls an extern, can be a
+[host parameter](host-environment.md#parameter-types) read from text.
+
 A [trait value](traits.md#trait-values) also crosses as an opaque handle, but
 one the companion does not own: it can neither create nor read one, only pass
 it back.

@@ -174,6 +174,7 @@ def build_param_decoder(
         json_schema=recipe.json_schema,
         decode=recipe.decode,
         defs=recipe.defs,
+        envelopes=_optional_envelopes(typ, builder),
     )
 
 

@@ -399,7 +399,7 @@ def copy_frame(frame: Frame) -> Frame:
     refs = {
         symbol: flattener.flatten(slot)[0]
         for symbol, slot in frame.items()
-        if not isinstance(slot, IteratorValue)
+        if not isinstance(slot.value if isinstance(slot, Cell) else slot, IteratorValue)
     }
     rebuilder = _Rebuilder(flattener.table)
     rebuilder.build()

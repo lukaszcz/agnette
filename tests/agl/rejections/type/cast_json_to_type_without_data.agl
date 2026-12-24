@@ -1,0 +1,10 @@
+# Having a `parse` does not let `json` data be cast to a type.
+record Matcher
+  test: int -> bool
+
+instance Parse[Matcher]
+  def parse(source: text, origin) = Matcher(test = fn(n) => n > 0)
+
+program def main() -> unit =
+  let data: json = "x"
+  print((data as Matcher).test(1))

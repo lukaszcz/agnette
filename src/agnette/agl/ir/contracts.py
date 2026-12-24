@@ -459,8 +459,8 @@ class ParamDecoder:
     """Typeless decoder for one host-supplied entry parameter.
 
     A type with no data form has no ``decode``: it takes only text, read by its own
-    ``Parse``. ``envelopes`` then maps each ``$case`` of an ``Option``/``Optional`` of it to
-    the member it builds.
+    ``Parse``. ``envelopes`` maps each ``$case`` of an ``Option``/``Optional`` to the member
+    it builds.
 
     Whether a raw value is taken verbatim (``text``) or read through the
     Agent host-text conventions is derived from ``decode`` itself at decode
