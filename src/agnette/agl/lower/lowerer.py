@@ -5207,17 +5207,21 @@ class _Lowerer:
             # ----------------------------------------------------------
             # Binders
             # ----------------------------------------------------------
-            case VarDecl(name="_", value=rhs):
-                return self.lower_expr(rhs)
-
-            case LetDecl(name="_", value=rhs, span=span):
+            case (
+                LetDecl(name="_", value=rhs, span=span, node_id=nid)
+                | VarDecl(name="_", value=rhs, span=span, node_id=nid)
+            ):
                 # Nothing is bound, so avoid allocating a symbol while still
-                # evaluating the initializer for its effects.
+                # evaluating the initializer, and its coercion to an annotated
+                # type, for their effects.
                 location = self._loc(span)
-                return IrSequence(
-                    location=location,
-                    items=(self.lower_expr(rhs), IrConstUnit(location)),
+                annotated = self._checked.type_env.get_binding_type(nid)
+                value = (
+                    self.lower_expr(rhs)
+                    if annotated is None
+                    else self.lower_coerced(rhs, annotated)
                 )
+                return IrSequence(location=location, items=(value, IrConstUnit(location)))
 
             case LetDecl(
                 name=name,

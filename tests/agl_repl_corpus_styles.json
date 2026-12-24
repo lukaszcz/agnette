@@ -368,7 +368,7 @@
   "tests/agl/programs/basics/shadow_prelude_names.agl": "762f2deaf53adf920f0e1722fb1c0433fd3a86c09030048207793d83905c6b92",
   "tests/agl/programs/basics/shadowed_prelude_constructor_forward_reference.agl": "e0ac3dabc26936bf1c1c620bbad8ec2656f87251c4be77120323ee56482a8086",
   "tests/agl/programs/basics/tab_indentation.agl": "5f22ddc25417a77d1b0c447f469f1a46ab09a4b354c7d809ccb3815f02affe1d",
-  "tests/agl/programs/basics/wildcard_discard.agl": "da946cf973df66693ba5f562fd9a7a202bd15cca06644f087609fe0451463680",
+  "tests/agl/programs/basics/wildcard_discard.agl": "1a49330cdd20d9b9198db245ea0593fb8c302f8fcf78812bc1c06a8e2026a4bb",
   "tests/agl/programs/calls/agent_dict_key_decoding.agl": "ffa27d09af8bd44b0cab5aba04897c7d703347984d35bf086d7985e8b8a49333",
   "tests/agl/programs/calls/agent_field_defaults.agl": "b26644cb3659246257718933c54d5102d25fe2b9de8b7401aef9cadb91030359",
   "tests/agl/programs/calls/agent_recursive_record.agl": "f4ad9f95bb3d6a3700bc75cbd52bf828d432a1faeeab2ae13dbbc6eda1d7b3f8",
@@ -492,7 +492,7 @@
   "tests/agl/programs/errors/cyclic_record_render.agl": "27dcdf86a71f6be1a05e5bd3e207e5fe052b8b22caf7073b1b9c996c5d43e7f5",
   "tests/agl/programs/errors/cyclic_value.agl": "7f42620175cb349f2d94319308bf38b710de49e109a3789c8969ed0730f2c5d8",
   "tests/agl/programs/errors/decimal_arithmetic_overflow.agl": "5225c31c3d7f3051071cb72d2ad9e37bef26b2c1ab80a15f9da8064d60d5289d",
-  "tests/agl/programs/errors/decimal_int_conversion_overflow.agl": "991645a9c97cd78271455a48116073f687646ce4868f94d303e704647f73b224",
+  "tests/agl/programs/errors/decimal_int_conversion_overflow.agl": "b84d5195f6111c6e317150d1515a86c10188207472d21897b5b538a6ad1f64f5",
   "tests/agl/programs/errors/decimal_json_boundary_rejection.agl": "c34905faccf09d873c12fff8925d037c7519ede8d0d4fe3b495545d0dc5e1449",
   "tests/agl/programs/errors/decimal_program_argument_rejection.agl": "bf20f70401a8e8fcd7e0bab71618c87af65c76d98c29a95ee88b8104a335607a",
   "tests/agl/programs/errors/exception_casts.agl": "060a350bba2345f2d092778b61a28958834d1f21b445a694eb2036a4ea4c3d60",
@@ -2507,5 +2507,6 @@
   "tests/agl/rejections/type/spell_shadowed_prelude_type_by_path.agl": "11b76af2331b46839f7ac4fd09597d41a2758ee99efd6cb268def2ed4a5a9234",
   "tests/agl/rejections/type/spell_type_shadowed_by_type_parameter.agl": "4b7c9958f54993241f4f8d0cec52b89bbba90064bc07bd608bd363b538008e58",
   "tests/agl/rejections/type/spell_unimported_type_by_path.agl": "040515454dce62e67f48cff31e16ce1cb34e8129068d27180e2a2a6e546f6e46",
-  "tests/agl/programs/stdlib/path_argument_errors.agl": "c429e20ea8d04e9d4f1716db98a592b8206e2b68481be4d6535a3801758888a1"
+  "tests/agl/programs/stdlib/path_argument_errors.agl": "c429e20ea8d04e9d4f1716db98a592b8206e2b68481be4d6535a3801758888a1",
+  "tests/agl/programs/basics/annotated_wildcard.agl": "b8dc8ff968db92b9f3a0e7ffbf1c9a30257d5d7512e589abedf51b6ac5ed8eab"
 }

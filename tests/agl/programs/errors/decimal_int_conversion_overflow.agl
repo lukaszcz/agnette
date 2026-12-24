@@ -25,6 +25,12 @@ program def main() -> unit =
     print "implicit caught: %{e.operation}"
 
   try
+    let _: decimal = huge
+    print "unexpected discard"
+  catch ArithmeticError as e =>
+    print "discard caught: %{e.operation}"
+
+  try
     let _ = huge + 0.5
     print "unexpected mixed"
   catch ArithmeticError as e =>

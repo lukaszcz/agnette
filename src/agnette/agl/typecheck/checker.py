@@ -2298,11 +2298,11 @@ class _Checker:
         Used by the program-level static-binding pre-pass
         (``typecheck/program.py``) to learn an unannotated exported binding's
         type before any module body is checked. Shares
-        :meth:`_binding_declared_type` with ``_check_var_binding``/
-        ``_check_let_binding``, so the type it returns is identical to what
-        the authoritative check later installs -- but it installs no
-        binding, runs no parameter validation, and writes nothing into the
-        env beyond the initializer expression's own ordinary node types.
+        :meth:`_binding_declared_type` with :meth:`_check_binding`, so the
+        type it returns is identical to what the authoritative check later
+        installs -- but it installs no binding, runs no parameter validation,
+        and writes nothing into the env beyond the initializer expression's
+        own ordinary node types.
 
         This is the only site that runs the narrow-var check: a static-root
         ``var``'s type is always established here, before the authoritative
@@ -2316,7 +2316,16 @@ class _Checker:
         return declared_type
 
     def _check_binding(self, stmt: LetDecl | VarDecl) -> Type:
-        return self._check_named_binding(stmt)
+        """Check a ``let``/``var``, installing its binding type.
+
+        An unannotated ``_`` has none, so its initializer may be of any type, bottom included.
+        """
+        ann_type = self._resolve_annotation(stmt.type_ann)
+        value_type = self._check_boundary_expr(stmt.value, expected=ann_type)
+        if stmt.name != "_" or ann_type is not None:
+            declared_type = self._binding_declared_type(stmt, value_type, ann_type)
+            self._install_binding_metadata(stmt.node_id, stmt.value, declared_type, ann_type)
+        return self._binder_result(value_type)
 
     def _validate_parameter_binding(self, stmt: LetDecl | VarDecl) -> None:
         """Require a static host parameter to have a closed, decodable type."""
@@ -2333,16 +2342,6 @@ class _Checker:
                 f"Parameter type '{typ!r}' contains free type variables: {names}.", span=span
             )
         self._reject_undecodable_boundary_type(typ, span)
-
-    def _check_named_binding(self, stmt: LetDecl | VarDecl) -> Type:
-        """Check an intentionally single-name binding form."""
-        if stmt.name == "_":
-            return self._binder_result(self._check_boundary_expr(stmt.value, expected=None))
-        ann_type = self._resolve_annotation(stmt.type_ann)
-        value_type = self._check_boundary_expr(stmt.value, expected=ann_type)
-        declared_type = self._binding_declared_type(stmt, value_type, ann_type)
-        self._install_binding_metadata(stmt.node_id, stmt.value, declared_type, ann_type)
-        return self._binder_result(value_type)
 
     def _binding_declared_type(
         self, stmt: LetDecl | VarDecl, value_type: Type, ann_type: Type | None

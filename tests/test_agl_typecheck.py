@@ -18,7 +18,7 @@ Tests deliberately do *not* pin internal implementation details.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -2631,6 +2631,86 @@ class TestBlockTyping:
             resolve_and_check_repl_entry("let x =\n  let t = 1\n  t\nt")
 
 
+class TestAnnotatedWildcardBinder:
+    """An annotated ``_`` checks its initializer exactly as a named binder does."""
+
+    _MISMATCH = 'BINDER _: int = "abc"'
+
+    @pytest.mark.parametrize("binder", ("let", "var"))
+    @pytest.mark.parametrize(
+        ("check", "source"),
+        (
+            (resolve_and_check_entry, f"{_MISMATCH}\n"),
+            (resolve_and_check_entry, f"scope A\n  {_MISMATCH}\nend A\n"),
+            (resolve_and_check_entry, 'BINDER A::_: int = "abc"\n'),
+            (resolve_and_check_entry, f"def f() -> unit =\n  {_MISMATCH}\n  ()\n"),
+            (resolve_and_check_entry, f"def f() -> unit =\n  {_MISMATCH}\n"),
+            (resolve_and_check_entry, f"def f() =\n  {_MISMATCH}\n  1\n"),
+            (
+                resolve_and_check_entry,
+                f"def f() -> unit =\n  try\n    {_MISMATCH}\n  catch _ => ()\n",
+            ),
+            (resolve_and_check_inline_entry, f"{_MISMATCH}\n"),
+            (resolve_and_check_repl_entry, _MISMATCH),
+        ),
+        ids=(
+            "module-root",
+            "scope-region",
+            "scope-path",
+            "block",
+            "final-in-block",
+            "inferred-result",
+            "try-body",
+            "inline",
+            "repl",
+        ),
+    )
+    def test_mismatched_initializer_is_rejected_wherever_a_binder_occurs(
+        self, check: Callable[[str], object], source: str, binder: str
+    ) -> None:
+        source = source.replace("BINDER", binder)
+        with pytest.raises(AglTypeError) as exc_info:
+            check(source)
+        statement = next(line for line in source.splitlines() if binder in line).strip()
+        assert_rejected_at(exc_info.value, source, statement)
+
+    @pytest.mark.parametrize("binder", ("let", "var"))
+    def test_unknown_annotation_type_is_rejected(self, binder: str) -> None:
+        reject_at(f"{binder} _: Missing = 1", "Missing")
+
+    @pytest.mark.parametrize("binder", ("let", "var"))
+    def test_annotation_is_the_expected_type_of_the_initializer(self, binder: str) -> None:
+        # Neither initializer types without an expected type.
+        for initializer in ("array[int] = []", "int -> int = fn(x) => x"):
+            resolve_and_check_repl_entry(f"{binder} _: {initializer}")
+            reject_type(f"{binder} _ = {initializer.partition(' = ')[2]}")
+
+    def test_annotation_may_name_an_enclosing_type_parameter(self) -> None:
+        resolve_and_check_entry("def f[T](x: T) -> unit =\n  let _: T = x\n  ()\n")
+        with pytest.raises(AglTypeError):
+            resolve_and_check_entry("def f[T](x: T) -> unit =\n  let _: T = 1\n  ()\n")
+
+    def test_annotated_binders_of_different_types_may_repeat(self) -> None:
+        r = resolve_and_check_entry(
+            'def f() -> unit =\n  let _: int = 1\n  var _: text = "a"\n  let _: decimal = 1\n'
+        )
+        assert r.warnings == ()
+
+    def test_annotated_diverging_initializer_is_accepted(self) -> None:
+        resolve_and_check_entry('def f() -> int =\n  let _: int = raise Abort(message = "x")\n')
+
+    @pytest.mark.parametrize("binder", ("let", "var"))
+    def test_parse_options_follow_the_annotation(self, binder: str) -> None:
+        call = 'ask("Q", parse-error-retries = 0)'
+        typed = resolve_and_check_repl_entry(f"{binder} _: int = {call}")
+        assert list(decodable_targets(typed).values()) == [IntType()]
+        assert typed.warnings == ()
+
+        for untyped in (f"{binder} _: text = {call}", f"{binder} _ = {call}"):
+            warnings = resolve_and_check_repl_entry(untyped).warnings
+            assert [w.warning_name for w in warnings] == ["noop-parse-retries"]
+
+
 # ---------------------------------------------------------------------------
 # Unit type propagation
 # ---------------------------------------------------------------------------
@@ -2841,7 +2921,7 @@ class TestAsk:
 
     @pytest.mark.parametrize("binder", ("let", "var"))
     def test_wildcard_binding_discards_any_rhs_without_a_type_binding(self, binder: str) -> None:
-        r = resolve_and_check_repl_entry(f"{binder} _: text = 1")
+        r = resolve_and_check_repl_entry(f"{binder} _ = 1")
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, (LetDecl, VarDecl))
         assert r.type_env.get_binding_type(decl.node_id) is None

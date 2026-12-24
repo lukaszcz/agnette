@@ -80,8 +80,8 @@ discard a non-`unit` value intentionally.
 
 - `_` introduces no name: it is never readable, even when an outer scope binds
   that spelling, and it may be repeated in a scope.
-- An annotation on `_` is ignored, so the initializer is checked without an
-  expected type.
+- An annotation on `_` types the initializer as it does for a named binder.
+  Without one, the initializer is checked without an expected type.
 
 ### REPL persistence and echo
 

@@ -1,0 +1,25 @@
+# An annotation on `_` selects what `exec` and `ask` decode, as on a named binder.
+# An unannotated `_` gives `ask` no expected type, so the reply is plain text.
+
+program def main() -> unit =
+  try
+    let _: text = exec "exit 5"
+    print "unreachable"
+  catch ExecError as e =>
+    print "exit code %{e.exit-code}"
+
+  try
+    var _: int = exec "echo abc"
+    print "unreachable"
+  catch ExecError as e =>
+    print "exit code %{e.exit-code}"
+
+  let agent = AgentCommand("worker")
+  let _ = agent.ask("untyped let")
+  var _ = agent.ask("untyped var")
+  let _: int = agent.ask("typed let", parse-error-retries = 0)
+  try
+    var _: int = agent.ask("typed var", parse-error-retries = 0)
+    print "unreachable"
+  catch AgentParseError as e =>
+    print "%{e.target-type} after %{e.attempts}"

@@ -6302,6 +6302,19 @@ class TestEchoData:
         assert render_entry_result(r, echo=True) is None
         assert s.bindings() == []
 
+    @pytest.mark.parametrize("binder", ("let", "var"))
+    def test_annotated_discard_binder_is_checked_and_introduces_no_binding(
+        self, binder: str
+    ) -> None:
+        s = open_session()
+
+        assert not s.eval_entry(f'{binder} _: int = "abc"').ok
+        for _ in range(2):
+            r = s.eval_entry(f"record R\n  n: int\n\n{binder} _: R = R(1)")
+            assert r.ok, r.diagnostics
+            assert (r.kind, r.value) == ("statement", None)
+        assert s.bindings() == []
+
     def test_multi_item_entry_keeps_normal_block_discard_strictness(self) -> None:
         result = open_session().eval_entry("let first = 1\nfirst\nlet second = 2")
 

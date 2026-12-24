@@ -1,5 +1,5 @@
 # `_` evaluates and discards values without introducing a readable binding.
-# Its annotations are deliberately ignored because it has no binding type.
+# Its annotation, if any, types the discarded value.
 
 program def main(initial: int) -> unit =
   var effects: int = initial
