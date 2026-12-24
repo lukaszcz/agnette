@@ -70,6 +70,7 @@ from tests._agl_helpers import (
     check_agl_program,
     enum_type,
     next_decl_id,
+    no_implied,
     record_type,
     register_typedef,
 )
@@ -647,7 +648,7 @@ class TestEvidenceTerms:
         goal = table.builtin_trait(BuiltinTrait.EQ, (IntType(),))
         solved = solve_goal(goal, table, NO_GIVENS)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, NO_GIVENS) is None
+        assert evidence_term(goal, solved, table, NO_GIVENS, no_implied) is None
 
     def test_a_given_is_its_own_evidence(self) -> None:
         table = _table()
@@ -655,14 +656,14 @@ class TestEvidenceTerms:
         goal = table.builtin_trait(BuiltinTrait.DECODABLE, (T,))
         solved = solve_goal(goal, table, givens)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, givens) == GivenEv(1)
+        assert evidence_term(goal, solved, table, givens, no_implied) == GivenEv(1)
 
     def test_a_closed_type_is_a_descriptor_without_arguments(self) -> None:
         table = _table()
         goal = table.builtin_trait(BuiltinTrait.DECODABLE, (ArrayType(IntType()),))
         solved = solve_goal(goal, table, NO_GIVENS)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, NO_GIVENS) == DecodableEv(
+        assert evidence_term(goal, solved, table, NO_GIVENS, no_implied) == DecodableEv(
             ArrayType(IntType()), ()
         )
 
@@ -673,7 +674,9 @@ class TestEvidenceTerms:
         goal = table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
         solved = solve_goal(goal, table, givens)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, givens) == DecodableEv(typ, (GivenEv(1),))
+        assert evidence_term(goal, solved, table, givens, no_implied) == DecodableEv(
+            typ, (GivenEv(1),)
+        )
 
     def test_two_leaves_are_supplied_in_name_order(self) -> None:
         table = _table()
@@ -688,7 +691,7 @@ class TestEvidenceTerms:
         goal = table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
         solved = solve_goal(goal, table, givens)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, givens) == DecodableEv(
+        assert evidence_term(goal, solved, table, givens, no_implied) == DecodableEv(
             typ, (GivenEv(1), GivenEv(0))
         )
 
