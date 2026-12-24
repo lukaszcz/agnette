@@ -23,7 +23,7 @@ program def main(root: path, scenario: text) -> unit =
     | "with_overrides_policy_for_one_call_only" =>
         let api = http::client()
         let overridden =
-          (api with follow-redirects = false, timeout = Some("5s"), verify-tls = false)
+          (api with follow-redirects = false, timeout = Some(5), verify-tls = false)
         print(overridden.get("https://x/start").status)
         print(api.get("https://x/start").status)
     | "cookie_persistence_via_record_update" =>

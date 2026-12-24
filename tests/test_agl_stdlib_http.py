@@ -9,6 +9,7 @@ under ``tests/agl/programs/stdlib/http*.agl`` covers the request surface.
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -153,7 +154,7 @@ def test_timeout_override_via_the_module_var_reaches_the_transport(
     outcomes = [{"status": 200, "body": "", "expect": {"timeout": (2.0, 2.0)}}]
     source = """import std/http
 program def main() -> unit =
-  http::timeout := Some("2s")
+  http::timeout := Some(2)
   let _ = http::get("https://x/y")
   ()
 """
@@ -162,37 +163,32 @@ program def main() -> unit =
     adapter.assert_complete()
 
 
-def test_timeout_text_is_forwarded_and_invalid_text_raises_type_error(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("timeout", "seconds"),
+    [("Some(5)", 5.0), ("Some(30 * second)", 30.0), ("Some(1.5 * minute)", 90.0)],
+)
+def test_a_call_timeout_is_forwarded_in_seconds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, timeout: str, seconds: float
 ) -> None:
-    outcomes = [{"status": 200, "body": "", "expect": {"timeout": (5.0, 5.0)}}]
-    ok_source = """import std/http
+    outcomes = [{"status": 200, "body": "", "expect": {"timeout": (seconds, seconds)}}]
+    source = f"""import std/http
+import std/time::{{second, minute}}
 program def main() -> unit =
-  let _ = http::get("https://x/y", timeout = Some("5s"))
+  let _ = http::get("https://x/y", timeout = {timeout})
   ()
 """
-    result, adapter = _run(monkeypatch, tmp_path, outcomes, ok_source)
+    result, adapter = _run(monkeypatch, tmp_path, outcomes, source)
     assert result.ok, result.error
     adapter.assert_complete()
 
-    bad_source = """import std/http
-program def main() -> unit =
-  let _ = http::get("https://x/y", timeout = Some("not-a-duration"))
-  ()
-"""
-    result, _adapter = _run(monkeypatch, tmp_path, [{"status": 200, "body": ""}], bad_source)
-    assert not result.ok
-    assert result.error is not None
-    assert result.error.type_name == "TypeError"
 
-
-@pytest.mark.parametrize("timeout_text", ["0", "0s", "0.0", "9" * 11, "9" * 400])
+@pytest.mark.parametrize("timeout", ["0", "0.0", "-1", "9" * 11, "9" * 400])
 def test_unusable_timeout_raises_type_error_before_any_transport_call(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, timeout_text: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, timeout: str
 ) -> None:
     source = f"""import std/http
 program def main() -> unit =
-  let _ = http::get("https://x/y", timeout = Some("{timeout_text}"))
+  let _ = http::get("https://x/y", timeout = Some({timeout}))
   ()
 """
     result, adapter = _run(monkeypatch, tmp_path, [], source)
@@ -238,7 +234,7 @@ def test_every_transport_error_kind_maps_to_its_http_error_subtype(
         outcome["redirects"] = 3
     source = """import std/http
 program def main() -> unit =
-  let _ = http::get("https://x/y", timeout = Some("5s"))
+  let _ = http::get("https://x/y", timeout = Some(5))
   ()
 """
     result, adapter = _run(monkeypatch, tmp_path, [outcome], source)
@@ -251,9 +247,24 @@ program def main() -> unit =
         cause = result.error.fields["cause"]
         assert isinstance(cause, str) and cause
     elif field_name == "timeout":
-        assert result.error.fields["timeout"] == "5s"
+        assert result.error.fields["timeout"] == {"$case": "Some", "value": Decimal(5)}
     elif field_name == "redirects":
         assert result.error.fields["redirects"] == 3
+    adapter.assert_complete()
+
+
+def test_a_timeout_error_reports_a_disabled_timeout_as_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = """import std/http
+program def main() -> unit =
+  let _ = http::get("https://x/y", timeout = None)
+  ()
+"""
+    result, adapter = _run(monkeypatch, tmp_path, [{"fail": "timeout"}], source)
+    assert result.error is not None
+    assert result.error.type_name == "HttpTimeoutError"
+    assert result.error.fields["timeout"] == {"$case": "None"}
     adapter.assert_complete()
 
 
@@ -421,7 +432,7 @@ program def main() -> unit =
     assert request_rec["url"] == "https://x/y"
     assert request_rec["query"] == {"q": "1"}
     assert request_rec["body"] == "hi"
-    assert request_rec["timeout"] == "30s"
+    assert request_rec["timeout"] == "30"
     assert request_rec["follow_redirects"] is True
     assert request_rec["verify_tls"] is True
 
@@ -630,7 +641,7 @@ def test_client_policy_fields_apply_to_every_call(
     source = """import std/http
 program def main() -> unit =
   let api = http::client(auth = http::Auth::Bearer("tok"), cookies = {"a": "1"},
-    timeout = Some("9s"), follow-redirects = false, verify-tls = false)
+    timeout = Some(9), follow-redirects = false, verify-tls = false)
   let r = api.get("https://example.org/y")
   print(r.status)
 """
@@ -649,7 +660,7 @@ def test_client_timeout_none_at_construction_means_no_timeout(
     outcomes = [{"status": 200, "body": "", "expect": {"timeout": None}}]
     source = """import std/http
 program def main() -> unit =
-  http::timeout := Some("5s")
+  http::timeout := Some(5)
   let api = http::client(timeout = None)
   let _ = api.get("https://x/y")
   ()
@@ -734,7 +745,7 @@ program def main() -> unit =
   print(api.try-head("https://x/y").is-ok())
   let full = http::client(base-url = Some("https://api.example.org/v1/"),
     headers = http::headers({"X-Common": "client", "X-Client-Only": "yes"}),
-    auth = http::Auth::Bearer("tok"), cookies = {"a": "1"}, timeout = Some("9s"),
+    auth = http::Auth::Bearer("tok"), cookies = {"a": "1"}, timeout = Some(9),
     follow-redirects = false, verify-tls = false)
   print(full.try-get("widgets", headers = http::headers({"X-Common": "call"})).is-ok())
 """

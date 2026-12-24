@@ -43,7 +43,7 @@ from typesafe_sdk import (
 from agnette.agl.runtime.convert import StrictJsonParseError, parse_json_strict
 from agnette.agl.runtime.effect_policy import EffectKind, require_real_in_companion
 from agnette.agl.runtime.serialize import dumps_exact
-from agnette.core.parse import format_timeout, parse_positive_timeout
+from agnette.core.parse import positive_timeout
 from agnette.util.text import sentence_case
 
 if TYPE_CHECKING:
@@ -123,12 +123,12 @@ def _decimal(value: float) -> Decimal:
     return Decimal(repr(value))
 
 
-def _timeout_seconds(timeout: str | None) -> float | None:
-    """Seconds of a duration text; any other text, zero, or too large raises ``TypeError``."""
+def _timeout_seconds(timeout: Decimal | None) -> float | None:
+    """Seconds to wait; a non-positive or too large duration raises ``TypeError``."""
     if timeout is None:
         return None
     try:
-        return parse_positive_timeout(timeout)
+        return positive_timeout(timeout)
     except ValueError as exc:
         raise AglException(TypeError(message=sentence_case(str(exc)))) from exc
 
@@ -280,7 +280,7 @@ def _rate_limit_fields(error: Any) -> dict[str, object]:
 
 
 def _timeout_fields(error: Any) -> dict[str, object]:
-    return {"timeout": format_timeout(error.timeout)}
+    return {"timeout": _decimal(error.timeout)}
 
 
 def _connection_fields(error: Any) -> dict[str, object]:

@@ -3,6 +3,7 @@
 # fields, the `try-` twins, `JevError` subtypes caught by type and by the root,
 # target errors raised before any request, a negative retry count rejected
 # before any request, and settings written in source then overridden per call.
+import std/time::{minute}
 import sysone/jev
 import sysone/jev::{JevError, JevApiError, JevRateLimitError, JevTargetError}
 
@@ -108,10 +109,10 @@ program def main(scenario: text) -> unit =
         let first: bool = jev::ask("Is it urgent?", state)
         jev::model := Some("jev-2")
         jev::noul-threshold := 0.8
-        jev::timeout := Some("2m")
+        jev::timeout := Some(2 * minute)
         let written: bool = jev::ask("Is it urgent?", state)
         let per-call: bool = jev::ask("Is it urgent?", state, model = Some("jev-3"),
-          timeout = Some("5s"), noul-threshold = 0.6)
+          timeout = Some(5), noul-threshold = 0.6)
         print([first, written, per-call])
     | "negative_retries" =>
         try

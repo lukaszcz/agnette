@@ -28,10 +28,8 @@
   to that request only. A `None` setting is not passed to the SDK, so its own
   environment variables and defaults apply.
 
-  A `timeout` is a positive plain number (seconds) or a positive number
-  suffixed with `s`, `m`, or `h`; text that is not a duration, a zero
-  duration, or one too large to wait for raises `std/errors::TypeError` when a
-  request uses it. A negative `max-retries` likewise raises
+  A `timeout` that is not positive, or too large to wait for, raises
+  `std/errors::TypeError` when a request uses it. A negative `max-retries` likewise raises
   `std/errors::RangeError`.
 
   In a test run by `agm test`, requests are blocked and cannot be faked:
@@ -50,7 +48,7 @@ var base-url: Option[text] = None
 @param @opt-name("jev-model") @doc("Jev model; None uses the SDK default.")
 var model: Option[text] = None
 @param @opt-name("jev-timeout") @doc("Request timeout; None uses the SDK default.")
-var timeout: Option[text] = None
+var timeout: Option[duration] = None
 @param @opt-name("jev-max-retries") @doc("Retries after a failed request attempt.")
 var max-retries: int = 2
 @param @opt-name("jev-noul-threshold") @doc("Probability from which a noul answer is true.")
@@ -161,10 +159,10 @@ exception JevConnectionError extends JevError
 @doc("""
   A request that exceeded its timeout.
 
-  `timeout` is the duration reported by the SDK, formatted as duration text such as `\"10.0s\"`.
+  `timeout` is the duration reported by the SDK.
 """)
 exception JevTimeoutError extends JevError
-  timeout: text
+  timeout: duration
 
 @doc("""
   A success response with an invalid body or an answer its target cannot hold.
@@ -189,8 +187,8 @@ exception JevTargetError extends JevError
 @doc("""
   Ask the named questions about the state in one request and return raw answers.
 
-  Raises `JevError` for SDK failures or `JevResponseError` for invalid answers. A non-positive,
-  unparseable, or excessively large `timeout` raises `std/errors::TypeError`, and a negative
+  Raises `JevError` for SDK failures or `JevResponseError` for invalid answers. A non-positive
+  or excessively large `timeout` raises `std/errors::TypeError`, and a negative
   `max-retries` `std/errors::RangeError`, before a request.
 
   Questions and answers are keyed by question name. Instructions and criteria accept structured
@@ -198,7 +196,7 @@ exception JevTargetError extends JevError
   defaults. The SDK handles retries and response validation.
 """)
 extern def system-one(state: json, questions: dict[text, Question],
-                      model: Option[text] = ::model, timeout: Option[text] = ::timeout,
+                      model: Option[text] = ::model, timeout: Option[duration] = ::timeout,
                       api-key: Option[text] = ::api-key, base-url: Option[text] = ::base-url,
                       max-retries: int = ::max-retries) -> Response
 
@@ -209,7 +207,7 @@ extern def system-one(state: json, questions: dict[text, Question],
   for a negative `max-retries` still propagate.
 """)
 def try-system-one(state: json, questions: dict[text, Question], model: Option[text] = ::model,
-                   timeout: Option[text] = ::timeout, api-key: Option[text] = ::api-key,
+                   timeout: Option[duration] = ::timeout, api-key: Option[text] = ::api-key,
                    base-url: Option[text] = ::base-url,
                    max-retries: int = ::max-retries) -> Result[Response, JevError] =
   try Ok(system-one(state, questions, model, timeout, api-key, base-url, max-retries))
@@ -227,7 +225,7 @@ def try-system-one(state: json, questions: dict[text, Question], model: Option[t
   settings, as in `system-one`.
 """)
 extern def ask-noul(instructions: text, state: json = "", criteria: Option[NoulCriteria] = None,
-                    model: Option[text] = ::model, timeout: Option[text] = ::timeout,
+                    model: Option[text] = ::model, timeout: Option[duration] = ::timeout,
                     api-key: Option[text] = ::api-key, base-url: Option[text] = ::base-url,
                     max-retries: int = ::max-retries) -> Noul
 
@@ -238,7 +236,7 @@ extern def ask-noul(instructions: text, state: json = "", criteria: Option[NoulC
   for a negative `max-retries` still propagate.
 """)
 def try-ask-noul(instructions: text, state: json = "", criteria: Option[NoulCriteria] = None,
-                 model: Option[text] = ::model, timeout: Option[text] = ::timeout,
+                 model: Option[text] = ::model, timeout: Option[duration] = ::timeout,
                  api-key: Option[text] = ::api-key, base-url: Option[text] = ::base-url,
                  max-retries: int = ::max-retries) -> Result[Noul, JevError] =
   try Ok(ask-noul(instructions, state, criteria, model, timeout, api-key, base-url, max-retries))
@@ -262,7 +260,7 @@ def try-ask-noul(instructions: text, state: json = "", criteria: Option[NoulCrit
 """)
 extern def ask-choice[C]{Decodable[C]}(instructions: text, state: json = "",
                                        model: Option[text] = ::model,
-                                       timeout: Option[text] = ::timeout,
+                                       timeout: Option[duration] = ::timeout,
                                        api-key: Option[text] = ::api-key,
                                        base-url: Option[text] = ::base-url,
                                        max-retries: int = ::max-retries) -> Choice[C]
@@ -283,7 +281,7 @@ extern def ask-choice[C]{Decodable[C]}(instructions: text, state: json = "",
 """)
 extern def ask-score[L]{Decodable[L]}(instructions: text, state: json = "",
                                       model: Option[text] = ::model,
-                                      timeout: Option[text] = ::timeout,
+                                      timeout: Option[duration] = ::timeout,
                                       api-key: Option[text] = ::api-key,
                                       base-url: Option[text] = ::base-url,
                                       max-retries: int = ::max-retries) -> Score[L]
@@ -301,7 +299,7 @@ extern def ask-score[L]{Decodable[L]}(instructions: text, state: json = "",
   follow `system-one`.
 """)
 extern def ask[T]{Decodable[T]}(instructions: text, state: json = "",
-                                model: Option[text] = ::model, timeout: Option[text] = ::timeout,
+                                model: Option[text] = ::model, timeout: Option[duration] = ::timeout,
                                 api-key: Option[text] = ::api-key,
                                 base-url: Option[text] = ::base-url,
                                 max-retries: int = ::max-retries,
@@ -321,7 +319,7 @@ extern def ask[T]{Decodable[T]}(instructions: text, state: json = "",
   settings follow `system-one`.
 """)
 extern def ask-many[T]{Decodable[T]}(state: json, model: Option[text] = ::model,
-                                     timeout: Option[text] = ::timeout,
+                                     timeout: Option[duration] = ::timeout,
                                      api-key: Option[text] = ::api-key,
                                      base-url: Option[text] = ::base-url,
                                      max-retries: int = ::max-retries,

@@ -8,16 +8,15 @@ import std/json
 import std/option::Option
 import std/path::path
 import std/result::Result
+import std/time::{duration}
 import std/url::{url}
 
 # Inactivity timeout for a request: connect and every read must produce
-# bytes within this bound; `None` disables it. Accepts a plain number
-# (seconds) or a number suffixed with `s`, `m`, or `h` (seconds, minutes,
-# hours); text that is not a duration raises `TypeError` when a request
-# uses it, as `exec` does. Every call takes its own `timeout: Option[text]`,
-# defaulting to this setting.
+# bytes within this bound; `None` disables it. A duration that is not positive,
+# or too large to wait for, raises `TypeError` when a request uses it. Every
+# call takes its own `timeout: Option[duration]`, defaulting to this setting.
 @param @opt-name("http-timeout") @doc("Inactivity timeout for HTTP requests; None disables it.")
-var timeout: Option[text] = Some("30s")
+var timeout: Option[duration] = Some(30)
 
 enum Method = Get | Post | Put | Patch | Delete | Head | Options | Other(name: text)
 
@@ -148,10 +147,9 @@ exception HttpRequestError extends HttpError
   cause: text
 exception HttpConnectionError extends HttpError
   cause: text
-# `timeout` is the inactivity timeout given, empty when it was disabled
-# (`timeout = None`).
+# `timeout` is the inactivity timeout given, `None` when it was disabled.
 exception HttpTimeoutError extends HttpError
-  timeout: text
+  timeout: Option[duration]
 exception HttpTlsError extends HttpError
   cause: text
 # Raised when `follow-redirects` is on and the redirect limit is exceeded.
@@ -182,7 +180,7 @@ scope RequestInternals
   """)
   extern def send(method-text: text, method: Method, url: url, query: dict[text, text],
                  headers: Headers, body: Body, auth: Auth, cookies: dict[text, text],
-                 receive: Receive, timeout: Option[text], follow-redirects: bool,
+                 receive: Receive, timeout: Option[duration], follow-redirects: bool,
                  verify-tls: bool) -> Response
 end RequestInternals
 
@@ -204,7 +202,7 @@ end RequestInternals
 def request(method: Method, url: url, query: dict[text, text] = {},
            headers: Headers = headers({}), body: Body = Empty, auth: Auth = NoAuth,
            cookies: dict[text, text] = {}, receive: Receive = Decode,
-           timeout: Option[text] = ::timeout, follow-redirects: bool = true,
+           timeout: Option[duration] = ::timeout, follow-redirects: bool = true,
            verify-tls: bool = true) -> Response =
   RequestInternals::send(method.render(), method, url, query, headers, body, auth, cookies,
                         receive, timeout, follow-redirects, verify-tls)
@@ -212,7 +210,7 @@ def request(method: Method, url: url, query: dict[text, text] = {},
 @doc("Send an HTTP GET request.")
 def get(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
         body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-        receive: Receive = Decode, timeout: Option[text] = ::timeout,
+        receive: Receive = Decode, timeout: Option[duration] = ::timeout,
         follow-redirects: bool = true, verify-tls: bool = true) -> Response =
   request(Get, url, query, headers, body, auth, cookies, receive, timeout,
           follow-redirects, verify-tls)
@@ -220,7 +218,7 @@ def get(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
 @doc("Send an HTTP POST request.")
 def post(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
          body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-         receive: Receive = Decode, timeout: Option[text] = ::timeout,
+         receive: Receive = Decode, timeout: Option[duration] = ::timeout,
          follow-redirects: bool = true, verify-tls: bool = true) -> Response =
   request(Post, url, query, headers, body, auth, cookies, receive, timeout,
           follow-redirects, verify-tls)
@@ -228,7 +226,7 @@ def post(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
 @doc("Send an HTTP PUT request.")
 def put(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
         body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-        receive: Receive = Decode, timeout: Option[text] = ::timeout,
+        receive: Receive = Decode, timeout: Option[duration] = ::timeout,
         follow-redirects: bool = true, verify-tls: bool = true) -> Response =
   request(Put, url, query, headers, body, auth, cookies, receive, timeout,
           follow-redirects, verify-tls)
@@ -236,7 +234,7 @@ def put(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
 @doc("Send an HTTP PATCH request.")
 def patch(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
           body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-          receive: Receive = Decode, timeout: Option[text] = ::timeout,
+          receive: Receive = Decode, timeout: Option[duration] = ::timeout,
           follow-redirects: bool = true, verify-tls: bool = true) -> Response =
   request(Patch, url, query, headers, body, auth, cookies, receive, timeout,
           follow-redirects, verify-tls)
@@ -244,7 +242,7 @@ def patch(url: url, query: dict[text, text] = {}, headers: Headers = headers({})
 @doc("Send an HTTP DELETE request.")
 def delete(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
            body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-           receive: Receive = Decode, timeout: Option[text] = ::timeout,
+           receive: Receive = Decode, timeout: Option[duration] = ::timeout,
            follow-redirects: bool = true, verify-tls: bool = true) -> Response =
   request(Delete, url, query, headers, body, auth, cookies, receive, timeout,
           follow-redirects, verify-tls)
@@ -252,7 +250,7 @@ def delete(url: url, query: dict[text, text] = {}, headers: Headers = headers({}
 @doc("Send an HTTP HEAD request, returning a response with an empty body.")
 def head(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
          body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-         receive: Receive = Decode, timeout: Option[text] = ::timeout,
+         receive: Receive = Decode, timeout: Option[duration] = ::timeout,
          follow-redirects: bool = true, verify-tls: bool = true) -> Response =
   request(Head, url, query, headers, body, auth, cookies, receive, timeout,
           follow-redirects, verify-tls)
@@ -264,7 +262,7 @@ def head(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
 """)
 def download(url: url, destination: path, query: dict[text, text] = {},
             headers: Headers = headers({}), body: Body = Empty, auth: Auth = NoAuth,
-            cookies: dict[text, text] = {}, timeout: Option[text] = ::timeout,
+            cookies: dict[text, text] = {}, timeout: Option[duration] = ::timeout,
             follow-redirects: bool = true, verify-tls: bool = true) -> Response =
   get(url, query, headers, body, auth, cookies, Save(destination), timeout, follow-redirects,
      verify-tls)
@@ -277,7 +275,7 @@ def download(url: url, destination: path, query: dict[text, text] = {},
 def try-request(method: Method, url: url, query: dict[text, text] = {},
                 headers: Headers = headers({}), body: Body = Empty, auth: Auth = NoAuth,
                 cookies: dict[text, text] = {}, receive: Receive = Decode,
-                timeout: Option[text] = ::timeout, follow-redirects: bool = true,
+                timeout: Option[duration] = ::timeout, follow-redirects: bool = true,
                 verify-tls: bool = true) -> Result[Response, HttpError] =
   try
     Ok(request(method, url, query, headers, body, auth, cookies, receive, timeout,
@@ -287,7 +285,7 @@ def try-request(method: Method, url: url, query: dict[text, text] = {},
 @doc("Send an HTTP GET request, returning transport and decode failures as `Err`.")
 def try-get(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
             body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-            receive: Receive = Decode, timeout: Option[text] = ::timeout,
+            receive: Receive = Decode, timeout: Option[duration] = ::timeout,
             follow-redirects: bool = true,
             verify-tls: bool = true) -> Result[Response, HttpError] =
   try-request(Get, url, query, headers, body, auth, cookies, receive, timeout,
@@ -296,7 +294,7 @@ def try-get(url: url, query: dict[text, text] = {}, headers: Headers = headers({
 @doc("Send an HTTP POST request, returning transport and decode failures as `Err`.")
 def try-post(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
              body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-             receive: Receive = Decode, timeout: Option[text] = ::timeout,
+             receive: Receive = Decode, timeout: Option[duration] = ::timeout,
              follow-redirects: bool = true,
              verify-tls: bool = true) -> Result[Response, HttpError] =
   try-request(Post, url, query, headers, body, auth, cookies, receive, timeout,
@@ -305,7 +303,7 @@ def try-post(url: url, query: dict[text, text] = {}, headers: Headers = headers(
 @doc("Send an HTTP PUT request, returning transport and decode failures as `Err`.")
 def try-put(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
             body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-            receive: Receive = Decode, timeout: Option[text] = ::timeout,
+            receive: Receive = Decode, timeout: Option[duration] = ::timeout,
             follow-redirects: bool = true,
             verify-tls: bool = true) -> Result[Response, HttpError] =
   try-request(Put, url, query, headers, body, auth, cookies, receive, timeout,
@@ -314,7 +312,7 @@ def try-put(url: url, query: dict[text, text] = {}, headers: Headers = headers({
 @doc("Send an HTTP PATCH request, returning transport and decode failures as `Err`.")
 def try-patch(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
               body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-              receive: Receive = Decode, timeout: Option[text] = ::timeout,
+              receive: Receive = Decode, timeout: Option[duration] = ::timeout,
               follow-redirects: bool = true,
               verify-tls: bool = true) -> Result[Response, HttpError] =
   try-request(Patch, url, query, headers, body, auth, cookies, receive, timeout,
@@ -323,7 +321,7 @@ def try-patch(url: url, query: dict[text, text] = {}, headers: Headers = headers
 @doc("Send an HTTP DELETE request, returning transport and decode failures as `Err`.")
 def try-delete(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
                body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-               receive: Receive = Decode, timeout: Option[text] = ::timeout,
+               receive: Receive = Decode, timeout: Option[duration] = ::timeout,
                follow-redirects: bool = true,
                verify-tls: bool = true) -> Result[Response, HttpError] =
   try-request(Delete, url, query, headers, body, auth, cookies, receive, timeout,
@@ -332,7 +330,7 @@ def try-delete(url: url, query: dict[text, text] = {}, headers: Headers = header
 @doc("Send an HTTP HEAD request, returning transport and decode failures as `Err`.")
 def try-head(url: url, query: dict[text, text] = {}, headers: Headers = headers({}),
              body: Body = Empty, auth: Auth = NoAuth, cookies: dict[text, text] = {},
-             receive: Receive = Decode, timeout: Option[text] = ::timeout,
+             receive: Receive = Decode, timeout: Option[duration] = ::timeout,
              follow-redirects: bool = true,
              verify-tls: bool = true) -> Result[Response, HttpError] =
   try-request(Head, url, query, headers, body, auth, cookies, receive, timeout,
@@ -354,7 +352,7 @@ record Client
   headers: Headers
   auth: Auth
   cookies: dict[text, text]
-  timeout: Option[text]
+  timeout: Option[duration]
   follow-redirects: bool
   verify-tls: bool
 
@@ -365,7 +363,7 @@ record Client
   disables timeouts independently of later module setting changes.
 """)
 def client(base-url: Option[url] = None, headers: Headers = headers({}), auth: Auth = NoAuth,
-          cookies: dict[text, text] = {}, timeout: Option[text] = ::timeout,
+          cookies: dict[text, text] = {}, timeout: Option[duration] = ::timeout,
           follow-redirects: bool = true, verify-tls: bool = true) -> Client =
   Client(base-url, ::headers(headers.entries), auth, cookies, timeout, follow-redirects,
         verify-tls)
@@ -385,7 +383,7 @@ scope ClientInternals
   """)
   def send[R](client: Client,
               call: (Method, url, dict[text, text], Headers, Body, Auth, dict[text, text],
-                     Receive, Option[text], bool, bool) -> R,
+                     Receive, Option[duration], bool, bool) -> R,
               method: Method, target: url, query: dict[text, text], headers: Headers,
               body: Body, receive: Receive) -> R =
     call(method, resolve(client, target), query, client.headers.merged(headers), body,

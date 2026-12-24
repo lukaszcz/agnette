@@ -43,7 +43,7 @@
       "expect": {
         "raises": {
           "type": "HttpTimeoutError",
-          "fields": {"url": "https://x/y", "method": {"$case": "Get"}, "timeout": "5s"}
+          "fields": {"url": "https://x/y", "method": {"$case": "Get"}, "timeout": {"$case": "Some", "value": 5}}
         }
       }
     },
@@ -115,7 +115,7 @@
         {"status": 200, "body_hex": "ff"}
       ],
       "expect": {
-        "stdout": "url=https://x/y method=GET type=HttpUrlError\nurl=https://x/y method=BAD METHOD type=HttpRequestError\nurl=https://x/y method=GET type=HttpConnectionError has-cause=true\nurl=https://x/y method=GET type=HttpTimeoutError timeout=30s\nurl=https://x/y method=GET type=HttpTlsError\nurl=https://x/y method=GET type=HttpRedirectError redirects=3\nurl=https://x/y method=GET type=HttpDecodeError encoding=utf-8\n"
+        "stdout": "url=https://x/y method=GET type=HttpUrlError\nurl=https://x/y method=BAD METHOD type=HttpRequestError\nurl=https://x/y method=GET type=HttpConnectionError has-cause=true\nurl=https://x/y method=GET type=HttpTimeoutError timeout=Option::Some(value = 30)\nurl=https://x/y method=GET type=HttpTlsError\nurl=https://x/y method=GET type=HttpRedirectError redirects=3\nurl=https://x/y method=GET type=HttpDecodeError encoding=utf-8\n"
       }
     },
     {
@@ -144,7 +144,7 @@
         {"status": 200, "body_hex": "ff"}
       ],
       "expect": {
-        "stdout": "url=https://x/y method=GET type=HttpUrlError\nurl=https://x/y method=BAD METHOD type=HttpRequestError\nurl=https://x/y method=GET type=HttpConnectionError has-cause=true\nurl=https://x/y method=GET type=HttpTimeoutError timeout=30s\nurl=https://x/y method=GET type=HttpTlsError\nurl=https://x/y method=GET type=HttpRedirectError redirects=2\nurl=https://x/y method=GET type=HttpDecodeError encoding=utf-8\n"
+        "stdout": "url=https://x/y method=GET type=HttpUrlError\nurl=https://x/y method=BAD METHOD type=HttpRequestError\nurl=https://x/y method=GET type=HttpConnectionError has-cause=true\nurl=https://x/y method=GET type=HttpTimeoutError timeout=Option::Some(value = 30)\nurl=https://x/y method=GET type=HttpTlsError\nurl=https://x/y method=GET type=HttpRedirectError redirects=2\nurl=https://x/y method=GET type=HttpDecodeError encoding=utf-8\n"
       }
     },
     {
@@ -170,7 +170,7 @@
       },
       "http": [{"fail": "timeout"}],
       "expect": {
-        "stdout": "caught timeout: 5s\n"
+        "stdout": "caught timeout: Option::Some(value = 5)\n"
       }
     },
     {
@@ -194,6 +194,14 @@
       ],
       "expect": {
         "stdout": "caught: encoding=utf-7\n"
+      }
+    },
+    {
+      "name": "disabled_timeout_is_reported_as_none",
+      "params": {"root": "/unused", "scenario": "disabled_timeout_is_reported_as_none"},
+      "http": [{"fail": "timeout", "expect": {"timeout": null}}],
+      "expect": {
+        "stdout": "caught timeout: Option::None\n"
       }
     }
   ]

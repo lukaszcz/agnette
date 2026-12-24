@@ -68,17 +68,17 @@
       "name": "timeout_default_and_source_write_to_none",
       "params": {"mode": 8},
       "expect": {
-        "stdout": "Option::Some(value = \"30s\")\nOption::None\n"
+        "stdout": "Option::Some(value = 30)\nOption::None\n"
       }
     },
     {
       "name": "timeout_seeded_through_module_params_before_the_source_write",
       "params": {"mode": 8},
       "module_params": {
-        "std/http::timeout": {"$case": "Some", "value": "5s"}
+        "std/http::timeout": {"$case": "Some", "value": 5}
       },
       "expect": {
-        "stdout": "Option::Some(value = \"5s\")\nOption::None\n"
+        "stdout": "Option::Some(value = 5)\nOption::None\n"
       }
     },
     {

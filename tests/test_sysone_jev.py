@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import textwrap
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
@@ -23,7 +24,6 @@ from agnette.agm.cli_support.program_options import (
     ProgramCommand,
     build_program_command,
 )
-from agnette.core.parse import read_duration
 from tests._agl_helpers import NONE_FIELD, prepare_inline_code, run_inline_code, some_field
 from tests._jev_helpers import (
     JEV_MODULE,
@@ -94,7 +94,7 @@ let response = jev::Response("jev-1", {"a": answer}, jev::Usage(None, Some(1)), 
 let auth = jev::JevAuthError(request-id = None, status = 401, body = null, message = "m")
 let limited = jev::JevRateLimitError(request-id = None, status = 429, body = null,
   retry-after-ms = Some(10), message = "m")
-let timed-out = jev::JevTimeoutError(request-id = None, timeout = "10s", message = "m")
+let timed-out = jev::JevTimeoutError(request-id = None, timeout = 10, message = "m")
 let untargeted = jev::JevTargetError(request-id = None, target = "text", message = "m")
 
 def probe(state: json) -> unit =
@@ -102,7 +102,7 @@ def probe(state: json) -> unit =
   let raw-result: Result[jev::Response, jev::JevError] = jev::try-system-one(state, questions)
   let noul: jev::Noul = jev::ask-noul("Spam?", state, Some(criteria))
   let noul-result: Result[jev::Noul, jev::JevError] = jev::try-ask-noul("Spam?", state)
-  let team: jev::Choice[Team] = jev::ask-choice("Team?", state, timeout = Some("5s"))
+  let team: jev::Choice[Team] = jev::ask-choice("Team?", state, timeout = Some(5))
   let level = jev::ask-score::[Level]("Level?", state, model = Some("jev-1"))
   let urgent: bool = jev::ask("Urgent?", state)
   let bare-team = jev::ask::[Team]("Team?", state)
@@ -556,12 +556,12 @@ def test_settings_reach_the_request_and_per_call_values_override_them(
 let state = "I was charged twice." as json
 let _ = jev::system-one(state, billing)
 jev::model := Some("jev-2")
-jev::timeout := Some("2m")
+jev::timeout := Some(120)
 jev::base-url := Some("https://jev.example")
 jev::api-key := Some("source-key")
 let _ = jev::system-one(state, billing)
-let _ = jev::system-one(state, billing, model = Some("jev-3"), timeout = Some("5s"))
-let _ = jev::try-system-one(state, billing, timeout = Some("1.5"))
+let _ = jev::system-one(state, billing, model = Some("jev-3"), timeout = Some(5))
+let _ = jev::try-system-one(state, billing, timeout = Some(1.5))
 let _ = jev::system-one(state, billing, api-key = Some("call-key"),
   base-url = Some("https://call.example"))
 """
@@ -586,7 +586,7 @@ def test_module_parameters_seed_the_settings(monkeypatch: pytest.MonkeyPatch) ->
     params = {
         "sysone/jev::model": OptionSome("jev-seeded"),
         "sysone/jev::base-url": OptionSome("https://seeded.example"),
-        "sysone/jev::timeout": OptionSome("30s"),
+        "sysone/jev::timeout": OptionSome(Decimal(30)),
     }
     body = _BILLING_CALL + 'let _ = jev::system-one("I was charged twice." as json, billing)\n'
     result, mount = _run_jev(monkeypatch, outcomes, body, module_params=params)
@@ -661,11 +661,11 @@ def test_the_api_key_option_falls_back_to_its_environment_variable(
 @pytest.mark.parametrize(
     "body",
     (
-        _BILLING_CALL + 'let _ = jev::system-one(null, billing, timeout = Some("soon"))\n',
-        'jev::timeout := Some("10 minutes")\nlet _ = jev::ask-noul("Billing?", null)\n',
-        'let _ = jev::try-ask-noul("Billing?", null, timeout = Some("-1s"))\n',
-        'let _ = jev::try-ask-noul("Billing?", null, timeout = Some("0"))\n',
-        'let _ = jev::ask-noul("Billing?", null, timeout = Some("99999999999999999999"))\n',
+        _BILLING_CALL + "let _ = jev::system-one(null, billing, timeout = Some(0.0))\n",
+        'jev::timeout := Some(-600)\nlet _ = jev::ask-noul("Billing?", null)\n',
+        'let _ = jev::try-ask-noul("Billing?", null, timeout = Some(-1))\n',
+        'let _ = jev::try-ask-noul("Billing?", null, timeout = Some(0))\n',
+        'let _ = jev::ask-noul("Billing?", null, timeout = Some(99999999999999999999))\n',
     ),
 )
 def test_a_timeout_that_is_not_a_positive_duration_raises_type_error_before_any_request(
@@ -748,7 +748,7 @@ def test_one_client_is_pooled_per_settings_and_closed_when_the_run_ends(
         + """\
 let state = "I was charged twice." as json
 let _ = jev::system-one(state, billing)
-let _ = jev::system-one(state, billing, model = Some("jev-9"), timeout = Some("3s"))
+let _ = jev::system-one(state, billing, model = Some("jev-9"), timeout = Some(3))
 let _ = jev::ask-noul("Billing?", state)
 jev::api-key := Some("other-key")
 let _ = jev::system-one(state, billing)
@@ -870,7 +870,7 @@ def test_an_error_body_json_cannot_hold_is_null(monkeypatch: pytest.MonkeyPatch)
 def test_a_request_without_a_response_raises_its_jev_error(
     monkeypatch: pytest.MonkeyPatch, outcome: dict[str, object], type_name: str, field: str
 ) -> None:
-    body = _BILLING_CALL + 'let _ = jev::system-one(null, billing, timeout = Some("7s"))\n'
+    body = _BILLING_CALL + "let _ = jev::system-one(null, billing, timeout = Some(7))\n"
     result, mount = _run_jev(monkeypatch, [outcome], body)
 
     assert result.error is not None
@@ -880,14 +880,12 @@ def test_a_request_without_a_response_raises_its_jev_error(
     mount.transport.assert_complete()
 
 
-def test_a_timeout_error_reports_the_request_timeout_as_duration_text(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    body = _BILLING_CALL + 'let _ = jev::system-one(null, billing, timeout = Some("2m"))\n'
+def test_a_timeout_error_reports_the_request_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = _BILLING_CALL + "let _ = jev::system-one(null, billing, timeout = Some(120))\n"
     result, _ = _run_jev(monkeypatch, [{"fail": "timeout"}], body)
 
     assert result.error is not None
-    assert read_duration(str(result.error.fields["timeout"])) == 120.0
+    assert result.error.fields["timeout"] == Decimal(120)
 
 
 @pytest.mark.parametrize(

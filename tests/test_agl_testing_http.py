@@ -354,14 +354,14 @@ def test_an_exception_of_the_handler_propagates(tmp_path: Path) -> None:
     header = """
 def answer(call: HttpCall) -> http::Response =
   raise http::HttpTimeoutError(url = call.url, method = call.method, message = "slow",
-    timeout = "1s")
+    timeout = Some(1))
 """
     body = """let calls = fake-http(answer)
 try
   let _ = http::get("https://example.invalid/")
   assert(false)
 catch HttpTimeoutError as error =>
-  assert-eq(error.timeout, "1s")
+  assert-eq(error.timeout, Some(1))
 assert(http::try-get("https://example.invalid/") is Err)
 assert-eq(calls.size(), 2)
 """

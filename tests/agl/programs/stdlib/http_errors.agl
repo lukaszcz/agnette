@@ -60,7 +60,7 @@ program def main(root: path, scenario: text) -> unit =
         let _ = http::request(http::Method::Other("BAD METHOD"), "https://x/y")
         ()
     | "get_raises_http_timeout_error" =>
-        let _ = http::get("https://x/y", timeout = Some("5s"))
+        let _ = http::get("https://x/y", timeout = Some(5))
         ()
     | "raise_for_status_raises_http_status_error" =>
         let _ = http::get("https://x/y").raise-for-status()
@@ -81,7 +81,13 @@ program def main(root: path, scenario: text) -> unit =
             | Err(_ as e) => describe-http-error(e)
     | "specific_catch_does_not_match_a_different_http_error_subtype" =>
         try
-          let _ = http::get("https://x/y", timeout = Some("5s"))
+          let _ = http::get("https://x/y", timeout = Some(5))
+          ()
+        catch HttpTimeoutError as e =>
+          print("caught timeout: %{e.timeout}")
+    | "disabled_timeout_is_reported_as_none" =>
+        try
+          let _ = http::get("https://x/y", timeout = None)
           ()
         catch HttpTimeoutError as e =>
           print("caught timeout: %{e.timeout}")

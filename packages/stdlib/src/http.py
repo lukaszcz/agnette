@@ -16,7 +16,7 @@ from agnette.agl.runtime.effect_policy import EffectKind, companion_handler
 from agnette.agl.runtime.host_fs import raise_fs_error
 from agnette.agl.runtime.serialize import dumps_exact
 from agnette.core import http as core_http
-from agnette.core.parse import parse_positive_timeout
+from agnette.core.parse import positive_timeout
 from agnette.util.text import sentence_case
 
 Option = nominals.std.option.Option
@@ -125,16 +125,16 @@ def _response_method(method: str) -> object:
     }.get(method, Method.Other(name=method))
 
 
-def _unwrap_timeout(timeout: object) -> tuple[float | None, str | None]:
-    """Return (inactivity seconds, the given text) from a ``timeout: Option[text]`` argument.
+def _unwrap_timeout(timeout: object) -> tuple[float | None, Decimal | None]:
+    """Return (inactivity seconds to wait, the given seconds) of an ``Option[duration]``.
 
-    An unparseable duration raises ``TypeError``, exactly as ``exec`` does; so
-    does a non-positive or unrepresentable one, before any transport call is attempted.
+    A non-positive or unrepresentable duration raises ``TypeError``, before any
+    transport call is attempted.
     """
     if isinstance(timeout, Option.Some):
-        text = timeout.value
+        seconds = timeout.value
         try:
-            return parse_positive_timeout(text), text
+            return positive_timeout(seconds), seconds
         except ValueError as exc:
             raise AglException(TypeError(message=sentence_case(str(exc)))) from exc
     return None, None
@@ -151,7 +151,7 @@ def _redact_all(values: dict[str, str]) -> dict[str, str]:
 
 
 def _transport_exception(
-    exc: core_http.TransportError, *, url: str, method: object, timeout_text: str | None
+    exc: core_http.TransportError, *, url: str, method: object, timeout: object
 ) -> AglException:
     """Map one classified transport failure onto its ``HttpError`` subtype.
 
@@ -163,11 +163,7 @@ def _transport_exception(
     if isinstance(exc, core_http.RedirectError):
         fields["redirects"] = exc.redirects
     elif extra is not None:
-        fields[extra] = {
-            "cause": exc.message,
-            # Empty when the inactivity timeout was disabled (``timeout = None``).
-            "timeout": timeout_text if timeout_text is not None else "",
-        }[extra]
+        fields[extra] = {"cause": exc.message, "timeout": timeout}[extra]
     return AglException(nominal(**fields))
 
 
@@ -232,7 +228,7 @@ def request(
     query_dict = dict(query)
     cookies_dict = dict(cookies)
     receive_spec = _unwrap_receive(receive)
-    timeout_seconds, timeout_text = _unwrap_timeout(timeout)
+    timeout_seconds, given_seconds = _unwrap_timeout(timeout)
 
     session = runtime.state(_SESSION_KEY, core_http.open_session, close=lambda s: s.close())
 
@@ -252,7 +248,7 @@ def request(
                 "query": query_dict,
                 "headers": _redact(traced_headers, _REDACT_REQUEST_HEADERS),
                 "body": body_text,
-                "timeout": timeout_text,
+                "timeout": given_seconds,
                 "follow_redirects": follow_redirects,
                 "verify_tls": verify_tls,
                 "cookies": _redact_all(cookies_dict),
@@ -280,7 +276,7 @@ def request(
     except core_http.TransportError as exc:
         nominal, _ = _TRANSPORT_ERRORS[exc.kind]
         _trace_failure(nominal.__name__, exc.message, time.monotonic() - started)
-        raise _transport_exception(exc, url=url, method=method, timeout_text=timeout_text) from exc
+        raise _transport_exception(exc, url=url, method=method, timeout=timeout) from exc
     except core_http.DecodeFailure as exc:
         _trace_failure("HttpDecodeError", str(exc), time.monotonic() - started)
         raise AglException(
