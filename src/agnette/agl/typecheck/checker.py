@@ -94,7 +94,6 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import (
-    CompletedParseEv,
     DerivedEv,
     EvidenceTerm,
     ExplicitEv,
@@ -102,7 +101,6 @@ from agnette.agl.semantics.evidence import (
     HostEvidenceTerms,
     HostTerm,
     ImpliedEv,
-    InstanceEv,
     RigidTermEv,
     TypeNeed,
     evidence_term,
@@ -2237,23 +2235,6 @@ class _Checker:
         finally:
             self._candidate = None
 
-    def _reject_undecodable_boundary_type(self, typ: Type, span: SourceSpan) -> None:
-        """Raise unless *typ* can cross the host/JSON boundary.
-
-        Parameters round-trip through JSON decoding, so this rejects a
-        non-finite schema and a type with no wire form. Text is taken
-        verbatim and is always exempt.
-        """
-        if isinstance(typ, TextType):
-            return
-        self._reject_unbounded_extern_type(typ, span=span, use="a parameter type")
-        if not satisfies(typ, BuiltinTrait.DECODABLE, self._env.type_table, no_builtin_given):
-            raise AglTypeError(
-                f"Parameter type '{typ!r}' cannot be decoded from JSON; "
-                "use text or a JSON-serializable data type.",
-                span=span,
-            )
-
     def _check_builtin_var(self, node: BuiltinVarDecl) -> None:
         """Check a host-backed binding and preserve ``std/config`` engine rules."""
         from agnette.agl.semantics.engine_keys import get_engine_key_type
@@ -2409,9 +2390,11 @@ class _Checker:
         )
 
     def _validate_host_parameter_type(self, typ: Type, span: SourceSpan, node_id: int) -> None:
-        """Require a host parameter's type to be closed and to cross the host boundary.
+        """Require a host parameter's type to be closed and readable from the host.
 
-        Records the evidence the host reads the parameter at *node_id* with.
+        It is ``Decodable``, or an instance's ``parse`` reads it or, for an ``Option`` or
+        ``Optional``, its value type. Records the evidence the host reads the parameter at
+        *node_id* with, where that reaches a custom ``Parse``.
         """
         variables = free_type_vars(typ)
         if variables:
@@ -2419,30 +2402,36 @@ class _Checker:
             raise AglTypeError(
                 f"Parameter type '{typ!r}' contains free type variables: {names}.", span=span
             )
-        self._reject_undecodable_boundary_type(typ, span)
-        self._record_host_evidence(typ, span, node_id)
-
-    def _record_host_evidence(self, typ: Type, span: SourceSpan, node_id: int) -> None:
-        """Record how the host reads text as *typ*, where that reaches a custom ``Parse``.
-
-        An ``Option`` or ``Optional`` reads its value type, unless an instance reads it whole.
-        """
-        term = self._host_parse_evidence(typ, span, node_id)
-        wraps = not isinstance(term, (InstanceEv, CompletedParseEv)) and (
-            is_standard_option_enum(typ) or is_standard_optional_enum(typ)
+        table = self._env.type_table
+        decodable = isinstance(typ, TextType) or satisfies(
+            typ, BuiltinTrait.DECODABLE, table, no_builtin_given
+        )
+        goal = table.builtin_trait(BuiltinTrait.PARSE, (typ,))
+        result = solve_goal(goal, table, NO_GIVENS)
+        # An instance reads an ``Option`` whole; otherwise its value type is what is read.
+        wraps = (is_standard_option_enum(typ) or is_standard_optional_enum(typ)) and (
+            result.instance is None
+            if isinstance(result, Solved)
+            else not (result.candidates or result.via)
         )
         if wraps:
             [value_type] = cast(EnumType, typ).type_args
-            term = self._host_parse_evidence(value_type, span, node_id)
-        if any(instance_decls((term,))):
-            self._host_evidence[node_id] = HostEvidenceTerms(parse=HostTerm(term, wraps))
-
-    def _host_parse_evidence(self, typ: Type, span: SourceSpan, node_id: int) -> EvidenceTerm:
-        """Return the ``Parse`` evidence of the closed *typ*, or raise for its failed goal."""
-        table = self._env.type_table
-        goal = table.builtin_trait(BuiltinTrait.PARSE, (typ,))
-        result = solve_goal(goal, table, NO_GIVENS)
-        if isinstance(result, Unsolved):
+            goal = table.builtin_trait(BuiltinTrait.PARSE, (value_type,))
+            result = solve_goal(goal, table, NO_GIVENS)
+        if isinstance(result, Solved):
+            # A closed type: no bare type variable asks for hidden evidence.
+            term = cast(
+                EvidenceTerm,
+                evidence_term(
+                    goal, result, table, NO_GIVENS, partial(self._implied_evidence, None)
+                ),
+            )
+            if any(instance_decls((term,))):
+                self._host_evidence[node_id] = HostEvidenceTerms(parse=HostTerm(term, wraps))
+                return
+        if not isinstance(typ, TextType):
+            self._reject_unbounded_extern_type(typ, span=span, use="a parameter type")
+        if isinstance(result, Unsolved) and (result.candidates or result.via):
             raise AglTypeError(
                 _goal_failure_message(
                     goal,
@@ -2459,9 +2448,13 @@ class _Checker:
                 span=span,
                 related=self._declaration_related(result.candidates),
             )
-        # A closed type: no bare type variable asks for hidden evidence.
-        term = evidence_term(goal, result, table, NO_GIVENS, partial(self._implied_evidence, None))
-        return cast(EvidenceTerm, term)
+        if not decodable:
+            raise AglTypeError(
+                f"Parameter type '{typ!r}' cannot be decoded from JSON (it is not Decodable) and "
+                "has no Parse instance; use text, a JSON-serializable data type, or declare an "
+                "instance.",
+                span=span,
+            )
 
     def _check_named_binding(self, stmt: LetDecl | VarDecl) -> Type:
         """Check an intentionally single-name binding form."""

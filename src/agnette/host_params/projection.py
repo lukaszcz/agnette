@@ -17,9 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from agnette.agl.runtime.arguments import OptionSome, option_none_raw
+from agnette.agl.runtime.arguments import NativeText, OptionSome, option_none_raw
 from agnette.agl.runtime.engine_config import decode_engine_raw, engine_setting_params
-from agnette.agl.runtime.serialize import dumps_exact
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind, ProgramParamInfo
 from agnette.agl.semantics.types import (
     BoolType,
@@ -239,8 +238,8 @@ def native_raw_value(
     parameter falls back to its own default. The exact ``"default"`` string
     supplies ``Optional::Default``. A native string for a slot whose
     type is ``json`` (the parameter's own type, or ``Option[T]``'s inner
-    ``T``) is encoded into JSON text, preserving its distinction from AgL
-    value syntax; every other native string is host text, decoded the same
+    ``T``) is marked :class:`~agnette.agl.runtime.arguments.NativeText`, preserving its
+    distinction from AgL value syntax; every other native string is host text, decoded the same
     way a CLI token or ``@opt-env`` value is; a non-string native is already
     decoded data. With *option_text* (an ``Option[text]`` or ``Option[duration]``
     setting's slot), *raw* reads as
@@ -255,10 +254,10 @@ def native_raw_value(
             return option_none_raw() if text is None else _option_some_raw(text)
         value = raw
         if isinstance(raw, str) and projected.option_inner_form is ValueForm.JSON:
-            value = dumps_exact(raw, indent=None)
+            value = NativeText(raw)
         return _option_some_raw(value)
     if projected.value_form is ValueForm.JSON and isinstance(raw, str):
-        return dumps_exact(raw, indent=None)
+        return NativeText(raw)
     return raw
 
 

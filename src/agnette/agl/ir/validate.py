@@ -1968,7 +1968,9 @@ def _validate_program_param(param: IrProgramParam, ctx: _Context) -> None:
     Called only from :func:`_validate_program_tables`, itself run only in the
     deep tier.
     """
-    _check_decode_nominals(param.external_decoder.decode, param.external_decoder.defs, ctx)
+    decoder = param.external_decoder
+    if decoder.decode is not None:
+        _check_decode_nominals(decoder.decode, decoder.defs, ctx)
 
 
 _CONSTANT_NODES = (

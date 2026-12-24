@@ -10,7 +10,9 @@ time (no cycle) -- the session type is available under ``TYPE_CHECKING`` only.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, cast
 from weakref import proxy
 
@@ -20,16 +22,21 @@ from agnette.agl.repl.entry import EntryResult
 from agnette.core.cleanup import notes_of
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from agnette.agl.eval.ir_interpreter import IrInterpreter
+    from agnette.agl.host_interpreter import HostInterpreter
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
+    from agnette.agl.ir.program import ExecutableProgram
     from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.matchcompile import MatchCompiledProgram
     from agnette.agl.modules.loader import LoadedModule, ModuleGraph
     from agnette.agl.modules.roots import RootSet
     from agnette.agl.pipeline import RunError
     from agnette.agl.repl.session import ReplSession
+    from agnette.agl.runtime.engine_config import EngineSettings
+    from agnette.agl.runtime.param_resolution import HostReaders
     from agnette.agl.runtime.trace import TraceStore
     from agnette.agl.runtime.types import HostEnvironment
     from agnette.agl.scope.program import ResolvedModule, ResolvedProgram
@@ -737,38 +744,19 @@ class EntryPipeline:
         from agnette.agl.ir.static_keys import host_param_module, split_host_param_values
         from agnette.agl.runtime.arguments import (
             ParamTier,
-            decode_host_param,
             diagnose_process_environment,
         )
-        from agnette.agl.runtime.param_resolution import resolve_host_params
+        from agnette.agl.runtime.engine_config import EngineSettings
+        from agnette.agl.runtime.param_resolution import read_host_param, resolve_host_params
 
-        pending_raw_param_values = {
-            key: value
-            for key, value in self._ctx._pending_param_raw_values.items()
-            if host_param_module(key) in lowered.program.modules
-        }
-        pending_raw_param_values.update(raw_param_values)
-        default_resolver = default_field_resolver(lowered.program)
-        decoded_params = resolve_host_params(
-            {ParamTier.DECLARED: pending_raw_param_values},
-            lambda key, _tier, raw: decode_host_param(
-                lowered.program, key, raw, default_resolver=default_resolver
-            ),
-        )
-        if decoded_params.diagnostics:
-            self._ctx._link_image.restore_state(link_snapshot)
-            return self._ctx._fail(list(decoded_params.diagnostics), warnings)
         # The session's environment snapshot is a host input like the seeds
-        # above, and fails the entry the same way rather than surfacing at
+        # below, and fails the entry the same way rather than surfacing at
         # whichever ``std/env`` read or interpolation hole first encodes it.
         environment_diagnostic = diagnose_process_environment(self._ctx._process_environment)
         if environment_diagnostic is not None:
             self._ctx._link_image.restore_state(link_snapshot)
             return self._ctx._fail([environment_diagnostic], warnings)
-        decoded_param_seeds = {key: value for key, (_tier, value) in decoded_params.values.items()}
-        decoded_param_seeds_by_module: dict[ModuleId, dict[HostParamKey, Value]] = {}
-        for key, seed in decoded_param_seeds.items():
-            decoded_param_seeds_by_module.setdefault(host_param_module(key), {})[key] = seed
+        # Companions come first: reading a seed with its type's own ``Parse`` may call them.
         extern_diagnostics = _wire_extern_registry(
             checked=checked_program,
             registry=host_env.extern_registry,
@@ -776,18 +764,60 @@ class EntryPipeline:
             roots=self._ctx._ensure_roots(),
             descriptors=ValueDescriptors.from_program(lowered.program),
         )
-        if extern_diagnostics:
-            # A pre-execution rejection: nothing ran and nothing promoted, but
-            # ``_wire_extern_registry`` registers this entry's nominals with
-            # the extern registry before it imports any companion, and that
-            # registration is never rolled back (the registry's nominal class
-            # cache is insert-only). The node-id range must therefore not be
-            # reused -- reusing it would let a later entry's redeclaration
-            # collide with an identity this rejected entry already registered
-            # under its own, now-abandoned shape.
+
+        def reject(diagnostics: list[Diagnostic]) -> EntryResult:
+            """Fail the entry before anything runs or is promoted.
+
+            The node-id range must not be reused: ``_wire_extern_registry`` registers this
+            entry's nominals with the extern registry before it imports any companion, and
+            that registration is never rolled back (the registry's nominal class cache is
+            insert-only), so a later entry's redeclaration would collide with an identity
+            registered under an abandoned shape.
+            """
             self._ctx._link_image.restore_state(link_snapshot)
             self._ctx._advance_node_ids(new_next_id)
-            return self._ctx._fail(extern_diagnostics, warnings)
+            return self._ctx._fail(diagnostics, warnings)
+
+        if extern_diagnostics:
+            return reject(extern_diagnostics)
+        pending_raw_param_values = {
+            key: value
+            for key, value in self._ctx._pending_param_raw_values.items()
+            if host_param_module(key) in lowered.program.modules
+        }
+        pending_raw_param_values.update(raw_param_values)
+        default_resolver = default_field_resolver(lowered.program)
+        reading: "AbstractContextManager[HostReaders | None]" = nullcontext()
+        if lowered.program.host_evidence:
+            from agnette.agl.host_interpreter import HostReading
+
+            reading = HostReading(
+                lowered.program.host_evidence,
+                partial(self._open_host_interpreter, lowered.program, host_env),
+            )
+        try:
+            with reading as readers:
+                decoded_params = resolve_host_params(
+                    {ParamTier.DECLARED: pending_raw_param_values},
+                    lambda key, _tier, raw: read_host_param(
+                        lowered.program,
+                        key,
+                        raw,
+                        default_resolver=default_resolver,
+                        readers=readers,
+                        engine=EngineSettings({}, {}),
+                    ),
+                )
+        except HostConfigurationError as exc:
+            return reject([host_failure_diagnostic(exc, lowered.program.sources)])
+        except KeyboardInterrupt:
+            return reject([Diagnostic(message="Entry interrupted — entry aborted.")])
+        if decoded_params.diagnostics:
+            return reject(list(decoded_params.diagnostics))
+        decoded_param_seeds = {key: value for key, (_tier, value) in decoded_params.values.items()}
+        decoded_param_seeds_by_module: dict[ModuleId, dict[HostParamKey, Value]] = {}
+        for key, seed in decoded_param_seeds.items():
+            decoded_param_seeds_by_module.setdefault(host_param_module(key), {})[key] = seed
         trace = TraceStore(
             path=self._ctx._trace_path,
             sources=lowered.program.sources,
@@ -1336,6 +1366,30 @@ class EntryPipeline:
             return
         self._ctx._accumulated_imports.append(entry_imports)
         self._ctx._accumulated_scoped_imports.append(entry_uses)
+
+    def _open_host_interpreter(
+        self,
+        program: "ExecutableProgram",
+        host_env: HostEnvironment,
+        _engine: "EngineSettings",
+    ) -> "AbstractContextManager[HostInterpreter]":
+        """Open a host-call interpreter over *program* that sees the session as it is.
+
+        It works on a copy of the session's bindings, so nothing it changes reaches them.
+        The session's live settings stand in for decoded engine settings.
+        """
+        from agnette.agl.host_interpreter import host_interpreter
+
+        return host_interpreter(
+            program,
+            use="reading a parameter",
+            extern_registry=host_env.extern_registry,
+            get_sandbox_context=host_env.get_sandbox_context,
+            builtin_host_settings=self._builtin_host_settings(),
+            process_environment=self._ctx._process_environment,
+            max_call_depth=self._ctx._default_call_depth_limit,
+            base_frame=self._ctx._ir_base_frame,
+        )
 
     def _builtin_host_settings(self) -> dict[str | BuiltinVarKey, Value]:
         """Combine persistent engine and standard-library binding state."""

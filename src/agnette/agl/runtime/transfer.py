@@ -70,8 +70,10 @@ from agnette.agl.semantics.values import (
     DescriptorValue,
     DictValue,
     ExceptionValue,
+    Frame,
     IntValue,
     IrClosureValue,
+    IteratorValue,
     JsonValue,
     RecordValue,
     ShowInstances,
@@ -154,8 +156,11 @@ class _Flattener:
         self._index: dict[int, int] = {}
         self._pending: list[tuple[int, object]] = []
 
-    def flatten(self, root: Value) -> tuple[object, list[tuple[object, ...]]]:
-        """Return *root*'s reference and the table of everything reachable from it."""
+    def flatten(self, root: Value | Cell) -> tuple[object, list[tuple[object, ...]]]:
+        """Return *root*'s reference and the table of everything reachable from it.
+
+        Further roots share the table.
+        """
         ref = self._value(root)
         while self._pending:
             index, node = self._pending.pop()
@@ -257,6 +262,11 @@ class _Rebuilder:
 
     def rebuild(self, root: object) -> Value:
         """Build every node, then return the one *root* refers to."""
+        self.build()
+        return self._value(root)
+
+    def build(self) -> None:
+        """Build every node of the table."""
         entries, nodes = self._entries, self._nodes
         for index, entry in enumerate(entries):
             shell = _SHELLS.get(self._kinds[index])
@@ -277,7 +287,6 @@ class _Rebuilder:
             if isinstance(node, DictValue):
                 for key, value in cast("list[tuple[object, object]]", entry[1]):
                     node.insert(self._value(key), self._value(value))
-        return self._value(root)
 
     def _node(self, ref: object) -> object:
         return self._nodes[cast("tuple[int]", ref)[0]]
@@ -295,7 +304,8 @@ class _Rebuilder:
             return DecimalValue(ref)
         return cast("Value", self._node(ref))
 
-    def _slot(self, ref: object) -> Value | Cell:
+    def slot(self, ref: object) -> Value | Cell:
+        """Return the frame slot *ref* refers to, once built."""
         if type(ref) is tuple:
             node = self._node(ref)
             if isinstance(node, Cell):
@@ -374,10 +384,26 @@ class _Rebuilder:
         """Build closures after the closures they capture."""
         for index in self._ordered("F", self._closure_dependencies):
             captures = tuple(
-                (SymbolId(symbol), self._slot(ref)) for symbol, ref in self._captures(index)
+                (SymbolId(symbol), self.slot(ref)) for symbol, ref in self._captures(index)
             )
             function = cast("int", self._entries[index][1])
             self._nodes[index] = IrClosureValue(FunctionId(function), captures)
+
+
+def copy_frame(frame: Frame) -> Frame:
+    """Return a deep copy of *frame*, sharing nothing mutable with it.
+
+    Loop cursors, which only their running loop reads, are left out.
+    """
+    flattener = _Flattener()
+    refs = {
+        symbol: flattener.flatten(slot)[0]
+        for symbol, slot in frame.items()
+        if not isinstance(slot, IteratorValue)
+    }
+    rebuilder = _Rebuilder(flattener.table)
+    rebuilder.build()
+    return {symbol: rebuilder.slot(ref) for symbol, ref in refs.items()}
 
 
 class ImageTransfer:

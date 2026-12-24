@@ -17,6 +17,7 @@ import functools
 from collections.abc import Callable, Mapping
 from typing import cast
 
+from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.contracts import (
     DecodePlan,
     EncodePlan,
@@ -24,6 +25,8 @@ from agnette.agl.ir.contracts import (
     ParamDecoder,
     TypeDescriptor,
 )
+from agnette.agl.ir.ids import NominalId
+from agnette.agl.ir.type_terms import EnumShape, RecordShape, render_term
 from agnette.agl.semantics.engine_keys import ENGINE_KEY_TYPES
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import (
@@ -33,8 +36,15 @@ from agnette.agl.semantics.type_table import (
     TypeTable,
     create_seeded_type_table,
     is_json_convertible,
+    no_builtin_given,
+    satisfies,
 )
-from agnette.agl.semantics.types import ExceptionType, Type
+from agnette.agl.semantics.types import (
+    ExceptionType,
+    Type,
+    is_standard_option_enum,
+    is_standard_optional_enum,
+)
 from agnette.agl.type_derivation import (
     derive_descriptor,
     derive_finite_encode_plan,
@@ -145,8 +155,17 @@ def build_param_decoder(
     (:func:`~agnette.agl.type_derivation.derive_descriptor`: schema validation, then the
     typeless decode walk).
     *builder* resolves record/enum shapes. *label* names the type to the host, its
-    runtime name when omitted.
+    runtime name when omitted. A type that is not ``Decodable`` gets no decode plan.
     """
+    if not satisfies(typ, BuiltinTrait.DECODABLE, builder.type_table, no_builtin_given):
+        if label is None:
+            label = render_term(builder.display_term(typ), builder.world.shapes)
+        return ParamDecoder(
+            target_type_label=label,
+            json_schema="",
+            decode=None,
+            envelopes=_optional_envelopes(typ, builder),
+        )
     descriptor = build_type_descriptor(typ, builder)
     recipe = descriptor.decode
     assert recipe is not None, f"compiler bug: parameter type {descriptor.label} has no decoder"
@@ -155,6 +174,18 @@ def build_param_decoder(
         json_schema=recipe.json_schema,
         decode=recipe.decode,
         defs=recipe.defs,
+    )
+
+
+def _optional_envelopes(typ: Type, builder: ShapeBuilder) -> tuple[tuple[str, NominalId], ...]:
+    """Return each ``$case`` and member of *typ*, if it is an ``Option``/``Optional``."""
+    if not (is_standard_option_enum(typ) or is_standard_optional_enum(typ)):
+        return ()
+    shapes = builder.world.shapes
+    enum = cast(EnumShape, shapes[NominalId(typ.decl_id)])
+    return tuple(
+        (cast(RecordShape, shapes[member.nominal]).json_tag, member.nominal)
+        for member in enum.members
     )
 
 

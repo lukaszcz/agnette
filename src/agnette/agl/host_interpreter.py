@@ -20,6 +20,7 @@ from agnette.agl.runtime.arguments import TextReader
 from agnette.agl.runtime.effect_policy import PolicySessionHost, blocked_policy
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.parse_origin import parse_origin_value
+from agnette.agl.runtime.transfer import copy_frame
 from agnette.agl.semantics.exceptions import AglRaise, exception_message
 
 if TYPE_CHECKING:
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.runtime.engine_config import EngineSettings
     from agnette.agl.runtime.externs import ExternRegistry
-    from agnette.agl.semantics.values import TraitValue, Value
+    from agnette.agl.semantics.values import Frame, TraitValue, Value
     from agnette.core.origin import ValueOrigin
     from agnette.sandbox.prepare import SandboxContext
 
@@ -58,9 +59,17 @@ class HostInterpreter:
         self._describe = describe
         self._program = program
 
-    def read(self, parse: "HostOperand", text: str, origin: "ValueOrigin", use: str) -> "Value":
+    def read(
+        self,
+        parse: "HostOperand",
+        text: str,
+        origin: "ValueOrigin",
+        use: str,
+        derived_text: str | None = None,
+    ) -> "Value":
         """Read *text*, written at *origin*, as *parse*'s trait value does while *use*.
 
+        Its derived reading takes *derived_text* if given.
         Raises ``ValueError`` with the reason if it has no value or raises.
         """
         self._describe(use)
@@ -74,6 +83,7 @@ class HostInterpreter:
                     parse_origin_value(
                         origin.kind, origin.config_dir, nominals=self._program.builtin_nominals
                     ),
+                    derived_source=derived_text,
                 )
         except AglCastConversion as exc:
             raise ValueError(exc.message) from exc
@@ -88,13 +98,15 @@ def host_interpreter(
     use: str,
     extern_registry: "ExternRegistry",
     get_sandbox_context: "Callable[[], SandboxContext] | None",
-    builtin_host_settings: "Mapping[str, Value]",
+    builtin_host_settings: "Mapping[str, Value] | Mapping[str | BuiltinVarKey, Value]",
     process_environment: "Mapping[str, str] | None",
     max_call_depth: int,
+    base_frame: "Frame | None" = None,
 ) -> "Iterator[HostInterpreter]":
     """Yield an interpreter over *program* for the host's calls made while *use*.
 
-    It sees the engine settings *builtin_host_settings* and *process_environment*. Its host
+    It sees the engine settings *builtin_host_settings* and *process_environment*, and the
+    module bindings *base_frame* already holds, each reading a copy of them. Its host
     session, processes and companion state included, ends on leaving, also on failure.
     """
     policy = blocked_policy(use)
@@ -111,6 +123,7 @@ def host_interpreter(
             builtin_host_settings=dict(settings),
             process_environment=process_environment,
             max_call_depth=max_call_depth,
+            base_frame=None if base_frame is None else copy_frame(base_frame),
         )
 
     first = build()
@@ -157,9 +170,9 @@ class HostReading:
             return None
         parse = evidence.parse
 
-        def read(text: str) -> "Value":
+        def read(text: str, derived_text: str | None) -> "Value":
             if self._interpreter is None:
                 self._interpreter = self._exit.enter_context(self._open(engine))
-            return self._interpreter.read(parse, text, origin, f"reading {subject}")
+            return self._interpreter.read(parse, text, origin, f"reading {subject}", derived_text)
 
         return TextReader(read, parse.wraps)

@@ -458,6 +458,10 @@ class ExceptionFieldEncode:
 class ParamDecoder:
     """Typeless decoder for one host-supplied entry parameter.
 
+    A type with no data form has no ``decode``: it takes only text, read by its own
+    ``Parse``. ``envelopes`` then maps each ``$case`` of an ``Option``/``Optional`` of it to
+    the member it builds.
+
     Whether a raw value is taken verbatim (``text``) or read through the
     Agent host-text conventions is derived from ``decode`` itself at decode
     time (see ``runtime.value_decode.host_text_to_json``), not stored here.
@@ -465,8 +469,9 @@ class ParamDecoder:
 
     target_type_label: str
     json_schema: str
-    decode: DecodeSchema
+    decode: DecodeSchema | None
     defs: "tuple[tuple[str, DecodeSchema], ...]" = ()
+    envelopes: "tuple[tuple[str, NominalId], ...]" = ()
 
 
 # ---------------------------------------------------------------------------

@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from agnette.core.origin import HostValue
 
 __all__ = [
+    "NativeText",
     "OptionSome",
     "ParamTier",
     "bind_positional_arguments",
@@ -206,14 +207,25 @@ class OptionSome:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeText:
+    """A string a config table holds for a ``json`` slot: the value itself, not JSON text.
+
+    The program's own ``Parse`` reads it as written; the derived reading gets it JSON-encoded.
+    """
+
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
 class TextReader:
     """Reads a parameter's text with the program's own ``Parse``.
 
-    ``read`` returns the value, or raises ``ValueError`` saying why the text has none.
+    ``read`` takes the text, and the text the derived reading takes if that differs. It
+    returns the value, or raises ``ValueError`` saying why the text has none.
     With ``wraps`` it reads the value type of an ``Option``/``Optional`` parameter.
     """
 
-    read: "Callable[[str], Value]"
+    read: "Callable[[str, str | None], Value]"
     wraps: bool
 
 
@@ -249,7 +261,8 @@ def decode_param_value(
     ``runtime.engine_config.decode_engine_raw``. A *trusted* value (fixed host data
     known to fit) skips JSON-Schema validation, which costs a ``jsonschema`` import.
 
-    A textual value, also in an :class:`OptionSome`, is read by *reader* when given.
+    A textual value, also in an :class:`OptionSome`, is read by *reader* when given. A
+    *decoder* without a decode plan takes nothing but that and its optional envelopes.
 
     :raises ValueError: on a type/shape mismatch, schema-validation failure, or a raw
         string that is not valid Unicode (:class:`~agnette.util.unicode.LoneSurrogateError`).
@@ -267,15 +280,32 @@ def decode_param_value(
     from agnette.agl.semantics.values import RecordValue
 
     defs = dict(decoder.defs)
+    wrapped = isinstance(raw, OptionSome)
+    text = raw.value if isinstance(raw, OptionSome) else raw
+    encoded: str | None = None
+    if isinstance(text, NativeText):
+        text = require_scalar_text(text.value)
+        encoded = dumps_exact(text, indent=None)
+        if reader is None:
+            raw = OptionSome(encoded) if wrapped else encoded
 
-    if reader is not None:
-        text = raw.value if isinstance(raw, OptionSome) else raw
-        if isinstance(text, str):
-            value = reader.read(require_scalar_text(text))
-            if not (reader.wraps and isinstance(raw, OptionSome)):
-                return value
-            nominal = option_some_nominal(decoder.decode, defs)
-            return RecordValue(nominal=nominal, fields={"value": value})
+    if reader is not None and isinstance(text, str):
+        value = reader.read(require_scalar_text(text), encoded)
+        if not (reader.wraps and wrapped):
+            return value
+        nominal = (
+            dict(decoder.envelopes)["Some"]
+            if decoder.decode is None
+            else option_some_nominal(decoder.decode, defs)
+        )
+        return RecordValue(nominal=nominal, fields={"value": value})
+    schema = decoder.decode
+    if schema is None:
+        # Only the ``None`` and ``default`` envelopes are not text.
+        envelopes = dict(decoder.envelopes)
+        if isinstance(raw, dict) and envelopes:
+            return RecordValue(nominal=envelopes[cast("str", raw["$case"])], fields={})
+        raise ValueError("expected text")
 
     def native_to_json(value: object, schema: "DecodeSchema") -> object:
         """Cross an already-native (non-string) host value into JSON-native form.
@@ -297,17 +327,17 @@ def decode_param_value(
 
     if isinstance(raw, OptionSome):
         inner = raw.value
-        field_schema = option_some_field_schema(decoder.decode, defs)
+        field_schema = option_some_field_schema(schema, defs)
         inner_obj = (
             host_param_text_to_json(require_scalar_text(inner), field_schema, defs)
             if isinstance(inner, str)
             else native_to_json(inner, field_schema)
         )
-        obj: object = {"$case": option_some_json_name(decoder.decode, defs), "value": inner_obj}
+        obj: object = {"$case": option_some_json_name(schema, defs), "value": inner_obj}
     elif isinstance(raw, str):
-        obj = host_param_text_to_json(require_scalar_text(raw), decoder.decode, defs)
+        obj = host_param_text_to_json(require_scalar_text(raw), schema, defs)
     else:
-        obj = native_to_json(raw, decoder.decode)
+        obj = native_to_json(raw, schema)
     if not trusted and not was_accepted(decoder.json_schema, obj):
         validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(obj))
         if validation_errors:
@@ -315,10 +345,10 @@ def decode_param_value(
             from agnette.agl.runtime.codec import classify_violations, violations_summary
 
             raise ValueError(
-                violations_summary(classify_violations(validation_errors, decoder.decode, defs))
+                violations_summary(classify_violations(validation_errors, schema, defs))
             )
         record_accepted(decoder.json_schema, obj)
-    return decode_value(decoder.decode, obj, defs, default_resolver=default_resolver)
+    return decode_value(schema, obj, defs, default_resolver=default_resolver)
 
 
 def program_signature(
@@ -363,6 +393,8 @@ def _unparsable(raw: object, target_label: str, reason: Exception) -> str:
     from agnette.agl.runtime.convert import json_excerpt
 
     payload = raw.value if isinstance(raw, OptionSome) else raw
+    if isinstance(payload, NativeText):
+        payload = payload.value
     given = quoted_excerpt(payload) if isinstance(payload, str) else json_excerpt(payload)
     return f"could not parse {given} as {target_label}: {reason}"
 

@@ -65,6 +65,7 @@ __all__ = [
     "DecodedParams",
     "HostReaders",
     "ProgramParamResolution",
+    "read_host_param",
     "resolve_host_params",
     "resolve_program_params",
 ]
@@ -162,7 +163,7 @@ class _Unread(Exception):
     """A text of a refused invocation is not handed to the program."""
 
 
-def _leave_unread(_text: str) -> "Value":
+def _leave_unread(_text: str, _derived_text: str | None) -> "Value":
     raise _Unread
 
 
@@ -177,6 +178,22 @@ def _arguments_bind(
         if param is None or (param.kind is ParamZone.POSITIONAL_ONLY and key not in positional):
             return False
     return all(param.has_default or name in named for name, param in parameters.items())
+
+
+def read_host_param(
+    executable: "ExecutableProgram",
+    key: HostParamKey,
+    raw: "HostValue",
+    *,
+    default_resolver: "DefaultResolver",
+    readers: "HostReaders | None",
+    engine: EngineSettings,
+) -> "Value | Diagnostic":
+    """:func:`decode_host_param`, reading text with the program's own ``Parse`` if it has one."""
+    reader = None
+    if readers is not None:
+        reader = readers(key, f"parameter '{host_param_name(key)}'", raw.origin, engine)
+    return decode_host_param(executable, key, raw, default_resolver=default_resolver, reader=reader)
 
 
 def resolve_host_params[K: HostParamKey](
@@ -331,8 +348,10 @@ def resolve_program_params(
         engine = settings
         refused = refused or not valid
 
-    def reader(key: HostParamKey, subject: str, raw: "HostValue") -> "TextReader | None":
-        found = None if readers is None else readers(key, subject, raw.origin, engine)
+    def guarded(
+        key: HostParamKey, subject: str, origin: "ValueOrigin", engine: EngineSettings
+    ) -> "TextReader | None":
+        found = None if readers is None else readers(key, subject, origin, engine)
         if found is None or not refused:
             return found
         return TextReader(_leave_unread, found.wraps)
@@ -357,15 +376,16 @@ def resolve_program_params(
                     param,
                     raw,
                     default_resolver=default_resolver,
-                    reader=reader(key, f"program argument '{name}'", raw),
+                    reader=guarded(key, f"program argument '{name}'", raw.origin, engine),
                 )
             case _Param():
-                return decode_host_param(
+                return read_host_param(
                     executable,
                     key,
                     raw,
                     default_resolver=default_resolver,
-                    reader=reader(key, f"parameter '{host_param_name(key)}'", raw),
+                    readers=guarded,
+                    engine=engine,
                 )
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
