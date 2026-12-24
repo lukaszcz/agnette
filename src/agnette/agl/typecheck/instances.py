@@ -78,7 +78,8 @@ def _require_home(
 def applies_to_distinct_variables(typ: Type) -> bool:
     """Whether *typ* is a whole declared type: a type or alias applied to distinct variables.
 
-    Built-in types count, a container applying to its element (and key) types.
+    Built-in types count, a container applying to its element (and key) types. A variable
+    written through an alias is not a plain one.
     """
     if typ.aliases:
         arguments = typ.aliases[0].type_args
@@ -102,7 +103,11 @@ def applies_to_distinct_variables(typ: Type) -> bool:
                 arguments = ()
             case _:
                 return False
-    names = {argument.name for argument in arguments if isinstance(argument, TypeVarType)}
+    names = {
+        argument.name
+        for argument in arguments
+        if isinstance(argument, TypeVarType) and not argument.aliases
+    }
     return len(names) == len(arguments)
 
 
@@ -115,8 +120,8 @@ def _check_whole_type_instance(
 ) -> None:
     """Reject an instance of a builtin trait that is not for every value of one declared type.
 
-    Its head applies the trait to whole types. A builtin trait with instances is implied, so
-    its context names only implied traits, which every type has.
+    Its head applies the trait to whole types. If the trait is implied, its context names
+    only implied traits, which every type has.
     """
     for argument in head.type_args:
         if not applies_to_distinct_variables(argument):
@@ -126,9 +131,10 @@ def _check_whole_type_instance(
                 "specific application and give the instance to that.",
                 span=item.head.span,
             )
+    if not table.is_implied(head.decl_id):
+        return
     for constraint, spec in zip(item.constraints, context, strict=True):
-        kind = table.builtin_trait_kind(spec.trait)
-        if kind is None or not kind.implied:
+        if not table.is_implied(spec.trait.decl_id):
             raise AglTypeError(
                 f"The context '{spec.trait!r}' of '{name}' is not allowed: every type has "
                 f"'{head.name}', so its instances may only require traits every type has.",

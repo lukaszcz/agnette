@@ -8,3 +8,7 @@ def pair(show_key, show_value, decoded, key, value):
 
 def plain(value):
     return 1
+
+
+def keep(value):
+    return value

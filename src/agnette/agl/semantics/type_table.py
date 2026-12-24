@@ -1329,6 +1329,11 @@ class TypeTable:
         """Return the builtin trait *trait* applies, ``None`` for a user trait."""
         return self._traits[trait.decl_id].builtin
 
+    def is_implied(self, trait: DeclId) -> bool:
+        """Whether *trait* is one every type has."""
+        kind = self._traits[trait].builtin
+        return kind is not None and kind.implied
+
     def traits_by_id(self) -> Mapping[DeclId, TraitDef]:
         """Return every registered trait by identity, as a read-only view."""
         return MappingProxyType(self._traits)

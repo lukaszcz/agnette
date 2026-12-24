@@ -140,11 +140,11 @@ A member is reached
   [trait value](#trait-values) `s`.
 
 Whichever spelling is used, the call needs evidence of the member's trait: a call
-`display(1)` needs a `Display[int]` that a [given](generics.md#constraint-blocks) of the
-enclosing declaration, an instance
-([instance resolution](#instance-resolution)) or
-[explicit evidence](generics.md#explicit-evidence) provides, and is a type error
-while none does; [`Show`](#show) is also derived. On a trait value, the value itself is the evidence.
+`display(1)` needs a `Display[int]` that a [given](generics.md#constraint-blocks) of
+the enclosing declaration, an instance ([instance resolution](#instance-resolution))
+or [explicit evidence](generics.md#explicit-evidence) provides, and is a type error
+while none does; [`Show`](#show) is also derived. On a trait value, the value itself
+is the evidence.
 
 The bare name is injected by the same rules as
 [enum members](scopes.md#injected-enum-members): an own declaration of the name
@@ -259,11 +259,12 @@ module or scope region; it is not allowed inside a nested block. Forms:
   definitions, `def member(params) -> result = body`. A member's own type parameters
   and constraint block follow its name.
 
-`Head` is an application of a user trait or of [`Show`](#show), possibly through a type
-alias; `Eq`, `Hashable` and `Decodable` have no user instances. A named instance is a declaration in the value
-namespace of its scope; an unnamed one cannot be named. `@doc` and `@allow` are
-the only attributes an instance, an instance member, or a parameter of an
-instance member takes; parameters of instance members have no zones.
+`Head` is an application of a user trait or of [`Show`](#show), possibly through a
+type alias; `Eq`, `Hashable` and `Decodable` have no user instances. A named
+instance is a declaration in the value namespace of its scope; an unnamed one cannot
+be named. `@doc` and `@allow` are the only attributes an instance, an instance
+member, or a parameter of an instance member takes; parameters of instance members
+have no zones.
 
 An instance is declared in the module that declares its trait, or that declares
 a type occurring as the head type of one of its arguments: a record, enum,
@@ -315,10 +316,11 @@ entries as givens.
 
 ### Instance resolution
 
-A goal for a user trait `Display[T]`, or for [`Show`](#show), arises where a call, a trait constructor or an
-instance needs the evidence of a trait application: a call of a function with `{Display[T]}`
-or of a member (`display(x)`), a construction of a trait with supertraits, the context of an
-instance, and a `_` in explicit evidence `::{_}`. It is solved in order:
+A goal for a user trait `Display[T]`, or for [`Show`](#show), arises where a call, a
+trait constructor or an instance needs the evidence of a trait application: a call
+of a function with `{Display[T]}` or of a member (`display(x)`), a construction of a
+trait with supertraits, the context of an instance, and a `_` in explicit evidence
+`::{_}`. It is solved in order:
 
 1. By the enclosing declaration's givens, when one provides it. A goal reached through two
    supertrait paths is ambiguous.
@@ -766,8 +768,10 @@ program def main() -> unit =
 
 Every type is `Show`. Its member `show` returns the result of the type's
 [instance](#instances) where there is one, and otherwise the value as
-`render(value, pretty = false, quote-strings = false)` writes it. It is called, passed as
-evidence and built into [trait values](#trait-values) like any trait's member.
+`render(value, pretty = false, quote-strings = false)` writes it. It is called, passed as evidence
+and built into [trait values](#trait-values) like any trait's member. In a generic
+function without a `{Show[T]}` entry, `show(x)` on a value of type `T` writes it the
+derived way, whatever instance the caller's type has.
 
 An instance of `Show` is for every value of one declared type:
 
@@ -786,8 +790,8 @@ trait works: `Eq[T]`, `value::Eq[T]`, or a renamed import
 
 Entries are rejected when they name a non-trait, have the wrong number of type
 arguments, repeat, or mention no type parameter of the declaration. A trait may be
-applied to any type over the declaration's parameters (`{Eq[array[T]]}`), and a
-goal is solved by the entry that spells it exactly. An entry of a user trait or of
-`Show` may be named (`{shower: Display[T]}`). A written `{Show[T]}` entry is never
-redundant or unnecessary, although every type has `Show`. An `extern def` or `builtin def` may name builtin traits
-only.
+applied to any type over the declaration's parameters (`{Eq[array[T]]}`), and a goal
+is solved by the entry that spells it exactly. An entry of a user trait or of `Show`
+may be named (`{shower: Display[T]}`). A written `{Show[T]}` entry is never
+redundant or unnecessary, although every type has `Show`. An `extern def` or
+`builtin def` may name builtin traits only.

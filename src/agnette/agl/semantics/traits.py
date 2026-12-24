@@ -18,9 +18,9 @@ needs, and :func:`solve_goal` resolves it in the order below:
    be finite. The checker explains a failed builtin goal through
    :func:`builtin_goal_obstacle`. A trait that accepts instances is derived last instead
    (``Show``, which every type has);
-3. the givens, by exact match on the arguments. A builtin trait's evidence is
-   erased or determined by the type, so any path to it solves the goal; two
-   distinct paths to a user trait (a supertrait diamond) are an ambiguity;
+3. the givens, by exact match on the arguments. A builtin trait takes the first
+   given in entry order providing it (``Show`` evidence may differ between them);
+   two distinct paths to a user trait (a supertrait diamond) are an ambiguity;
 4. the instances of a trait that accepts them, by one-way matching of their heads
    (:func:`~agnette.agl.semantics.instances.match_head`). Exactly one solves the goal
    if its context goals, solved the same way, are. None is no solution, several an

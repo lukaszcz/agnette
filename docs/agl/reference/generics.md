@@ -200,7 +200,7 @@ argument and result equalities connect occurrences.
 - **Divergence fixes nothing.** A divergent argument such as `raise …`
   constrains nothing, so `id(raise Abort(message = "x"))` needs result context
   or explicit type arguments.
-- **Unknown types.** Diagnostics display a type not yet known as `_`, as in
+- **Unknown types.** Diagnostics show a type not yet known as `_`, as in
   `array[_]`; `_` cannot be written as a type.
 - **Explicit arguments.** The `::[…]` suffix supplies type arguments, one per
   declared type parameter, in declaration order. On a callee it forms a typed
@@ -514,7 +514,7 @@ program def main() -> unit =
   print combine::{int-shower("a"), text-shower("b")}(1, "x")
   print partly::{text-shower("b")}("x")
   let f = combine::{int-shower("a"), text-shower("b")}        # a function value
-  print display::{int-shower("c")}(2)                            # a trait member's own trait is first
+  print display::{int-shower("c")}(2)                         # a trait member's own trait is first
   print Item("n").label::{int-shower("d")}(3)                 # a method call
 ```
 

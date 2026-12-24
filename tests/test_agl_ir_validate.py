@@ -51,6 +51,7 @@ from agnette.agl.ir.nodes import (
     IrConstJsonNull,
     IrConstText,
     IrConstUnit,
+    IrDerivedEvidence,
     IrDirectCall,
     IrExpr,
     IrField,
@@ -2837,6 +2838,11 @@ class TestIrTryValidation:
         node = IrTry(location=LOC, body=_int(), handlers=(handler,), finalizer=bad)
         with pytest.raises(InvalidIrError):
             validate_ir(_make_program(initializers=(node,)), deep=False)
+
+
+def test_derived_evidence_passes_shallow_validation() -> None:
+    node = IrDerivedEvidence(location=LOC, nominal=NominalId(1))
+    validate_ir(_make_program(initializers=(node,)), deep=False)
 
 
 class TestExternResult:

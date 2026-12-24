@@ -999,11 +999,6 @@ def register_method_header(
     )
 
 
-def _is_implied(spec: ConstraintSpec, table: TypeTable) -> bool:
-    kind = table.builtin_trait_kind(spec.trait)
-    return kind is not None and kind.implied
-
-
 def first_redundant_entry(
     specs: Sequence[ConstraintSpec], implicit_count: int, table: TypeTable
 ) -> tuple[int, int] | None:
@@ -1017,7 +1012,7 @@ def first_redundant_entry(
         (
             (entailed, entailing)
             for entailed, entailing in entailed_entries(specs, table)
-            if entailed >= implicit_count and not _is_implied(specs[entailed], table)
+            if entailed >= implicit_count and not table.is_implied(specs[entailed].trait.decl_id)
         ),
         None,
     )
@@ -1051,7 +1046,7 @@ def resolve_constraints(
     declared = resolve_constraint_entries(env, constraints, type_vars)
     implicit_traits = {spec.trait for spec in implicit}
     for constraint, spec in zip(constraints, declared, strict=True):
-        if spec.trait in implicit_traits and not _is_implied(spec, env.type_table):
+        if spec.trait in implicit_traits and not env.type_table.is_implied(spec.trait.decl_id):
             raise AglTypeError(
                 f"Constraint '{spec.trait!r}' on '{owner}' repeats an implicit constraint.",
                 span=constraint.span,

@@ -12,6 +12,10 @@ extern def pair[K, V]{Show[K], s: Show[V], Decodable[K]}(key: K, value: V) -> te
 
 extern def plain[T](value: T) -> int
 
+extern def keep[T](value: Show[T]) -> Show[T]
+
+def evidence[T]{s: Show[T]}(value: T) -> Show[T] = s
+
 def relay[T]{Show[T]}(values: array[T]) -> text = lines(values)
 
 program def main() -> unit =
@@ -22,3 +26,6 @@ program def main() -> unit =
   let f: array[int] -> text = lines
   print(f([5]))
   print(plain(Point(6)))
+  # Derived and instance evidence pass through a companion as opaque handles.
+  print(keep(evidence(7)).show(8))
+  print(keep(evidence(Point(9))).show(Point(10)))

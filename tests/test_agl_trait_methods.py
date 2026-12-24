@@ -187,13 +187,13 @@ def test_an_unsolved_wildcard_slot_is_reported_without_its_private_name() -> Non
     assert "__method_type_slot" not in str(raised.value)
 
 
-_DISPLAYN_TRAIT = """\
+_DISPLAY_TRAIT = """\
 trait Display[A]
   def display(self) -> text
 
 """
 
-_DISPLAYN = """\
+_DISPLAY = """\
 instance Display[int]
   def display(self) = "i"
 
@@ -213,7 +213,7 @@ def Display::shout(self) -> text = self.display()
 
 @pytest.mark.parametrize("name", ["shout", "display"])
 def test_dot_selection_on_a_concrete_receiver_publishes_the_trait_method(name: str) -> None:
-    checked = _checked_displayn(_DISPLAYN + f"def go(x: int) -> text = x.{name}()\n")
+    checked = _checked_display(_DISPLAY + f"def go(x: int) -> text = x.{name}()\n")
 
     method = _selection(checked, name)
 
@@ -222,14 +222,14 @@ def test_dot_selection_on_a_concrete_receiver_publishes_the_trait_method(name: s
 
 
 def test_a_member_record_widens_to_the_enum_with_the_instance() -> None:
-    checked = _checked_displayn(_DISPLAYN + "def go(c: Shape::Circle) -> text = c.display()\n")
+    checked = _checked_display(_DISPLAY + "def go(c: Shape::Circle) -> text = c.display()\n")
 
     assert _selection(checked, "display").trait_owner == _trait(checked, "Display").decl_id
 
 
 def test_a_receiver_without_an_instance_names_the_trait_and_the_type() -> None:
     with pytest.raises(AglTypeError) as raised:
-        _checked_displayn(_DISPLAYN + "def go(p: Point) -> text = p.display()\n")
+        _checked_display(_DISPLAY + "def go(p: Point) -> text = p.display()\n")
 
     message = str(raised.value)
     assert all(needle in message for needle in ("no instance", "Display", "Point"))
@@ -237,12 +237,12 @@ def test_a_receiver_without_an_instance_names_the_trait_and_the_type() -> None:
 
 def test_an_instance_head_must_match_the_receivers_type_not_only_its_constructor() -> None:
     with pytest.raises(AglTypeError):
-        _checked_displayn(_DISPLAYN + "def go(xs: array[text]) -> text = xs.display()\n")
+        _checked_display(_DISPLAY + "def go(xs: array[text]) -> text = xs.display()\n")
 
 
 def test_a_polymorphic_instance_head_applies_to_every_instantiation() -> None:
-    checked = _checked_displayn(
-        _DISPLAYN + 'instance[A]{Display[A]} Display[array[A]]\n  def display(self) = "a"\n'
+    checked = _checked_display(
+        _DISPLAY + 'instance[A]{Display[A]} Display[array[A]]\n  def display(self) = "a"\n'
         "def go(xs: array[int]) -> text = xs.display()\n"
     )
 
@@ -279,5 +279,5 @@ def go() -> int = empty_pair().pick(Pair([1], [2]))
     assert _selection(checked, "pick").trait_owner == _trait(checked, "Same").decl_id
 
 
-def _checked_displayn(source: str) -> CheckedModule:
-    return resolve_and_check_entry(_DISPLAYN_TRAIT + source)
+def _checked_display(source: str) -> CheckedModule:
+    return resolve_and_check_entry(_DISPLAY_TRAIT + source)

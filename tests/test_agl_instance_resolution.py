@@ -279,6 +279,11 @@ class TestWholeTypeHeads:
         assert not applies_to_distinct_variables(self._through_alias(A, A))
         assert not applies_to_distinct_variables(self._through_alias(IntType()))
 
+    def test_an_aliased_variable_is_not_a_plain_one(self) -> None:
+        aliased = with_aliases(A, (AliasRef("Id", ENTRY_ID, (), 2, (A,)),))
+        assert not applies_to_distinct_variables(ArrayType(aliased))
+        assert not applies_to_distinct_variables(self._through_alias(aliased))
+
     def test_without_an_alias_the_type_answers(self) -> None:
         assert applies_to_distinct_variables(DictType(A, B))
         assert applies_to_distinct_variables(TextType())

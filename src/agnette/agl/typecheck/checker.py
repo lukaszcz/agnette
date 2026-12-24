@@ -6320,17 +6320,16 @@ class _Checker:
         A method of an implied trait is considered only when no other one applies.
         """
         table = self._env.type_table
-        traits = table.traits_by_id()
-
-        def implied(method: MethodDef) -> bool:
-            kind = traits[_owning_trait(method)].builtin
-            return kind is not None and kind.implied
-
         for level in (False, True):
             selected = self._prefer_declaring_enum(
                 obj_type,
                 self._applicable_trait_methods(
-                    obj_type, tuple(method for method in methods if implied(method) is level)
+                    obj_type,
+                    tuple(
+                        method
+                        for method in methods
+                        if table.is_implied(_owning_trait(method)) is level
+                    ),
                 ),
                 _widening_enum_id,
             )

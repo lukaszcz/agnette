@@ -19,6 +19,25 @@ def named[T]{s: Show[T]}(value: T) -> text = s.show(value)
 
 def both[T]{Show[T], p: Pretty[T]}(value: T) -> text = show(value) ++ " " ++ p.pretty(value)
 
+# Several givens may carry different `Show` evidence: the first in entry order is taken.
+trait Left[A] extends Show[A]
+
+trait Right[A] extends Show[A]
+
+def left-right[T]{Left[T], Right[T]}(value: T) -> text = show(value)
+
+def show-last[T]{Left[T], Right[T], Show[T]}(value: T) -> text = show(value)
+
+def show-first[T]{Show[T], Left[T], Right[T]}(value: T) -> text = show(value)
+
+def show-named[T]{Left[T], s: Show[T], Right[T]}(value: T) -> text =
+  show(value) ++ " " ++ s.show(value)
+
+def evidence[T]{s: Show[T]}(value: T) -> Show[T] = s
+
+record Holder[T]
+  shower: Show[T]
+
 def values[T](s: Show[T], value: T) -> text =
   let f = s.show
   f(value) ++ " " ++ render(s)
@@ -34,8 +53,25 @@ program def main() -> unit =
   print(show-point.show(Point(7)))
   print(values(show-point, Point(8)))
   print(values(loud, 9))
-  let derived: Show[int] = Show(show = fn(n) => "#%{n}")
-  print(values(derived, 10))
+  let hashed: Show[int] = Show(show = fn(n) => "#%{n}")
+  print(values(hashed, 10))
   print(both(Point(11)))
   print(both::{_, _}(true))
   print(Point(12).pretty())
+  let a: Show[int] = Show(show = fn(n) => "a%{n}")
+  let b: Show[int] = Show(show = fn(n) => "b%{n}")
+  let c: Show[int] = Show(show = fn(n) => "c%{n}")
+  let left: Left[int] = Left::{a}()
+  let right: Right[int] = Right::{b}()
+  print(left-right::{left, right}(1))
+  print(left-right::{Left::{b}(), Right::{a}()}(1))
+  print(show-last::{left, right, c}(2))
+  print(show-first::{c, left, right}(3))
+  print(show-named::{left, c, right}(4))
+  let derived = evidence(42)
+  print(derived.show(20))
+  print(copy(derived).show(21))
+  let held = Holder(shower = derived)
+  print(held.shower.show(5))
+  let shown = derived.show
+  print(shown(6) ++ " " ++ [7].map(shown)[0])

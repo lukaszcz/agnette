@@ -28,13 +28,13 @@ def test_a_derived_method_and_its_caller_are_declared_in_later_entries() -> None
     method = s.eval_entry(_SHOUT)
     caller = s.eval_entry(_LOUD)
     called = s.eval_entry("loud(4)")
-    members = s.eval_entry("def displayn[A]{Display[A]}(x: A) -> text = x.display()")
+    members = s.eval_entry("def described[A]{Display[A]}(x: A) -> text = x.display()")
 
     assert method.ok, method.diagnostics
     assert caller.ok, caller.diagnostics
     assert called.value == TextValue("i4!")
     assert members.ok, members.diagnostics
-    assert s.eval_entry("displayn(5)").value == TextValue("i5")
+    assert s.eval_entry("described(5)").value == TextValue("i5")
 
 
 def test_a_redeclared_derived_method_supersedes_the_earlier_one() -> None:
@@ -79,10 +79,10 @@ def test_a_constraint_alias_keeps_its_trait_after_redeclaration() -> None:
     assert s.eval_entry("type Alias[A] = Display[A]").ok
     assert s.eval_entry("trait Display[A]").ok
 
-    declared = s.eval_entry("def displayn[A]{given: Alias[A]}(x: A) -> text = given.display(x)")
+    declared = s.eval_entry("def described[A]{given: Alias[A]}(x: A) -> text = given.display(x)")
 
     assert declared.ok, declared.diagnostics
-    assert s.eval_entry("displayn(4)").value == TextValue("i4")
+    assert s.eval_entry("described(4)").value == TextValue("i4")
 
 
 def test_a_trait_method_reaches_a_concrete_receiver_through_a_later_instance() -> None:

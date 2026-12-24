@@ -1,6 +1,6 @@
 {
   "scenarios": [
     {"name": "evidence_of_instances_and_of_derivation",
-     "expect": {"stdout": "point 1\n2!\npoint 3\npoint 4\n5\n6!\npoint 7\npoint 8 <Show>\n9! <Show>\n#10 <Show>\npoint 11 <point 11>\ntrue <true>\n<point 12>\n"}}
+     "expect": {"stdout": "point 1\n2!\npoint 3\npoint 4\n5\n6!\npoint 7\npoint 8 <Show>\n9! <Show>\n#10 <Show>\npoint 11 <point 11>\ntrue <true>\n<point 12>\na1\nb1\na2\nc3\na4 c4\n20\n21\n5\n6 7\n"}}
   ]
 }
