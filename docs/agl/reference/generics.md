@@ -189,9 +189,14 @@ expected (contextual) type. Each occurrence of a generic function or
 constructor is instantiated independently; only the surrounding expression's
 argument and result equalities connect occurrences.
 
-- **Arguments first.** The argument types fix an instantiation before an
-  expected result type is used, so `let d: decimal = id(1)` instantiates `id`
-  at `int` and then widens the `int` result to `decimal`.
+- **Function arguments first.** A function's argument types fix its
+  instantiation before an expected result type is used, so
+  `let d: decimal = id(1)` instantiates `id` at `int` and then widens the `int`
+  result to `decimal`.
+- **Constructors take the expected type's arguments.** A generic constructor's
+  arguments are checked against them, and widen to them:
+  `let t: Option[decimal] = Some(1800)`. This does not apply to a
+  [partial application](functions.md#partial-application).
 - **Divergence fixes nothing.** A divergent argument such as `raise …`
   constrains nothing, so `id(raise Abort(message = "x"))` needs result context
   or explicit type arguments.

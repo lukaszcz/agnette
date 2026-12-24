@@ -2,7 +2,6 @@
   "diagnostic": {
     "line": 5,
     "message_contains": [
-      "Box",
       "int",
       "text"
     ]

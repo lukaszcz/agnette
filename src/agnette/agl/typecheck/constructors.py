@@ -591,13 +591,18 @@ class ConstructorChecker:
             instantiated = instantiated_signature(sig, variables)
             result = instantiated.result_template
             self._unify_member_with_expected(result, expected, span, owner_name)
-            # The expected type fixes the parameters before the arguments are checked, so a
-            # lambda without annotations takes its parameter types from it.
+            # The expected type fixes the parameters before the arguments are checked: a
+            # lambda without annotations takes its parameter types from it, and other
+            # arguments widen to them.
             if expected is not None and not hole_indices:
                 engine.complete_from_context(
                     result,
                     expected,
                     engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject=owner_name),
+                )
+                instantiated = replace(
+                    instantiated,
+                    field_templates=tuple(map(engine.zonk, instantiated.field_templates)),
                 )
             for type_param in type_params:
                 engine.require_solved(
