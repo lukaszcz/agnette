@@ -441,10 +441,14 @@ class InstanceUse:
 
 @dataclass(frozen=True, slots=True)
 class Solved:
-    """A solved goal: by the ``given`` that provides it, by ``instance``, or derived (neither)."""
+    """A solved goal: by the ``given`` that provides it, by ``instance``, or derived (neither).
+
+    ``derived`` are the goals a derivation is composed from, each with how it was solved.
+    """
 
     given: Given | None
     instance: InstanceUse | None = None
+    derived: tuple[tuple[TraitType, Solved], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -629,8 +633,37 @@ def _solve_goal(
         if (solved := _solve_by_instance(goal, table, givens, within, memo)) is not None:
             return solved
         if derives():
-            return DERIVED
+            return _derived_solution(goal, kind, table, givens, within, memo)
     return Unsolved(GoalFailure.UNSATISFIED, goal)
+
+
+def type_var_leaves(typ: Type) -> tuple[str, ...]:
+    """Return the type variables of *typ* in the order evidence built from them lists them."""
+    return tuple(sorted(free_type_vars(typ)))
+
+
+def _derived_solution(
+    goal: TraitType,
+    kind: BuiltinTrait | None,
+    table: TypeTable,
+    givens: Givens,
+    within: Container[ModuleId] | None,
+    memo: dict[TraitType, Solved],
+) -> Solved:
+    """Solve the parts the derivation of *goal*, of a trait accepting instances, is built from.
+
+    Derived ``Show`` of a type is composed from that of each type variable it mentions.
+    """
+    argument = goal.type_args[0]
+    if kind is not BuiltinTrait.SHOW or isinstance(argument, TypeVarType):
+        return DERIVED
+    parts: list[tuple[TraitType, Solved]] = []
+    for name in type_var_leaves(argument):
+        part = replace(goal, type_args=(TypeVarType(name),))
+        solved = _solve_goal(part, table, givens, within, memo)
+        assert isinstance(solved, Solved)
+        parts.append((part, solved))
+    return Solved(None, derived=tuple(parts))
 
 
 def _solve_by_instance(

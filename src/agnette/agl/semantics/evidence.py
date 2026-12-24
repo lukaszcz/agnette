@@ -30,13 +30,13 @@ from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.semantics.traits import (
     ConstraintSpec,
     Givens,
-    InstanceUse,
     Solved,
     SuperStep,
     solve_goal,
+    type_var_leaves,
 )
 from agnette.agl.semantics.type_table import TypeTable
-from agnette.agl.semantics.types import TraitType, Type, TypeVarType, free_type_vars
+from agnette.agl.semantics.types import TraitType, Type, TypeVarType
 
 __all__ = [
     "DecodableEv",
@@ -128,11 +128,6 @@ def implied_order(
         for kind in BuiltinTrait
         if (need := ImpliedEv(kind, name)) in needs
     )
-
-
-def type_var_leaves(typ: Type) -> tuple[str, ...]:
-    """Return the type variables of *typ* in the order a :class:`DecodableEv` supplies them."""
-    return tuple(sorted(free_type_vars(typ)))
 
 
 def walk_evidence(terms: Iterable[EvidenceTerm]) -> Iterator[EvidenceTerm]:
@@ -230,39 +225,53 @@ def evidence_term(
     An instance is its declaration applied to the evidence of its context goals. A given solves
     the goal by itself. A derived ``Decodable`` is the type's descriptor, built
     from the givens that supply each of its type-variable leaves. A derived trait with members
-    is a :class:`DerivedEv` over the evidence of those leaves, and on a bare type variable
-    whatever *implied* answers, as for each leaf no given covers. An instance use shared
+    is a :class:`DerivedEv` over the evidence of the parts of its derivation, and on a bare
+    type variable whatever *implied* answers. An instance use shared
     between contexts yields one :class:`InstanceEv`, shared by identity, so the term is a DAG
     and never unfolds into a tree.
     """
     if not takes_evidence(goal, table):
         return None
-    if (use := solved.instance) is None:
+    if not _composed(solved):
         return _leaf_evidence(goal, solved, table, givens, implied)
 
-    memo: dict[int, InstanceEv] = {}
-    pending: list[tuple[InstanceUse, Iterator[tuple[TraitType, Solved]], list[EvidenceTerm]]] = [
-        (use, iter(use.context), [])
-    ]
+    memo: dict[int, EvidenceTerm] = {}
+    pending = [(goal, solved, iter(_parts(solved)), list[EvidenceTerm]())]
     while True:
-        current, context, args = pending[-1]
-        for required, result in context:
+        composed, current, parts, args = pending[-1]
+        for required, result in parts:
             if not takes_evidence(required, table):
                 continue
-            if (child := result.instance) is None:
+            if not _composed(result):
                 args.append(_leaf_evidence(required, result, table, givens, implied))
-            elif (cached := memo.get(id(child))) is not None:
+            elif (cached := memo.get(id(result.instance or result))) is not None:
                 args.append(cached)
             else:
-                pending.append((child, iter(child.context), []))
+                pending.append((required, result, iter(_parts(result)), []))
                 break
         else:
-            term = InstanceEv(current.instance.decl_node_id, tuple(args))
+            term: EvidenceTerm
+            if current.instance is not None:
+                term = InstanceEv(current.instance.instance.decl_node_id, tuple(args))
+            else:
+                kind = table.builtin_trait_kind(composed)
+                assert kind is not None
+                term = DerivedEv(kind, composed.type_args[0], tuple(args))
             pending.pop()
             if not pending:
                 return term
-            memo[id(current)] = term
-            pending[-1][2].append(term)
+            memo[id(current.instance or current)] = term
+            pending[-1][3].append(term)
+
+
+def _composed(solved: Solved) -> bool:
+    """Whether the evidence of *solved* is built from that of other goals."""
+    return solved.instance is not None or bool(solved.derived)
+
+
+def _parts(solved: Solved) -> tuple[tuple[TraitType, Solved], ...]:
+    """Return the goals whose evidence that of *solved* is built from."""
+    return solved.derived if solved.instance is None else solved.instance.context
 
 
 def _leaf_evidence(
@@ -276,27 +285,13 @@ def _leaf_evidence(
         return GivenEv(solved.given.entry, solved.given.path)
     typ = goal.type_args[0]
     kind = table.builtin_trait_kind(goal)
-
-    def variable(name: str) -> tuple[TraitType, Solved]:
-        leaf_goal = replace(goal, type_args=(TypeVarType(name),))
-        leaf = solve_goal(leaf_goal, table, givens)
-        assert isinstance(leaf, Solved)
-        return leaf_goal, leaf
-
     if kind is not None and kind.has_members:
         if isinstance(typ, TypeVarType):
             return implied(ImpliedEv(kind, typ.name))
-        return DerivedEv(
-            kind,
-            typ,
-            tuple(
-                _leaf_evidence(*variable(name), table, givens, implied)
-                for name in type_var_leaves(typ)
-            ),
-        )
+        return DerivedEv(kind, typ)
     leaves = []
     for name in type_var_leaves(typ):
-        given = variable(name)[1].given
-        assert given is not None
-        leaves.append(GivenEv(given.entry, given.path))
+        leaf = solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens)
+        assert isinstance(leaf, Solved) and leaf.given is not None
+        leaves.append(GivenEv(leaf.given.entry, leaf.given.path))
     return DecodableEv(typ, tuple(leaves))
