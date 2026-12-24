@@ -81,7 +81,6 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.test_sessions import RealAgents
     from agnette.agl.runtime.trace import TraceStore
     from agnette.agl.scope.program import ResolvedModule, ResolvedProgram
-    from agnette.agl.semantics.type_table import TypeTable
     from agnette.agl.semantics.types import Type
     from agnette.agl.semantics.values import ArrayValue, ExceptionValue, Value
     from agnette.agl.syntax.advisories import SpacedQualifier
@@ -1988,12 +1987,12 @@ def _program_decl_infos(
 class _HostParamPresentation(TypedDict):
     """The checked-type presentation fields every :class:`HostParamInfo` factory takes."""
 
-    enum_values: tuple[str, ...]
+    candidates: tuple[str, ...]
     owner: "Path | None"
 
 
 class _ModulePresenter:
-    """Presents the host parameters of one checked module (enum spellings, owner)."""
+    """Presents the host parameters of one checked module (candidates, owner)."""
 
     __slots__ = ("_owner", "_type_table")
 
@@ -2008,8 +2007,10 @@ class _ModulePresenter:
 
     def __call__(self, type_: "Type") -> _HostParamPresentation:
         """Return the presentation of a parameter checked as *type_*."""
+        from agnette.agl.semantics.completion import derived_candidates
+
         return _HostParamPresentation(
-            enum_values=_enum_completion_values(type_, self._type_table),
+            candidates=derived_candidates(type_, self._type_table),
             owner=self._owner,
         )
 
@@ -2103,6 +2104,8 @@ def _program_param_infos(
     ``ParamSpec`` (for its zone, type, and default) positionally — the two
     describe the same parameter list, in the same declaration order.
     """
+    from agnette.agl.semantics.completion import derived_candidates
+
     checked_module = checked.modules[module_id]
     type_table = checked_module.type_env.type_table
     signature = checked_module.type_env.function_signature_of(funcdef.node_id)
@@ -2117,7 +2120,7 @@ def _program_param_infos(
                 checked_module.resolved.attributes.program_options[ast_param.node_id],
                 param_spec.type,
             ),
-            enum_values=_enum_completion_values(param_spec.type, type_table),
+            candidates=derived_candidates(param_spec.type, type_table),
             inherit=checked_module.resolved.attributes.inherits.get(ast_param.node_id, ()),
         )
         for ast_param, param_spec in zip(funcdef.params, signature.params, strict=True)
@@ -2136,26 +2139,6 @@ def _typed_option_spec(spec: "ProgramOptionSpec", type_: "Type") -> "ProgramOpti
     if spec.cli_positional and is_negatable_host_type(type_):
         return replace(spec, cli_positional=False)
     return spec
-
-
-def _enum_completion_values(type_: "Type", type_table: "TypeTable") -> tuple[str, ...]:
-    """Return the value-syntax names a bare word can construct for a parameter's enum.
-
-    Members with a required field are omitted: they need an argument list.
-    """
-    from agnette.agl.semantics.types import EnumType, strip_option
-
-    type_ = strip_option(type_)
-    if not isinstance(type_, EnumType):
-        return ()
-    return tuple(
-        spelling
-        for member in type_table.enum_members(type_)
-        if all(has_default for _, has_default in type_table.field_has_default(member))
-        for spelling in (
-            type_table.external_name(member).value_names(member.name)[1:] or (member.name,)
-        )
-    )
 
 
 def _check_program_artifact_provenance(

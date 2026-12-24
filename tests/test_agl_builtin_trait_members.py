@@ -1,7 +1,8 @@
-"""Builtin traits that declare members: ``Show``, which every type has."""
+"""Builtin traits that declare members: ``Show`` and ``Complete``, which every type has."""
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -21,11 +22,12 @@ from agnette.agl.repl.session import ReplSession
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import IntType, TextType, TraitType, TypeVarType
-from agnette.agl.semantics.values import TextValue
+from agnette.agl.semantics.values import ArrayValue, TextValue
 from agnette.agl.typecheck import builtin_contracts
 from agnette.agl.typecheck.env import AglTypeError, FunctionSignature, ParamSpec
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import REPO_STDLIB_ROOT, run_inline_code
+from tests.agl.ir_harness import evaluate_ir_with_externs
 from tests.agl.module_graph import resolve_and_check_inline_program_ast
 
 _SHOW_CONTRACT = FunctionSignature(
@@ -381,3 +383,124 @@ def test_only_an_implied_trait_restricts_instance_contexts(
         _check(source)
     monkeypatch.setattr(BuiltinTrait, "implied", property(lambda kind: False))
     _check(source)
+
+
+_COLORS = """\
+enum Color | Red | @name("lime") Green | Blue(shade: int) | Black(shade: int = 0)
+
+"""
+
+
+@pytest.mark.parametrize(
+    ("typ", "prefix", "expected"),
+    [
+        ("bool", "", ["true", "false"]),
+        ("bool", "f", ["false"]),
+        ("Color", "", ["Red", "lime", "Black"]),
+        ("Color", "l", ["lime"]),
+        ("Option[bool]", "", ["true", "false"]),
+        ("Optional[Color]", "", ["Red", "lime", "Black", "default"]),
+        ("Optional[Color]", "d", ["default"]),
+        ("Option[Option[bool]]", "", []),
+        ("Optional[Option[bool]]", "", []),
+        ("int", "", []),
+        ("array[bool]", "", []),
+    ],
+)
+def test_derived_completions(run: _Run, typ: str, prefix: str, expected: list[str]) -> None:
+    printed = run(_COLORS + f'print(completions::[{typ}]("{prefix}"))\n')
+
+    assert json.loads(printed) == expected
+
+
+_COMPLETE = (
+    _COLORS
+    + """\
+record Box[T]
+  item: T
+
+instance[T]{Complete[T]} Complete[Box[T]]
+  def completions(prefix) = ["box", prefix].concat(completions::[T](prefix))
+
+def given[T]{Complete[T]}(prefix: text) -> array[text] = completions::[T](prefix)
+def bare[T](prefix: text) -> array[text] = completions::[T](prefix)
+def optional[T]{Complete[T]}(prefix: text) -> array[text] = completions::[Optional[T]](prefix)
+def unconstrained[T](prefix: text) -> array[text] = completions::[Option[T]](prefix)
+
+"""
+)
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        ('completions::[Box[int]]("R")', ["box", "R"]),
+        ('completions::[Box[Color]]("R")', ["box", "R", "Red"]),
+        ('completions::[Box[Option[bool]]]("t")', ["box", "t", "true"]),
+        ('completions::[Option[Box[bool]]]("t")', ["box", "t", "true"]),
+        ('completions::[Optional[Box[int]]]("d")', ["box", "d", "default"]),
+        ('completions::[Option[Option[Box[int]]]]("")', []),
+        ('given::[Box[bool]]("t")', ["box", "t", "true"]),
+        ('given::[Color]("R")', ["Red"]),
+        ('bare::[Color]("R")', []),
+        ('optional::[Box[int]]("d")', ["box", "d", "default"]),
+        ('optional::[Color]("R")', ["Red"]),
+        ('optional::[Option[Color]]("")', []),
+        ('unconstrained::[Color]("R")', []),
+    ],
+)
+def test_completions_of_instances_and_in_generic_code(
+    run: _Run, call: str, expected: list[str]
+) -> None:
+    assert json.loads(run(_COMPLETE + f"print({call})\n")) == expected
+
+
+def test_completions_is_a_function_value_and_builds_trait_values(run: _Run) -> None:
+    source = _COMPLETE + (
+        "let derived: (text) -> array[text] = completions::[Color]\n"
+        "let custom: (text) -> array[text] = Complete::completions::[Box[int]]\n"
+        'print(derived("R"))\n'
+        'print(custom("R"))\n'
+    )
+
+    assert run(source).splitlines() == ['["Red"]', '["box", "R"]']
+
+
+def test_a_companion_receives_completions_for_a_written_constraint(tmp_path: Path) -> None:
+    source = (
+        "enum Color | Red | Green\n"
+        "extern def offered[T]{Complete[T]}(prefix: text) -> array[text]\n"
+        'let found = offered::[Color]("G")\n'
+        "found"
+    )
+
+    bindings, _output = evaluate_ir_with_externs(
+        source, "def offered(complete, p):\n    return complete(p)\n", tmp_path
+    )
+
+    assert bindings["found"] == ArrayValue([TextValue("Green")])
+
+
+def test_repl_an_instance_of_complete_applies_to_later_entries() -> None:
+    session = ReplSession()
+    session.open()
+    assert session.eval_entry("record Box\n  x: int").ok
+    assert session.eval_entry('instance Complete[Box]\n  def completions(prefix) = ["box"]').ok
+
+    result = session.eval_entry('completions::[Option[Box]]("")')
+
+    assert result.ok, result.diagnostics
+    assert result.value == ArrayValue([TextValue("box")])
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "builtin trait Complete[A]\n",
+        "builtin trait Complete[A]\n  def completions(self) -> array[text]\n",
+        "builtin trait Complete[A]\n  def completions(prefix: text) -> text\n",
+    ],
+)
+def test_complete_declaration_must_match_the_contract(declaration: str) -> None:
+    with pytest.raises(AglTypeError, match="must be declared as"):
+        _check(declaration + "()\n")

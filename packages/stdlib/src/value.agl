@@ -31,6 +31,16 @@ builtin trait Show[A]
   def show(self) -> text
 
 @doc("""
+  Types whose values can be completed as they are typed. Every type is one: by its own instance,
+  or else `bool` offers `true` and `false`, an enum the names of its members that need no
+  arguments, `Option[T]` and `Optional[T]` what `T` offers (`Optional` also `default`), and any
+  other type nothing.
+""")
+builtin trait Complete[A]
+  @doc("Return the candidates for a value of the type starting with `prefix`.")
+  def completions(prefix: text) -> array[text]
+
+@doc("""
   Render a value as AgL text; `pretty` puts structured values on indented lines and
   `quote-strings` quotes a top-level `text` or `json` string.
 

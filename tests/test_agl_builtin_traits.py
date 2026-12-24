@@ -125,3 +125,25 @@ def test_non_evidence_builtin_constraint_through_an_alias() -> None:
     _check(source + "def same[T]{E[T]}(a: T, b: T) -> bool = a == b\n()\n")
     named = source + "def same[T]{given: E[T]}(a: T, b: T) -> bool = a == b\n()\n"
     assert _rejected(AglScopeError, named) == (5, "given: E[T]")
+
+
+_IMPLIED = (
+    "builtin trait Show[A]\n  def show(self) -> text\n"
+    "builtin trait Complete[A]\n  def completions(prefix: text) -> array[text]\n"
+    "trait Named[A]\n"
+    "record Box[T]\n  x: T\n"
+)
+
+
+def _complete_box(context: str) -> str:
+    return f"instance[T]{{{context}}} Complete[Box[T]]\n  def completions(prefix) = [prefix]\n()\n"
+
+
+@pytest.mark.parametrize("context", ["Show[T]", "Complete[T]"])
+def test_the_context_of_complete_may_name_the_traits_every_type_has(context: str) -> None:
+    _check(_IMPLIED + _complete_box(context))
+
+
+def test_the_context_of_complete_may_not_name_another_trait() -> None:
+    source = _IMPLIED + _complete_box("Named[T]")
+    assert _rejected(AglTypeError, source) == (8, "Named[T]")

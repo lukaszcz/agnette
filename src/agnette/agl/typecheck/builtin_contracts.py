@@ -45,6 +45,7 @@ from agnette.agl.semantics.type_table import (
     create_seeded_type_table,
 )
 from agnette.agl.semantics.types import (
+    ArrayType,
     EnumType,
     ExceptionType,
     RecordType,
@@ -327,7 +328,17 @@ BUILTIN_TRAIT_MEMBERS: dict[BuiltinTrait, Mapping[str, FunctionSignature]] = {
             type_params=("A",),
             constraints=(ConstraintSpec(TraitType(BuiltinTrait.SHOW.value, (TypeVarType("A"),))),),
         )
-    }
+    },
+    BuiltinTrait.COMPLETE: {
+        "completions": FunctionSignature(
+            params=(ParamSpec("prefix", TextType(), ParamZone.STANDARD, False),),
+            result=ArrayType(TextType()),
+            type_params=("A",),
+            constraints=(
+                ConstraintSpec(TraitType(BuiltinTrait.COMPLETE.value, (TypeVarType("A"),))),
+            ),
+        )
+    },
 }
 
 

@@ -474,6 +474,17 @@ class TraitValue:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class DerivedCompleteValue(TraitValue):
+    """The derived ``Complete`` value of a type: no member slot, only what it offers.
+
+    ``own`` are its candidates, after those of ``payload``, the value of an optional's value type.
+    """
+
+    own: tuple[str, ...] = ()
+    payload: TraitValue | None = None
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class ExceptionValue:
     """A built-in AgL exception value.
 

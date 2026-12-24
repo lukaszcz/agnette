@@ -57,6 +57,7 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
+    IrCompletions,
     IrConstBool,
     IrConstDecimal,
     IrConstInt,
@@ -183,6 +184,7 @@ from agnette.agl.scope.symbols import (
     ConstructorRef,
     builtin_type_static_kind,
 )
+from agnette.agl.semantics.completion import derived_completion
 from agnette.agl.semantics.evidence import (
     DecodableEv,
     DerivedEv,
@@ -227,14 +229,17 @@ from agnette.agl.semantics.types import (
     EnumType,
     ExceptionType,
     FunctionType,
+    InternedTypeId,
     IntType,
     JsonType,
     RecordType,
     TextType,
     TraitType,
     Type,
+    TypePool,
     TypeVarType,
     runtime_label,
+    substitute,
 )
 from agnette.agl.semantics.values import BoolValue
 from agnette.agl.syntax.nodes import (
@@ -314,6 +319,7 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.resources import ResourceError, resolve_resource, resource_path
 from agnette.agl.syntax.spans import SourceSpan
+from agnette.agl.typecheck.builtin_contracts import BUILTIN_TRAIT_MEMBERS
 from agnette.agl.typecheck.env import (
     CheckedModule,
     FunctionSignature,
@@ -489,9 +495,9 @@ type _EvidenceKey = int | ImpliedEv
 
 
 type _InstanceShape = tuple[
-    int,
+    int | tuple[BuiltinTrait, Type | InternedTypeId],
     tuple[
-        int | GivenEv | ImpliedEv | DecodableEv | TermEv | RigidTermEv | DerivedEv | ExplicitEv,
+        int | GivenEv | ImpliedEv | DecodableEv | TermEv | RigidTermEv | ExplicitEv,
         ...,
     ],
 ]
@@ -881,7 +887,8 @@ class _Lowerer:
         # loads outside nested closures: building a term runs the instance functions of its
         # construction closure, which load those.
         self._instance_shapes: dict[_InstanceShape, int] = {}
-        self._instance_keys: dict[int, tuple[InstanceEv, int]] = {}
+        self._type_pool = TypePool()
+        self._instance_keys: dict[int, tuple[InstanceEv | DerivedEv, int]] = {}
         self._shared_instances: dict[int, _SharedInstance] = {}
         self._source_index = 0
         self._static_loads: dict[FunctionId, set[int]] = {}
@@ -1072,6 +1079,21 @@ class _Lowerer:
             takes_evidence(base, self._type_table) for base in trait.supertraits
         )
 
+    def _build_derived_evidence(
+        self, term: DerivedEv, args: tuple[IrExpr, ...], location: Location
+    ) -> IrDerivedEvidence:
+        """Build the derived trait value of *term*, from the evidence *args* of its parts."""
+        table = self._type_table
+        nominal = NominalId(table.builtin_trait(term.trait).decl_id)
+        if term.trait is not BuiltinTrait.COMPLETE:
+            return IrDerivedEvidence(location=location, nominal=nominal)
+        return IrDerivedEvidence(
+            location=location,
+            nominal=nominal,
+            candidates=derived_completion(term.type, table).own,
+            payload=next(iter(args), None),
+        )
+
     def _note_explicit_entries(self, entries: tuple[Expr | None, ...]) -> None:
         """Index the explicit ``::{…}`` *entries* of an occurrence about to be lowered."""
         self._explicit_entries.update(
@@ -1112,9 +1134,6 @@ class _Lowerer:
             elif isinstance(current, RigidTermEv):
                 leaf = OpaqueTerm(current.type_var)
                 value = IrTypeTerm(location=location, term=leaf, display=leaf, args=())
-            elif isinstance(current, DerivedEv):
-                trait = self._type_table.builtin_trait(current.trait)
-                value = IrDerivedEvidence(location=location, nominal=NominalId(trait.decl_id))
             elif offset is not None:
                 args = tuple(operands[offset:])
                 del operands[offset:]
@@ -1126,6 +1145,8 @@ class _Lowerer:
                         dict(zip(type_var_leaves(current.type), args, strict=True)),
                         location,
                     )
+                elif isinstance(current, DerivedEv):
+                    value = self._build_derived_evidence(current, args, location)
                 else:
                     leaves = {
                         TypeVarType(name): arg
@@ -1979,9 +2000,9 @@ class _Lowerer:
         loc = self._loc(funcdef.span)
         traits = ((entry, constraints[entry].trait) for entry in evidence)
         callables = tuple(
-            self._show_callable(operand, trait, evidence_env[entry], funcdef.span)
+            self._member_callable(operand, kind, trait, evidence_env[entry], funcdef.span)
             for operand, (entry, trait) in enumerate(traits)
-            if self._type_table.builtin_trait_kind(trait) is BuiltinTrait.SHOW
+            if (kind := self._type_table.builtin_trait_kind(trait)) is not None and kind.has_members
         )
         result, leaf_names = self._descriptors.term(signature.result)
         result_display = self._descriptors.display(signature.result, result, leaf_names)
@@ -2011,21 +2032,35 @@ class _Lowerer:
         closure_ir = IrMakeClosure(location=loc, function_id=fn_id, captures=())
         return IrBind(location=loc, symbol=fn_sym, value=closure_ir)
 
-    def _show_callable(
-        self, operand: int, trait: TraitType, evidence: SymbolId, span: SourceSpan
+    def _member_callable(
+        self,
+        operand: int,
+        kind: BuiltinTrait,
+        trait: TraitType,
+        evidence: SymbolId,
+        span: SourceSpan,
     ) -> EvidenceCallable:
-        """Build the function an extern receives for its ``Show`` entry *trait* at *operand*."""
+        """Build the function an extern receives for its entry *trait* of *kind* at *operand*.
+
+        It calls the trait's one member.
+        """
         loc = self._loc(span)
+        [(member, contract)] = BUILTIN_TRAIT_MEMBERS[kind].items()
+        subst = dict(zip(contract.type_params, trait.type_args, strict=True))
+        function = FunctionType(
+            params=tuple(substitute(param.type, subst) for param in contract.params),
+            result=substitute(contract.result, subst),
+        )
         closure = self._make_partial_closure(
-            FunctionType(params=trait.type_args, result=TextType()),
+            function,
             span,
             (IrCapture(symbol=evidence, by_cell=False),),
             lambda params: self._lower_slot_call(
                 loc,
                 IrLoad(location=loc, symbol=evidence),
                 NominalId(trait.decl_id),
-                "show",
-                (IrLoad(location=loc, symbol=params[0]),),
+                member,
+                tuple(IrLoad(location=loc, symbol=param) for param in params),
             ),
             is_dispatcher=True,
         )
@@ -3216,7 +3251,7 @@ class _Lowerer:
 
     def _instance_key(self, term: InstanceEv) -> int:
         """Intern structural keys bottom-up without hashing or comparing unfolded trees."""
-        pending = [(term, False)]
+        pending: list[tuple[InstanceEv | DerivedEv, bool]] = [(term, False)]
         while pending:
             current, expanded = pending.pop()
             identity = id(current)
@@ -3225,13 +3260,19 @@ class _Lowerer:
             if not expanded:
                 pending.append((current, True))
                 pending.extend(
-                    (arg, False) for arg in reversed(current.args) if isinstance(arg, InstanceEv)
+                    (arg, False)
+                    for arg in reversed(current.args)
+                    if isinstance(arg, (InstanceEv, DerivedEv))
                 )
                 continue
             shape = (
-                current.decl,
+                current.decl
+                if isinstance(current, InstanceEv)
+                else (current.trait, self._type_pool.exact_key(current.type)),
                 tuple(
-                    self._instance_keys[id(arg)][1] if isinstance(arg, InstanceEv) else arg
+                    self._instance_keys[id(arg)][1]
+                    if isinstance(arg, (InstanceEv, DerivedEv))
+                    else arg
                     for arg in current.args
                 ),
             )
@@ -3995,8 +4036,8 @@ class _Lowerer:
     ) -> IrExpr:
         """Build the call of *member*'s implementation slot of *trait_value*.
 
-        *arguments* are the member's own evidence, then its arguments. Derived ``Show``
-        evidence has no slot, so ``show`` is the render node reading the evidence.
+        *arguments* are the member's own evidence, then its arguments. Derived ``Show`` and
+        ``Complete`` evidence has no slot, so their members are nodes reading the evidence.
         """
         trait = self._type_table.traits_by_id()[nominal.value]
         if trait.builtin is BuiltinTrait.SHOW:
@@ -4009,6 +4050,9 @@ class _Lowerer:
                 quote_strings=single_line,
                 evidence=trait_value,
             )
+        if trait.builtin is BuiltinTrait.COMPLETE:
+            [prefix] = arguments
+            return IrCompletions(location=location, evidence=trait_value, prefix=prefix)
         return IrIndirectCall(
             location=location,
             callee=IrField(location=location, value=trait_value, nominal=nominal, field=member),

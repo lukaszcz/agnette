@@ -1,0 +1,21 @@
+# Every type is `Complete`: derived candidates, instances, and constraints.
+
+enum Fruit
+  | apple
+  | @name("yellow-banana") banana
+  | basket(size: int)
+
+record Branch
+  name: text
+
+instance Complete[Branch]
+  def completions(prefix) = [prefix ++ "-main", prefix ++ "-dev"]
+
+def offered[T]{Complete[T]}(prefix: text) -> array[text] = completions::[T](prefix)
+
+program def main() -> unit =
+  print(completions::[bool](""))
+  print(completions::[Fruit]("y"))
+  print(completions::[Optional[Fruit]](""))
+  print(offered::[Optional[Branch]]("x"))
+  print(offered::[Option[Option[Branch]]](""))

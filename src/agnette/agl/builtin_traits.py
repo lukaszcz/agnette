@@ -1,4 +1,4 @@
-"""The builtin traits (`Eq`, `Hashable`, `Decodable`, `Show`), shared vocabulary leaf.
+"""The builtin traits (`Eq`, `Hashable`, `Decodable`, `Show`, `Complete`), shared vocabulary leaf.
 
 A builtin trait is a ``builtin trait`` declaration, wherever it is declared
 (like every builtin contract), whose bare name is one :class:`BuiltinTrait`
@@ -28,6 +28,7 @@ class BuiltinTrait(enum.Enum):
     HASHABLE = "Hashable"
     DECODABLE = "Decodable"
     SHOW = "Show"
+    COMPLETE = "Complete"
 
     @classmethod
     def named(cls, name: str) -> BuiltinTrait | None:
@@ -42,12 +43,12 @@ class BuiltinTrait(enum.Enum):
     @property
     def has_members(self) -> bool:
         """Whether a ``builtin trait`` declaration of it declares members."""
-        return self is BuiltinTrait.SHOW
+        return self in (BuiltinTrait.SHOW, BuiltinTrait.COMPLETE)
 
     @property
     def accepts_instances(self) -> bool:
         """Whether source may declare instances of it and supply its evidence."""
-        return self is BuiltinTrait.SHOW
+        return self in (BuiltinTrait.SHOW, BuiltinTrait.COMPLETE)
 
     @property
     def implied(self) -> bool:
@@ -56,7 +57,7 @@ class BuiltinTrait(enum.Enum):
         Its members are selected on a receiver only when nothing else applies, and the
         context of its instances may name only traits with this property.
         """
-        return self is BuiltinTrait.SHOW
+        return self in (BuiltinTrait.SHOW, BuiltinTrait.COMPLETE)
 
     @property
     def arity(self) -> int:

@@ -85,8 +85,7 @@ class ProgramParamInfo:
     ``cli``          — how the parameter presents itself on a command line:
                         its external name and whatever the ``@opt-*``
                         attributes add to it.
-    ``enum_values``  — the preferred value-syntax spelling of each enum member,
-                        using ``@name`` when present.
+    ``candidates``   — the derived completion candidates of a value of the type.
     ``inherit``      — the ``@inherit`` addresses, in written order.
     """
 
@@ -96,7 +95,7 @@ class ProgramParamInfo:
     has_default: bool
     span: "SourceSpan"
     cli: "ProgramOptionSpec"
-    enum_values: tuple[str, ...] = ()
+    candidates: tuple[str, ...] = ()
     inherit: tuple[str, ...] = ()
 
 
@@ -120,8 +119,7 @@ class HostParamInfo:
                         path, receiver of a method included, then its name) for a
                         function parameter; empty for an engine setting.
     ``cli``          — its CLI presentation (external name, ``@opt-*``).
-    ``enum_values``  — the preferred value-syntax spelling of each enum member,
-                        using ``@name`` when present.
+    ``candidates``     — the derived completion candidates of a value of the type.
     ``owner``        — the root or mount ``module`` resolved through
                         (:meth:`~agnette.agl.modules.roots.RootSet.owner_of`);
                         ``None`` when it has none (always, for an engine setting).
@@ -143,7 +141,7 @@ class HostParamInfo:
     name: str
     type: "AglType"
     cli: "ProgramOptionSpec"
-    enum_values: tuple[str, ...] = ()
+    candidates: tuple[str, ...] = ()
     owner: "Path | None" = None
     inherit: tuple[str, ...] = ()
     config_option_text: bool = False
@@ -157,7 +155,7 @@ class HostParamInfo:
         type: "AglType",
         cli: "ProgramOptionSpec",
         *,
-        enum_values: tuple[str, ...] = (),
+        candidates: tuple[str, ...] = (),
         owner: "Path | None" = None,
         inherit: tuple[str, ...] = (),
     ) -> "HostParamInfo":
@@ -172,7 +170,7 @@ class HostParamInfo:
             name=name,
             type=type,
             cli=cli,
-            enum_values=enum_values,
+            candidates=candidates,
             owner=owner,
             inherit=inherit,
         )
@@ -187,7 +185,7 @@ class HostParamInfo:
         type: "AglType",
         cli: "ProgramOptionSpec",
         *,
-        enum_values: tuple[str, ...] = (),
+        candidates: tuple[str, ...] = (),
         owner: "Path | None" = None,
         inherit: tuple[str, ...] = (),
     ) -> "HostParamInfo":
@@ -202,7 +200,7 @@ class HostParamInfo:
             name=name,
             type=type,
             cli=cli,
-            enum_values=enum_values,
+            candidates=candidates,
             owner=owner,
             inherit=inherit,
         )
@@ -214,6 +212,7 @@ class HostParamInfo:
         type: "AglType",
         cli: "ProgramOptionSpec",
         *,
+        candidates: tuple[str, ...] = (),
         config_option_text: bool = False,
     ) -> "HostParamInfo":
         """Build the info of a root ``builtin var`` of ``std/config``."""
@@ -228,6 +227,7 @@ class HostParamInfo:
             name=name,
             type=type,
             cli=cli,
+            candidates=candidates,
             config_option_text=config_option_text,
         )
 

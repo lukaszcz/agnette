@@ -15,7 +15,7 @@ let reviewer: Agent = AgentClaude("reviewer")
 let reviser: Agent = AgentClaude("reviser")
 
 def verdict(result: VerifyResult) -> text = "%{result as json}"
-def complete(next-task: Option[path] = None) -> text = verdict(Complete(next-task))
+def complete(next-task: Option[path] = None) -> text = verdict(VerifyResult::Complete(next-task))
 def incomplete(reason: text) -> text = verdict(Incomplete(reason))
 def next-reply(task: Option[path]) -> text = "%{task as json}"
 
@@ -115,13 +115,13 @@ scope verification
   def returns-the-verdict-on-a-worktree() -> unit =
     let calls = script-agent([complete()])
     let result = orchestrator.verify-worktree-task("tasks/TASK_1.md")
-    assert-eq(result, Complete(None))
+    assert-eq(result, VerifyResult::Complete(None))
     assert-sent(calls.all()[0], ["tasks/TASK_1.md"])
 
   @test
   def does-not-revise-a-complete-task() -> unit =
     let calls = script-agent([])
-    let verify: () -> VerifyResult = fn() => Complete(Some("tasks/TASK_2.md"))
+    let verify: () -> VerifyResult = fn() => VerifyResult::Complete(Some("tasks/TASK_2.md"))
     assert-eq(executor.revise-until-complete("tasks/TASK_1.md", verify), Some("tasks/TASK_2.md"))
     assert-eq(calls.size(), 0)
 
@@ -131,7 +131,7 @@ scope verification
     let verdicts: array[VerifyResult] = [
       Incomplete("No tests"),
       Incomplete("No docs"),
-      Complete(None),
+      VerifyResult::Complete(None),
     ]
     let verify = fn() => verdicts.remove-at(0)
     assert-eq(executor.revise-until-complete("tasks/TASK_1.md", verify), None)

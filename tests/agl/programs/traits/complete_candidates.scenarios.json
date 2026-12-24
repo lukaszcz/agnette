@@ -1,0 +1,8 @@
+{
+  "scenarios": [
+    {
+      "name": "candidates",
+      "expect": {"stdout": "[\"true\", \"false\"]\n[\"yellow-banana\"]\n[\"apple\", \"yellow-banana\", \"default\"]\n[\"x-main\", \"x-dev\"]\n[]\n"}
+    }
+  ]
+}

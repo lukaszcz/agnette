@@ -629,7 +629,7 @@ def _program_value_completer(
 
 
 def _value_candidates(param: ProgramParamInfo | HostParamInfo, incomplete: str) -> list[str]:
-    """Complete *incomplete* as a value of *param*: paths, setting durations, enum spellings."""
+    """Complete *incomplete* as a value of *param*: paths, setting durations, candidates."""
     from agnette.agl.runtime.types import HostParamInfo, HostParamKind
     from agnette.agl.semantics.types import is_duration_type, is_path_type
 
@@ -638,7 +638,7 @@ def _value_candidates(param: ProgramParamInfo | HostParamInfo, incomplete: str) 
     setting = isinstance(param, HostParamInfo) and param.kind is HostParamKind.ENGINE
     if setting and is_duration_type(param.type):
         return duration_candidates(incomplete)
-    return [value for value in param.enum_values if value.startswith(incomplete)]
+    return [value for value in param.candidates if value.startswith(incomplete)]
 
 
 def program_value_completion_options(program_command: ProgramCommand | None) -> list[TyperOption]:
@@ -648,8 +648,7 @@ def program_value_completion_options(program_command: ProgramCommand | None) -> 
     ``--flag``, ``-x``, or as ``--flag=`` — from the completing command's own
     parameters, so each program flag that takes a value is mirrored by one. A
     ``path`` parameter completes filesystem paths, a ``duration`` setting its
-    units, an enum parameter its value-syntax spellings; other values complete
-    nothing.
+    units; any other parameter completes the candidates of its type.
     """
     if program_command is None:
         return []
@@ -671,8 +670,8 @@ def _positional_candidates(
 ) -> list[str]:
     """Complete the positional slot *incomplete* fills after the program's *tokens*.
 
-    Filesystem paths for a ``path`` parameter, the spellings of an enum
-    parameter; nothing for any other slot, past the last slot, or when
+    Filesystem paths for a ``path`` parameter, the candidates of its type for any
+    other; nothing past the last slot, or when
     *incomplete* is an option's value.
     """
     slot = program_command.next_positional(tokens, incomplete, host_options=host_options)

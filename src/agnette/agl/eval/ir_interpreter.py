@@ -66,6 +66,7 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
+    IrCompletions,
     IrComposeDescriptor,
     IrConstBool,
     IrConstDecimal,
@@ -193,6 +194,7 @@ from agnette.agl.semantics.arithmetic import (
     int_to_decimal,
     signal_kind_for,
 )
+from agnette.agl.semantics.completion import matching_candidates
 from agnette.agl.semantics.copying import deep_copy_value, shallow_copy_value
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
 from agnette.agl.semantics.exceptions import AglRaise
@@ -204,6 +206,7 @@ from agnette.agl.semantics.values import (
     Cell,
     ConstructorValue,
     DecimalValue,
+    DerivedCompleteValue,
     DescriptorValue,
     DictValue,
     ExceptionValue,
@@ -810,6 +813,23 @@ class IrInterpreter:
         exception fields.
         """
         return arithmetic_signal_raise(exc, nominals=self._program.builtin_nominals)
+
+    def _completions(self, complete: TraitValue, prefix: TextValue, location: Location) -> Value:
+        """Return ``completions(prefix)`` of the ``Complete`` value *complete*."""
+        member = complete.fields.get("completions")
+        if member is not None:
+            return self._invoke_crossed_function(cast(FunctionValue, member), (prefix,), location)
+        derived = cast(DerivedCompleteValue, complete)
+        own: list[Value] = [
+            TextValue(candidate) for candidate in matching_candidates(derived.own, prefix.value)
+        ]
+        payload = derived.payload
+        if payload is None:
+            return ArrayValue(own)
+        if isinstance(payload, DerivedCompleteValue) and payload.payload is not None:
+            return ArrayValue([])
+        value = cast(ArrayValue, self._completions(payload, prefix, location))
+        return ArrayValue([*value.elements, *own])
 
     def _render_or_raise(
         self, value: Value, *, pretty: bool = False, quote_strings: bool = False
@@ -2228,7 +2248,23 @@ class IrInterpreter:
                         )
                     )
 
-                case IrDerivedEvidence(nominal=nominal):
+                case IrCompletions(evidence=evidence_expr, prefix=prefix_expr):
+                    complete = cast(TraitValue, self._eval(evidence_expr))
+                    return self._completions(
+                        complete, cast(TextValue, self._eval(prefix_expr)), node.location
+                    )
+
+                case IrDerivedEvidence(
+                    nominal=nominal, candidates=candidates, payload=payload_expr
+                ):
+                    if candidates is not None:
+                        return DerivedCompleteValue(
+                            nominal=nominal,
+                            own=candidates,
+                            payload=None
+                            if payload_expr is None
+                            else cast(TraitValue, self._eval(payload_expr)),
+                        )
                     derived = self._derived_evidence.get(nominal)
                     if derived is None:
                         derived = self._derived_evidence[nominal] = TraitValue(nominal=nominal)

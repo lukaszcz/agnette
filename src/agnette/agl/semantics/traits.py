@@ -46,6 +46,7 @@ from typing import cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ModuleId
+from agnette.agl.semantics.completion import optional_value_type
 from agnette.agl.semantics.instances import head_covers_receiver, match_head
 from agnette.agl.semantics.type_table import (
     BuiltinGiven,
@@ -730,21 +731,27 @@ def _derived_solution(
     givens: Givens,
     within: Container[ModuleId] | None,
     memo: dict[TraitType, Solved],
-) -> Solved:
+) -> Solved | Unsolved:
     """Solve the parts the derivation of *goal*, of a trait accepting instances, is built from.
 
-    Derived ``Show`` of a type is composed from that of each type variable it mentions.
+    Derived ``Show`` of a type is composed from that of each type variable it mentions, derived
+    ``Complete`` of an optional from that of its value type, whose candidates it offers. A bare
+    type variable and any other type have no parts.
     """
     argument = goal.type_args[0]
-    if kind is not BuiltinTrait.SHOW or isinstance(argument, TypeVarType):
-        return DERIVED
+    wanted: tuple[Type, ...] = ()
+    if kind is BuiltinTrait.SHOW and not isinstance(argument, TypeVarType):
+        wanted = tuple(TypeVarType(name) for name in type_var_leaves(argument))
+    elif kind is BuiltinTrait.COMPLETE and (value := optional_value_type(argument)) is not None:
+        wanted = (value,)
     parts: list[tuple[TraitType, Solved]] = []
-    for name in type_var_leaves(argument):
-        part = replace(goal, type_args=(TypeVarType(name),))
+    for typ in wanted:
+        part = replace(goal, type_args=(typ,))
         solved = _solve_goal(part, table, givens, within, memo)
-        assert isinstance(solved, Solved)
+        if isinstance(solved, Unsolved):
+            return solved
         parts.append((part, solved))
-    return Solved(None, derived=tuple(parts))
+    return Solved(None, derived=tuple(parts)) if parts else DERIVED
 
 
 type _Candidate = tuple[tuple[Type, ...], Given | tuple[InstanceDef, dict[str, Type]]]

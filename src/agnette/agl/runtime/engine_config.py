@@ -234,13 +234,18 @@ def engine_setting_params() -> "tuple[HostParamInfo, ...]":
     if _engine_setting_params is None:
         from agnette.agl.attributes import ProgramOptionSpec
         from agnette.agl.runtime.types import HostParamInfo
+        from agnette.agl.semantics.completion import derived_candidates
         from agnette.agl.semantics.engine_keys import ENGINE_KEY_TYPES
+        from agnette.agl.semantics.type_table import create_seeded_type_table
+
+        table = create_seeded_type_table({})
 
         _engine_setting_params = tuple(
             HostParamInfo.engine_setting(
                 spec.name,
                 ENGINE_KEY_TYPES[spec.name],
                 ProgramOptionSpec(name=spec.name, metavar=spec.metavar, doc=spec.doc),
+                candidates=derived_candidates(ENGINE_KEY_TYPES[spec.name], table),
                 config_option_text=spec.name in OPTION_ENGINE_KEYS,
             )
             for spec in ENGINE_KEYS

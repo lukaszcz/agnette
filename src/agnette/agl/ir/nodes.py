@@ -118,6 +118,7 @@ __all__ = [
     "IrDerivedEvidence",
     "IrGenericCast",
     "IrTypeTerm",
+    "IrCompletions",
     "IrRenderTemplate",
     "IrSequence",
     "IrTypeDescriptor",
@@ -1043,10 +1044,28 @@ class IrIndirectCall:
 
 @dataclass(frozen=True, slots=True)
 class IrDerivedEvidence:
-    """The trait value of a trait's derived behaviour: one without members, shared."""
+    """The trait value of a trait's derived behaviour: one without members.
+
+    ``candidates`` are a derived ``Complete``'s own, ``None`` for a trait whose derived values
+    are all alike, and ``payload`` the evidence of an optional's value type.
+    """
 
     location: Location
     nominal: NominalId
+    candidates: tuple[str, ...] | None = None
+    payload: "IrExpr | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class IrCompletions:
+    """IR host-op: ``completions(prefix)`` of the ``Complete`` trait value *evidence*.
+
+    The member *evidence* holds answers; derived evidence holds none and offers its candidates.
+    """
+
+    location: Location
+    evidence: "IrExpr"
+    prefix: "IrExpr"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1409,6 +1428,7 @@ IrExpr = (
     | IrDerivedEvidence
     | IrTypeTerm
     | IrGenericCast
+    | IrCompletions
     | IrCopyValue
     | IrAsk
     | IrAskRequest

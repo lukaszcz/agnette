@@ -124,10 +124,16 @@ review-tools = { program = "tools/review::main" }
     assert "--optional-level" in registered_options
     assert "--default-level" in registered_options
     assert "--dry-run" not in registered_options
-    for flag in ("--log-level", "--program-level", "--optional-level", "--default-level"):
+    levels = ["silent", "error", "warn", "info", "debug"]
+    for flag, expected in (
+        ("--log-level", levels),
+        ("--program-level", levels),
+        ("--optional-level", levels),
+        ("--default-level", [*levels, "default"]),
+    ):
         assert [
             item.value for item in shell_complete.get_completions(["tools", "lint", flag], "")
-        ] == ["silent", "error", "warn", "info", "debug"]
+        ] == expected
     assert completion.complete_help_path(_make_ctx(help_command=[]), "to") == ["tools"]
     assert completion.complete_help_path(_make_ctx(help_command=["tools"]), "li") == ["lint"]
 
@@ -1351,3 +1357,76 @@ def test_pkg_install_completion_includes_directories_and_archives(
     ]
 
     assert candidates == ["package.agmpkg", "package/"]
+
+
+_CANDIDATES_PROGRAM = """\
+enum Mode
+  | Fast
+  | @name("very-slow") Slow
+  | Tuned(level: int)
+
+record Branch
+  name: text
+
+instance Complete[Branch]
+  def completions(prefix) = ["never-offered-to-the-shell"]
+
+program def main(
+  @arg-pos flag: bool,
+  @arg-pos maybe: Optional[Mode],
+  @opt-short("m") @arg-named mode: Option[Mode] = None,
+  @arg-named force: Option[bool] = None,
+  @arg-named nested: Option[Option[bool]] = None,
+  @arg-named branch: Option[Branch] = None,
+  @arg-named count: int = 1,
+) -> unit = ()
+"""
+
+
+class TestDerivedValueCompletion:
+    """A value completes the candidates its type derives, in every slot taking one."""
+
+    @pytest.fixture
+    def program(self, tmp_path: Path) -> str:
+        source = tmp_path / "prog.agl"
+        source.write_text(_CANDIDATES_PROGRAM, encoding="utf-8")
+        return str(source)
+
+    @pytest.mark.parametrize("flag", ["--mode", "-m"])
+    def test_an_option_value(self, program: str, flag: str) -> None:
+        assert _completion_values(["exec", program, flag], "") == ["Fast", "very-slow"]
+        assert _completion_values(["exec", program, flag], "v") == ["very-slow"]
+
+    def test_an_attached_option_value(self, program: str) -> None:
+        assert _completion_values(["exec", program], "--mode=F") == ["Fast"]
+
+    def test_an_optional_boolean(self, program: str) -> None:
+        assert _completion_values(["exec", program, "--force"], "") == ["true", "false"]
+
+    @pytest.mark.parametrize("flag", ["--nested", "--branch", "--count"])
+    def test_a_value_with_no_derived_candidates(self, program: str, flag: str) -> None:
+        assert _completion_values(["exec", program, flag], "") == []
+
+    def test_positional_slots(self, program: str) -> None:
+        assert _completion_values(["exec", program], "") == ["true", "false"]
+        assert _completion_values(["exec", program, "true"], "") == [
+            "Fast",
+            "very-slow",
+            "default",
+        ]
+        assert _completion_values(["exec", program, "true"], "d") == ["default"]
+
+    @pytest.mark.parametrize("command", [["repl"], ["exec"]])
+    @pytest.mark.parametrize(
+        ("flag", "expected"),
+        [
+            ("--agent", ["AgentClaude", "AgentCodex", "AgentPi"]),
+            ("--sandbox", ["Disabled", "Native", "Sandbox"]),
+            ("--timeout", []),
+        ],
+    )
+    def test_an_engine_setting(self, command: list[str], flag: str, expected: list[str]) -> None:
+        assert _completion_values([*command, flag], "") == expected
+
+    def test_an_engine_setting_beside_a_program(self, program: str) -> None:
+        assert _completion_values(["exec", program, "--sandbox"], "N") == ["Native"]

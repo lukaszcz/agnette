@@ -130,6 +130,7 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
+    IrCompletions,
     IrComposeDescriptor,
     IrConstBool,
     IrConstDecimal,
@@ -1438,8 +1439,15 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
             _validate_location(node.location, ctx)
             _validate_expr(val, ctx)
 
-        case IrDerivedEvidence(nominal=nominal):
+        case IrCompletions(evidence=evidence, prefix=prefix):
             _validate_location(node.location, ctx)
+            _validate_expr(evidence, ctx)
+            _validate_expr(prefix, ctx)
+
+        case IrDerivedEvidence(nominal=nominal, payload=payload):
+            _validate_location(node.location, ctx)
+            if payload is not None:
+                _validate_expr(payload, ctx)
             if ctx.deep:
                 _check_record_nominal(nominal, ctx, "IrDerivedEvidence")
 
