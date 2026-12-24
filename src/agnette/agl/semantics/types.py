@@ -64,7 +64,7 @@ from operator import is_
 from threading import Lock
 from typing import Literal, TypeGuard, assert_never, overload
 
-from agnette.agl.ir.reserved_nominals import NO_DECL_ID, reserved_nominal_id
+from agnette.agl.ir.reserved_nominals import NO_DECL_ID, RESERVED_ALIAS_IDS, reserved_nominal_id
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
 from agnette.agl.ir.type_spelling import spell_function
 from agnette.agl.modules.ids import (
@@ -106,8 +106,22 @@ class _Aliased:
 
     aliases: tuple[AliasRef, ...] = field(default=(), compare=False, kw_only=True)
 
+    def __repr__(self) -> str:
+        """Spell the type by its outermost alias, else by its structure."""
+        if not self.aliases:
+            return self._spell()
+        ref = self.aliases[0]
+        name = spell_nominal(ref.module_id, ref.scope_path, ref.name, ref.decl_id)
+        if not ref.type_args:
+            return name
+        return f"{name}[{', '.join(map(repr, ref.type_args))}]"
 
-@dataclass(frozen=True, slots=True)
+    def _spell(self) -> str:
+        """Spell the structure of the type."""
+        raise NotImplementedError  # pragma: no cover
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class TextType(_Aliased):
     """The ``text`` built-in type."""
 
@@ -117,11 +131,11 @@ class TextType(_Aliased):
     def kind(self) -> str:
         return "text"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return "text"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class JsonType(_Aliased):
     """The ``json`` built-in type (any JSON value)."""
 
@@ -131,11 +145,11 @@ class JsonType(_Aliased):
     def kind(self) -> str:
         return "json"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return "json"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class BoolType(_Aliased):
     """The ``bool`` built-in type."""
 
@@ -145,11 +159,11 @@ class BoolType(_Aliased):
     def kind(self) -> str:
         return "bool"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return "bool"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class IntType(_Aliased):
     """The ``int`` built-in type."""
 
@@ -159,11 +173,11 @@ class IntType(_Aliased):
     def kind(self) -> str:
         return "int"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return "int"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class DecimalType(_Aliased):
     """The ``decimal`` built-in type (exact fixed-point)."""
 
@@ -173,7 +187,7 @@ class DecimalType(_Aliased):
     def kind(self) -> str:
         return "decimal"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return "decimal"
 
 
@@ -182,7 +196,7 @@ class DecimalType(_Aliased):
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class ArrayType(_Aliased):
     """``array[T]`` — a homogeneous array."""
 
@@ -192,11 +206,11 @@ class ArrayType(_Aliased):
     def kind(self) -> str:
         return "array"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return f"array[{self.elem!r}]"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class DictType(_Aliased):
     """``dict[K, V]``, well-formed for any key type; hashing operations require ``Hashable[K]``."""
 
@@ -207,7 +221,7 @@ class DictType(_Aliased):
     def kind(self) -> str:
         return "dict"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return f"dict[{self.key!r}, {self.value!r}]"
 
 
@@ -216,7 +230,7 @@ class DictType(_Aliased):
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class RecordType(_Aliased):
     """A ``record`` nominal type handle.
 
@@ -247,7 +261,7 @@ class RecordType(_Aliased):
     def kind(self) -> str:
         return "record"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         scoped_name = spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
         if self.type_args:
             args_str = ", ".join(repr(a) for a in self.type_args)
@@ -255,7 +269,7 @@ class RecordType(_Aliased):
         return scoped_name
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class EnumType(_Aliased):
     """An ``enum`` nominal type handle.
 
@@ -286,7 +300,7 @@ class EnumType(_Aliased):
     def kind(self) -> str:
         return "enum"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         scoped_name = spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
         if self.type_args:
             args_str = ", ".join(repr(a) for a in self.type_args)
@@ -294,7 +308,7 @@ class EnumType(_Aliased):
         return scoped_name
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class ExceptionType(_Aliased):
     """An exception nominal type handle.
 
@@ -330,13 +344,13 @@ class ExceptionType(_Aliased):
     def kind(self) -> str:
         return "exception"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         # Built-in exceptions and entry-module exceptions render as bare
         # names; other exceptions follow the record/enum qualification style.
         return spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class TraitType(_Aliased):
     """A trait application handle, ``Trait[args]``.
 
@@ -359,7 +373,7 @@ class TraitType(_Aliased):
     def kind(self) -> str:
         return "trait"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         scoped_name = spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
         args_str = ", ".join(repr(a) for a in self.type_args)
         return f"{scoped_name}[{args_str}]"
@@ -370,7 +384,7 @@ class TraitType(_Aliased):
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class UnitType(_Aliased):
     """The ``unit`` type — has a single value written ``()``.
 
@@ -384,11 +398,11 @@ class UnitType(_Aliased):
     def kind(self) -> str:
         return "unit"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return "unit"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class FunctionType(_Aliased):
     """A first-class function value type.
 
@@ -408,15 +422,17 @@ class FunctionType(_Aliased):
     def kind(self) -> str:
         return "function"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return spell_function(
             [repr(param) for param in self.params],
             repr(self.result),
-            unary_higher_order=len(self.params) == 1 and isinstance(self.params[0], FunctionType),
+            unary_higher_order=len(self.params) == 1
+            and isinstance(self.params[0], FunctionType)
+            and not self.params[0].aliases,
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class BottomType(_Aliased):
     """Internal bottom type for ``raise`` expressions.
 
@@ -430,7 +446,7 @@ class BottomType(_Aliased):
     def kind(self) -> str:
         return "bottom"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return "bottom"
 
 
@@ -440,7 +456,7 @@ class BottomType(_Aliased):
 METHOD_TYPE_SLOT_PREFIX = "__method_type_slot_"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class TypeVarType(_Aliased):
     """A rigid type variable bound by an enclosing generic declaration.
 
@@ -466,14 +482,14 @@ class TypeVarType(_Aliased):
     def kind(self) -> str:
         return "typevar"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return "_" if self.name.startswith(METHOD_TYPE_SLOT_PREFIX) else self.name
 
 
 _inference_var_ids = count()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class InferenceVarType(_Aliased):
     """An internal flexible type variable identified by a fresh solver id.
 
@@ -487,7 +503,7 @@ class InferenceVarType(_Aliased):
     def kind(self) -> str:
         return "inferencevar"
 
-    def __repr__(self) -> str:
+    def _spell(self) -> str:
         return ELIDED
 
 
@@ -731,6 +747,26 @@ def iter_distinct_types(t: Type, *, alias_args: bool = False) -> Iterator[Type]:
             if alias_args:
                 for ref in node.aliases:
                     pending.extend(ref.type_args)
+
+
+def iter_displayed_types(t: Type) -> Iterator[Type]:
+    """Yield *t* and every type its spelling names, in pre-order.
+
+    An aliased type is spelled by its outermost alias, so only that alias's arguments
+    are entered.
+    """
+    yield t
+    for part in t.aliases[0].type_args if t.aliases else type_children(t):
+        yield from iter_displayed_types(part)
+
+
+def spelled_declaration(t: Type) -> int | None:
+    """The identity of the declaration the spelling of *t* itself names, if it names one."""
+    if t.aliases:
+        return t.aliases[0].decl_id
+    if isinstance(t, (RecordType, EnumType, ExceptionType, TraitType)):
+        return t.decl_id
+    return None
 
 
 def iter_nominal_types(t: Type) -> Iterator[RecordType | EnumType | ExceptionType]:
@@ -1060,7 +1096,8 @@ def is_assignable(value_type: Type, target_type: Type) -> bool:
 
 
 def _alias_declaration(ref: AliasRef) -> tuple[object, ...]:
-    return (ref.name, ref.module_id, ref.scope_path, ref.decl_id)
+    """What names *ref*'s declaration; a builtin alias is one in whichever module declares it."""
+    return (ref.name, ref.decl_id)
 
 
 class _Matcher:
@@ -1505,6 +1542,12 @@ PATH_TYPE_NAME = "path"
 # A name no declaration reaches still resolves to its target.
 BUILTIN_ALIAS_TARGETS: Mapping[str, Type] = {PATH_TYPE_NAME: TextType()}
 
+#: Each builtin alias as a type, for where no declaration is loaded.
+BUILTIN_ALIAS_TYPES: Mapping[str, Type] = {
+    name: with_aliases(target, (AliasRef(name, RESERVED_ID, (), RESERVED_ALIAS_IDS[name]),))
+    for name, target in BUILTIN_ALIAS_TARGETS.items()
+}
+
 #: Every built-in name a module's type namespace carries a reserved fallback
 #: binding for, whether or not any source declares it.
 BUILTIN_FALLBACK_TYPE_NAMES: frozenset[str] = frozenset(BUILTIN_EXCEPTIONS) | (
@@ -1517,11 +1560,13 @@ def is_builtin_type_name(name: str) -> bool:
     return name in BUILTIN_FALLBACK_TYPE_NAMES or name in BUILTIN_ALIAS_TARGETS
 
 
-# Every bare name the host recognizes as a built-in exception or prelude
+# Every bare name the host recognizes as a built-in exception, alias or prelude
 # record/enum — used by ``spells_bare`` to recognize a standard-library
 # declaration of one of them, as opposed to an ordinary, non-builtin
 # declaration in the same module.
-_BUILTIN_HOST_NAMES: frozenset[str] = BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES
+_BUILTIN_HOST_NAMES: frozenset[str] = (
+    BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES | frozenset(BUILTIN_ALIAS_TARGETS)
+)
 
 
 def terminal_name(display_name: str) -> str:
@@ -1582,6 +1627,9 @@ def spell_bounded(t: Type, budget: int = SPELLING_BUDGET) -> str:
         if left <= 0:
             return TypeVarType(ELIDED)
         left -= 1
+        if node.aliases:
+            # Only the outermost alias is spelled, so only its arguments are cut.
+            return with_aliases(node, (_map_ref(node.aliases[0], cut),))
         children = type_children(node)
         cut_children = tuple(cut(child) for child in children)
         if all(new is old for new, old in zip(cut_children, children, strict=True)):

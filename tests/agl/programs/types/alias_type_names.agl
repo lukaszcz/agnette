@@ -1,0 +1,54 @@
+# A type written through an alias is named by the alias, wherever a type is named.
+
+type Id = int
+type Key = Id
+type Keys = array[Key]
+type Table[V] = dict[text, V]
+record Box[T]
+  value: T
+type Crate[T] = Box[T]
+type IdCrate = Crate[Id]
+enum Opt
+  | Some(value: int)
+  | Nothing
+type Maybe = Opt
+
+def keys-of(key: Key) -> Table[Keys] = {"a": [key]}
+
+def report(error: CastError) -> unit =
+  print "%{error.source-type} -> %{error.target-type}"
+
+program def main() -> unit =
+  let key: Key = 1
+  print keys-of
+  let crate = IdCrate(value = key)
+  print crate.value
+  print Maybe::Some(key)
+  try
+    let _ = ("x" as json) as Keys
+    ()
+  catch CastError as e =>
+    report(e)
+  try
+    let _ = (crate as json) as Table[IdCrate]
+    ()
+  catch CastError as e =>
+    report(e)
+  try
+    let j: json = [1]
+    let _ = j as Maybe
+    ()
+  catch CastError as e =>
+    report(e)
+  try
+    let j: json = {"a": "x"}
+    let _ = j as Table[Id]
+    ()
+  catch CastError as e =>
+    report(e)
+  try
+    let _ = keys-of(key) as json as array[Table[Crate[Key]]]
+    ()
+  catch CastError as e =>
+    report(e)
+  ()

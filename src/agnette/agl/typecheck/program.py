@@ -117,7 +117,7 @@ from agnette.agl.semantics.type_table import (
     decl_def_sort_key,
     qualified_decl_name,
 )
-from agnette.agl.semantics.types import EnumType, ExceptionType, RecordType, Type
+from agnette.agl.semantics.types import Type
 from agnette.agl.syntax.nodes import (
     BuiltinVarDecl,
     EnumDef,
@@ -425,13 +425,17 @@ def _resolve_body_for_one(
         case ExceptionDef():
             builder.build_exception(display_name)
         case TypeAlias(type_params=()):
-            tables.types[key] = cross_env.resolve_type_expr(item.type_expr, span=item.span)
+            target = cross_env.resolve_type_expr(item.type_expr, span=item.span)
+            tables.types[key] = cross_env.alias_template(display_name, target, ())
         case TypeAlias(type_params=type_params):
-            builder.validate_alias(item)
+            builder.validate_alias(replace(item, name=display_name))
             template = cross_env.resolve_type_expr(
                 item.type_expr, span=item.span, type_vars=frozenset(type_params)
             )
-            tables.aliases[key] = GenericAliasDef(type_params=type_params, template=template)
+            tables.aliases[key] = GenericAliasDef(
+                type_params=type_params,
+                template=cross_env.alias_template(display_name, template, type_params),
+            )
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 
@@ -567,6 +571,8 @@ def _build_program_type_table(
             type_table.register_trait(trait)
         for binding in interface.trait_bindings:
             type_table.bind_builtin_trait(binding)
+        for alias in interface.alias_defs:
+            type_table.register_alias(alias)
         for instance in interface.instances:
             type_table.register_instance(instance)
 
@@ -667,6 +673,7 @@ def _build_program_type_table(
         resolving_aliases.append(key)
         try:
             env = cross_envs[alias_mid]
+            name = "::".join((*key[1], key[2]))
             # An alias forced from elsewhere resolves in its declaring module's
             # env, which holds scope's selections for the target's type names.
             type_params = item.type_params
@@ -678,10 +685,12 @@ def _build_program_type_table(
                 )
                 tables.aliases[key] = GenericAliasDef(
                     type_params=type_params,
-                    template=template,
+                    template=env.alias_template(name, template, type_params),
                 )
                 return None
-            resolved = env.resolve_type_expr(item.type_expr, span=item.span)
+            resolved = env.alias_template(
+                name, env.resolve_type_expr(item.type_expr, span=item.span), ()
+            )
             tables.types[key] = resolved
             return resolved
         finally:
@@ -1015,37 +1024,19 @@ def _build_program_builtin_var_table(
 ) -> dict[int, Type]:
     """Compute binding types for every ``builtin var`` across all modules.
 
-    Engine settings use their registry type, selecting a loaded source builtin
-    identity when available. Other standard-library bindings use their declared
-    type resolved in their owning module's complete type environment.
+    Every binding uses its declared type, resolved in its owning module's complete type
+    environment: an engine setting's keeps the aliases it is written with, and
+    the body check verifies it is the setting's registry type.
     """
-    from agnette.agl.modules.ids import STD_CONFIG_ID
-    from agnette.agl.semantics.engine_keys import get_engine_key_type
-
     result: dict[int, Type] = {}
     for mid, loaded in resolved.modules.items():
         env = module_envs[mid]
         with env.module_spelling():
             for item in static_items(loaded.resolved.program.body.items):
-                if not isinstance(item, BuiltinVarDecl):
-                    continue
-                if mid == STD_CONFIG_ID and not item.scope_path:
-                    key_type = get_engine_key_type(item.name)
-                    if key_type is not None:
-                        if isinstance(key_type, (RecordType, EnumType, ExceptionType)):
-                            declared = type_table.standard_builtin_declaration(key_type.name)
-                            if declared is not None:
-                                type_args = (
-                                    key_type.type_args
-                                    if isinstance(key_type, (RecordType, EnumType))
-                                    else ()
-                                )
-                                key_type = declared.handle(type_args=type_args)
-                        result[item.node_id] = key_type
-                    continue
-                result[item.node_id] = env.resolve_type_expr(
-                    item.type_ann, span=item.span, type_vars=frozenset()
-                )
+                if isinstance(item, BuiltinVarDecl):
+                    result[item.node_id] = env.resolve_type_expr(
+                        item.type_ann, span=item.span, type_vars=frozenset()
+                    )
     return result
 
 

@@ -1932,6 +1932,7 @@ class _Lowerer:
             if self._type_table.builtin_trait_kind(trait) is BuiltinTrait.SHOW
         )
         result, leaf_names = self._descriptors.term(signature.result)
+        result_display = self._descriptors.display(signature.result, result, leaf_names)
         desc = FunctionDescriptor(
             function_id=fn_id,
             function_symbol=fn_sym,
@@ -1942,6 +1943,7 @@ class _Lowerer:
                 companion_name=self._checked.resolved.attributes.extern_names[funcdef.node_id],
                 evidence_count=len(evidence),
                 result=result,
+                result_display=result_display,
                 result_leaves=tuple(
                     _decodable_operand(signature.constraints, evidence, name, self._type_table)
                     for name in leaf_names

@@ -6,6 +6,7 @@ The semantic type model lives in `semantics/` and is consumed by `typecheck/`. B
 
 Record, enum, exception, and trait types are handles: identity is the declaration plus type arguments, never structure or path. All shape lookup — fields, enum membership, exception hierarchy, methods, trait members, instances — goes through the shared `TypeTable` (`semantics/type_table.py`), keyed by declaration identity.
 
+- A type written through an alias carries the alias's identity (`Type.aliases`): equality and assignability ignore it, and displays name the outermost alias, while schemas and definitions use the expansion. The table records alias declarations for spelling them.
 - Handles resolve regardless of build order, so recursive declarations (mutual, generic, cross-module) need no acyclicity rule.
 - A later declaration can take a path's name without invalidating earlier handles, which lets the REPL supersede declarations ([repl.md](../repl.md)).
 - Named types and qualified owners are read from scope's side tables, never re-resolved ([scope.md](scope.md#declarations-and-aliases)).

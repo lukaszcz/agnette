@@ -154,6 +154,13 @@ class DescriptorRegistry:
         self._publish_shapes(term)
         return term, tuple(leaves)
 
+    def display(self, target: Type, term: TypeTerm, leaf_names: tuple[str, ...]) -> TypeTerm:
+        """Return the display term of *target*, whose term and leaf names :meth:`term` gave."""
+        leaves = {name: index for index, name in enumerate(leaf_names)}
+        display = share_display(term, self._builder.display_term(target, leaves))
+        self._publish_shapes(display)
+        return display
+
     def _template_id(self, target: Type) -> tuple[DescriptorId, tuple[str, ...]]:
         """Register *target*'s template, returning its id and the leaves' names in order."""
         memo = self._keys.exact_key(target)

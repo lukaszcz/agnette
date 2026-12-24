@@ -56,6 +56,7 @@ from dataclasses import replace
 from typing import NamedTuple, cast
 
 from agnette.agl.builtin_traits import builtin_trait_of
+from agnette.agl.ir.reserved_nominals import RESERVED_ALIAS_IDS
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.scope.symbols import RESERVED_BUILTIN_TYPE_NAMES, AttributeFacts, field_facts
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
@@ -464,6 +465,11 @@ class _TypeBuilder:
                     item.type_expr,
                     type_params=item.type_params,
                     declaration_span=item.span,
+                    decl_id=(
+                        RESERVED_ALIAS_IDS[_bare_name(item.name)]
+                        if item.is_builtin
+                        else item.node_id
+                    ),
                 )
                 if item.is_builtin:
                     self._builtin_alias_defs[item.name] = item
@@ -1229,4 +1235,5 @@ class _TypeBuilder:
             span=stmt.span,
             type_vars=frozenset(stmt.type_params),
         )
-        self._env.freeze_alias(stmt.name, resolved, type_params=stmt.type_params)
+        template = self._env.alias_template(stmt.name, resolved, stmt.type_params)
+        self._env.freeze_alias(stmt.name, template, type_params=stmt.type_params)

@@ -179,6 +179,7 @@ def _extern_body(
         companion_name=name,
         evidence_count=evidence_count,
         result=result,
+        result_display=result,
         result_leaves=result_leaves,
         callables=callables,
     )

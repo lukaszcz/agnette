@@ -975,12 +975,14 @@ class TestTypeEnvironment:
             "Restored",
             IntT(span=mk_span(), node_id=1),
             type_params=("T",),
+            decl_id=101,
             declaration_span=mk_span(),
         )
         previous.register_alias(
             "Alias",
             IntT(span=mk_span(), node_id=2),
             type_params=("T",),
+            decl_id=102,
             declaration_span=mk_span(),
         )
         previous.freeze_alias("Alias", IntType(), type_params=("T",))
@@ -1006,14 +1008,16 @@ class TestTypeEnvironment:
             ENTRY_ID, "Restored"
         )
         assert current.get_type("Restored") == restored
-        assert current.has_alias_registration("Restored", IntT(span=mk_span(), node_id=1), ("T",))
+        assert current.has_alias_registration(
+            "Restored", IntT(span=mk_span(), node_id=1), ("T",), 101
+        )
         assert current.declared_type_template(ENTRY_ID, "Alias") == TypeTemplate(IntType(), ("T",))
         assert current.get_generic_type("Restored") == previous.get_generic_type("Restored")
 
     def test_declared_type_template_resolves_an_unfrozen_alias(self) -> None:
         environment = TypeEnvironment()
         environment.register_alias(
-            "Alias", IntT(span=mk_span(), node_id=1), declaration_span=mk_span()
+            "Alias", IntT(span=mk_span(), node_id=1), decl_id=103, declaration_span=mk_span()
         )
 
         assert environment.declared_type_template(ENTRY_ID, "Alias") == TypeTemplate(IntType())
@@ -1037,6 +1041,7 @@ class TestTypeEnvironment:
             "Foo",
             IntT(span=SourceSpan(1, 1, 1, 1, 0, 0), node_id=1),
             type_params=("T",),
+            decl_id=104,
             declaration_span=mk_span(),
         )
         env.register_generic_type(
@@ -1055,7 +1060,7 @@ class TestTypeEnvironment:
         # they may ever give.
         assert env.get_type("Foo") is None
         assert not env.has_alias_registration(
-            "Foo", IntT(span=SourceSpan(1, 1, 1, 1, 0, 0), node_id=1), ("T",)
+            "Foo", IntT(span=SourceSpan(1, 1, 1, 1, 0, 0), node_id=1), ("T",), 104
         )
         assert env.get_generic_type("Foo") is None
 
@@ -10641,11 +10646,13 @@ class TestResolveTypeExprTypeVars:
         env1 = TypeEnvironment()
         sp = mk_span()
         target_expr = _ListT(elem=NameT(name="T", span=sp, node_id=1), span=sp, node_id=2)
-        env1.register_alias("Wrapper", target_expr, type_params=("T",), declaration_span=sp)
+        env1.register_alias(
+            "Wrapper", target_expr, type_params=("T",), decl_id=105, declaration_span=sp
+        )
         env1.seal()
         env2 = TypeEnvironment()
         env2.seed_from(env1)
-        assert env2.has_alias_registration("Wrapper", target_expr, ("T",))
+        assert env2.has_alias_registration("Wrapper", target_expr, ("T",), 105)
 
     def test_instantiate_nominal_unknown_raises(self) -> None:
         env = TypeEnvironment()

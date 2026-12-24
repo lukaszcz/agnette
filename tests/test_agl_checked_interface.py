@@ -158,6 +158,8 @@ def test_builder_projection_remains_fresh_before_completion(compiled: _Compiled)
     aliases.update(source.aliases)
     for definition in source.definitions:
         env.type_table.register(definition)
+    for alias in source.alias_defs:
+        env.type_table.register_alias(alias)
     after = env.module_interface()
 
     assert not (before.types or before.generics or before.aliases or before.definitions)

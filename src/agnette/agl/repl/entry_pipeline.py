@@ -87,13 +87,14 @@ def _hashability_downgrade(previous: TypeTable, current: TypeTable) -> TypeDef |
     """
     from agnette.agl.builtin_traits import BuiltinTrait
     from agnette.agl.semantics.type_table import no_builtin_given, satisfies
+    from agnette.agl.semantics.types import expanded_spelling
 
     if not any(
         typedef.kind == "exception" and typedef.decl_node_id not in previous.defs
         for typedef in current.entries()
     ):
         return None
-    for proof in sorted(previous.hashable_proofs, key=repr):
+    for proof in sorted(previous.hashable_proofs, key=expanded_spelling):
         typedef = previous.defs[proof.decl_id]
         if not satisfies(proof, BuiltinTrait.HASHABLE, current, no_builtin_given):
             return typedef

@@ -117,7 +117,9 @@ def _render_literal(kind: LiteralKind, value: decimal.Decimal | str | None) -> s
 def _open_complement(witness: OpenComplementWitness, path: tuple[str, ...]) -> str:
     """Say which values the ``_`` at field *path* stands for: an open domain's remainder."""
     subject = f"'{'.'.join(path)}' is " if path else ""
-    domain = f"{subject}any '{expanded_spelling(witness.subject_type)}' value"
+    # Field types come from signatures shared by types differing only in aliases.
+    spelled = expanded_spelling(witness.subject_type) if path else repr(witness.subject_type)
+    domain = f"{subject}any '{spelled}' value"
     if not witness.excluded:
         return domain
     excluded = ", ".join(

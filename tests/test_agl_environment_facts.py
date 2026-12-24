@@ -138,11 +138,13 @@ def _query_register_generic_type(env: TypeEnvironment) -> object:
 
 
 def _record_register_alias(env: TypeEnvironment) -> None:
-    env.register_alias("Alias", _ALIAS_TARGET, type_params=(), declaration_span=dummy_span())
+    env.register_alias(
+        "Alias", _ALIAS_TARGET, type_params=(), decl_id=102, declaration_span=dummy_span()
+    )
 
 
 def _query_register_alias(env: TypeEnvironment) -> object:
-    registered = env.has_alias_registration("Alias", _ALIAS_TARGET, ())
+    registered = env.has_alias_registration("Alias", _ALIAS_TARGET, (), 102)
     # ``declared_type_template`` assumes the caller already knows the type is
     # declared; a never-mutated comparison environment has no "Alias" at all.
     template = env.declared_type_template(ENTRY_ID, "Alias") if registered else None
@@ -162,7 +164,9 @@ def _query_unregister_name(env: TypeEnvironment) -> object:
 
 
 def _setup_freeze_alias(env: TypeEnvironment) -> None:
-    env.register_alias("Frozen", _ALIAS_TARGET, type_params=(), declaration_span=dummy_span())
+    env.register_alias(
+        "Frozen", _ALIAS_TARGET, type_params=(), decl_id=104, declaration_span=dummy_span()
+    )
 
 
 def _record_freeze_alias(env: TypeEnvironment) -> None:
@@ -427,13 +431,17 @@ class TestJournalLifecycle:
     def test_begin_replay_seal_reproduces_facts_exactly(self) -> None:
         target_expr = NameT(name="A", span=dummy_span(), node_id=901)
         env = TypeEnvironment()
-        env.register_alias("A", target_expr, declaration_span=dummy_span())
+        env.register_alias("A", target_expr, decl_id=105, declaration_span=dummy_span())
         env.freeze_alias("A", TextType())
         facts = EnvironmentFacts(
             entries=(
                 BindingTypeFact(node_id=902, typ=IntType()),
                 AliasFact(
-                    name="A", target_expr=target_expr, type_params=(), declaration_span=dummy_span()
+                    name="A",
+                    target_expr=target_expr,
+                    type_params=(),
+                    decl_id=105,
+                    declaration_span=dummy_span(),
                 ),
             )
         )
@@ -458,12 +466,16 @@ class TestAliasReplaySkip:
         template must survive an identical replayed registration."""
         target_expr = NameT(name="A", span=dummy_span(), node_id=1001)
         target = TypeEnvironment()
-        target.register_alias("A", target_expr, declaration_span=dummy_span())
+        target.register_alias("A", target_expr, decl_id=106, declaration_span=dummy_span())
         target.freeze_alias("A", IntType())
         facts = EnvironmentFacts(
             entries=(
                 AliasFact(
-                    name="A", target_expr=target_expr, type_params=(), declaration_span=dummy_span()
+                    name="A",
+                    target_expr=target_expr,
+                    type_params=(),
+                    decl_id=106,
+                    declaration_span=dummy_span(),
                 ),
             )
         )
@@ -488,7 +500,10 @@ class TestAliasReplaySkip:
     ) -> None:
         target = TypeEnvironment()
         target.register_alias(
-            "A", NameT(name="A", span=dummy_span(), node_id=1101), declaration_span=dummy_span()
+            "A",
+            NameT(name="A", span=dummy_span(), node_id=1101),
+            decl_id=107,
+            declaration_span=dummy_span(),
         )
         target.freeze_alias("A", TextType())
         facts = EnvironmentFacts(
@@ -497,6 +512,7 @@ class TestAliasReplaySkip:
                     name="A",
                     target_expr=differing_target_expr,
                     type_params=differing_type_params,
+                    decl_id=107,
                     declaration_span=dummy_span(),
                 ),
             )
@@ -506,7 +522,7 @@ class TestAliasReplaySkip:
 
         # A non-identical re-registration is not skipped: the fact's target/params
         # replace the original registration rather than being discarded.
-        assert target.has_alias_registration("A", differing_target_expr, differing_type_params)
+        assert target.has_alias_registration("A", differing_target_expr, differing_type_params, 107)
 
 
 # ---------------------------------------------------------------------------

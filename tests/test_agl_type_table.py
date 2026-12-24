@@ -22,7 +22,12 @@ from agnette.agl.ir.reserved_nominals import (
     RESERVED_NOMINAL_NAMES,
     reserved_nominal_id,
 )
-from agnette.agl.matchcompile.diagnostics import OpenComplementWitness, open_remainders
+from agnette.agl.matchcompile.diagnostics import (
+    ConstructorWitness,
+    OpenComplementWitness,
+    WitnessField,
+    open_remainders,
+)
 from agnette.agl.matchcompile.model import NominalConstructor, field_bearing_constructor_sort_key
 from agnette.agl.modules.ids import ENTRY_ID, RESERVED_ID, ModuleId
 from agnette.agl.scope.program import resolve_program
@@ -6631,13 +6636,28 @@ def test_matching_orders_constructors_ignoring_aliases() -> None:
     assert keys[0] == keys[1]
 
 
-def test_an_open_remainder_is_described_ignoring_aliases() -> None:
+def test_an_open_remainder_names_the_scrutinee_by_its_alias_and_a_field_by_expansion() -> None:
     def never(constructor: DeclKey, case_node_id: int) -> str | None:
         raise AssertionError("an open remainder names no constructor")
 
-    notes = [
-        open_remainders(OpenComplementWitness(subject, ()), never)
-        for subject in (ArrayType(_PATH_TEXT, aliases=_PATH), ArrayType(TextType()))
+    def spell(constructor: DeclKey, case_node_id: int) -> str | None:
+        return "Wrap"
+
+    aliased = ArrayType(_PATH_TEXT, aliases=_PATH)
+    plain = ArrayType(TextType())
+    top = [open_remainders(OpenComplementWitness(t, ()), never) for t in (aliased, plain)]
+    fields = [
+        open_remainders(
+            ConstructorWitness(
+                (ENTRY_ID, (), "Wrap"),
+                1,
+                (WitnessField("items", OpenComplementWitness(t, ())),),
+            ),
+            spell,
+        )
+        for t in (aliased, plain)
     ]
 
-    assert notes[0] == notes[1]
+    assert top[0] != top[1]
+    assert repr(aliased) in top[0][0]
+    assert fields[0] == fields[1]

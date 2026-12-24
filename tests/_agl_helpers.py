@@ -921,7 +921,7 @@ def write_transparent_sandbox_shims(directory: Path, *, log_dir: Path) -> None:
 EMPTY_REACHABLE = Reachable(frozenset(), frozenset())
 
 # A declared return type that accepts every value, for tests that exercise the boundary alone.
-ANY_RETURN = ExpectedReturn(UnknownTerm(), {}, {})
+ANY_RETURN = ExpectedReturn(UnknownTerm(), UnknownTerm(), {}, {})
 
 REPO_STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
 

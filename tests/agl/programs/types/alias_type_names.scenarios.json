@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "aliases_name_types",
+      "expect": {
+        "stdout": "<function: Key -> Table[Keys]>\n1\nOpt::Some(value = 1)\njson -> Keys\njson -> Table[IdCrate]\njson -> Maybe\njson -> Table[Id]\njson -> array[Table[Crate[Key]]]\n"
+      }
+    }
+  ]
+}

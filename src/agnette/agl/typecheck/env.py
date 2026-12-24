@@ -63,6 +63,7 @@ from agnette.agl.semantics.instances import heads_overlap
 from agnette.agl.semantics.persistent import PersistentDict
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import (
+    AliasDef,
     DeclKey,
     InstanceDef,
     MethodDef,
@@ -75,10 +76,11 @@ from agnette.agl.semantics.type_table import (
     create_seeded_type_table,
 )
 from agnette.agl.semantics.types import (
-    BUILTIN_ALIAS_TARGETS,
+    BUILTIN_ALIAS_TYPES,
     BUILTIN_EXCEPTIONS,
     BUILTIN_FALLBACK_TYPE_NAMES,
     BUILTIN_PRELUDE_TYPES,
+    AliasRef,
     ArrayType,
     BoolType,
     CastSpec,
@@ -97,7 +99,9 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     UnitType,
     contains_inference_var,
-    iter_type,
+    iter_displayed_types,
+    prepend_aliases,
+    spelled_declaration,
 )
 from agnette.agl.syntax.nodes import Expr, Pattern, QualifierChain
 from agnette.agl.syntax.spans import SourceSpan
@@ -538,9 +542,10 @@ class ModuleTypeInterface(_Record):
     traits: tuple[TraitDef, ...]
     trait_bindings: tuple[TraitBinding, ...]
     instances: tuple[InstanceDef, ...]
+    alias_defs: tuple[AliasDef, ...]
 
 
-_UNMATERIALIZED_INTERFACE = ModuleTypeInterface(Map(), Map(), Map(), (), (), (), ())
+_UNMATERIALIZED_INTERFACE = ModuleTypeInterface(Map(), Map(), Map(), (), (), (), (), ())
 
 
 # ---------------------------------------------------------------------------
@@ -965,6 +970,7 @@ class AliasFact(EnvironmentFact):
     target_expr: TypeExpr
     type_params: tuple[str, ...]
     declaration_span: SourceSpan
+    decl_id: int
 
     def apply(self, env: TypeEnvironment) -> None:
         """Replay the registration, unless it is already in place.
@@ -972,7 +978,7 @@ class AliasFact(EnvironmentFact):
         Structural ``==`` on syntax type nodes: skipping an identical
         registration keeps a frozen alias frozen.
         """
-        if env.has_alias_registration(self.name, self.target_expr, self.type_params):
+        if env.has_alias_registration(self.name, self.target_expr, self.type_params, self.decl_id):
             return
         super().apply(env)
 
@@ -1273,6 +1279,8 @@ class TypeEnvironment:
         self._alias_type_params: dict[str, tuple[str, ...]] = {}
         # Alias declarations — name → the span of the declaration.
         self._alias_spans: dict[str, SourceSpan] = {}
+        # Alias declaration identities — name → ``decl_id``.
+        self._alias_ids: dict[str, int] = {}
         # Node-id-keyed function signatures — decl_node_id → FunctionSignature.
         # Program environments receive explicit headers from the whole-program
         # pre-pass, then closed unannotated candidates from import-SCC inference,
@@ -1350,6 +1358,11 @@ class TypeEnvironment:
                 instance
                 for instance in self._type_table.instances()
                 if instance.module_id == self._module_id
+            ),
+            tuple(
+                alias
+                for alias in self._type_table.alias_defs()
+                if alias.module_id == self._module_id
             ),
         )
 
@@ -1436,14 +1449,22 @@ class TypeEnvironment:
         """
         return EnvironmentFacts(tuple(self._journal))
 
+    def alias_template(self, name: str, body: Type, type_params: tuple[str, ...]) -> Type:
+        """Return *body*, the resolved target of this module's alias *name*, reached through it."""
+        scope_path, bare = _split_scoped_type_name(name)
+        args = tuple(TypeVarType(param) for param in type_params)
+        ref = AliasRef(bare, self._module_id, scope_path, self._alias_ids[name], args)
+        return prepend_aliases(body, (ref,))
+
     def has_alias_registration(
-        self, name: str, target_expr: TypeExpr, type_params: tuple[str, ...]
+        self, name: str, target_expr: TypeExpr, type_params: tuple[str, ...], decl_id: int
     ) -> bool:
-        """Whether *name* is registered as an alias of *target_expr* with *type_params*."""
+        """Whether *name* is registered as this alias of *target_expr* with *type_params*."""
         return (
             name in self._alias_targets
             and self._alias_targets[name] == target_expr
             and self._alias_type_params.get(name, ()) == type_params
+            and self._alias_ids.get(name) == decl_id
         )
 
     def replay(self, facts: EnvironmentFacts) -> None:
@@ -1589,6 +1610,7 @@ class TypeEnvironment:
         self._generic_types.pop(name, None)
         self._alias_type_params.pop(name, None)
         self._alias_spans.pop(name, None)
+        self._alias_ids.pop(name, None)
         if self._journaling:
             self._journal.append(UnregisteredNameFact(name=name))
 
@@ -1599,17 +1621,22 @@ class TypeEnvironment:
         *,
         type_params: tuple[str, ...] = (),
         declaration_span: SourceSpan,
+        decl_id: int,
     ) -> None:
         """Store the raw TypeExpr for *name*; resolved lazily by resolve_type_expr.
 
         ``type_params`` must be provided for parameterized type aliases (e.g.
         ``type Wrapper[T] = array[T]``); defaults to ``()`` for plain aliases.
-        *declaration_span* locates the alias declaration, where a cycle is reported.
+        *declaration_span* locates the alias declaration, where a cycle is reported, and
+        *decl_id* is its identity.
         """
         self._alias_targets[name] = target_expr
         self._resolved_aliases.pop(name, None)
         self._alias_type_params[name] = type_params
         self._alias_spans[name] = declaration_span
+        self._alias_ids[name] = decl_id
+        scope_path, bare = _split_scoped_type_name(name)
+        self._type_table.register_alias(AliasDef(bare, self._module_id, scope_path, decl_id))
         if self._journaling:
             self._journal.append(
                 AliasFact(
@@ -1617,6 +1644,7 @@ class TypeEnvironment:
                     target_expr=target_expr,
                     type_params=type_params,
                     declaration_span=declaration_span,
+                    decl_id=decl_id,
                 )
             )
 
@@ -1838,16 +1866,20 @@ class TypeEnvironment:
             return None
         spelled: dict[int, str] = {}
         for typ in types:
-            for part in iter_type(typ):
-                if not isinstance(part, (RecordType, EnumType, ExceptionType, TraitType)):
+            for part in iter_displayed_types(typ):
+                if (decl_id := spelled_declaration(part)) is None:
                     continue
-                declaration = self._type_table.declaration_by_id(part.decl_id)
+                # A builtin alias no module declares is spelled by its name everywhere.
+                if part.aliases and part.aliases[0].module_id.is_reserved:
+                    spelled[decl_id] = part.aliases[0].name
+                    continue
+                declaration = self._type_table.declaration_by_id(decl_id)
                 if declaration is None:
                     return None
                 spelling = self._type_speller(declaration.declaration_key, node_id)
                 if spelling is None:
                     return None
-                spelled[part.decl_id] = spelling
+                spelled[decl_id] = spelling
         return spelled
 
     def module_spelling(self, type_params: frozenset[str] = frozenset()) -> ScopedVar[SiteSpelling]:
@@ -2278,9 +2310,10 @@ class TypeEnvironment:
             _resolving=(*resolving, name),
             type_vars=type_vars | frozenset(alias_params),
         )
+        template = self.alias_template(name, body_type, alias_params)
         return self.instantiate_alias(
             name,
-            GenericAliasDef(type_params=alias_params, template=body_type),
+            GenericAliasDef(type_params=alias_params, template=template),
             args,
             span=span,
         )
@@ -2456,13 +2489,14 @@ class TypeEnvironment:
                 _resolving=(*_resolving, name),
                 type_vars=type_vars,
             )
+            target = self.alias_template(name, target, ())
             self._resolved_aliases[name] = GenericAliasDef(type_params=(), template=target)
             return target
         # Direct named type (record, enum, exception, prelude).
         typ = self._types.get(name)
         if typ is not None:
             return typ
-        return BUILTIN_ALIAS_TARGETS[name]
+        return BUILTIN_ALIAS_TYPES[name]
 
     def non_builtin_type_items(self) -> list[tuple[str, Type]]:
         """Return source-owned ``(name, type)`` pairs from the type namespace.
@@ -2536,7 +2570,7 @@ class TypeEnvironment:
             _resolving=(local_name,),
             type_vars=frozenset(type_params),
         )
-        return TypeTemplate(template, type_params)
+        return TypeTemplate(self.alias_template(local_name, template, type_params), type_params)
 
     def get_generic_type_from_module(
         self, module_id: ModuleId, name: str, *, scope_path: ScopePath = ()
@@ -2625,6 +2659,7 @@ class TypeEnvironment:
         self._generic_types.update(kept(other._generic_types))
         self._alias_type_params.update(kept(other._alias_type_params))
         self._alias_spans.update(kept(other._alias_spans))
+        self._alias_ids.update(kept(other._alias_ids))
         self._function_signatures_by_node_id.update(other._function_signatures_by_node_id)
 
     def rewind_from(
@@ -2692,6 +2727,9 @@ class TypeEnvironment:
             typedef = previous._type_table.get(previous._module_id, declared_name, scope_path)
             if typedef is not None:
                 self._type_table.register(typedef)
+            self._type_table.rewind_alias_from(
+                previous._type_table, (self._module_id, scope_path, declared_name)
+            )
             # The prior trait may have superseded the nominal type we just restored.
             self._type_table.rewind_trait_from(
                 previous._type_table, (self._module_id, scope_path, declared_name)
@@ -2716,6 +2754,8 @@ class TypeEnvironment:
                 self._alias_type_params[name] = previous._alias_type_params[name]
             if name in previous._alias_spans:
                 self._alias_spans[name] = previous._alias_spans[name]
+            if name in previous._alias_ids:
+                self._alias_ids[name] = previous._alias_ids[name]
         node_id_set = set(binding_node_ids)
         self.remove_binding_types(node_id_set)
         for node_id in node_id_set:

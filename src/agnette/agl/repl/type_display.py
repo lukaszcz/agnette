@@ -28,7 +28,8 @@ def format_type_for_repl(
 ) -> str:
     """Return the type-focused REPL display for ``typ``.
 
-    Primitive, container, function, and unit types keep their canonical compact
+    A type reached through an alias is shown by the alias's name. Primitive,
+    container, function, and unit types keep their canonical compact
     representation.  Records, enums, and exceptions expand to AgL-like
     declarations so a user can see the available fields or constructors at the
     prompt without finding the original declaration.  ``table`` resolves the
@@ -37,7 +38,7 @@ def format_type_for_repl(
     their compact ``repr`` form. An exception's base is spelled by *base_spelling*,
     else as its declared name.
     """
-    if table is not None:
+    if table is not None and not typ.aliases:
         if isinstance(typ, RecordType):
             return _format_record_type(typ, table)
         if isinstance(typ, EnumType):

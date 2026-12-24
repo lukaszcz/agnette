@@ -91,6 +91,7 @@ from agnette.agl.repl.entry import EntryResult
 from agnette.agl.repl.type_display import format_type_for_repl
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import AmbiguousQualificationError, to_bare_path
+from agnette.agl.semantics.types import expand_aliases
 from agnette.agl.syntax.nodes import Block, FuncDef, Item, LetDecl, VarDecl
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.visitor import walk
@@ -222,10 +223,13 @@ def _graph_outcome(
 
 
 def _rendered_identity(value_type: "Type | None", type_table: "TypeTable | None") -> str | None:
-    """Render *value_type* the way the REPL echoes it, or ``None`` when there is none."""
+    """Render the type *value_type* denotes, aliases expanded, the way the REPL echoes it.
+
+    This identifies the declaration a spelling selects; ``None`` when there is no type.
+    """
     if value_type is None:
         return None
-    return format_type_for_repl(value_type, type_table)
+    return format_type_for_repl(expand_aliases(value_type), type_table)
 
 
 def _entry_final_type(entry: "CheckedModule", wrapped: bool) -> "Type | None":

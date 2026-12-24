@@ -2828,7 +2828,7 @@ def test_a_narrowing_local_use_hides_every_path_beneath_a_retained_alias_target(
         sizes,
     )
 
-    assert str(s.type_of("G(x = 1)")) == "record s::Base\n  x: int"
+    assert str(s.type_of("G(x = 1)")) == "G"
     for use in (
         "G::Inner(y = 1)",
         "fn(x: G::Inner) => 1",

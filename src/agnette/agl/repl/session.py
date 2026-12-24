@@ -1113,7 +1113,8 @@ class ReplSession:
             format_generic_type_def_for_repl,
             format_type_for_repl,
         )
-        from agnette.agl.semantics.types import ExceptionType
+        from agnette.agl.semantics.types import ExceptionType, with_aliases
+        from agnette.agl.syntax.types import NameT
         from agnette.agl.typecheck import UnappliedGenericTypeError
 
         def parse() -> tuple[
@@ -1178,7 +1179,11 @@ class ReplSession:
 
         assert not isinstance(resolved, AglError)
         module = checked.modules[checked.entry_id]
-        value_type = checked.program_type_table[(checked.entry_id, (), fresh_name)]
+        probed = checked.program_type_table[(checked.entry_id, (), fresh_name)]
+        # The probe alias itself does not name the type, and a bare name declaring an alias
+        # displays that declaration: its target.
+        dropped = 2 if isinstance(type_expr, NameT) else 1
+        value_type = with_aliases(probed, probed.aliases[dropped:])
         table = module.type_env.type_table
         return self._type_entry_result(
             probe,

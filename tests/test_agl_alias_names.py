@@ -1,0 +1,313 @@
+"""A type written through an alias is named by the alias wherever a type is named."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from agnette.agl.diagnostics import AglTypeError
+from agnette.agl.modules.ids import ENTRY_ID
+from agnette.agl.repl import ReplSession
+from agnette.agl.semantics.type_table import AliasDef, TypeTable
+from agnette.agl.semantics.types import AliasRef, ExceptionType, RecordType, with_aliases
+from agnette.agl.typecheck.builtin_contracts import contract_for_typedef
+from tests._agl_helpers import (
+    check_agl_program,
+    eval_ok,
+    record_type,
+    repl_session,
+    type_table_for,
+)
+from tests.agl.ir_harness import evaluate_ir_raises_with_externs
+from tests.agl.module_graph import resolve_and_check_repl_entry
+
+
+def _rejection(tmp_path: Path, **modules: str) -> str:
+    with pytest.raises(AglTypeError) as caught:
+        check_agl_program(tmp_path, modules)
+    return str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("declarations", "value", "named"),
+    [
+        pytest.param("type Count = int", "let v: Count = 1", "Count", id="plain"),
+        pytest.param("type A = int\ntype B = A", "let v: B = 1", "B", id="chain"),
+        pytest.param(
+            "type Items[T] = array[T]", "let v: Items[int] = []", "Items[int]", id="generic"
+        ),
+        pytest.param("type Count = int", "let v: array[Count] = []", "array[Count]", id="nested"),
+        pytest.param(
+            "type Count = int",
+            "let v = fn(x: Count) -> Count => x",
+            "Count -> Count",
+            id="function",
+        ),
+        pytest.param(
+            "record Box[T]\n  value: T\ntype IntBox = Box[int]",
+            "let v = IntBox(value = 1)",
+            "IntBox",
+            id="constructor",
+        ),
+        pytest.param(
+            "record Box[T]\n  value: T\ntype Crate[T] = Box[T]",
+            "let v = Crate(value = 1)",
+            "Crate[int]",
+            id="generic-constructor",
+        ),
+        pytest.param(
+            "record Tag[T]\n  name: text\ntype Named[T] = Tag[int]",
+            'let v = Named(name = "a")',
+            "Tag[int]",
+            id="phantom-parameter",
+        ),
+        pytest.param(
+            "record Tag[T]\n  name: text\ntype Named[T] = Tag[int]",
+            "let v = Named",
+            "text -> Tag[int]",
+            id="phantom-parameter-unapplied",
+        ),
+        pytest.param(
+            "enum Choice\n  | Yes(n: int)\n  | No\ntype Pick = Choice",
+            "let v = Pick::Yes(n = 1)",
+            "Choice::Yes",
+            id="enum-member",
+        ),
+        pytest.param("", 'let v: path = "a"', "path", id="builtin-alias"),
+    ],
+)
+def test_a_mismatch_names_the_alias(
+    tmp_path: Path, declarations: str, value: str, named: str
+) -> None:
+    source = f"{declarations}\nprogram def main() -> unit =\n  {value}\n  let n: unit = v\n  ()\n"
+
+    assert f"got '{named}'" in _rejection(tmp_path, entry=source)
+
+
+def test_an_open_remainder_of_a_match_names_the_alias(tmp_path: Path) -> None:
+    source = (
+        "type Count = int\n"
+        "program def main() -> unit =\n"
+        "  let c: Count = 1\n"
+        "  case c of\n"
+        "    | 1 => ()\n"
+    )
+
+    result = repl_session().eval_entry(
+        source.replace("program def main() -> unit =", "def f() -> unit =")
+    )
+
+    assert not result.ok
+    assert "'Count'" in result.diagnostics[0].message
+
+
+def test_an_engine_setting_keeps_the_aliases_of_its_declared_type(tmp_path: Path) -> None:
+    source = (
+        "import std/config\n"
+        "program def main() -> unit =\n"
+        "  let n: unit = std/config::trace-file\n"
+        "  ()\n"
+    )
+
+    assert "got 'Option[path]'" in _rejection(tmp_path, entry=source)
+
+
+def test_a_builtin_nominal_re_pointed_at_the_live_declaration_keeps_its_alias() -> None:
+    result = resolve_and_check_repl_entry(
+        "scope A\n  builtin record SessionStats\n"
+        "    input-tokens: int\n    output-tokens: int\n    cost: decimal\n"
+        "    context-percent: decimal\nend A\n\n()\n"
+    )
+    table = result.type_env.type_table
+    live = table.builtin_declaration("SessionStats")
+    assert live is not None
+    other = RecordType("SessionStats", decl_id=live.decl_node_id + 1)
+    ref = AliasRef("Stats", ENTRY_ID, (), 1, ())
+
+    moved = table.on_live_builtin(with_aliases(other, (ref,)))
+
+    assert isinstance(moved, RecordType)
+    assert moved.decl_id == live.decl_node_id
+    assert moved.aliases == (ref,)
+
+
+def test_a_builtin_contract_keeps_the_aliases_of_its_field_types() -> None:
+    referenced, referenced_def = record_type("Other", {})
+    aliased = with_aliases(referenced, (AliasRef("Named", ENTRY_ID, (), 1, ()),))
+    _, typedef = record_type("Holder", {"other": aliased})
+
+    contract = contract_for_typedef(
+        typedef, type_table_for(referenced_def, typedef), base_type=None
+    )
+
+    field = contract.fields[0][1]
+    assert isinstance(field, RecordType | ExceptionType)
+    assert field.aliases == aliased.aliases
+
+
+@pytest.mark.parametrize(
+    ("declarations", "function", "default_stdlib", "named"),
+    [
+        pytest.param(
+            "type Items[T] = array[T]",
+            "def f[T](x: Items[T]) -> int = P::p(x)",
+            True,
+            "P[Items[T]]",
+            id="declared-alias",
+        ),
+        pytest.param(
+            "",
+            "def f[T](x: dict[path, T]) -> int = P::p(x)",
+            False,
+            "P[dict[path, T]]",
+            id="builtin-alias-no-module-declares",
+        ),
+    ],
+)
+def test_a_suggested_constraint_is_written_with_aliases(
+    tmp_path: Path, declarations: str, function: str, default_stdlib: bool, named: str
+) -> None:
+    source = (
+        f"trait P[A]\n  def p(x: A) -> int\n{declarations}\n{function}\n"
+        "program def main() -> unit = ()\n"
+    )
+
+    with pytest.raises(AglTypeError) as caught:
+        check_agl_program(tmp_path, {"entry": source}, default_stdlib=default_stdlib)
+
+    assert f"'{{{named}}}'" in str(caught.value)
+
+
+def test_a_non_data_type_is_named_by_its_alias(tmp_path: Path) -> None:
+    source = (
+        'type Step = int -> int\nprogram def main() -> unit =\n  let d = "1" as array[Step]\n  ()\n'
+    )
+
+    assert "'Step' has no JSON representation" in _rejection(tmp_path, entry=source)
+
+
+def test_merging_type_tables_keeps_one_declaration_per_alias() -> None:
+    alias = AliasDef("Count", ENTRY_ID, (), 1)
+    first, second = TypeTable(), TypeTable()
+    first.register_alias(alias)
+    second.register_alias(alias)
+
+    first.merge_from(second)
+
+    assert list(first.alias_defs()) == [alias]
+    assert first.is_current(alias)
+
+
+def test_aliases_of_one_bare_name_are_qualified_in_a_mismatch(tmp_path: Path) -> None:
+    message = _rejection(
+        tmp_path,
+        left="type Key = int\n",
+        right="type Key = text\n",
+        entry=(
+            "import left\nimport right\n"
+            "def f(x: left::Key) -> right::Key = x\n"
+            "program def main() -> unit = ()\n"
+        ),
+    )
+
+    assert "'left::Key'" in message
+    assert "'right::Key'" in message
+
+
+def test_a_scoped_generic_alias_leaves_the_top_level_alias_of_its_name(tmp_path: Path) -> None:
+    check_agl_program(
+        tmp_path,
+        {
+            "entry": (
+                "type Items[T] = array[T]\n"
+                "\n"
+                "scope S\n  type Items[T] = dict[text, T]\nend S\n"
+                "\n"
+                "scope T\n  record R\n    v: Items[int]\nend T\n"
+                "\n"
+                "program def main() -> unit =\n"
+                "  let r = T::R(v = [1])\n"
+                "  let a: array[int] = r.v\n"
+                "  ()\n"
+            )
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("declaration", "returned", "named"),
+    [
+        pytest.param("type Count = int", '"x"', "Count", id="scalar"),
+        pytest.param("type Count = int", 'agl.array(["x"])', "array[Count]", id="element"),
+        pytest.param("", "1", "path", id="builtin-alias"),
+    ],
+)
+def test_an_extern_return_mismatch_names_the_alias(
+    tmp_path: Path, declaration: str, returned: str, named: str
+) -> None:
+    source = f"{declaration}\nextern def make() -> {named}\nlet v = make()\nv\n"
+
+    error = evaluate_ir_raises_with_externs(
+        source, f"import agl\ndef make(): return {returned}\n", tmp_path
+    )
+
+    assert f"expected {named.removeprefix('array[').removesuffix(']')}" in str(error.fields)
+
+
+@pytest.fixture
+def session() -> Iterator[ReplSession]:
+    yield repl_session()
+
+
+def test_the_repl_echo_and_type_query_name_the_alias(session: ReplSession) -> None:
+    eval_ok(session, "record Box[T]\n  value: T\ntype IntBox = Box[int]")
+
+    echoed = eval_ok(session, "let b = IntBox(value = 1)\nb")
+
+    assert echoed.value_type is not None
+    assert repr(echoed.value_type) == "IntBox"
+    assert session.type_of("b") == "IntBox"
+    assert session.type_of("[b]") == "array[IntBox]"
+
+
+def test_a_type_query_of_an_alias_shows_its_target_name(session: ReplSession) -> None:
+    eval_ok(session, "type Count = int")
+    eval_ok(session, "type Counts = array[Count]")
+    eval_ok(session, "let c: Counts = []")
+
+    assert session.type_of("c") == "Counts"
+
+
+@pytest.mark.parametrize(
+    ("entry", "shown"),
+    [
+        pytest.param("Count", "int", id="alias"),
+        pytest.param("Chain", "Count", id="chain"),
+        pytest.param("path", "text", id="builtin-alias"),
+        pytest.param("array[Count]", "array[Count]", id="compound"),
+    ],
+)
+def test_a_bare_type_entry_shows_an_alias_declaration_by_its_target(
+    session: ReplSession, entry: str, shown: str
+) -> None:
+    eval_ok(session, "type Count = int")
+    eval_ok(session, "type Chain = Count")
+
+    echoed = eval_ok(session, entry)
+
+    assert repr(echoed.value_type) == shown
+
+
+def test_a_redefined_alias_names_the_earlier_one_apart(session: ReplSession) -> None:
+    eval_ok(session, "type Key = int")
+    eval_ok(session, "let old: Key = 1")
+    eval_ok(session, "type Key = text")
+    eval_ok(session, 'let new: Key = "a"')
+
+    old, new = session.type_of("old"), session.type_of("new")
+
+    assert new == "Key"
+    assert old != new
+    assert old.startswith("Key")

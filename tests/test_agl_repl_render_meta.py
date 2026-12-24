@@ -867,7 +867,7 @@ class TestInfo:
 
         assert outcome.text is not None
         assert outcome.text.startswith("fs::read is a function.\nSignature:\n")
-        assert "\n  def read(path: text) -> text" in outcome.text
+        assert "\n  def read(path: path) -> text" in outcome.text
 
     def test_info_resolves_an_unqualified_function_like_a_repl_expression(self) -> None:
         session = _open_session()

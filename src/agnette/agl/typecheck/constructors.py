@@ -27,6 +27,7 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     free_type_vars,
     substitute,
+    with_aliases,
 )
 from agnette.agl.syntax.nodes import (
     Call,
@@ -132,6 +133,7 @@ def constructed_template(env: TypeEnvironment, ctor_ref: ConstructorRef) -> Type
     or the member ``ctor_ref.member`` of that template for an alias of an
     enum; only the alias parameters the result mentions quantify it, since
     a parameter it does not mention is neither inferable nor significant.
+    An alias applied to such a parameter does not name the result.
     """
     declaration = env.type_table.get_by_id(
         ctor_ref.owner_decl_node_id
@@ -151,6 +153,14 @@ def constructed_template(env: TypeEnvironment, ctor_ref: ConstructorRef) -> Type
         # declaring it.
         template = env.type_table.enum_member_names(cast(EnumType, template))[ctor_ref.member]
     mentioned = free_type_vars(template)
+    template = with_aliases(
+        template,
+        tuple(
+            ref
+            for ref in template.aliases
+            if all(free_type_vars(arg) <= mentioned for arg in ref.type_args)
+        ),
+    )
     type_params = tuple(param for param in source.type_params if param in mentioned)
     return TypeTemplate(template, type_params)
 

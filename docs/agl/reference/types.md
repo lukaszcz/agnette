@@ -839,6 +839,11 @@ An alias is another name for the type its target denotes, never a new type.
 - **Resolution.** The target is resolved where the alias is declared, through
   that site's own declarations, imports, and `use` declarations, and means that
   wherever the alias is used. Alias chains resolve transitively.
+- **Names.** A type written through an alias is named by the alias wherever a
+  type is named: diagnostics, the REPL, function renderings, and the
+  `source-type` and `target-type` of errors. `let n: Issues = []` has type
+  `Issues`, and `array[Status]` is shown as written. An alias with parameters is
+  shown applied to its arguments. JSON Schemas describe the target.
 - **Errors.** An alias whose target names no type, or that is part of an alias
   cycle, is an error at its declaration whether or not it is used (a cycle at
   the alias declared first).
@@ -909,6 +914,10 @@ alias on the chain to it. With `type P = Point` and `type Q = P`:
   a `Point`, in expressions and patterns;
 - `P::Other(…)` is an error.
 
+A constructor reached through an alias builds a value of the alias's type: with
+`type Q = Point`, `Q(x = 1)` has type `Q`. A member reached through an alias of
+an enum has its own type.
+
 A `use` rename names the type too: after `use lib::{Point as R}`, `R::R(…)` is
 `lib::Point::Point(…)`.
 
@@ -918,7 +927,8 @@ An alias of an applied generic names that applied type and fixes its type
 arguments. With `type B = Box[int]`:
 
 - **Constructor.** `B::B(value = 1)` is `Box[int]::Box(value = 1)`, and
-  `B(value = "s")` or a `B::B(…)` pattern on a `Box[text]` is an error.
+  `B(value = "s")` or a `B::B(…)` pattern on a `Box[text]` is an error. The
+  constructed value has type `B`.
 - **Other paths.** Any other path beneath a bare alias segment reads beneath
   the target's head: `B::helper()` for a static `def Box::helper()` is
   `Box::helper()`, while a written application used as a segment
@@ -936,7 +946,9 @@ Two rules cover aliases with type parameters of their own:
 - **Constructor inference.** A parameterized alias constructor infers only the
   parameters its target mentions; an explicit application still supplies every
   declared one: with `type Tagged[X] = Point`, `Tagged(x = 1)` and
-  `Tagged::[int](x = 1)` both construct a `Point`.
+  `Tagged::[int](x = 1)` both construct a `Point`. An alias with a
+  parameter its target does not mention does not name the value its constructor
+  builds: both have type `Point`.
 
 ### Aliases of enums
 

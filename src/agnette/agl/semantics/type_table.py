@@ -72,7 +72,7 @@ from __future__ import annotations
 
 import enum
 import string
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -92,7 +92,7 @@ from agnette.agl.modules.ids import RESERVED_ID, ModuleId, NominalLabels
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
 from agnette.agl.semantics.types import (
-    BUILTIN_ALIAS_TARGETS,
+    BUILTIN_ALIAS_TYPES,
     BUILTIN_PRELUDE_TYPES,
     EXCEPTION_BASE,
     PATH_TYPE_NAME,
@@ -124,15 +124,17 @@ from agnette.agl.semantics.types import (
     free_type_vars,
     is_assignable,
     is_scalar_json_shaped,
-    iter_type,
+    iter_displayed_types,
     match_nominal_owner_template,
     spell_bounded,
     spell_nominal,
+    spelled_declaration,
     standard_option_type,
     standard_optional_type,
     substitute,
     type_children,
     types_can_unify,
+    with_aliases,
 )
 from agnette.agl.semantics.values import BoolValue, RecordValue, TextValue, Value
 from agnette.agl.zones import ParamZone
@@ -805,6 +807,20 @@ class ExceptionNesting:
     depth: Mapping[DeclId, int]
 
 
+@dataclass(frozen=True, slots=True)
+class AliasDef:
+    """A type alias declaration: what spelling one needs. Its target is the checker's."""
+
+    name: str
+    module_id: ModuleId
+    scope_path: tuple[str, ...]
+    decl_node_id: DeclId
+
+    @property
+    def declaration_key(self) -> DeclKey:
+        return (self.module_id, self.scope_path, self.name)
+
+
 class TypeTable:
     """Mutable registry of ``TypeDef``s keyed by declaration identity (``DeclId``).
 
@@ -832,13 +848,17 @@ class TypeTable:
         # path like ``_name_index``.
         self._traits: dict[DeclId, TraitDef] = {}
         self._trait_name_index: dict[DeclKey, DeclId] = {}
+        # Aliases, apart from the types: keyed by identity, with a name index to the newest
+        # declaration of a name path like ``_name_index``.
+        self._aliases: dict[DeclId, AliasDef] = {}
+        self._alias_name_index: dict[DeclKey, DeclId] = {}
         # Method name -> traits with a self-member or a derived method of that name, current or
         # superseded (reads filter by ownership): selection reads it instead of scanning traits.
         # Derived-method names are pruned on method rewind, so a read names only traits that
         # still have the method; superseded or rewound traits stay and are filtered at read time.
         self._trait_methods_by_name: dict[str, set[DeclId]] = {}
-        # Name path -> the identities of every declaration registered under it, oldest first
-        # (types and traits apart): a superseded declaration's position numbers its label.
+        # Name path -> the identities of every declaration registered under it, oldest first (types
+        # and aliases together, traits apart): a superseded one's position numbers its label.
         self._type_generations: dict[DeclKey, list[DeclId]] = {}
         self._trait_generations: dict[DeclKey, list[DeclId]] = {}
         # Node id of a ``builtin trait`` declaration -> its name path and the host trait whose
@@ -973,6 +993,8 @@ class TypeTable:
         result._orphaned = self._orphaned.copy()
         result._traits = self._traits.copy()
         result._trait_name_index = self._trait_name_index.copy()
+        result._aliases = self._aliases.copy()
+        result._alias_name_index = self._alias_name_index.copy()
         result._trait_methods_by_name = {
             name: ids.copy() for name, ids in self._trait_methods_by_name.items()
         }
@@ -1129,9 +1151,37 @@ class TypeTable:
             )
 
     def _claim_nominal_name(self, key: DeclKey, decl_id: DeclId) -> None:
-        """Give a nominal type its name path, superseding any trait there."""
+        """Give a nominal type its name path, superseding any trait or alias there."""
         self._name_index[key] = decl_id
         self._trait_name_index.pop(key, None)
+        self._alias_name_index.pop(key, None)
+
+    def register_alias(self, alias: AliasDef) -> None:
+        """Register *alias* under its identity, superseding whatever holds its name path."""
+        key = alias.declaration_key
+        if alias.decl_node_id not in self._aliases:
+            self._type_generations.setdefault(key, []).append(alias.decl_node_id)
+        self._aliases[alias.decl_node_id] = alias
+        self._claim_alias_name(key, alias.decl_node_id)
+
+    def _claim_alias_name(self, key: DeclKey, decl_id: DeclId) -> None:
+        self._alias_name_index[key] = decl_id
+        self._name_index.pop(key, None)
+        self._trait_name_index.pop(key, None)
+
+    def alias_defs(self) -> Iterable[AliasDef]:
+        """Every registered alias declaration, current or superseded."""
+        return self._aliases.values()
+
+    def rewind_alias_from(self, previous: TypeTable, key: DeclKey) -> None:
+        """Undo an unpromoted alias registration at *key*, restoring *previous*'s claim."""
+        current = self._alias_name_index.get(key)
+        survivor = previous._alias_name_index.get(key)
+        if current is not None and current != survivor:
+            self._orphaned.add(current)
+            del self._alias_name_index[key]
+        if survivor is not None:
+            self._claim_alias_name(key, survivor)
 
     def _note_inline_member_record(self, typedef: TypeDef) -> None:
         """Index *typedef* by its enum's scope path when it is an inline member record."""
@@ -1183,6 +1233,7 @@ class TypeTable:
             self._trait_generations.setdefault(trait.declaration_key, []).append(trait.decl_node_id)
         self._store_trait(trait)
         self._trait_name_index[trait.declaration_key] = trait.decl_node_id
+        self._alias_name_index.pop(trait.declaration_key, None)
 
     def _store_trait(self, trait: TraitDef) -> None:
         """Store *trait* under its identity and index its methods."""
@@ -1199,6 +1250,7 @@ class TypeTable:
         """
         self._trait_bindings[binding.decl_id] = binding
         self._trait_name_index[binding.key] = RESERVED_TRAIT_IDS[binding.kind]
+        self._alias_name_index.pop(binding.key, None)
         self._install_builtin_trait(binding)
 
     def _install_builtin_trait(self, binding: TraitBinding) -> None:
@@ -1395,9 +1447,9 @@ class TypeTable:
         trait = self.trait_declared_at(decl_id)
         return self._defs[decl_id] if trait is None else trait
 
-    def declaration_by_id(self, decl_id: DeclId) -> TypeDef | TraitDef | None:
-        """Return the type or trait declared as *decl_id*, current or superseded, if registered."""
-        return self._defs.get(decl_id) or self._traits.get(decl_id)
+    def declaration_by_id(self, decl_id: DeclId) -> TypeDef | TraitDef | AliasDef | None:
+        """Return the type, trait or alias declared as *decl_id*, current or superseded."""
+        return self._defs.get(decl_id) or self._traits.get(decl_id) or self._aliases.get(decl_id)
 
     def get_by_id(self, decl_id: DeclId) -> TypeDef | None:
         """Return the registered ``TypeDef`` for *decl_id*, or ``None`` if unregistered.
@@ -1440,7 +1492,7 @@ class TypeTable:
             del self._name_index[key]
         self._invalidate_cache_for(decl_id)
 
-    def is_current(self, declaration: TypeDef | TraitDef) -> bool:
+    def is_current(self, declaration: TypeDef | TraitDef | AliasDef) -> bool:
         """Return whether *declaration*'s identity is the one its name path currently resolves to.
 
         Answers "does this identity currently bear its name path?" via the
@@ -1451,15 +1503,21 @@ class TypeTable:
         what :meth:`get` resolves their shared name path to any more, so
         this returns ``False`` for both.
         """
-        index = self._name_index if isinstance(declaration, TypeDef) else self._trait_name_index
+        match declaration:
+            case TypeDef():
+                index = self._name_index
+            case AliasDef():
+                index = self._alias_name_index
+            case _:
+                index = self._trait_name_index
         return index.get(declaration.declaration_key) == declaration.decl_node_id
 
     def _supersession_label(self, decl_id: DeclId) -> str:
         """Return ``#n`` for a declaration its name path no longer resolves to, else ``""``.
 
-        ``n`` counts the declarations the session kept under that path (of one kind: types or
-        traits), oldest first, so each earlier declaration of a redeclared name spells apart
-        from the current one and from the others; one released after its entry failed
+        ``n`` counts the declarations the session kept under that path (of one kind: types and
+        aliases, or traits), oldest first, so each earlier declaration of a redeclared name spells
+        apart from the current one and from the others; one released after its entry failed
         (:meth:`orphan`) counts for nothing. An identity this table does not declare
         (a host-reserved one) is never superseded.
         """
@@ -1467,7 +1525,7 @@ class TypeTable:
         if declaration is None or self.is_current(declaration):
             return ""
         generations = (
-            self._type_generations if isinstance(declaration, TypeDef) else self._trait_generations
+            self._trait_generations if isinstance(declaration, TraitDef) else self._type_generations
         )
         kept = [
             earlier
@@ -1496,11 +1554,11 @@ class TypeTable:
 
     def is_nameable(self, typ: Type) -> bool:
         """Return whether source can write *typ*: nothing in it is unknown or superseded."""
-        for part in iter_type(typ):
-            if isinstance(part, InferenceVarType):
+        for part in iter_displayed_types(typ):
+            if isinstance(part, InferenceVarType) and not part.aliases:
                 return False
-            if isinstance(part, (RecordType, EnumType, ExceptionType, TraitType)):
-                declaration = self.declaration_by_id(part.decl_id)
+            if (decl_id := spelled_declaration(part)) is not None:
+                declaration = self.declaration_by_id(decl_id)
                 if declaration is not None and not self.is_current(declaration):
                     return False
         return True
@@ -2320,6 +2378,21 @@ class TypeTable:
         """
         return MappingProxyType(self._defs)
 
+    def on_live_builtin(self, typ: Type) -> Type:
+        """Re-point one builtin nominal at the declaration this program selects.
+
+        :meth:`builtin_declaration` is the same selection the host mints from,
+        so a nominal already naming it — and any type that names no builtin
+        declaration at all — is returned unchanged.
+        """
+        if not isinstance(typ, (RecordType, EnumType, ExceptionType)):
+            return typ
+        live = self.builtin_declaration(typ.name)
+        if live is None or live.decl_node_id == typ.decl_id:
+            return typ
+        handle = live.handle(() if isinstance(typ, ExceptionType) else typ.type_args)
+        return with_aliases(handle, typ.aliases)
+
     def builtin_declaration(self, name: str) -> TypeDef | None:
         """Return the live registered ``builtin`` declaration named *name*, if any.
 
@@ -2980,6 +3053,12 @@ class TypeTable:
         declarations = {**self._builtin_declarations, **other._builtin_declarations}
         self._traits.update(other._traits)
         self._trait_name_index.update(other._trait_name_index)
+        for alias_id, alias in other._aliases.items():
+            if alias_id not in self._aliases:
+                self._type_generations.setdefault(alias.declaration_key, []).append(alias_id)
+            self._aliases[alias_id] = alias
+        for name_key, decl_id in other._alias_name_index.items():
+            self._claim_alias_name(name_key, decl_id)
         for name, trait_ids in other._trait_methods_by_name.items():
             self._trait_methods_by_name.setdefault(name, set()).update(trait_ids)
         self._trait_bindings.update(other._trait_bindings)
@@ -3679,7 +3758,7 @@ def parse_classification(target: Type, table: TypeTable) -> CastKind:
 
 
 #: The type of the builtin ``path`` alias, for seeded fields declared with it.
-_PATH_FIELD_TYPE: Type = BUILTIN_ALIAS_TARGETS[PATH_TYPE_NAME]
+_PATH_FIELD_TYPE: Type = BUILTIN_ALIAS_TYPES[PATH_TYPE_NAME]
 
 
 def _standard(fields: tuple[tuple[str, Type], ...]) -> tuple[ParamZone, ...]:

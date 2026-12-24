@@ -2112,8 +2112,8 @@ class _Checker:
                     f"Builtin var '{node.name}' must have type '{key_type!r}', got '{declared!r}'.",
                     span=node.span,
                 )
-        else:
-            key_type = declared
+        # An engine setting's declared type keeps the aliases it is written with.
+        key_type = declared
         self._env.set_binding_type(node.node_id, key_type)
         if node.default is not None:
             default_type = self._check_boundary_expr(node.default, expected=key_type)
@@ -3024,20 +3024,6 @@ class _Checker:
             )
         return selected, sig
 
-    def _live_builtin_nominal(self, typ: Type) -> Type:
-        """Re-point one builtin nominal at the declaration this program selects.
-
-        ``TypeTable.builtin_declaration`` is the same selection the host mints
-        from, so a nominal already naming it — and any type that names no
-        builtin declaration at all — is returned unchanged.
-        """
-        if not isinstance(typ, (RecordType, EnumType, ExceptionType)):
-            return typ
-        live = self._env.type_table.builtin_declaration(typ.name)
-        if live is None or live.decl_node_id == typ.decl_id:
-            return typ
-        return live.handle(() if isinstance(typ, ExceptionType) else typ.type_args)
-
     def _live_builtin_signature(self, template: FunctionType) -> FunctionType:
         """Return *template* with every builtin nominal on this program's contracts.
 
@@ -3050,9 +3036,10 @@ class _Checker:
         """
         return FunctionType(
             params=tuple(
-                transform_type(param, self._live_builtin_nominal) for param in template.params
+                transform_type(param, self._env.type_table.on_live_builtin)
+                for param in template.params
             ),
-            result=transform_type(template.result, self._live_builtin_nominal),
+            result=transform_type(template.result, self._env.type_table.on_live_builtin),
         )
 
     def _builtin_value_template(self, signature: FunctionSignature) -> FunctionType:

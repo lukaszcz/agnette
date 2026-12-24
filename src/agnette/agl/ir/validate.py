@@ -1999,6 +1999,7 @@ def _check_term(term: TypeTerm, arity: int | None, ctx: _Context, *, display: bo
 def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:
     """Deep tier: an extern's result is well formed; its leaves and callables name operands."""
     _check_term(extern.result, len(extern.result_leaves), ctx)
+    _check_term(extern.result_display, len(extern.result_leaves), ctx, display=True)
     for operand in extern.result_leaves:
         if operand is not None and operand >= extern.evidence_count:
             raise InvalidIrError(

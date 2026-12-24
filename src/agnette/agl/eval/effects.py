@@ -375,18 +375,21 @@ class EffectHandlers:
 
     def _expected_return(self, extern: ExternFunctionBody, args: Sequence[Value]) -> ExpectedReturn:
         """Return *extern*'s declared result type, its leaves resolved by the call's evidence."""
-        term = extern.result
+        term, display = extern.result, extern.result_display
         if extern.result_leaves:
-            term = substitute_params(
-                term,
-                tuple(
-                    UnknownTerm()
-                    if operand is None
-                    else cast(DescriptorValue, args[operand]).descriptor.term
-                    for operand in extern.result_leaves
-                ),
+            found = tuple(
+                None if operand is None else cast(DescriptorValue, args[operand]).descriptor
+                for operand in extern.result_leaves
             )
-        return ExpectedReturn(term, self._ctx._program.nominal_shapes, self._ctx._program.nominals)
+            term = substitute_params(
+                term, tuple(UnknownTerm() if d is None else d.term for d in found)
+            )
+            display = substitute_params(
+                display, tuple(UnknownTerm() if d is None else d.display for d in found)
+            )
+        return ExpectedReturn(
+            term, display, self._ctx._program.nominal_shapes, self._ctx._program.nominals
+        )
 
     # ------------------------------------------------------------------
     # Agent call helpers

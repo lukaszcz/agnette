@@ -360,6 +360,7 @@ def test_two_programs_reusing_a_function_id_render_each_views_own_spelling() -> 
                 companion_name="fn",
                 evidence_count=0,
                 result=UnknownTerm(),
+                result_display=UnknownTerm(),
                 result_leaves=(),
             ),
             param_labels=param_labels,

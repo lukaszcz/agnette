@@ -304,6 +304,7 @@ class ExternFunctionBody:
                           is never loaded or called indirectly.
     ``result``          — the declared return type, with its type-variable leaves numbered in
                           order of first occurrence; the self-validation return check reads it.
+    ``result_display``  — the display term of ``result``, which names a mismatch.
     ``result_leaves``   — per leaf of ``result``, the index of the evidence operand whose
                           descriptor resolves it, or ``None`` when no evidence names the
                           variable (the leaf then accepts any value).
@@ -314,6 +315,7 @@ class ExternFunctionBody:
     companion_name: str
     evidence_count: int
     result: TypeTerm
+    result_display: TypeTerm
     result_leaves: tuple[int | None, ...]
     callables: tuple[EvidenceCallable, ...] = ()
 

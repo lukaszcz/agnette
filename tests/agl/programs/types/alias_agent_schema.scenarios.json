@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "same_schema_under_the_alias_name",
+      "expect": {
+        "stdout": "true\ntrue\nOption::Some(value = \"Summary\")\nOption::Some(value = \"Report\")\n"
+      }
+    }
+  ]
+}

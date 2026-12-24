@@ -1,0 +1,17 @@
+# An alias names the target type of an agent request and leaves its schema as the target's.
+
+type Id = int
+record Item
+  id: Id
+type Items = array[Item]
+record Report
+  items: Items
+type Summary = Report
+
+program def main() -> unit =
+  let aliased = ask-request::[Summary]("x")
+  let plain = ask-request::[Report]("x")
+  print(aliased.json-schema == plain.json-schema)
+  print(aliased.format-instructions == plain.format-instructions)
+  print aliased.target-type
+  print plain.target-type

@@ -622,8 +622,9 @@ A fallible `as` cast found a value not conforming to the target type
 ([Casts and convertibility](types.md#casts-and-convertibility)), including a
 failed enum-to-member downcast, an overlapping-enum cast whose member is
 absent from the target, and an exception downcast whose value's runtime type
-is not the target or a descendant of it. `as?` never raises: it yields `None`
-where `as` would raise. A cast from `text` to a structured target
+is not the target or a descendant of it. `source-type` and `target-type` name a
+type written through an [alias](types.md#type-aliases) by the alias. `as?` never
+raises: it yields `None` where `as` would raise. A cast from `text` to a structured target
 [parses](types.md#parsing-values) the text, so a lone surrogate escape in it
 fails the cast.
 

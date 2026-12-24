@@ -29,7 +29,7 @@ class _Untouchable(list[Value]):
 
 
 def _check(value: Value, term: TypeTerm) -> None:
-    check_return(value, ExpectedReturn(term, {}, {}))
+    check_return(value, ExpectedReturn(term, term, {}, {}))
 
 
 def test_an_array_of_an_unknown_type_is_not_read() -> None:
