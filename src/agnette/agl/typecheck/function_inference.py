@@ -12,11 +12,10 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING, NamedTuple, cast
 
-from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import DeclarationKey
 from agnette.agl.semantics.persistent import PersistentDict
-from agnette.agl.semantics.traits import ConstraintSpec, entailed_entries
+from agnette.agl.semantics.traits import ConstraintSpec, entailed_entries, on_the_variable
 from agnette.agl.semantics.type_table import (
     MethodDef,
     NominalOwner,
@@ -1001,33 +1000,29 @@ def first_redundant_entry(
     )
 
 
-def _on_the_variable(application: TraitType, table: TypeTable) -> TraitType:
-    """Constrain the variable itself where a ``Decodable`` entry names it through an alias.
+def _written_entries(
+    env: TypeEnvironment, constraints: Sequence[Constraint], type_vars: frozenset[str]
+) -> tuple[ConstraintSpec, ...]:
+    applications = env.resolve_trait_applications(
+        (constraint.trait for constraint in constraints), type_vars=type_vars
+    )
+    return tuple(
+        ConstraintSpec(application, constraint.name)
+        for application, constraint in zip(applications, constraints, strict=True)
+    )
 
-    Its evidence describes the type under the name the caller uses for it.
-    """
-    argument = application.type_args[0]
-    if table.builtin_trait_kind(application) is not BuiltinTrait.DECODABLE or not isinstance(
-        argument, TypeVarType
-    ):
-        return application
-    return replace(application, type_args=(TypeVarType(argument.name),))
+
+def _on_the_variables(
+    specs: tuple[ConstraintSpec, ...], table: TypeTable
+) -> tuple[ConstraintSpec, ...]:
+    return tuple(replace(spec, trait=on_the_variable(spec.trait, table)) for spec in specs)
 
 
 def resolve_constraint_entries(
     env: TypeEnvironment, constraints: Sequence[Constraint], type_vars: frozenset[str]
 ) -> tuple[ConstraintSpec, ...]:
     """Resolve the written entries in order, rejecting duplicate applications."""
-    applications = (
-        _on_the_variable(application, env.type_table)
-        for application in env.resolve_trait_applications(
-            (constraint.trait for constraint in constraints), type_vars=type_vars
-        )
-    )
-    return tuple(
-        ConstraintSpec(application, constraint.name)
-        for application, constraint in zip(applications, constraints, strict=True)
-    )
+    return _on_the_variables(_written_entries(env, constraints, type_vars), env.type_table)
 
 
 def resolve_constraints(
@@ -1042,7 +1037,7 @@ def resolve_constraints(
     Reject duplicate resolved applications and entries entailed by another entry,
     including implicit ones (for instance ``Eq[K]`` beside ``Hashable[K]``).
     """
-    declared = resolve_constraint_entries(env, constraints, type_vars)
+    declared = _written_entries(env, constraints, type_vars)
     implicit_traits = {spec.trait for spec in implicit}
     for constraint, spec in zip(constraints, declared, strict=True):
         if spec.trait in implicit_traits and not env.type_table.is_implied(spec.trait.decl_id):
@@ -1059,7 +1054,7 @@ def resolve_constraints(
             f"'{specs[entailing].trait!r}' entails it.",
             span=constraints[entailed - len(implicit)].span,
         )
-    return specs
+    return _on_the_variables(specs, env.type_table)
 
 
 def resolve_function_header(

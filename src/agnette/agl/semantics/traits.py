@@ -40,7 +40,7 @@ through the standard library's declaration.
 from __future__ import annotations
 
 import enum
-from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -148,7 +148,9 @@ def _supertraits(
     )
 
 
-type _Requirements = dict[str, set[Type]]
+#: The types each parameter may stand for, keyed so that those differing in aliases are kept
+#: apart where aliases decide which paths provide a goal.
+type _Requirements = dict[str, dict[Type | InternedTypeId, Type]]
 
 
 def _union_requirements(alternatives: Iterator[_Requirements]) -> _Requirements | None:
@@ -169,6 +171,7 @@ def _pull_back_arguments(
     patterns: tuple[Type, ...],
     allowed: _Requirements,
     target_params: tuple[str, ...],
+    key: Callable[[Type], Type | InternedTypeId],
     *,
     unknowns: bool,
 ) -> _Requirements | None:
@@ -178,8 +181,8 @@ def _pull_back_arguments(
         if (values := allowed.get(name)) is None:
             continue
         choices = _union_requirements(
-            {param: {typ} for param, typ in match.bindings}
-            for value in values
+            {param: {key(typ): typ} for param, typ in match.bindings}
+            for value in values.values()
             if (
                 match := match_type_template(
                     pattern, value, params, require_all_bound=False, allow_unknown_actual=unknowns
@@ -194,7 +197,11 @@ def _pull_back_arguments(
                 # Two different partial types can unify; either alone is a necessary condition.
                 required.setdefault(param, options)
             else:
-                intersection = required.get(param, options) & options
+                # Structurally: each side is necessary, whatever aliases the other names.
+                structures = set(options.values())
+                intersection = {
+                    k: typ for k, typ in required.get(param, options).items() if typ in structures
+                }
                 if not intersection:
                     return None
                 required[param] = intersection
@@ -237,6 +244,10 @@ def _supertrait_requirements[R](
     return requirements
 
 
+def _itself(typ: Type) -> Type:
+    return typ
+
+
 def _argument_filter(
     target: DeclId,
     target_prefix: tuple[Type, ...],
@@ -244,8 +255,14 @@ def _argument_filter(
     relevant: set[DeclId] | None = None,
     *,
     unknowns: bool = False,
+    aliases: bool = False,
 ) -> Callable[[DeclId, Iterable[tuple[str, Type]]], bool]:
-    """Prune paths with per-argument requirements; check correlations at the target."""
+    """Prune paths with per-argument requirements; check correlations at the target.
+
+    With *aliases*, an argument must also be a required type with some aliases expanded.
+    """
+    pool = TypePool()
+    key: Callable[[Type], Type | InternedTypeId] = pool.exact_key if aliases else _itself
 
     def combine(
         definition: TraitDef, edges: list[tuple[TraitType, _Requirements]]
@@ -259,6 +276,7 @@ def _argument_filter(
                     edge.type_args,
                     allowed,
                     definitions[edge.decl_id].type_params,
+                    key,
                     unknowns=unknowns,
                 )
             )
@@ -266,7 +284,7 @@ def _argument_filter(
         )
 
     at_target = {
-        name: {arg}
+        name: {key(arg): arg}
         for name, arg in zip(definitions[target].type_params, target_prefix, strict=False)
     }
     requirements = _supertrait_requirements(target, at_target, definitions, relevant, combine)
@@ -274,11 +292,13 @@ def _argument_filter(
     def can_reach(decl_id: DeclId, arguments: Iterable[tuple[str, Type]]) -> bool:
         required = requirements(decl_id)
         return required is not None and all(
-            name not in required
-            or arg in required[name]
-            or (unknowns and any(types_can_unify(arg, value) for value in required[name]))
-            for name, arg in arguments
+            name not in required or allows(required[name].values(), arg) for name, arg in arguments
         )
+
+    def allows(values: Collection[Type], arg: Type) -> bool:
+        if aliases:
+            return any(expands_to(value, arg) for value in values)
+        return arg in values or (unknowns and any(types_can_unify(arg, v) for v in values))
 
     return can_reach
 
@@ -329,14 +349,22 @@ def _reachable_subtraits(
     return set(reachable_from(targets, lambda decl_id: subtraits.get(decl_id, ())))
 
 
+def on_the_variable(application: TraitType, table: TypeTable) -> TraitType:
+    """Constrain the variable itself where a ``Decodable`` entry names it through an alias.
+
+    Its evidence then describes the type under the name the caller uses for it.
+    """
+    if table.builtin_trait_kind(application) is BuiltinTrait.DECODABLE:
+        argument = application.type_args[0]
+        if isinstance(argument, TypeVarType):
+            return replace(application, type_args=(TypeVarType(argument.name),))
+    return application
+
+
 def _ignores_aliases(goal: TraitType, table: TypeTable) -> bool:
     """Whether *goal*'s trait is derived from structure alone: one accepting no instances."""
     kind = table.builtin_trait_kind(goal)
     return kind is not None and not kind.accepts_instances
-
-
-def _any_application(application: TraitType) -> bool:
-    return True
 
 
 def _expands(source: tuple[Type, ...], expansion: tuple[Type, ...]) -> bool:
@@ -350,23 +378,30 @@ def _closure(
     targets: set[DeclId] | TraitType,
     relevant: set[DeclId],
     accepts: Callable[[TraitType], bool] | None = None,
+    *,
+    ignore_aliases: bool = False,
 ) -> tuple[Given, ...]:
     """Return up to two paths per application, targeting declarations or a goal.
 
     A goal is targeted by the applications structurally equal to it that *accepts* takes,
-    by default those equal to it.
+    by default those equal to it, or all of them with *ignore_aliases*. An accepted
+    application is the goal with none, some or all of its aliases expanded, unless they are
+    ignored, so paths reaching any other are pruned. Elsewhere applications differing in
+    aliases alone count as one.
     """
     if given.trait.decl_id not in relevant:
         return ()
     exact = targets if isinstance(targets, TraitType) else None
     target_ids = {targets.decl_id} if isinstance(targets, TraitType) else targets
-    if accepts is None and exact is not None:
+    if accepts is None and exact is not None and not ignore_aliases:
         accepts = exact.__eq__
+    # Telling alias variants apart without pruning them would walk exponentially many.
+    aliases = exact is not None and not ignore_aliases
     pool = TypePool()
     found: list[Given] = []
     counts: dict[tuple[DeclId, tuple[Type | InternedTypeId, ...]], int] = {}
     can_reach = (
-        _argument_filter(exact.decl_id, exact.type_args, definitions, relevant)
+        _argument_filter(exact.decl_id, exact.type_args, definitions, relevant, aliases=aliases)
         if exact is not None
         else None
     )
@@ -407,7 +442,7 @@ def _closure(
         args = application.type_args
         if indices is not None:
             args = tuple(args[i] for i in indices)
-        key = application.decl_id, tuple(map(pool.exact_key, args))
+        key = application.decl_id, tuple(map(pool.exact_key, args)) if aliases else args
         count = counts.get(key, 0)
         if count == 2:
             continue
@@ -444,13 +479,14 @@ def entailed_entries(
         for index in targets:
             goal = constraints[index].trait
             ignoring = _ignores_aliases(goal, table)
-            accepts = _any_application if ignoring else None
             # Entries on one derived trait may differ in aliases alone.
             for source in (*sources, decl_id) if ignoring else sources:
                 for entry in entries.get(source, ()):
                     given = Given(constraints[entry].trait, entry)
                     if entry != index:
-                        for _ in _closure(given, definitions, goal, relevant, accepts):
+                        for _ in _closure(
+                            given, definitions, goal, relevant, ignore_aliases=ignoring
+                        ):
                             pairs.append((entry, index))
     return tuple((index, entry) for entry, index in sorted(pairs))
 
@@ -628,7 +664,7 @@ def _providing(goal: TraitType, givens: Givens, table: TypeTable) -> tuple[Given
     return tuple(
         match
         for given in givens.entries
-        for match in _closure(given, definitions, goal, relevant, accepts)
+        for match in _closure(given, definitions, goal, relevant, accepts, ignore_aliases=ignoring)
     )
 
 
@@ -749,7 +785,9 @@ def _best_candidate(
     if all(_expands(least[0][0], arguments) for arguments, _ in least):
         if provided and (table.builtin_trait_kind(goal) is not None or len(provided) == 1):
             return Solved(min(provided, key=_given_order))
-        if not provided and len(instances) == 1:
+        if provided:
+            instances = []  # They lose to givens needing as much.
+        elif len(instances) == 1:
             return instances[0]
     return Unsolved(
         GoalFailure.AMBIGUOUS,
@@ -797,7 +835,9 @@ def _given_covers_receiver(
 ) -> bool:
     """Find a compatible given, expanding only relevant receiver argument specializations."""
     definitions = table.traits_by_id()
-    can_reach = _argument_filter(target, (receiver,), definitions, unknowns=unknowns)
+    can_reach = _argument_filter(
+        target, (receiver,), definitions, unknowns=unknowns, aliases=not unknowns
+    )
     needed = _argument_dependencies(target, (0,), definitions)
     seen: set[tuple[DeclId, tuple[Type | InternedTypeId, ...]]] = set()
     pool = TypePool()
@@ -826,7 +866,7 @@ def _given_covers_receiver(
             pending.pop()
             continue
         decl_id, args, indices = item
-        key = decl_id, tuple(map(pool.exact_key, args))
+        key = decl_id, args if unknowns else tuple(map(pool.exact_key, args))
         if key in seen:
             continue
         seen.add(key)
@@ -835,9 +875,7 @@ def _given_covers_receiver(
         if not can_reach(decl_id, subst.items()):
             continue
         if decl_id == target:
-            if unknowns or expands_to(receiver, args[0]):
-                return True
-            continue
+            return True
         pending.append(edges(decl_id, subst))
     return False
 

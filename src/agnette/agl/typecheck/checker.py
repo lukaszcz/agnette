@@ -3444,7 +3444,7 @@ class _Checker:
             )
         engine = self._active_inference_engine()
         taken = self._current_type_vars.union(
-            *(free_type_vars(engine.zonk(arg)) for arg in variables.values())
+            *(free_type_vars(engine.zonk(arg), alias_args=True) for arg in variables.values())
         )
         skolems = {name: TypeVarType(fresh_type_var(name, taken)) for name in scheme.type_params}
         instance = {**variables, **skolems}
@@ -3478,7 +3478,9 @@ class _Checker:
                     ),
                 )
                 raise
-        if any(rigid & free_type_vars(engine.zonk(arg)) for arg in variables.values()):
+        if any(
+            rigid & free_type_vars(engine.zonk(arg), alias_args=True) for arg in variables.values()
+        ):
             raise AglTypeError(
                 f"A type parameter of member '{subject}' escapes into the type arguments of "
                 f"{error_subject}.",

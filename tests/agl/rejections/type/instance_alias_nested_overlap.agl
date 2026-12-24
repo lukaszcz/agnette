@@ -1,0 +1,14 @@
+type Tagged[T, G] = T
+type Metres = int
+
+trait Label[A]
+  def label(self) -> text
+
+instance[T] Label[Tagged[T, Metres]]
+  def label(self) = "metres"
+
+instance Label[Tagged[Tagged[int, Metres], Metres]]
+  def label(self) = "metres twice"
+
+program def main() -> unit =
+  print("unreachable")

@@ -1,0 +1,16 @@
+# A trait argument written through a phantom alias, on a trait with a polymorphic member.
+type Ph[T] = int
+
+trait Other[A]
+  def o(self) -> text
+
+trait Cap[A]
+  def m[U](self, x: U) -> Other[A]
+
+type CapU[U] = Cap[Ph[U]]
+
+def build(o: Other[Ph[text]]) -> Cap[Ph[text]] = CapU::[text](m = fn(s, x) => o)
+
+program def main() -> unit =
+  let o: Other[Ph[text]] = Other(o = fn(s) => "other")
+  print(build(o).m(0, 1).o(0))

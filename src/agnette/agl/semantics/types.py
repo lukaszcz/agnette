@@ -1274,9 +1274,16 @@ def expanded_spelling(t: Type) -> str:
 # ---------------------------------------------------------------------------
 
 
-def free_type_vars(t: Type) -> frozenset[str]:
-    """Collect free rigid source type-variable names in *t*."""
-    return frozenset(node.name for node in iter_distinct_types(t) if isinstance(node, TypeVarType))
+def free_type_vars(t: Type, *, alias_args: bool = False) -> frozenset[str]:
+    """Collect free rigid source type-variable names in *t*.
+
+    With *alias_args*, also those only the arguments of its aliases mention.
+    """
+    return frozenset(
+        node.name
+        for node in iter_distinct_types(t, alias_args=alias_args)
+        if isinstance(node, TypeVarType)
+    )
 
 
 def fresh_type_var(name: str, taken: Collection[str]) -> str:

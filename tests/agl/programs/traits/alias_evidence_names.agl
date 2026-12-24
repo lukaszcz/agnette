@@ -28,6 +28,24 @@ def declared-through-alias[T]{Decodable[Id[T]]}(source: json) -> text =
     "ok"
   catch CastError as error => error.target-type
 
+# A constraint a supertrait adds names the variable too.
+trait Described[A] extends Decodable[Id[A]]
+
+instance Described[int]
+
+def through-supertrait[T]{Described[T]}(source: json) -> text =
+  try
+    let parsed = source as T
+    "ok"
+  catch CastError as error => error.target-type
+
+# A member restates its constraint under either name.
+trait Parsed[A]
+  def parsed[U]{Decodable[A]}(self, spare: U, source: json) -> text
+
+instance[T] Parsed[Id[T]]
+  def parsed[U]{Decodable[Id[T]]}(self, spare, source) = "slot"
+
 program def main() -> unit =
   let bad: json = "x"
   let count: Box[Count] = Box(item = 1)
@@ -36,3 +54,6 @@ program def main() -> unit =
   print(total.read(bad))
   print(through-alias::[Count](bad))
   print(declared-through-alias::[Total](bad))
+  print(through-supertrait::[int](bad))
+  let slot: Id[int] = 1
+  print(slot.parsed(true, bad))

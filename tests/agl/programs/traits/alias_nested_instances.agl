@@ -1,0 +1,25 @@
+# A parameterised alias nested in itself: the run whose alias arguments match is found.
+type Tagged[T, G] = T
+type Metres = int
+type Seconds = int
+
+trait Label[A]
+  def label(self) -> text
+
+instance[T] Label[Tagged[T, Metres]]
+  def label(self) = "metres"
+
+# Its head differs from the generic one in the outer argument: the two do not overlap.
+instance Label[Tagged[Tagged[decimal, Metres], Seconds]]
+  def label(self) = "metres per second"
+
+def labelled[T]{Label[T]}(x: T) -> text = x.label()
+
+program def main() -> unit =
+  let timed: Tagged[Tagged[int, Metres], Seconds] = 1
+  let twice: Tagged[Tagged[Tagged[int, Metres], Seconds], Seconds] = 2
+  let exact: Tagged[Tagged[decimal, Metres], Seconds] = 1.5
+  print(Label::label(timed))
+  print(timed.label())
+  print(labelled(twice))
+  print(exact.label())

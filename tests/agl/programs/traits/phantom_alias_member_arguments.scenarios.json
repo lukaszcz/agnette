@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "a_phantom_alias_argument_stays_apart_from_a_member_parameter",
+     "expect": {"stdout": "other\n"}}
+  ]
+}

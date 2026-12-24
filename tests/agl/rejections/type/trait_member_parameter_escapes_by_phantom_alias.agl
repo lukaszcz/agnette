@@ -1,0 +1,11 @@
+# A member's type parameter only an alias argument mentions escapes too.
+type Ph[T] = int
+
+trait Make[A]
+  def make[U](self, x: U) -> A
+
+def one[V](s: Ph[V], x: V) -> Ph[V] = 1
+
+program def main() -> unit =
+  let m = Make(make = one)
+  print("unreachable")

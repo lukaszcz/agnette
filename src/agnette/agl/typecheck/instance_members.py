@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from agnette.agl.semantics.traits import InheritedMemberIndex
+from agnette.agl.semantics.traits import InheritedMemberIndex, on_the_variable
 from agnette.agl.semantics.type_table import (
     InstanceDef,
     TraitDef,
@@ -112,7 +112,7 @@ def _member_signature(
     constraints = resolve_constraint_entries(env, node.constraints, rigid)
     expected = tuple(spec.trait for spec in scheme.constraints[1:])
     if tuple(spec.trait for spec in constraints) != tuple(
-        substitute(trait, substitution) for trait in expected
+        on_the_variable(substitute(trait, substitution), env.type_table) for trait in expected
     ):
         raise AglTypeError(
             f"The constraints of the {where} must be those of the trait member, "

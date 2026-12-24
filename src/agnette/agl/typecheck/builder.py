@@ -60,7 +60,7 @@ from agnette.agl.ir.reserved_nominals import RESERVED_ALIAS_IDS
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.scope.symbols import RESERVED_BUILTIN_TYPE_NAMES, AttributeFacts, field_facts
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
-from agnette.agl.semantics.traits import supertrait_cycle
+from agnette.agl.semantics.traits import on_the_variable, supertrait_cycle
 from agnette.agl.semantics.type_table import (
     DeclId,
     TraitBinding,
@@ -500,7 +500,12 @@ class _TypeBuilder:
             return
         shell = table.trait_named((self._module_id, scope_names(item.scope_path), item.name))
         assert shell is not None
-        self._env.register_trait(replace(shell, supertraits=supertraits))
+        self._env.register_trait(
+            replace(
+                shell,
+                supertraits=tuple(on_the_variable(parent, table) for parent in supertraits),
+            )
+        )
 
     def inline_member_ids(self) -> frozenset[int]:
         """The declaration ids of this module's inline enum members."""

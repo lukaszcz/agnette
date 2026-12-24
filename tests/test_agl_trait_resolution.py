@@ -342,6 +342,31 @@ class TestGivens:
         source.append(f"def forward[{params}]{{T{levels}[{params}]}}() -> unit = need::[{goal}]()")
         resolve_and_check_entry("\n".join(source) + "\n")
 
+    @pytest.mark.parametrize(
+        "lookup", ["need::[{type}]()", "value.below()"], ids=["goal", "selection"]
+    )
+    def test_lookup_prunes_supertraits_differing_in_aliases(self, lookup: str) -> None:
+        # Every path reaches another alias chain, and only one the chain asked for. The suite
+        # CPU budget guards against walking them all.
+        levels = 20
+        spelled = "P[" * levels + "A" + "]" * levels
+        source = [
+            "type P[T] = T\ntype Q[T] = T\ntrait Base[A]",
+            "def Base::below(self) -> unit = ()",
+            "trait L0[A] extends Base[A]\ntrait R0[A] extends Base[A]",
+        ]
+        source.extend(
+            f"trait {side}{i}[A] extends L{i - 1}[P[A]], R{i - 1}[Q[A]]"
+            for i in range(1, levels + 1)
+            for side in ("L", "R")
+        )
+        source.append("def need[A]{Base[A]}() -> unit = ()")
+        source.append(
+            f"def forward[A]{{L{levels}[A]}}(value: {spelled}) -> unit = "
+            + lookup.format(type=spelled)
+        )
+        resolve_and_check_entry("\n".join(source) + "\n")
+
     def test_exact_lookup_checks_argument_combinations_on_each_path(self) -> None:
         table = TypeTable()
         params = ("A", "B")

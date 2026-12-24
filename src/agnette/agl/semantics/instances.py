@@ -11,7 +11,7 @@ expanded (:func:`~agnette.agl.semantics.types.expands_to`).
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import starmap
 
@@ -114,18 +114,27 @@ def heads_equivalent(
     )
 
 
-def _behind(chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]) -> int | None:
-    """How many of *aliases* lead up to and include the first run naming those of *chain*."""
+def _runs(
+    chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]
+) -> Iterator[tuple[int, list[tuple[Type, Type]]]]:
+    """Find the runs of *aliases* naming those of *chain*, outermost first.
+
+    Yield how many of *aliases* lead up to and include each, with its alias arguments paired.
+    An empty *chain* is the one run before them all.
+    """
     wanted = tuple(map(alias_declaration, chain))
     found = tuple(map(alias_declaration, aliases))
-    return next(
-        (
-            start + len(wanted)
-            for start in range(len(found) - len(wanted) + 1)
-            if found[start : start + len(wanted)] == wanted
-        ),
-        None,
-    )
+    for start in range(len(found) - len(wanted) + 1 if wanted else 1):
+        end = start + len(wanted)
+        if found[start:end] == wanted:
+            yield (
+                end,
+                [
+                    pair
+                    for written, met in zip(chain, aliases[start:end])
+                    for pair in zip(written.type_args, met.type_args)
+                ],
+            )
 
 
 def _match(
@@ -138,17 +147,31 @@ def _match(
     """
     bindings: dict[str, Type] = {}
 
+    def meet(name: str, bound: Type) -> bool:
+        previous = bindings.setdefault(name, bound)
+        if previous != bound:
+            return False
+        bindings[name] = join_aliases(previous, bound)
+        return True
+
+    def expanded(pairs: Iterable[tuple[Type, Type]]) -> bool:
+        return all(expands_to(actual, substitute(pattern, bindings)) for pattern, actual in pairs)
+
     def bind(pattern: Type, actual: Type) -> bool:
         if isinstance(pattern, TypeVarType) and pattern.name in parameters:
-            depth = _behind(pattern.aliases, actual.aliases)
-            if depth is None:
-                return False
-            bound = with_aliases(actual, actual.aliases[depth:])
-            previous = bindings.setdefault(pattern.name, bound)
-            if previous != bound:
-                return False
-            bindings[pattern.name] = join_aliases(previous, bound)
-            return True
+            # A run of the aliases the parameter is written through applies only with its
+            # arguments, so a later one may match where an earlier one does not.
+            for depth, arguments in _runs(pattern.aliases, actual.aliases):
+                saved = dict(bindings)
+                if (
+                    all(starmap(bind, arguments))
+                    and expanded(arguments)
+                    and meet(pattern.name, with_aliases(actual, actual.aliases[depth:]))
+                ):
+                    return True
+                bindings.clear()
+                bindings.update(saved)
+            return False
         pairs = child_pairs(pattern, actual)
         if pairs is None:
             return False
@@ -157,13 +180,8 @@ def _match(
                 pairs.extend(zip(written.type_args, met.type_args))
         return all(starmap(bind, pairs))
 
-    if not all(map(bind, patterns, actuals)):
-        return None
     # A join may leave fewer aliases than one occurrence wrote: check the instantiation.
-    if not all(
-        expands_to(actual, substitute(pattern, bindings))
-        for pattern, actual in zip(patterns, actuals)
-    ):
+    if not all(map(bind, patterns, actuals)) or not expanded(zip(patterns, actuals)):
         return None
     return bindings
 
@@ -171,15 +189,13 @@ def _match(
 def match_head(
     head: TraitType, parameters: Collection[str], goal: TraitType
 ) -> dict[str, Type] | None:
-    """Return what *parameters* stand for when *head* applies to the trait application *goal*.
+    """Return what *parameters* stand for when *head* applies to *goal*, of the same trait.
 
     One-way matching: a variable of *goal* is a constant, equal only to itself, so
     ``Show[A]`` for a rigid ``A`` matches ``instance[B] Show[B]`` but not ``Show[int]``.
     The instantiated head is *goal* with none, some or all of its aliases expanded; an
     alias of the whole application is ignored.
     """
-    if child_pairs(head, goal) is None:
-        return None
     return _match(head.type_args, goal.type_args, parameters)
 
 

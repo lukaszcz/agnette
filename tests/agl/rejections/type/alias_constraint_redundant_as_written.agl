@@ -1,0 +1,7 @@
+# The redundant entry and the one entailing it are named as written.
+type Id[T] = T
+
+def both[T]{Decodable[T], Decodable[Id[T]]}(s: text) -> T = s as T
+
+program def main() -> unit =
+  print("unreachable")

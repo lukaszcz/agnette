@@ -1,0 +1,15 @@
+# An instance losing to two equally expanded givens is no part of the ambiguity.
+trait Tr[A]
+  def tr(self) -> text
+
+trait SubA[A] extends Tr[A]
+
+trait SubB[A] extends Tr[A]
+
+instance[T] Tr[array[T]]
+  def tr(self) = "array"
+
+def both[T]{SubA[array[T]], SubB[array[T]]}(xs: array[T]) -> text = Tr::tr(xs)
+
+program def main() -> unit =
+  print("unreachable")

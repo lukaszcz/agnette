@@ -777,8 +777,7 @@ def test_an_instance_for_an_alias_leaves_the_one_for_its_target() -> None:
     assert s.eval_entry("Show::show(n)").value == TextValue("n1")
     assert s.eval_entry("Show::show(2)").value == TextValue("i2")
 
-    # One for the same alias supersedes it, however the head spells the alias.
-    assert s.eval_entry("type Same[T] = T").ok
+    # A later one for the same alias supersedes it.
     replaced = s.eval_entry('instance Show[Num]\n  def show(x) = "m%{x}"')
     assert replaced.ok, replaced.diagnostics
     assert s.eval_entry("Show::show(n)").value == TextValue("m1")
