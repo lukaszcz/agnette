@@ -391,7 +391,7 @@ def test_standard_library_declares_every_public_builtin() -> None:
     assert records | enums | exceptions == (
         set(BUILTIN_PRELUDE_TYPES) - set(COMPATIBILITY_PRELUDE_TYPE_NAMES)
         | set(BUILTIN_EXCEPTIONS)
-        | {OPTION_TEXT_TYPE.name, "Optional"}
+        | {OPTION_TEXT_TYPE.name, "Optional", "ParseOrigin"}
     )
     assert exceptions == set(BUILTIN_EXCEPTIONS) | {"SessionError"}
     assert functions == set(BUILTIN_CALL_NAMES) | set(NON_RESERVED_BUILTIN_CALL_NAMES)

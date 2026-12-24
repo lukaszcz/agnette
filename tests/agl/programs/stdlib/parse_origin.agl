@@ -1,0 +1,16 @@
+# Every text origin is built and matched by name, imported from its module.
+import std/value::ParseOrigin
+
+def describe(origin: ParseOrigin) -> text =
+  case origin of
+    | ParseOrigin::Argument => "argument"
+    | ParseOrigin::Environment => "environment"
+    | ParseOrigin::Config(dir) => "config in %{dir}"
+    | ParseOrigin::Program => "program"
+
+program def main(dir: text) -> unit =
+  print(describe(ParseOrigin::Argument))
+  print(describe(ParseOrigin::Environment))
+  print(describe(ParseOrigin::Config(dir)))
+  print(describe(ParseOrigin::Program))
+  print(ParseOrigin::Config(dir = dir) == ParseOrigin::Config(dir))

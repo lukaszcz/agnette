@@ -92,8 +92,10 @@ from agnette.agl.modules.ids import RESERVED_ID, ModuleId, NominalLabels
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
 from agnette.agl.semantics.types import (
+    BUILTIN_ALIAS_TARGETS,
     BUILTIN_PRELUDE_TYPES,
     EXCEPTION_BASE,
+    PATH_TYPE_NAME,
     ArrayType,
     BoolType,
     BottomType,
@@ -3573,15 +3575,17 @@ def parse_classification(target: Type, table: TypeTable) -> CastKind:
 # ---------------------------------------------------------------------------
 # Prelude type shapes — the single source of truth for built-in nominal types
 #
-# These ``TypeDef`` literals are the canonical shapes for AgL's built-in
-# prelude types (``ExecResult``, ``Agent``, ``OutputContract``,
-# ``OutputContractOption``, ``AgentRequest``, ``SessionTransport``, ``Session``,
-# ``SessionStats``, ``SessionError``, ``Sandbox``, ``AgentSandbox``) and the
-# generic ``Option`` template.  ``create_seeded_type_table``, the scope resolver's builtin
-# constructor-candidate seeding, ``TypeEnvironment`` init seeding, and builtin
-# shape validation in the type builder all read these same literals — there
-# is exactly one definition of each prelude shape.
+# These ``TypeDef`` literals are the canonical shapes of AgL's built-in prelude
+# types and of the standard-library enums whose values the host builds.
+# ``create_seeded_type_table``, the scope resolver's builtin constructor-candidate
+# seeding, ``TypeEnvironment`` init seeding, and builtin shape validation in the
+# type builder all read these same literals — there is exactly one definition of
+# each shape.
 # ---------------------------------------------------------------------------
+
+
+#: The type of the builtin ``path`` alias, for seeded fields declared with it.
+_PATH_FIELD_TYPE: Type = BUILTIN_ALIAS_TARGETS[PATH_TYPE_NAME]
 
 
 def _standard(fields: tuple[tuple[str, Type], ...]) -> tuple[ParamZone, ...]:
@@ -3757,6 +3761,16 @@ _OPTIONAL_DEF = TypeDef(
     ),
 )
 
+_PARSE_ORIGIN_DEF, _PARSE_ORIGIN_MEMBER_DEFS = _builtin_enum_defs(
+    "ParseOrigin",
+    (
+        ("Argument", ()),
+        ("Environment", ()),
+        ("Config", (("dir", _PATH_FIELD_TYPE),)),
+        ("Program", ()),
+    ),
+)
+
 
 def _with_reserved_ids(defs: Mapping[str, TypeDef]) -> Mapping[str, TypeDef]:
     """Stamp each canonical entry with the reserved identity its own key names.
@@ -3914,7 +3928,7 @@ _PRELUDE_SHAPES: Mapping[str, TypeDef] = {
             _fields := (
                 ("memory", standard_optional_type(TextType())),
                 ("swap", standard_optional_type(TextType())),
-                ("settings", standard_option_type(TextType())),
+                ("settings", standard_option_type(_PATH_FIELD_TYPE)),
                 ("patch", BoolType()),
             )
         ),
@@ -3933,6 +3947,7 @@ BUILTIN_PRELUDE_TYPE_DEFS: Mapping[str, TypeDef] = _with_reserved_ids(_PRELUDE_S
 # ``Option`` handles.
 OPTION_TYPE_DEF = replace(_OPTION_DEF, decl_node_id=_reserved_id("Option"))
 OPTIONAL_TYPE_DEF = replace(_OPTIONAL_DEF, decl_node_id=_reserved_id("Optional"))
+PARSE_ORIGIN_TYPE_DEF = replace(_PARSE_ORIGIN_DEF, decl_node_id=_reserved_id("ParseOrigin"))
 BUILTIN_PRELUDE_MEMBER_TYPE_DEFS: Mapping[DeclId, TypeDef] = {
     member.decl_node_id: member
     for member in (
@@ -3941,6 +3956,7 @@ BUILTIN_PRELUDE_MEMBER_TYPE_DEFS: Mapping[DeclId, TypeDef] = {
         *_SESSION_TRANSPORT_MEMBER_DEFS,
         *_OPTION_MEMBER_DEFS,
         _OPTIONAL_DEFAULT_DEF,
+        *_PARSE_ORIGIN_MEMBER_DEFS,
         *_AGENT_SANDBOX_MEMBER_DEFS,
         # ``AgentSandbox``'s ``Sandbox`` member reuses the standalone ``Sandbox``
         # record's own identity (see above), so its member-lookup entry is that
@@ -4286,7 +4302,7 @@ def create_seeded_type_table(
 
     Registers ``BUILTIN_PRELUDE_TYPE_DEFS`` (``ExecResult``,
     ``Agent``, ``OutputContract``, ``OutputContractOption``, ``AgentRequest``), the
-    generic ``OPTION_TYPE_DEF`` and ``OPTIONAL_TYPE_DEF``, and
+    generic ``OPTION_TYPE_DEF`` and ``OPTIONAL_TYPE_DEF``, ``PARSE_ORIGIN_TYPE_DEF``,
     ``BUILTIN_EXCEPTION_TYPE_DEFS`` (every
     entry of ``semantics.types.BUILTIN_EXCEPTIONS``), and one trait def per
     :class:`BuiltinTrait`. A def whose reserved identity is in
@@ -4310,6 +4326,7 @@ def create_seeded_type_table(
         table.register(named(typedef))
     table.register(named(OPTION_TYPE_DEF))
     table.register(named(OPTIONAL_TYPE_DEF))
+    table.register(named(PARSE_ORIGIN_TYPE_DEF))
     for typedef in BUILTIN_EXCEPTION_TYPE_DEFS.values():
         table.register(typedef)
     for kind in BuiltinTrait:

@@ -1,0 +1,12 @@
+{
+  "scenarios": [
+    {
+      "name": "every_member_matches_its_own_pattern",
+      "params": {"dir": "/etc/app"},
+      "expect": {
+        "stdout": "argument\nenvironment\nconfig in /etc/app\nprogram\ntrue\n",
+        "calls": {}
+      }
+    }
+  ]
+}

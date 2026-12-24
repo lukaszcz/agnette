@@ -1,5 +1,17 @@
 import std/result::Result
 import std/errors::ValueParseError
+import std/path::path
+
+@doc("Where text being parsed was written.")
+builtin enum ParseOrigin
+  | @doc("A command-line option or positional argument.")
+    Argument
+  | @doc("An environment variable.")
+    Environment
+  | @doc("A configuration file or package manifest; `dir` is the directory of that file.")
+    Config(dir: path)
+  | @doc("The running program.")
+    Program
 
 @doc("Types whose values support `==`, `!=`, `in` and literal patterns.")
 builtin trait Eq[A]

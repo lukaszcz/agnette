@@ -29,11 +29,11 @@ nothing from ``agm`` (see ``tests/test_agl_dependencies.py``), matching
 
 The reserved names are exactly: every built-in exception name
 (``semantics.types.BUILTIN_EXCEPTION_NAMES``), every built-in prelude type
-name (``semantics.types.BUILTIN_PRELUDE_TYPE_NAMES``), plus ``"Option"`` and
-``"Optional"`` —
-``std/option::Option`` and ``std/optional::Optional`` are generic standard-library
-declarations whose values the host can decode directly, so both need fixed
-fallback identities. This module cannot import
+name (``semantics.types.BUILTIN_PRELUDE_TYPE_NAMES``), plus ``"Option"``,
+``"Optional"`` and ``"ParseOrigin"`` —
+``std/option::Option``, ``std/optional::Optional`` and ``std/value::ParseOrigin`` are
+standard-library declarations whose values the host builds directly, so each needs
+fixed fallback identities. This module cannot import
 ``semantics`` (see above), so the list is spelled out literally here; a
 dependency test asserts the two catalogs never drift apart.
 """
@@ -65,7 +65,7 @@ __all__ = [
 NO_DECL_ID: int = -1
 
 #: Every bare name the host recognizes without needing a source declaration:
-#: built-in exceptions, built-in prelude types, and host-known generic enums. Order fixes
+#: built-in exceptions, built-in prelude types, and host-built standard-library enums. Order fixes
 #: each name's negative id (see ``RESERVED_NOMINAL_IDS``) and is otherwise
 #: insignificant.
 RESERVED_NOMINAL_NAMES: tuple[str, ...] = (
@@ -113,6 +113,8 @@ RESERVED_NOMINAL_NAMES: tuple[str, ...] = (
     "Sandbox",
     # Appended: built-in exception raised for an effect blocked in a test.
     "BlockedEffectError",
+    # Appended host-minted std/value::ParseOrigin.
+    "ParseOrigin",
 )
 
 #: Bare reserved name -> its stable, distinct identity. Derived from
@@ -163,6 +165,10 @@ RESERVED_ENUM_MEMBER_IDS: Mapping[tuple[str, str], int] = types.MappingProxyType
         # own value, so it aliases that record's own reserved nominal id
         # rather than minting a fresh member id.
         ("AgentSandbox", "Sandbox"): RESERVED_NOMINAL_IDS["Sandbox"],
+        ("ParseOrigin", "Argument"): -1070,
+        ("ParseOrigin", "Environment"): -1071,
+        ("ParseOrigin", "Config"): -1072,
+        ("ParseOrigin", "Program"): -1073,
     }
 )
 

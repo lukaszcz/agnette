@@ -10,7 +10,7 @@ export std/optional
 export std/pair
 export std/either
 export std/result
-export std/value
+export std/value hiding ParseOrigin
 export std/io
 export std/agent
 export std/sandbox

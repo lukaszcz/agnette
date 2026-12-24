@@ -34,6 +34,7 @@ from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_TYPE_DEFS,
     OPTION_TYPE_DEF,
     OPTIONAL_TYPE_DEF,
+    PARSE_ORIGIN_TYPE_DEF,
     DeclarationNames,
     DeclId,
     TypeDef,
@@ -264,6 +265,7 @@ _PRELUDE_CONTRACTS = _canonical_contracts(
         **BUILTIN_PRELUDE_TYPE_DEFS,
         "Option": OPTION_TYPE_DEF,
         "Optional": OPTIONAL_TYPE_DEF,
+        "ParseOrigin": PARSE_ORIGIN_TYPE_DEF,
     },
     _CANONICAL_TABLE,
 )

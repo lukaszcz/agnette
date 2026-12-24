@@ -27,6 +27,7 @@ from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_TYPE_DEFS,
     OPTION_TYPE_DEF,
     OPTIONAL_TYPE_DEF,
+    PARSE_ORIGIN_TYPE_DEF,
     RESERVED_FIELD_DEFAULT_VALUES,
     TypeDef,
     create_seeded_type_table,
@@ -60,7 +61,15 @@ def _decl_id(t: Type) -> int:
 
 class TestReservedNominalCatalog:
     def test_covers_exactly_builtin_exceptions_and_prelude_types_plus_host_enums(self) -> None:
-        expected = BUILTIN_EXCEPTION_NAMES | BUILTIN_PRELUDE_TYPE_NAMES | {"Option", "Optional"}
+        expected = (
+            BUILTIN_EXCEPTION_NAMES
+            | BUILTIN_PRELUDE_TYPE_NAMES
+            | {
+                "Option",
+                "Optional",
+                "ParseOrigin",
+            }
+        )
         assert set(RESERVED_NOMINAL_NAMES) == expected
 
     def test_names_have_no_duplicates(self) -> None:
@@ -138,6 +147,11 @@ class TestReservedEnumMemberIds:
         with pytest.raises(KeyError):
             require_reserved_enum_member_id("SessionTransport", "Session")
 
+    def test_parse_origin_members_have_their_appended_ids(self) -> None:
+        members = ("Argument", "Environment", "Config", "Program")
+        ids = [require_reserved_enum_member_id("ParseOrigin", member) for member in members]
+        assert ids == [-1070, -1071, -1072, -1073]
+
 
 class TestSessionNominalWiring:
     def test_session_nominals_are_wired_through_every_prelude_catalog(self) -> None:
@@ -173,6 +187,9 @@ class TestSeededTypeDefsCarryReservedIds:
 
     def test_optional_typedef_carries_its_reserved_decl_node_id(self) -> None:
         assert OPTIONAL_TYPE_DEF.decl_node_id == reserved_nominal_id("Optional")
+
+    def test_parse_origin_typedef_carries_its_reserved_decl_node_id(self) -> None:
+        assert PARSE_ORIGIN_TYPE_DEF.decl_node_id == reserved_nominal_id("ParseOrigin")
 
     def test_agent_request_carries_the_selected_agent(self) -> None:
         agent_request = BUILTIN_PRELUDE_TYPE_DEFS["AgentRequest"]
