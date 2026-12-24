@@ -175,9 +175,7 @@ def test_a_rejected_declared_setting_default_rejects_the_entry(tmp_path: Path) -
     config = stdlib / "src" / "config.agl"
     declared = "builtin var timeout: Option[duration] = None"
     assert declared in config.read_text()
-    config.write_text(
-        config.read_text().replace(declared, declared.replace("None", "Some(-1)"))
-    )
+    config.write_text(config.read_text().replace(declared, declared.replace("None", "Some(-1)")))
     root = tmp_path / "root"
     root.mkdir()
     _write(root, settings=_TAGS + '@param let wanted: Tag = Tag("unset")\n')
