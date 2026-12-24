@@ -584,3 +584,27 @@ def test_a_failed_declaration_is_not_counted_among_the_earlier_ones(
     eval_ok(session, kept)
 
     assert "#2" in session.type_of("[k]")
+
+
+@pytest.mark.parametrize(
+    ("entry", "query", "shown"),
+    [
+        pytest.param("let c: Count = 1", "evidence(c)", "Show[Count]", id="derived"),
+        pytest.param("let c: Count = 1", "evidence([c])", "Show[array[Count]]", id="nested"),
+        pytest.param("let p: Pair = P(n = 1)", "evidence(p)", "Show[Pair]", id="nominal"),
+        pytest.param(
+            'let s = Show[Count]::Show(show = fn(x) => "a")', "s", "Show[Count]", id="constructed"
+        ),
+        pytest.param("let c: Count = 1", "evidence(c).show", "Count -> text", id="member"),
+    ],
+)
+def test_show_evidence_and_trait_values_name_the_alias(
+    session: ReplSession, entry: str, query: str, shown: str
+) -> None:
+    eval_ok(session, "type Count = int")
+    eval_ok(session, "record P\n  n: Count")
+    eval_ok(session, "type Pair = P")
+    eval_ok(session, "def evidence[T]{s: Show[T]}(value: T) -> Show[T] = s")
+    eval_ok(session, entry)
+
+    assert session.type_of(query) == shown
