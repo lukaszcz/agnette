@@ -87,3 +87,30 @@ def test_an_instance_entered_after_a_generic_function_applies_to_later_calls() -
     assert second.value == TextValue("second 3")
     assert kept.value == TextValue("second 4")
     assert replaced.value == TextValue("redefined")
+
+
+def test_editing_a_library_body_moves_its_needs_to_callers_and_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    # `leaf` is called two modules up, through an import cycle.
+    (tmp_path / "ping.agl").write_text(
+        "import leaf::*\nimport pong\n"
+        "def ping[T](x: T, n: int) -> text =\n"
+        "  if n == 0 => leaf(x) else => pong::pong(x, n - 1)\n"
+    )
+    (tmp_path / "pong.agl").write_text(
+        "import ping\ndef pong[T](x: T, n: int) -> text = ping::ping(x, n)\n"
+    )
+    (tmp_path / "top.agl").write_text("import pong::*\ndef top[T](x: T) -> text = pong(x, 2)\n")
+    roots = agl_roots(tmp_path)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    program = 'import top::*\nrecord R\ninstance Show[R]\n  def show(self) = "r"\nprint(top(R()))\n'
+
+    for body, expected in (('"none"', "none\n"), ("show(x)", "r\n"), ('"gone"', "gone\n")):
+        (tmp_path / "leaf.agl").write_text(f"def leaf[T](x: T) -> text = {body}\n")
+        artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
+        result = run_inline_code(runtime, program, roots=roots)
+
+        assert result.ok, result.diagnostics
+        assert capsys.readouterr().out == expected
