@@ -9,6 +9,8 @@ REPL session accumulation (``TypeEnvironment.seed_from``).
 
 from __future__ import annotations
 
+import pickle
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -53,6 +55,7 @@ from agnette.agl.semantics.types import (
     BUILTIN_PRELUDE_TYPES,
     COMPATIBILITY_PRELUDE_TYPE_NAMES,
     EXCEPTION_BASE,
+    AliasRef,
     ArrayType,
     BoolType,
     BottomType,
@@ -71,6 +74,7 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     UnitType,
+    expanded_spelling,
 )
 from agnette.agl.syntax.nodes import (
     EnumDef,
@@ -92,6 +96,7 @@ from tests._agl_helpers import (
     record_type,
     register_typedef,
     strip_decl_ids,
+    type_table_for,
     type_var_bounds,
     type_var_givens,
 )
@@ -6532,3 +6537,81 @@ class TestDeclarationIdentity:
                     member_name: resolved_members[member_name].decl_id
                     for member_name in source_members
                 } == source_members
+
+
+# ---------------------------------------------------------------------------
+# Aliased instantiations: equal handles, separate cache entries
+# ---------------------------------------------------------------------------
+
+
+_PATH = (AliasRef("path", ENTRY_ID, (), next_decl_id()),)
+_PATH_TEXT = TextType(aliases=_PATH)
+
+
+def _generic_table() -> tuple[TypeTable, TypeDef, TypeDef]:
+    """A table with ``Box[T](value: T)`` and ``Maybe[T] = Nothing | Just(value: T)``."""
+    _, box = record_type("Box", {"value": TypeVarType("T")}, type_params=("T",))
+    maybe = enum_typedef("Maybe", {"Just": {"value": TypeVarType("T")}}, type_params=("T",))
+    return type_table_for(box, maybe), box, maybe
+
+
+def _member_aliases(table: TypeTable, maybe: TypeDef, arg: Type) -> list[tuple[AliasRef, ...]]:
+    """The aliases of ``Maybe[arg]``'s member argument, as each member lookup returns it."""
+    handle = maybe.handle((arg,))
+    assert isinstance(handle, EnumType)
+    member = table.enum_members(handle)[0]
+    by_name = table.enum_member_names(handle)["Just"]
+    by_decl = table.enum_member_by_decl(handle, member.decl_id)
+    assert by_decl is not None
+    return [record.type_args[0].aliases for record in (member, by_name, by_decl)]
+
+
+def _field_aliases(table: TypeTable, box: TypeDef, arg: Type) -> tuple[AliasRef, ...]:
+    handle = box.handle((arg,))
+    assert isinstance(handle, RecordType)
+    return table.record_fields(handle)["value"].aliases
+
+
+@pytest.mark.parametrize("aliased_first", [True, False])
+def test_instantiations_differing_in_aliases_have_their_own_fields_and_members(
+    aliased_first: bool,
+) -> None:
+    table, box, maybe = _generic_table()
+    args = [_PATH_TEXT, TextType()]
+    if not aliased_first:
+        args.reverse()
+
+    for arg in (*args, *args):
+        assert _field_aliases(table, box, arg) == arg.aliases
+        assert _member_aliases(table, maybe, arg) == [arg.aliases] * 3
+
+
+def test_aliases_nested_in_type_arguments_keep_instantiations_apart() -> None:
+    table, box, _ = _generic_table()
+
+    for arg in (ArrayType(_PATH_TEXT), ArrayType(TextType()), ArrayType(_PATH_TEXT)):
+        handle = box.handle((arg,))
+        assert isinstance(handle, RecordType)
+        value = table.record_fields(handle)["value"]
+        assert isinstance(value, ArrayType)
+        assert value.elem.aliases == arg.elem.aliases
+
+
+@pytest.mark.parametrize("duplicate", [TypeTable.fork, lambda t: pickle.loads(pickle.dumps(t))])
+def test_a_forked_or_persisted_table_keeps_instantiations_apart(
+    duplicate: Callable[[TypeTable], TypeTable],
+) -> None:
+    table, box, maybe = _generic_table()
+    for arg in (_PATH_TEXT, TextType()):
+        _field_aliases(table, box, arg)
+        _member_aliases(table, maybe, arg)
+
+    other = duplicate(table)
+
+    for arg in (TextType(), _PATH_TEXT):
+        assert _field_aliases(other, box, arg) == arg.aliases
+        assert _member_aliases(other, maybe, arg) == [arg.aliases] * 3
+
+
+def test_expanded_spelling_leaves_aliases_out() -> None:
+    assert expanded_spelling(ArrayType(_PATH_TEXT, aliases=_PATH)) == "array[text]"

@@ -3,13 +3,14 @@
 A checker ``Type`` becomes the typeless ``TypeDescriptor`` every ask, exec, cast and
 type-directed extern position reads by turning into a runtime-neutral term plus nominal
 shapes (``semantics.shapes.ShapeBuilder``) and running the one derivation over them
-(``type_derivation``). ``descriptor_id`` addresses a descriptor or template by its term, so
-modules lowered independently, and cached artifacts, agree on one table entry per type;
+(``type_derivation``). ``descriptor_id`` addresses a descriptor or template by its term and
+display term, so modules lowered independently, and cached artifacts, agree on one table entry
+per type and spelling;
 ``merge_table`` adds entries to a table and, under self-validation, checks that equal keys
 name equal entries.
 
 A type with type-variable leaves has no concrete derivation. It becomes a
-``DescriptorTemplate`` over the same term language, composed at run time from its
+``DescriptorTemplate`` over the same term languages, composed at run time from its
 leaves' descriptors (``runtime.descriptors``). ``DescriptorRegistry`` is the lowering-time
 table: it registers descriptors, templates and the shapes they need once per program, and
 builds the operands that read them.
@@ -29,7 +30,13 @@ from agnette.agl.ir.type_terms import DescriptorTemplate, TypeTerm
 from agnette.agl.ir.validate import InvalidIrError
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.shapes import ShapeBuilder
-from agnette.agl.semantics.types import Type, TypeVarType, free_type_vars
+from agnette.agl.semantics.types import (
+    InternedTypeId,
+    Type,
+    TypePool,
+    TypeVarType,
+    free_type_vars,
+)
 from agnette.agl.type_derivation import derive_descriptor
 
 __all__ = [
@@ -48,14 +55,17 @@ class DescriptorKind(Enum):
     TEMPLATE = "template"
 
 
-def descriptor_id(kind: DescriptorKind, term: TypeTerm) -> DescriptorId:
-    """Return the handle of the *kind* entry of *term*.
+def descriptor_id(
+    kind: DescriptorKind, term: TypeTerm, display: TypeTerm | None = None
+) -> DescriptorId:
+    """Return the handle of the *kind* entry of *term* spelled as *display*, by default itself.
 
-    A descriptor or template is a function of its term and the nominal shapes, so the term
-    addresses it: independently lowered modules, and cached artifacts, agree on the id of
+    A descriptor or template is a function of those two terms and the nominal shapes, so
+    they address it: independently lowered modules, and cached artifacts, agree on the id of
     one type with no derivation. ``repr`` of a term is deterministic across processes.
     """
-    return DescriptorId(hashlib.sha256(repr((kind, term)).encode()).hexdigest()[:24])
+    key = (kind, term, term if display is None else display)
+    return DescriptorId(hashlib.sha256(repr(key).encode()).hexdigest()[:24])
 
 
 def merge_table[K, V](table: MutableMapping[K, V], entries: Mapping[K, V]) -> None:
@@ -85,28 +95,30 @@ class DescriptorRegistry:
 
     Entries land in the module's tables and the program link's tables under term-based ids.
     An entry the link already holds is copied, not derived again, so a program derives each
-    distinct term once. The module's tables carry the shapes of every nominal their entries
-    reach, so a module artifact is self-contained. *builder* is shared by every module of
-    one lowering.
+    distinct term and display term once. The module's tables carry the shapes of every
+    nominal their entries reach, so a module artifact is self-contained. *builder* is shared
+    by every module of one lowering.
     """
 
     def __init__(self, builder: ShapeBuilder, link: DescriptorTables, module: DescriptorTables):
         self._builder = builder
         self._link = link
         self._module = module
-        self._closed: dict[Type, DescriptorId] = {}
-        self._templates: dict[Type, tuple[DescriptorId, tuple[str, ...]]] = {}
+        # Keys the two memos, so types differing in aliases never share an entry.
+        self._keys = TypePool()
+        self._closed: dict[Type | InternedTypeId, DescriptorId] = {}
+        self._templates: dict[Type | InternedTypeId, tuple[DescriptorId, tuple[str, ...]]] = {}
 
-    def _publish_shapes(self, term: TypeTerm) -> None:
-        """Add the shapes of *term*'s nominals the module does not hold yet."""
-        shapes = self._builder.closure([term], self._module.shapes.keys())
+    def _publish_shapes(self, *terms: TypeTerm) -> None:
+        """Add the shapes of the nominals of *terms* the module does not hold yet."""
+        shapes = self._builder.closure(terms, self._module.shapes.keys())
         merge_table(self._link.shapes, shapes)
         merge_table(self._module.shapes, shapes)
 
     def _register[E: TypeDescriptor | DescriptorTemplate](
         self,
         key: DescriptorId,
-        term: TypeTerm,
+        terms: tuple[TypeTerm, TypeTerm],
         entries: Callable[[DescriptorTables], dict[DescriptorId, E]],
         derive: Callable[[], E],
     ) -> None:
@@ -116,7 +128,7 @@ class DescriptorRegistry:
         """
         if key in entries(self._module):
             return
-        self._publish_shapes(term)
+        self._publish_shapes(*terms)
         linked = entries(self._link).get(key)
         # Self-validation re-derives a linked entry; the merge checks the two are equal.
         entry = derive() if linked is None or self_validation_enabled() else linked
@@ -124,15 +136,17 @@ class DescriptorRegistry:
         merge_table(entries(self._module), {key: entries(self._link)[key]})
 
     def _closed_id(self, target: Type) -> DescriptorId:
-        key = self._closed.get(target)
+        memo = self._keys.exact_key(target)
+        key = self._closed.get(memo)
         if key is None:
             term = self._builder.term(target)
-            key = self._closed[target] = descriptor_id(DescriptorKind.CLOSED, term)
+            display = self._builder.display_term(target)
+            key = self._closed[memo] = descriptor_id(DescriptorKind.CLOSED, term, display)
             self._register(
                 key,
-                term,
+                (term, display),
                 lambda tables: tables.descriptors,
-                lambda: derive_descriptor(term, self._module.shapes),
+                lambda: derive_descriptor(term, self._module.shapes, display),
             )
         return key
 
@@ -145,14 +159,20 @@ class DescriptorRegistry:
 
     def _template_id(self, target: Type) -> tuple[DescriptorId, tuple[str, ...]]:
         """Register *target*'s template, returning its id and the leaves' names in order."""
-        cached = self._templates.get(target)
+        memo = self._keys.exact_key(target)
+        cached = self._templates.get(memo)
         if cached is None:
-            term, names = self.term(target)
-            key = descriptor_id(DescriptorKind.TEMPLATE, term)
+            leaves: dict[str, int] = {}
+            term = self._builder.term(target, leaves)
+            display = self._builder.display_term(target, leaves)
+            key = descriptor_id(DescriptorKind.TEMPLATE, term, display)
             self._register(
-                key, term, lambda tables: tables.templates, lambda: DescriptorTemplate(term)
+                key,
+                (term, display),
+                lambda tables: tables.templates,
+                lambda: DescriptorTemplate(term, display),
             )
-            cached = self._templates[target] = (key, names)
+            cached = self._templates[memo] = (key, tuple(leaves))
         return cached
 
     def operand(
@@ -161,13 +181,13 @@ class DescriptorRegistry:
         """Return the operand evaluating to *target*'s descriptor.
 
         A closed *target* reads its table descriptor (:class:`IrTypeDescriptor`). A bare
-        type variable is its *evidence* expression itself. Any other type with variables
-        composes its template from the evidence of each variable, in order of first
-        occurrence (:class:`IrComposeDescriptor`).
+        type variable, not reached through an alias, is its *evidence* expression itself. Any
+        other type with variables composes its template from the evidence of each variable,
+        in order of first occurrence (:class:`IrComposeDescriptor`).
         """
         if not free_type_vars(target):
             return IrTypeDescriptor(location=location, descriptor_id=self._closed_id(target))
-        if isinstance(target, TypeVarType):
+        if isinstance(target, TypeVarType) and not target.aliases:
             return evidence[target]
         template_id, names = self._template_id(target)
         return IrComposeDescriptor(

@@ -731,6 +731,7 @@ def contract_descriptor(contract: ContractRequest) -> TypeDescriptor:
             decode=None,
             target=TargetContractRequest(json_schema=schema),
             term=UnitTerm(),
+            display=UnitTerm(),
         )
     if isinstance(contract, TextContractRequest):
         schema = '{"type": "string"}'
@@ -738,14 +739,16 @@ def contract_descriptor(contract: ContractRequest) -> TypeDescriptor:
     else:
         schema = contract.json_schema
         recipe = DecodeRecipe(schema, contract.decode, contract.defs)
+    term = ScalarTerm(
+        ScalarKind.TEXT if isinstance(contract, TextContractRequest) else ScalarKind.JSON
+    )
     return TypeDescriptor(
         label=label,
         codec=contract.codec_name,
         decode=recipe,
         target=TargetContractRequest(json_schema=schema),
-        term=ScalarTerm(
-            ScalarKind.TEXT if isinstance(contract, TextContractRequest) else ScalarKind.JSON
-        ),
+        term=term,
+        display=term,
     )
 
 
@@ -758,6 +761,7 @@ def int_descriptor() -> TypeDescriptor:
         decode=DecodeRecipe(schema, ScalarDecode(ScalarKind.INT)),
         target=TargetContractRequest(json_schema=schema),
         term=ScalarTerm(ScalarKind.INT),
+        display=ScalarTerm(ScalarKind.INT),
     )
 
 

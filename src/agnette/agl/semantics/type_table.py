@@ -846,12 +846,20 @@ class TypeTable:
         self._instances: dict[DeclId, dict[DeclId, InstanceDef]] = {}
         self._instances_by_decl: dict[DeclId, InstanceDef] = {}
         self._replaced_instances: dict[DeclId, DeclId] = {}
-        self._record_fields_cache: dict[DeclId, dict[RecordType, Mapping[str, Type]]] = {}
-        self._enum_members_cache: dict[DeclId, dict[EnumType, tuple[RecordType, ...]]] = {}
-        self._enum_member_names_cache: dict[DeclId, dict[EnumType, Mapping[str, RecordType]]] = {}
-        self._enum_member_by_decl_cache: dict[
-            DeclId, dict[EnumType, Mapping[DeclId, RecordType]]
+        self._record_fields_cache: dict[
+            DeclId, dict[RecordType | InternedTypeId, Mapping[str, Type]]
         ] = {}
+        self._enum_members_cache: dict[
+            DeclId, dict[EnumType | InternedTypeId, tuple[RecordType, ...]]
+        ] = {}
+        self._enum_member_names_cache: dict[
+            DeclId, dict[EnumType | InternedTypeId, Mapping[str, RecordType]]
+        ] = {}
+        self._enum_member_by_decl_cache: dict[
+            DeclId, dict[EnumType | InternedTypeId, Mapping[DeclId, RecordType]]
+        ] = {}
+        # Keys the four caches above, so types differing in aliases never share an entry.
+        self._cache_keys = TypePool()
         # Exceptions are non-generic, so (unlike record_fields/enum_members)
         # there is no type_args substitution — the memo is keyed directly by
         # declaration identity, one entry per exception.
@@ -928,8 +936,24 @@ class TypeTable:
         self._inline_member_names: dict[tuple[ModuleId, tuple[str, ...]], dict[str, None]] = {}
 
     def __getstate__(self) -> dict[str, object]:
-        """Persist the table without its shape builder, a memo rebuilt on demand."""
-        return {**cast(dict[str, object], self.__dict__), "_shape_builder": None}
+        """Persist the table without the memos that are rebuilt on demand.
+
+        Those keyed by instantiation go too: their keys are identities of pooled objects.
+        """
+        state: dict[str, object] = {
+            **cast(dict[str, object], self.__dict__),
+            "_shape_builder": None,
+            "_record_fields_cache": {},
+            "_enum_members_cache": {},
+            "_enum_member_names_cache": {},
+            "_enum_member_by_decl_cache": {},
+        }
+        del state["_cache_keys"]
+        return state
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        cast(dict[str, object], self.__dict__).update(state)
+        self._cache_keys = TypePool()
 
     def fork(self) -> TypeTable:
         """Copy declaration state and valid caches into an independent table.
@@ -964,6 +988,7 @@ class TypeTable:
         result._inline_member_names = {
             key: names.copy() for key, names in self._inline_member_names.items()
         }
+        result._cache_keys = self._cache_keys
         result._record_fields_cache = {
             key: {handle: dict(fields) for handle, fields in bucket.items()}
             for key, bucket in self._record_fields_cache.items()
@@ -1730,16 +1755,16 @@ class TypeTable:
     def record_fields(self, handle: RecordType) -> Mapping[str, Type]:
         """Return *handle*'s field types with its ``type_args`` substituted in.
 
-        Memoized per handle: ``RecordType`` equality/hash cover ``decl_id``
-        and ``type_args``, so the same handle always maps to the same
-        substituted mapping object. The memo is bucketed by ``decl_id`` so a single
+        Memoized per handle and its aliases: handles alike in both always map to
+        the same substituted mapping object. The memo is bucketed by ``decl_id`` so a single
         identity's invalidation (:meth:`merge_from`) never has to scan entries
         for other identities.
         """
         decl_id = handle.decl_id
+        key = self._cache_keys.exact_key(handle)
         bucket = self._record_fields_cache.get(decl_id)
         if bucket is not None:
-            cached = bucket.get(handle)
+            cached = bucket.get(key)
             if cached is not None:
                 return cached
         typedef = self._defs[decl_id]
@@ -1747,7 +1772,7 @@ class TypeTable:
         result: Mapping[str, Type] = {
             fname: substitute(ftype, subst) for fname, ftype in typedef.fields
         }
-        self._record_fields_cache.setdefault(decl_id, {})[handle] = result
+        self._record_fields_cache.setdefault(decl_id, {})[key] = result
         return result
 
     def record_mutable_fields(self, handle: RecordType) -> frozenset[str]:
@@ -1767,15 +1792,16 @@ class TypeTable:
         result is memoized per enum instantiation.
         """
         decl_id = handle.decl_id
+        key = self._cache_keys.exact_key(handle)
         bucket = self._enum_members_cache.get(decl_id)
         if bucket is not None:
-            cached = bucket.get(handle)
+            cached = bucket.get(key)
             if cached is not None:
                 return cached
         typedef = self._defs[decl_id]
         subst = dict(zip(typedef.type_params, handle.type_args))
         result = tuple(substitute(member, subst) for member in typedef.members)
-        self._enum_members_cache.setdefault(decl_id, {})[handle] = result
+        self._enum_members_cache.setdefault(decl_id, {})[key] = result
         return result
 
     def _member_enum_owner_index(self) -> Mapping[DeclId, tuple[DeclId, ...]]:
@@ -1935,13 +1961,14 @@ class TypeTable:
     def enum_member_names(self, handle: EnumType) -> Mapping[str, RecordType]:
         """Return the terminal member-name index for one enum instantiation."""
         decl_id = handle.decl_id
+        key = self._cache_keys.exact_key(handle)
         bucket = self._enum_member_names_cache.get(decl_id)
         if bucket is not None:
-            cached = bucket.get(handle)
+            cached = bucket.get(key)
             if cached is not None:
                 return cached
         result = {member.name: member for member in self.enum_members(handle)}
-        self._enum_member_names_cache.setdefault(decl_id, {})[handle] = result
+        self._enum_member_names_cache.setdefault(decl_id, {})[key] = result
         return result
 
     def enum_member_by_decl(self, handle: EnumType, decl_id: DeclId) -> RecordType | None:
@@ -1960,13 +1987,14 @@ class TypeTable:
         callers use this index rather than rescanning the member tuple.
         """
         enum_decl_id = handle.decl_id
+        key = self._cache_keys.exact_key(handle)
         bucket = self._enum_member_by_decl_cache.get(enum_decl_id)
         if bucket is not None:
-            cached = bucket.get(handle)
+            cached = bucket.get(key)
             if cached is not None:
                 return cached
         result = {member.decl_id: member for member in self.enum_members(handle)}
-        self._enum_member_by_decl_cache.setdefault(enum_decl_id, {})[handle] = result
+        self._enum_member_by_decl_cache.setdefault(enum_decl_id, {})[key] = result
         return result
 
     def shared_enum_members(self, source: EnumType, target: EnumType) -> tuple[RecordType, ...]:

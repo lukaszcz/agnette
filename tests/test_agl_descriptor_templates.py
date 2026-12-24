@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pickle
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -36,11 +37,13 @@ from agnette.agl.ir.program import (
 )
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
 from agnette.agl.ir.type_terms import (
+    AliasTerm,
     ArrayTerm,
     DescriptorTemplate,
     EnumShape,
     ExceptionShape,
     NominalDisplay,
+    NominalShape,
     NominalTerm,
     ParamTerm,
     RecordShape,
@@ -60,6 +63,7 @@ from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeDef
 from agnette.agl.semantics.types import (
+    AliasRef,
     ArrayType,
     BoolType,
     BottomType,
@@ -74,6 +78,7 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     UnitType,
+    prepend_aliases,
     substitute,
 )
 from agnette.agl.semantics.values import ArrayValue, DictValue, IntValue, TextValue
@@ -623,9 +628,14 @@ def test_validation_rejects_malformed_templates() -> None:
     compose, tables = _array_template()
     leaf = ParamTerm(0)
     for template in (
-        DescriptorTemplate(ArrayTerm(ParamTerm(1))),
-        DescriptorTemplate(ArrayTerm(ScalarTerm(ScalarKind.INT))),
-        DescriptorTemplate(leaf),
+        DescriptorTemplate(ArrayTerm(ParamTerm(1)), ArrayTerm(ParamTerm(1))),
+        DescriptorTemplate(ArrayTerm(leaf), ArrayTerm(ParamTerm(1))),
+        DescriptorTemplate(
+            ArrayTerm(ScalarTerm(ScalarKind.INT)), ArrayTerm(ScalarTerm(ScalarKind.INT))
+        ),
+        DescriptorTemplate(ArrayTerm(leaf), ArrayTerm(AliasTerm("A", (ParamTerm(1),)))),
+        DescriptorTemplate(ArrayTerm(AliasTerm("A", (leaf,))), ArrayTerm(leaf)),
+        DescriptorTemplate(leaf, leaf),
     ):
         tables.templates[compose.template_id] = template
         with pytest.raises(InvalidIrError):
@@ -646,7 +656,9 @@ def test_validation_rejects_terms_without_shapes_or_with_wrong_arity() -> None:
     with pytest.raises(InvalidIrError):
         _validates(compose, without)
     wrong = dict(tables.templates)
-    wrong[compose.template_id] = DescriptorTemplate(NominalTerm(nominal, (ParamTerm(0),) * 2))
+    wrong[compose.template_id] = DescriptorTemplate(
+        NominalTerm(nominal, (ParamTerm(0),) * 2), ParamTerm(0)
+    )
     with pytest.raises(InvalidIrError):
         _validates(compose, replace(tables, templates=wrong))
 
@@ -739,3 +751,157 @@ def test_validation_rejects_a_parameter_in_a_descriptor_term() -> None:
     tables.descriptors[descriptor_key] = replace(descriptor, term=ArrayTerm(ParamTerm(0)))
     with pytest.raises(InvalidIrError):
         _validates(compose, tables)
+
+
+# ---------------------------------------------------------------------------
+# Aliased types: one term, a display term naming the aliases
+# ---------------------------------------------------------------------------
+
+
+def _alias(typ: Type, name: str, *args: Type) -> Type:
+    return prepend_aliases(typ, (AliasRef(name, ENTRY_ID, (), next_decl_id(), args),))
+
+
+_A_ALIAS = _alias(TextType(), "A")
+
+
+def _descriptor(tables: DescriptorTables, operand: IrExpr) -> TypeDescriptor:
+    assert isinstance(operand, IrTypeDescriptor)
+    return tables.descriptors[operand.descriptor_id]
+
+
+@pytest.mark.parametrize("aliased_first", [True, False])
+def test_one_term_with_two_displays_holds_two_descriptors(aliased_first: bool) -> None:
+    link, tables = DescriptorTables(), DescriptorTables()
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), link, tables)
+    targets: list[Type] = [ArrayType(_A_ALIAS), ArrayType(TextType())]
+    if not aliased_first:
+        targets.reverse()
+
+    operands = [registry.operand(target, {}, _LOC) for target in targets]
+    found = {d.label: d for d in (_descriptor(tables, operand) for operand in operands)}
+
+    assert set(found) == {"array[A]", "array[text]"}
+    assert found["array[A]"].term == found["array[text]"].term
+    assert found["array[A]"].decode == found["array[text]"].decode
+    assert found["array[A]"] != found["array[text]"]
+    assert len({found["array[A]"], found["array[text]"]}) == 2
+    assert pickle.loads(pickle.dumps(found["array[A]"])) == found["array[A]"]
+    for operand in operands:
+        _validates(operand, tables)
+
+
+def test_nested_alias_applications_spell_their_outermost_names() -> None:
+    builder = ShapeBuilder(_TABLE)
+    inner = _alias(ArrayType(_A_ALIAS), "Inner", _A_ALIAS)
+    outer = _alias(ArrayType(inner), "Outer", inner)
+    function = FunctionType((_alias(FunctionType((), IntType()), "Thunk"),), _A_ALIAS)
+    unaliased = FunctionType((FunctionType((), IntType()),), _A_ALIAS)
+
+    assert render_term(builder.display_term(outer), {}) == "Outer[Inner[A]]"
+    assert render_term(builder.display_term(FunctionType((_A_ALIAS,), IntType())), {}) == "A -> int"
+    assert render_term(builder.display_term(function), {}) == "Thunk -> A"
+    assert render_term(builder.display_term(unaliased), {}) == "(() -> int) -> A"
+    assert builder.term(outer) == ArrayTerm(ArrayTerm(ScalarTerm(ScalarKind.TEXT)))
+
+
+def test_a_nominal_only_an_alias_argument_names_is_published() -> None:
+    link, tables = DescriptorTables(), DescriptorTables()
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), link, tables)
+
+    operand = registry.operand(ArrayType(_alias(TextType(), "Phantom", _FOO, _T)), {}, _LOC)
+
+    assert _descriptor(tables, operand).label == "array[Phantom[Foo, T]]"
+    assert NominalId(_FOO.decl_id) in tables.shapes
+    assert NominalId(_FOO.decl_id) in link.shapes
+    _validates(operand, tables)
+
+
+@pytest.mark.parametrize("aliased_first", [True, False])
+def test_composition_substitutes_the_arguments_displays(aliased_first: bool) -> None:
+    link, tables = DescriptorTables(), DescriptorTables()
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), link, tables)
+    plain = registry.operand(ArrayType(_T), {_T: IrConstText(_LOC, "evidence")}, _LOC)
+    aliased = registry.operand(
+        ArrayType(_alias(_T, "Id", _T)), {_T: IrConstText(_LOC, "evidence")}, _LOC
+    )
+    assert isinstance(plain, IrComposeDescriptor)
+    assert isinstance(aliased, IrComposeDescriptor)
+    assert plain.template_id != aliased.template_id
+    arguments = [
+        _descriptor(tables, registry.operand(typ, {}, _LOC))
+        for typ in ([_A_ALIAS, TextType()] if aliased_first else [TextType(), _A_ALIAS])
+    ]
+
+    composer = DescriptorComposer(tables.templates, tables.shapes)
+    labels = {
+        composer.compose(operand.template_id, (argument,)).label
+        for operand in (plain, aliased)
+        for argument in arguments
+    }
+
+    assert labels == {"array[A]", "array[text]", "array[Id[A]]", "array[Id[text]]"}
+
+
+def test_an_aliased_type_variable_composes_its_evidence_under_the_alias() -> None:
+    tables = DescriptorTables()
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
+    evidence = IrConstText(_LOC, "evidence")
+
+    assert registry.operand(_T, {_T: evidence}, _LOC) is evidence
+    composed = registry.operand(_alias(_T, "Id", _T), {_T: evidence}, _LOC)
+
+    assert isinstance(composed, IrComposeDescriptor)
+    assert composed.args == (evidence,)
+    argument = build_type_descriptor(IntType(), ShapeBuilder(_TABLE))
+    composer = DescriptorComposer(tables.templates, tables.shapes)
+    assert composer.compose(composed.template_id, (argument,)).label == "Id[int]"
+    _validates(replace(composed, args=(registry.operand(IntType(), {}, _LOC),)), tables)
+
+
+def test_linked_modules_merge_descriptors_differing_in_display() -> None:
+    link = DescriptorTables()
+    modules = [DescriptorTables(), DescriptorTables()]
+    for target, tables in zip((ArrayType(_A_ALIAS), ArrayType(TextType())), modules, strict=True):
+        DescriptorRegistry(ShapeBuilder(_TABLE), link, tables).operand(target, {}, _LOC)
+
+    merged = DescriptorTables()
+    for tables in modules:
+        merge_tables(merged, tables)
+
+    assert merged == link
+    assert sorted(d.label for d in merged.descriptors.values()) == ["array[A]", "array[text]"]
+
+
+def test_an_alias_leaves_schemas_unchanged() -> None:
+    builder = ShapeBuilder(_TABLE)
+    plain = _nominal(_BOX_DEF, ArrayType(TextType()))
+    aliased = _nominal(_BOX_DEF, _alias(ArrayType(_A_ALIAS), "Texts"))
+
+    assert derive_schema_and_decode(builder.term(aliased), _shapes_of(builder, aliased)) == (
+        derive_schema_and_decode(builder.term(plain), _shapes_of(builder, plain))
+    )
+    described, expected = (build_type_descriptor(t, builder) for t in (aliased, plain))
+    assert described.label == "Box[Texts]"
+    assert (described.term, described.decode, described.target, described.codec) == (
+        expected.term,
+        expected.decode,
+        expected.target,
+        expected.codec,
+    )
+
+
+def _shapes_of(builder: ShapeBuilder, typ: Type) -> Mapping[NominalId, NominalShape]:
+    return builder.closure([builder.term(typ)])
+
+
+def test_validation_rejects_an_alias_outside_display_terms() -> None:
+    tables = DescriptorTables()
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
+    operand = registry.operand(ArrayType(_A_ALIAS), {}, _LOC)
+    descriptor = _descriptor(tables, operand)
+    assert isinstance(operand, IrTypeDescriptor)
+    tables.descriptors[operand.descriptor_id] = replace(descriptor, term=descriptor.display)
+
+    with pytest.raises(InvalidIrError):
+        _validates(operand, tables)

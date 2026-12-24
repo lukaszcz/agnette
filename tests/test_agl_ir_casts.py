@@ -166,6 +166,7 @@ def _decode_cast(
             decode=DecodeRecipe(json_schema, decode, defs),
             target=TargetContractRequest(json_schema=json_schema),
             term=ScalarTerm(ScalarKind.INT),
+            display=ScalarTerm(ScalarKind.INT),
         ),
     )
 

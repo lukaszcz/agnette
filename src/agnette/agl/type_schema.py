@@ -124,7 +124,8 @@ class ExceptionFieldEncodes:
 def build_type_descriptor(target: Type, builder: ShapeBuilder) -> TypeDescriptor:
     """Build the descriptor of the closed type *target*."""
     term = builder.term(target)
-    return derive_descriptor(term, builder.closure([term]))
+    display = builder.display_term(target)
+    return derive_descriptor(term, builder.closure([term, display]), display)
 
 
 def build_param_decoder(

@@ -204,6 +204,7 @@ from agnette.agl.ir.program import (
 )
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
 from agnette.agl.ir.type_terms import (
+    AliasTerm,
     EnumShape,
     ExceptionShape,
     NominalTerm,
@@ -1952,13 +1953,14 @@ def _validate_type_descriptor(descriptor: TypeDescriptor, ctx: _Context) -> None
     if descriptor.decode is not None:
         _check_decode_nominals(descriptor.decode.decode, descriptor.decode.defs, ctx)
     _check_term(descriptor.term, None, ctx)
+    _check_term(descriptor.display, None, ctx, display=True)
 
 
-def _check_term(term: TypeTerm, arity: int | None, ctx: _Context) -> None:
+def _check_term(term: TypeTerm, arity: int | None, ctx: _Context, *, display: bool = False) -> None:
     """Deep tier: *term* only names shaped nominals, with the declared argument counts.
 
     A closed term (``arity`` ``None``) has no parameter leaf; an open one only leaves
-    below *arity*.
+    below *arity*. Only a *display* term names aliases.
     """
     shapes = ctx.program.nominal_shapes
     for index in param_indices(term):
@@ -1967,6 +1969,8 @@ def _check_term(term: TypeTerm, arity: int | None, ctx: _Context) -> None:
     pending = [term]
     while pending:
         current = pending.pop()
+        if isinstance(current, AliasTerm) and not display:
+            raise InvalidIrError(f"type term names alias {current.name!r}")
         if isinstance(current, NominalTerm):
             shape = shapes.get(current.nominal)
             if shape is None:
@@ -1995,12 +1999,13 @@ def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> No
     """Deep tier: templates are well formed and shapes' terms, members and bases are shaped."""
     for template in program.descriptor_templates.values():
         if set(param_indices(template.term)) != set(range(template.arity)) or isinstance(
-            template.term, ParamTerm
+            template.display, ParamTerm
         ):
             raise InvalidIrError(
                 "a template does not number its parameters from 0, or is a bare parameter"
             )
         _check_term(template.term, template.arity, ctx)
+        _check_term(template.display, template.arity, ctx, display=True)
     for shape in program.nominal_shapes.values():
         count = shape.param_count
         for term in shape_terms(shape):

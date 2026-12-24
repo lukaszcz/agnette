@@ -10,7 +10,7 @@ from typing import TypeAlias, cast
 from agnette.agl.diagnostics import AglError
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.semantics.type_table import DeclKey
-from agnette.agl.semantics.types import Type
+from agnette.agl.semantics.types import Type, expanded_spelling
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.value_syntax.lexical import quote_text
 
@@ -117,7 +117,7 @@ def _render_literal(kind: LiteralKind, value: decimal.Decimal | str | None) -> s
 def _open_complement(witness: OpenComplementWitness, path: tuple[str, ...]) -> str:
     """Say which values the ``_`` at field *path* stands for: an open domain's remainder."""
     subject = f"'{'.'.join(path)}' is " if path else ""
-    domain = f"{subject}any '{witness.subject_type!r}' value"
+    domain = f"{subject}any '{expanded_spelling(witness.subject_type)}' value"
     if not witness.excluded:
         return domain
     excluded = ", ".join(

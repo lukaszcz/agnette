@@ -19,6 +19,7 @@ from typing import NoReturn, assert_never
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.program import NominalDescriptor, nominal_conforms
 from agnette.agl.ir.type_terms import (
+    AliasTerm,
     ArrayTerm,
     DictTerm,
     EnumShape,
@@ -164,8 +165,8 @@ class _Walk:
             case TraitTerm(nominal=nominal):
                 if not (isinstance(value, TraitValue) and value.nominal == nominal):
                     self._fail(value, term, path)
-            case ParamTerm():  # pragma: no cover
-                raise AssertionError("a return type's leaves are resolved before the check")
+            case ParamTerm() | AliasTerm():  # pragma: no cover
+                raise AssertionError("a return type has no open leaf and names no alias")
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
 

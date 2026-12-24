@@ -14,6 +14,7 @@ from typing import assert_never
 
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.type_terms import (
+    AliasTerm,
     ArrayTerm,
     DictTerm,
     EnumMember,
@@ -40,6 +41,7 @@ from agnette.agl.ir.type_terms import (
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME
 from agnette.agl.semantics.type_table import DataProperty, TypeDef, TypeTable
 from agnette.agl.semantics.types import (
+    AliasRef,
     ArrayType,
     BoolType,
     BottomType,
@@ -121,19 +123,39 @@ class ShapeBuilder:
         A type variable becomes the parameter leaf *leaves* maps its name to; a name not
         yet in *leaves* is numbered next, so leaves number in order of first occurrence.
         """
-        if isinstance(typ, ArrayType):
-            return ArrayTerm(self.term(typ.elem, leaves))
-        if isinstance(typ, DictType):
-            return DictTerm(self.term(typ.key, leaves), self.term(typ.value, leaves))
-        if isinstance(typ, (RecordType, EnumType)):
-            return NominalTerm(
-                NominalId(typ.decl_id), tuple(self.term(arg, leaves) for arg in typ.type_args)
+        return self._term(typ, leaves, display=False)
+
+    def display_term(self, typ: Type, leaves: dict[str, int] | None = None) -> TypeTerm:
+        """Return *typ* as a display term, naming the outermost alias of every aliased part.
+
+        A type variable *leaves* numbers, as :meth:`term` fills it, is that parameter leaf.
+        Any other, which only alias arguments mention, spells by its name.
+        """
+        return self._term(typ, leaves, display=True)
+
+    def _term(self, typ: Type, leaves: dict[str, int] | None, *, display: bool) -> TypeTerm:
+        def of(part: Type) -> TypeTerm:
+            return self._term(part, leaves, display=display)
+
+        if display and typ.aliases:
+            alias = typ.aliases[0]
+            return AliasTerm(
+                self._display(alias).qualified_name, tuple(of(arg) for arg in alias.type_args)
             )
+        if isinstance(typ, ArrayType):
+            return ArrayTerm(of(typ.elem))
+        if isinstance(typ, DictType):
+            return DictTerm(of(typ.key), of(typ.value))
+        if isinstance(typ, (RecordType, EnumType)):
+            return NominalTerm(NominalId(typ.decl_id), tuple(of(arg) for arg in typ.type_args))
         if isinstance(typ, ExceptionType):
             return NominalTerm(NominalId(typ.decl_id))
         if isinstance(typ, UnitType):
             return UnitTerm()
         if isinstance(typ, TypeVarType):
+            if display:
+                index = None if leaves is None else leaves.get(typ.name)
+                return OpaqueTerm(typ.name) if index is None else ParamTerm(index)
             assert leaves is not None, f"compiler bug: free type variable {typ.name}"
             return ParamTerm(leaves.setdefault(typ.name, len(leaves)))
         if isinstance(typ, (TextType, IntType, DecimalType, BoolType, JsonType)):
@@ -142,13 +164,10 @@ class ShapeBuilder:
             return TraitTerm(
                 NominalId(typ.decl_id),
                 self._display(typ).qualified_name,
-                tuple(self.term(arg, leaves) for arg in typ.type_args),
+                tuple(of(arg) for arg in typ.type_args),
             )
         if isinstance(typ, FunctionType):
-            return FunctionTerm(
-                tuple(self.term(param, leaves) for param in typ.params),
-                self.term(typ.result, leaves),
-            )
+            return FunctionTerm(tuple(of(param) for param in typ.params), of(typ.result))
         if isinstance(typ, (BottomType, InferenceVarType)):
             return OpaqueTerm(runtime_label(typ))
         assert_never(typ)  # pragma: no cover
@@ -192,7 +211,7 @@ class ShapeBuilder:
         )
 
     @staticmethod
-    def _display(nominal: TypeDef | TraitType) -> NominalDisplay:
+    def _display(nominal: TypeDef | TraitType | AliasRef) -> NominalDisplay:
         return NominalDisplay(
             nominal.name,
             nominal.module_id,

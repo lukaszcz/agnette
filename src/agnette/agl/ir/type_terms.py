@@ -2,12 +2,14 @@
 
 A *term* is a type as the wire-format derivation sees it, with positional ``ParamTerm``
 leaves. Functions and traits retain their children for substitution and display, but have
-no wire form. A *shape* describes a nominal declaration, with its field and member types
+no wire form. A *display term* is a term that may also name aliases (``AliasTerm``); it only
+spells a type. A *shape* describes a nominal declaration, with its field and member types
 as terms over its own parameters. The same derivation (``agnette.agl.type_derivation``)
 uses these data at lowering and at run time.
 
-A ``DescriptorTemplate`` is a term whose leaves are parameters, numbered in order of first
-occurrence, so templates that differ only in the names of their type variables are equal.
+A ``DescriptorTemplate`` holds a term and a display term whose leaves are parameters,
+numbered in order of first occurrence in the term, so templates that differ only in the names
+of their type variables are equal.
 
 Imports only shared vocabulary and IR leaves.
 """
@@ -25,6 +27,7 @@ from agnette.agl.modules.ids import ModuleId, spell_declaration
 from agnette.agl.zones import ParamZone
 
 __all__ = [
+    "AliasTerm",
     "ArrayTerm",
     "DescriptorTemplate",
     "DictTerm",
@@ -135,6 +138,14 @@ class TraitTerm:
 
 
 @dataclass(frozen=True, slots=True)
+class AliasTerm:
+    """An alias application, by the alias's qualified name; only in display terms."""
+
+    name: str
+    args: "tuple[TypeTerm, ...]"
+
+
+@dataclass(frozen=True, slots=True)
 class UnknownTerm:
     """A type no run-time information names, such as a type parameter nothing resolves."""
 
@@ -149,6 +160,7 @@ TypeTerm = (
     | OpaqueTerm
     | FunctionTerm
     | TraitTerm
+    | AliasTerm
     | UnknownTerm
 )
 
@@ -294,10 +306,12 @@ class NominalWorld:
 class DescriptorTemplate:
     """The descriptor of a type with ``arity`` leaves, composed from their descriptors.
 
-    ``term`` numbers its parameters ``0..arity-1`` in order of first occurrence.
+    ``term`` numbers its parameters ``0..arity-1`` in order of first occurrence; ``display``
+    is its display term over the same parameters.
     """
 
     term: TypeTerm
+    display: TypeTerm
 
     @property
     def arity(self) -> int:
@@ -344,7 +358,7 @@ def substitute_params(term: TypeTerm, args: tuple[TypeTerm, ...]) -> TypeTerm:
             return ArrayTerm(substitute_params(elem, args))
         case DictTerm(key=key, value=value):
             return DictTerm(substitute_params(key, args), substitute_params(value, args))
-        case NominalTerm() | TraitTerm():
+        case NominalTerm() | TraitTerm() | AliasTerm():
             return replace(term, args=tuple(substitute_params(arg, args) for arg in term.args))
         case FunctionTerm(params=params, result=result):
             return FunctionTerm(
@@ -369,7 +383,7 @@ def term_children(term: TypeTerm) -> tuple[TypeTerm, ...]:
             return (elem,)
         case DictTerm(key=key, value=value):
             return key, value
-        case NominalTerm(args=args) | TraitTerm(args=args):
+        case NominalTerm(args=args) | TraitTerm(args=args) | AliasTerm(args=args):
             return args
         case FunctionTerm(params=params, result=result):
             return (*params, result)
@@ -445,6 +459,10 @@ def render_term(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> str
                 render_term(result, shapes),
                 unary_higher_order=len(params) == 1 and isinstance(params[0], FunctionTerm),
             )
+        case AliasTerm(name=name, args=args):
+            if not args:
+                return name
+            return f"{name}[{', '.join(render_term(arg, shapes) for arg in args)}]"
         case UnknownTerm():
             return "?"
         case ParamTerm(index=index):

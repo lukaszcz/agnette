@@ -888,6 +888,17 @@ class TypePool:
     def identity(self, interned: Type) -> InternedTypeId:
         return InternedTypeId(id(interned))
 
+    def exact_key[T: Type](self, t: T) -> T | InternedTypeId:
+        """Return a key equal for types alike in structure and aliases.
+
+        An alias-free type is its own key, and is not retained by the pool.
+        """
+        if not t.aliases and not type_children(t):
+            return t
+        if any(node.aliases for node in iter_distinct_types(t)):
+            return self.identity(self.intern(t))
+        return t
+
 
 def transform_type(t: Type, transform: Callable[[Type], Type]) -> Type:
     """Recursively rebuild *t*, applying ``transform`` bottom-up to every node.
@@ -1128,6 +1139,11 @@ def _unaliased(node: Type) -> Type:
 def expand_aliases(t: Type) -> Type:
     """Return *t* without aliases at any depth."""
     return _BottomUp(_unaliased)(t)
+
+
+def expanded_spelling(t: Type) -> str:
+    """Spell *t* with aliases expanded, for orders and texts that depend on structure alone."""
+    return repr(expand_aliases(t))
 
 
 # ---------------------------------------------------------------------------

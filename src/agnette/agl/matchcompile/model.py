@@ -15,7 +15,7 @@ from typing import TypeAlias
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.type_table import TypeTable
-from agnette.agl.semantics.types import RecordType, Type
+from agnette.agl.semantics.types import RecordType, Type, expanded_spelling
 from agnette.agl.syntax.nodes import Program
 from agnette.agl.syntax.spans import SourceSpan
 
@@ -56,7 +56,7 @@ def field_bearing_constructor_sort_key(
         0,
         record_type.module_id.segments,
         record_type.name,
-        tuple(repr(argument) for argument in record_type.type_args),
+        tuple(expanded_spelling(argument) for argument in record_type.type_args),
         "::".join(record_type.scope_path),
     )
 

@@ -707,16 +707,17 @@ class TypeDescriptor:
     targets. Ask and exec contracts are derived from the descriptor by
     ``output_contract``.
 
-    The table is addressed by ``term``, so every other field must be a function of the term
-    and the nominal shapes.
+    The table is addressed by ``term`` and ``display``, so every other field must be a
+    function of those two and the nominal shapes.
 
-    ``label`` is the type's display spelling. ``decode`` decodes a JSON document
+    ``label`` is the type's spelling, rendered from ``display``. ``decode`` decodes a JSON document
     into the type and is ``None`` exactly for ``unit``, which has no JSON form.
     ``target`` is the type as an extern companion sees it. ``codec`` is the
     codec the type defaults to (``none`` for ``unit``).
 
-    ``term`` is the type itself, which lets the descriptor be an argument of a template
-    composition (see ``DescriptorTemplate``).
+    ``term`` is the type itself and ``display`` its display term, which may name aliases;
+    both let the descriptor be an argument of a template composition (see
+    ``DescriptorTemplate``).
 
     The content hash is computed once at construction, so a descriptor used as a dict key
     costs O(1) to hash however deep its decode plan. It is recomputed on unpickling.
@@ -727,13 +728,14 @@ class TypeDescriptor:
     decode: DecodeRecipe | None
     target: TargetContractRequest
     term: TypeTerm
+    display: TypeTerm
     _hash: int = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
             "_hash",
-            hash((self.label, self.codec, self.decode, self.target, self.term)),
+            hash((self.label, self.codec, self.decode, self.target, self.term, self.display)),
         )
 
     def __hash__(self) -> int:
@@ -742,7 +744,7 @@ class TypeDescriptor:
     def __reduce__(self) -> tuple[type[TypeDescriptor], tuple[object, ...]]:
         return (
             TypeDescriptor,
-            (self.label, self.codec, self.decode, self.target, self.term),
+            (self.label, self.codec, self.decode, self.target, self.term, self.display),
         )
 
     def is_structured_exec(self, exec_result: NominalId | None) -> bool:

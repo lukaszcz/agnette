@@ -287,16 +287,27 @@ def derive_type_tree(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -
     return _build_type_tree(term, world, _plan_types((term,), world))
 
 
-def derive_descriptor(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> TypeDescriptor:
-    """Derive the descriptor of the closed type *term*.
+def derive_descriptor(
+    term: TypeTerm,
+    shapes: Mapping[NominalId, NominalShape],
+    display: TypeTerm | None = None,
+) -> TypeDescriptor:
+    """Derive the descriptor of the closed type *term*, spelled as *display*, by default itself.
 
     Raises :class:`NoWireFormError` when *term* mentions ``unit`` in a wire position.
     ``unit`` itself is a descriptor without a wire form or decode recipe.
     """
-    label = render_term(term, shapes)
+    # An equal display shares the term object, which persisted artifacts then store once.
+    display = term if display is None or display == term else display
+    label = render_term(display, shapes)
     if isinstance(term, UnitTerm):
         return TypeDescriptor(
-            label=label, codec="none", decode=None, target=_UNIT_TARGET, term=term
+            label=label,
+            codec="none",
+            decode=None,
+            target=_UNIT_TARGET,
+            term=term,
+            display=display,
         )
     try:
         schema, decode_plan = derive_schema_and_decode(term, shapes)
@@ -311,6 +322,7 @@ def derive_descriptor(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) 
         decode=DecodeRecipe(json.dumps(schema, sort_keys=True), decode_plan.root, decode_plan.defs),
         target=TargetContractRequest(json_schema=json.dumps(schema)),
         term=term,
+        display=display,
     )
 
 
