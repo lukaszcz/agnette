@@ -1000,6 +1000,21 @@ Each is its target, so `Box[path]` and `Box[text]` are one type.
   environment](host-environment.md#program-arguments)); any other annotation,
   including a non-builtin alias named `path`, is ordinary `text`.
 
+#### Reading paths
+
+`std/path` gives `path` an instance of [`Parse`](traits.md#parse), whose
+reading depends on the [origin](traits.md#parse) of the text:
+
+| Origin | A path is the text |
+|---|---|
+| `Config(dir)` | with a leading `~` or `~user` expanded; a relative path resolves against `dir`, else, when it does not exist there, against the current directory |
+| `Argument`, `Environment` | with a leading `~` or `~user` expanded |
+| `Program` (the default, as in casts) | as written |
+
+A blank text is itself from every origin. An engine path setting such as
+`trace-file` is read the same way, also under `--no-stdlib`, where a `path`
+parameter is plain text.
+
 ## Declaration validity
 
 The following are static errors:

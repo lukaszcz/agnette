@@ -282,8 +282,9 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
   (`PATH`, `REF`), also as the `T` of `Option[T]` or `Optional[T]`; an alias of the whole optional
   type shows its own name. `@opt-metavar` replaces the placeholder.
 - **`path` parameters.** A `path` parameter — `path`, `Option[path]`, `Optional[path]`, or an
-  alias of one — takes its value as the matching `text` form does. Shell completion offers
-  filesystem paths for its value (`--x <TAB>`, `-x <TAB>`, `--x=<TAB>`) and for its positional
+  alias of one — expands a leading `~` in its value, also on the command line and from
+  `@opt-env` ([Reading paths](../agl/reference/types.md#reading-paths)), as `--trace-file` does.
+  Shell completion offers filesystem paths for its value (`--x <TAB>`, `-x <TAB>`, `--x=<TAB>`) and for its positional
   slot.
 - **Other values.** A `bool` completes `true` and `false`, an `enum` its members that need no
   arguments (a member's `@name` when present), `Option[T]` and `Optional[T]` what `T` does

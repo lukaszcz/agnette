@@ -926,7 +926,8 @@ completed, such as `Box[T]` or `T` in generic code, not the type of the call.
 `import std/value::ParseOrigin`; the prelude does not export it. The derived
 reading takes text written for a program as
 [value syntax](host-environment.md#value-syntax) or JSON, and text of the other
-origins as the host does.
+origins as the host does. Of the standard types only
+[`path`](types.md#reading-paths) has an instance that reads the origins apart.
 
 Instances of `Parse` follow the rules of [`Show`](#show) instances for their
 head, and their context may name any trait. An instance serves its own type:

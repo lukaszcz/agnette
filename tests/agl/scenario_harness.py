@@ -51,14 +51,13 @@ from agnette.agl.semantics.values import IntValue, Value
 from agnette.agl.warning_policy import WarningPolicy
 from agnette.agl.warnings import WARNING_CATALOG, WarningLevel
 from agnette.core.fs import write_text_atomic
+from agnette.core.origin import UNNAMED_ARGUMENT, HostValue
 from agnette.sandbox.prepare import SandboxContext
 from agnette.sandbox.request import Default, SandboxLimits
 from tests._agl_helpers import (
     REPO_STDLIB_ROOT,
     agl_roots,
-    declared_value,
     function_param_values,
-    host_values,
     module_param_values,
     prepare_inline_code,
     program_config_engine_seeds,
@@ -1151,6 +1150,11 @@ def agent_from_spec(name: str, spec: Any) -> ScriptedAgent:
 type CompilationCache = dict[tuple[bool, bool], list[tuple[PreparedProgram, ProgramDiscovery]]]
 
 
+def argument_value(value: object) -> HostValue:
+    """Return *value* as the command line supplies it."""
+    return HostValue(value, UNNAMED_ARGUMENT)
+
+
 def _run_prepared_entry(
     runtime: Any,
     prepared: Any,
@@ -1195,18 +1199,19 @@ def _run_prepared_entry(
     argument_preflight = runtime.preflight_arguments(
         prepared,
         entry_program,
-        positional=tuple(map(declared_value, positional or ())),
+        positional=tuple(map(argument_value, positional or ())),
         compiled=discovery.compiled,
-        param_values=host_values(
-            {
+        param_values={
+            key: argument_value(value)
+            for key, value in {
                 **module_param_values(discovery, entry_program, module_params),
                 **function_param_values(entry_program, function_params),
                 **{
                     entry_program.param_key(name): value
                     for name, value in (param_values or {}).items()
                 },
-            }
-        ),
+            }.items()
+        },
     )
     if not argument_preflight.result.ok:
         return argument_preflight.result

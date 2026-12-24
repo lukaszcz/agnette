@@ -1,8 +1,26 @@
 import std/option::Option
+import std/value::{Parse, ParseOrigin}
 
-# A filesystem location.  Transparent: a `path` is a `text`; program
+# A filesystem location: an alias of `text` with its own `Parse`; program
 # parameters annotated with it complete as filesystem paths.
 builtin type path = text
+
+# Text from a configuration file belongs to its directory; text a program holds
+# is already a path.
+instance Parse[path]
+  def parse(source, origin) =
+    case origin of
+      | ParseOrigin::Config(dir) => anchor(source, dir)
+      | ParseOrigin::Program => source
+      | _ => expand-user(source)
+
+@doc("""
+  Expand a leading `~` in `path` and resolve a relative path against `base`, or against
+  the current directory when it does not exist there. A blank path is returned unchanged.
+
+  Raises `EncodingError` if the resolved path is not valid Unicode.
+""")
+extern def anchor(path: path, base: path) -> path
 
 @doc("Join path `parts` using the host platform's separator and `\"\"` as its identity.")
 extern def join(parts: array[path]) -> path

@@ -79,6 +79,11 @@ def _shell_takes(candidate: str) -> bool:
     return "\n" not in candidate and "\r" not in candidate and surrogate_index(candidate) is None
 
 
+def expand_home(text: str) -> str:
+    """Expand a leading ``~`` or ``~user`` in the path *text*."""
+    return os.path.expanduser(text)
+
+
 def anchor_path(text: str, config_dir: Path, cwd: Path) -> str:
     """Expand a leading ``~`` in, and anchor, the path *text* configured in *config_dir*.
 
@@ -87,7 +92,7 @@ def anchor_path(text: str, config_dir: Path, cwd: Path) -> str:
     """
     if not text.strip():
         return text
-    expanded = os.path.expanduser(text)
+    expanded = expand_home(text)
     path = Path(expanded)
     if path.is_absolute():
         return expanded

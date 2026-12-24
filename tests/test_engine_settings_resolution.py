@@ -214,21 +214,25 @@ class TestTraceDecision:
         settings, _, _ = _resolve(
             [
                 (ParamTier.CONFIGURED, {"trace": False}),
-                (ParamTier.SUPPLIED, {"trace-file": OptionSome("out.jsonl")}),
+                (ParamTier.SUPPLIED, {"trace-file": OptionSome("/logs/out.jsonl")}),
             ]
         )
 
-        assert trace_decision(settings) == TraceDecision(enabled=True, explicit_path="out.jsonl")
+        assert trace_decision(settings) == TraceDecision(
+            enabled=True, explicit_path="/logs/out.jsonl"
+        )
 
     def test_a_configured_trace_file_enables_tracing_beneath_a_trace_false(self) -> None:
         settings, _, _ = _resolve(
             [
-                (ParamTier.DECLARED, {"trace-file": OptionSome("t.jsonl")}),
+                (ParamTier.DECLARED, {"trace-file": OptionSome("/logs/t.jsonl")}),
                 (ParamTier.CONFIGURED, {"trace": False}),
             ]
         )
 
-        assert trace_decision(settings) == TraceDecision(enabled=True, explicit_path="t.jsonl")
+        assert trace_decision(settings) == TraceDecision(
+            enabled=True, explicit_path="/logs/t.jsonl"
+        )
 
     def test_a_configured_trace_false_alone_keeps_tracing_off(self) -> None:
         settings, _, _ = _resolve([(ParamTier.CONFIGURED, {"trace": False})])
@@ -253,10 +257,10 @@ class TestTraceDecision:
         [(ParamTier.DECLARED, {"debug": True})],
         [(ParamTier.DECLARED, {"trace": True})],
         [(ParamTier.CONFIGURED, {"trace": False}), (ParamTier.DECLARED, {"debug": True})],
-        [(ParamTier.DECLARED, {"trace-file": OptionSome("t.jsonl")})],
+        [(ParamTier.DECLARED, {"trace-file": OptionSome("/logs/t.jsonl")})],
         [(ParamTier.CONFIGURED, {"trace-file": option_none_raw()})],
         [
-            (ParamTier.CONFIGURED, {"trace-file": OptionSome("t.jsonl")}),
+            (ParamTier.CONFIGURED, {"trace-file": OptionSome("/logs/t.jsonl")}),
             (ParamTier.SUPPLIED, {"trace": False}),
         ],
         [

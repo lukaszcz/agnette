@@ -430,8 +430,9 @@ reserved flag shadows) is ignored with a run-time warning, like an unused config
   with the package root as its
   [config origin](../agl/reference/host-environment.md#a-types-own-parse).
 - **Relative paths.** A relative path-valued setting, such as `trace-file` or a `path`
-  parameter, resolves against the package root, else the current working directory when that
-  path does not exist there.
+  parameter, expands a leading `~` and resolves against the package root, else the current
+  working directory when that path does not exist there ([Reading
+  paths](../agl/reference/types.md#reading-paths)).
 
 ## Registered commands
 

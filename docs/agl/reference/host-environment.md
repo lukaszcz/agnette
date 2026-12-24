@@ -288,15 +288,11 @@ program def main(ticket: Ticket) = print(ticket.id)
   engine settings keep their own placeholders, and `@opt-metavar` replaces any
   placeholder.
 - **`path`.** A parameter typed [`path`](types.md#type-aliases) —
-  directly, as `Option[path]` or `Optional[path]`, or through an alias — takes
-  its value as the corresponding `text` parameter does; a host presents it as
-  a filesystem location, with filesystem completion.
-    - A relative configured value resolves against its defining config file
-      (else the invocation directory when that path does not exist; a package
-      manifest's against its package root, likewise), a CLI or environment
-      value against the invocation directory.
-    - A configured value also expands a leading `~`, as a path-valued config
-      field does.
+  directly, as `Option[path]` or `Optional[path]`, or through an alias — reads
+  its text with `path`'s [`Parse` instance](types.md#reading-paths); a host
+  presents it as a filesystem location, with filesystem completion. A `path`
+  inside a structured value (`array[path]`, `dict[text, path]`) is left as
+  written.
 
 Every string in a config file, whatever its parameter's type, first expands
 `$VAR` and `${VAR}`, to the value `%${VAR}` has in the program

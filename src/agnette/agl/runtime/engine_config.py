@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias, cast
 
 from agnette.agent.spec import AGENT_SPECS, NATIVE_AGENT_SPECS
@@ -21,9 +22,11 @@ from agnette.config.engine_keys import (
     NON_NEGATIVE_ENGINE_KEYS,
     OPTION_ENGINE_KEYS,
     OPTION_KINDS,
+    PATH_ENGINE_KEYS,
     TEXT_OPTION_ENGINE_KEYS,
     EngineKeyKind,
 )
+from agnette.core.path import anchor_path, expand_home
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -35,7 +38,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.types import HostParamInfo
     from agnette.agl.semantics.values import Value
     from agnette.agl.syntax.spans import SourceSpan
-    from agnette.core.origin import HostValue
+    from agnette.core.origin import HostValue, ValueOrigin
     from agnette.core.parse import InvalidTimeoutError
 
 __all__ = [
@@ -350,7 +353,7 @@ def engine_setting_decoder(
     def decode(key: HostParamKey, _tier: ParamTier, raw: "HostValue") -> "Value | Diagnostic":
         name = cast(str, engine_setting_name(key))
         try:
-            return decode_engine_raw(name, raw.value, decoders[name])
+            return decode_engine_raw(name, raw.value, decoders[name], origin=raw.origin)
         except ValueError as exc:
             return Diagnostic(message=_invalid_engine_message(name, raw.origin.label, exc))
 
@@ -411,14 +414,30 @@ def _decode_host_value(raw: object, decoder: "ParamDecoder", *, trusted: bool = 
         raise ValueError(f"could not parse as {decoder.target_type_label}: {exc}") from exc
 
 
-def decode_engine_raw(name: str, raw: object, decoder: "ParamDecoder") -> "Value":
+def _read_engine_path(raw: object, origin: "ValueOrigin") -> object:
+    """Return *raw*, a path setting's, with its text read as ``std/path`` reads it from *origin*."""
+    from agnette.agl.runtime.arguments import OptionSome
+
+    if not isinstance(raw, OptionSome) or not isinstance(raw.value, str):
+        return raw
+    if origin.config_dir is None:
+        return OptionSome(expand_home(raw.value))
+    return OptionSome(anchor_path(raw.value, origin.config_dir, Path.cwd()))
+
+
+def decode_engine_raw(
+    name: str, raw: object, decoder: "ParamDecoder", *, origin: "ValueOrigin | None" = None
+) -> "Value":
     """Decode and validate one engine setting's raw argument value, raising ``ValueError``.
 
     *raw* has the shape a program argument's does (an
     :class:`~agnette.agl.runtime.arguments.OptionSome` box or the ``None`` envelope
     for an ``Option`` setting), as the host-parameter surfaces produce it. *decoder* is the
-    setting's (:func:`~agnette.agl.type_schema.engine_setting_decoders`).
+    setting's (:func:`~agnette.agl.type_schema.engine_setting_decoders`). A path written
+    at *origin* is expanded and anchored.
     """
+    if origin is not None and name in PATH_ENGINE_KEYS:
+        raw = _read_engine_path(raw, origin)
     if _KIND_BY_NAME.get(name) is EngineKeyKind.OPTION_DURATION:
         value = _decode_duration_option(raw, decoder)
     else:

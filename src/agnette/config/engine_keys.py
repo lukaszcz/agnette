@@ -209,6 +209,11 @@ _TRACE_ENABLING_KEYS: frozenset[str] = frozenset(
     spec.name for spec in ENGINE_KEYS if spec.register == TRACE_REGISTER and spec.enables_register
 )
 
+#: Keys whose text is a filesystem path, read as ``std/path`` reads one.
+PATH_ENGINE_KEYS: frozenset[str] = frozenset(
+    spec.name for spec in ENGINE_KEYS if spec.kind is EngineKeyKind.OPTION_PATH
+)
+
 NON_NEGATIVE_ENGINE_KEYS: frozenset[str] = frozenset(
     spec.name for spec in ENGINE_KEYS if spec.non_negative
 )

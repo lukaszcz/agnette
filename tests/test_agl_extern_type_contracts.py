@@ -264,7 +264,7 @@ class TestDeliveredContents:
         program = lower_extern_program(
             _DECLS + _TREE + 'let tree: Tree = capture("q")\n0', _COMPANION, tmp_path
         )
-        (descriptor,) = program.type_descriptors.values()
+        (descriptor,) = (d for d in program.type_descriptors.values() if d.label == "Tree")
         classes = defaultdict(lambda: object)
         contract = build_type_contract(
             derive_type_tree(descriptor.term, program.nominal_shapes),

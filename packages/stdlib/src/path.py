@@ -8,6 +8,7 @@ from pathlib import Path, PurePath
 from agl import AglException, array, nominals, option_none, option_some
 
 from agnette.agl.runtime.host_text import scalar_host_text
+from agnette.core.path import anchor_path, expand_home
 from agnette.util.text import quoted
 
 EncodingError = nominals.std.errors.EncodingError
@@ -89,7 +90,12 @@ def parts(path: str) -> object:
 
 def expand_user(path: str) -> str:
     """Expand a leading ``~`` in *path* to the current user's home directory."""
-    return scalar_host_text(os.path.expanduser(path), EncodingError)
+    return scalar_host_text(expand_home(path), EncodingError)
+
+
+def anchor(path: str, base: str) -> str:
+    """Expand a leading ``~`` in *path* and anchor it at *base*, else the current directory."""
+    return scalar_host_text(anchor_path(path, Path(base), Path.cwd()), EncodingError)
 
 
 def common_prefix(paths: list[str]) -> object:
@@ -110,6 +116,7 @@ def home() -> str:
 
 __all__ = [
     "absolute",
+    "anchor",
     "basename",
     "common_prefix",
     "dirname",
