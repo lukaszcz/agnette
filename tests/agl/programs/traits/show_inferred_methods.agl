@@ -1,0 +1,68 @@
+# Hidden evidence on methods of built-in receivers, derived methods of `Show`, instance
+# contexts, trait member values and types without values.
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+record Box[T]
+  value: T
+
+instance[T]{Show[T]} Show[Box[T]]
+  def show(self) = "<" ++ show(self.value) ++ ">"
+
+def array[E]::described(self) -> text = shown(self)
+def Show::marked(self) -> text = "*" ++ shown(self) ++ "*"
+
+def shown[T](x: T) -> text = show(x)
+def boxed[T](x: T) -> text = show(Box(x))
+def rebound[T](x: T) -> text = shown::[T](x)
+def reapplied[T](x: T) -> text =
+  let f = shown::[T]
+  f(x)
+def method-value[T](xs: array[T]) -> text =
+  let describe = xs.described
+  describe()
+def marked[T](x: T) -> text = x.marked()
+
+# Nothing of type `T` exists here, yet showing an empty array of them needs it.
+def none-of[T]() -> text =
+  let xs: array[T] = []
+  show(xs)
+
+# A constraint written on a trait member supplies what a function given for it needs.
+trait Printer[A]
+  def emit[U]{Show[U]}(self, value: U) -> text
+
+instance Printer[int]
+  def emit[U]{Show[U]}(self, value) = self as text ++ ":" ++ shown(value)
+
+def emitted[T](x: T) -> text = 1.emit(x)
+
+# A generic function, or a lambda calling one, given for a member with a written entry.
+def labelled[S, U](self: S, value: U) -> text = show(value)
+
+# A trait's default body renders its own type parameter.
+trait Named[A]
+  def name(x: A) -> text = "named " ++ show(x)
+
+instance Named[int]
+
+program def main() -> unit =
+  let c = Celsius(21)
+  print(["a"].described())
+  print([1].described())
+  print(method-value([3]))
+  print(boxed(c))
+  print(rebound(c))
+  print(reapplied(c))
+  print(c.marked())
+  print(name(7))
+  print(marked(c))
+  print(none-of::[Celsius]())
+  print(emitted(c))
+  let by-name: Printer[bool] = Printer(emit = labelled)
+  let by-lambda: Printer[bool] = Printer(emit = fn(self, value) => shown(value))
+  print(by-name.emit(true, c))
+  print(by-lambda.emit(true, c))

@@ -3,7 +3,7 @@
     {
       "name": "needs_follow_the_calls",
       "expect": {
-        "stdout": "21 C\n7\nplain\n21 C, 21 C\n5 C before 21 C\n21 C\n[[1]]\n[1, 2][[1, 2]]\n21 C/21 C\nholds 21 C\nholds 21 C\n21 C\n"
+        "stdout": "21 C\n7\nplain\n21 C, 21 C\n5 C before 21 C\n21 C\n[[1]]\n[1, 2][[1, 2]]\n21 C/21 C\n[4]\nholds 21 C\nholds 21 C\n21 C\n"
       }
     }
   ]

@@ -769,9 +769,11 @@ program def main() -> unit =
 Every type is `Show`. Its member `show` returns the result of the type's
 [instance](#instances) where there is one, and otherwise the value as
 `render(value, pretty = false, quote-strings = false)` writes it. It is called, passed as evidence
-and built into [trait values](#trait-values) like any trait's member. In a generic
-function without a `{Show[T]}` entry, `show(x)` on a value of type `T` writes it the
-derived way, whatever instance the caller's type has.
+and built into [trait values](#trait-values) like any trait's member. A generic
+function needs no `{Show[T]}` entry: it uses the instance of the type it is
+called at ([omitted `Show` constraints](generics.md#omitted-show-constraints)). In
+a trait's default body or an instance member without such an entry, `show(x)` on
+a value of type `T` writes it the derived way.
 
 An instance of `Show` is for every value of one declared type:
 

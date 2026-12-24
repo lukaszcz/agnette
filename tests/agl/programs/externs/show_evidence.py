@@ -10,5 +10,13 @@ def plain(value):
     return 1
 
 
+def labelled(value, label):
+    return label
+
+
+def both(show_b, a, b, label):
+    return f"{label}+{show_b(b)}"
+
+
 def keep(value):
     return value

@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "methods_instances_and_members",
+      "expect": {
+        "stdout": "[\"a\"]\n[1]\n[3]\n<21 C>\n21 C\n21 C\n*21 C*\nnamed 7\n*21 C*\n[]\n1:21 C\n21 C\n21 C\n"
+      }
+    }
+  ]
+}

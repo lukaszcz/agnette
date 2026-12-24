@@ -304,7 +304,9 @@ references](expressions.md#fieldless-and-all-defaulted-constructor-references)).
 A value whose static type is a **bare type parameter** `T` is **opaque**: the
 generic body may **pass it, return it, and store it**. It may also render the
 value (`print`, interpolation, `as text`) and copy it, which every value
-supports. Every operation that depends on what `T` is, is a static error:
+supports. Rendering is the one operation that sees what `T` was instantiated
+with: `show` reaches the [instance of that type](#omitted-show-constraints).
+Every other operation that depends on what `T` is, is a static error:
 
 - `==`, `!=`, and `in` — unless a [constraint block](#constraint-blocks)
   provides `Eq` for `T` (`Hashable` for `in` on a dict); ordering (`<`, `<=`,
@@ -324,16 +326,40 @@ supports. Every operation that depends on what `T` is, is a static error:
 def bad[T](x: T) -> bool = x == x     # static error: '==' needs 'Eq' for 'T'
 ```
 
-A generic definition therefore behaves uniformly at every instantiation. A
-structure built around `T` — a `Box[T]` or `array[T]` — supports every
-operation except those needing `Eq`/`Hashable` on the nested `T`, such as `==`
-or `in` over `array[T]`.
+Apart from rendering, a generic definition therefore behaves uniformly at every
+instantiation. A structure built around `T` — a `Box[T]` or `array[T]` —
+supports every operation except those needing `Eq`/`Hashable` on the nested `T`,
+such as `==` or `in` over `array[T]`.
 
 This guarantee does not extend to a Python companion behind `extern def`,
 which receives the ordinary runtime representation and is trusted to preserve
 parametricity ([Python FFI](ffi.md#returns)). A `Decodable`-constrained
 extern type parameter reaches its companion as a descriptor ([Type
 descriptors](ffi.md#type-descriptors)).
+
+### Omitted `Show` constraints
+
+A function or method needs no `{Show[T]}` entry to call `show` on a `T`, or on a
+type containing one. The requirement is inferred from its body and its
+parameter defaults, including what the generic functions they use require, and
+every call or function value supplies the `Show` of its own type arguments:
+
+<!-- agl-context: record Point -->
+<!-- agl-context:   x: int -->
+```agl
+instance Show[Point]
+  def show(self) = "(%{self.x})"
+
+def label[T](value: T) -> text = "<" ++ show(value) ++ ">"
+def labels[T](values: array[T]) -> array[text] = values.map(label)
+
+program def main() -> unit =
+  print(labels([Point(x = 1)]).show())     # ["<(1)>"]
+```
+
+The inferred requirement is no part of the signature: it cannot be named, and
+[`::{…}`](#explicit-evidence) lists written entries only. A function that renders
+nothing of `T` requires nothing of it.
 
 ### Constraint blocks
 

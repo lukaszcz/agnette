@@ -1,0 +1,89 @@
+"""Hidden ``Show`` evidence of generic functions, across compilations."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from agnette.agl import artifact_cache
+from agnette.agl.ir.program import IrFunctionBody
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.semantics.values import TextValue
+from tests._agl_helpers import agl_roots, run_inline_code
+from tests.agl.ir_harness import compile_checked_module, lower_compiled_module
+from tests.agl.module_graph import resolve_and_check_inline_entry
+from tests.test_agl_repl_session import open_session
+
+
+def test_only_functions_that_need_evidence_take_it() -> None:
+    source = """
+def same[T](x: T) -> T = x
+def boxed[T](x: T) -> array[T] = [same(x)]
+def shown[T](x: T) -> text = show(x)
+def relayed[A, B](a: A, b: B) -> text = shown(b)
+"""
+    program = lower_compiled_module(
+        compile_checked_module(resolve_and_check_inline_entry(source)), source_text=source
+    )
+
+    counts = {
+        program.symbols[function.function_symbol].public_name: function.impl.evidence_count
+        for function in program.functions.values()
+        if isinstance(function.impl, IrFunctionBody)
+    }
+
+    assert {name: counts[name] for name in ("same", "boxed", "shown", "relayed")} == {
+        "same": 0,
+        "boxed": 0,
+        "shown": 1,
+        "relayed": 1,
+    }
+
+
+def test_needs_of_a_cached_module_reach_a_new_importer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "lib.agl").write_text(
+        "def shown[T](x: T) -> text = show(x)\ndef twice[T](x: T) = shown(x) ++ shown(x)\n"
+    )
+    roots = agl_roots(tmp_path)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    declarations = 'import lib::*\nrecord R\ninstance Show[R]\n  def show(self) = "r"\n'
+
+    artifact_cache.clear_retained_artifacts()
+    for call, expected in (("twice(R())", "rr\n"), ("shown(R())", "r\n")):
+        result = run_inline_code(runtime, f"{declarations}print({call})\n", roots=roots)
+        assert result.ok, result.diagnostics
+        assert capsys.readouterr().out == expected
+    artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
+    result = run_inline_code(runtime, f"{declarations}print(twice([R()]))\n", roots=roots)
+
+    assert result.ok, result.diagnostics
+    assert capsys.readouterr().out == "[R][R]\n"
+
+
+def test_an_instance_entered_after_a_generic_function_applies_to_later_calls() -> None:
+    session = open_session()
+    for entry in (
+        "record R\n  n: int",
+        "def shown[T](x: T) -> text = show(x)",
+        "def outer[T](x: T) -> text = shown(x)",
+    ):
+        assert session.eval_entry(entry).ok, entry
+
+    derived = session.eval_entry("outer(R(1))")
+    assert session.eval_entry('instance Show[R]\n  def show(self) = "first %{self.n}"').ok
+    first = session.eval_entry("outer(R(2))")
+    assert session.eval_entry('instance Show[R]\n  def show(self) = "second %{self.n}"').ok
+    second = session.eval_entry("outer(R(3))")
+    assert session.eval_entry('def shown[T](x: T) -> text = "redefined"').ok
+    kept = session.eval_entry("outer(R(4))")
+    replaced = session.eval_entry("shown(R(5))")
+
+    assert derived.value == TextValue("R(n = 1)")
+    assert first.value == TextValue("first 2")
+    assert second.value == TextValue("second 3")
+    assert kept.value == TextValue("second 4")
+    assert replaced.value == TextValue("redefined")

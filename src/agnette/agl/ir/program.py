@@ -294,16 +294,16 @@ class ExternFunctionBody:
                           ``runtime.externs.ExternRegistry`` resolves it in the owning
                           module's companion, then the boundary walkers pass encoded
                           arguments positionally.
-    ``evidence_count``  — number of evidence operands, one per non-erased constraint entry;
-                          every direct call leads with that many (descriptor operands or
-                          loads of evidence) before the declared parameters' arguments, and
-                          the companion receives the evidence first: descriptors, and for
-                          each of ``callables`` a ``value -> str`` function. They bind to the
-                          leading parameters, so defaults can read them. Value occurrences
-                          with evidence eta-expand around a direct call, so the raw closure
-                          is never loaded or called indirectly.
-    ``hidden_count``    — how many of those, the last ones, only defaults read: the
-                          companion does not receive them.
+    ``evidence_count``  — number of evidence operands, one per non-erased constraint entry
+                          and inferred constraint; every direct call leads with that many
+                          (descriptor operands or loads of evidence) before the declared
+                          parameters' arguments. They bind to the leading parameters, so
+                          defaults can read them. Value occurrences with evidence eta-expand
+                          around a direct call, so the raw closure is never loaded or called
+                          indirectly.
+    ``hidden_count``    — how many of those, the last ones, are inferred: only defaults read
+                          them. The companion receives the others first: descriptors, and for
+                          each of ``callables`` a ``value -> str`` function.
     ``result``          — the declared return type, with its type-variable leaves numbered in
                           order of first occurrence; the self-validation return check reads it.
     ``result_display``  — the display term of ``result``, which names a mismatch.

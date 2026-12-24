@@ -26,6 +26,9 @@ def deepen[T](x: T, n: int) -> text = if n == 0 => show(x) else => deepen([x], n
 def all-of[T](xs: array[T]) -> text = show(xs)
 def all-twice[T](xs: array[T]) -> text = all-of(xs) ++ all-of([xs])
 
+# A given shows the elements, too.
+def given-all[T]{Show[T]}(xs: array[T]) -> text = show(xs)
+
 # A written entry, then a hidden one for the other parameter.
 def mixed[A, B]{Show[B]}(a: A, b: B) -> text = show(a) ++ "/" ++ show(b)
 def through-mixed[A, B](a: A, b: B) -> text = mixed(a, b)
@@ -41,6 +44,7 @@ program def main() -> unit =
   print(deepen(1, 2))
   print(all-twice([1, 2]))
   print(through-mixed(c, c))
+  print(given-all([4]))
   print(Holder(c).describe())
   print(Holder::describe(Holder(c)))
   print(shown::[Celsius](c))
