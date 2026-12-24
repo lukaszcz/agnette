@@ -215,7 +215,10 @@ A parameter whose type has its own [`Parse`](traits.md#parse) instance
 reads its text with that `parse`; so does an `Option[T]` or `Optional[T]`
 parameter whose `T` has one, giving `Some` of the result. An `Option` or
 `Optional` type with an instance of its own reads the whole text instead, and
-`--no-x` still gives `None`.
+`--no-x` still gives `None`. A parameter typed by an alias uses the
+[alias's instances](traits.md#aliases-in-goals). The flag of a `bool` alias stays
+a flag and its `@opt-env` value is read as for `bool`, so its `parse` reads only
+config strings.
 
 ```agl
 import std/value::ParseOrigin

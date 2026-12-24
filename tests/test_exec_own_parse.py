@@ -85,6 +85,73 @@ class TestCommandLineAndEnvironment:
         assert run(source) == "environment e\nenvironment m\n"
 
 
+class TestAliasesWithTheirOwnParse:
+    _ISSUE = """\
+type issue = text
+type ticket = issue
+
+instance Parse[issue]
+  def parse(source, origin) =
+    if source == "none" => raise Abort(message = "no issue") else =>
+      "issue-" ++ source.without-prefix("#")
+
+program def main(first: issue, second: ticket, third: Option[issue] = None,
+                 @arg-named plain: text = "#0") =
+  print(first)
+  print(second)
+  print(case third of
+    | Some(value) => value
+    | None => "no third")
+  print(plain)
+"""
+
+    def test_parameters_of_the_alias_and_of_its_aliases_are_read_by_it(self, run: Run) -> None:
+        out = run(self._ISSUE, "#12", "#13", "--third", "#14", "--plain", "#15")
+
+        assert out == "issue-12\nissue-13\nissue-14\n#15\n"
+
+    def test_a_text_its_parse_raises_on_stays_as_written(self, run: Run) -> None:
+        assert run(self._ISSUE, "none", "#1") == "none\nissue-1\nno third\n#0\n"
+
+    def test_an_alias_of_an_option_reads_the_whole_text(self, run: Run) -> None:
+        source = (
+            "type limit = Option[int]\n"
+            "instance Parse[limit]\n"
+            "  def parse(source, origin) =\n"
+            '    if source == "off" => None else => Some(parse::[int](source) * 2)\n'
+            "program def main(@arg-named cap: limit = Some(1)) = print(cap)\n"
+        )
+
+        assert run(source, "--cap", "off") == run(source, "--no-cap")
+        assert "8" in run(source, "--cap", "4")
+
+    def test_a_bool_aliass_flag_stays_a_flag(
+        self, run: Run, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = (
+            "type quiet = bool\n"
+            "instance Parse[quiet]\n"
+            '  def parse(source, origin) = source == "shh"\n'
+            'program def main(@opt-env("QUIET") hush: quiet = false) = print(hush)\n'
+        )
+
+        assert run(source, "--hush") == "true\n"
+        monkeypatch.setenv("QUIET", "true")
+        assert run(source) == "true\n"
+
+
+def test_a_parse_reads_a_duration_setting_as_its_seconds(run: Run) -> None:
+    source = (
+        "import std/config\n"
+        "record Tag\n  text: text\n"
+        "instance Parse[Tag]\n"
+        '  def parse(source, origin) = Tag("%{config::timeout}")\n'
+        "program def main(tag: Tag) = print(tag.text)\n"
+    )
+
+    assert "120" in run(source, "x", "--timeout", "2m")
+
+
 class TestConfigFiles:
     def test_a_config_value_is_read_with_the_directory_of_its_file(
         self, run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -2459,7 +2459,9 @@ class _Checker:
                 span=span,
                 related=self._declaration_related(result.candidates),
             )
-        return cast(EvidenceTerm, evidence_term(goal, result, table, NO_GIVENS))
+        # A closed type: no bare type variable asks for hidden evidence.
+        term = evidence_term(goal, result, table, NO_GIVENS, partial(self._implied_evidence, None))
+        return cast(EvidenceTerm, term)
 
     def _check_named_binding(self, stmt: LetDecl | VarDecl) -> Type:
         """Check an intentionally single-name binding form."""
