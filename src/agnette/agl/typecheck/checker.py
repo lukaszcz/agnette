@@ -8210,6 +8210,18 @@ class _Checker:
         return self._env
 
     def result(self) -> CheckedModule:
+        """The checked module, with its reference summaries."""
+        checked = self.initialized_result()
+        summaries = compute_references(checked)
+        return replace(
+            checked,
+            declaration_references=summaries.declarations,
+            binding_references=summaries.bindings,
+            field_default_references=summaries.field_defaults,
+        )
+
+    def initialized_result(self) -> CheckedModule:
+        """The checked module without summaries, rejecting its initialization cycles."""
         # Region finalization emits warnings out of source order; report them in it.
         warnings = sorted(self._warnings, key=_source_position)
         checked = CheckedModule(
@@ -8242,13 +8254,7 @@ class _Checker:
             program_config_targets=self._program_config_targets,
         )
         require_acyclic_initialization((initialization_bindings(checked),))
-        summaries = compute_references(checked)
-        return replace(
-            checked,
-            declaration_references=summaries.declarations,
-            binding_references=summaries.bindings,
-            field_default_references=summaries.field_defaults,
-        )
+        return checked
 
 
 # ---------------------------------------------------------------------------
@@ -8282,13 +8288,13 @@ def prepare_module_headers(
 
 @dataclass(frozen=True, slots=True)
 class _ModuleBodies:
-    """One module's checked bodies, to finalise once its whole import SCC is checked."""
+    """One module's checked bodies, to finalize once its whole import SCC is checked."""
 
     checker: _Checker
     validate_shared_tables: bool
 
     def finalize(self) -> CheckedModule:
-        """Check initialisation, summarise references and seal the module."""
+        """Check initialization, summarize references and seal the module."""
         with self.checker.env.module_spelling():
             checked = self.checker.result()
             seal_checked_module(checked)
@@ -8296,24 +8302,29 @@ class _ModuleBodies:
                 checked.type_env.assert_shared_tables_closed()
             return checked
 
+    def check_initialization(self) -> None:
+        """Report :meth:`finalize`'s user-facing error, publishing nothing."""
+        with self.checker.env.module_spelling():
+            self.checker.initialized_result()
+
 
 def _complete_import_scc(bodies: Sequence[_ModuleBodies]) -> None:
-    """Complete what an import SCC's bodies record only jointly, before any is finalised."""
+    """Complete what an import SCC's bodies record only jointly, before any is finalized."""
 
 
 def _finalize_import_scc(pending: Iterable[_ModuleBodies]) -> list[CheckedModule]:
-    """Finalise an import SCC's modules, drawing all of *pending*'s bodies first.
+    """Finalize an import SCC's modules, drawing all of *pending*'s bodies first.
 
     *pending* checks each module's bodies as it is drawn, in dependency order.
-    A failing body does not preempt an earlier module's finalisation error.
+    A failing body does not preempt an earlier module's initialization error.
     """
     bodies: list[_ModuleBodies] = []
     try:
         for module_bodies in pending:
             bodies.append(module_bodies)
-    except AglError:
+    except (AglError, RecursionError):
         for module_bodies in bodies:
-            module_bodies.finalize()
+            module_bodies.check_initialization()
         raise
     _complete_import_scc(bodies)
     return [module_bodies.finalize() for module_bodies in bodies]
@@ -8369,7 +8380,7 @@ def _check_module_bodies(
 
 
 def _check_prepared_module(resolved: ModuleResolution, *, env: TypeEnvironment) -> CheckedModule:
-    """Check and finalise one module on its own, as a one-module SCC.
+    """Check and finalize one module on its own, as a one-module SCC.
 
     The single-module seam for tests with hand-built resolver output.
     """

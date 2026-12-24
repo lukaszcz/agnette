@@ -20,6 +20,7 @@ from agnette.agl.diagnostics import (
 )
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.loader import ModuleGraph
+from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import (
     AglScopeError,
@@ -122,6 +123,7 @@ _INITIALIZATION_CYCLE = (
     "trait Show[A]\n  def show(x: A) -> text\ninstance def first: Show[text] = first"
 )
 _BODY_ERROR = 'def g() -> int = "text"'
+_TOO_DEEP_BODY = "def d() -> int = " + " + ".join(["1"] * 300)
 
 
 @pytest.mark.parametrize(
@@ -140,6 +142,20 @@ def test_first_module_error_of_an_import_cycle_is_reported(
                 "b": f"import a\n{second}",
             },
         )
+    assert _error_site(raised.value)[0] == "a.agl"
+
+
+def test_initialization_error_precedes_a_too_deep_later_module(tmp_path: Path) -> None:
+    with pytest.raises(AglTypeError) as raised:
+        with frontend_recursion_boundary():
+            check_agl_program(
+                tmp_path,
+                {
+                    "entry": "import a\n()",
+                    "a": f"import b\n{_INITIALIZATION_CYCLE}",
+                    "b": f"import a\n{_TOO_DEEP_BODY}",
+                },
+            )
     assert _error_site(raised.value)[0] == "a.agl"
 
 

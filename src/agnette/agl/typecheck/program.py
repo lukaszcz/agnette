@@ -72,7 +72,7 @@ Algorithm
    (:class:`~agnette.agl.typecheck.env.CheckedModuleImage`). Consequently, an
    unannotated static binding's own type error surfaces before its module's
    ordinary body-check diagnostics. All bodies of an import SCC are checked
-   before any of its modules is finalised (initialisation checks, reference
+   before any of its modules is finalized (initialization checks, reference
    summaries, sealing, publication).
 
 Phases 1-4 live in :func:`_prepare_program`, returning the prepared
@@ -1755,18 +1755,18 @@ def check_program(
 
     # Phase 4: ordinary body checking is the sole source of checked artifacts.
     # All bodies of an import SCC are checked before any of its modules is
-    # finalised; cached modules are final already.
-    # The journal starts here, immediately before each freshly checked module's
-    # own body check, once every environment above is fully prepared: it must
-    # record exactly the mutations that body check makes on an otherwise-complete
-    # environment, not the whole-program preparation above (see
-    # agnette.agl.typecheck.env.EnvironmentFacts / CheckedModuleImage).
+    # finalized; cached modules are final already.
     checked_modules: dict[ModuleId, CheckedModule] = {}
     reused_modules: set[ModuleId] = set()
     sealed_modules: set[ModuleId] = set()
 
     def check_bodies(mid: ModuleId) -> _ModuleBodies:
         env = module_envs[mid]
+        # The journal starts immediately before the module's own body check, once
+        # every environment above is fully prepared: it must record exactly the
+        # mutations that check makes on an otherwise-complete environment, not
+        # the whole-program preparation (see
+        # agnette.agl.typecheck.env.EnvironmentFacts / CheckedModuleImage).
         env.begin_facts()
         return _check_module_bodies(
             resolved.modules[mid].resolved,
