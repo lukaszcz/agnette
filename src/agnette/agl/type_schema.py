@@ -155,9 +155,14 @@ def build_param_decoder(
     (:func:`~agnette.agl.type_derivation.derive_descriptor`: schema validation, then the
     typeless decode walk).
     *builder* resolves record/enum shapes. *label* names the type to the host, its
-    runtime name when omitted. A type that is not ``Decodable`` gets no decode plan.
+    runtime name when omitted. A type that is not ``Decodable``, or has no finite schema,
+    gets no decode plan.
     """
-    if not satisfies(typ, BuiltinTrait.DECODABLE, builder.type_table, no_builtin_given):
+    table = builder.type_table
+    if (
+        not satisfies(typ, BuiltinTrait.DECODABLE, table, no_builtin_given)
+        or table.no_finite_schema_message(typ, use="a parameter type") is not None
+    ):
         if label is None:
             label = render_term(builder.display_term(typ), builder.world.shapes)
         return ParamDecoder(

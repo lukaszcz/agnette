@@ -215,7 +215,8 @@ A parameter whose type has its own [`Parse`](traits.md#parse) instance
 reads its text with that `parse`; so does an `Option[T]` or `Optional[T]`
 parameter whose `T` has one, giving `Some` of the result. An `Option` or
 `Optional` type with an instance of its own reads the whole text instead, and
-`--no-x` still gives `None`. A parameter typed by an alias uses the
+`--no-x` still gives `None`; if its `parse` raises, the text is read as a `T`,
+giving `Some`, as without the instance. A parameter typed by an alias uses the
 [alias's instances](traits.md#aliases-in-goals). The flag of a `bool` alias stays
 a flag and its `@opt-env` value is read as for `bool`, so its `parse` reads only
 config strings.
@@ -255,6 +256,8 @@ program def main(ticket: Ticket) = print(ticket.id)
   session's bindings and settings as they are.
 - **Refused invocations.** No `parse` runs if an engine setting is invalid or the
   program arguments do not bind (one is missing, unknown or in excess).
+- **Fields only.** A value `parse` returns, such as an
+  [opaque record](ffi.md#opaque-values), must carry what it needs in its fields.
 - **Errors.** A text that neither `parse` nor the derived reading accepts, and a
   refused effect, are errors of that parameter, reported as for any other value.
 
@@ -275,7 +278,8 @@ program def main(ticket: Ticket) = print(ticket.id)
   written; if `parse` raises, the string is the value.
 - **Recursive types.** A [recursive](types.md#recursive-types) record or enum
   decodes normally, subject to the
-  [finite-schema boundary](generics.md#the-finite-schema-boundary).
+  [finite-schema boundary](generics.md#the-finite-schema-boundary); a type beyond
+  it can be a parameter only through its own `Parse`, and then takes only text.
 - **Aliases.** The value placeholder of a parameter typed by an
   [alias](types.md#type-aliases) is the alias's name in capitals: `PATH` for
   `path`, `OUT-DIR` for `type out-dir = path`. The alias may also be the `T` of

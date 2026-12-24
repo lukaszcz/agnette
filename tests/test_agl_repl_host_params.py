@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -12,9 +13,14 @@ from agnette.agl.ir.static_keys import HostParamKey
 from agnette.agl.repl import ReplSession
 from agnette.agl.runtime.arguments import OptionSome
 from agnette.agl.runtime.types import HostParamInfo
-from agnette.agl.semantics.values import ArrayValue, IntValue, TextValue
+from agnette.agl.semantics.values import ArrayValue, BoolValue, IntValue, TextValue
 from agnette.core.origin import HostValue
-from tests._agl_helpers import agent_value, declared_value, repl_session_with_root
+from tests._agl_helpers import (
+    REPO_STDLIB_ROOT,
+    agent_value,
+    declared_value,
+    repl_session_with_root,
+)
 
 _TAGS = """\
 record Tag
@@ -136,3 +142,55 @@ def test_an_undispatchable_agent_setting_rejects_the_entry(tmp_path: Path) -> No
 
     assert not result.ok
     assert "agent" in " ".join(diagnostic.message for diagnostic in result.diagnostics)
+
+
+@pytest.mark.parametrize("alias", ["", "state::held[0]"])
+def test_reading_cannot_change_the_process_environment(tmp_path: Path, alias: str) -> None:
+    seen = 'env::getenv("SEEN")' if not alias else 'state::held[0].get("SEEN")'
+    _write(
+        tmp_path,
+        state="import std/env\nvar held: array[env::Environ] = []\n",
+        tags="import std/env\nimport state\n"
+        "record Tag\n  text: text\n"
+        "instance Parse[Tag]\n"
+        "  def parse(source, origin) =\n"
+        '    env::setenv("SEEN", source)\n'
+        f"    Tag({seen})\n",
+        settings='import tags::*\n@param let wanted: Tag = Tag("unset")\n',
+    )
+    session = _session(tmp_path, {"wanted": "w"})
+    assert session.eval_entry("import std/env\nimport state\nstate::held.push(env::environ)").ok
+
+    assert session.eval_entry("import settings").ok
+
+    # The reading sees its own writes, through every name of the environment.
+    assert _value(session, "settings::wanted.text") == TextValue("w")
+    assert _value(session, 'env::hasenv("SEEN")') == BoolValue(False)
+    assert _value(session, 'state::held[0].contains("SEEN")') == BoolValue(False)
+
+
+def test_a_rejected_declared_setting_default_rejects_the_entry(tmp_path: Path) -> None:
+    stdlib = tmp_path / "stdlib"
+    shutil.copytree(REPO_STDLIB_ROOT, stdlib)
+    config = stdlib / "src" / "config.agl"
+    declared = "builtin var timeout: Option[duration] = None"
+    assert declared in config.read_text()
+    config.write_text(
+        config.read_text().replace(declared, declared.replace("None", "Some(-1)"))
+    )
+    root = tmp_path / "root"
+    root.mkdir()
+    _write(root, settings=_TAGS + '@param let wanted: Tag = Tag("unset")\n')
+
+    def resolve(
+        params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
+    ) -> Mapping[HostParamKey, HostValue]:
+        return {p.key: declared_value("w") for p in params if p.name == "wanted"}
+
+    session = ReplSession(param_seed_resolver=resolve, cwd=root, stdlib_root=stdlib)
+
+    result = session.eval_entry("import settings\nimport std/config")
+
+    assert not result.ok
+    assert result.error is not None
+    assert not session.eval_entry("settings::wanted").ok

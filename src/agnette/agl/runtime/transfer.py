@@ -45,7 +45,7 @@ from __future__ import annotations
 import io
 import pickle
 import secrets
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from decimal import Decimal
 from typing import cast
 
@@ -263,7 +263,7 @@ class _Rebuilder:
     def rebuild(self, root: object) -> Value:
         """Build every node, then return the one *root* refers to."""
         self.build()
-        return self._value(root)
+        return self.value(root)
 
     def build(self) -> None:
         """Build every node of the table."""
@@ -286,12 +286,12 @@ class _Rebuilder:
         for node, entry in zip(nodes, entries):
             if isinstance(node, DictValue):
                 for key, value in cast("list[tuple[object, object]]", entry[1]):
-                    node.insert(self._value(key), self._value(value))
+                    node.insert(self.value(key), self.value(value))
 
     def _node(self, ref: object) -> object:
         return self._nodes[cast("tuple[int]", ref)[0]]
 
-    def _value(self, ref: object) -> Value:
+    def value(self, ref: object) -> Value:
         if ref is None:
             return UNIT_VALUE
         if isinstance(ref, bool):
@@ -310,22 +310,22 @@ class _Rebuilder:
             node = self._node(ref)
             if isinstance(node, Cell):
                 return node
-        return self._value(ref)
+        return self.value(ref)
 
     def _json(self, ref: object) -> object:
         return self._node(ref) if type(ref) is tuple else ref
 
     def _fill(self, node: object, entry: tuple[object, ...]) -> None:
         if isinstance(node, ArrayValue):
-            node.elements.extend(self._value(ref) for ref in cast("list[object]", entry[1]))
+            node.elements.extend(self.value(ref) for ref in cast("list[object]", entry[1]))
         elif isinstance(node, (RecordValue, ExceptionValue, TraitValue)):
             for name, ref in cast("list[tuple[str, object]]", entry[2]):
-                node.fields[name] = self._value(ref)
+                node.fields[name] = self.value(ref)
         elif isinstance(node, ShowInstances):
             instances = cast("list[Value]", node.instances)
-            instances.extend(self._value(ref) for ref in cast("list[object]", entry[3]))
+            instances.extend(self.value(ref) for ref in cast("list[object]", entry[3]))
         elif isinstance(node, Cell):
-            node.value = self._value(entry[1])
+            node.value = self.value(entry[1])
         elif isinstance(node, list):
             cast("list[object]", node).extend(
                 self._json(ref) for ref in cast("list[object]", entry[1])
@@ -390,20 +390,25 @@ class _Rebuilder:
             self._nodes[index] = IrClosureValue(FunctionId(function), captures)
 
 
-def copy_frame(frame: Frame) -> Frame:
-    """Return a deep copy of *frame*, sharing nothing mutable with it.
+def copy_bindings[K](frame: Frame, values: Mapping[K, Value]) -> tuple[Frame, dict[K, Value]]:
+    """Return deep copies of *frame* and *values*, sharing nothing mutable with either.
 
-    Loop cursors, which only their running loop reads, are left out.
+    What the two share, the copies share. Loop cursors, which only their running loop reads,
+    are left out of the frame.
     """
     flattener = _Flattener()
-    refs = {
+    slot_refs = {
         symbol: flattener.flatten(slot)[0]
         for symbol, slot in frame.items()
         if not isinstance(slot.value if isinstance(slot, Cell) else slot, IteratorValue)
     }
+    value_refs = {key: flattener.flatten(value)[0] for key, value in values.items()}
     rebuilder = _Rebuilder(flattener.table)
     rebuilder.build()
-    return {symbol: rebuilder.slot(ref) for symbol, ref in refs.items()}
+    return (
+        {symbol: rebuilder.slot(ref) for symbol, ref in slot_refs.items()},
+        {key: rebuilder.value(ref) for key, ref in value_refs.items()},
+    )
 
 
 class ImageTransfer:

@@ -503,7 +503,11 @@ def id_of(handle):
 ```
 
 Whatever else the companion needs to associate with the handle belongs in
-[companion state](#companion-state), keyed by a field of the handle.
+[companion state](#companion-state), keyed by a field of the handle. A record
+made while the host [reads a parameter](host-environment.md#a-types-own-parse) is
+the exception: it must carry what it needs in its fields, because companion state
+made during the reading is gone in the run, where a key into it finds nothing or
+another object.
 
 An opaque record with a [`Parse`](traits.md#parse) instance, whose `parse`
 typically calls an extern, can be a

@@ -1087,13 +1087,14 @@ class IrInterpreter:
         origin: Value | None = None,
         location: Location | None = None,
         derived_source: str | None = None,
+        derive: bool = True,
     ) -> Value:
         """Read *source*, written where *origin* says, with the ``Parse`` value *evidence*.
 
         The one way ``parse`` is called. The value's own ``parse`` runs first. Where it raises
         anything but a refusal of an effect, or the value has none, the derived reading of its
-        ``Decodable`` type applies, to *derived_source* if given. *origin* is a ``ParseOrigin``,
-        ``None`` for ``Program``.
+        ``Decodable`` type applies, to *derived_source* if given, unless not *derive*. *origin*
+        is a ``ParseOrigin``, ``None`` for ``Program``.
 
         Raises ``AglCastConversion`` when no reading succeeds.
         """
@@ -1122,7 +1123,7 @@ class IrInterpreter:
                 reasons.append(
                     reason if reason.strip() else self._program.nominals[nominal].display_name
                 )
-        if descriptor is not None:
+        if descriptor is not None and derive:
             try:
                 return read_derived(
                     source if derived_source is None else derived_source,

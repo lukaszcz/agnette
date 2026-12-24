@@ -1467,8 +1467,11 @@ class _Checker:
     # Pre-registration of function signatures
     # ------------------------------------------------------------------
 
-    def _preregister_funcdef(self, node: FuncDef) -> None:
-        """Resolve and register the signature of a top-level ``def``."""
+    def _preregister_funcdef(self, node: FuncDef) -> FunctionSignature | None:
+        """Resolve and register the signature of a top-level ``def``.
+
+        Returns it, ``None`` for a ``def`` whose result type is still to be inferred.
+        """
         receiver_owner = self._resolved.receiver_owner_for(self._module_id, node)
         is_method = receiver_owner is not None
         self._validate_funcdef_header(node, is_method=is_method)
@@ -1476,8 +1479,7 @@ class _Checker:
             inferred_sig = self._env.get_function_signature_by_node_id(node.node_id)
             if inferred_sig is not None:
                 self._validate_entry_signature(node, inferred_sig)
-                self._validate_host_parameters(node, inferred_sig)
-            return
+            return inferred_sig
 
         sig, func_type, receiver = resolve_function_header(
             self._env,
@@ -1489,11 +1491,11 @@ class _Checker:
         if node.is_extern:
             self._validate_extern_signature(node, sig)
         self._validate_entry_signature(node, sig)
-        self._validate_host_parameters(node, sig)
         self._register_funcdef_signature(
             node, sig, func_type, is_method=is_method, receiver=receiver
         )
         register_method_header(self._env, node, sig, receiver, self._module_id)
+        return sig
 
     def _validate_funcdef_header(self, node: FuncDef, *, is_method: bool) -> None:
         """Validate declaration-level properties that do not need a return type.
@@ -1731,10 +1733,14 @@ class _Checker:
         entry transform put them there.
         """
         # Pre-pass: register static function signatures before any body is
-        # checked, including members collected from named scope regions.
+        # checked, including members collected from named scope regions. Host
+        # parameters are judged here, not by the header pass, which has not yet
+        # prepared every instance of the program.
         for item in static_items(program.body.items):
             if isinstance(item, FuncDef):
-                self._preregister_funcdef(item)
+                sig = self._preregister_funcdef(item)
+                assert sig is not None, "compiler bug: a body is checked before inference"
+                self._validate_host_parameters(item, sig)
 
         self._check_block(
             program.body,
@@ -2430,6 +2436,7 @@ class _Checker:
                 self._host_evidence[node_id] = HostEvidenceTerms(parse=HostTerm(term, wraps))
                 return
         if not isinstance(typ, TextType):
+            # Only a type's own ``parse`` reads it without a finite schema.
             self._reject_unbounded_extern_type(typ, span=span, use="a parameter type")
         if isinstance(result, Unsolved) and (result.candidates or result.via):
             raise AglTypeError(

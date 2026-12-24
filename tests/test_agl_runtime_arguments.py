@@ -505,6 +505,15 @@ class TestDecodeParamValue:
         with pytest.raises(ValueError, match="text"):
             decode_param_value(decoder, 5)
 
+    @pytest.mark.parametrize(
+        "raw", [{"$case": "Some", "value": "a"}, {"$case": "Some"}, {"value": "a"}]
+    )
+    def test_data_for_an_option_of_a_type_without_data_form_is_rejected(self, raw: object) -> None:
+        decoder = _decoder(_option_type(UnitType()))
+
+        with pytest.raises(ValueError, match="text"):
+            decode_param_value(decoder, raw)
+
     def test_lone_surrogate_raw_value_is_rejected(self) -> None:
         from agnette.util.unicode import LoneSurrogateError
 

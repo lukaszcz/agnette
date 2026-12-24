@@ -163,7 +163,7 @@ class _Unread(Exception):
     """A text of a refused invocation is not handed to the program."""
 
 
-def _leave_unread(_text: str, _derived_text: str | None) -> "Value":
+def _leave_unread(_text: str, _derived_text: str | None, _derive: bool) -> "Value":
     raise _Unread
 
 

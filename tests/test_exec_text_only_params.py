@@ -265,3 +265,120 @@ class TestJsonAlias:
         )
 
         assert run(source) == '"[1]"\nOption::Some(value = "x")\n'
+
+
+#: ``Matcher``, a type without a data form, with its own ``parse``.
+_MATCHER = """\
+record Matcher
+  test: int -> int
+  source: text
+
+instance Parse[Matcher]
+  def parse(source, origin) = Matcher(test = fn(n) => n, source = source)
+
+"""
+
+
+class TestDeclarationOrder:
+    """A parameter's type is judged with every instance of the program known."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "program def main(@arg-named wanted: Matcher) -> unit = print(wanted.source)\n",
+            "def shown(@param wanted: Option[Matcher] = None) -> text =\n"
+            '  case wanted of | Some(value) => value.source | None => ""\n'
+            "program def main() -> unit = print(shown())\n",
+            "program def main(@arg-named wanted: Option[Matcher]) -> unit =\n"
+            '  print(case wanted of | Some(value) => value.source | None => "")\n',
+        ],
+    )
+    def test_an_instance_of_the_same_module_is_seen(self, run: Run, source: str) -> None:
+        assert run(_MATCHER + source, "--wanted=w") == "w\n"
+
+    def test_instances_of_an_import_cycle_are_seen(self, run: Run, tmp_path: Path) -> None:
+        for name, other in (("a", "b"), ("b", "a")):
+            (tmp_path / f"{name}.agl").write_text(
+                f"import {other}\n"
+                f"record Matcher-{name}\n  test: int -> int\n  source: text\n"
+                f"instance Parse[Matcher-{name}]\n"
+                f"  def parse(source, origin) = Matcher-{name}(test = fn(n) => n, "
+                "source = source)\n"
+                f"def shown-{name}(@param of-{name}: Option[{other}::Matcher-{other}] = None)"
+                " -> text =\n"
+                f'  case of-{name} of | Some(value) => value.source | None => ""\n'
+            )
+        source = (
+            "import a\nimport b\n"
+            "program def main() -> unit =\n  print(a::shown-a())\n  print(b::shown-b())\n"
+        )
+
+        assert run(source, "--of-a=x", "--of-b=y") == "x\ny\n"
+
+
+def test_a_type_without_a_finite_schema_is_read_by_its_parse(run: Run) -> None:
+    source = (
+        "record Nest[T]\n  value: T\n  next: Option[Nest[array[T]]]\n"
+        "type Numbers = Nest[int]\n"
+        "instance Parse[Numbers]\n"
+        "  def parse(source, origin) = Nest(value = parse::[int](source), next = None)\n"
+        "program def main(one: Numbers, two: Option[Numbers]) -> unit =\n"
+        "  print(one.value)\n"
+        "  print(case two of | Some(value) => value.value | None => 0)\n"
+    )
+
+    assert run(source, "1", "--two=2") == "1\n2\n"
+
+
+#: Aliases of ``Option`` types whose ``parse`` reads only ``-``.
+_MAYBE = """\
+exception Plain extends Exception
+
+type MaybeInt = Option[int]
+type MaybeJson = Option[json]
+
+instance Parse[MaybeInt]
+  def parse(source, origin) =
+    if source == "-" => Some(0) else => raise Plain(message = "not a dash")
+
+instance Parse[MaybeJson]
+  def parse(source, origin) =
+    if source == "-" => Some(0 as json) else => raise Plain(message = "not a dash")
+
+program def main(@arg-named mi: MaybeInt = None, @arg-named mj: MaybeJson = None) -> unit =
+  print(render(mi, pretty = false))
+  print(render(mj, pretty = false))
+
+"""
+
+
+class TestAliasOfAnOption:
+    def test_text_of_the_value_type_stays_valid(
+        self, run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nmj = "plain"\n')
+
+        assert run(_MAYBE, "--mi=5") == 'Option::Some(value = 5)\nOption::Some(value = "plain")\n'
+        assert run(_MAYBE, "--mi=-", "--mj=[1]") == (
+            "Option::Some(value = 0)\nOption::Some(value = [1])\n"
+        )
+
+    def test_text_neither_reads_gives_both_reasons(
+        self, run: Run, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        error = _refusal(run, capsys, _MAYBE, "--mi=None")
+
+        assert "not a dash" in error
+        assert "'None'" in error or '"None"' in error
+        assert "integer" in error or "int" in error
+
+    def test_a_refused_effect_is_not_replaced(
+        self, run: Run, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        source = _MAYBE.replace(
+            'raise Plain(message = "not a dash")', "Some(parse::[int](ask(source)))", 1
+        )
+
+        error = _refusal(run, capsys, source, "--mi=5")
+
+        assert "blocked" in error

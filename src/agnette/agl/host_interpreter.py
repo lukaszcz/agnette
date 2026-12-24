@@ -16,11 +16,11 @@ from typing import TYPE_CHECKING, Self, cast
 
 from agnette.agl.eval.conversions import AglCastConversion
 from agnette.agl.eval.ir_interpreter import IrInterpreter
-from agnette.agl.runtime.arguments import TextReader
+from agnette.agl.runtime.arguments import TextReader, Unparsed
 from agnette.agl.runtime.effect_policy import PolicySessionHost, blocked_policy
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.parse_origin import parse_origin_value
-from agnette.agl.runtime.transfer import copy_frame
+from agnette.agl.runtime.transfer import copy_bindings
 from agnette.agl.semantics.exceptions import AglRaise, exception_message
 
 if TYPE_CHECKING:
@@ -66,11 +66,13 @@ class HostInterpreter:
         origin: "ValueOrigin",
         use: str,
         derived_text: str | None = None,
+        derive: bool = True,
     ) -> "Value":
         """Read *text*, written at *origin*, as *parse*'s trait value does while *use*.
 
-        Its derived reading takes *derived_text* if given.
-        Raises ``ValueError`` with the reason if it has no value or raises.
+        Its derived reading takes *derived_text* if given, and applies only if *derive*.
+        Raises ``ValueError`` with the reason: :class:`~agnette.agl.runtime.arguments.Unparsed`
+        if no reading accepts the text, a plain one for a refused effect.
         """
         self._describe(use)
         interpreter, self._unused = self._unused or self._build(), None
@@ -84,9 +86,10 @@ class HostInterpreter:
                         origin.kind, origin.config_dir, nominals=self._program.builtin_nominals
                     ),
                     derived_source=derived_text,
+                    derive=derive,
                 )
         except AglCastConversion as exc:
-            raise ValueError(exc.message) from exc
+            raise Unparsed(exc.message) from exc
         except AglRaise as raised:
             raise ValueError(exception_message(raised.exc)) from raised
 
@@ -115,15 +118,17 @@ def host_interpreter(
     host = HostSession(PolicySessionHost(policy), fallback_debug=lambda: False, policy=policy)
 
     def build() -> IrInterpreter:
+        # One copy of both, so a value they share stays shared.
+        frame, values = copy_bindings({} if base_frame is None else base_frame, settings)
         return IrInterpreter(
             program,
             host=host,
             get_sandbox_context=get_sandbox_context,
             extern_registry=extern_registry,
-            builtin_host_settings=dict(settings),
+            builtin_host_settings=values,
             process_environment=process_environment,
             max_call_depth=max_call_depth,
-            base_frame=None if base_frame is None else copy_frame(base_frame),
+            base_frame=None if base_frame is None else frame,
         )
 
     first = build()
@@ -170,9 +175,11 @@ class HostReading:
             return None
         parse = evidence.parse
 
-        def read(text: str, derived_text: str | None) -> "Value":
+        def read(text: str, derived_text: str | None, derive: bool) -> "Value":
             if self._interpreter is None:
                 self._interpreter = self._exit.enter_context(self._open(engine))
-            return self._interpreter.read(parse, text, origin, f"reading {subject}", derived_text)
+            return self._interpreter.read(
+                parse, text, origin, f"reading {subject}", derived_text, derive
+            )
 
         return TextReader(read, parse.wraps)

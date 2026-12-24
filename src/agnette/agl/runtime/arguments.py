@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 __all__ = [
     "NativeText",
     "OptionSome",
+    "Unparsed",
     "ParamTier",
     "bind_positional_arguments",
     "complete_program_arguments",
@@ -216,16 +217,21 @@ class NativeText:
     value: str
 
 
+class Unparsed(ValueError):
+    """The program's own reading has no value for a text; no effect of it was refused."""
+
+
 @dataclass(frozen=True, slots=True)
 class TextReader:
     """Reads a parameter's text with the program's own ``Parse``.
 
-    ``read`` takes the text, and the text the derived reading takes if that differs. It
-    returns the value, or raises ``ValueError`` saying why the text has none.
+    ``read`` takes the text, the text the derived reading takes if that differs, and whether
+    to try that reading. It returns the value, or raises ``ValueError`` saying why the text
+    has none, :class:`Unparsed` if no reading it tried accepts it.
     With ``wraps`` it reads the value type of an ``Option``/``Optional`` parameter.
     """
 
-    read: "Callable[[str, str | None], Value]"
+    read: "Callable[[str, str | None, bool], Value]"
     wraps: bool
 
 
@@ -261,8 +267,10 @@ def decode_param_value(
     ``runtime.engine_config.decode_engine_raw``. A *trusted* value (fixed host data
     known to fit) skips JSON-Schema validation, which costs a ``jsonschema`` import.
 
-    A textual value, also in an :class:`OptionSome`, is read by *reader* when given. A
-    *decoder* without a decode plan takes nothing but that and its optional envelopes.
+    A textual value, also in an :class:`OptionSome`, is read by *reader* when given. Where
+    that reads a whole ``Option`` and fails, the text is read as its value type, as without
+    a ``Parse`` of the ``Option``'s own. A *decoder* without a decode plan takes nothing but
+    that and its optional envelopes.
 
     :raises ValueError: on a type/shape mismatch, schema-validation failure, or a raw
         string that is not valid Unicode (:class:`~agnette.util.unicode.LoneSurrogateError`).
@@ -288,17 +296,31 @@ def decode_param_value(
         if reader is None:
             raw = OptionSome(encoded) if wrapped else encoded
 
+    schema = decoder.decode
     if reader is not None and isinstance(text, str):
-        value = reader.read(require_scalar_text(text), encoded)
+        # The derived reading of a whole ``Option`` would not take its value's text.
+        whole = wrapped and not reader.wraps
+        try:
+            value = reader.read(require_scalar_text(text), encoded, not whole)
+        except Unparsed as exc:
+            if not whole or schema is None:
+                raise
+            try:
+                return decode_param_value(
+                    decoder, raw, default_resolver=default_resolver, trusted=trusted
+                )
+            except ValueError as derived:
+                raise ValueError(f"{exc}; {derived}") from derived
         if not (reader.wraps and wrapped):
             return value
         return RecordValue(nominal=dict(decoder.envelopes)["Some"], fields={"value": value})
-    schema = decoder.decode
     if schema is None:
         # Only the ``None`` and ``default`` envelopes are not text.
-        envelopes = dict(decoder.envelopes)
-        if isinstance(raw, dict) and envelopes:
-            return RecordValue(nominal=envelopes[cast("str", raw["$case"])], fields={})
+        if isinstance(raw, dict) and raw.keys() == {"$case"}:
+            tag = cast("dict[str, str]", raw)["$case"]
+            nominal = dict(decoder.envelopes).get(tag)
+            if nominal is not None and tag != "Some":
+                return RecordValue(nominal=nominal, fields={})
         raise ValueError("expected text")
 
     def native_to_json(value: object, schema: "DecodeSchema") -> object:

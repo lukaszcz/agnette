@@ -778,6 +778,32 @@ class EntryPipeline:
             self._ctx._advance_node_ids(new_next_id)
             return self._ctx._fail(diagnostics, warnings)
 
+        def run_error(exc: AglRaise) -> RunError:
+            return exception_value_to_run_error(
+                exc.exc,
+                nominals=lowered.program.nominals,
+                span=exc.span,
+                sources=lowered.program.sources,
+                exception_field_encodes=lowered.program.exception_field_encodes,
+                notes=notes_of(exc),
+            )
+
+        def raised(error: RunError) -> EntryResult:
+            """Fail the entry with *error*, promoting nothing."""
+            self._ctx._link_image.restore_state(link_snapshot)
+            self._ctx._advance_node_ids(new_next_id)
+            kind, name = self._ctx._classify(checked.resolved.program)
+            return EntryResult(
+                kind=kind,
+                name=name,
+                value=None,
+                value_type=None,
+                diagnostics=[],
+                warnings=warnings,
+                error=error,
+                ok=False,
+            )
+
         if extern_diagnostics:
             return reject(extern_diagnostics)
         pending_raw_param_values = {
@@ -810,6 +836,9 @@ class EntryPipeline:
                 )
         except HostConfigurationError as exc:
             return reject([host_failure_diagnostic(exc, lowered.program.sources)])
+        except AglRaise as exc:
+            # A declared setting default the host rejects, met while opening the reading.
+            return raised(run_error(exc))
         except KeyboardInterrupt:
             return reject([Diagnostic(message="Entry interrupted — entry aborted.")])
         if decoded_params.diagnostics:
@@ -861,14 +890,7 @@ class EntryPipeline:
                 host=self._ctx._host,
             )
         except AglRaise as exc:
-            error = exception_value_to_run_error(
-                exc.exc,
-                nominals=lowered.program.nominals,
-                span=exc.span,
-                sources=lowered.program.sources,
-                exception_field_encodes=lowered.program.exception_field_encodes,
-                notes=notes_of(exc),
-            )
+            error = run_error(exc)
             trace.exception(
                 type_name=error.type_name,
                 message=str(error.fields.get("message", "")),
@@ -879,19 +901,7 @@ class EntryPipeline:
             # the same discard applies -- but this entry is reported as a run
             # that raised, so it consumes its node-id range like every other
             # entry that reached the interpreter.
-            self._ctx._link_image.restore_state(link_snapshot)
-            self._ctx._advance_node_ids(new_next_id)
-            kind, name = self._ctx._classify(checked.resolved.program)
-            return EntryResult(
-                kind=kind,
-                name=name,
-                value=None,
-                value_type=None,
-                diagnostics=[],
-                warnings=warnings,
-                error=error,
-                ok=False,
-            )
+            return raised(error)
         except HostConfigurationError as exc:
             # The materialized ``agent`` value cannot be dispatched: a
             # pre-execution host-configuration rejection rather than an
@@ -1375,7 +1385,8 @@ class EntryPipeline:
     ) -> "AbstractContextManager[HostInterpreter]":
         """Open a host-call interpreter over *program* that sees the session as it is.
 
-        It works on a copy of the session's bindings, so nothing it changes reaches them.
+        It works on copies of the session's bindings and settings, so nothing it changes
+        reaches them.
         The session's live settings stand in for decoded engine settings.
         """
         from agnette.agl.host_interpreter import host_interpreter
