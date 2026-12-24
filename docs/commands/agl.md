@@ -1480,9 +1480,9 @@ then the declared default.
 - **Bare type expressions** (`int`, a declared `enum`/`record`/`type` name, `array[int]`,
   `(int) -> bool`, or a qualified spelling such as `lib::Agent::Mood`) echo the resolved type
   (`<type: int>`) instead of ``'X' is not defined.``:
-    - an unapplied generic such as `Option` shows its generic definition, and an alias's own name
-      shows its target; elsewhere a type written through an alias is shown by the alias's name, as in
-      value echoes and `:type`;
+    - an unapplied generic such as `Option` shows its generic definition, and the name of an alias
+      without parameters shows its target (a parameterised alias must be applied); elsewhere a type
+      written through an alias is shown by the alias's name, as in value echoes and `:type`;
     - the name is looked up exactly as in an annotation;
     - a bare type entry may start with inner attributes (`@!doc`, `@!allow`), governed as in any
       entry, and a `:load`ed file holding a single bare type runs as one type entry;
