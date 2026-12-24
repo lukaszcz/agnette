@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Generic, NamedTuple, TypeVar
+from typing import Generic, TypeVar
 
 from agnette.agl.warnings import WarningLevel, warning_level_setting
 from agnette.agm.project.layout import current_workspace, project_config_dir, workspace_config_dir
@@ -14,7 +14,7 @@ from agnette.config.context import context_cached
 from agnette.config.home import agm_home_dir, agm_path_candidates
 from agnette.core.env import resolve_env
 from agnette.core.fs import mkdir, write_text
-from agnette.core.path import anchor_path, display_path
+from agnette.core.path import display_path
 from agnette.core.toml import (
     TomlDict,
     TomlError,
@@ -94,13 +94,6 @@ def config_file_access(path: Path, action: str) -> Iterator[None]:
         raise ConfigFileError(f"invalid config file {display_path(path)}: {exc}") from exc
 
 
-class PathAnchor(NamedTuple):
-    """Where a relative path value resolves: its defining directory, else *cwd*."""
-
-    config_dir: Path
-    cwd: Path
-
-
 _MISSING = object()
 
 
@@ -116,14 +109,16 @@ def table_at(config: TomlDict, path: tuple[str, ...]) -> dict[str, object] | Non
     return current if isinstance(current, dict) else None
 
 
-def defining_anchor(
-    layers: Iterable[TomlDict], anchors: Iterable[PathAnchor], key: tuple[str, ...]
-) -> PathAnchor | None:
-    """Return the anchor of the most specific of *layers* setting *key*; ``None`` when unset."""
+def defining_dir(
+    layers: Iterable[TomlDict], config_dirs: Iterable[Path], key: tuple[str, ...]
+) -> Path | None:
+    """Return the directory of the most specific of *layers* setting *key*; ``None`` when unset."""
     *table, leaf = key
-    pairs = tuple(zip(layers, anchors, strict=True))
+    pairs = tuple(zip(layers, config_dirs, strict=True))
     setting = (
-        anchor for layer, anchor in reversed(pairs) if leaf in (table_at(layer, (*table,)) or {})
+        config_dir
+        for layer, config_dir in reversed(pairs)
+        if leaf in (table_at(layer, (*table,)) or {})
     )
     return next(setting, None)
 
@@ -135,35 +130,32 @@ class GeneralConfig:
     ``layers`` run from least to most specific and retain the provenance that
     qualified AgL config lookup needs when equivalent table aliases differ
     between files. ``merged`` preserves the ordinary key-wise view consumed by
-    existing general-config readers. ``anchors`` holds each layer's
-    :class:`PathAnchor` (``None``: values stay as written) so a value read
-    from a layer later, once its type is known to be a path, anchors to its
-    defining file.
+    existing general-config readers. ``config_dirs`` holds the directory of each
+    layer's file, so that a value read from a layer later can name where it was
+    written.
     """
 
     layers: tuple[TomlDict, ...]
     merged: TomlDict
-    anchors: tuple[PathAnchor, ...]
+    config_dirs: tuple[Path, ...]
 
     @classmethod
-    def from_layers(
-        cls, layers: Iterable[TomlDict], anchors: Iterable[PathAnchor]
-    ) -> GeneralConfig:
+    def from_layers(cls, layers: Iterable[TomlDict], config_dirs: Iterable[Path]) -> GeneralConfig:
         """Build a config view from normalized layers in precedence order.
 
-        *anchors* run parallel to *layers*.
+        *config_dirs* run parallel to *layers*.
         """
 
         ordered_layers = tuple(layers)
         merged: TomlDict = {}
         for layer in ordered_layers:
             merged = _merge_config(merged, layer)
-        return cls(layers=ordered_layers, merged=merged, anchors=tuple(anchors))
+        return cls(layers=ordered_layers, merged=merged, config_dirs=tuple(config_dirs))
 
     def locate(self, error: ConfigKeyError) -> ConfigKeyError:
         """Return *error*, naming the most specific file that sets its key."""
-        anchor = defining_anchor(self.layers, self.anchors, error.key)
-        error.file = None if anchor is None else anchor.config_dir / CONFIG_FILE_NAME
+        config_dir = defining_dir(self.layers, self.config_dirs, error.key)
+        error.file = None if config_dir is None else config_dir / CONFIG_FILE_NAME
         return error
 
 
@@ -257,17 +249,6 @@ class RunConfig:
         return self.pty.for_command(command_name)
 
 
-def anchor_path_value(value: object, anchor: PathAnchor) -> object:
-    """Return *value*, a configured path, anchored by :func:`~agnette.core.path.anchor_path`.
-
-    For a value whose type is only known to be a path once its declaring parameter
-    is known; a value that is no text is returned as written.
-    """
-    if not isinstance(value, str):
-        return value
-    return anchor_path(value, anchor.config_dir, anchor.cwd)
-
-
 def load_config_layers(
     *,
     home: Path,
@@ -297,15 +278,14 @@ def load_general_config(
 ) -> GeneralConfig:
     """Load config layers and their conventional merged view.
 
-    Each layer's :class:`PathAnchor` anchors the paths read from it; without a *cwd*
-    (see :func:`config_file_candidates`) a relative path resolves against its own
-    config directory alone. Raises like :func:`load_config_layers`.
+    Without a *cwd* (see :func:`config_file_candidates`) fewer layers are read.
+    Raises like :func:`load_config_layers`.
     """
 
     layers = load_config_layers(home=home, proj_dir=proj_dir, cwd=cwd, env=env)
     return GeneralConfig.from_layers(
         (layer for _, layer in layers),
-        (PathAnchor(path.parent, path.parent if cwd is None else cwd) for path, _ in layers),
+        (path.parent for path, _ in layers),
     )
 
 

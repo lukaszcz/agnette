@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from agnette.config.claims import QualifiedConfigLookupError
-from agnette.config.general import PathAnchor, load_general_config
+from agnette.config.general import load_general_config
 from agnette.config.qualified_keys import (
     ConfigRoute,
     known_route_tables,
@@ -17,7 +17,7 @@ from agnette.config.qualified_keys import (
     route_table_paths,
 )
 from agnette.core.toml import TomlDict
-from tests._config_helpers import MEMORY_ANCHOR
+from tests._config_helpers import MEMORY_DIR
 from tests._config_helpers import memory_config as _config
 
 _REVIEW = ConfigRoute(("review-tools", "judge"), ("review",))
@@ -31,7 +31,7 @@ def _value(route: ConfigRoute, leaf: str, *layers: Mapping[str, object]) -> obje
 
 
 def _manifest_value(route: ConfigRoute, leaf: str, manifest: TomlDict) -> object:
-    found = resolve_manifest_leaf(manifest, route, leaf, MEMORY_ANCHOR)
+    found = resolve_manifest_leaf(manifest, route, leaf, MEMORY_DIR)
     return None if found is None else found.value
 
 
@@ -199,7 +199,7 @@ class TestRouteTables:
         )
         found = resolve_route_leaf(config, _REVIEW, "trace-file")
         assert found is not None
-        assert (found.value, found.anchor) == ("higher.log", PathAnchor(cwd_config, cwd))
+        assert (found.value, found.config_dir) == ("higher.log", cwd_config)
 
 
 class TestGroupTableInheritance:

@@ -23,8 +23,7 @@ from agnette.config.general import (
     CONFIG_FILE_NAME,
     ConfigKeyError,
     GeneralConfig,
-    PathAnchor,
-    defining_anchor,
+    defining_dir,
     table_at,
 )
 from agnette.core.path import display_path
@@ -47,21 +46,16 @@ Table = tuple[str, ...]
 
 
 class ConfiguredValue(NamedTuple):
-    """A configured value with the :class:`PathAnchor` of the layer that supplied it.
+    """A configured value with the directory of the file that sets it.
 
     ``key`` is the dotted table and leaf that set it, as written; ``file`` the
     file it is written in, when known.
     """
 
     value: object
-    anchor: PathAnchor
+    config_dir: Path
     key: str
     file: Path
-
-    @property
-    def config_dir(self) -> Path:
-        """The directory of the file that sets the value."""
-        return self.anchor.config_dir
 
 
 class QualifiedConfigLookupError(ValueError):
@@ -137,15 +131,15 @@ def config_key_error_message(error: ConfigKeyError) -> str:
 class ConfigSource:
     """The config layers a claims index is read against, lowest first.
 
-    ``anchors`` run parallel to ``layers``. A table at a leaf position is a nested
+    ``config_dirs`` run parallel to ``layers``. A table at a leaf position is a nested
     route, not a value, when its path is in ``nested_routes``. ``manifest`` selects
     the index's manifest claims: a manifest source holds the package ``[config]``
     table under ``config``, so its table paths are ``config``-prefixed. Each layer's
-    file is ``file_name`` in its anchor's directory.
+    file is ``file_name`` in its directory.
     """
 
     layers: tuple[TomlDict, ...]
-    anchors: tuple[PathAnchor, ...]
+    config_dirs: tuple[Path, ...]
     nested_routes: frozenset[Table]
     manifest: bool = False
     file_name: str = CONFIG_FILE_NAME
@@ -153,32 +147,32 @@ class ConfigSource:
     @classmethod
     def from_config(cls, config: GeneralConfig, nested_routes: frozenset[Table]) -> ConfigSource:
         """Return the normalized layers of *config*."""
-        return cls(config.layers, config.anchors, nested_routes)
+        return cls(config.layers, config.config_dirs, nested_routes)
 
     @classmethod
     def from_manifest(
         cls,
         manifest_config: TomlDict,
-        anchor: PathAnchor,
+        config_dir: Path,
         nested_routes: frozenset[Table],
     ) -> ConfigSource:
         """Return a package manifest's ``[config]`` table as a single layer."""
         return cls(
             ({"config": manifest_config},),
-            (anchor,),
+            (config_dir,),
             nested_routes,
             manifest=True,
             file_name="package.toml",
         )
 
-    def file_of(self, anchor: PathAnchor) -> Path:
-        """Return the file of the layer anchored at *anchor*."""
-        return anchor.config_dir / self.file_name
+    def file_of(self, config_dir: Path) -> Path:
+        """Return the file of the layer in *config_dir*."""
+        return config_dir / self.file_name
 
     def defining_file(self, table: Table, leaf: str) -> Path | None:
         """Return the file of the most specific layer setting *leaf* in *table*, when known."""
-        anchor = defining_anchor(self.layers, self.anchors, (*table, leaf))
-        return None if anchor is None else self.file_of(anchor)
+        config_dir = defining_dir(self.layers, self.config_dirs, (*table, leaf))
+        return None if config_dir is None else self.file_of(config_dir)
 
     def set_leaves(self, tables: Iterable[Table]) -> Iterator[tuple[str, Table]]:
         """Yield ``(leaf, table)`` for each key of *tables* in the layers that is no route."""
@@ -294,7 +288,7 @@ class ClaimsIndex:
         """Resolve the claimants of *reads* (their tables at *tier*) across every layer."""
         tables = self._tables(source.manifest)
         resolved: dict[Claimant, ConfiguredValue] = {}
-        for layer, anchor in zip(source.layers, source.anchors, strict=True):
+        for layer, config_dir in zip(source.layers, source.config_dirs, strict=True):
             for claimant, paths in reads.items():
                 if any(_table_path_replaced(layer, path) for path in paths):
                     resolved.pop(claimant, None)
@@ -319,7 +313,7 @@ class ClaimsIndex:
                         f"{', '.join(keys)}"
                     )
                 resolved[claimant] = ConfiguredValue(
-                    found[0][2], anchor, keys[0], source.file_of(anchor)
+                    found[0][2], config_dir, keys[0], source.file_of(config_dir)
                 )
         return resolved
 

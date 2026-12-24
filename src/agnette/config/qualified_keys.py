@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 from agnette.command_catalog import RESERVED_CONFIG_SECTION_NAMES, SCHEMA_CONFIG_SECTION_NAMES
 from agnette.config.claims import ConfigSource, ConfiguredValue, Table, resolve_leaf
-from agnette.config.general import GeneralConfig, PathAnchor
+from agnette.config.general import GeneralConfig
 from agnette.core.toml import TomlDict
 
 
@@ -152,16 +153,16 @@ def resolve_manifest_leaf(
     manifest_config: TomlDict,
     route: ConfigRoute,
     leaf: str,
-    anchor: PathAnchor,
+    config_dir: Path,
     command_tables: frozenset[Table] = frozenset(),
 ) -> ConfiguredValue | None:
     """Resolve *leaf* of *route* from a package manifest's ``[config]`` table.
 
-    Values carry *anchor*; a table is a nested route, not a value, when it is one of
+    Values carry *config_dir*; a table is a nested route, not a value, when it is one of
     *command_tables* or a command path of *route*.
     """
     source = ConfigSource.from_manifest(
-        manifest_config, anchor, manifest_routes(route.command_paths, command_tables)
+        manifest_config, config_dir, manifest_routes(route.command_paths, command_tables)
     )
     return resolve_leaf(
         source, manifest_table_tiers(route.command_paths), leaf, route.display_leaf(leaf)

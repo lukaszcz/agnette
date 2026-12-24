@@ -46,8 +46,6 @@ from agnette.config.general import (
     EXEC_CONFIG_SECTION,
     EXEC_OPTION_KEYS,
     GeneralConfig,
-    PathAnchor,
-    anchor_path_value,
 )
 from agnette.config.qualified_keys import (
     ConfigRoute,
@@ -125,10 +123,10 @@ class DeclaredProgram:
 
 
 class ManifestDefaults(NamedTuple):
-    """A package manifest's ``[config]`` table, its paths anchored at *anchor*."""
+    """A package manifest's ``[config]`` table, in the package *root*."""
 
     config: TomlDict
-    anchor: PathAnchor
+    root: Path
 
 
 class RouteKind(Enum):
@@ -298,8 +296,8 @@ def resolve_param_values(
     (``None`` when the program is not package-owned). Its values
     address the same program-route spellings and are merged into ``lower``,
     above the plain declaration-route value, for every key not already resolved
-    in ``upper`` — never overriding an ``upper`` entry. Its path values anchor
-    at the package root.
+    in ``upper`` — never overriding an ``upper`` entry. Its values' directory is the
+    package root.
 
     Configured leaves on those routes that no host input consumes are reported
     as warnings here, where the routes are known; so are the leaves of every table
@@ -369,7 +367,7 @@ def resolve_param_values(
     manifest_source = (
         ConfigSource.from_manifest(
             manifest.config,
-            manifest.anchor,
+            manifest.root,
             manifest_routes(command_paths, frozenset((*package_command_paths, *command_paths))),
         )
         if manifest is not None
@@ -824,18 +822,8 @@ def _host_value(
 ) -> HostValue:
     """Return *configured* as *param*'s raw value, its origin named *label*."""
     return HostValue(
-        _native_value(param, configured), ValueOrigin.config(label, configured.config_dir)
-    )
-
-
-def _native_value(param: ProgramParamInfo | HostParamInfo, configured: ConfiguredValue) -> object:
-    """Project a configured value onto *param*'s raw argument shape.
-
-    A path-typed value anchors to the file (or manifest) that supplied it,
-    unless it is the ``Optional`` keyword standing for no path.
-    """
-    return config_raw_value(
-        param, configured.value, lambda raw: anchor_path_value(raw, configured.anchor)
+        config_raw_value(param, configured.value),
+        ValueOrigin.config(label, configured.config_dir),
     )
 
 

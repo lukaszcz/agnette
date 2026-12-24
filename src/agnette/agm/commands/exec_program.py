@@ -113,7 +113,6 @@ from agnette.config.claims import QualifiedConfigLookupError
 from agnette.config.context import ConfigContext, current_config_context
 from agnette.config.general import (
     ConfigKeyError,
-    PathAnchor,
     exec_options_from_merged,
     load_general_config,
 )
@@ -620,13 +619,11 @@ def run(
         command_paths=command_paths,
         package_command_paths=package_command_paths,
         manifest=(
-            ManifestDefaults(
-                owning_package_info.config(), PathAnchor(owning_package_info.root, ctx.cwd)
-            )
+            ManifestDefaults(owning_package_info.config(), owning_package_info.root)
             if owning_package_info is not None
             else None
         ),
-        inherit_scope=InheritScope(partial(_inherit_registry, packages, ctx), ctx.cwd),
+        inherit_scope=InheritScope(partial(_inherit_registry, packages, ctx)),
         source_name=diagnostic_source_name,
     )
     # Program arguments are validated against the lowered program, so this

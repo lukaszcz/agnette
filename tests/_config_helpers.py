@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from agnette.config.general import GeneralConfig, PathAnchor
+from agnette.config.general import GeneralConfig
 from agnette.core.toml import toml_dict
 
-#: The anchor of a config built in memory.
-MEMORY_ANCHOR = PathAnchor(Path("/memory-config"), Path("/memory-cwd"))
+#: The directory of a config built in memory.
+MEMORY_DIR = Path("/memory-config")
 
 
 def memory_config(*layers: Mapping[str, object]) -> GeneralConfig:
-    """Return a config of *layers*, lowest precedence first, each anchored at ``MEMORY_ANCHOR``."""
+    """Return a config of *layers*, lowest precedence first, each in ``MEMORY_DIR``."""
     return GeneralConfig.from_layers(
-        (toml_dict(layer) for layer in layers), (MEMORY_ANCHOR,) * len(layers)
+        (toml_dict(layer) for layer in layers), (MEMORY_DIR,) * len(layers)
     )

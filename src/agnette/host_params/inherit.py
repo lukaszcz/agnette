@@ -5,12 +5,11 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Mapping
 from functools import cached_property
-from pathlib import Path
 from typing import NamedTuple
 
 from agnette.agl.ir.static_keys import HostParamKey
 from agnette.config.claims import ConfiguredValue
-from agnette.config.general import GeneralConfig, PathAnchor
+from agnette.config.general import GeneralConfig
 from agnette.config.qualified_keys import (
     ConfigRoute,
     known_route_tables,
@@ -32,15 +31,14 @@ __all__ = [
 
 
 class InheritScope:
-    """The command registry ``@inherit`` addresses resolve in, and the invocation directory.
+    """The command registry ``@inherit`` addresses resolve in.
 
     The registry is built on first use: completing development checkouts' command
     tables scans their source, which a program without ``@inherit`` never needs.
     """
 
-    def __init__(self, build_registry: Callable[[], CommandRegistry], cwd: Path) -> None:
+    def __init__(self, build_registry: Callable[[], CommandRegistry]) -> None:
         self._build_registry = build_registry
-        self.cwd = cwd
 
     @cached_property
     def registry(self) -> CommandRegistry:
@@ -67,7 +65,6 @@ def _target_value(
     leaf: str,
     command_tables: frozenset[tuple[str, ...]],
     command_routes: frozenset[tuple[str, ...]],
-    cwd: Path,
 ) -> ConfiguredValue | None:
     """Return *leaf*'s configured value for *target*: its program route, else its manifest.
 
@@ -82,7 +79,7 @@ def _target_value(
             target.package.config(),
             route,
             leaf,
-            PathAnchor(target.package.root, cwd),
+            target.package.root,
             command_tables,
         )
     return found
@@ -117,7 +114,7 @@ def resolve_inherited_values(
             if key in resolved:
                 continue
             target, leaf = split
-            found = _target_value(config, target, leaf, command_tables, command_routes, scope.cwd)
+            found = _target_value(config, target, leaf, command_tables, command_routes)
             if found is not None:
                 resolved[key] = InheritedConfigValue(found, address)
     return resolved

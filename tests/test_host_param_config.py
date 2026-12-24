@@ -30,7 +30,7 @@ from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.zones import ParamZone
 from agnette.agm.cli_support.program_options import EXEC_RESERVED_FLAGS
 from agnette.config.claims import QualifiedConfigLookupError
-from agnette.config.general import GeneralConfig, PathAnchor
+from agnette.config.general import GeneralConfig
 from agnette.core.origin import HostValue, ValueOrigin
 from agnette.core.toml import TomlDict, toml_dict
 from agnette.host_params.config import (
@@ -42,7 +42,7 @@ from agnette.host_params.config import (
 )
 from agnette.host_params.surface import ParamSurface, build_param_surface
 from tests._agl_helpers import EMPTY_REACHABLE, host_values, raw_values
-from tests._config_helpers import MEMORY_ANCHOR
+from tests._config_helpers import MEMORY_DIR
 from tests._config_helpers import memory_config as _config
 
 _PATH = BUILTIN_ALIAS_TYPES["path"]
@@ -356,12 +356,12 @@ def test_a_bare_leaf_reaches_the_param_that_shadows_the_engine_setting() -> None
 
 
 def _config_origin(label: str | None) -> ValueOrigin:
-    return ValueOrigin.config(label, MEMORY_ANCHOR.config_dir)
+    return ValueOrigin.config(label, MEMORY_DIR)
 
 
 def _manifest(config: Mapping[str, object] | None) -> ManifestDefaults | None:
     """Return *config* as a package's manifest defaults."""
-    return None if config is None else ManifestDefaults(dict(config), MEMORY_ANCHOR)
+    return None if config is None else ManifestDefaults(dict(config), MEMORY_DIR)
 
 
 def _engine(values: Mapping[HostParamKey, HostValue]) -> dict[str, object]:
@@ -450,8 +450,8 @@ def test_each_value_keeps_the_origin_of_the_source_that_won_it() -> None:
         manifest=_manifest({"timeout": "5s"}),
     )
 
-    file = MEMORY_ANCHOR.config_dir / "config.toml"
-    manifest = MEMORY_ANCHOR.config_dir / "package.toml"
+    file = MEMORY_DIR / "config.toml"
+    manifest = MEMORY_DIR / "package.toml"
     values = {**tiers.lower, **tiers.upper}
     assert {key: item.origin for key, item in values.items()} == {
         debug: _config_origin(f"configuration key workflow.run.std.config.debug in {file}"),
@@ -1968,56 +1968,29 @@ class TestProgramArgumentsResolveThroughTheOneChain:
         }
 
 
-class TestConfiguredPathValuesAnchorToTheirDefiningFile:
-    """A config-sourced value of a path-typed parameter resolves like an engine path key."""
+class TestConfiguredPathValuesKeepTheirDefiningFile:
+    """A config-sourced path stays as written, carrying the directory that reads it."""
 
     @staticmethod
-    def _dirs(tmp_path: Path) -> tuple[Path, Path]:
-        config_dir = tmp_path / "cfg"
-        cwd = tmp_path / "cwd"
-        config_dir.mkdir()
-        cwd.mkdir()
-        (config_dir / "data.txt").write_text("", encoding="utf-8")
-        return config_dir, cwd
-
-    @staticmethod
-    def _file_config(config_dir: Path, cwd: Path, layer: Mapping[str, object]) -> GeneralConfig:
-        return GeneralConfig.from_layers([toml_dict(layer)], [PathAnchor(config_dir, cwd)])
-
-    def test_a_program_route_argument_anchors_to_its_config_file(self, tmp_path: Path) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=_PATH),))
-
-        tiers = resolve_param_values(
-            self._file_config(config_dir, cwd, {"workflow": {"run": {"data": "data.txt"}}}),
-            program,
-            {},
-            entry_segments=("workflow",),
-            command_paths=(),
-            surface=_surface(program, ()),
-            declared_params=(),
-        )
-
-        assert raw_values(tiers.upper) == {program.param_key("data"): str(config_dir / "data.txt")}
+    def _file_config(config_dir: Path, layer: Mapping[str, object]) -> GeneralConfig:
+        return GeneralConfig.from_layers([toml_dict(layer)], [config_dir])
 
     def test_origins_and_ignored_key_warnings_name_the_defining_file(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
+        config_dir = tmp_path / "cfg"
         program = _program(parameters=(_argument("data", type_=TextType()),))
         data = program.param_key("data")
 
         tiers = resolve_param_values(
-            self._file_config(config_dir, cwd, {"workflow": {"run": {"data": "x", "typo": 1}}}),
+            self._file_config(config_dir, {"workflow": {"run": {"data": "x", "typo": 1}}}),
             program,
             {},
             entry_segments=("workflow",),
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(),
-            manifest=ManifestDefaults(
-                {"devel": {"review": {"stray": 1}}}, PathAnchor(config_dir, cwd)
-            ),
+            manifest=ManifestDefaults({"devel": {"review": {"stray": 1}}}, config_dir),
         )
 
         assert tiers.upper[data].origin == ValueOrigin.config(
@@ -2030,7 +2003,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
     def test_each_value_keeps_the_directory_of_the_source_that_sets_it(
         self, tmp_path: Path
     ) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
+        config_dir = tmp_path / "cfg"
         root = tmp_path / "pkg"
         program = _program(
             parameters=(
@@ -2041,158 +2014,20 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
         data, out = (program.param_key(name) for name in ("data", "out"))
 
         tiers = resolve_param_values(
-            self._file_config(config_dir, cwd, {"workflow": {"run": {"data": "x"}}}),
+            self._file_config(config_dir, {"workflow": {"run": {"data": "x"}}}),
             program,
             {},
             entry_segments=("workflow",),
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(),
-            manifest=ManifestDefaults({"devel": {"review": {"out": "y"}}}, PathAnchor(root, cwd)),
+            manifest=ManifestDefaults({"devel": {"review": {"out": "y"}}}, root),
         )
 
         values = {**tiers.lower, **tiers.upper}
         assert {key: item.origin.config_dir for key, item in values.items()} == {
             data: config_dir,
             out: root,
-        }
-
-    def test_a_group_table_argument_anchors_to_its_config_file(self, tmp_path: Path) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=_PATH),))
-
-        tiers = resolve_param_values(
-            self._file_config(config_dir, cwd, {"devel": {"data": "data.txt"}}),
-            program,
-            {},
-            entry_segments=("workflow",),
-            command_paths=(("devel", "review"),),
-            surface=_surface(program, ()),
-            declared_params=(),
-        )
-
-        assert raw_values(tiers.upper) == {program.param_key("data"): str(config_dir / "data.txt")}
-
-    def test_a_module_route_parameter_anchors_to_its_config_file(self, tmp_path: Path) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
-        binding = _binding("A/logging", "data", _PATH)
-        program = _program(closure=(ModuleId.from_path("app/main"), binding.module))
-
-        tiers = resolve_param_values(
-            self._file_config(config_dir, cwd, {"A": {"logging": {"data": "data.txt"}}}),
-            program,
-            {},
-            entry_segments=("workflow",),
-            command_paths=(),
-            surface=_surface(program, (binding,)),
-            declared_params=(binding,),
-        )
-
-        assert raw_values(tiers.lower) == {binding.key: str(config_dir / "data.txt")}
-
-    def test_a_path_missing_beside_the_config_file_falls_back_to_the_invocation_directory(
-        self, tmp_path: Path
-    ) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=_PATH),))
-
-        tiers = resolve_param_values(
-            self._file_config(config_dir, cwd, {"workflow": {"run": {"data": "other.txt"}}}),
-            program,
-            {},
-            entry_segments=("workflow",),
-            command_paths=(),
-            surface=_surface(program, ()),
-            declared_params=(),
-        )
-
-        assert raw_values(tiers.upper) == {program.param_key("data"): str(cwd / "other.txt")}
-
-    def test_a_manifest_value_anchors_to_the_package_directory(self, tmp_path: Path) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=_PATH),))
-
-        tiers = resolve_param_values(
-            self._file_config(config_dir, cwd, {}),
-            program,
-            {},
-            entry_segments=("workflow",),
-            command_paths=(("devel", "review"),),
-            surface=_surface(program, ()),
-            declared_params=(),
-            manifest=ManifestDefaults({"data": "data.txt"}, PathAnchor(config_dir, cwd)),
-        )
-
-        assert raw_values(tiers.lower) == {program.param_key("data"): str(config_dir / "data.txt")}
-
-    def test_a_manifest_path_missing_in_the_package_falls_back_to_the_invocation_directory(
-        self, tmp_path: Path
-    ) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
-        program = _program(parameters=(_argument("data", type_=_PATH),))
-
-        tiers = resolve_param_values(
-            self._file_config(config_dir, cwd, {}),
-            program,
-            {},
-            entry_segments=("workflow",),
-            command_paths=(("devel", "review"),),
-            surface=_surface(program, ()),
-            declared_params=(),
-            manifest=ManifestDefaults({"data": "other.txt"}, PathAnchor(config_dir, cwd)),
-        )
-
-        assert raw_values(tiers.lower) == {program.param_key("data"): str(cwd / "other.txt")}
-
-    def test_a_manifest_module_parameter_and_engine_path_anchor_to_the_package_directory(
-        self, tmp_path: Path
-    ) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
-        binding = _binding("A/logging", "data", _PATH)
-        program = _program(closure=(ModuleId.from_path("app/main"), binding.module))
-
-        tiers = resolve_param_values(
-            self._file_config(config_dir, cwd, {}),
-            program,
-            {},
-            entry_segments=("workflow",),
-            command_paths=(("devel", "review"),),
-            surface=_surface(program, (binding,)),
-            declared_params=(binding,),
-            manifest=ManifestDefaults(
-                {"data": "data.txt", "trace-file": "data.txt"}, PathAnchor(config_dir, cwd)
-            ),
-        )
-
-        assert raw_values(split_engine_values(tiers.lower)[0]) == {
-            binding.key: str(config_dir / "data.txt")
-        }
-        assert _engine(tiers.lower) == {"trace-file": str(config_dir / "data.txt")}
-
-    def test_a_text_parameter_and_a_supplied_value_stay_as_written(self, tmp_path: Path) -> None:
-        config_dir, cwd = self._dirs(tmp_path)
-        program = _program(
-            parameters=(
-                _argument("note", type_=TextType()),
-                _argument("data", type_=_PATH),
-            )
-        )
-
-        tiers = resolve_param_values(
-            self._file_config(
-                config_dir, cwd, {"workflow": {"run": {"note": "data.txt", "data": "data.txt"}}}
-            ),
-            program,
-            host_values({program.param_key("data"): "data.txt"}),
-            entry_segments=("workflow",),
-            command_paths=(),
-            surface=_surface(program, ()),
-            declared_params=(),
-        )
-
-        assert raw_values(tiers.upper) == {
-            program.param_key("note"): "data.txt",
-            program.param_key("data"): "data.txt",
         }
 
 

@@ -41,7 +41,7 @@ from agnette.core.log import TraceDecision
 from agnette.core.origin import ValueOrigin
 from agnette.host_params.config import programless_engine_values
 from tests._agl_helpers import host_values, prepare_inline_code
-from tests._config_helpers import MEMORY_ANCHOR, memory_config
+from tests._config_helpers import MEMORY_DIR, memory_config
 
 _Tiers = list[tuple[ParamTier, dict[str, object]]]
 
@@ -257,10 +257,10 @@ class TestTraceDecision:
         [(ParamTier.DECLARED, {"debug": True})],
         [(ParamTier.DECLARED, {"trace": True})],
         [(ParamTier.CONFIGURED, {"trace": False}), (ParamTier.DECLARED, {"debug": True})],
-        [(ParamTier.DECLARED, {"trace-file": OptionSome("/logs/t.jsonl")})],
+        [(ParamTier.DECLARED, {"trace-file": OptionSome("t.jsonl")})],
         [(ParamTier.CONFIGURED, {"trace-file": option_none_raw()})],
         [
-            (ParamTier.CONFIGURED, {"trace-file": OptionSome("/logs/t.jsonl")}),
+            (ParamTier.CONFIGURED, {"trace-file": OptionSome("t.jsonl")}),
             (ParamTier.SUPPLIED, {"trace": False}),
         ],
         [
@@ -287,8 +287,8 @@ def test_a_programless_host_pairs_the_exec_table_with_its_flags() -> None:
     assert settings.ranks == {"timeout": ParamTier.DECLARED, "debug": ParamTier.SUPPLIED}
     assert {item.origin for item in engine.declared.values()} == {
         ValueOrigin.config(
-            f"configuration key exec.timeout in {MEMORY_ANCHOR.config_dir / 'config.toml'}",
-            MEMORY_ANCHOR.config_dir,
+            f"configuration key exec.timeout in {MEMORY_DIR / 'config.toml'}",
+            MEMORY_DIR,
         )
     }
     assert {item.origin for item in engine.supplied.values()} == {ValueOrigin.argument("--debug")}

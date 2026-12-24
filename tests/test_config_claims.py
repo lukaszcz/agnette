@@ -12,7 +12,7 @@ from agnette.config.claims import (
     resolve_leaf,
 )
 from agnette.core.toml import TomlDict
-from tests._config_helpers import MEMORY_ANCHOR
+from tests._config_helpers import MEMORY_DIR
 from tests._config_helpers import memory_config as _config
 
 _EXACT = (("a", "run"),)
@@ -50,7 +50,7 @@ class TestConfigSource:
         assert not source.is_set(("a",), "k")
 
     def test_a_manifest_source_holds_the_config_table_under_its_prefix(self) -> None:
-        source = ConfigSource.from_manifest({"dv": {"k": 1}}, MEMORY_ANCHOR, _NO_ROUTES)
+        source = ConfigSource.from_manifest({"dv": {"k": 1}}, MEMORY_DIR, _NO_ROUTES)
 
         assert source.manifest
         assert source.first_tables((("config", "dv"),)) == {"k": ("config", "dv")}
@@ -101,9 +101,7 @@ class TestAmbiguity:
 
         index.reject_ambiguities(_source({"config": {"k": 1}}))
         with pytest.raises(QualifiedConfigLookupError):
-            index.reject_ambiguities(
-                ConfigSource.from_manifest({"k": 1}, MEMORY_ANCHOR, _NO_ROUTES)
-            )
+            index.reject_ambiguities(ConfigSource.from_manifest({"k": 1}, MEMORY_DIR, _NO_ROUTES))
 
 
 class TestConsumed:
@@ -142,7 +140,7 @@ class TestConsumed:
         index.claim(_param("p"), ((("config",),),), ("k",), manifest=True)
 
         assert index.consumed(
-            ConfigSource.from_manifest({}, MEMORY_ANCHOR, _NO_ROUTES), ("config",), "k"
+            ConfigSource.from_manifest({}, MEMORY_DIR, _NO_ROUTES), ("config",), "k"
         )
         assert not index.consumed(_source(), ("config",), "k")
 
@@ -186,7 +184,7 @@ class TestValues:
         index = ClaimsIndex()
         index.claim(_param("p"), ((("config",),),), ("verbose", "logging.verbose"), manifest=True)
         manifest = ConfigSource.from_manifest(
-            {"verbose": True, "logging.verbose": False}, MEMORY_ANCHOR, _NO_ROUTES
+            {"verbose": True, "logging.verbose": False}, MEMORY_DIR, _NO_ROUTES
         )
 
         with pytest.raises(QualifiedConfigLookupError):
@@ -239,7 +237,7 @@ class TestResolveLeaf:
         assert resolve_leaf(source, (_EXACT, _GROUP), "other", "label") is None
 
     def test_a_manifest_source_resolves_its_config_tables(self) -> None:
-        source = ConfigSource.from_manifest({"a": {"k": 1}}, MEMORY_ANCHOR, _NO_ROUTES)
+        source = ConfigSource.from_manifest({"a": {"k": 1}}, MEMORY_DIR, _NO_ROUTES)
 
         found = resolve_leaf(source, ((("config", "a"),), (("config",),)), "k", "label")
 

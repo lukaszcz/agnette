@@ -379,8 +379,6 @@ def test_an_escaped_reference_in_a_config_path_stays_literal(
     home = tmp_path / "home"
     config_dir = home / ".agm"
     config_dir.mkdir(parents=True)
-    (config_dir / "$PROMPT_DIR").mkdir()
-    (config_dir / "$PROMPT_DIR" / "prompt.md").write_text("prompt")
     (config_dir / "config.toml").write_text(
         'version = 1\n[exec]\ntrace-file = "\\\\$PROMPT_DIR/prompt.md"\n'
         '[program]\ntrace-file = "program.log"\n',
@@ -390,7 +388,7 @@ def test_an_escaped_reference_in_a_config_path_stays_literal(
     merged = load_merged_config(home=home, proj_dir=None, cwd=tmp_path)
 
     exec_values = _exec_values(home, tmp_path)
-    assert exec_values["trace-file"] == str(config_dir / "$PROMPT_DIR" / "prompt.md")
+    assert exec_values["trace-file"] == "$PROMPT_DIR/prompt.md"
     assert merged["program"]["trace-file"] == "program.log"
 
 
@@ -436,32 +434,7 @@ def test_config_expansion_uses_the_given_environment(tmp_path: Path) -> None:
     assert merged["a"] == {"b": "given"}
 
 
-def test_every_path_valued_engine_key_anchors_when_read_from_the_exec_section(
-    tmp_path: Path,
-) -> None:
-    """The declaration route anchors the catalog's path keys; program tables anchor once typed."""
-    from agnette.config.engine_keys import ENGINE_KEYS, EngineKeyKind
-
-    path_keys = [spec.name for spec in ENGINE_KEYS if spec.kind is EngineKeyKind.OPTION_PATH]
-
-    home = tmp_path / "home"
-    config_dir = home / ".agm"
-    config_dir.mkdir(parents=True)
-    lines: list[str] = []
-    for section in ("exec", "program"):
-        lines.append(f"[{section}]")
-        lines.extend(f'{key} = "{section}-{key}.log"' for key in path_keys)
-    (config_dir / "config.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    merged = load_merged_config(home=home, proj_dir=None, cwd=tmp_path)
-
-    exec_values = _exec_values(home, tmp_path)
-    for key in path_keys:
-        assert exec_values[key] == str(tmp_path / f"exec-{key}.log")
-        assert merged["program"][key] == f"program-{key}.log"
-
-
-def test_a_blank_path_value_is_not_anchored(tmp_path: Path) -> None:
+def test_a_blank_path_value_of_the_exec_section_is_none(tmp_path: Path) -> None:
     home = tmp_path / "home"
     (home / ".agm").mkdir(parents=True)
     (home / ".agm" / "config.toml").write_text('[exec]\ntrace-file = "  "\n', encoding="utf-8")
@@ -520,18 +493,13 @@ def test_a_path_keeps_a_reference_to_an_undefined_variable(
         '[exec]\ntrace-file = "$AGM_TEST_UNSET_DIR/agm.log"\n', encoding="utf-8"
     )
 
-    assert _exec_values(home, tmp_path)["trace-file"] == str(
-        tmp_path / "$AGM_TEST_UNSET_DIR" / "agm.log"
-    )
+    assert _exec_values(home, tmp_path)["trace-file"] == "$AGM_TEST_UNSET_DIR/agm.log"
 
 
-def test_exec_trace_file_expands_tilde_and_environment_variables(
+def test_exec_trace_file_expands_environment_variables(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    home_dir = tmp_path / "user-home"
-    home_dir.mkdir()
-    monkeypatch.setenv("HOME", str(home_dir))
     monkeypatch.setenv("LOG_SUBDIR", "logs")
 
     home = tmp_path / "home"
@@ -541,7 +509,7 @@ def test_exec_trace_file_expands_tilde_and_environment_variables(
     cwd = tmp_path / "work"
     cwd.mkdir()
 
-    assert _exec_values(home, cwd)["trace-file"] == str(home_dir / "logs" / "agm.log")
+    assert _exec_values(home, cwd)["trace-file"] == "~/logs/agm.log"
 
 
 def test_config_loads_from_a_removed_working_directory(

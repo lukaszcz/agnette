@@ -169,7 +169,7 @@ from agnette.config.context import ConfigContext
 from agnette.core.origin import HostValue, ValueOrigin
 from agnette.host_params.projection import decode_engine_config_value
 from agnette.sandbox.prepare import SandboxContext, lazy_sandbox_context
-from tests._config_helpers import MEMORY_ANCHOR
+from tests._config_helpers import MEMORY_DIR
 
 if TYPE_CHECKING:
     import pytest
@@ -1140,13 +1140,13 @@ def retries_ir(max_attempts: int, location: Location) -> IrExpr:
 
 def inherited_value(value: object) -> HostValue:
     """Return *value* as inherited from the ``@inherit`` address ``a.b``."""
-    origin = ValueOrigin.config("@inherit address 'a.b'", MEMORY_ANCHOR.config_dir)
+    origin = ValueOrigin.config("@inherit address 'a.b'", MEMORY_DIR)
     return HostValue(value, origin)
 
 
 def declared_value(value: object) -> HostValue:
     """Return *value* as a declaration route supplies it: a config value no diagnostic names."""
-    return HostValue(value, ValueOrigin.config(None, MEMORY_ANCHOR.config_dir))
+    return HostValue(value, ValueOrigin.config(None, MEMORY_DIR))
 
 
 def raw_values[K](values: Mapping[K, HostValue]) -> dict[K, object]:
