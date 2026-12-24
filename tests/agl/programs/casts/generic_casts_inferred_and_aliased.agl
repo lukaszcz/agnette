@@ -1,0 +1,73 @@
+# Generic casts in functions whose return type is inferred, and between alias types, give the
+# result of the same cast written with the actual types.
+import std/git
+import std/time::{duration, minute}
+
+type Issue = text
+type Cents = decimal
+
+instance Show[Issue]
+  def show(self) = "issue " ++ self
+
+record Box[T]
+  value: T
+
+# Inferred return types: a bare parameter as target, as source, and casts that read.
+def read[T]{Decodable[T]}(s: text) = s as T
+def try-read[T]{Decodable[T]}(s: text) = s as? T
+def number[S](x: S) = x as? int
+def forced-number[S](x: S) = x as int
+def encoded[S](x: S) = x as json
+def read-array[T]{Decodable[T]}(s: text) = s as array[T]
+def Box::read[T]{Decodable[T]}(self, s: text) = s as? T
+def lambdas[S](x: S) =
+  let cast-it = fn() => x as? int
+  cast-it()
+
+def convert[A, T]{Decodable[T]}(x: A) = x as? T
+
+def same(label: text, generic: text, concrete: text) -> unit =
+  print("%{label}: %{generic == concrete} %{generic}")
+
+program def main() -> unit =
+  let n = 42
+  let one: int = 1
+  print(render(read::[int]("1")))
+  print(render(try-read::[int]("x")))
+  print(render([number("5"), number(true)]))
+  print(forced-number("7"))
+  print(render(encoded(n)))
+  print(render(read-array::[int]("[1]")))
+  print(render(Box(value = 0).read("2")))
+  print(render(lambdas(2.0)))
+  # Alias types.
+  let p: path = "~/x"
+  let issue: Issue = "#12"
+  let cents: Cents = 5.0
+  let paths: array[path] = [p]
+  let pause: duration = 90
+  let no-ref: Option[git::ref] = None
+  same("text-path", render(convert::[text, path]("~/x")), render("~/x" as? path))
+  same("path-ref", render(convert::[path, git::ref](p)), render(p as? git::ref))
+  same("paths-refs", render(convert::[array[path], array[git::ref]](paths)),
+    render(paths as? array[git::ref]))
+  same("path-int", render(convert::[path, int](p)), render(p as? int))
+  same("issue-text", render(convert::[Issue, text](issue)), render(issue as? text))
+  same("text-issue", render(convert::[text, Issue]("#1")), render("#1" as? Issue))
+  same("json-issue", render(convert::[json, Issue]("#2" as json)), render(("#2" as json) as? Issue))
+  # `duration`.
+  same("int-duration", render(convert::[int, duration](n)), render(n as? duration))
+  same("decimal-duration", render(convert::[decimal, duration](2.5)), render(2.5 as? duration))
+  same("cents-duration", render(convert::[Cents, duration](cents)), render(cents as? duration))
+  same("text-duration", render(convert::[text, duration]("30")), render("30" as? duration))
+  same("text-duration-bad", render(convert::[text, duration]("soon")), render("soon" as? duration))
+  same("json-duration", render(convert::[json, duration](3 as json)),
+    render((3 as json) as? duration))
+  same("duration-text", render(convert::[duration, text](pause)), render(pause as? text))
+  same("duration-int", render(convert::[duration, int](minute)), render(minute as? int))
+  same("duration-json", render(convert::[duration, json](pause)), render(pause as? json))
+  # Errors name the aliases, and `raw` is the text of an alias of `text`.
+  try
+    let _ = forced-number(issue)
+    print("no failure")
+  catch CastError as e => print("%{e.source-type} -> %{e.target-type}: %{e.raw}")

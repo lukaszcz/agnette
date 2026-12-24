@@ -1,0 +1,4 @@
+def read[T](s: text) = s as? T
+
+program def main() -> unit =
+  ()

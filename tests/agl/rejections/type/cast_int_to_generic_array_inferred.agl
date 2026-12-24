@@ -1,0 +1,4 @@
+def cast-to[T](n: int) = n as array[T]
+
+program def main() -> unit =
+  ()
