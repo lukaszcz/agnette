@@ -92,6 +92,7 @@ def test_with_extension_rejects_an_unusable_path_or_extension(path: str, extensi
         ('path::relative("x", "/tmp")', "h\\udcffome/x"),
         ('path::expand-user("~")', "/tmp/h\\udcffome"),
         ("path::home()", "/tmp/h\\udcffome"),
+        ('path::AnchorInternals::raw-anchor("absent", "/nonexistent")', "/tmp/h\\udcffome/absent"),
     ],
 )
 def test_host_paths_that_are_not_valid_unicode_raise_encoding_error(

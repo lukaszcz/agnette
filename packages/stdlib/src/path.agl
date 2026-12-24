@@ -10,17 +10,22 @@ builtin type path = text
 instance Parse[path]
   def parse(source, origin) =
     case origin of
-      | ParseOrigin::Config(dir) => anchor(source, dir)
+      | ParseOrigin::Config(dir) => AnchorInternals::raw-anchor(source, dir)
       | ParseOrigin::Program => source
       | _ => expand-user(source)
 
-@doc("""
-  Expand a leading `~` in `path` and resolve a relative path against `base`, or against
-  the current directory when it does not exist there. A blank path is returned unchanged.
+scope AnchorInternals
+  @extern-name("anchor")
+  @doc("""
+    Expand a leading `~` or `~user` in `path`; an absolute result is returned as is.
+    A relative path resolves against `base` when it exists there, else against the
+    current directory, giving an absolute path with symbolic links and `..` resolved.
+    A blank path is returned unchanged, and `base` gets no `~` expansion.
 
-  Raises `EncodingError` if the resolved path is not valid Unicode.
-""")
-extern def anchor(path: path, base: path) -> path
+    Raises `EncodingError` if the result is not valid Unicode.
+  """)
+  extern def raw-anchor(path: path, base: path) -> path
+end AnchorInternals
 
 @doc("Join path `parts` using the host platform's separator and `\"\"` as its identity.")
 extern def join(parts: array[path]) -> path

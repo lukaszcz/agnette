@@ -94,7 +94,7 @@ def expand_user(path: str) -> str:
 
 
 def anchor(path: str, base: str) -> str:
-    """Expand a leading ``~`` in *path* and anchor it at *base*, else the current directory."""
+    """Read the configured *path* of a file in *base*, as :func:`anchor_path` does."""
     return scalar_host_text(anchor_path(path, Path(base), Path.cwd()), EncodingError)
 
 
