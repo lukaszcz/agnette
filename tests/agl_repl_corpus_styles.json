@@ -568,7 +568,7 @@
   "tests/agl/programs/externs/return_validation.agl": "51d0fcd4057e9aa18daf1d06354028bc86acabaf85a5052a9cf8114548debc54",
   "tests/agl/programs/externs/safe_divide.agl": "842707aece2938c31eae13461734f17c86a9af367d4cd359022ddece718ec5ab",
   "tests/agl/programs/externs/scoped_services.agl": "4fd88510d3b164a4ef3035cf862cfdca564545f82cea1fcef8d39d76e3532ae0",
-  "tests/agl/programs/externs/show_evidence.agl": "687b7c9481eed8f8f349ac055cc93a2af153e925114c8715e460e92579b63d09",
+  "tests/agl/programs/externs/show_evidence.agl": "f135b49d7ef9d7a91f3ebb7bfa73e418ab6ee5180df09e8106ea64a40d90fb5c",
   "tests/agl/programs/externs/step_loop.agl": "325deb9340b7d5fe6a2d636bf6d4b93faa9c232200a351573beea9d1bfde87d2",
   "tests/agl/programs/externs/trait_values_through_externs.agl": "5ddb7a31b3ecaf966d8066c170f5e37e00fd7b30dc6cd4d2fb08fa44a31f255d",
   "tests/agl/programs/externs/type_directed_targets.agl": "df31ed490fb5b1f800671b33351480715f2fcabbd592d5227f01173135e47e8e",

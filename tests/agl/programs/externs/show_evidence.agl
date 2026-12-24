@@ -21,6 +21,19 @@ extern def both[A, B]{Show[B]}(a: A, b: B, label: text = show(a)) -> text
 
 def relabel[T](value: T) -> text = labelled(value)
 
+# A default reads a named entry: of a function, a method and a trait member.
+extern def named[T]{s: Show[T]}(value: T, label: text = s.show(value)) -> text
+
+record Tag
+  id: int
+
+extern def Tag::tagged[T]{s: Show[T]}(self, value: T, label: text = s.show(value)) -> text
+
+trait Label[A]
+  def label[T]{s: Show[T]}(self: A, value: T, text: text = s.show(value)) -> text = text
+
+instance Label[Tag]
+
 def evidence[T]{s: Show[T]}(value: T) -> Show[T] = s
 
 def relay[T]{Show[T]}(values: array[T]) -> text = lines(values)
@@ -40,3 +53,6 @@ program def main() -> unit =
   print(both(Point(12), Point(13)))
   let g: (Point, text) -> text = labelled
   print(g(Point(14), "point 14"))
+  print(named(Point(15)))
+  print(Tag(1).tagged(Point(16)))
+  print(Tag(1).label(Point(17)))

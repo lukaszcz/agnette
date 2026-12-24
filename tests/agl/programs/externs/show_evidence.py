@@ -18,5 +18,13 @@ def both(show_b, a, b, label):
     return f"{label}+{show_b(b)}"
 
 
+def named(show, value, label):
+    return label
+
+
+def tagged(show, self, value, label):
+    return label
+
+
 def keep(value):
     return value

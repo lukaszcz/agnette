@@ -1935,6 +1935,7 @@ class _Lowerer:
         fn_sym = self._link.fn_node_to_sym[funcdef.node_id]
 
         constraints = self._function_signature(funcdef.node_id).constraints
+        self._note_named_entries(funcdef.constraints, constraints)
         implied = self._implied_constraints(funcdef.node_id)
         evidence_env = self._allocate_evidence_params(constraints, fn_id, implied)
         with (

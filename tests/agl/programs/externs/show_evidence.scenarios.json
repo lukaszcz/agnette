@@ -1,6 +1,6 @@
 {
   "scenarios": [
     {"name": "custom_and_derived_callables",
-     "expect": {"stdout": "point 1,point 2\npoint 3\na,b\n1=point 4\n5\n1\n8\npoint 10\npoint 11\npoint 12+point 13\npoint 14\n"}}
+     "expect": {"stdout": "point 1,point 2\npoint 3\na,b\n1=point 4\n5\n1\n8\npoint 10\npoint 11\npoint 12+point 13\npoint 14\npoint 15\npoint 16\npoint 17\n"}}
   ]
 }
