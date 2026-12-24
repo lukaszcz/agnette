@@ -369,7 +369,7 @@ renders nor completes anything of `T` requires nothing of it.
 
 A **constraint block** `{…}` after a function's type parameters states which
 [traits](traits.md) the function needs of them. Each **entry** applies a trait
-— builtin (`Eq`, `Hashable`, `Decodable`, `Show`, `Complete`) or user-declared — to a type over
+— builtin (`Eq`, `Hashable`, `Decodable`, `Show`, `Complete`, `Parse`) or user-declared — to a type over
 those parameters:
 
 ```agl
@@ -422,11 +422,11 @@ goal is solved by the entry that spells it exactly, so that entry provides
 The two kinds of entry differ in what they carry and how a caller satisfies
 them:
 
-| | `Eq[T]`, `Hashable[T]` | `Decodable[T]` | `Show[T]`, `Complete[T]` | User trait, `Display[T]` |
+| | `Eq[T]`, `Hashable[T]` | `Decodable[T]` | `Show[T]`, `Complete[T]`, `Parse[T]` | User trait, `Display[T]` |
 | --- | --- | --- | --- | --- |
-| Lets the body | compare: `==`, `!=`, `in` | decode: `parse`, `try-parse`, `as`, `as?`, `ask` and `exec` targets | call `show`, `completions` | call the trait's members |
+| Lets the body | compare: `==`, `!=`, `in` | decode: `parse`, `try-parse`, `as`, `as?`, `ask` and `exec` targets | call `show`, `completions`, `parse` and `try-parse` | call the trait's members |
 | Evidence | none at run time | the type's wire descriptor | a trait value | a trait value |
-| A caller satisfies it with | a type that [qualifies](#which-types-are-eq-and-hashable), or its own given | a type with a wire form, or its own given | any type: its own given, an instance, explicit evidence, or derivation | its own given, an instance, or [explicit evidence](#explicit-evidence) |
+| A caller satisfies it with | a type that [qualifies](#which-types-are-eq-and-hashable), or its own given | a type with a wire form, or its own given | its own given, an instance, explicit evidence, or derivation: of `Show` for any type, of `Parse` for a `Decodable` one | its own given, an instance, or [explicit evidence](#explicit-evidence) |
 | Entry may be named | no | no | yes | yes |
 | [`::{…}`](#explicit-evidence) entry | must be `_` | must be `_` | an expression, or `_` | an expression, or `_` |
 
@@ -439,7 +439,9 @@ lifts the dict [hashing operations](types.md#arrayt-and-dictk-v) on a
 `dict[T, V]`.
 
 **`Decodable` entries** are described under
-[Decodable type parameters](#decodable-type-parameters).
+[Decodable type parameters](#decodable-type-parameters), and how `Parse` relates
+to them under [`Parse` and `Decodable` in generic
+code](#parse-and-decodable-in-generic-code).
 
 **User-trait entries.** The declaration holds a value of the trait for the
 type, with its supertraits, and its body calls the trait's
@@ -600,13 +602,13 @@ def via[T]{Decodable[T]}(source: text) -> array[T] = decode-all(source)
 
 **Casts.** A `Decodable` constraint lets a cast read or decode into `T`
 ([Casts of generic types](#casts-of-generic-types)). `parse` and `try-parse`
-always decode.
+always read the text.
 
 **`unit`.** `unit` is decodable. Decoding into a runtime `unit` — `T`
 instantiated at `unit` — succeeds exactly when the source is `()`. Any other
 source fails: a cast raises [`CastError`](exceptions.md#casterror), `parse`
 raises [`ValueParseError`](exceptions.md#valueparseerror) and `try-parse`
-returns `Err`. A `parse` or cast whose target is the concrete `unit` stays a
+returns `Err`. A cast whose target is the concrete `unit` stays a
 static error.
 
 **Composed targets.** A composed target with no wire form at the instantiation
@@ -655,6 +657,38 @@ and instance members have run-time types for their own or their instance's
 type parameters only where `Decodable` is given for them: casts there treat the
 other parameters as distinct opaque types, as do the generic functions they call
 with them.
+
+### `Parse` and `Decodable` in generic code
+
+`Decodable[T]` says that `T` has a data form; [`Parse[T]`](traits.md#parse)
+says that `T` can be read from text. Every `Decodable` type has a `Parse`, so
+`{Decodable[T]}` also allows `parse` and `try-parse`. The converse does not
+hold: a type with its own `Parse` need not be `Decodable`.
+
+```agl
+record Matcher
+  matches: text -> bool
+
+instance Parse[Matcher]
+  def parse(source: text, origin) = Matcher(matches = fn(s: text) => s == source)
+
+def load[T]{Decodable[T]}(s: text) -> T = parse(s)
+
+def load-any[T]{Parse[T]}(s: text) -> T = parse(s)
+
+program def main() -> unit =
+  print(load::[int]("42"))
+  let matcher: Matcher = load-any("a")   # `load::[Matcher]` is a static error
+  print(matcher.matches("a"))
+```
+
+| Written | Allowed for `T` | Types accepted |
+| --- | --- | --- |
+| `{Decodable[T]}` | `parse`, `try-parse`, casts to `T` from any source, `ask`, `exec`; also for types built from `T`, such as `array[T]` | every `Decodable` type |
+| `{Parse[T]}` | `parse`, `try-parse`, for `T` itself only | every `Decodable` type, and every type with its own `Parse` |
+| neither | none of these | every type |
+
+Under `{Decodable[T]}` alone, `parse` on a `T` reads the derived way.
 
 ## Invariance
 

@@ -558,13 +558,14 @@ class GoalObstacle:
 def builtin_goal_obstacle(goal: TraitType, table: TypeTable, givens: Givens) -> GoalObstacle | None:
     """Return what keeps the builtin-trait *goal* from holding under *givens*, if it can say.
 
-    ``Decodable`` per :func:`decoding_obstacle`. For ``Eq`` and ``Hashable``, the component
-    that never has the trait, or a ``var`` field; ``None`` for a type variable lacking it,
-    which a constraint on it repairs (:func:`fixing_type_vars`).
+    ``Decodable`` per :func:`decoding_obstacle`, as is ``Parse``, which is derived from it. For
+    ``Eq`` and ``Hashable``, the component that never has the trait, or a ``var`` field;
+    ``None`` for a type variable lacking it, which a constraint on it repairs
+    (:func:`fixing_type_vars`).
     """
     kind = cast(BuiltinTrait, table.builtin_trait_kind(goal))
     typ = goal.type_args[0]
-    if kind is BuiltinTrait.DECODABLE:
+    if kind in (BuiltinTrait.DECODABLE, BuiltinTrait.PARSE):
         return decoding_obstacle(typ, table, givens)
     match table.trait_culprit(typ, kind, _given_oracle(givens, table)):
         case MutableField(typedef=typedef, field_name=name, through=through):
@@ -622,13 +623,17 @@ def _derives(
 ) -> bool:
     """Whether *kind* can be derived from *argument* under the oracle's givens.
 
-    An implied trait holds for every type.
+    An implied trait holds for every type. ``Parse`` is derived for a ``Decodable`` type.
     ``Decodable`` is :func:`~agnette.agl.semantics.type_table.satisfies` plus the rules that
     are not per-leaf. A bare type variable needs a given so its ``GivenEv`` is recorded.
     Even phantom arguments' variables must be ``Decodable``, and the schema must be finite.
     """
     if kind.implied:
         return True
+    if kind is BuiltinTrait.PARSE:
+        if isinstance(argument, TypeVarType):
+            return decodable_given_guarantees_parse(argument, oracle)
+        kind = BuiltinTrait.DECODABLE
     if kind is BuiltinTrait.DECODABLE:
         if isinstance(argument, UnitType):
             return True
@@ -642,6 +647,14 @@ def _derives(
             and table.has_finite_schema(argument)
         )
     )
+
+
+def decodable_given_guarantees_parse(variable: TypeVarType, oracle: BuiltinGiven) -> bool:
+    """Whether ``Parse`` is derived for the type variable *variable*.
+
+    It is where a ``Decodable`` given constrains it: every such type has a ``Parse``.
+    """
+    return oracle(variable, BuiltinTrait.DECODABLE)
 
 
 def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:
@@ -737,17 +750,21 @@ def _derived_solution(
 
     Derived ``Show`` of a type is composed from that of each type variable it mentions, derived
     ``Complete`` of an optional from that of its value type, whose candidates it offers. A bare
-    type variable and any other type have no parts.
+    type variable and any other type have no parts. Derived ``Parse`` reads by the type's
+    descriptor, its ``Decodable`` part.
     """
     argument = goal.type_args[0]
-    wanted: tuple[Type, ...] = ()
-    if kind is BuiltinTrait.SHOW and not isinstance(argument, TypeVarType):
-        wanted = tuple(TypeVarType(name) for name in type_var_leaves(argument))
+    wanted: tuple[TraitType, ...] = ()
+    if kind is BuiltinTrait.PARSE:
+        wanted = (table.builtin_trait(BuiltinTrait.DECODABLE, goal.type_args),)
+    elif kind is BuiltinTrait.SHOW and not isinstance(argument, TypeVarType):
+        wanted = tuple(
+            replace(goal, type_args=(TypeVarType(name),)) for name in type_var_leaves(argument)
+        )
     elif kind is BuiltinTrait.COMPLETE and (value := optional_value_type(argument)) is not None:
-        wanted = (value,)
+        wanted = (replace(goal, type_args=(value,)),)
     parts: list[tuple[TraitType, Solved]] = []
-    for typ in wanted:
-        part = replace(goal, type_args=(typ,))
+    for part in wanted:
         solved = _solve_goal(part, table, givens, within, memo)
         if isinstance(solved, Unsolved):
             return solved

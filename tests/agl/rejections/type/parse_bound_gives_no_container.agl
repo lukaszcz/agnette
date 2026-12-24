@@ -1,0 +1,4 @@
+def load[T]{Parse[T]}(source: text) -> array[T] = parse(source)
+
+program def main() -> unit =
+  print(load::[int]("[]"))

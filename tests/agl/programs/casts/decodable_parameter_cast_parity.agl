@@ -2,8 +2,8 @@ import std/result::Result
 
 # A cast into a `Decodable`-bounded type parameter behaves exactly like the same cast at the
 # concrete instantiation: `text` as `json` embeds a string, `json` as `text` renders, and the
-# other targets decode. `parse` keeps its decoding meaning at `json` and `text`. A `unit`
-# target accepts only a `unit` source.
+# other targets decode. `parse` reads at `json`, `text` and `unit`. A `unit`
+# cast target accepts only a `unit` source.
 record Item
   name: text
   qty: int
@@ -62,8 +62,8 @@ program def main() -> unit =
   print("unit-unit: %{render(from-unit::[unit]())}")
   print("unit-int: %{render(from-unit::[int]())}")
   print("unit-json: %{render(from-unit::[json]())}")
-  print("parsed-unit: %{render(parsed::[unit]("()"))}")
-  print(parse-failure::[unit]("()"))
+  same("parse-unit", render(parsed::[unit]("()")), render(try-parse::[unit]("()")))
+  same("parse-unit-bad", render(parsed::[unit]("x")), render(try-parse::[unit]("x")))
   same("parse-json", render(parsed::[json]("[1]")), render(try-parse::[json]("[1]")))
   same("parse-text", render(parsed::[text]("5")), render(try-parse::[text]("5")))
   same("parse-int", render(parsed::[int]("5")), render(try-parse::[int]("5")))

@@ -1,0 +1,10 @@
+# Having a `parse` does not make a type `Decodable`.
+record Matcher
+  test: int -> bool
+
+instance Parse[Matcher]
+  def parse(source: text, origin) = Matcher(test = fn(n) => n > 0)
+
+program def main() -> unit =
+  let matcher: Matcher = ask("Which?")
+  print(matcher.test(1))

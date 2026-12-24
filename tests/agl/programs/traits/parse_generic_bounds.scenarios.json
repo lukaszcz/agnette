@@ -1,0 +1,24 @@
+{
+  "scenarios": [
+    {
+      "name": "decodable_and_parse_bounds",
+      "agents": {
+        "ask": [
+          "6"
+        ]
+      },
+      "shell": [
+        {
+          "command": "printf 7",
+          "stdout": "7"
+        }
+      ],
+      "expect": {
+        "calls": {
+          "ask": 1
+        },
+        "stdout": "42\nfalse\n1.5\n[true, false]\n6\n7\n[1]\ntrue\nResult::Ok(value = 5)\n41\n()\nResult::Err(error = ValueParseError(message = \"Cannot parse 'text' as 'unit': expected '()'\", source-type = \"text\", target-type = \"unit\", raw = \"null\"))\n()\n\"quoted\"\n[1, {\"k\": null}]\n"
+      }
+    }
+  ]
+}

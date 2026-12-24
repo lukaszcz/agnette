@@ -17,8 +17,12 @@ non-erased entries; lowering turns the terms into operands.
   ``args`` supply (one per variable of :func:`type_var_leaves`); a type descriptor supplies
   a term too. :class:`RigidTermEv` is the term of a variable no evidence names.
 - :class:`DerivedEv` is the derived behaviour of a builtin trait with members, on a type
-  no instance matches, with the evidence ``args`` for the type's variables; its *plan*
-  names the instances and arguments the values within it use.
+  no instance matches, composed from the evidence of its parts (a ``Show``'s: that of each
+  type variable; a ``Parse``'s: the type's descriptor); a ``Show``'s *plan* names the
+  instances and arguments the values within it use.
+- A ``Parse`` value reads its type in the derived way where its own ``parse`` fails. An
+  instance's value is told what it reads by a :class:`ParseTargetEv`, the value of a generic
+  one by a :class:`CompletedParseEv`.
 - :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
 - :class:`InstanceEv` is the trait value of an instance, resolved implicitly or named as a
   value: the instance's declaration and the evidence its context takes, one term per
@@ -37,6 +41,7 @@ from agnette.agl.semantics.show_plans import analyze_show
 from agnette.agl.semantics.traits import (
     ConstraintSpec,
     Givens,
+    InstanceUse,
     Solved,
     SuperStep,
     solve_goal,
@@ -46,6 +51,7 @@ from agnette.agl.semantics.type_table import TypeTable
 from agnette.agl.semantics.types import TraitType, Type, TypeVarType, same_identity
 
 __all__ = [
+    "CompletedParseEv",
     "DecodableEv",
     "term_evidence",
     "TypeNeed",
@@ -58,6 +64,7 @@ __all__ = [
     "ImpliedEv",
     "NeedKind",
     "InstanceEv",
+    "ParseTargetEv",
     "evidence_entries",
     "evidence_reads",
     "evidence_term",
@@ -68,8 +75,10 @@ __all__ = [
     "instance_reads",
     "renders_custom",
     "is_closed",
+    "parse_target",
     "source_names_evidence",
     "takes_evidence",
+    "term_operands",
     "type_var_leaves",
     "walk_evidence",
 ]
@@ -171,8 +180,37 @@ class InstanceEv:
     args: tuple[EvidenceTerm, ...] = ()
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class ParseTargetEv(_TypedEv):
+    """The type a ``Parse`` value reads: *type*, with the descriptor evidence of its derived
+    reading as *args*, empty where it is not known to be ``Decodable``.
+    """
+
+    @property
+    def decodable(self) -> EvidenceTerm | None:
+        """The descriptor evidence, ``None`` where the type is not known to be ``Decodable``."""
+        return self.args[0] if self.args else None
+
+
+@dataclass(frozen=True, slots=True)
+class CompletedParseEv:
+    """The ``Parse`` value *value* of a generic instance, completed to read *target*."""
+
+    value: InstanceEv
+    target: ParseTargetEv
+
+
 EvidenceTerm = (
-    GivenEv | ImpliedEv | DecodableEv | TermEv | RigidTermEv | DerivedEv | ExplicitEv | InstanceEv
+    GivenEv
+    | ImpliedEv
+    | DecodableEv
+    | TermEv
+    | RigidTermEv
+    | DerivedEv
+    | ExplicitEv
+    | InstanceEv
+    | ParseTargetEv
+    | CompletedParseEv
 )
 
 
@@ -198,6 +236,17 @@ def implied_order(
     )
 
 
+def term_operands(term: EvidenceTerm) -> tuple[EvidenceTerm, ...]:
+    """Return the terms *term* is built from."""
+    match term:
+        case DecodableEv() | TermEv() | DerivedEv() | InstanceEv() | ParseTargetEv():
+            return term.args
+        case CompletedParseEv(value=value, target=target):
+            return (value, target)
+        case _:
+            return ()
+
+
 def walk_evidence(terms: Iterable[EvidenceTerm]) -> Iterator[EvidenceTerm]:
     """Walk evidence outermost first, visiting each shared node once."""
     seen: dict[int, EvidenceTerm] = {}
@@ -208,8 +257,8 @@ def walk_evidence(terms: Iterable[EvidenceTerm]) -> Iterator[EvidenceTerm]:
                 continue
             seen[id(term)] = term
             yield term
-            if isinstance(term, (DecodableEv, TermEv, DerivedEv, InstanceEv)):
-                pending.append(iter(term.args))
+            if operands := term_operands(term):
+                pending.append(iter(operands))
                 break
         else:
             pending.pop()
@@ -299,12 +348,12 @@ def evidence_term(
     """Return the evidence for *goal*, solved as *solved* under *givens*; ``None`` if erased.
 
     An instance is its declaration applied to the evidence of its context goals. A given solves
-    the goal by itself. A derived ``Decodable`` is the type's descriptor, built
-    from the givens that supply each of its type-variable leaves. A derived trait with members
-    is a :class:`DerivedEv` over the evidence of the parts of its derivation, and on a bare
-    type variable whatever *implied* answers. An instance use shared
-    between contexts yields one :class:`InstanceEv`, shared by identity, so the term is a DAG
-    and never unfolds into a tree.
+    the goal by itself. A derived ``Decodable`` is the type's descriptor, built from the givens
+    that supply each of its type-variable leaves. A derived trait with members is a
+    :class:`DerivedEv` of the evidence of its parts, except that on a bare type variable any
+    but ``Parse`` is whatever *implied* answers. The value of a generic ``Parse`` instance is
+    completed to read the goal's type. An instance use shared between contexts yields one
+    term, shared by identity, so the term is a DAG and never unfolds into a tree.
     """
     if not takes_evidence(goal, table):
         return None
@@ -328,7 +377,7 @@ def evidence_term(
         else:
             term: EvidenceTerm
             if current.instance is not None:
-                term = InstanceEv(current.instance.instance.decl_node_id, tuple(args))
+                term = _instance_evidence(composed, current.instance, tuple(args), table, givens)
             else:
                 kind = table.builtin_trait_kind(composed)
                 assert kind is not None
@@ -360,6 +409,33 @@ def _parts(solved: Solved) -> tuple[tuple[TraitType, Solved], ...]:
     return solved.derived if solved.instance is None else solved.instance.context
 
 
+def _instance_evidence(
+    goal: TraitType,
+    use: InstanceUse,
+    args: tuple[EvidenceTerm, ...],
+    table: TypeTable,
+    givens: Givens,
+) -> InstanceEv | CompletedParseEv:
+    """Return the evidence for *goal* of the instance *use*, given its context evidence *args*.
+
+    A generic ``Parse`` instance cannot know at its declaration what it reads, so its value is
+    completed here; any other is complete where it is declared.
+    """
+    value = InstanceEv(use.instance.decl_node_id, args)
+    if table.builtin_trait_kind(goal) is not BuiltinTrait.PARSE or not use.instance.type_params:
+        return value
+    return CompletedParseEv(value, parse_target(goal.type_args[0], table, givens))
+
+
+def parse_target(typ: Type, table: TypeTable, givens: Givens) -> ParseTargetEv:
+    """Return what a ``Parse`` value of *typ* built under *givens* reads."""
+    goal = table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
+    solved = solve_goal(goal, table, givens)
+    if not isinstance(solved, Solved):
+        return ParseTargetEv(typ)
+    return ParseTargetEv(typ, (_decodable_evidence(goal, solved, table, givens),))
+
+
 def _leaf_evidence(
     goal: TraitType,
     solved: Solved,
@@ -375,6 +451,16 @@ def _leaf_evidence(
         if isinstance(typ, TypeVarType):
             return implied(ImpliedEv(kind, typ.name))
         return _derived(kind, typ, (), table)
+    return _decodable_evidence(goal, solved, table, givens)
+
+
+def _decodable_evidence(
+    goal: TraitType, solved: Solved, table: TypeTable, givens: Givens
+) -> GivenEv | DecodableEv:
+    """Return the descriptor evidence of the ``Decodable`` *goal*, solved as *solved*."""
+    if solved.given is not None:
+        return GivenEv(solved.given.entry, solved.given.path)
+    typ = goal.type_args[0]
     leaves = []
     for name in type_var_leaves(typ):
         leaf = solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens)

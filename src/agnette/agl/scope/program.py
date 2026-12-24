@@ -68,6 +68,7 @@ from agnette.agl.scope.imports import (
     build_import_env,
     matching_atoms,
     target_modules,
+    trait_member_paths,
     validate_import_items,
 )
 from agnette.agl.scope.instance_keys import declaration_name
@@ -595,6 +596,7 @@ def _resolve_reexports(
     denotations: Denotations,
     *,
     validate: bool,
+    is_trait: Callable[[QName], bool] = lambda _qname: False,
 ) -> None:
     """Fixed-point resolution of *component*'s explicit export declarations.
 
@@ -633,6 +635,7 @@ def _resolve_reexports(
             lambda path: through(target_mid, path),
             denotations,
             allow_missing=allow_missing,
+            is_trait=is_trait,
         )
 
     def propagate() -> SourceSpan | None:
@@ -733,6 +736,7 @@ def _compute_reexport_additions(
     denotations: Denotations,
     *,
     allow_missing: bool = False,
+    is_trait: Callable[[QName], bool] = lambda _qname: False,
 ) -> _Additions:
     """Compute declaration and scope identities forwarded by one export.
 
@@ -787,6 +791,7 @@ def _compute_reexport_additions(
                 render_route_member(decl.module_path, prefix),
                 span=decl.span,
                 repair=MissRepair.NOT_EXPORTED,
+                trait_members=trait_member_paths(prefix, target_exports, is_trait),
             )
         return declarations, scopes, reached
 
@@ -1460,6 +1465,9 @@ def _resolve_program(
             source_text=loaded.source_text,
         )
 
+    def is_trait(qname: QName) -> bool:
+        return isinstance(all_public_types.get(qname), TraitDef)
+
     def unreadable_value(qname: QName) -> bool:
         """Whether *qname* is a value other than a ``builtin def``; a constructing alias is one."""
         info = decl_info.get(qname)
@@ -1492,6 +1500,7 @@ def _resolve_program(
             scope_export_maps,
             alias_origins,
             unreadable_value,
+            is_trait,
         )
 
     def reexport(members: tuple[ModuleId, ...], *, validate: bool) -> None:
@@ -1512,6 +1521,7 @@ def _resolve_program(
             through,
             _Reaching(type_owners, reached_beneath),
             validate=validate,
+            is_trait=is_trait,
         )
 
     def settle(members: tuple[ModuleId, ...]) -> SourceSpan | None:

@@ -244,28 +244,7 @@ def _builtin_nominal_matches(actual: Type, expected: Type, type_table: TypeTable
             and actual.scope_path == expected.scope_path
             and _builtin_type_args_match(actual.type_args, expected.type_args, type_table)
         )
-    if isinstance(expected, ExceptionType):
-        # Exceptions are never generic (no type_args to recurse into), but the
-        # same module_id asymmetry applies as for RecordType/EnumType above —
-        # e.g. a type argument resolving to the standard library's own
-        # ``ValueParseError`` vs. the canonical literal's un-rooted one. Name
-        # and scope path alone are not enough, though: an ordinary (non-
-        # ``builtin``) exception declared under the same name and scope must
-        # not satisfy a canonical builtin-exception shape, so *actual* must
-        # also be a real ``builtin`` declaration.
-        return (
-            isinstance(actual, ExceptionType)
-            and actual.name == expected.name
-            and actual.scope_path == expected.scope_path
-            and _is_builtin_exception_declaration(actual, type_table)
-        )
     return actual == expected
-
-
-def _is_builtin_exception_declaration(actual: ExceptionType, type_table: TypeTable) -> bool:
-    """Return whether *actual* names a real, source-``builtin`` exception declaration."""
-    typedef = type_table.get_by_id(actual.decl_id)
-    return typedef is not None and typedef.is_builtin
 
 
 def _builtin_type_args_match(
@@ -273,10 +252,9 @@ def _builtin_type_args_match(
 ) -> bool:
     """Recursively compare generic type arguments via :func:`_builtin_nominal_matches`.
 
-    Without this, ``Result[int, CastError]`` would validate against the
-    canonical ``Result[T, ValueParseError]`` shape: both are ``Result`` at
-    scope path ``()``, and a bare name/scope-path check never looks inside
-    the brackets.
+    Without this, ``Option[int]`` would validate against a canonical
+    ``Option[text]``: both are ``Option`` at scope path ``()``, and a bare
+    name/scope-path check never looks inside the brackets.
     """
     return len(actual) == len(expected) and all(
         _builtin_nominal_matches(a, e, type_table) for a, e in zip(actual, expected)
@@ -337,6 +315,19 @@ BUILTIN_TRAIT_MEMBERS: dict[BuiltinTrait, Mapping[str, FunctionSignature]] = {
             constraints=(
                 ConstraintSpec(TraitType(BuiltinTrait.COMPLETE.value, (TypeVarType("A"),))),
             ),
+        )
+    },
+    BuiltinTrait.PARSE: {
+        "parse": FunctionSignature(
+            params=(
+                ParamSpec("source", TextType(), ParamZone.STANDARD, False),
+                ParamSpec(
+                    "origin", PARSE_ORIGIN_TYPE_DEF.enum_handle(()), ParamZone.STANDARD, True
+                ),
+            ),
+            result=TypeVarType("A"),
+            type_params=("A",),
+            constraints=(ConstraintSpec(TraitType(BuiltinTrait.PARSE.value, (TypeVarType("A"),))),),
         )
     },
 }

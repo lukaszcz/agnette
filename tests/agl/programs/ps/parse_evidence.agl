@@ -1,0 +1,28 @@
+# A closure keeps the `Parse` evidence it captured when another process returns it: derived,
+# an instance's, and a generic instance's completed for its type.
+import std/ps
+
+record Duration
+  seconds: int
+
+instance Parse[Duration]
+  def parse(source: text, origin) =
+    Duration(seconds = 60 * parse::[int](source.replace("m", "")))
+
+record Box[T]
+  value: T
+
+instance[T]{Parse[T]} Parse[Box[T]]
+  def parse(source: text, origin) = Box(value = parse::[T](source.replace("@", "")))
+
+def reader[T]{Parse[T]}() -> text -> T = fn(source: text) => parse(source)
+
+program def main() -> unit =
+  let number = ps::wait(ps::fork(fn() => reader::[int]()))
+  let duration = ps::wait(ps::fork(fn() => reader::[Duration]()))
+  let boxed = ps::wait(ps::fork(fn() => reader::[Box[Duration]]()))
+  print(number("7"))
+  print(duration("2m"))
+  print(duration("Duration(seconds = 5)"))
+  print(boxed("@3m"))
+  print(boxed("Box(value = Duration(seconds = 6))"))

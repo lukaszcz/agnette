@@ -85,6 +85,7 @@ from agnette.agl.ir.builtin_vars import BuiltinVarKey, is_engine_builtin_var_key
 from agnette.agl.ir.contracts import (
     ArrayDecode,
     ArrayEncode,
+    ConversionFailureMode,
     DecodeSchema,
     DictDecode,
     DictEncode,
@@ -130,6 +131,7 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
+    IrCompleteParse,
     IrCompletions,
     IrComposeDescriptor,
     IrConstBool,
@@ -175,6 +177,7 @@ from agnette.agl.ir.nodes import (
     IrNominalIs,
     IrNot,
     IrOr,
+    IrParse,
     IrPrint,
     IrRaise,
     IrRenderTemplate,
@@ -1339,7 +1342,12 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                 _validate_expr(show, ctx)
             _validate_expr(descriptor, ctx)
             referenced = _literal_descriptor(descriptor, ctx)
-            if referenced is not None and referenced.decode is None:
+            # A ``parse`` reads ``unit``, which has no recipe.
+            if (
+                referenced is not None
+                and referenced.decode is None
+                and node.failure_mode is not ConversionFailureMode.RAISE_VALUE_PARSE_ERROR
+            ):
                 raise InvalidIrError("IrDecode descriptor has no decode recipe")
             _validate_expr(val, ctx)
 
@@ -1472,6 +1480,18 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                         _validate_expr(instance, ctx)
                 for given in node.givens:
                     _validate_expr(given, ctx)
+
+        case IrCompleteParse(value=val, target=target):
+            _validate_location(node.location, ctx)
+            _validate_expr(val, ctx)
+            _validate_expr(target, ctx)
+
+        case IrParse(value=val, evidence=evidence, origin=origin):
+            _validate_location(node.location, ctx)
+            _validate_expr(evidence, ctx)
+            _validate_expr(val, ctx)
+            if origin is not None:
+                _validate_expr(origin, ctx)
 
         case IrRenderValue(
             value=val, pretty=pretty, quote_strings=quote_strings, evidence=evidence

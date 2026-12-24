@@ -1,4 +1,5 @@
-"""Builtin traits that declare members: ``Show`` and ``Complete``, which every type has."""
+"""Builtin traits that declare members: ``Show`` and ``Complete``, which every type has, and
+``Parse``."""
 
 from __future__ import annotations
 
@@ -250,6 +251,25 @@ def test_the_required_declaration_names_parameter_defaults(
     )
     with pytest.raises(AglTypeError, match="default for 'width'"):
         _check(_DECLARATION + "()\n")
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "def parse(source: text) -> A",
+        "def parse(source: text, origin: ParseOrigin) -> A",
+        "def parse(source: int, origin: ParseOrigin = Program) -> A",
+        "def parse(input: text, origin: ParseOrigin = Program) -> A",
+        "def parse(source: text, origin: ParseOrigin = Program) -> text",
+    ],
+)
+def test_a_parse_declaration_must_match_the_contract(member: str, run: _Run) -> None:
+    [root] = run.roots.stdlib_roots
+    module = root / "src" / "value.agl"
+    declared = "def parse(source: text, origin: ParseOrigin = Program) -> A"
+    module.write_text(module.read_text().replace(declared, member))
+    with pytest.raises(AssertionError, match="must be declared as"):
+        run("()\n")
 
 
 def test_members_of_a_memberless_builtin_trait_are_rejected() -> None:

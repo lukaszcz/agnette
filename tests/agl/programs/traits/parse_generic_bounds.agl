@@ -1,0 +1,47 @@
+# What `{Decodable[T]}` and `{Parse[T]}` allow in generic code.
+record Matcher
+  test: int -> bool
+
+instance Parse[Matcher]
+  def parse(source: text, origin) =
+    let limit = parse::[int](source)
+    Matcher(test = fn(n) => n > limit)
+
+def load[T]{Decodable[T]}(source: text) -> T = parse(source)
+
+def try-load[T]{Decodable[T]}(source: text) -> bool =
+  case try-parse::[T](source) of
+    | Result::Ok(_) => true
+    | Result::Err(_) => false
+
+def load-cast[T]{Decodable[T]}(source: text) -> T = source as T
+
+def load-all[T]{Decodable[T]}(source: text) -> array[T] = parse(source)
+
+def fetch[T]{Decodable[T]}() -> T = ask("A value?")
+
+def run[T]{Decodable[T]}() -> T = exec "printf 7"
+
+def load-any[T]{Parse[T]}(source: text) -> T = parse(source)
+
+def relay[T]{Parse[T]}(source: text) -> Result[T, ValueParseError] = try-parse(source)
+
+program def main() -> unit =
+  print(load::[int]("42"))
+  print(try-load::[int]("none"))
+  print(load-cast::[decimal]("1.5"))
+  print(load-all::[bool]("[true, false]"))
+  print(fetch::[int]())
+  print(run::[int]())
+  print(load-any::[array[int]]("[1]"))
+  print(load-any::[Matcher]("3").test(4))
+  print(relay::[int]("5"))
+  let a: int = id(parse("41"))
+  print(a)
+  print(parse::[unit](" () "))
+  print(try-parse::[unit]("null"))
+  print(load-any::[unit]("()"))
+  print(parse::[text]("\"quoted\""))
+  print(parse::[json]("[1, {\"k\": null}]"))
+
+def id[T](value: T) -> T = value

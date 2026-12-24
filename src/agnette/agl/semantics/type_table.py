@@ -3724,7 +3724,7 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
     :func:`agnette.agl.ir.cast_plans.cast_plan` over the two types' terms, whose shapes
     are read from *table*.
     """
-    # A target is a resolved annotation or ``parse`` argument, never an inference variable.
+    # A target is a resolved annotation, never an inference variable.
     target = cast(CheckedType, target)
     # A raise expression never reaches the conversion.
     if isinstance(source, BottomType):
@@ -3732,15 +3732,10 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
     # A trait type is a non-data handle: nothing converts to or from it.
     if isinstance(source, TraitType) or isinstance(target, TraitType):
         return CastKind.STATIC_ERROR
-    # Assignable sources (the parameter itself) need no descriptor. Otherwise only ``parse``
-    # reads text into a parameter, through its ``Decodable`` evidence; casts involving
-    # variables are left to :func:`as_cast_classification`.
+    # Only an assignable source (the parameter itself) holds under the rigid variable;
+    # other casts involving variables are left to :func:`as_cast_classification`.
     if isinstance(target, TypeVarType):
-        if is_assignable(source, target):
-            return CastKind.TOTAL_NOOP
-        if isinstance(source, TextType):
-            return CastKind.FALLIBLE
-        return CastKind.STATIC_ERROR
+        return CastKind.TOTAL_NOOP if is_assignable(source, target) else CastKind.STATIC_ERROR
     # Non-data values neither convert nor are converted to, and an exception is never
     # read from text.
     if isinstance(source, (UnitType, FunctionType)) or isinstance(target, (UnitType, FunctionType)):
@@ -3831,18 +3826,6 @@ def _may_coincide(source: Type, target: Type, names: frozenset[str], table: Type
     return types_can_unify(source, target) or any(
         types_can_unify(left, right) for left in members(source) for right in members(target)
     )
-
-
-def parse_classification(target: Type, table: TypeTable) -> CastKind:
-    """Classify a ``std/value::parse``/``try-parse`` conversion from text to *target*.
-
-    Same as :func:`cast_classification` from a ``text`` source, except a
-    ``json`` target is ``FALLIBLE`` (parses the text) rather than
-    ``TOTAL_JSON`` (wraps the text as a JSON string, as ``text as json`` does).
-    """
-    if isinstance(target, JsonType):
-        return CastKind.FALLIBLE
-    return cast_classification(TextType(), target, table)
 
 
 # ---------------------------------------------------------------------------

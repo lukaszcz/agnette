@@ -498,6 +498,14 @@ class ModuleSources(SourcesHost):
             if isinstance(member, ConstructorRef)
         )
 
+    def traits_with_member(self, name: str) -> Iterator[str]:
+        """The names of the traits this module reads that declare a member *name*."""
+        return (
+            _bare_path(member.trait[1])[-1]
+            for member in self.injected_members_named(name).values()
+            if isinstance(member, TraitMemberRef)
+        )
+
     def _build_injected_member_index(self) -> dict[str, dict[QName, InjectedMember]]:
         """Index every enum and trait this module reads by the names of its members.
 

@@ -45,7 +45,7 @@ runs a program under a scenario and asserts its expectations.
 | `templates/`, `text/` | Interpolation, concatenation, escapes |
 | `traits/` | Trait declarations, members and values, and builtin traits and `Agentic`: constraint spellings, `hiding`, construction, member calls, default member bodies, polymorphic members, trait methods |
 | `types/` | Records, enums, `json`, `array`, `dict` |
-| `values/` | `std/value::parse`/`try-parse`, `ValueParseError` |
+| `values/` | `parse`/`try-parse`, `ValueParseError` |
 
 ## `<name>.scenarios.json`
 

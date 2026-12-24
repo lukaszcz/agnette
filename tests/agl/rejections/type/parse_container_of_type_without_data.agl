@@ -1,0 +1,9 @@
+# A `Parse` instance serves its own type only, not containers of it.
+record Matcher
+  test: int -> bool
+
+instance Parse[Matcher]
+  def parse(source: text, origin) = Matcher(test = fn(n) => n > 0)
+
+program def main() -> unit =
+  print(parse::[array[Matcher]]("[]"))

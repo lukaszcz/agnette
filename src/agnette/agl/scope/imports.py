@@ -365,6 +365,24 @@ def _selected_public_atoms(
     return tuple(matched_exports), tuple(matched_scopes)
 
 
+def trait_member_paths(
+    prefix: PathAtom,
+    exports: Mapping[NameAtom, QName],
+    is_trait: Callable[[QName], bool],
+) -> tuple[PathAtom, ...]:
+    """Return the exported trait members that *prefix* names without their trait."""
+    *scope, name = prefix
+    return tuple(
+        path
+        for path in map(_path, exports)
+        if len(path) > 1
+        and path[-1] == name
+        and path[:-2] == tuple(scope)
+        and (owner := exports.get(_atom(path[:-1]))) is not None
+        and is_trait(owner)
+    )
+
+
 def validate_import_items(
     decls: tuple[ImportDecl, ...],
     targets: Mapping[int, ImportTarget],
@@ -372,6 +390,7 @@ def validate_import_items(
     scope_exports: Mapping[ModuleId, Mapping[NameAtom, ScopeOrigins]],
     aliases: Collection[QName],
     unreadable_value: Callable[[QName], bool] = lambda _qname: False,
+    is_trait: Callable[[QName], bool] = lambda _qname: False,
 ) -> None:
     """Reject the first ``hiding`` or tail item of *decls* naming nothing its module exports.
 
@@ -394,6 +413,7 @@ def validate_import_items(
                         spell_declaration(module, prefix),
                         span=decl.span,
                         repair=MissRepair.NOT_EXPORTED,
+                        trait_members=trait_member_paths(prefix, module_exports, is_trait),
                     )
             for item in decl.tail or ():
                 path = _item_path(item)

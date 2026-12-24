@@ -29,6 +29,7 @@ from agnette.agl.ir.builtin_nominals import (
 from agnette.agl.ir.builtin_vars import builtin_var_key
 from agnette.agl.ir.contracts import (
     ConversionFailureMode,
+    DecodeSource,
     ExceptionFieldEncode,
 )
 from agnette.agl.ir.ids import (
@@ -57,7 +58,9 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
+    IrCompleteParse,
     IrCompletions,
+    IrComposeDescriptor,
     IrConstBool,
     IrConstDecimal,
     IrConstInt,
@@ -103,6 +106,7 @@ from agnette.agl.ir.nodes import (
     IrNominalIs,
     IrNot,
     IrOr,
+    IrParse,
     IrPrint,
     IrRaise,
     IrRenderTemplate,
@@ -187,6 +191,7 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.semantics.completion import derived_completion, optional_value_type
 from agnette.agl.semantics.evidence import (
+    CompletedParseEv,
     DecodableEv,
     DerivedEv,
     EvidenceTerm,
@@ -194,6 +199,7 @@ from agnette.agl.semantics.evidence import (
     GivenEv,
     ImpliedEv,
     InstanceEv,
+    ParseTargetEv,
     RigidTermEv,
     TermEv,
     evidence_entries,
@@ -202,6 +208,7 @@ from agnette.agl.semantics.evidence import (
     instance_terms,
     is_closed,
     takes_evidence,
+    term_operands,
     type_var_leaves,
     walk_evidence,
 )
@@ -478,6 +485,13 @@ def builtin_nominals_from_declarations(type_table: TypeTable) -> BuiltinNominals
 # ---------------------------------------------------------------------------
 
 
+def _nested_instance(term: EvidenceTerm) -> InstanceEv | DerivedEv | None:
+    """Return the instance or derived value whose evidence *term* is, if it is one's."""
+    if isinstance(term, CompletedParseEv):
+        return term.value
+    return term if isinstance(term, (InstanceEv, DerivedEv)) else None
+
+
 @dataclass(frozen=True, slots=True)
 class InitializerOrigin:
     """Source item behind an initializer and its recorded leading-group status.
@@ -497,10 +511,7 @@ type _EvidenceKey = int | ImpliedEv
 
 type _InstanceShape = tuple[
     int | tuple[BuiltinTrait, Type | InternedTypeId],
-    tuple[
-        int | GivenEv | ImpliedEv | DecodableEv | TermEv | RigidTermEv | ExplicitEv,
-        ...,
-    ],
+    tuple[int | tuple[int, object] | EvidenceTerm, ...],
 ]
 
 
@@ -649,9 +660,7 @@ _BuiltinOp = BuiltinKind | BuiltinStaticKind | IrSessionOpKind
 
 #: Every spelling a reserved ``builtin def`` may carry -- free function or
 #: method -- mapped to the operation it dispatches. The checker admits no
-#: other spelling. ``parse``/``try-parse`` are absent by design: their
-#: spellings are ordinary names that only the resolver's own classification
-#: identifies (see ``NON_RESERVED_BUILTIN_CALL_NAMES``).
+#: other spelling.
 _BUILTIN_OPS: dict[str, _BuiltinOp] = {
     **BUILTIN_CALL_NAMES,
     **{op.value: op for op in IrSessionOpKind},
@@ -1040,19 +1049,7 @@ class _Lowerer:
         on prior assignments, an explicit entry is as observable as its expression, and a
         composed descriptor can fail.
         """
-        if isinstance(
-            operand,
-            (
-                GivenEv,
-                ImpliedEv,
-                ExplicitEv,
-                DecodableEv,
-                TermEv,
-                RigidTermEv,
-                DerivedEv,
-                InstanceEv,
-            ),
-        ):
+        if isinstance(operand, EvidenceTerm):
             return any(
                 self._evidence_node_is_observable(term) for term in walk_evidence((operand,))
             )
@@ -1069,7 +1066,18 @@ class _Lowerer:
 
     def _evidence_node_is_observable(self, term: EvidenceTerm) -> bool:
         """Whether the evidence node itself is observable, independently of its operands."""
-        if isinstance(term, (GivenEv, ImpliedEv, TermEv, RigidTermEv, DerivedEv)):
+        if isinstance(
+            term,
+            (
+                GivenEv,
+                ImpliedEv,
+                TermEv,
+                RigidTermEv,
+                DerivedEv,
+                ParseTargetEv,
+                CompletedParseEv,
+            ),
+        ):
             return False
         if isinstance(term, ExplicitEv):
             return self._is_observable(self._explicit_entries[term.entry])
@@ -1086,7 +1094,7 @@ class _Lowerer:
 
     def _build_derived_evidence(
         self, term: DerivedEv, args: tuple[IrExpr, ...], location: Location
-    ) -> IrDerivedEvidence | IrShowEvidence:
+    ) -> IrExpr:
         """Build the derived trait value of *term*, from the evidence *args* of its parts."""
         table = self._type_table
         nominal = NominalId(table.builtin_trait(term.trait).decl_id)
@@ -1101,14 +1109,18 @@ class _Lowerer:
                 ),
                 givens=args,
             )
-        if term.trait is not BuiltinTrait.COMPLETE:
-            return IrDerivedEvidence(location=location, nominal=nominal)
-        return IrDerivedEvidence(
-            location=location,
-            nominal=nominal,
-            candidates=derived_completion(term.type, table).own,
-            payload=None if optional_value_type(term.type) is None else args[0],
-        )
+        if term.trait is BuiltinTrait.COMPLETE:
+            return IrDerivedEvidence(
+                location=location,
+                nominal=nominal,
+                candidates=derived_completion(term.type, table).own,
+                payload=None if optional_value_type(term.type) is None else args[0],
+            )
+        value = IrDerivedEvidence(location=location, nominal=nominal)
+        if term.trait is not BuiltinTrait.PARSE:
+            return value
+        [target] = args
+        return IrCompleteParse(location=location, value=value, target=target)
 
     def _note_explicit_entries(self, entries: tuple[Expr | None, ...]) -> None:
         """Index the explicit ``::{…}`` *entries* of an occurrence about to be lowered."""
@@ -1150,25 +1162,12 @@ class _Lowerer:
             elif isinstance(current, RigidTermEv):
                 leaf = OpaqueTerm(current.type_var)
                 value = IrTypeTerm(location=location, term=leaf, display=leaf, args=())
+            elif isinstance(current, ParseTargetEv) and current.decodable is None:
+                value = IrConstText(location=location, value=runtime_label(current.type))
             elif offset is not None:
                 args = tuple(operands[offset:])
                 del operands[offset:]
-                if isinstance(current, InstanceEv):
-                    value = self._build_instance_evidence(current, args, location)
-                elif isinstance(current, TermEv):
-                    value = self._descriptors.term_operand(
-                        current.type,
-                        dict(zip(type_var_leaves(current.type), args, strict=True)),
-                        location,
-                    )
-                elif isinstance(current, DerivedEv):
-                    value = self._build_derived_evidence(current, args, location)
-                else:
-                    leaves = {
-                        TypeVarType(name): arg
-                        for name, arg in zip(type_var_leaves(current.type), args, strict=True)
-                    }
-                    value = self._descriptors.operand(current.type, leaves, location)
+                value = self._combine_evidence(current, args, location)
             elif (
                 isinstance(current, InstanceEv)
                 and (load := self._load_instance_evidence(current, location)) is not None
@@ -1176,10 +1175,43 @@ class _Lowerer:
                 value = load
             else:
                 pending.append((current, len(operands)))
-                pending.extend((arg, None) for arg in reversed(current.args))
+                pending.extend((arg, None) for arg in reversed(term_operands(current)))
                 continue
             operands.append(value)
         return operands[0]
+
+    def _combine_evidence(
+        self, term: EvidenceTerm, args: tuple[IrExpr, ...], location: Location
+    ) -> IrExpr:
+        """Build *term* from the operands *args* of its :func:`term_operands`."""
+        match term:
+            case InstanceEv():
+                return self._build_instance_evidence(term, args, location)
+            case DecodableEv():
+                leaves = {
+                    TypeVarType(name): arg
+                    for name, arg in zip(type_var_leaves(term.type), args, strict=True)
+                }
+                return self._descriptors.operand(term.type, leaves, location)
+            case TermEv():
+                return self._descriptors.term_operand(
+                    term.type,
+                    dict(zip(type_var_leaves(term.type), args, strict=True)),
+                    location,
+                )
+            case DerivedEv():
+                return self._build_derived_evidence(term, args, location)
+            case ParseTargetEv():
+                [target] = args
+                # Its instance reads where the composed target has no derived reading.
+                if isinstance(target, IrComposeDescriptor):
+                    return replace(target, otherwise=runtime_label(term.type))
+                return target
+            case CompletedParseEv():
+                value_ir, target = args
+                return IrCompleteParse(location=location, value=value_ir, target=target)
+            case _ as unreachable:  # pragma: no cover
+                raise AssertionError(unreachable)
 
     def _evidence_operands(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
         """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""
@@ -1959,7 +1991,11 @@ class _Lowerer:
         """
         instance = self._instance_def(item.node_id)
         if isinstance(item, InstanceValueDef):
-            return self.lower_coerced(item.value, instance.head)
+            value = self.lower_coerced(item.value, instance.head)
+            if item.node_id not in self._checked.evidence:
+                return value
+            [target] = self._evidence_operands(item.node_id, item.span)
+            return IrCompleteParse(location=self._loc(item.span), value=value, target=target)
         slots = {member.name: self._lower_instance_member(member) for member in item.members}
         return self._lower_constructor_from_slots(
             instance.head, slots, item.span, evidence_node=item.node_id
@@ -2061,13 +2097,15 @@ class _Lowerer:
     ) -> EvidenceCallable:
         """Build the function an extern receives for its entry *trait* of *kind* at *operand*.
 
-        It calls the trait's one member.
+        It calls the trait's one member, with the member's required arguments.
         """
         loc = self._loc(span)
         [(member, contract)] = BUILTIN_TRAIT_MEMBERS[kind].items()
         subst = dict(zip(contract.type_params, trait.type_args, strict=True))
         function = FunctionType(
-            params=tuple(substitute(param.type, subst) for param in contract.params),
+            params=tuple(
+                substitute(param.type, subst) for param in contract.params if not param.has_default
+            ),
             result=substitute(contract.result, subst),
         )
         closure = self._make_partial_closure(
@@ -3274,7 +3312,13 @@ class _Lowerer:
 
         The evidence recorded at the reference resolves the instance's context.
         """
-        term = InstanceEv(ref.decl_node_id, self._checked.evidence.get(node_id, ()))
+        args = self._checked.evidence.get(node_id, ())
+        term: EvidenceTerm
+        match args:
+            case (*context, ParseTargetEv() as target):
+                term = CompletedParseEv(InstanceEv(ref.decl_node_id, tuple(context)), target)
+            case _:
+                term = InstanceEv(ref.decl_node_id, args)
         return self._evidence_operand(term, self._loc(span))
 
     def _instance_key(self, term: InstanceEv) -> int:
@@ -3288,25 +3332,28 @@ class _Lowerer:
             if not expanded:
                 pending.append((current, True))
                 pending.extend(
-                    (arg, False)
+                    (nested, False)
                     for arg in reversed(current.args)
-                    if isinstance(arg, (InstanceEv, DerivedEv))
+                    if (nested := _nested_instance(arg)) is not None
                 )
                 continue
             shape = (
                 current.decl
                 if isinstance(current, InstanceEv)
                 else (current.trait, self._type_pool.exact_key(current.type)),
-                tuple(
-                    self._instance_keys[id(arg)][1]
-                    if isinstance(arg, (InstanceEv, DerivedEv))
-                    else arg
-                    for arg in current.args
-                ),
+                tuple(self._argument_shape(arg) for arg in current.args),
             )
             key = self._instance_shapes.setdefault(shape, len(self._instance_shapes))
             self._instance_keys[identity] = (current, key)  # Keep temporary terms alive too.
         return self._instance_keys[id(term)][1]
+
+    def _argument_shape(self, term: EvidenceTerm) -> int | tuple[int, object] | EvidenceTerm:
+        """The part of an instance's structural shape that its context argument *term* gives."""
+        nested = _nested_instance(term)
+        if nested is None:
+            return term
+        key = self._instance_keys[id(nested)][1]
+        return (key, term.target) if isinstance(term, CompletedParseEv) else key
 
     def _load_instance_evidence(self, term: InstanceEv, location: Location) -> IrExpr | None:
         """Load an existing instance binding without lowering its context again."""
@@ -3724,12 +3771,6 @@ class _Lowerer:
             case BuiltinKind.RESOURCE | BuiltinKind.RESOURCE_DIR:
                 return self._lower_resolved_resource(operands.path, span)
 
-            case BuiltinKind.PARSE:
-                return self._lower_parse_call(node_id, operands.subject, span)
-
-            case BuiltinKind.TRY_PARSE:
-                return self._lower_try_parse_call(node_id, operands.subject, span)
-
             case BuiltinKind.ASK:
                 # A free ask names neither agent nor session and runs on the
                 # ambient default session.
@@ -3844,9 +3885,8 @@ class _Lowerer:
         recorded at *node_id* (a closed target's descriptor, or one composed from the
         enclosing function's evidence).
 
-        Shared by ``as``/``as?`` and ``std/value::parse``/``try-parse``: all
-        four run the same typeless conversion machinery and differ only in
-        what a fallible failure does at runtime (*failure_mode*). A nominal
+        Shared by ``as`` and ``as?``, which differ only in what a fallible
+        failure does at runtime (*failure_mode*). A nominal
         downcast never reaches here, nor does a checker-rejected cast.
         """
         plan = plan_conversion(
@@ -3875,58 +3915,6 @@ class _Lowerer:
                 )
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
-
-    def _lower_parse_call(self, node_id: int, value: IrExpr, span: "SourceSpan") -> IrExpr:
-        """Lower ``std/value::parse[T](value)`` from its recorded ``CastSpec``;
-        failure raises ``ValueParseError`` instead of ``CastError`` (see
-        ``eval.ir_interpreter._on_cast_failure``).
-        """
-        spec = self._checked.cast_specs[node_id]
-        if spec.kind is CastKind.TOTAL_NOOP:
-            return value
-        return self._lower_conversion(
-            value,
-            TextType(),
-            spec.target_type,
-            spec.kind,
-            span,
-            node_id=node_id,
-            failure_mode=ConversionFailureMode.RAISE_VALUE_PARSE_ERROR,
-        )
-
-    def _lower_try_parse_call(self, node_id: int, value: IrExpr, span: "SourceSpan") -> IrExpr:
-        """Lower ``std/value::try-parse[T](value)`` to a hand-built try/catch.
-
-        Composes existing IR nodes rather than a second decoder: the checked
-        result type is ``Result[T, ValueParseError]`` — its ``Ok``/``Err``
-        member record types (via ``TypeTable.enum_member_names``) give the
-        exact field types to build ``Result::Ok(value = <parse>)`` /
-        ``Result::Err(error = e)`` with, mirroring an ordinary
-        ``try <parse> catch ValueParseError as e => Result::Err(error = e)``.
-        """
-        loc = self._loc(span)
-        members = self._type_table.enum_member_names(cast(EnumType, self._node_type(node_id)))
-        ok_type, err_type = members["Ok"], members["Err"]
-
-        parsed = self._lower_parse_call(node_id, value, span)
-        try_body = self._lower_constructor_from_slots(ok_type, {"value": parsed}, span)
-
-        exc_sym = self._alloc_synthetic_sym(mutable=False)
-        err_value = self._lower_constructor_from_slots(
-            err_type, {"error": IrLoad(location=loc, symbol=exc_sym)}, span
-        )
-        # ValueParseError's nominal comes from the checked result type's own
-        # ``Err.error`` field type, never from a call-site name lookup: a
-        # ``scope`` region enclosing this call may declare its own type,
-        # record, or exception named ``ValueParseError``, and only the
-        # checked type is immune to that shadowing.
-        exc_type = cast(ExceptionType, self._type_table.record_fields(err_type)["error"])
-        handler = IrCatchHandler(
-            nominal=NominalId(exc_type.decl_id),
-            symbol=exc_sym,
-            body=err_value,
-        )
-        return IrTry(location=loc, body=try_body, handlers=(handler,), finalizer=None)
 
     def _is_session_builtin_method(self, method: MethodDef) -> bool:
         """Report whether *method* is a builtin method of the standard library's ``Session``."""
@@ -4049,6 +4037,12 @@ class _Lowerer:
         leading: tuple[IrExpr, ...] = () if trait_value is None else (trait_value,)
         evidence = (*leading, *self._evidence_operands(evidence_node, span))
         slot = self._member_slots().get(declaration)
+        if slot is not None and self._is_builtin_trait(slot[0], BuiltinTrait.PARSE):
+            source, origin = arguments
+            assert not isinstance(source, UseDefault)
+            return self._parse_ir(
+                location, source, evidence[0], None if isinstance(origin, UseDefault) else origin
+            )
         if slot is None or any(isinstance(argument, UseDefault) for argument in arguments):
             return IrDirectCall(
                 location=location,
@@ -4073,9 +4067,13 @@ class _Lowerer:
 
         *arguments* are the member's own evidence, then its arguments. Derived ``Show`` and
         ``Complete`` evidence has no slot, so their members are nodes reading the evidence.
+        ``parse`` reads the whole evidence, derived behaviour included, at the ``Program``
+        origin where *arguments* name none.
         """
-        trait = self._type_table.traits_by_id()[nominal.value]
-        if trait.builtin is BuiltinTrait.SHOW:
+        if self._is_builtin_trait(nominal, BuiltinTrait.PARSE):
+            source, *origins = arguments
+            return self._parse_ir(location, source, trait_value, next(iter(origins), None))
+        if self._is_builtin_trait(nominal, BuiltinTrait.SHOW):
             [value] = arguments
             single_line = IrConstBool(location=location, value=False)
             return IrRenderValue(
@@ -4085,13 +4083,47 @@ class _Lowerer:
                 quote_strings=single_line,
                 evidence=trait_value,
             )
-        if trait.builtin is BuiltinTrait.COMPLETE:
+        if self._is_builtin_trait(nominal, BuiltinTrait.COMPLETE):
             [prefix] = arguments
             return IrCompletions(location=location, evidence=trait_value, prefix=prefix)
         return IrIndirectCall(
             location=location,
             callee=IrField(location=location, value=trait_value, nominal=nominal, field=member),
             arguments=arguments,
+        )
+
+    def _is_builtin_trait(self, nominal: NominalId, kind: BuiltinTrait) -> bool:
+        return self._type_table.traits_by_id()[nominal.value].builtin is kind
+
+    def _parse_ir(
+        self, location: Location, source: IrExpr, evidence: IrExpr, origin: IrExpr | None
+    ) -> IrExpr:
+        """Build the reading of *source* with the ``Parse`` value *evidence*.
+
+        Purely derived evidence with no *origin* is the decoding conversion itself, or
+        *source* unchanged where the type is ``text``.
+        """
+        if (
+            origin is None
+            and isinstance(evidence, IrCompleteParse)
+            and isinstance(evidence.value, IrDerivedEvidence)
+        ):
+            if self._descriptors.denotes_text(evidence.target):
+                return source
+            return IrDecode(
+                location=location,
+                value=source,
+                descriptor=evidence.target,
+                source=DecodeSource.TEXT,
+                source_label=runtime_label(TextType()),
+                failure_mode=ConversionFailureMode.RAISE_VALUE_PARSE_ERROR,
+            )
+        return IrParse(
+            location=location,
+            value=source,
+            evidence=evidence,
+            origin=origin,
+            failure_mode=ConversionFailureMode.RAISE_VALUE_PARSE_ERROR,
         )
 
     def _member_slots(self) -> Mapping[int, tuple[NominalId, str]]:
@@ -4503,7 +4535,11 @@ class _Lowerer:
                 )
                 for member in trait.members
             }
-            record = IrMakeRecord(
+            # A ``Parse`` value has no supertraits: its evidence is what it reads, if known.
+            reading: tuple[IrExpr, ...] = ()
+            if trait.builtin is BuiltinTrait.PARSE:
+                reading, evidence = evidence, ()
+            record: IrExpr = IrMakeRecord(
                 location=loc,
                 nominal=NominalId(typ.decl_id),
                 fields=tuple(
@@ -4514,6 +4550,9 @@ class _Lowerer:
                     )
                 ),
             )
+            if reading:
+                [target] = reading
+                record = IrCompleteParse(location=loc, value=record, target=target)
             if cell is None:
                 return record
             return IrSequence(

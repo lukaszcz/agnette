@@ -27,7 +27,13 @@ from agnette.agl.ir.contracts import TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, Location
 from agnette.agl.ir.nodes import IrComposeDescriptor, IrExpr, IrTypeDescriptor, IrTypeTerm
 from agnette.agl.ir.program import DescriptorTables
-from agnette.agl.ir.type_terms import DescriptorTemplate, TypeTerm, share_display
+from agnette.agl.ir.type_terms import (
+    DescriptorTemplate,
+    ScalarKind,
+    ScalarTerm,
+    TypeTerm,
+    share_display,
+)
 from agnette.agl.ir.validate import InvalidIrError
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.shapes import ShapeBuilder
@@ -147,6 +153,12 @@ class DescriptorRegistry:
                 lambda: derive_descriptor(term, self._module.shapes, display),
             )
         return key
+
+    def denotes_text(self, operand: IrExpr) -> bool:
+        """Whether *operand* is the table descriptor of ``text``."""
+        return isinstance(operand, IrTypeDescriptor) and (
+            self._module.descriptors[operand.descriptor_id].term == ScalarTerm(ScalarKind.TEXT)
+        )
 
     def term(self, target: Type) -> tuple[TypeTerm, tuple[str, ...]]:
         """Return *target* as a term and its leaves' names in order, publishing its shapes."""

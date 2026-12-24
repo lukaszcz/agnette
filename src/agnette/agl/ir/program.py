@@ -304,7 +304,8 @@ class ExternFunctionBody:
                           indirectly.
     ``hidden_count``    — how many of those, the last ones, are inferred: only defaults read
                           them. The companion receives the others first: descriptors, and for
-                          each of ``callables`` a ``value -> str`` function.
+                          each of ``callables`` a function of its own: ``value -> str`` for
+                          ``Show``, ``str -> value`` for ``Parse``.
     ``result``          — the declared return type, with its type-variable leaves numbered in
                           order of first occurrence; the self-validation return check reads it.
     ``result_display``  — the display term of ``result``, which names a mismatch.

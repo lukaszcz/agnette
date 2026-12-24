@@ -1144,26 +1144,41 @@ default — [Agent calls](agent-calls.md).)
 
 #### `parse` and `try-parse`
 
-The prelude functions `parse::[T](text)` and `try-parse::[T](text)` accept
-exactly the targets `as T` does and convert text the same way, with two
-differences:
+`parse` is the member of the builtin trait [`Parse`](traits.md#parse), and
+`try-parse::[T](source)` is `parse::[T](source)` returning a `ValueParseError`
+as `Result::Err` instead of raising it:
+
+```agl
+program def main() -> unit =
+  print(parse::[array[int]]("[1, 2]"))
+  print(try-parse::[int]("none"))
+```
+
+Every `Decodable` type has a **derived** `parse`, used unless the type's own
+[instance](traits.md#parse) reads the text. It accepts exactly the targets
+`as T` does and converts text the same way, with these differences:
 
 - **Failure.** `parse` raises `ValueParseError`
-  ([Exceptions](exceptions.md#valueparseerror)) instead of `CastError`;
-  `try-parse` never raises and returns `Result::Err` with the error instead.
+  ([Exceptions](exceptions.md#valueparseerror)) instead of `CastError`.
 - **A `json` target** parses strict JSON or value-syntax plain data, where the
   cast [embeds the text](#text-as-json-embedding-not-parsing).
+- **A `unit` target** reads `()`.
 
-For both functions:
+And:
 
 - **A `text` target** returns the text unchanged.
 - **The target.** `T` comes from an explicit `::[T]` or the expected type, and
   a call supplying neither is a static error.
 - **Type parameters.** `T` may be, or contain, a type parameter under a
-  `Decodable` constraint ([Decodable type
-  parameters](generics.md#decodable-type-parameters)); one without it is a
-  static error.
-- **Call-only.** Both are call-only, never function values.
+  constraint ([`Parse` and `Decodable` in generic
+  code](generics.md#parse-and-decodable-in-generic-code)).
+
+**Round trip.** For every type `T` with `Parse` and every value `t`,
+`parse::[T](show(t)) == t` at the default origin, `Program`; for a type without
+`==` the result is an equivalent value, and for an alias of `text` the law
+holds of the values `parse` produces. The derived behaviours satisfy it, and a
+type's own `Show` and `Parse` instances are required to keep it; nothing checks
+it.
 
 #### `text as json` — embedding, not parsing
 

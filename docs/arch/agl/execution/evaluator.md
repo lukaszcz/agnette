@@ -25,7 +25,8 @@ Effects dispatch through `eval/effects.py`, which derives each call's output con
 
 - **Agents.** An explicit-agent `ask` opens an ephemeral session spanning its parse-retry loop; a free `ask` uses the default session; session nodes drive persistent handles ([runtime.md](runtime.md)).
 - **Shell.** `exec` returns `ExecResult` for any exit code, or decodes stdout per its descriptor's contract; failures raise `ExecError`. A `sandbox` operand routes through the shared sandbox library ([../../sandbox.md](../../sandbox.md)).
-- **Conversions.** Casts and value parsing convert by the wire-cast rule (`ir/wire_casts.py`) applied to the operand descriptor's term, and generic casts by `cast_plan` over the actual terms, decoding strictly through its recipe and raising `CastError`/`ValueParseError`; agent and `exec` output use the configurable strict/lenient codec. Casts and `is` share one nominal conformance check.
+- **Conversions.** Casts decode strictly through the target descriptor's recipe, a generic cast once `cast_plan` over the actual terms has chosen it; failures raise `CastError`/`ValueParseError`; agent and `exec` output use the configurable strict/lenient codec. Casts and `is` share one nominal conformance check.
+- **`parse`.** Every call of a `Parse` member (`IrParse`, its trait values, the host) goes through `IrInterpreter.run_parse`: the instance's function, then the derived reading of `eval/conversions.py` by the descriptor the trait value holds. A purely derived one lowers to `IrDecode`.
 - **Host-minted values** (built-in exceptions, `ExecResult`, `AgentRequest`, `Option` members) take identity from the program's builtin nominal table, so they behave like source-constructed values.
 - **Externs** delegate to the FFI registry ([ffi.md](ffi.md)).
 

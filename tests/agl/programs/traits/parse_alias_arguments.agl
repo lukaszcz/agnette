@@ -1,0 +1,54 @@
+# Instance values applied to types that differ in aliases alone are distinct: each failure
+# names its own type.
+record Box[T]
+  value: T
+
+record Pair[A, B]
+  first: A
+  second: B
+
+instance[T]{Parse[T]} Parse[Box[T]]
+  def parse(source: text, origin) = raise Abort(message = "no notation")
+
+instance[A, B]{Parse[A], Parse[B]} Parse[Pair[A, B]]
+  def parse(source: text, origin) =
+    let parts = source.split("|")
+    Pair(first = parse::[A](parts[0]), second = parse::[B](parts[1]))
+
+# Types with and without a data form.
+record Matcher
+  matches: text -> bool
+
+instance Parse[Matcher]
+  def parse(source: text, origin) = raise Abort(message = "no matcher")
+
+type Filter = Matcher
+
+record Query
+  run: text -> bool
+
+instance Parse[Query]
+  def parse(source: text, origin) = raise Abort(message = "no query")
+
+type Search = Query
+
+type Metres = decimal
+
+type Count = int
+
+def explain[T]{Parse[T]}(source: text) -> unit =
+  case try-parse::[T](source) of
+    | Result::Ok(_) => print("read")
+    | Result::Err(error) => print(error.message)
+
+program def main() -> unit =
+  # The plain type first, then its alias.
+  explain::[Pair[Box[Matcher], Box[Matcher]]]("x|x")
+  explain::[Pair[Box[Filter], Box[Filter]]]("x|x")
+  explain::[Pair[Box[decimal], Box[decimal]]]("x|x")
+  explain::[Pair[Box[Metres], Box[Metres]]]("x|x")
+  # The alias first.
+  explain::[Pair[Box[Search], Box[Search]]]("x|x")
+  explain::[Pair[Box[Query], Box[Query]]]("x|x")
+  explain::[Pair[Box[Count], Box[Count]]]("x|x")
+  explain::[Pair[Box[int], Box[int]]]("x|x")

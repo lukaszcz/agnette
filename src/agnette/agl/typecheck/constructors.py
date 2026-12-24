@@ -269,7 +269,10 @@ class ConstructorCheckCtx(Protocol):
         node_id: int,
         span: SourceSpan,
         subject: str,
+        reading: Type | None = None,
     ) -> None: ...
+
+    def _parse_reading(self, value_type: Type) -> Type | None: ...
 
     def _record_partial_call(
         self,
@@ -475,7 +478,12 @@ class ConstructorChecker:
         concrete_params = instantiated.field_templates
         concrete_result = instantiated.result_template
         self._ctx._register_trait_obligation(
-            sig.constraints, subst, node_id=node_id, span=span, subject=sig.result_template.name
+            sig.constraints,
+            subst,
+            node_id=node_id,
+            span=span,
+            subject=sig.result_template.name,
+            reading=self._ctx._parse_reading(concrete_result),
         )
         if not concrete_params or all(sig.field_has_default):
             return concrete_result
@@ -633,7 +641,12 @@ class ConstructorChecker:
                 )
 
         self._ctx._register_trait_obligation(
-            sig.constraints, variables, node_id=node.node_id, span=span, subject=owner_name
+            sig.constraints,
+            variables,
+            node_id=node.node_id,
+            span=span,
+            subject=owner_name,
+            reading=self._ctx._parse_reading(instantiated.result_template),
         )
         field_types = instantiated.field_templates
         fields_by_name = dict(zip(sig.field_names, field_types, strict=True))

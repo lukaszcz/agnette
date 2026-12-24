@@ -121,6 +121,8 @@ __all__ = [
     "IrTypeTerm",
     "IrCompletions",
     "IrShowEvidence",
+    "IrCompleteParse",
+    "IrParse",
     "IrRenderTemplate",
     "IrSequence",
     "IrTypeDescriptor",
@@ -642,12 +644,12 @@ class IrDecode:
 
     Evaluates ``value`` once, then converts it as a ``source`` kind value into the type of
     ``descriptor``, an operand evaluating to the target type's descriptor, whose label is the
-    target name a failure reports. The conversion is the one ``ir.wire_casts.wire_cast``
-    chooses for the source kind and the type: an identity, a decode with the descriptor's
-    recipe, or a rejection. ``source_label`` is the user-facing source type name.
+    target name a failure reports. The conversion decodes the source's wire form with the
+    descriptor's recipe. ``source_label`` is the user-facing source type name.
     ``failure_mode`` is as for ``IrConvert``, here selecting behavior on a failed
-    conversion; ``RAISE_VALUE_PARSE_ERROR`` marks a ``parse``. ``evidence``, as for
-    ``IrPrint``, renders the ``json`` source of an alias with a custom ``Show`` in ``raw``.
+    conversion; ``RAISE_VALUE_PARSE_ERROR`` marks a derived ``parse``, which evaluates
+    ``descriptor`` first. ``evidence``, as for ``IrPrint``, renders the ``json`` source of an
+    alias with a custom ``Show`` in ``raw``.
     """
 
     location: Location
@@ -1095,6 +1097,34 @@ class IrShowEvidence:
 
 
 @dataclass(frozen=True, slots=True)
+class IrCompleteParse:
+    """The ``Parse`` trait value *value* with *target* as what it reads in the derived way.
+
+    *target* evaluates to the descriptor of a ``Decodable`` type, or to the text naming a type
+    that has no derived reading.
+    """
+
+    location: Location
+    value: "IrExpr"
+    target: "IrExpr"
+
+
+@dataclass(frozen=True, slots=True)
+class IrParse:
+    """Read the ``text`` *value* with the ``Parse`` trait value *evidence*.
+
+    *origin* evaluates to the ``ParseOrigin`` saying where the text was written; ``None`` is
+    ``Program``. A failure is handled as *failure_mode* says.
+    """
+
+    location: Location
+    value: "IrExpr"
+    evidence: "IrExpr"
+    origin: "IrExpr | None"
+    failure_mode: ConversionFailureMode
+
+
+@dataclass(frozen=True, slots=True)
 class IrPrint:
     """IR host-op: ``print(value)`` — render *value* and write a line to stdout.
 
@@ -1213,12 +1243,14 @@ class IrComposeDescriptor:
     ``len(args)``; ``args[i]`` evaluates to the descriptor of its parameter ``i``.
     Evaluates to an opaque ``DescriptorValue`` of the composed (closed) descriptor, usable
     wherever :class:`IrTypeDescriptor` is.  A composition with no wire form (``unit`` in a
-    wire position) raises the AgL ``TypeError`` when evaluated.
+    wire position) evaluates to the text ``otherwise`` where given, and else raises the AgL
+    ``TypeError``.
     """
 
     location: Location
     template_id: DescriptorId
     args: "tuple[IrExpr, ...]"
+    otherwise: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1458,6 +1490,8 @@ IrExpr = (
     | IrGenericCast
     | IrCompletions
     | IrShowEvidence
+    | IrCompleteParse
+    | IrParse
     | IrCopyValue
     | IrAsk
     | IrAskRequest

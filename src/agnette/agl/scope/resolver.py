@@ -144,7 +144,6 @@ from agnette.agl.scope.symbols import (
     TypeSelection,
     UnknownMemberError,
     UnknownQualifierError,
-    builtin_call_kind,
     builtin_type_static_kind,
     duplicate_binder_message,
     host_params_of,
@@ -3291,14 +3290,9 @@ class _Resolver(ModuleSources):
 
     #: Built-in names that genuinely require direct call syntax and may never
     #: be referenced as a first-class value, each mapped to why: ``resource``
-    #: needs a literal path argument visible at its own call site;
-    #: ``parse``/``try-parse`` need their target type resolved at the call
-    #: site (explicit ``::[T]`` or the contextual expected type), which no
-    #: eta-expanded closure value carries.
+    #: needs a literal path argument visible at its own call site.
     _FIRST_CLASS_REJECTED_BUILTIN_REASONS: Mapping[str, str] = {
         "resource": "it requires a literal path argument in direct call position",
-        "parse": "its target type is resolved at the call site",
-        "try-parse": "its target type is resolved at the call site",
     }
 
     def _reject_builtin_value_ref(
@@ -3658,7 +3652,7 @@ class _Resolver(ModuleSources):
             # whether this spelling names a builtin method or an ordinary
             # method with the same name. Record the possible host route; the
             # checker confirms it only after selecting the method declaration.
-            if (kind := builtin_call_kind(callee.field)) is not None:
+            if (kind := BUILTIN_CALL_NAMES.get(callee.field)) is not None:
                 self._builtin_calls[node.node_id] = kind
         else:
             self._resolve_expr(callee)
@@ -3682,7 +3676,7 @@ class _Resolver(ModuleSources):
         if static_kind is not None:
             self._builtin_static_calls[call_node_id] = static_kind
         elif ref is not None and self._is_builtin_function_ref(ref) and not ref.is_method:
-            kind = builtin_call_kind(ref.name)
+            kind = BUILTIN_CALL_NAMES.get(ref.name)
             if kind is not None:
                 self._builtin_calls[call_node_id] = kind
 

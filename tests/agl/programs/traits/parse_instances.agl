@@ -1,0 +1,164 @@
+# An instance's `parse` runs first; where it raises, a `Decodable` type falls back to the
+# derived reading.
+import std/value::ParseOrigin
+
+record Duration
+  seconds: int
+
+instance seconds-or-minutes: Parse[Duration]
+  def parse(source: text, origin) =
+    let count = parse::[int](source.replace("m", ""))
+    if source.ends-with("m") => Duration(seconds = count * 60)
+    else => Duration(seconds = count)
+
+enum Level
+  | Low
+  | High
+
+instance Parse[Level]
+  def parse(source: text, origin) =
+    if source == "!" => High
+    else => raise Abort(message = "")
+
+record Where
+  origin: text
+
+instance Parse[Where]
+  def parse(source: text, origin) =
+    case origin of
+      | ParseOrigin::Argument => Where(origin = "argument")
+      | ParseOrigin::Environment => Where(origin = "environment")
+      | ParseOrigin::Config(dir) => Where(origin = "config %{dir}")
+      | ParseOrigin::Program => Where(origin = "program")
+
+record Box[T]
+  value: T
+
+instance[T]{Parse[T]} Parse[Box[T]]
+  def parse(source: text, origin) = Box(value = parse::[T](source.replace("@", "")))
+
+# Supertrait evidence reads as any other, whether derived or an instance's.
+trait Entry[A] extends Parse[A]
+  def key(value: A) -> text
+
+instance Entry[int]
+  def key(value) = "%{value}"
+
+instance Entry[Duration]
+  def key(value) = "%{value.seconds}s"
+
+instance[T]{Entry[T]} Entry[Box[T]]
+  def key(value) = "[%{Entry::key(value.value)}]"
+
+# An instance given as a value, and a named generic one referenced as a value.
+record Point
+  x: int
+
+def read-point(source: text, origin: ParseOrigin) -> Point =
+  Point(x = parse(source.replace("p", "")))
+
+instance def point-notation: Parse[Point] = Parse(parse = read-point)
+
+record Tag[T]
+  value: T
+
+instance tagged[T]{Parse[T]}: Parse[Tag[T]]
+  def parse(source: text, origin) = Tag(value = parse::[T](source.replace("#", "")))
+
+def tag-of[T]{Decodable[T]}(source: text) -> Tag[T] = tagged::[T].parse(source)
+
+# A hand-built value of a `Decodable` type falls back like any instance.
+def constant[T]{Decodable[T]}(value: T) -> Parse[T] =
+  Parse(parse = fn(source: text, origin: ParseOrigin) =>
+      if source == "" => value else => raise Abort(message = "no"))
+
+# A context entry that carries no evidence.
+record Keyed[K]
+  keys: dict[K, int]
+
+instance[K]{Hashable[K], Parse[K]} Parse[Keyed[K]]
+  def parse(source: text, origin) = Keyed(keys = {parse::[K](source): 1})
+
+# Where a generic instance's value is completed for a type with no wire form, there is no
+# derived reading to fall back on, and the instance reads alone.
+def boxed-of[T]{Decodable[T]}(source: text) -> Box[T] = parse(source)
+
+def try-boxed-of[T]{Decodable[T]}(source: text) -> Result[Box[T], ValueParseError] =
+  try-parse(source)
+
+def hand-of[T]{Decodable[T]}(value: T) -> Parse[Box[T]] =
+  Parse(parse = fn(source: text, origin: ParseOrigin) => Box(value = value))
+
+def key-of[T]{Entry[T]}(source: text) -> text = Entry::key::[T](parse(source))
+
+def read[T]{Parse[T]}(source: text) -> T = parse(source)
+
+def read-both[T]{p: Parse[T]}(source: text) -> T = p.parse(source)
+
+def explain[T]{Parse[T]}(source: text) -> text =
+  case try-parse::[T](source) of
+    | Result::Ok(_) => "ok"
+    | Result::Err(error) => error.message
+
+program def main() -> unit =
+  # The instance, then the derived reading.
+  print(parse::[Duration]("30m"))
+  print(parse::[Duration]("Duration(seconds = 5)"))
+  print(Parse::parse::[Duration]("2m"))
+  let inferred: Duration = parse("1m")
+  print(inferred)
+  print(parse::[Level]("!"))
+  print(parse::[Level]("Low"))
+  # Both readings fail: each gives its reason.
+  print(explain::[Duration]("soon"))
+  print(explain::[Level]("Middle"))
+  # Where the text was written.
+  print(parse::[Where]("x"))
+  print(parse::[Where]("x", ParseOrigin::Argument))
+  print(parse::[Where]("x", origin = ParseOrigin::Environment))
+  print(parse::[Where]("x", ParseOrigin::Config("/etc/app")))
+  print(parse::[Where]("x", ParseOrigin::Program))
+  # Generic code, `::{…}`, named entries and contextual instances.
+  print(read::[Duration]("3m"))
+  print(read::[Box[Duration]]("@4m"))
+  print(read::[Box[int]]("@7"))
+  print(read::[Box[int]]("Box(value = 8)"))
+  print(read::[Box[Box[Level]]]("@@Low"))
+  print(read-both::[Duration]("Duration(seconds = 6)"))
+  print(read::{seconds-or-minutes}("5m"))
+  print(explain::[Box[int]]("@x"))
+  print(key-of::[int]("5"))
+  print(parse::[Point]("p4"))
+  print(parse::[Point]("Point(x = 5)"))
+  print(tagged::[int].parse("#1"))
+  print(tagged::[int].parse("Tag(value = 2)"))
+  print(tag-of::[int]("Tag(value = 3)"))
+  print(constant(3).parse(""))
+  print(constant(3).parse("9"))
+  print(parse::[Keyed[int]]("8"))
+  print(boxed-of::[unit]("()"))
+  print(try-boxed-of::[unit]("()"))
+  print(hand-of(()).parse("x"))
+  try
+    print(boxed-of::[unit]("soon"))
+  catch ValueParseError as e =>
+    print(e.message)
+  # A host origin also takes the host's notations in the derived reading.
+  print(parse::[Agent]("claude -p", ParseOrigin::Argument))
+  print(try-parse::[Agent]("claude -p"))
+  print(key-of::[Duration]("6m"))
+  print(key-of::[Box[Duration]]("@7m"))
+  # Trait values.
+  let value: Parse[Duration] = seconds-or-minutes
+  print(value.parse("Duration(seconds = 9)"))
+  print(value.parse("1m", ParseOrigin::Argument))
+  let read-duration = value.parse
+  print(read-duration("Duration(seconds = 10)", ParseOrigin::Program))
+  let member = Parse::parse::[Level]
+  print(member("High", ParseOrigin::Program))
+  let built: Parse[int] = Parse(parse = fn(source, origin) => 100 + parse::[int](source))
+  print(read::{built}("1"))
+  print(built.parse("1"))
+  let constant = Parse::[int](parse = fn(source, origin) => raise Abort(message = "none"))
+  print(read::{constant}("12"))
+  print(read::{copy(value)}("Duration(seconds = 11)"))

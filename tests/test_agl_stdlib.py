@@ -14,7 +14,6 @@ from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import (
     BUILTIN_CALL_NAMES,
     BUILTIN_TYPE_STATICS,
-    NON_RESERVED_BUILTIN_CALL_NAMES,
     AglScopeError,
 )
 from agnette.agl.semantics.types import (
@@ -394,7 +393,7 @@ def test_standard_library_declares_every_public_builtin() -> None:
         | {OPTION_TEXT_TYPE.name, "Optional", "ParseOrigin"}
     )
     assert exceptions == set(BUILTIN_EXCEPTIONS) | {"SessionError"}
-    assert functions == set(BUILTIN_CALL_NAMES) | set(NON_RESERVED_BUILTIN_CALL_NAMES)
+    assert functions == set(BUILTIN_CALL_NAMES)
     assert statics == {
         ("::".join(owner_path), static_name)
         for owner_path, names in BUILTIN_TYPE_STATICS.items()

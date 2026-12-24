@@ -23,7 +23,6 @@ from agnette.agl.semantics.type_table import (
     TypeDef,
     TypeTable,
     cast_classification,
-    parse_classification,
 )
 from agnette.agl.semantics.types import BottomType, CastKind, Type, UnitType
 from tests.agl.ir_harness import _checked_program
@@ -290,14 +289,6 @@ def test_open_cast_kinds(matrix: _Matrix, source: str, target: str, kind: CastKi
 @pytest.mark.parametrize("target", ("int", "json", "unit", "int -> int", "Tr[int]", "E1"))
 def test_a_bottom_source_never_converts(matrix: _Matrix, target: str) -> None:
     assert cast_classification(BottomType(), matrix.types[target], matrix.table) == _NOOP
-
-
-@pytest.mark.parametrize(
-    ("target", "kind"),
-    (("json", _FALLIBLE), ("text", _NOOP), ("int", _FALLIBLE), ("unit", _ERROR), ("E1", _ERROR)),
-)
-def test_parse_kinds(matrix: _Matrix, target: str, kind: CastKind) -> None:
-    assert parse_classification(matrix.types[target], matrix.table) == kind
 
 
 @pytest.mark.parametrize(

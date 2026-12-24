@@ -33,6 +33,7 @@ from agnette.agl.eval.conversions import (
     AglCastConversion,
     decode_wire,
     narrow_decimal,
+    read_derived,
     run_convert,
     run_decode,
     run_encode,
@@ -67,6 +68,7 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
+    IrCompleteParse,
     IrCompletions,
     IrComposeDescriptor,
     IrConstBool,
@@ -113,6 +115,7 @@ from agnette.agl.ir.nodes import (
     IrNominalIs,
     IrNot,
     IrOr,
+    IrParse,
     IrPrint,
     IrRaise,
     IrRenderTemplate,
@@ -198,8 +201,9 @@ from agnette.agl.semantics.arithmetic import (
 )
 from agnette.agl.semantics.copying import deep_copy_value, shallow_copy_value
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
-from agnette.agl.semantics.exceptions import AglRaise
+from agnette.agl.semantics.exceptions import AglRaise, exception_message
 from agnette.agl.semantics.exceptions import make_builtin_exception as _make_exc_value
+from agnette.agl.semantics.types import TextType, runtime_label
 from agnette.agl.semantics.values import (
     DERIVED_CANDIDATES_SLOT,
     DERIVED_PAYLOAD_SLOT,
@@ -354,6 +358,11 @@ class CastFacts(NamedTuple):
     source_label: str
     target_label: str
     raw: str
+
+
+#: The field of a ``Parse`` trait value naming what it reads (``IrCompleteParse``); no member
+#: of the trait can have the name.
+_PARSE_TARGET_SLOT = "$target"
 
 
 # ---------------------------------------------------------------------------
@@ -884,9 +893,9 @@ class IrInterpreter:
             raise self._cyclic_failure()
 
     def _eval_conversion(self, node: IrConvert | IrDecode) -> Value:
-        """Evaluate a cast to a statically known kind of target."""
-        source_value = self._eval(node.value)
+        """Evaluate a cast to a statically known kind of target, or a derived ``parse``."""
         if isinstance(node, IrConvert):
+            source_value = self._eval(node.value)
             target_label = node.target_label
             convert = partial(
                 run_convert,
@@ -897,7 +906,14 @@ class IrInterpreter:
                 render=partial(self._render, evidence=node.evidence, location=node.location),
             )
         else:
-            target = cast(DescriptorValue, self._eval(node.descriptor)).descriptor
+            # A ``parse`` evaluates the descriptor, its evidence, ahead of its argument.
+            if node.failure_mode is ConversionFailureMode.RAISE_VALUE_PARSE_ERROR:
+                evaluated = self._eval(node.descriptor)
+                source_value = self._eval(node.value)
+            else:
+                source_value = self._eval(node.value)
+                evaluated = self._eval(node.descriptor)
+            target = cast(DescriptorValue, evaluated).descriptor
             target_label = target.label
             convert = partial(
                 run_decode,
@@ -1055,6 +1071,80 @@ class IrInterpreter:
         return nominal in nominals or (
             isinstance(value, ExceptionValue)
             and nominal_conforms(self._program.nominals, value.nominal, nominals)
+        )
+
+    def _parse_reading(self, evidence: TraitValue) -> tuple[TypeDescriptor | None, str]:
+        """Return the descriptor, if any, and the label of the type ``Parse`` *evidence* reads."""
+        target = evidence.fields[_PARSE_TARGET_SLOT]
+        if isinstance(target, DescriptorValue):
+            return target.descriptor, target.descriptor.label
+        return None, cast(TextValue, target).value
+
+    def run_parse(
+        self,
+        evidence: TraitValue,
+        source: str,
+        origin: Value | None = None,
+        location: Location | None = None,
+    ) -> Value:
+        """Read *source*, written where *origin* says, with the ``Parse`` value *evidence*.
+
+        The one way ``parse`` is called. The value's own ``parse`` runs first. Where it raises
+        anything but a refusal of an effect, or the value has none, the derived reading of its
+        ``Decodable`` type applies. *origin* is a ``ParseOrigin``, ``None`` for ``Program``.
+
+        Raises ``AglCastConversion`` when no reading succeeds.
+        """
+        descriptor, _ = self._parse_reading(evidence)
+        nominals = self._program.builtin_nominals
+        program_origin = nominals.resolve_member("ParseOrigin", "Program")
+        reasons: list[str] = []
+        parse = evidence.fields.get("parse")
+        if parse is not None:
+            try:
+                return self._invoke_crossed_function(
+                    cast(FunctionValue, parse),
+                    (
+                        TextValue(source),
+                        origin or RecordValue(nominal=program_origin, fields={}),
+                    ),
+                    location,
+                )
+            except AglRaise as raised:
+                nominal = raised.exc.nominal
+                if nominal_conforms(
+                    self._program.nominals, nominal, (nominals.resolve("BlockedEffectError"),)
+                ):
+                    raise
+                reason = exception_message(raised.exc)
+                reasons.append(
+                    reason if reason.strip() else self._program.nominals[nominal].display_name
+                )
+        if descriptor is not None:
+            try:
+                return read_derived(
+                    source,
+                    descriptor,
+                    host=origin is not None and cast(RecordValue, origin).nominal != program_origin,
+                    default_resolver=self.default_for_field,
+                )
+            except AglCastConversion as exc:
+                reasons.append(exc.message)
+        raise AglCastConversion("; ".join(reasons))
+
+    def _eval_parse(self, node: IrParse) -> Value:
+        evidence = cast(TraitValue, self._eval(node.evidence))
+        source = cast(TextValue, self._eval(node.value)).value
+        origin = None if node.origin is None else self._eval(node.origin)
+
+        def facts() -> CastFacts:
+            _, label = self._parse_reading(evidence)
+            return CastFacts(runtime_label(TextType()), label, source)
+
+        return self._run_cast(
+            node.failure_mode,
+            partial(self.run_parse, evidence, source, origin, node.location),
+            facts,
         )
 
     def _on_cast_failure(
@@ -2239,7 +2329,9 @@ class IrInterpreter:
                 case IrTypeDescriptor(descriptor_id=descriptor_id):
                     return DescriptorValue(self._program.type_descriptors[descriptor_id])
 
-                case IrComposeDescriptor(template_id=template_id, args=arg_exprs):
+                case IrComposeDescriptor(
+                    template_id=template_id, args=arg_exprs, otherwise=otherwise
+                ):
                     arguments = [
                         cast(DescriptorValue, self._eval(arg)).descriptor for arg in arg_exprs
                     ]
@@ -2248,6 +2340,8 @@ class IrInterpreter:
                             self._descriptor_composer.compose(template_id, arguments)
                         )
                     except NoWireFormError as error:
+                        if otherwise is not None:
+                            return TextValue(otherwise)
                         raise AglRaise(
                             _make_exc_value(
                                 "TypeError", str(error), nominals=self._program.builtin_nominals
@@ -2316,6 +2410,19 @@ class IrInterpreter:
                     return TraitValue(
                         nominal=nominal, position=root_position(nominal, plan, values)
                     )
+
+                case IrCompleteParse(value=val_expr, target=target_expr):
+                    parse_value = cast(TraitValue, self._eval(val_expr))
+                    return TraitValue(
+                        nominal=parse_value.nominal,
+                        fields={
+                            **parse_value.fields,
+                            _PARSE_TARGET_SLOT: self._eval(target_expr),
+                        },
+                    )
+
+                case IrParse():
+                    return self._eval_parse(node)
 
                 case IrCopyValue(kind=kind, value=val_expr):
                     value = self._eval(val_expr)

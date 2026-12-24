@@ -279,7 +279,7 @@ host method:
 Host methods follow the ordinary [selection](#method-selection),
 bound-method, and specialization rules.
 
-**Decodable targets.** The generic target `T` of `parse`, `try-parse`, `ask`,
+**Decodable targets.** The generic target `T` of `ask`,
 `ask-request`, `exec`, `Agent::ask`, `Agent::ask-request`, and `Session::ask`
 is declared `{Decodable[T]}`, so a type parameter used as the target needs
 that constraint in the enclosing block ([Decodable agent
@@ -313,10 +313,7 @@ program def main() -> unit =
   qualified method or `Session` static references produce ordinary positional
   function values.
 - **Call-only built-ins.** `resource` is call-only because its path must be a
-  source literal; the nullary `resource-dir` is a function value. `parse` and
-  `try-parse` are call-only because their target type comes from the call's
-  explicit type argument or expected type ([Parsing
-  values](types.md#parsing-values)).
+  source literal; the nullary `resource-dir` is a function value.
 
 ### Externally implemented functions
 

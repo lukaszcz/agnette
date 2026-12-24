@@ -553,7 +553,9 @@ _SCENARIOS = {
                     "record W\n  n: int\ndef W::m(self, x: lib::Box[int]) -> int = 1\n1", "int"
                 ),
                 "generic-def-A": accepted("def g[T](x: T, y: lib::Box[int]) -> T = x\n1", "int"),
-                "parse-A": rejected("parse::[lib::Box[int]]", AglScopeError, "parse"),
+                "parse-A": accepted(
+                    "parse::[lib::Box[int]]", "(text, std/value::ParseOrigin) -> lib::Box[int]"
+                ),
                 "typeentry-A": rejected(
                     "lib::Box[int]",
                     AglScopeError,
@@ -621,7 +623,9 @@ _SCENARIOS = {
                     "record W\n  n: int\ndef W::m(self, x: lib::Point) -> int = 1\n1", "int"
                 ),
                 "generic-def-N": accepted("def g[T](x: T, y: lib::Point) -> T = x\n1", "int"),
-                "parse-N": rejected("parse::[lib::Point]", AglScopeError, "parse"),
+                "parse-N": accepted(
+                    "parse::[lib::Point]", "(text, std/value::ParseOrigin) -> lib::Point"
+                ),
                 "typeentry-N": accepted("lib::Point", "int -> lib::Point"),
             },
             ("functype-A", "functype-N"),

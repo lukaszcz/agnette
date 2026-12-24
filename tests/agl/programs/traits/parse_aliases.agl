@@ -1,0 +1,54 @@
+# An alias has its own `Parse` instance, apart from its target's. Where the instance raises,
+# the derived reading of the target applies.
+
+# A text alias whose `parse` raises keeps the text.
+type Issue = text
+
+instance Parse[Issue]
+  def parse(source: text, origin) =
+    if source.starts-with("#") => "PROJ-%{source.replace("#", "")}"
+    else => raise Abort(message = "not a short form")
+
+type Seconds = decimal
+
+instance Parse[Seconds]
+  def parse(source: text, origin) = 60 * parse::[decimal](source.replace("m", ""))
+
+# The nearest alias with an instance serves a longer chain.
+type Ticket = Issue
+
+type Names = array[text]
+
+instance Parse[Names]
+  def parse(source: text, origin) =
+    if source.starts-with("[") => raise Abort(message = "a list")
+    else => source.split(",")
+
+record Box[T]
+  value: T
+
+instance[T]{Parse[T]} Parse[Box[T]]
+  def parse(source: text, origin) = Box(value = parse::[T](source.replace("@", "")))
+
+type IntBox = Box[int]
+
+instance Parse[IntBox]
+  def parse(source: text, origin) = Box(value = -parse::[int](source))
+
+def load-any[T]{Parse[T]}(source: text) -> T = parse(source)
+
+program def main() -> unit =
+  print(parse::[Issue]("#12"))
+  print(parse::[Issue]("PROJ-7"))
+  print(parse::[text]("#3"))
+  print(load-any::[Issue]("#3"))
+  print(parse::[Ticket]("#4"))
+  print(parse::[Seconds]("30m"))
+  print(load-any::[Seconds]("1.5m"))
+  print(parse::[decimal]("1.5"))
+  print(parse::[Names]("a,b"))
+  print(parse::[Names]("[\"c,d\"]"))
+  print(parse::[array[text]]("[\"a,b\"]"))
+  print(parse::[IntBox]("5"))
+  print(parse::[IntBox]("Box(value = 6)"))
+  print(parse::[Box[int]]("@7"))

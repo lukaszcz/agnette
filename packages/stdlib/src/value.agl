@@ -41,6 +41,19 @@ builtin trait Complete[A]
   def completions(prefix: text) -> array[text]
 
 @doc("""
+  Types whose values can be read from text. Every `Decodable` type is one: by its own instance,
+  or else as AgL value syntax and JSON are read.
+""")
+builtin trait Parse[A]
+  @doc("""
+    Read a value from `source`, written where `origin` says.
+
+    An instance's own reading runs first. If it raises and the type is `Decodable`, the text is
+    read as AgL value syntax and JSON are. Raises `ValueParseError` when the text cannot be read.
+  """)
+  def parse(source: text, origin: ParseOrigin = Program) -> A
+
+@doc("""
   Render a value as AgL text; `pretty` puts structured values on indented lines and
   `quote-strings` quotes a top-level `text` or `json` string.
 
@@ -58,12 +71,9 @@ builtin def copy[T](@arg-pos value: T) -> T
 @doc("Return a shallow copy of the value, sharing nested mutable storage.")
 builtin def shallow-copy[T](@arg-pos value: T) -> T
 
-@doc("""
-  Parse AgL value text as the requested type.
-
-  Raises `ValueParseError` when the text cannot be parsed as that type.
-""")
-builtin def parse[T]{Decodable[T]}(@arg-pos value: text) -> T
-
-@doc("Parse AgL value text as the requested type, returning `ValueParseError` as `Err`.")
-builtin def try-parse[T]{Decodable[T]}(@arg-pos value: text) -> Result[T, ValueParseError]
+@doc("Parse text as `parse` does, returning `ValueParseError` as `Err`.")
+def try-parse[T]{Parse[T]}(source: text) -> Result[T, ValueParseError] =
+  try
+    Result::Ok(value = parse::[T](source))
+  catch ValueParseError as error =>
+    Result::Err(error = error)

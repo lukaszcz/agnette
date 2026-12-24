@@ -645,10 +645,11 @@ raw: text           # text representation of the value that failed to convert
 
 ### `ValueParseError`
 
-The prelude function `parse` (`std/value::parse`; see [Parsing
-values](types.md#parsing-values)) received text that is neither strict JSON
-nor an AgL [value-syntax](host-environment.md#value-syntax) literal, or that
-does not conform to the target type. A lone surrogate
+`parse` (the [`Parse`](traits.md#parse) member; see [Parsing
+values](types.md#parsing-values)) could not read its text: no instance read it,
+and it is neither strict JSON nor an AgL
+[value-syntax](host-environment.md#value-syntax) literal of the target type.
+The message gives the reason of each reading tried. A lone surrogate
 escape, in either syntax, is malformed; an adjacent high and low escape pair
 denotes one character. `ValueParseError` is distinct from `CastError`: `catch
 CastError` does not catch it.

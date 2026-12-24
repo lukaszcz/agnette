@@ -536,9 +536,10 @@ class ShowPosition:
 class TraitValue:
     """A trait value: an opaque record of its supertrait evidence and member implementations.
 
-    ``nominal`` is the trait's identity and ``fields`` its slots in descriptor order. It
-    has no equality (identity only), no JSON form, and is shared by ``copy``. A derived
-    ``Show`` that runs custom instances renders from ``position``.
+    ``nominal`` is the trait's identity and ``fields`` its slots in descriptor order; a
+    ``Parse`` value also holds ``$target``. It has no equality (identity only), no JSON
+    form, and is shared by ``copy``. A derived ``Show`` that runs custom instances renders
+    from ``position``.
     """
 
     nominal: NominalId

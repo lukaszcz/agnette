@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "an_alias_reads_its_own_notations",
+      "expect": {
+        "stdout": "PROJ-12\nPROJ-7\n#3\nPROJ-3\nPROJ-4\n1800\n90\n1.5\n[\"a\", \"b\"]\n[\"c,d\"]\n[\"a,b\"]\nBox(value = -5)\nBox(value = 6)\nBox(value = 7)\n"
+      }
+    }
+  ]
+}

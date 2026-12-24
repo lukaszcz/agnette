@@ -1,0 +1,29 @@
+# A type with no data form may have its own `parse`: there is no derived reading to fall
+# back on, and none is needed.
+@opaque
+record Pattern
+  source: text
+
+extern def compile(source: text) -> Pattern
+
+instance Parse[Pattern]
+  def parse(source: text, origin) = compile(source)
+
+record Point
+  x: int
+
+instance Parse[Point]
+  def parse(source: text, origin) = Point(x = parse::[int](source))
+
+@extern-name("read_all")
+extern def read-all[T]{Parse[T]}(sources: array[text]) -> array[T]
+
+def read[T]{Parse[T]}(source: text) -> T = parse(source)
+
+program def main() -> unit =
+  print(parse::[Pattern]("a+").source)
+  print(read::[Pattern]("b+"))
+  print(try-parse::[Pattern]("nonsense"))
+  print(read-all::[Point](["1", "Point(x = 2)"]))
+  print(read-all::[int](["3", "4"]))
+  print(read-all::[text](["a"]))

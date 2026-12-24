@@ -88,7 +88,6 @@ from agnette.agl.scope.symbols import (
     DeclarationKey,
     ModuleResolution,
     PatternSlot,
-    builtin_call_kind,
     builtin_type_static_kind,
     duplicate_binder_message,
     immutable_assignment_message,
@@ -103,6 +102,7 @@ from agnette.agl.semantics.evidence import (
     RigidTermEv,
     TypeNeed,
     evidence_term,
+    parse_target,
     renders_custom,
     source_names_evidence,
     takes_evidence,
@@ -148,7 +148,6 @@ from agnette.agl.semantics.type_table import (
 )
 from agnette.agl.semantics.types import (
     BUILTIN_ALIAS_TYPES,
-    BUILTIN_EXCEPTIONS,
     BUILTIN_PRELUDE_TYPES,
     DURATION_TYPE_NAME,
     OPTION_TEXT_TYPE,
@@ -616,13 +615,28 @@ def _builtin_goal_detail(
     return f"{detail} {_constraint_hint(hints)}." if hints else detail
 
 
+def _parse_constraint_hint(failed: TraitType, missing: Sequence[tuple[BuiltinTrait, str]]) -> str:
+    """The clause advising the constraints under which the ``Parse`` goal *failed* holds.
+
+    *missing* are those deriving it takes; a bare type variable may have ``Parse`` itself.
+    """
+    block = _constraint_hint(f"{trait.value}[{name}]" for trait, name in missing)
+    if isinstance(failed.type_args[0], TypeVarType):
+        return f"{block} (or '{{{failed.name}[{failed.type_args[0].name}]}}')"
+    return block
+
+
 class _GoalSite(Enum):
-    """Where a user trait's goal arises; the value is how its evidence is given by hand there."""
+    """Where a user trait's goal arises; the value is how its evidence is given by hand there.
+
+    ``READING`` marks no goal to solve: the type a ``Parse`` value built there reads.
+    """
 
     CALL = "pass it with '::{…}'"
     HOLE = "replace '_' with an explicit entry"
     INSTANCE = "write the instance as an 'instance def' and pass it with '::{…}'"
     RENDER = ""
+    READING = "no evidence is given by hand"
 
 
 def _goal_failure_message(
@@ -669,6 +683,12 @@ def _goal_failure_message(
             return f"{needs}, which is ambiguous: several constraints match: {constraints}."
         return f"{needs}, which the givens provide along several supertrait paths; {repair}."
     detail = f"but no instance matches '{failed!r}'"
+    missing: tuple[tuple[BuiltinTrait, str], ...] = ()
+    # ``Parse`` is derived from ``Decodable``, so what keeps the type from that says more.
+    if kind is BuiltinTrait.PARSE and (obstacle := builtin_goal_obstacle(failed, table, givens)):
+        missing = obstacle.missing
+        if not missing and not free_type_vars(failed):
+            detail = f"{detail}, and {obstacle.clause}"
     if site is _GoalSite.INSTANCE:
         return f"{needs}, {detail}; declare an instance of it."
     widening = _enum_widening_hint(goal, callee, table, givens, spell_types, within)
@@ -679,6 +699,8 @@ def _goal_failure_message(
             if written
             else "Add it to the enclosing declaration's constraint block"
         )
+        if missing:
+            hint = _parse_constraint_hint(failed, missing)
         return f"{needs}, {detail}. {hint}, or {repair}.{widening}"
     return f"{needs}, {detail}; {repair}.{widening}"
 
@@ -1088,22 +1110,6 @@ def _builtin_function_signature(
             return FunctionSignature(
                 params=(_subject_param("value", t),), result=t, type_params=("T",)
             )
-        case "parse":
-            return FunctionSignature(
-                params=(_subject_param("value", TextType()),),
-                result=t,
-                type_params=("T",),
-                constraints=_DECODABLE_T,
-            )
-        case "try-parse":
-            return FunctionSignature(
-                params=(_subject_param("value", TextType()),),
-                result=EnumType(
-                    name="Result", type_args=(t, BUILTIN_EXCEPTIONS["ValueParseError"])
-                ),
-                type_params=("T",),
-                constraints=_DECODABLE_T,
-            )
         case "resource":
             return FunctionSignature(
                 params=(_subject_param("path", TextType()),), result=TextType()
@@ -1509,7 +1515,7 @@ class _Checker:
         )
         reject_builtin_type_name(node)
         if not is_method and node.is_builtin and node.name not in _BUILTIN_FUNC_NAMES:
-            if static_kind is None and builtin_call_kind(node.name) is None:
+            if static_kind is None and BUILTIN_CALL_NAMES.get(node.name) is None:
                 raise AglTypeError(
                     f"Unknown builtin function '{node.name}'.",
                     span=node.span,
@@ -2017,6 +2023,7 @@ class _Checker:
             if isinstance(item, InstanceValueDef):
                 value_type = self._check_boundary_expr(item.value, expected=instance.head)
                 self._assert_assignable_from(value_type, instance.head, item.span, item.value)
+                self._register_instance_reading(instance, item.node_id, item.span)
                 return
             signatures = instance_member_signatures(self._env, instance, item)
             supertraits = trait_constructor_signature(
@@ -2029,11 +2036,29 @@ class _Checker:
                 subject=f"The instance '{instance.display_name}'",
                 site=_GoalSite.INSTANCE,
             )
+            self._register_instance_reading(instance, item.node_id, item.span)
         for member, signature in zip(item.members, signatures, strict=True):
             self._env.register_function_signature_by_node_id(member.node_id, signature)
             self._record_node_type(member.node_id, signature.value_type)
             self._record_member_evidence_base(member.node_id, len(instance.context))
             self._check_funcdef_body(member, signature)
+
+    def _register_instance_reading(
+        self, instance: InstanceDef, node_id: int, span: SourceSpan
+    ) -> None:
+        """Register what the value of a non-generic ``Parse`` *instance* reads, at its
+        declaration; a generic one is completed where it is used.
+        """
+        reading = self._parse_reading(instance.head)
+        if reading is None or instance.type_params:
+            return
+        self._register_trait_goals(
+            (),
+            node_id=node_id,
+            span=span,
+            subject=f"The instance '{instance.display_name}'",
+            reading=reading,
+        )
 
     def _check_field_defaults(self, fields: tuple[Param, ...], type_vars: frozenset[str]) -> None:
         """Check a record/enum-member/exception field list's default expressions.
@@ -2793,13 +2818,15 @@ class _Checker:
         receiver_params: Collection[str] = (),
         callee: str | None = None,
         decl: int | None = None,
+        reading: Type | None = None,
     ) -> None:
         """Queue *constraints* at *type_args* to be solved once the region resolves them.
 
         *receiver_params* are the dot-selected method's receiver type parameters, which only
         the receiver fixes; *callee* is how the source spells the function whose type
         parameters are *type_args*, when they can be given as ``callee::[…]``. *decl* is
-        the declaration used, if it may be a function with hidden entries.
+        the declaration used, if it may be a function with hidden entries. *reading* is the
+        type a ``Parse`` value built at this site reads (:meth:`_parse_reading`).
 
         Every instantiation site calls this once its type arguments are
         chosen, whether already concrete or still solver-owned
@@ -2816,11 +2843,11 @@ class _Checker:
             self._active_region().generic_uses.append(
                 GenericUse(node_id, decl, type_args, self._need_node, self._current_givens)
             )
-        if not constraints:
+        if not constraints and reading is None:
             return
         engine = self._active_inference_engine()
         goals = tuple(substitute(spec.trait, type_args) for spec in constraints)
-        explicit = self._take_explicit_evidence(node_id, len(goals), subject)
+        explicit = self._take_explicit_evidence(node_id, len(goals), subject) if constraints else ()
         # A variable outside *type_args* is the caller's own rigid one (a constraint
         # substituted through an applied owner): its goal is solved against the givens.
         mentioned = set().union(*(free_type_vars(spec.trait) for spec in constraints))
@@ -2858,7 +2885,16 @@ class _Checker:
             else tuple(
                 _GoalCallee(callee, tuple(type_args.items()), spec.trait) for spec in constraints
             ),
+            reading=reading,
         )
+
+    def _parse_reading(self, value_type: Type) -> Type | None:
+        """Return the type that a ``Parse`` value of type *value_type* reads, else ``None``."""
+        if not isinstance(value_type, TraitType):
+            return None
+        if self._env.type_table.builtin_trait_kind(value_type) is not BuiltinTrait.PARSE:
+            return None
+        return value_type.type_args[0]
 
     def _take_explicit_evidence(
         self, node_id: int, count: int, subject: str
@@ -2932,6 +2968,7 @@ class _Checker:
         site: _GoalSite = _GoalSite.CALL,
         record: bool = True,
         first_slot: int = 0,
+        reading: Type | None = None,
     ) -> None:
         """Register *goals* needed at one *site*: the single path every trait goal takes.
 
@@ -2942,20 +2979,27 @@ class _Checker:
         counting from *first_slot*.
         An *explicit* entry for a goal, given to the function *callee_name*, is checked
         against the goal's trait, which it may fix by inference, and is its evidence instead
-        of a solution.
+        of a solution. The *reading* of a ``Parse`` value takes the slot after all of them.
         """
         table = self._env.type_table
         givens = self._zonk_givens(self._current_givens)
         flexible_givens = any(contains_inference_var(given.trait) for given in givens.entries)
         deferred: list[_SlottedGoal] = []
         slot = first_slot
+        if reading is not None:
+            goals = (*goals, table.builtin_trait(BuiltinTrait.PARSE, (reading,)))
         for index, goal in enumerate(goals):
-            entry = explicit[index] if explicit else None
+            reads = reading is not None and index == len(goals) - 1
+            entry = explicit[index] if explicit and not reads else None
             slotted = _SlottedGoal(
                 goal,
                 slot,
-                site=_GoalSite.HOLE if explicit and entry is None else site,
-                callee=callees[index] if callees else None,
+                site=_GoalSite.READING
+                if reads
+                else _GoalSite.HOLE
+                if explicit and entry is None
+                else site,
+                callee=callees[index] if callees and not reads else None,
                 record=record,
             )
             slot += takes_evidence(goal, table)
@@ -3072,6 +3116,10 @@ class _Checker:
         """Solve one goal, or raise its (framed) error; record the evidence it takes."""
         table = self._env.type_table
         goal = slotted.goal
+        if slotted.site is _GoalSite.READING:
+            target = parse_target(goal.type_args[0], table, givens)
+            self._record_evidence(node_id, slotted.slot, target)
+            return
         result = solve_goal(goal, table, givens)
         if slotted.site is _GoalSite.RENDER:
             # A rendering fails nothing and takes evidence only where it runs user code.
@@ -3675,10 +3723,12 @@ class _Checker:
         expected: Type | None,
         subject: str,
         all_defaulted: bool = False,
+        reads: bool = True,
     ) -> tuple[Type, Mapping[str, Type]]:
         """Freshen a generic constructor value in the active expression region.
 
-        *constraints* (a trait's supertraits) are queued as obligations at *node_id*.
+        *constraints* (a trait's supertraits) are queued as obligations at *node_id*, as is
+        the reading of a ``Parse`` value unless *reads* is false.
 
         *all_defaulted* extends the nullary-constructor rule: a
         field-bearing constructor whose fields all have declared defaults
@@ -3698,10 +3748,15 @@ class _Checker:
                     type_param=type_param,
                 ),
             )
-        self._register_trait_obligation(
-            constraints, instantiation.variables, node_id=node_id, span=span, subject=subject
-        )
         result = instantiation.templates[-1]
+        self._register_trait_obligation(
+            constraints,
+            instantiation.variables,
+            node_id=node_id,
+            span=span,
+            subject=subject,
+            reading=self._parse_reading(result) if reads else None,
+        )
         concrete: Type = (
             FunctionType(params=instantiation.templates[:-1], result=result)
             if field_templates and not all_defaulted
@@ -3744,6 +3799,7 @@ class _Checker:
             span=node.span,
             expected=expected,
             subject=ref.name,
+            reads=bool(instance.type_params),
         )
         return value_type
 
@@ -3754,11 +3810,13 @@ class _Checker:
         ref: BindingRef,
         type_params: tuple[str, ...],
         constraints: tuple[ConstraintSpec, ...],
+        head: Type | None = None,
     ) -> dict[str, Type]:
         """Resolve the explicit type arguments of *node* for the declaration *ref* names.
 
         Returns the substitution of *type_params*, at which the declaration's *constraints*
-        become obligations of the reference *ref_node*.
+        become obligations of the reference *ref_node*. *head* is the type of the value
+        referred to, where it is an instance's.
         """
         subst = self._resolve_explicit_type_args(
             owner_name=ref.name, type_params=type_params, type_args=node.type_args, span=node.span
@@ -3770,6 +3828,9 @@ class _Checker:
             span=node.span,
             subject=ref.name,
             decl=ref.decl_node_id,
+            reading=None
+            if head is None or not type_params
+            else self._parse_reading(substitute(head, subst)),
         )
         return subst
 
@@ -3780,7 +3841,7 @@ class _Checker:
         instance = self._env.type_table.instance_declared_at(ref.decl_node_id)
         assert instance is not None
         subst = self._apply_explicit_type_args(
-            node, ref_node, ref, instance.type_params, instance.context
+            node, ref_node, ref, instance.type_params, instance.context, head=instance.head
         )
         head = substitute(instance.head, subst)
         self._record_node_type(ref_node.node_id, head)
@@ -3992,14 +4053,8 @@ class _Checker:
         span: SourceSpan,
         *,
         exprs: tuple[Expr, ...],
-    ) -> CastKind:
-        """Raise the shared STATIC_ERROR diagnostic for *kind*; else return it.
-
-        Shared by casts (:meth:`_check_cast`) and
-        ``std/value::parse``/``try-parse`` (``typecheck.builtins``, classified
-        via :func:`semantics.type_table.parse_classification`) so both report
-        the same diagnostics for the same ``CastKind``.
-        """
+    ) -> None:
+        """Raise the diagnostic of a cast whose *kind* is ``STATIC_ERROR``."""
         if kind == CastKind.STATIC_ERROR:
             # A rejected `as json` can usually name the culprit — the non-data
             # type reached, or the declaration field carrying it.
@@ -4014,7 +4069,6 @@ class _Checker:
                 span=span,
             )
             raise self._frame_inferred_return_error(error, exprs=exprs) from error
-        return kind
 
     # --- Call dispatch ---
 
@@ -4540,10 +4594,6 @@ class _Checker:
                     return self._builtins.check_session_default(node)
                 case BuiltinKind.EXEC:
                     return self._builtins.check_exec(node, expected=expected)
-                case BuiltinKind.PARSE:
-                    return self._builtins.check_parse(node, expected=expected)
-                case BuiltinKind.TRY_PARSE:
-                    return self._builtins.check_try_parse(node, expected=expected)
                 case _ as unreachable:  # pragma: no cover
                     assert_never(unreachable)
 

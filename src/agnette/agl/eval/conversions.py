@@ -3,7 +3,8 @@
 ``run_convert`` executes an ``IrConvert``'s typeless total conversion and
 ``run_decode`` an ``IrDecode``'s decode against a runtime ``Value``, reading the
 decode recipe from the target type descriptor; each returns the converted ``Value``.
-On an expected decode failure ``run_decode`` raises the module-private ``AglCastConversion``
+``read_derived`` is the derived ``parse``.
+On an expected decode failure they raise the module-private ``AglCastConversion``
 sentinel carrying the reason only; the caller, which names the cast and renders its value,
 makes it the appropriate ``CastError`` / ``ValueParseError`` / ``Option::None``.
 ``WIDEN_INT_TO_DECIMAL`` instead raises ``AglArithmeticSignal`` when the int is too large for
@@ -26,6 +27,7 @@ from collections.abc import Callable
 from typing import assert_never, cast
 
 from agnette.agl.ir.contracts import (
+    ConversionFailureMode,
     ConversionStrategy,
     DecodeRecipe,
     DecodeSource,
@@ -37,13 +39,15 @@ from agnette.agl.ir.contracts import (
 )
 from agnette.agl.ir.nodes import IrConvert, IrDecode
 from agnette.agl.ir.program import ValueDescriptors
-from agnette.agl.ir.wire_casts import WireCast, wire_cast, wire_target_of_term
+from agnette.agl.ir.type_terms import ScalarKind as TermScalarKind
+from agnette.agl.ir.type_terms import ScalarTerm, UnitTerm
 from agnette.agl.runtime.codec import classify_violations, violations_summary
 from agnette.agl.runtime.convert import DefaultResolver, decode_value, validator_for_schema
 from agnette.agl.runtime.serialize import encode_value
-from agnette.agl.runtime.value_decode import host_text_to_json
+from agnette.agl.runtime.value_decode import host_param_text_to_json, host_text_to_json
 from agnette.agl.semantics.arithmetic import int_to_decimal
 from agnette.agl.semantics.values import (
+    UNIT_VALUE,
     DecimalValue,
     IntValue,
     JsonValue,
@@ -55,6 +59,7 @@ __all__ = [
     "AglCastConversion",
     "decode_wire",
     "narrow_decimal",
+    "read_derived",
     "run_convert",
     "run_decode",
     "run_encode",
@@ -134,17 +139,14 @@ def run_decode(
     """Convert *value* per *node* into the type *target* describes; raise
     ``AglCastConversion`` on failure.
 
-    The conversion is the one ``wire_cast`` chooses for the source kind and the target's type.
+    A ``RAISE_VALUE_PARSE_ERROR`` node is a derived ``parse`` of text a program holds
+    (:func:`read_derived`); any other decodes the source's wire form.
     """
-    match wire_cast(node.source, wire_target_of_term(target.term)):
-        case WireCast.IDENTITY:
-            return value
-        case WireCast.REJECT:
-            raise AglCastConversion(f"a {node.source.value} value cannot be decoded into this type")
-        case WireCast.DECODE:
-            return decode_wire(node.source, value, target, default_resolver=default_resolver)
-        case _ as unreachable:  # pragma: no cover
-            assert_never(unreachable)
+    if node.failure_mode is ConversionFailureMode.RAISE_VALUE_PARSE_ERROR:
+        return read_derived(
+            cast(TextValue, value).value, target, host=False, default_resolver=default_resolver
+        )
+    return decode_wire(node.source, value, target, default_resolver=default_resolver)
 
 
 def decode_wire(
@@ -161,16 +163,46 @@ def decode_wire(
     if source is DecodeSource.JSON:
         obj: object = cast(JsonValue, value).raw
     else:
-        try:
-            obj = host_text_to_json(
-                cast(TextValue, value).value,
-                recipe.decode,
-                dict(recipe.defs),
-                agent_command_fallback=False,
-            )
-        except ValueError as exc:
-            raise AglCastConversion(str(exc)) from exc
+        obj = _text_wire(cast(TextValue, value).value, target, host=False)
     return _decode_from_json(recipe, obj, default_resolver)
+
+
+def _text_wire(text: str, target: TypeDescriptor, *, host: bool) -> object:
+    """Read *text*, as a program or a *host* writes it, as the wire form of *target*."""
+    recipe = cast(DecodeRecipe, target.decode)
+    defs = dict(recipe.defs)
+    try:
+        if host:
+            return host_param_text_to_json(text, recipe.decode, defs)
+        return host_text_to_json(text, recipe.decode, defs, agent_command_fallback=False)
+    except ValueError as exc:
+        raise AglCastConversion(str(exc)) from exc
+
+
+def read_derived(
+    text: str,
+    target: TypeDescriptor,
+    *,
+    host: bool,
+    default_resolver: DefaultResolver,
+) -> Value:
+    """Read *text* as the derived ``parse`` of *target* does; raise ``AglCastConversion``.
+
+    *host* selects the reading of text a host supplies over that of text a program holds.
+    ``unit``, which has no wire form, is read from ``()``.
+    """
+    term = target.term
+    if isinstance(term, UnitTerm):
+        if text.strip(" \t\n\r") == "()":
+            return UNIT_VALUE
+        raise AglCastConversion("expected '()'")
+    if isinstance(term, ScalarTerm) and term.kind is TermScalarKind.TEXT:
+        return TextValue(text)
+    return _decode_from_json(
+        cast(DecodeRecipe, target.decode),
+        _text_wire(text, target, host=host),
+        default_resolver,
+    )
 
 
 def _decode_from_json(

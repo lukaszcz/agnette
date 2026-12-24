@@ -204,20 +204,6 @@ class BuiltinKind(enum.Enum):
     ``SHALLOW_COPY``
         ``shallow-copy(value)`` — one-level copy; yields the same type as its
         argument.
-    ``PARSE``
-        ``std/value::parse[T](value)`` — same conversion as ``value as T``
-        (see ``semantics.type_table.parse_classification`` for the one
-        divergence), raising ``ValueParseError`` on failure instead of
-        ``CastError``.
-    ``TRY_PARSE``
-        ``std/value::try-parse[T](value)`` — ``parse`` wrapped in a
-        ``Result[T, ValueParseError]``.
-
-    ``PARSE``/``TRY_PARSE`` are classified only via
-    :data:`NON_RESERVED_BUILTIN_CALL_NAMES` (see :func:`builtin_call_kind`):
-    unlike every other member here, their bare spelling is an ordinary,
-    shadowable name, so a standard-library module (``std/json``, ``std/toml``)
-    may declare its own ``parse``/``try-parse`` without collision.
     """
 
     PRINT = "PRINT"
@@ -229,8 +215,6 @@ class BuiltinKind(enum.Enum):
     SHALLOW_COPY = "SHALLOW_COPY"
     RESOURCE = "RESOURCE"
     RESOURCE_DIR = "RESOURCE_DIR"
-    PARSE = "PARSE"
-    TRY_PARSE = "TRY_PARSE"
 
 
 class BuiltinStaticKind(enum.Enum):
@@ -260,30 +244,6 @@ BUILTIN_CALL_NAMES: dict[str, BuiltinKind] = {
     "resource": BuiltinKind.RESOURCE,
     "resource-dir": BuiltinKind.RESOURCE_DIR,
 }
-
-# Built-in call names classified only once their reference is already known to
-# be a ``builtin def`` (see ``BuiltinKind.PARSE``'s docstring) — NOT part of
-# ``_RESERVED_NAMES`` in ``scope/resolver.py``, so a plain function of the
-# same bare name (``std/json::parse``, a user's own ``parse``) resolves
-# normally instead of being hijacked. Use :func:`builtin_call_kind` to look up
-# either map once a name's ``builtin def`` status is already established.
-NON_RESERVED_BUILTIN_CALL_NAMES: dict[str, BuiltinKind] = {
-    "parse": BuiltinKind.PARSE,
-    "try-parse": BuiltinKind.TRY_PARSE,
-}
-
-
-def builtin_call_kind(name: str) -> BuiltinKind | None:
-    """Return *name*'s ``BuiltinKind``, reserved or not, or ``None``.
-
-    For a caller that already knows its reference is a ``builtin def`` (a
-    resolved binding, or a declaration being validated) and only needs the
-    kind that spelling denotes — never for deciding whether a bare name is
-    reserved, which stays ``BUILTIN_CALL_NAMES``-only (see
-    ``scope/resolver.py::_RESERVED_NAMES``).
-    """
-    return BUILTIN_CALL_NAMES.get(name, NON_RESERVED_BUILTIN_CALL_NAMES.get(name))
-
 
 # Built-in statics are registered by their owning nominal's declaration path,
 # so similarly named user types and enum variants remain ordinary
@@ -315,7 +275,6 @@ def is_builtin_type_static_owner(owner_module_id: ModuleId, owner_path: ScopePat
 
 BUILTIN_CALL_DISPLAY_NAMES: dict[BuiltinKind | BuiltinStaticKind, str] = {
     **{kind: name for name, kind in BUILTIN_CALL_NAMES.items()},
-    **{kind: name for name, kind in NON_RESERVED_BUILTIN_CALL_NAMES.items()},
     BuiltinStaticKind.SESSION_OPEN: "Session::open",
     BuiltinStaticKind.SESSION_DEFAULT: "Session::default",
 }
@@ -1812,14 +1771,22 @@ class UnknownMemberError(AglScopeError):
 
     *spelling* is the qualified name as written; every miss shares this one
     message, with *repair* when the decision knows one, and
-    :func:`_spelling_hint`.
+    :func:`_spelling_hint`. *trait_members* are the trait members the spelling
+    misses for leaving out their trait.
     """
 
     def __init__(
-        self, spelling: str, *, span: SourceSpan, repair: MissRepair | None = None
+        self,
+        spelling: str,
+        *,
+        span: SourceSpan,
+        repair: MissRepair | None = None,
+        trait_members: Sequence[tuple[str, ...]] = (),
     ) -> None:
+        named = " or ".join(f"'{'::'.join(path)}'" for path in trait_members)
+        through = f" A trait member is named through its trait: {named}." if named else ""
         super().__init__(
-            f"'{spelling}' names no visible member.{_repair_text(repair)}"
+            f"'{spelling}' names no visible member.{_repair_text(repair)}{through}"
             f"{_spelling_hint(spelling)}",
             span=span,
         )

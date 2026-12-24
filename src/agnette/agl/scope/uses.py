@@ -257,6 +257,10 @@ class UseSources(PathSources, Protocol):
         """The first names a path beneath *origin* can start with; ``None`` when not enumerated."""
         ...
 
+    def traits_with_member(self, name: str) -> Iterator[str]:
+        """The names of the traits this module reads that declare a member *name*."""
+        ...
+
     def removed_with(self, qname: QName) -> frozenset[DeclarationKey]:
         """What a ``hiding`` naming *qname* removes, by identity.
 
@@ -851,6 +855,18 @@ class UseReader:
             self._use_path_reached(site, decl, names, LookupKind.TYPE, owners_within)
         )
 
+    def _trait_member_paths(
+        self, site: ScopePath, decl: UseDecl, target: ScopePath, item_path: ScopePath
+    ) -> tuple[ScopePath, ...]:
+        """Return the trait members *decl* reaches that *item_path* names without their trait."""
+        *scope, name = item_path
+        spelled = ((*scope, trait, name) for trait in self._sources.traits_with_member(name))
+        return tuple(
+            path
+            for path in spelled
+            if self._use_path_reached(site, decl, (*target, *path), LookupKind.VALUE, len(target))
+        )
+
     def _hidden(
         self, site: ScopePath, decl: UseDecl, names: ScopePath, owners_within: int | None = None
     ) -> HiddenMemberError | None:
@@ -898,7 +914,9 @@ class UseReader:
                     or self._pending_at(site, decl, path)
                 ):
                     raise self._hidden(site, decl, path, len(target)) or UnknownMemberError(
-                        _use_target_spelling(decl, item_path), span=decl.span
+                        _use_target_spelling(decl, item_path),
+                        span=decl.span,
+                        trait_members=self._trait_member_paths(site, decl, target, item_path),
                     )
             for item in decl.tail or ():
                 item_path = _item_path(item)

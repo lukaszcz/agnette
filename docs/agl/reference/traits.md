@@ -82,8 +82,8 @@ its own, whose first constraint is its trait.
 - **Body.** A member may have a [default body](#default-bodies).
 
 A `builtin trait` declares exactly the members of the host-known trait it names; `Eq`,
-`Hashable` and `Decodable` have none, [`Show`](#show) has `show` and
-[`Complete`](#complete) has `completions`.
+`Hashable` and `Decodable` have none, [`Show`](#show) has `show`,
+[`Complete`](#complete) has `completions` and [`Parse`](#parse) has `parse`.
 
 ### The `self` parameter
 
@@ -260,8 +260,8 @@ module or scope region; it is not allowed inside a nested block. Forms:
   definitions, `def member(params) -> result = body`. A member's own type parameters
   and constraint block follow its name.
 
-`Head` is an application of a user trait, of [`Show`](#show) or of
-[`Complete`](#complete), possibly through a type alias; `Eq`, `Hashable` and `Decodable` have no user instances. A named
+`Head` is an application of a user trait, of [`Show`](#show), [`Complete`](#complete) or
+[`Parse`](#parse), possibly through a type alias; `Eq`, `Hashable` and `Decodable` have no user instances. A named
 instance is a declaration in the value namespace of its scope; an unnamed one cannot
 be named. `@doc` and `@allow` are the only attributes an instance, an instance
 member, or a parameter of an instance member takes; parameters of instance members
@@ -324,7 +324,7 @@ entries as givens.
 
 ### Instance resolution
 
-A goal for a user trait `Display[T]`, or for [`Show`](#show) or [`Complete`](#complete), arises where a call, a
+A goal for a user trait `Display[T]`, or for [`Show`](#show), [`Complete`](#complete) or [`Parse`](#parse), arises where a call, a
 trait constructor or an instance needs the evidence of a trait application: a call
 of a function with `{Display[T]}` or of a member (`display(x)`), a construction of a
 trait with supertraits, the context of an instance, and a `_` in explicit evidence
@@ -339,9 +339,10 @@ trait with supertraits, the context of an instance, and a `_` in explicit eviden
    `Display[T]` for a parameter `T` matches only `instance[A] Display[A]`, not
    `Display[int]`. The match that expands least is applied, and the entries of its context
    are goals solved the same way.
-3. By derivation, for a [`Show`](#show) or [`Complete`](#complete) goal that no instance
-   head matches. A matching instance whose context fails is an error. A function's own
-   unconstrained `T` is not derived: its caller supplies it
+3. By derivation, for a [`Show`](#show) or [`Complete`](#complete) goal, or a
+   [`Parse`](#parse) goal of a `Decodable` type, that no instance head matches. A matching
+   instance whose context fails is an error. A function's own unconstrained `T` is not
+   derived: its caller supplies it
    ([omitted constraints](generics.md#omitted-show-and-complete-constraints)).
 
 ```agl
@@ -774,8 +775,8 @@ unambiguously.
 
 ## Builtin traits
 
-The host-known traits `Eq`, `Hashable`, `Decodable`, `Show`, and `Complete` are available bare
-through the prelude. Their declarations are in `packages/stdlib/src/value.agl`.
+The host-known traits `Eq`, `Hashable`, `Decodable`, `Show`, `Complete`, and `Parse` are
+available bare through the prelude. Their declarations are in `packages/stdlib/src/value.agl`.
 
 A `builtin trait` declaration is identified by its bare name, wherever it is
 declared: the name must be that of a host-known trait, and the declaration must
@@ -880,6 +881,58 @@ An instance of `Show` or `Complete` is for every value of one declared type:
 - a built-in type has no module, so only the module declaring the trait gives it an instance;
   an alias of one belongs to the alias's module.
 
+### Parse
+
+```agl
+record Duration
+  seconds: int
+
+instance Parse[Duration]
+  def parse(source: text, origin) =
+    Duration(seconds = 60 * parse::[int](source.replace("m", "")))
+
+program def main() -> unit =
+  print(parse::[Duration]("30m"))
+  print(parse::[Duration]("Duration(seconds = 5)"))
+  print(try-parse::[Duration]("soon"))
+```
+
+`Parse[T]` says that `T` can be read from text. Its member
+`parse(source: text, origin: ParseOrigin = Program) -> T` raises
+`ValueParseError` when it cannot read `source`. Every `Decodable` type is
+`Parse`, by [derivation](types.md#parse-and-try-parse), and a type without a
+data form, such as an [`@opaque`](attributes.md#opaque) record, is one only by
+its own instance.
+
+An instance adds notations to a `Decodable` type and takes none away. Its
+`parse` runs first. Where it raises an exception, the derived reading applies;
+where both fail, `ValueParseError` gives both reasons: the instance's (the
+exception's `message`, or its type name) and the derived one. A refused effect
+(`BlockedEffectError`), an interrupt and a host exit propagate as they are.
+An alias has [instances of its own](#aliases-in-goals). The derived reading of an
+alias of `text` takes any text, so its `parse` only adds notations: with
+`Parse[Issue]` for `type Issue = text`, text on which `parse` raises stays as
+written.
+The fallback belongs to the value of the instance, so it applies however
+`parse` is called, a [trait value](#trait-values) included. It is attached only
+where the type is known to be `Decodable`; elsewhere, or where the type has no
+data form at the instantiation (`Box[T]` at `T = unit`), the instance reads
+alone. A `ValueParseError` then names the type as written where the value was
+completed, such as `Box[T]` or `T` in generic code, not the type of the call.
+
+`origin` says where the text was written: `ParseOrigin::Argument`,
+`ParseOrigin::Environment`, `ParseOrigin::Config(dir)` or
+`ParseOrigin::Program`, the default. Name it through
+`import std/value::ParseOrigin`; the prelude does not export it. The derived
+reading takes text written for a program as
+[value syntax](host-environment.md#value-syntax) or JSON, and text of the other
+origins as the host does.
+
+Instances of `Parse` follow the rules of [`Show`](#show) instances for their
+head, and their context may name any trait. An instance serves its own type:
+it gives no `Parse` to a container of it (`array[T]`) unless the container is
+`Decodable`.
+
 ## Constraint entries
 
 Each entry of a `{…}` constraint block is resolved as a trait application by
@@ -891,8 +944,8 @@ trait works: `Eq[T]`, `value::Eq[T]`, or a renamed import
 Entries are rejected when they name a non-trait, have the wrong number of type
 arguments, repeat, or mention no type parameter of the declaration. A trait may be
 applied to any type over the declaration's parameters (`{Eq[array[T]]}`), and a goal
-is solved by the entry that spells it exactly. An entry of a user trait, of `Show` or of
-`Complete` may be named (`{shower: Display[T]}`). A written `{Show[T]}` or
+is solved by the entry that spells it exactly. An entry of a user trait, `Show`,
+`Complete` or `Parse` may be named (`{shower: Display[T]}`). A written `{Show[T]}` or
 `{Complete[T]}` entry is never redundant or unnecessary, although every type has both
 traits. An `extern def` or
 `builtin def` may name builtin traits only.

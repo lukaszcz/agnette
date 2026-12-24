@@ -1,0 +1,40 @@
+# The round-trip law for the derived `parse`: it reads what `show` writes.
+record Point
+  x: int
+  label: text = "origin"
+
+record Box[T]
+  value: T
+
+enum Shape
+  | Circle(radius: decimal)
+  | Rect(width: int, height: int)
+  | Empty
+
+enum Tree[T]
+  | Leaf
+  | Node(left: Tree[T], value: T, right: Tree[T])
+
+def round-trips[T]{Eq[T], Decodable[T]}(value: T) -> bool = parse::[T](show(value)) == value
+
+program def main() -> unit =
+  print(round-trips(-12))
+  print(round-trips(1.50))
+  print(round-trips(true))
+  print(round-trips("say \"hi\"\n  twice"))
+  print(round-trips(""))
+  print(parse::[unit](show(())))
+  let data: json = {"a": [1, null], "b": "x"}
+  print(round-trips(data))
+  print(round-trips([1, 2, 3]))
+  print(round-trips(["a, b", "c]"]))
+  print(round-trips({"k": 1}))
+  print(round-trips({1: "one", 2: "two"}))
+  print(round-trips(Point(x = 1, label = "a)")))
+  print(round-trips(Box(value = Box(value = "x"))))
+  let shapes: array[Shape] = [Circle(radius = 0.5), Rect(width = 2, height = 3), Empty]
+  print(round-trips(shapes))
+  print(round-trips(Node(Leaf, 1, Node(Leaf, 2, Leaf))))
+  let missing: Option[int] = None
+  print(round-trips(missing))
+  print(round-trips(Some("None")))

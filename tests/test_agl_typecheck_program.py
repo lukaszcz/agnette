@@ -4518,48 +4518,6 @@ def test_only_recognized_host_methods_are_admitted_before_lowering(tmp_path: Pat
     assert _error_site(raised.value) == (_ENTRY_LABEL, 1)
 
 
-def test_builtin_def_result_type_argument_mismatch_is_rejected(tmp_path: Path) -> None:
-    """A scoped ``builtin def try-parse`` declaring the wrong ``Result`` type
-    arguments is rejected: matching the canonical ``Result[T, ValueParseError]``
-    shape by name and scope path alone (ignoring what is inside the brackets)
-    would let a call site's static type disagree with what the host actually
-    raises/returns at runtime."""
-    with pytest.raises(AglTypeError) as raised:
-        check_agl_program(
-            tmp_path,
-            {
-                "entry": (
-                    "scope s\n"
-                    "  builtin def try-parse[T]{Decodable[T]}"
-                    "(value: text) -> Result[int, CastError]\n"
-                    "end s\n"
-                    "\n"
-                    's::try-parse::[bool]("true")'
-                )
-            },
-        )
-    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
-
-
-@pytest.mark.parametrize(
-    "declaration",
-    [
-        "builtin def parse[T](@arg-pos value: text) -> T",
-        "builtin def try-parse[T](@arg-pos value: text) -> Result[T, ValueParseError]",
-        "builtin def parse[T]{Eq[T]}(@arg-pos value: text) -> T",
-        "builtin def parse[T]{Decodable[T], Eq[T]}(@arg-pos value: text) -> T",
-    ],
-)
-def test_builtin_def_constraint_block_must_match_the_canonical_signature(
-    tmp_path: Path, declaration: str
-) -> None:
-    """A parse target's ``Decodable`` bound is part of the host signature: a declaration
-    without it (or with other constraints) would reach lowering with no evidence slot."""
-    with pytest.raises(AglTypeError) as raised:
-        check_agl_program(tmp_path, {"entry": f"scope s\n  {declaration}\nend s\n()"})
-    assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
-
-
 @pytest.mark.parametrize(
     "declaration",
     [
@@ -4576,18 +4534,6 @@ def test_exec_builtin_def_constraint_block_must_match_the_canonical_signature(
     assert _error_site(raised.value) == (_ENTRY_LABEL, 2)
 
 
-def test_builtin_def_with_the_canonical_constraint_block_is_accepted(tmp_path: Path) -> None:
-    check_agl_program(
-        tmp_path,
-        {
-            "entry": (
-                "scope s\n  builtin def parse[T]{Decodable[T]}(@arg-pos value: text) -> T\nend s\n"
-                "\n()"
-            )
-        },
-    )
-
-
 @pytest.mark.parametrize(
     ("declaration", "expected"),
     [
@@ -4596,7 +4542,6 @@ def test_builtin_def_with_the_canonical_constraint_block_is_accepted(tmp_path: P
             "builtin def render[T](@arg-pos value: T, pretty: bool = true) -> text",
             "@arg-named pretty: bool",
         ),
-        ("builtin def parse[T]{Decodable[T]}(@arg-named value: text) -> T", "@arg-pos value"),
     ],
 )
 def test_builtin_def_must_declare_the_zones_of_its_host_signature(
@@ -4614,52 +4559,6 @@ def test_builtin_method_must_declare_the_zones_of_its_host_signature(tmp_path: P
             tmp_path, {"entry": "builtin def Agent::ask[T]{Decodable[T]}(self, prompt: text) -> T"}
         )
     assert "Agent::ask[T]{Decodable[T]}(self, @arg-pos prompt: text," in str(caught.value)
-
-
-def test_builtin_def_result_type_ordinary_exception_is_rejected(tmp_path: Path) -> None:
-    """A scoped ``builtin def try-parse`` cannot satisfy its ``ValueParseError``
-    slot with an ordinary, same-named, same-scoped ``exception``: matching by
-    name and scope path alone would let a call site's static type disagree
-    with the real standard-library exception the host actually raises."""
-    with pytest.raises(AglTypeError) as raised:
-        check_agl_program(
-            tmp_path,
-            {
-                "entry": (
-                    "scope s\n"
-                    "  exception ValueParseError extends Exception\n"
-                    "  builtin def try-parse[T]{Decodable[T]}"
-                    "(value: text) -> Result[T, ValueParseError]\n"
-                    "end s\n"
-                    "\n"
-                    's::try-parse::[bool]("true")'
-                )
-            },
-        )
-    assert _error_site(raised.value) == (_ENTRY_LABEL, 3)
-
-
-def test_builtin_def_result_type_scoped_builtin_exception_is_accepted(tmp_path: Path) -> None:
-    """A scoped ``builtin exception ValueParseError`` matching the canonical
-    shape still satisfies a scoped ``builtin def try-parse``'s result type."""
-    check_agl_program(
-        tmp_path,
-        {
-            "entry": (
-                "scope s\n"
-                "  builtin\n"
-                "  exception ValueParseError extends Exception\n"
-                "    source-type: text\n"
-                "    target-type: text\n"
-                "    raw: text\n"
-                "  builtin def try-parse[T]{Decodable[T]}"
-                "(@arg-pos value: text) -> Result[T, ValueParseError]\n"
-                "end s\n"
-                "\n"
-                's::try-parse::[bool]("true")'
-            )
-        },
-    )
 
 
 def test_mutually_recursive_method_headers_are_available_before_body_checking(

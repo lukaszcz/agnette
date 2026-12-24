@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "every_kind_of_data_reads_back",
+      "expect": {
+        "stdout": "true\ntrue\ntrue\ntrue\ntrue\n()\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n"
+      }
+    }
+  ]
+}

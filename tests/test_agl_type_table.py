@@ -57,7 +57,6 @@ from agnette.agl.semantics.type_table import (
     is_json_convertible,
     json_cast_hint,
     no_builtin_given,
-    parse_classification,
     satisfies,
 )
 from agnette.agl.semantics.types import (
@@ -4190,16 +4189,6 @@ class TestIsBuiltinExceptionRoot:
         table = TypeTable()
         table.register(TypeDef(kind="record", name="R", module_id=ENTRY_ID, decl_node_id=700045))
         assert not table.is_builtin_exception_root(700045)
-
-
-class TestParseClassification:
-    def test_json_target_is_fallible(self) -> None:
-        # Diverges from cast_classification(text, json, ...), which is TOTAL_JSON.
-        assert parse_classification(JsonType(), TypeTable()) == CastKind.FALLIBLE
-
-    def test_non_json_target_matches_cast_from_text(self) -> None:
-        assert parse_classification(IntType(), TypeTable()) == CastKind.FALLIBLE
-        assert parse_classification(TextType(), TypeTable()) == CastKind.TOTAL_NOOP
 
 
 class TestIsJsonConvertible:

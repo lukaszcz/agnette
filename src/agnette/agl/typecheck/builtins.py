@@ -21,13 +21,11 @@ from agnette.agl.modules.ids import STD_ENV_ID, spell_declaration
 from agnette.agl.scope.symbols import BuiltinKind
 from agnette.agl.semantics.analyses import nominal_references
 from agnette.agl.semantics.traits import ConstraintSpec
-from agnette.agl.semantics.type_table import DeclId, TypeDef, parse_classification
+from agnette.agl.semantics.type_table import DeclId, TypeDef
 from agnette.agl.semantics.types import (
     BUILTIN_ALIAS_TYPES,
     DURATION_TYPE_NAME,
     BoolType,
-    CastKind,
-    CastSpec,
     EnumType,
     ExceptionType,
     InferenceVarType,
@@ -35,11 +33,8 @@ from agnette.agl.semantics.types import (
     RecordType,
     TextType,
     Type,
-    TypeVarType,
     UnitType,
-    contains_inference_var,
     contains_type_var,
-    substitute,
 )
 from agnette.agl.syntax.nodes import (
     BoolLit,
@@ -164,19 +159,7 @@ class BuiltinCheckCtx(HoleCheckCtx, Protocol):
         self, variable: InferenceVarType, default: Type, span: SourceSpan, subject: str
     ) -> None: ...
 
-    def _record_cast_spec(self, node_id: int, spec: CastSpec) -> None: ...
-
     def _require_show(self, typ: Type, node_id: int, span: SourceSpan) -> None: ...
-
-    def _reject_conversion(
-        self,
-        source_type: Type,
-        target_type: Type,
-        kind: CastKind,
-        span: SourceSpan,
-        *,
-        exprs: tuple[Expr, ...],
-    ) -> CastKind: ...
 
 
 # ---------------------------------------------------------------------------
@@ -596,114 +579,6 @@ class BuiltinCallChecker:
         except ResourceError as exc:
             raise AglTypeError(str(exc), span=node.span) from exc
         return TextType()
-
-    # --- parse / try-parse ---
-
-    def check_parse(self, node: CompleteCall, *, expected: Type | None) -> Type:
-        """Type-check ``std/value::parse[T](value)``: same static rule as ``value as T``
-        (see ``semantics.type_table.parse_classification`` for the one divergence).
-
-        ``T`` is the explicit ``::[T]`` type argument, or else the contextual
-        *expected* type; a call with neither is a static error. Failure raises
-        ``ValueParseError`` at runtime rather than ``CastError`` (see
-        ``lower.lowerer._lower_parse_call``).
-        """
-        explicit = self._resolve_explicit_target(node, "parse")
-        target_type = self._resolved_parse_target(explicit, expected)
-        return self._check_parse_like(
-            node,
-            "parse",
-            target_type,
-            "'parse' needs an explicit '::[T]' type argument or a known expected type.",
-        )
-
-    def check_try_parse(self, node: CompleteCall, *, expected: Type | None) -> Type:
-        """Type-check ``std/value::try-parse[T](value)`` -> ``Result[T, ValueParseError]``.
-
-        ``T`` comes from an explicit ``::[T]`` type argument, or else from a
-        ``Result[T, ValueParseError]`` expected type; a call with neither is a
-        static error. The declared ``try-parse`` signature supplies the exact
-        ``Result[T, ValueParseError]`` shape to substitute ``T`` into, so this
-        never hand-constructs the ``Result`` type.
-        """
-        signature = self._declared_signature(node)
-        type_param = signature.type_params[0]
-        explicit = self._resolve_explicit_target(node, "try-parse")
-        target_type = self._resolved_parse_target(
-            explicit, self._try_parse_target_from_expected(expected, signature.result, type_param)
-        )
-        result_type = self._check_parse_like(
-            node,
-            "try-parse",
-            target_type,
-            "'try-parse' needs an explicit '::[T]' type argument or a "
-            "'Result[T, ValueParseError]' expected type.",
-        )
-        return substitute(signature.result, {type_param: result_type})
-
-    @staticmethod
-    def _resolved_parse_target(explicit: Type | None, contextual: Type | None) -> Type | None:
-        """Pick *explicit* over *contextual*, discarding an unresolved *contextual*.
-
-        A contextual expected type reached through an open generic call (e.g.
-        ``id(parse("41"))``) can still carry an inference variable; treating it
-        as present would leak that variable into cast/schema checks, so it
-        counts as no target at all — the "needs an explicit type argument"
-        error fires instead.
-        """
-        target = explicit if explicit is not None else contextual
-        if target is not None and contains_inference_var(target):
-            return None
-        return target
-
-    def _check_parse_like(
-        self, node: CompleteCall, name: str, target_type: Type | None, missing_hint: str
-    ) -> Type:
-        """Shared static rule for ``parse``/``try-parse``: the same rule as a cast
-        from ``text`` (see ``semantics.type_table.parse_classification``).
-
-        *target_type* is the caller's already-resolved ``T`` (or ``None``, which
-        raises *missing_hint*). Checks the argument as ``text``, classifies and
-        rejects the conversion the same way ``as``/``as?`` would, and records it
-        into ``cast_specs`` under ``node.node_id`` for the lowerer to read.
-        """
-        if target_type is None:
-            raise AglTypeError(missing_hint, span=node.span)
-        arg, _options = self._bind_declared(node, name, self._declared_signature(node))
-        arg_type = self._ctx._check_expr(arg, expected=TextType())
-        self._ctx._assert_assignable_from(arg_type, TextType(), arg.span, arg)
-        kind = parse_classification(target_type, self._ctx._env.type_table)
-        kind = self._ctx._reject_conversion(TextType(), target_type, kind, node.span, exprs=(arg,))
-        self._register_declared_bound(node, name, target_type)
-        self._ctx._record_cast_spec(node.node_id, CastSpec(target_type=target_type, kind=kind))
-        return target_type
-
-    @staticmethod
-    def _try_parse_target_from_expected(
-        expected: Type | None, declared_result: Type, type_param: str
-    ) -> Type | None:
-        """Extract ``T`` from a ``Result[T, ValueParseError]`` expected type.
-
-        Matches *expected* against *declared_result* (``try-parse``'s own
-        declared ``Result[T, ValueParseError]`` return type, ``T`` still a
-        ``TypeVarType``) shape-for-shape, returning whatever *expected*
-        supplies in the slot *declared_result* has ``T`` in; ``None`` when the
-        shapes disagree. The ``Result`` nominal is matched by declaration
-        identity (``decl_id``), like every other nominal comparison in the
-        checker — never by name, which a same-named unrelated type could
-        satisfy. *declared_result* is ``try-parse``'s own declared signature,
-        so ``T`` is always present in it — its slot is looked up directly
-        rather than defended against being absent.
-        """
-        if (
-            not isinstance(expected, EnumType)
-            or not isinstance(declared_result, EnumType)
-            or expected.decl_id != declared_result.decl_id
-            or len(expected.type_args) != len(declared_result.type_args)
-        ):
-            return None
-        index = declared_result.type_args.index(TypeVarType(type_param))
-        return expected.type_args[index]
 
     # --- ask ---
 

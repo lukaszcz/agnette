@@ -466,8 +466,8 @@ render`). An explicit type argument coerces the argument, so
 not text), and `render::[json]("50%")` renders `"50\%"`.
 
 Other value built-ins: `copy` and `shallow-copy` ([Copying
-values](types.md#copying-values)); `parse` and `try-parse` ([Parsing
-values](types.md#parsing-values)).
+values](types.md#copying-values)). `parse` is a trait member and `try-parse`
+an ordinary function ([Parsing values](types.md#parsing-values)).
 
 ## `resource` and `resource-dir`
 

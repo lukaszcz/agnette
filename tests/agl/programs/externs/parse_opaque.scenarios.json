@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "types_without_data_are_read_by_their_instance",
+      "expect": {
+        "stdout": "a+\nPattern(source = \"b+\")\nResult::Err(error = ValueParseError(message = \"Cannot parse 'text' as 'Pattern': Extern 'compile' raised ValueError: not a pattern\", source-type = \"text\", target-type = \"Pattern\", raw = \"nonsense\"))\n[Point(x = 1), Point(x = 2)]\n[3, 4]\n[\"a\"]\n"
+      }
+    }
+  ]
+}

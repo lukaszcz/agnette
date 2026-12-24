@@ -1618,10 +1618,9 @@ class TestBuiltinCallClassification:
         assert r.builtin_calls[b_call.node_id] == BuiltinKind.PRINT
 
 
-class TestParseTryParseNonReservedClassification:
-    """``parse``/``try-parse`` are classified only once resolved as a builtin
-    def, never reserved in bare position — so a module's own ``parse`` (e.g.
-    ``std/json``'s) is never hijacked."""
+class TestParseIsAnOrdinaryName:
+    """``parse`` and ``try-parse`` are declarations of ``std/value``, never reserved: a module's
+    own ``parse`` wins, and an imported one collides with them like any other name."""
 
     def test_bare_parse_inside_a_module_declaring_its_own_resolves_locally(self) -> None:
         r = parse_and_resolve('def parse(value: text) -> text = value\nlet x = parse("hi")\nx')
@@ -1637,53 +1636,12 @@ class TestParseTryParseNonReservedClassification:
         assert not ref.is_builtin
         assert call.node_id not in r.builtin_calls
 
-    def test_use_std_json_bare_parse_is_ambiguous_with_prelude_not_silently_hijacked(
-        self,
-    ) -> None:
-        """``use std/json::*`` puts json's own ``parse`` in bare scope alongside
-        the prelude's ``std/value::parse``: a real ambiguity naming both, proof
-        that json's declaration is genuinely visible rather than shadowed by a
-        reserved bare-name override (which would resolve silently to
-        ``std/value::parse`` with no ambiguity at all)."""
+    def test_use_std_json_bare_parse_is_ambiguous_with_the_trait_member(self) -> None:
         err = reject_scope('import std/json\nuse std/json::*\nlet x = parse("{}")\nx')
         assert type(err) is AmbiguousQualificationError
         message = str(err)
         assert "std/json::parse" in message
-        assert "std/value::parse" in message
-
-    def test_qualified_json_parse_is_not_classified_as_value_parse(self) -> None:
-        r = parse_and_resolve('import std/json\nlet x = json::parse("{}")\nx')
-        let_node = next(item for item in r.program.body.items if isinstance(item, LetDecl))
-        call = let_node.value
-        assert isinstance(call, Call)
-        assert call.node_id not in r.builtin_calls
-
-    def test_qualified_value_parse_is_classified_as_parse(self) -> None:
-        r = parse_and_resolve('import std/value\nlet x = value::parse::[int]("1")\nx')
-        let_node = next(item for item in r.program.body.items if isinstance(item, LetDecl))
-        call = let_node.value
-        assert isinstance(call, Call)
-        assert r.builtin_calls[call.node_id] == BuiltinKind.PARSE
-
-    def test_bare_parse_with_no_local_declaration_resolves_to_std_value_parse(self) -> None:
-        r = parse_and_resolve('let x = parse::[int]("1")\nx')
-        let_node = r.program.body.items[0]
-        assert isinstance(let_node, LetDecl)
-        call = let_node.value
-        assert isinstance(call, Call)
-        assert isinstance(call.callee, VarRef)
-        assert r.resolution[call.callee.node_id].is_builtin
-        assert r.builtin_calls[call.node_id] == BuiltinKind.PARSE
-
-    def test_bare_try_parse_with_no_local_declaration_resolves_to_std_value_try_parse(
-        self,
-    ) -> None:
-        r = parse_and_resolve('let x = try-parse::[int]("1")\nx')
-        let_node = r.program.body.items[0]
-        assert isinstance(let_node, LetDecl)
-        call = let_node.value
-        assert isinstance(call, Call)
-        assert r.builtin_calls[call.node_id] == BuiltinKind.TRY_PARSE
+        assert "std/value::Parse::parse" in message
 
 
 # ---------------------------------------------------------------------------

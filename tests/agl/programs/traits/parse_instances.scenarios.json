@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "instances_read_first_and_data_falls_back",
+      "expect": {
+        "stdout": "Duration(seconds = 1800)\nDuration(seconds = 5)\nDuration(seconds = 120)\nDuration(seconds = 60)\nLevel::High\nLevel::Low\nCannot parse 'text' as 'Duration': Cannot parse 'text' as 'int': expected int, got the unquoted word 'soon'; expected constructor 'Duration', got 'soon'\nCannot parse 'text' as 'Level': Abort; 'Middle' does not name a member of enum 'Level' (Low, High)\nWhere(origin = \"program\")\nWhere(origin = \"argument\")\nWhere(origin = \"environment\")\nWhere(origin = \"config /etc/app\")\nWhere(origin = \"program\")\nDuration(seconds = 180)\nBox(value = Duration(seconds = 240))\nBox(value = 7)\nBox(value = 8)\nBox(value = Box(value = Level::Low))\nDuration(seconds = 6)\nDuration(seconds = 300)\nCannot parse 'text' as 'Box[int]': Cannot parse 'text' as 'int': expected int, got the unquoted word 'x'; unexpected character '@'\n5\nPoint(x = 4)\nPoint(x = 5)\nTag(value = 1)\nTag(value = 2)\nTag(value = 3)\n3\n9\nKeyed(keys = {8: 1})\nBox(value = ())\nResult::Ok(value = Box(value = ()))\nBox(value = ())\nCannot parse 'text' as 'Box[T]': Cannot parse 'text' as 'unit': expected '()'\nAgent::AgentCommand(command = \"claude -p\")\nResult::Err(error = ValueParseError(message = \"Cannot parse 'text' as 'Agent': cannot read 'claude -p' as an Agent value\", source-type = \"text\", target-type = \"Agent\", raw = \"claude -p\"))\n360s\n[420s]\nDuration(seconds = 9)\nDuration(seconds = 60)\nDuration(seconds = 10)\nLevel::High\n101\n101\n12\nDuration(seconds = 11)\n"
+      }
+    }
+  ]
+}

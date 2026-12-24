@@ -819,6 +819,9 @@ def from_yaml(target, source):
 - **`Complete` entries.** A [`Complete[T]`](traits.md#complete) entry likewise
   passes a function taking a prefix and returning the candidates as `completions`
   does.
+- **`Parse` entries.** A [`Parse[T]`](traits.md#parse) entry passes, likewise,
+  a function taking the text alone and returning the value `parse` reads from it
+  at the default origin, `Program`; a companion cannot pass another.
 - **Other entries.** `Eq` and `Hashable` entries pass nothing. An extern's
   constraint block may name only builtin traits, never a user trait.
 - **No source form.** There is no attribute to write and no AgL value for a

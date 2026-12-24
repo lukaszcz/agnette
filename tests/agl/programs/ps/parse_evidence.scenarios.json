@@ -1,0 +1,11 @@
+{
+  "scenarios": [
+    {
+      "name": "parse_evidence_survives_transfer",
+      "isolated": true,
+      "expect": {
+        "stdout": "7\nDuration(seconds = 120)\nDuration(seconds = 5)\nBox(value = Duration(seconds = 180))\nBox(value = Duration(seconds = 6))\n"
+      }
+    }
+  ]
+}
