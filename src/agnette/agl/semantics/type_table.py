@@ -3409,6 +3409,23 @@ def is_assignable_in(table: TypeTable, value_type: Type, target_type: Type) -> b
     return is_assignable(value_type, target_type) or _nominal_widens(table, value_type, target_type)
 
 
+_SCALAR_TYPES: tuple[Type, ...] = (BoolType(), IntType(), DecimalType(), TextType(), JsonType())
+
+
+def has_widening_sources(table: TypeTable, target_type: Type) -> bool:
+    """Return whether :func:`is_assignable_in` accepts types other than *target_type* itself.
+
+    The bottom type, assignable everywhere, is not counted.
+    """
+    if isinstance(target_type, EnumType):
+        return True
+    if isinstance(target_type, ExceptionType):
+        return bool(table.exception_children(target_type.decl_id))
+    return any(
+        is_assignable(source, target_type) for source in _SCALAR_TYPES if source != target_type
+    )
+
+
 def _nominal_widens(table: TypeTable, value_type: Type, target_type: Type) -> bool:
     """Return whether *value_type* widens to *target_type* as a member, sub-enum, or subtype."""
     if (

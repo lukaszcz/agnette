@@ -1,0 +1,45 @@
+# A recursive call whose result type is still being inferred does not fix it to a
+# constructor's argument type that other types widen to.
+enum Shape
+  | Circle(radius: decimal)
+  | Square(side: decimal)
+
+def to-decimal(n: int) =
+  if n == 0 => 1
+  else =>
+    let x: Option[decimal] = Some(to-decimal(n - 1))
+    print x
+    2
+
+def explicit(n: int) =
+  if n == 0 => 1
+  else =>
+    print(Some::[decimal](explicit(n - 1)))
+    2
+
+def to-enum(n: int) =
+  if n == 0 => Circle(1)
+  else =>
+    let x: Option[Shape] = Some(to-enum(n - 1))
+    print x
+    Circle(2)
+
+def to-exception(n: int) =
+  if n == 0 => Abort(message = "stop")
+  else =>
+    let x: Option[Exception] = Some(to-exception(n - 1))
+    case x of
+      | Some(value) => print value.message
+      | None => print "none"
+    Abort(message = "again")
+
+# Only `int` is an `int`, so the argument fixes the result type.
+def exact(n: int) =
+  let x: Option[int] = Some(exact(n - 1))
+  exact(n - 1)
+
+program def main() -> unit =
+  print(to-decimal(1))
+  print(explicit(1))
+  print(to-enum(1))
+  print(to-exception(1).message)

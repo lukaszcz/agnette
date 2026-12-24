@@ -128,6 +128,7 @@ from agnette.agl.semantics.type_table import (
     cast_classification,
     comparable_shape,
     decode_source_of,
+    has_widening_sources,
     is_assignable_in,
     is_extern_keyable,
     json_cast_hint,
@@ -3447,11 +3448,22 @@ class _Checker:
         A flexible slot or argument type is unified into the active inference region;
         a fully concrete position falls back to ordinary assignability. *named* says
         *subject* is a name rather than a description.
+
+        A candidate pass leaves a flexible argument of a constructor field unconstrained
+        when other types widen to the field's concrete type, as :meth:`_assert_assignable`
+        does.
         """
         argument_type = self._check_expr(arg_expr, expected=slot_type)
         if contains_inference_var(slot_type) or contains_inference_var(argument_type):
             engine = self._active_inference_engine()
             expected, got = engine.zonk(slot_type), engine.zonk(argument_type)
+            if (
+                role is ConstraintRole.CONSTRUCTOR_FIELD
+                and engine.candidate
+                and not contains_inference_var(expected)
+                and has_widening_sources(self._env.type_table, expected)
+            ):
+                return argument_type
             try:
                 engine.unify(
                     argument_type,

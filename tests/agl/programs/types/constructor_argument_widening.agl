@@ -19,12 +19,14 @@ let root: Option[decimal] = Some(0)
 
 var slot: Option[decimal] = None
 
+@param let bound: Option[decimal] = None
+
 def negated(option: Option[decimal] = Some(0)) -> text =
   case option of
     | None => "none"
     | Some(value) => "%{-value}"
 
-@config(main::limit = Some(0))
+@config(main::limit = Some(0), bound = Some(0))
 program def main(limit: Option[decimal] = None) -> unit =
   # A negated decimal zero keeps its sign, unlike a negated int zero.
   print(negated(root))
@@ -33,18 +35,19 @@ program def main(limit: Option[decimal] = None) -> unit =
   print(negated(Some(0)))
   print(negated())
   print(negated(limit))
+  print(negated(bound))
   let limits = Limits()
   print(negated(limits.low))
   print(negated((limits with high = Some(0)).high))
 
-  let both: Pair[decimal, json] = Pair(first = 1, second = "a")
-  let swapped: Pair[decimal, json] = Pair(second = "b", first = 2)
-  let other: Pair[json, decimal] = Pair(3, 4)
-  print(both.first + 0.5)
+  let both: Pair[decimal, json] = Pair(first = 0, second = "a")
+  let swapped: Pair[decimal, json] = Pair(second = "b", first = 0)
+  let other: Pair[json, decimal] = Pair(3, 0)
+  print "%{-both.first}"
   print both.second
-  print(swapped.first + 0.5)
+  print "%{-swapped.first}"
   print swapped.second
-  print(other.second + 0.5)
+  print "%{-other.second}"
 
   let nested: Option[Box[Option[decimal]]] = Some(Box(Some(0)))
   case nested of

@@ -1,0 +1,11 @@
+{
+  "scenarios": [
+    {
+      "name": "default",
+      "expect": {
+        "stdout": "Option::Some(value = 1)\n2\nOption::Some(value = 1)\n2\nOption::Some(value = Shape::Circle(radius = 1))\nShape::Circle(radius = 2)\nstop\nagain\n",
+        "calls": {}
+      }
+    }
+  ]
+}

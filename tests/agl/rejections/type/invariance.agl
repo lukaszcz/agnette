@@ -2,5 +2,6 @@ record Box[T]
   value: T
 
 program def main() -> unit =
-  let b: Box[text] = Box(value = 5)
+  let a: Box[int] = Box(1)
+  let b: Box[decimal] = a
   b
