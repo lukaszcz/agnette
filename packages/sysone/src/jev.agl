@@ -159,7 +159,7 @@ exception JevConnectionError extends JevError
 @doc("""
   A request that exceeded its timeout.
 
-  `timeout` is the duration reported by the SDK.
+  `timeout` is the duration the call gave, or else the one the SDK reports.
 """)
 exception JevTimeoutError extends JevError
   timeout: duration
@@ -247,7 +247,8 @@ def try-ask-noul(instructions: text, state: json = "", criteria: Option[NoulCrit
 
 @extern-name("ask_choice")
 @doc("""
-  Ask a choice question over the enum members of `C` and return the chosen member with probabilities.
+  Ask a choice question over the enum members of `C` and return the chosen member with
+  probabilities.
 
   Raises `JevTargetError` unless `C` is an enum with at least two fieldless members, or
   `JevResponseError` when the answer's labels do not match `C`. Other SDK failures raise `JevError`;
@@ -299,7 +300,8 @@ extern def ask-score[L]{Decodable[L]}(instructions: text, state: json = "",
   follow `system-one`.
 """)
 extern def ask[T]{Decodable[T]}(instructions: text, state: json = "",
-                                model: Option[text] = ::model, timeout: Option[duration] = ::timeout,
+                                model: Option[text] = ::model,
+                                timeout: Option[duration] = ::timeout,
                                 api-key: Option[text] = ::api-key,
                                 base-url: Option[text] = ::base-url,
                                 max-retries: int = ::max-retries,

@@ -340,7 +340,7 @@ def try-head(url: url, query: dict[text, text] = {}, headers: Headers = headers(
 # timeout, redirects, and TLS verification -- shared across calls. A method's
 # own parameters are request *content*: `query`, `headers` (merged over the
 # client's, call wins), `body`, and `receive`. Change policy for one call with
-# record update, e.g. `(api with timeout = Some("2m")).get(u)`. A relative
+# record update, e.g. `(api with timeout = Some(2 * minute)).get(u)`. A relative
 # `url` resolves against `base-url` per RFC 3986 (`std/url::join`): a base
 # path needs a trailing `/` and the target no leading `/` to be kept
 # (`/v1/` + `users` -> `/v1/users`; `/v1` + `users` -> `/users`); an absolute

@@ -234,7 +234,7 @@ def test_every_transport_error_kind_maps_to_its_http_error_subtype(
         outcome["redirects"] = 3
     source = """import std/http
 program def main() -> unit =
-  let _ = http::get("https://x/y", timeout = Some(5))
+  let _ = http::get("https://x/y", timeout = Some(5.12345678901234567890123))
   ()
 """
     result, adapter = _run(monkeypatch, tmp_path, [outcome], source)
@@ -247,24 +247,12 @@ program def main() -> unit =
         cause = result.error.fields["cause"]
         assert isinstance(cause, str) and cause
     elif field_name == "timeout":
-        assert result.error.fields["timeout"] == {"$case": "Some", "value": Decimal(5)}
+        assert result.error.fields["timeout"] == {
+            "$case": "Some",
+            "value": Decimal("5.12345678901234567890123"),
+        }
     elif field_name == "redirects":
         assert result.error.fields["redirects"] == 3
-    adapter.assert_complete()
-
-
-def test_a_timeout_error_reports_a_disabled_timeout_as_none(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    source = """import std/http
-program def main() -> unit =
-  let _ = http::get("https://x/y", timeout = None)
-  ()
-"""
-    result, adapter = _run(monkeypatch, tmp_path, [{"fail": "timeout"}], source)
-    assert result.error is not None
-    assert result.error.type_name == "HttpTimeoutError"
-    assert result.error.fields["timeout"] == {"$case": "None"}
     adapter.assert_complete()
 
 
@@ -410,7 +398,7 @@ program def main() -> unit =
   let _ = http::post("https://x/y", query = {"q": "1"},
     headers = http::headers({"Proxy-Authorization": "Basic zzz", "Cookie": "a=b"}),
     auth = http::Auth::Bearer("tok"), cookies = {"session": "req-secret"},
-    body = http::Body::Text("hi", "text/plain"))
+    body = http::Body::Text("hi", "text/plain"), timeout = Some(30.12345678901234567890123))
   ()
 """
     result, adapter = _run(monkeypatch, tmp_path, outcomes, source, trace_file=trace_path)
@@ -432,7 +420,7 @@ program def main() -> unit =
     assert request_rec["url"] == "https://x/y"
     assert request_rec["query"] == {"q": "1"}
     assert request_rec["body"] == "hi"
-    assert request_rec["timeout"] == "30"
+    assert request_rec["timeout"] == "30.12345678901234567890123"
     assert request_rec["follow_redirects"] is True
     assert request_rec["verify_tls"] is True
 

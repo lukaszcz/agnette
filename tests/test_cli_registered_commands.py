@@ -2433,7 +2433,7 @@ def _write_manifest_config_package(root: Path, config_toml: str) -> None:
         "program def main() -> unit =\n"
         "  print std/config::strict-json\n"
         "  print tools/logging::verbose\n"
-        '  print std/http::timeout.unwrap-or("none")\n',
+        "  print std/http::timeout\n",
         encoding="utf-8",
     )
     (root / MODULE_TREE_DIRNAME / "logging.agl").write_text(
@@ -2557,15 +2557,17 @@ def test_manifest_same_tier_conflicting_spellings_error(
     """One manifest table setting both a param's leaf-alias spellings conflicts, not picks."""
     home = tmp_path / "home"
     root = tmp_path / "tools"
-    _write_manifest_config_package(
-        root, '[config.devel.review]\nverbose = true\n"logging.verbose" = false\n'
-    )
-    install_directory(root, home=home)
     monkeypatch.setenv("HOME", str(home))
+    one_spelling = "[config.devel.review]\nverbose = true\n"
+    _write_manifest_config_package(root, one_spelling)
+    install_directory(root, home=home, editable=True)
+    assert invoke(CliRunner(), ["devel", "review"]).exit_code == 0
 
+    _write_manifest_config_package(root, one_spelling + '"logging.verbose" = false\n')
     result = invoke(CliRunner(), ["devel", "review"])
 
     assert result.exit_code == 1
+    assert "logging.verbose" in result.output
 
 
 def test_manifest_engine_key_conflict_across_two_command_groups_errors_cleanly(

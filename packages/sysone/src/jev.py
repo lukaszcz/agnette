@@ -330,11 +330,17 @@ def _jev_error(
     )
 
 
-def _failure(error: TypeSafeError) -> AglException:
-    """*error* as its traced AgL exception."""
+def _failure(error: TypeSafeError, timeout: Decimal | None) -> AglException:
+    """*error* as its traced AgL exception.
+
+    A *timeout* the call gave is reported as given, not as the SDK's ``float``.
+    """
     name, fields = next((name, fields) for cls, name, fields in _ERRORS if isinstance(error, cls))
     request_id = error.request_id if isinstance(error, TypeSafeAPIError) else None
-    return _jev_error(name, str(error), request_id, fields(error))
+    own = fields(error)
+    if timeout is not None and "timeout" in own:
+        own["timeout"] = timeout
+    return _jev_error(name, str(error), request_id, own)
 
 
 # --- Requests --------------------------------------------------------------
@@ -351,7 +357,8 @@ def _send(
 ) -> SystemOneResponse:
     """Ask wire *questions* about the AgL json *state*; the rest are the extern's settings."""
     model_name = _unwrap(model)
-    seconds = _timeout_seconds(_unwrap(timeout))
+    given = _unwrap(timeout)
+    seconds = _timeout_seconds(given)
     if max_retries < 0:
         raise AglException(
             RangeError(message=f"Max retries must be non-negative, got {max_retries}")
@@ -366,7 +373,7 @@ def _send(
             wire_state, questions, model=model_name, timeout=seconds
         )
     except TypeSafeError as error:
-        raise _failure(error) from error
+        raise _failure(error, given) from error
     runtime.trace(
         "jev_response",
         {

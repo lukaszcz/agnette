@@ -880,12 +880,21 @@ def test_a_request_without_a_response_raises_its_jev_error(
     mount.transport.assert_complete()
 
 
-def test_a_timeout_error_reports_the_request_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    body = _BILLING_CALL + "let _ = jev::system-one(null, billing, timeout = Some(120))\n"
+@pytest.mark.parametrize(
+    ("argument", "seconds"),
+    (
+        (", timeout = Some(120.12345678901234567890123)", "120.12345678901234567890123"),
+        ("", "10.0"),
+    ),
+)
+def test_a_timeout_error_reports_the_request_timeout(
+    monkeypatch: pytest.MonkeyPatch, argument: str, seconds: str
+) -> None:
+    body = _BILLING_CALL + f"let _ = jev::system-one(null, billing{argument})\n"
     result, _ = _run_jev(monkeypatch, [{"fail": "timeout"}], body)
 
     assert result.error is not None
-    assert result.error.fields["timeout"] == Decimal(120)
+    assert str(result.error.fields["timeout"]) == seconds
 
 
 @pytest.mark.parametrize(
