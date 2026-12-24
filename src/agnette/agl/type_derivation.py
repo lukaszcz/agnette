@@ -117,6 +117,7 @@ from agnette.agl.ir.type_terms import (
     canonicalize_data_term,
     member_term,
     render_term,
+    share_display,
     substitute_params,
 )
 from agnette.util.decimal import JSON_NUMBER_TEXT_PATTERN
@@ -290,15 +291,14 @@ def derive_type_tree(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -
 def derive_descriptor(
     term: TypeTerm,
     shapes: Mapping[NominalId, NominalShape],
-    display: TypeTerm | None = None,
+    display: TypeTerm,
 ) -> TypeDescriptor:
-    """Derive the descriptor of the closed type *term*, spelled as *display*, by default itself.
+    """Derive the descriptor of the closed type *term*, spelled as *display*.
 
     Raises :class:`NoWireFormError` when *term* mentions ``unit`` in a wire position.
     ``unit`` itself is a descriptor without a wire form or decode recipe.
     """
-    # An equal display shares the term object, which persisted artifacts then store once.
-    display = term if display is None or display == term else display
+    display = share_display(term, display)
     label = render_term(display, shapes)
     if isinstance(term, UnitTerm):
         return TypeDescriptor(

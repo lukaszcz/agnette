@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import pickle
+import sys
 from collections.abc import Callable
+from dataclasses import replace
 from itertools import permutations
 from typing import get_args
 
@@ -456,3 +458,22 @@ class TestCyclicAliasArguments:
 
         expected = _aliased(ArrayType(TEXT), _ref("L", TEXT))
         assert same_identity(engine.zonk(variable), expected)
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [TextType(), ArrayType(_aliased(TextType(), _ref("path")))],
+    ids=["alias-free", "aliased"],
+)
+def test_keying_freshly_built_types_retains_none_of_them(arg: Type) -> None:
+    pool = TypePool()
+
+    def build() -> RecordType:
+        return RecordType("Box", type_args=(replace(arg),), decl_id=1)
+
+    key = pool.exact_key(build())
+    for _ in range(3):
+        typ = build()
+        held = sys.getrefcount(typ)
+        assert pool.exact_key(typ) == key
+        assert sys.getrefcount(typ) == held

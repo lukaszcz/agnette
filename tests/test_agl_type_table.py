@@ -22,6 +22,8 @@ from agnette.agl.ir.reserved_nominals import (
     RESERVED_NOMINAL_NAMES,
     reserved_nominal_id,
 )
+from agnette.agl.matchcompile.diagnostics import OpenComplementWitness, open_remainders
+from agnette.agl.matchcompile.model import NominalConstructor, field_bearing_constructor_sort_key
 from agnette.agl.modules.ids import ENTRY_ID, RESERVED_ID, ModuleId
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import UnknownQualifierError
@@ -37,6 +39,7 @@ from agnette.agl.semantics.type_table import (
     BadDictKeyField,
     BadKeyArgument,
     DataProperty,
+    DeclKey,
     JsonRepresentationCulprit,
     MethodDef,
     NonDataField,
@@ -6615,3 +6618,26 @@ def test_a_forked_or_persisted_table_keeps_instantiations_apart(
 
 def test_expanded_spelling_leaves_aliases_out() -> None:
     assert expanded_spelling(ArrayType(_PATH_TEXT, aliases=_PATH)) == "array[text]"
+
+
+def test_matching_orders_constructors_ignoring_aliases() -> None:
+    keys = [
+        field_bearing_constructor_sort_key(
+            NominalConstructor(RecordType("Box", type_args=(arg,), decl_id=1), ())
+        )
+        for arg in (_PATH_TEXT, TextType())
+    ]
+
+    assert keys[0] == keys[1]
+
+
+def test_an_open_remainder_is_described_ignoring_aliases() -> None:
+    def never(constructor: DeclKey, case_node_id: int) -> str | None:
+        raise AssertionError("an open remainder names no constructor")
+
+    notes = [
+        open_remainders(OpenComplementWitness(subject, ()), never)
+        for subject in (ArrayType(_PATH_TEXT, aliases=_PATH), ArrayType(TextType()))
+    ]
+
+    assert notes[0] == notes[1]

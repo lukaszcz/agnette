@@ -58,6 +58,7 @@ import enum as _enum
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from itertools import count, starmap
 from operator import is_
 from threading import Lock
@@ -828,6 +829,14 @@ def map_type_parts(t: Type, f: Callable[[Type], Type]) -> Type:
     return result
 
 
+def _has_aliases(t: Type) -> bool:
+    """Whether any part of *t* carries an alias.
+
+    Unfolds shared parts like hashing *t*, which an alias-free cache key costs anyway.
+    """
+    return bool(t.aliases) or any(map(_has_aliases, type_children(t)))
+
+
 class _BottomUp:
     """Apply *step* bottom-up to every node, alias arguments included, each distinct object once.
 
@@ -863,11 +872,18 @@ class TypePool:
         self._by_id: dict[int, tuple[Type, Type]] = {}
 
     def intern(self, t: Type) -> Type:
-        known = self._by_id.get(id(t))
+        return self._intern(t, self._by_id)
+
+    def _intern(self, t: Type, memo: dict[int, tuple[Type, Type]]) -> Type:
+        """Intern *t*, remembering each input node by identity in *memo*."""
+        known = self._by_id.get(id(t)) or memo.get(id(t))
         if known is not None:
             return known[1]
-        children = tuple(self.intern(child) for child in type_children(t))
-        refs = tuple(_map_ref(ref, self.intern) for ref in t.aliases) if t.aliases else ()
+        children = tuple(self._intern(child, memo) for child in type_children(t))
+        refs: tuple[AliasRef, ...] = ()
+        if t.aliases:
+            of = partial(self._intern, memo=memo)
+            refs = tuple(_map_ref(ref, of) for ref in t.aliases)
         # Shallow keys hash the node's shape and the identities of its canonical parts.
         blank = replace_type_children(t, tuple(UnitType() for _ in children))
         shape = (
@@ -882,7 +898,7 @@ class TypePool:
             interned = with_aliases(replace_type_children(t, children), refs)
             self._by_shape[shape] = interned
             self._by_id[id(interned)] = (interned, interned)
-        self._by_id[id(t)] = (t, interned)
+        memo[id(t)] = (t, interned)
         return interned
 
     def identity(self, interned: Type) -> InternedTypeId:
@@ -891,12 +907,10 @@ class TypePool:
     def exact_key[T: Type](self, t: T) -> T | InternedTypeId:
         """Return a key equal for types alike in structure and aliases.
 
-        An alias-free type is its own key, and is not retained by the pool.
+        An alias-free type is its own key. The pool retains only canonical nodes, never *t*.
         """
-        if not t.aliases and not type_children(t):
-            return t
-        if any(node.aliases for node in iter_distinct_types(t)):
-            return self.identity(self.intern(t))
+        if _has_aliases(t):
+            return self.identity(self._intern(t, {}))
         return t
 
 

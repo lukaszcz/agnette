@@ -26,7 +26,7 @@ from agnette.agl.ir.contracts import TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, Location
 from agnette.agl.ir.nodes import IrComposeDescriptor, IrExpr, IrTypeDescriptor
 from agnette.agl.ir.program import DescriptorTables
-from agnette.agl.ir.type_terms import DescriptorTemplate, TypeTerm
+from agnette.agl.ir.type_terms import DescriptorTemplate, TypeTerm, share_display
 from agnette.agl.ir.validate import InvalidIrError
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.shapes import ShapeBuilder
@@ -55,17 +55,14 @@ class DescriptorKind(Enum):
     TEMPLATE = "template"
 
 
-def descriptor_id(
-    kind: DescriptorKind, term: TypeTerm, display: TypeTerm | None = None
-) -> DescriptorId:
-    """Return the handle of the *kind* entry of *term* spelled as *display*, by default itself.
+def descriptor_id(kind: DescriptorKind, term: TypeTerm, display: TypeTerm) -> DescriptorId:
+    """Return the handle of the *kind* entry of *term* spelled as *display*.
 
     A descriptor or template is a function of those two terms and the nominal shapes, so
     they address it: independently lowered modules, and cached artifacts, agree on the id of
     one type with no derivation. ``repr`` of a term is deterministic across processes.
     """
-    key = (kind, term, term if display is None else display)
-    return DescriptorId(hashlib.sha256(repr(key).encode()).hexdigest()[:24])
+    return DescriptorId(hashlib.sha256(repr((kind, term, display)).encode()).hexdigest()[:24])
 
 
 def merge_table[K, V](table: MutableMapping[K, V], entries: Mapping[K, V]) -> None:
@@ -164,7 +161,7 @@ class DescriptorRegistry:
         if cached is None:
             leaves: dict[str, int] = {}
             term = self._builder.term(target, leaves)
-            display = self._builder.display_term(target, leaves)
+            display = share_display(term, self._builder.display_term(target, leaves))
             key = descriptor_id(DescriptorKind.TEMPLATE, term, display)
             self._register(
                 key,

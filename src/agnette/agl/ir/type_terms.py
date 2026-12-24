@@ -56,6 +56,7 @@ __all__ = [
     "render_term",
     "shape_nominals",
     "shape_terms",
+    "share_display",
     "substitute_params",
     "term_children",
 ]
@@ -322,6 +323,11 @@ class DescriptorTemplate:
 # ---------------------------------------------------------------------------
 # Operations
 # ---------------------------------------------------------------------------
+
+
+def share_display(term: TypeTerm, display: TypeTerm) -> TypeTerm:
+    """Return *display*, as the object *term* if equal, which persisted artifacts store once."""
+    return term if display == term else display
 
 
 def canonicalize_data_term(

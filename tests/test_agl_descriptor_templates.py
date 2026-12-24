@@ -720,7 +720,7 @@ def test_array_of_non_wire_type_has_no_wire_form(element: Type) -> None:
     assert render_term(term, {}) == repr(array)
     assert render_term(ArrayTerm(ParamTerm(0)), {}) == "array[$0]"
     with pytest.raises(NoWireFormError):
-        derive_descriptor(term, {})
+        derive_descriptor(term, {}, term)
 
 
 def test_shallow_validation_does_not_consult_the_template_table() -> None:

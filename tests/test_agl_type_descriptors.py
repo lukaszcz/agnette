@@ -535,7 +535,6 @@ def test_modules_share_a_nominal_type_descriptor(tmp_path: Path) -> None:
 
 def test_descriptor_ids_distinguish_closed_descriptors_from_templates() -> None:
     term = ArrayTerm(ParamTerm(0))
-    assert descriptor_id(DescriptorKind.TEMPLATE, term) != descriptor_id(
-        DescriptorKind.CLOSED, term
-    )
-    assert descriptor_id(DescriptorKind.CLOSED, term) == descriptor_id(DescriptorKind.CLOSED, term)
+    closed = descriptor_id(DescriptorKind.CLOSED, term, term)
+    assert descriptor_id(DescriptorKind.TEMPLATE, term, term) != closed
+    assert descriptor_id(DescriptorKind.CLOSED, term, term) == closed
