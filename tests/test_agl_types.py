@@ -77,13 +77,13 @@ _EMPTY_TABLE = create_seeded_type_table()
 @pytest.fixture
 def inference_scans(monkeypatch: pytest.MonkeyPatch) -> list[Type]:
     scans: list[Type] = []
-    original = types_module.iter_type
+    original = types_module.iter_type_with_alias_args
 
     def counted(typ: Type) -> Iterator[Type]:
         scans.append(typ)
         return original(typ)
 
-    monkeypatch.setattr(types_module, "iter_type", counted)
+    monkeypatch.setattr(types_module, "iter_type_with_alias_args", counted)
     return scans
 
 

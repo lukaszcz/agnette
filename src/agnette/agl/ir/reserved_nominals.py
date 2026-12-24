@@ -10,12 +10,14 @@ every such name so a handle naming one is never left without an identity to
 carry.
 
 It also fixes :data:`NO_DECL_ID`, the value a handle carries when no
-declaration identity is attached to it at all, and the identities of the
-builtin traits (``Eq``, ``Hashable``, ``Decodable``), which every table seeds
-with one definition each. The ranges are disjoint by construction: an
-AST node id is non-negative, ``NO_DECL_ID`` is ``-1``, every reserved nominal
-identity is ``-2`` or below, and the reserved trait identities sit below both
-nominal ranges (including :data:`RESERVED_ENUM_MEMBER_IDS`).
+declaration identity is attached to it at all, the identities of the builtin
+aliases, and those of the builtin traits (``Eq``, ``Hashable``,
+``Decodable``), which every table seeds with one definition each. The ranges
+are disjoint by construction: an AST node id is non-negative, ``NO_DECL_ID``
+is ``-1``, every reserved nominal identity is ``-2`` or below, reserved alias
+identities are ``-2000`` downward, below both nominal ranges (including
+:data:`RESERVED_ENUM_MEMBER_IDS`), and reserved trait identities are ``-3000``
+downward.
 
 This module holds only that data and its lookup, so ``semantics/`` (the typed
 nominal-handle model) and the passes above it can depend on it without a
@@ -46,6 +48,7 @@ from agnette.agl.builtin_traits import BuiltinTrait
 __all__ = [
     "AGENT_SANDBOX_MEMBERS",
     "NO_DECL_ID",
+    "RESERVED_ALIAS_IDS",
     "RESERVED_NOMINAL_NAMES",
     "RESERVED_NOMINAL_IDS",
     "RESERVED_ENUM_MEMBER_IDS",
@@ -161,6 +164,11 @@ RESERVED_ENUM_MEMBER_IDS: Mapping[tuple[str, str], int] = types.MappingProxyType
         # rather than minting a fresh member id.
         ("AgentSandbox", "Sandbox"): RESERVED_NOMINAL_IDS["Sandbox"],
     }
+)
+
+#: Declaration identity of each builtin alias (mirrors semantics.types.BUILTIN_ALIAS_TARGETS).
+RESERVED_ALIAS_IDS: Mapping[str, int] = types.MappingProxyType(
+    {name: -2000 - index for index, name in enumerate(("path",))}
 )
 
 #: Declaration identity of each builtin trait's one ``TraitDef``, in enum order.

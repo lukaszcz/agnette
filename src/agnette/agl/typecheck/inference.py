@@ -29,10 +29,12 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     contains_inference_var,
-    iter_type,
-    replace_type_children,
+    iter_type_with_alias_args,
+    map_type_parts,
+    prepend_aliases,
     substitute,
     type_children,
+    with_aliases,
 )
 from agnette.agl.syntax.spans import SourceSpan
 
@@ -219,21 +221,18 @@ class InferenceEngine:
         """Recursively replace flexible links with their final known solutions.
 
         Only a flexible variable is replaced wholesale, so a function or nominal
-        keeps its kind.
+        keeps its kind. The solution is reached through the variable's aliases.
         """
-        if isinstance(typ, InferenceVarType):
-            root = self._find(typ)
-            solution = self._solution.get(root)
-            if solution is None:
-                return root
-            zonked = self.zonk(solution)
-            self._solution[root] = zonked
-            return zonked
-        children = type_children(typ)
-        zonked_children = tuple(self.zonk(child) for child in children)
-        if all(new is old for new, old in zip(zonked_children, children, strict=True)):
-            return typ
-        return replace_type_children(typ, zonked_children)
+        parts = map_type_parts(typ, self.zonk)
+        if not isinstance(parts, InferenceVarType):
+            return parts
+        root = self._find(parts)
+        solution = self._solution.get(root)
+        if solution is None:
+            return prepend_aliases(root, parts.aliases)
+        zonked = self.zonk(solution)
+        self._solution[root] = zonked
+        return prepend_aliases(zonked, parts.aliases)
 
     def is_solved(self, variable: InferenceVarType) -> bool:
         """Return whether ``variable`` has a fully resolved final solution."""
@@ -266,6 +265,7 @@ class InferenceEngine:
         one offering evidence, else the first: its diagnostic then suggests explicit evidence.
         """
         self._find(variable)
+        variable = with_aliases(variable, ())
         if origin.evidence_entries or variable not in self._requirements:
             self._requirements[variable] = origin
 
@@ -639,5 +639,7 @@ class InferenceEngine:
 
     def _unresolved_variables(self, typ: Type) -> frozenset[InferenceVarType]:
         return frozenset(
-            node for node in iter_type(self.zonk(typ)) if isinstance(node, InferenceVarType)
+            node
+            for node in iter_type_with_alias_args(self.zonk(typ))
+            if isinstance(node, InferenceVarType)
         )

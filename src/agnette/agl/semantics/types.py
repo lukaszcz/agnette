@@ -2,7 +2,9 @@
 
 These are *resolved* nominal types distinct from the syntactic ``TypeExpr``
 hierarchy in ``agnette.agl.syntax.types``.  Aliases are resolved transparently
-to their target — ``TypeAlias`` nodes never appear here.
+to their target — ``TypeAlias`` nodes never appear here; a type records the aliases
+it was reached through in ``aliases`` (:class:`AliasRef`, outermost first), which
+equality and hashing ignore. :func:`same_identity` and :func:`convertible` compare them.
 
 Type hierarchy
 --------------
@@ -83,7 +85,28 @@ def _primitive_hash(self: object) -> int:
 
 
 @dataclass(frozen=True, slots=True)
-class TextType:
+class AliasRef:
+    """One alias a type was reached through: its declaration and type arguments.
+
+    ``module_id`` is the declaring module, also for a builtin alias.
+    """
+
+    name: str
+    module_id: ModuleId
+    scope_path: tuple[str, ...]
+    decl_id: int
+    type_args: tuple[Type, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _Aliased:
+    """What every type variant carries: its aliases, outermost first, ignored by equality."""
+
+    aliases: tuple[AliasRef, ...] = field(default=(), compare=False, kw_only=True)
+
+
+@dataclass(frozen=True, slots=True)
+class TextType(_Aliased):
     """The ``text`` built-in type."""
 
     __hash__ = _primitive_hash
@@ -97,7 +120,7 @@ class TextType:
 
 
 @dataclass(frozen=True, slots=True)
-class JsonType:
+class JsonType(_Aliased):
     """The ``json`` built-in type (any JSON value)."""
 
     __hash__ = _primitive_hash
@@ -111,7 +134,7 @@ class JsonType:
 
 
 @dataclass(frozen=True, slots=True)
-class BoolType:
+class BoolType(_Aliased):
     """The ``bool`` built-in type."""
 
     __hash__ = _primitive_hash
@@ -125,7 +148,7 @@ class BoolType:
 
 
 @dataclass(frozen=True, slots=True)
-class IntType:
+class IntType(_Aliased):
     """The ``int`` built-in type."""
 
     __hash__ = _primitive_hash
@@ -139,7 +162,7 @@ class IntType:
 
 
 @dataclass(frozen=True, slots=True)
-class DecimalType:
+class DecimalType(_Aliased):
     """The ``decimal`` built-in type (exact fixed-point)."""
 
     __hash__ = _primitive_hash
@@ -158,7 +181,7 @@ class DecimalType:
 
 
 @dataclass(frozen=True, slots=True)
-class ArrayType:
+class ArrayType(_Aliased):
     """``array[T]`` — a homogeneous array."""
 
     elem: Type
@@ -172,7 +195,7 @@ class ArrayType:
 
 
 @dataclass(frozen=True, slots=True)
-class DictType:
+class DictType(_Aliased):
     """``dict[K, V]``, well-formed for any key type; hashing operations require ``Hashable[K]``."""
 
     key: Type
@@ -192,7 +215,7 @@ class DictType:
 
 
 @dataclass(frozen=True, slots=True)
-class RecordType:
+class RecordType(_Aliased):
     """A ``record`` nominal type handle.
 
     A ``RecordType`` carries no field data — it is a lightweight handle whose
@@ -231,7 +254,7 @@ class RecordType:
 
 
 @dataclass(frozen=True, slots=True)
-class EnumType:
+class EnumType(_Aliased):
     """An ``enum`` nominal type handle.
 
     An ``EnumType`` carries no variant data — it is a lightweight handle
@@ -270,7 +293,7 @@ class EnumType:
 
 
 @dataclass(frozen=True, slots=True)
-class ExceptionType:
+class ExceptionType(_Aliased):
     """An exception nominal type handle.
 
     An ``ExceptionType`` carries no field data — it is a lightweight handle
@@ -312,7 +335,7 @@ class ExceptionType:
 
 
 @dataclass(frozen=True, slots=True)
-class TraitType:
+class TraitType(_Aliased):
     """A trait application handle, ``Trait[args]``.
 
     Like the nominal handles above, it carries no shape: its identity is the
@@ -346,7 +369,7 @@ class TraitType:
 
 
 @dataclass(frozen=True, slots=True)
-class UnitType:
+class UnitType(_Aliased):
     """The ``unit`` type — has a single value written ``()``.
 
     Side-effecting expressions (``print``, ``:=``, ``if`` with no ``else``,
@@ -364,7 +387,7 @@ class UnitType:
 
 
 @dataclass(frozen=True, slots=True)
-class FunctionType:
+class FunctionType(_Aliased):
     """A first-class function value type.
 
     Positional only — named and optional argument information is erased from
@@ -392,7 +415,7 @@ class FunctionType:
 
 
 @dataclass(frozen=True, slots=True)
-class BottomType:
+class BottomType(_Aliased):
     """Internal bottom type for ``raise`` expressions.
 
     Assignable to ANY target; nothing is assignable to it except itself.
@@ -416,7 +439,7 @@ METHOD_TYPE_SLOT_PREFIX = "__method_type_slot_"
 
 
 @dataclass(frozen=True, slots=True)
-class TypeVarType:
+class TypeVarType(_Aliased):
     """A rigid type variable bound by an enclosing generic declaration.
 
     ``TypeVarType`` is used during type resolution and type checking of
@@ -449,14 +472,14 @@ _inference_var_ids = count()
 
 
 @dataclass(frozen=True, slots=True)
-class InferenceVarType:
+class InferenceVarType(_Aliased):
     """An internal flexible type variable identified by a fresh solver id.
 
     Unlike rigid :class:`TypeVarType`, it is never emitted from checking. A
     diagnostic spells it :data:`ELIDED`: a part not known yet.
     """
 
-    _id: int = field(default_factory=lambda: next(_inference_var_ids), init=False, repr=False)
+    _id: int = field(default_factory=lambda: next(_inference_var_ids), kw_only=True, repr=False)
 
     @property
     def kind(self) -> str:
@@ -689,6 +712,16 @@ def iter_type(t: Type) -> Iterator[Type]:
         yield from iter_type(child)
 
 
+def iter_type_with_alias_args(t: Type) -> Iterator[Type]:
+    """Like :func:`iter_type`, also entering the type arguments of every alias."""
+    yield t
+    for child in type_children(t):
+        yield from iter_type_with_alias_args(child)
+    for ref in t.aliases:
+        for arg in ref.type_args:
+            yield from iter_type_with_alias_args(arg)
+
+
 def iter_distinct_types(t: Type) -> Iterator[Type]:
     """Yield *t* and every nested structural type, each distinct object once.
 
@@ -712,14 +745,14 @@ def iter_nominal_types(t: Type) -> Iterator[RecordType | EnumType | ExceptionTyp
 
 
 def replace_type_children(t: Type, children: tuple[Type, ...]) -> Type:
-    """Return *t* rebuilt with its direct structural *children*."""
+    """Return *t* rebuilt with its direct structural *children*, keeping its aliases."""
     match t:
         case ArrayType():
-            return ArrayType(children[0])
+            return ArrayType(children[0], aliases=t.aliases)
         case DictType():
-            return DictType(children[0], children[1])
+            return DictType(children[0], children[1], aliases=t.aliases)
         case FunctionType(params=params):
-            return FunctionType(params=children[: len(params)], result=children[-1])
+            return FunctionType(children[: len(params)], children[-1], aliases=t.aliases)
         case RecordType(name=name, module_id=module_id, scope_path=scope_path, decl_id=decl_id):
             return RecordType(
                 name=name,
@@ -727,6 +760,7 @@ def replace_type_children(t: Type, children: tuple[Type, ...]) -> Type:
                 module_id=module_id,
                 scope_path=scope_path,
                 decl_id=decl_id,
+                aliases=t.aliases,
             )
         case EnumType(name=name, module_id=module_id, scope_path=scope_path, decl_id=decl_id):
             return EnumType(
@@ -735,6 +769,7 @@ def replace_type_children(t: Type, children: tuple[Type, ...]) -> Type:
                 module_id=module_id,
                 scope_path=scope_path,
                 decl_id=decl_id,
+                aliases=t.aliases,
             )
         case TraitType(name=name, module_id=module_id, scope_path=scope_path, decl_id=decl_id):
             return TraitType(
@@ -743,6 +778,7 @@ def replace_type_children(t: Type, children: tuple[Type, ...]) -> Type:
                 module_id=module_id,
                 scope_path=scope_path,
                 decl_id=decl_id,
+                aliases=t.aliases,
             )
         case (
             TextType()
@@ -761,6 +797,40 @@ def replace_type_children(t: Type, children: tuple[Type, ...]) -> Type:
             assert_never(unreachable)
 
 
+def with_aliases[T: Type](t: T, aliases: tuple[AliasRef, ...]) -> T:
+    """Return *t* carrying exactly *aliases*; an inference variable keeps its identity."""
+    return replace(t, aliases=aliases)
+
+
+def prepend_aliases[T: Type](t: T, outer: tuple[AliasRef, ...]) -> T:
+    """Return *t* reached through the *outer* aliases, ahead of its own."""
+    return with_aliases(t, outer + t.aliases) if outer else t
+
+
+def _map_ref(ref: AliasRef, f: Callable[[Type], Type]) -> AliasRef:
+    args = tuple(map(f, ref.type_args))
+    if all(new is old for new, old in zip(args, ref.type_args, strict=True)):
+        return ref
+    return replace(ref, type_args=args)
+
+
+def map_type_parts(t: Type, f: Callable[[Type], Type]) -> Type:
+    """Return *t* with *f* applied to its children and alias arguments, or *t* if unchanged.
+
+    ``map`` adds no frame, so a recursive *f* spends two per level of *t*.
+    """
+    children = type_children(t)
+    mapped = tuple(map(f, children))
+    result = t
+    if any(new is not old for new, old in zip(mapped, children, strict=True)):
+        result = replace_type_children(t, mapped)
+    if t.aliases:
+        refs = tuple(_map_ref(ref, f) for ref in t.aliases)
+        if any(new is not old for new, old in zip(refs, t.aliases, strict=True)):
+            result = with_aliases(result, refs)
+    return result
+
+
 @dataclass(frozen=True, slots=True)
 class InternedTypeId:
     """The identity of a type interned by a :class:`TypePool`."""
@@ -769,10 +839,10 @@ class InternedTypeId:
 
 
 class TypePool:
-    """Intern structurally equal types without unfolding shared subterms."""
+    """Intern types equal in structure and aliases without unfolding shared subterms."""
 
     def __init__(self) -> None:
-        self._by_shape: dict[tuple[Type, tuple[int, ...]], Type] = {}
+        self._by_shape: dict[tuple[Type, tuple[int, ...], tuple[object, ...]], Type] = {}
         # Retain each input so its id cannot be reused while it is in the pool.
         self._by_id: dict[int, tuple[Type, Type]] = {}
 
@@ -781,12 +851,20 @@ class TypePool:
         if known is not None:
             return known[1]
         children = tuple(self.intern(child) for child in type_children(t))
-        # Shallow keys hash the node's shape and its canonical children's identities.
+        refs = tuple(_map_ref(ref, self.intern) for ref in t.aliases)
+        # Shallow keys hash the node's shape and the identities of its canonical parts.
         blank = replace_type_children(t, tuple(UnitType() for _ in children))
-        shape = (blank, tuple(id(child) for child in children))
+        shape = (
+            blank,
+            tuple(id(child) for child in children),
+            tuple(
+                (_alias_declaration(ref), tuple(id(arg) for arg in ref.type_args)) for ref in refs
+            ),
+        )
         interned = self._by_shape.get(shape)
         if interned is None:
-            interned = self._by_shape[shape] = replace_type_children(t, children)
+            interned = with_aliases(replace_type_children(t, children), refs)
+            self._by_shape[shape] = interned
             self._by_id[id(interned)] = (interned, interned)
         self._by_id[id(t)] = (t, interned)
         return interned
@@ -796,9 +874,15 @@ class TypePool:
 
 
 def transform_type(t: Type, transform: Callable[[Type], Type]) -> Type:
-    """Recursively rebuild *t*, applying ``transform`` bottom-up to every node."""
-    children = tuple(transform_type(child, transform) for child in type_children(t))
-    return transform(replace_type_children(t, children))
+    """Recursively rebuild *t*, applying ``transform`` bottom-up to every node.
+
+    Alias arguments are transformed too.
+    """
+
+    def rebuild(node: Type) -> Type:
+        return transform(map_type_parts(node, rebuild))
+
+    return rebuild(t)
 
 
 def _reserved_or_absent(name: str) -> int:
@@ -933,6 +1017,93 @@ def is_assignable(value_type: Type, target_type: Type) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Alias identity
+# ---------------------------------------------------------------------------
+
+
+def _alias_declaration(ref: AliasRef) -> tuple[object, ...]:
+    return (ref.name, ref.module_id, ref.scope_path, ref.decl_id)
+
+
+def _chains_agree(left: Type, right: Type, *, exact: bool) -> bool:
+    """Whether the types are structurally equal and, at every position, one alias chain is a
+    suffix of the other (equals it, if *exact*).
+
+    Entries match if they name one declaration and their arguments agree the same way.
+    """
+    # Pairs already entered: any failure ends the whole walk, so revisits succeed.
+    entered: set[tuple[int, int]] = set()
+
+    def agree(a: Type, b: Type) -> bool:
+        if a is b or (id(a), id(b)) in entered:
+            return True
+        entered.add((id(a), id(b)))
+        pairs = child_pairs(a, b)
+        if pairs is None or (exact and len(a.aliases) != len(b.aliases)):
+            return False
+        for x, y in zip(reversed(a.aliases), reversed(b.aliases)):
+            if _alias_declaration(x) != _alias_declaration(y) or not all(
+                map(agree, x.type_args, y.type_args)
+            ):
+                return False
+        return all(agree(x, y) for x, y in pairs)
+
+    return agree(left, right)
+
+
+def same_identity(left: Type, right: Type) -> bool:
+    """Whether the types are structurally equal with equal aliases at every position."""
+    return _chains_agree(left, right, exact=True)
+
+
+def convertible(left: Type, right: Type) -> bool:
+    """Whether the types are structurally equal and, at every position, one is defined from
+    the other: chains are aligned from the target end and one is a suffix of the other."""
+    return _chains_agree(left, right, exact=False)
+
+
+def join_aliases(left: Type, right: Type) -> Type:
+    """Join two structurally equal types to their closest common ancestor.
+
+    Each position keeps the longest common chain suffix, joining the arguments of
+    matching entries: those naming one declaration with structurally equal arguments.
+    """
+    joined: dict[tuple[int, int], Type] = {}
+
+    def join(a: Type, b: Type) -> Type:
+        if a is b:
+            return a
+        known = joined.get((id(a), id(b)))
+        if known is None:
+            common: list[AliasRef] = []
+            for x, y in zip(reversed(a.aliases), reversed(b.aliases)):
+                if _alias_declaration(x) != _alias_declaration(y) or x.type_args != y.type_args:
+                    break
+                common.append(replace(x, type_args=tuple(map(join, x.type_args, y.type_args))))
+            children = tuple(map(join, type_children(a), type_children(b)))
+            known = with_aliases(replace_type_children(a, children), tuple(reversed(common)))
+            joined[id(a), id(b)] = known
+        return known
+
+    return join(left, right)
+
+
+def expand_aliases(t: Type) -> Type:
+    """Return *t* without aliases at any depth."""
+    expanded: dict[int, Type] = {}
+
+    def expand(node: Type) -> Type:
+        known = expanded.get(id(node))
+        if known is None:
+            children = tuple(map(expand, type_children(node)))
+            known = with_aliases(replace_type_children(node, children), ())
+            expanded[id(node)] = known
+        return known
+
+    return expand(t)
+
+
+# ---------------------------------------------------------------------------
 # Generic type helpers
 # ---------------------------------------------------------------------------
 
@@ -969,22 +1140,21 @@ def substitute(t: Type, subst: Mapping[str, Type]) -> Type:
     """Capture-free substitution of rigid ``TypeVarType`` names only.
 
     Only a type variable is replaced wholesale, so a function stays a function,
-    a record a record and a trait application a trait application. A subterm
-    shared in *t* is rewritten once and stays shared in the result.
+    a record a record and a trait application a trait application. The replacement
+    is reached through the variable's aliases, whose arguments are substituted too.
+    A subterm shared in *t* is rewritten once and stays shared in the result.
     """
     rewritten: dict[int, Type] = {}
 
     def replace_rigid(node: Type) -> Type:
-        if isinstance(node, TypeVarType):
-            return subst.get(node.name, node)
-        children = type_children(node)
-        if not children:
-            return node
         known = rewritten.get(id(node))
         if known is None:
-            known = rewritten[id(node)] = replace_type_children(
-                node, tuple(replace_rigid(child) for child in children)
-            )
+            known = map_type_parts(node, replace_rigid)
+            if isinstance(known, TypeVarType):
+                replacement = subst.get(known.name)
+                if replacement is not None:
+                    known = prepend_aliases(replacement, known.aliases)
+            rewritten[id(node)] = known
         return known
 
     return replace_rigid(t)
@@ -1014,18 +1184,22 @@ _INFERENCE_VARIABLE_CACHE_LOCK = Lock()
 
 
 def contains_inference_var(t: Type) -> bool:
-    """Reuse bounded scans of immutable types for solver-owned flexible variables."""
-    if type(t) in _INFERENCE_VARIABLE_LEAVES:
-        return isinstance(t, InferenceVarType)
-    if isinstance(t, (RecordType, EnumType)) and not t.type_args:
-        return False
+    """Reuse bounded scans of immutable types for solver-owned flexible variables.
+
+    Alias arguments are scanned too.
+    """
+    if not t.aliases:
+        if type(t) in _INFERENCE_VARIABLE_LEAVES:
+            return isinstance(t, InferenceVarType)
+        if isinstance(t, (RecordType, EnumType)) and not t.type_args:
+            return False
     key = id(t)
     with _INFERENCE_VARIABLE_CACHE_LOCK:
         cached = _INFERENCE_VARIABLE_CACHE.get(key)
         if cached is not None:
             _INFERENCE_VARIABLE_CACHE.move_to_end(key)
             return cached[1]
-        result = any(isinstance(node, InferenceVarType) for node in iter_type(t))
+        result = any(isinstance(node, InferenceVarType) for node in iter_type_with_alias_args(t))
         # Retaining the handle prevents identity reuse while its result is cached.
         _INFERENCE_VARIABLE_CACHE[key] = (t, result)
         if len(_INFERENCE_VARIABLE_CACHE) > 8192:

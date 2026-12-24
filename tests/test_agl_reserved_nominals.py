@@ -14,6 +14,7 @@ from agnette.agl import PipelineDriver
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.reserved_nominals import (
     NO_DECL_ID,
+    RESERVED_ALIAS_IDS,
     RESERVED_ENUM_MEMBER_IDS,
     RESERVED_NOMINAL_IDS,
     RESERVED_NOMINAL_NAMES,
@@ -31,6 +32,7 @@ from agnette.agl.semantics.type_table import (
     create_seeded_type_table,
 )
 from agnette.agl.semantics.types import (
+    BUILTIN_ALIAS_TARGETS,
     BUILTIN_EXCEPTION_NAMES,
     BUILTIN_EXCEPTIONS,
     BUILTIN_PRELUDE_TYPE_NAMES,
@@ -86,6 +88,20 @@ class TestReservedNominalCatalog:
         }
         assert len(set(trait_ids)) == len(trait_ids)
         assert not taken & set(trait_ids)
+
+    def test_alias_ids_cover_each_builtin_alias_and_are_disjoint_from_every_other_identity(
+        self,
+    ) -> None:
+        assert set(RESERVED_ALIAS_IDS) == set(BUILTIN_ALIAS_TARGETS)
+        alias_ids = list(RESERVED_ALIAS_IDS.values())
+        taken = {
+            NO_DECL_ID,
+            *RESERVED_NOMINAL_IDS.values(),
+            *RESERVED_ENUM_MEMBER_IDS.values(),
+            *RESERVED_TRAIT_IDS.values(),
+        }
+        assert len(set(alias_ids)) == len(alias_ids)
+        assert not taken & set(alias_ids)
 
     def test_reserved_nominal_id_matches_the_mapping(self) -> None:
         for name, value in RESERVED_NOMINAL_IDS.items():
