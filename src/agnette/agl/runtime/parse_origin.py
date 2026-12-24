@@ -1,0 +1,32 @@
+"""Construction of ``std/value::ParseOrigin`` values for host input."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+
+from agnette.agl.ir.builtin_nominals import BuiltinNominals
+from agnette.agl.semantics.values import RecordValue, TextValue, Value
+from agnette.core.origin import OriginKind
+
+_MEMBERS: Mapping[OriginKind, str] = {
+    OriginKind.ARGUMENT: "Argument",
+    OriginKind.ENVIRONMENT: "Environment",
+    OriginKind.CONFIG: "Config",
+}
+
+
+def parse_origin_value(
+    kind: OriginKind, config_dir: Path | None, *, nominals: BuiltinNominals
+) -> RecordValue:
+    """Build the ``ParseOrigin`` member of a host value of *kind*.
+
+    *config_dir* is the directory of the file that sets the value: required for
+    ``CONFIG``, ignored otherwise.
+    """
+    fields: dict[str, Value] = {}
+    if kind is OriginKind.CONFIG:
+        assert config_dir is not None
+        fields["dir"] = TextValue(str(config_dir))
+    nominal = nominals.resolve_member("ParseOrigin", _MEMBERS[kind])
+    return RecordValue(nominal=nominal, fields=fields)

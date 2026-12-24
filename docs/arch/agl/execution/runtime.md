@@ -52,7 +52,7 @@ A test runs under a `TestContext` (`runtime/test_context.py`), the policy `std/t
 ## Code Entry Points
 
 - `src/agnette/agl/runtime/agents.py`, `sessions.py`, `request.py`, `sandbox_values.py` — agent dispatch, sessions, requests, sandbox operands; `host_agents.py` — companion agent services.
-- `src/agnette/agl/runtime/arguments.py`, `param_resolution.py`, `value_decode.py`, `engine_config.py` — argument binding, host parameter ranking and decoding, host-value decoding, engine settings ([../hosting.md](../hosting.md)).
+- `src/agnette/agl/runtime/arguments.py`, `param_resolution.py`, `value_decode.py`, `engine_config.py` — argument binding, host parameter ranking and decoding, host-value decoding, engine settings ([../hosting.md](../hosting.md)); `parse_origin.py` — `ParseOrigin` values of host input.
 - `src/agnette/agl/runtime/codec.py`, `convert.py`, `render.py`, `serialize.py`, `descriptors.py`, `accepted_values.py`, `messages.py` — output parsing, conversion, rendering, JSON serialization, descriptor composition, the accepted-value cache, shared error wording.
 - `src/agnette/agl/runtime/trace.py`, `host_settings.py`, `types.py`, `option.py` — tracing, live settings, host types, `Option` construction.
 - `src/agnette/agl/runtime/processes.py`, `process_records.py`, `fork_participants.py`, `host_session.py` — processes, outcome records, fork participants, and shared service ownership.
