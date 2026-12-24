@@ -170,3 +170,26 @@ def test_a_completion_instance_entered_later_applies_to_later_calls() -> None:
 
     assert derived.value == ArrayValue([])
     assert custom.value == ArrayValue([TextValue("r")])
+
+
+def test_a_default_body_follows_the_needs_of_a_module_two_imports_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "mid.agl").write_text("import leaf::*\ndef mid[T](x: T) = leaf(x)\n")
+    (tmp_path / "top.agl").write_text(
+        "import mid::*\ntrait Named[T]\n  def name(self) -> text = mid(self)\n"
+    )
+    source = (
+        'import top::*\nrecord R\ninstance Show[R]\n  def show(self) = "r"\n'
+        "instance Named[R]\nprint(R().name())\n"
+    )
+    roots = agl_roots(tmp_path)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+    for body, expected in (('"x"', "x\n"), ("show(x)", "r\n"), ('"x"', "x\n")):
+        (tmp_path / "leaf.agl").write_text(f"def leaf[T](x: T) -> text = {body}\n")
+        artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
+        result = run_inline_code(runtime, source, roots=roots)
+        assert result.ok, result.diagnostics
+        assert capsys.readouterr().out == expected

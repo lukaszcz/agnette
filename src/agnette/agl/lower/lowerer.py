@@ -123,7 +123,6 @@ from agnette.agl.ir.nodes import (
     IrTemplateText,
     IrTemplateValue,
     IrTry,
-    IrTypeTerm,
     IrUpdateRecord,
     UseDefault,
 )
@@ -152,7 +151,6 @@ from agnette.agl.ir.program import (
     SymbolDescriptor,
 )
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
-from agnette.agl.ir.type_terms import OpaqueTerm
 from agnette.agl.lower.coercions import compile_coercion
 from agnette.agl.lower.conversions import (
     ConversionCastKind,
@@ -161,7 +159,11 @@ from agnette.agl.lower.conversions import (
     plan_conversion,
 )
 from agnette.agl.lower.descriptors import DescriptorRegistry
-from agnette.agl.lower.nominal_descriptors import nominal_descriptor, trait_slot_names
+from agnette.agl.lower.nominal_descriptors import (
+    implied_slot_name,
+    nominal_descriptor,
+    trait_slot_names,
+)
 from agnette.agl.matchcompile import (
     BoolConstructor,
     CompiledMatchSite,
@@ -204,7 +206,6 @@ from agnette.agl.semantics.evidence import (
     ImpliedEv,
     InstanceEv,
     ParseTargetEv,
-    RigidTermEv,
     TermEv,
     evidence_entries,
     evidence_reads,
@@ -212,6 +213,7 @@ from agnette.agl.semantics.evidence import (
     instance_decls,
     instance_terms,
     is_closed,
+    member_implied,
     renders_custom,
     takes_evidence,
     term_operands,
@@ -405,20 +407,24 @@ def lower_closed_show(
     table: TypeTable,
     symbol_of: Callable[[int], SymbolId],
     function_of: Callable[[int], FunctionId],
+    descriptors: DescriptorRegistry,
 ) -> IrExpr:
     """Lower closed ``Show`` evidence where no module is being lowered: at linking, and for a
     session's listings.
 
-    A contextual instance is built anew by its function.
+    A contextual instance, or one with hidden entries, is built anew by its function; the
+    type terms it takes publish their shapes through *descriptors*.
     """
     location = _HOST_CONSTANT_LOCATION
+    if isinstance(term, TermEv):
+        return descriptors.term_operand(term.type, {}, location)
     assert isinstance(term, InstanceEv | DerivedEv)
-    args = tuple(lower_closed_show(arg, table, symbol_of, function_of) for arg in term.args)
+    args = tuple(
+        lower_closed_show(arg, table, symbol_of, function_of, descriptors) for arg in term.args
+    )
     if isinstance(term, DerivedEv):
         return _derived_evidence(term, args, table, symbol_of, location)
-    instance = table.instance_declared_at(term.decl)
-    assert instance is not None
-    if not instance.context:
+    if not term.args:
         return IrLoad(location=location, symbol=symbol_of(term.decl))
     return IrDirectCall(location=location, function_id=function_of(term.decl), arguments=args)
 
@@ -699,10 +705,10 @@ class _OwnEvidence:
     """The evidence a polymorphic trait member's value takes ahead of its arguments.
 
     ``entries`` are the constraint-block entries it supplies, numbered as the checker's
-    givens are (``CheckedModule.member_evidence_bases``).
+    givens are (``CheckedModule.member_evidence_bases``), then its hidden entries.
     """
 
-    entries: tuple[int, ...]
+    entries: tuple[_EvidenceKey, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -898,6 +904,7 @@ class _Lowerer:
         resource_root: Path | None = None,
         *,
         has_std_env: bool = False,
+        implied: Mapping[int, tuple[ImpliedEv, ...]],
         stable_ids: bool = False,
         import_peers: frozenset[ModuleId] = frozenset(),
     ) -> None:
@@ -950,6 +957,11 @@ class _Lowerer:
         # The evidence parameters of the function being lowered.
         # A closure that uses one captures it like any other binding (``_compute_captures_for``).
         self._evidence_env: dict[_EvidenceKey, SymbolId] = {}
+        # The program's hidden evidence entries, by declaration id.
+        self._implied = implied
+        # In a trait's default body or dispatcher, the trait and the hidden evidence its
+        # values hold, read from the trait value (evidence entry 0).
+        self._slot_evidence: tuple[NominalId, frozenset[ImpliedEv]] | None = None
         # Occurrences whose evidence is already lowered, by node id: their operands reuse it
         # (a load of what a closure captured at creation, or an operand lowered ahead of the
         # call) instead of lowering the evidence again. ``None`` marks an entry still to lower.
@@ -1002,6 +1014,27 @@ class _Lowerer:
         env.update(zip(own.entries, symbols, strict=True))
         with self._evidence_scope(env):
             yield
+
+    @contextmanager
+    def _trait_slot_scope(self, trait: NominalId) -> Iterator[None]:
+        """Lower code that reads the hidden evidence a value of *trait* holds."""
+        self._slot_evidence = (trait, frozenset(self._implied_constraints(trait.value)))
+        try:
+            yield
+        finally:
+            self._slot_evidence = None
+
+    def _load_implied(self, need: ImpliedEv, location: Location) -> IrExpr:
+        """Load the hidden evidence *need*: a parameter, or a slot of the trait value."""
+        if (symbol := self._evidence_env.get(need)) is not None:
+            return IrLoad(location=location, symbol=symbol)
+        assert self._slot_evidence is not None
+        return IrField(
+            location=location,
+            value=IrLoad(location=location, symbol=self._evidence_env[0]),
+            nominal=self._slot_evidence[0],
+            field=implied_slot_name(need),
+        )
 
     def _allocate_evidence_params(
         self,
@@ -1103,7 +1136,7 @@ class _Lowerer:
 
         ``None`` where showing *typ* runs no instance.
         """
-        term = host_show_term(typ, self._type_table)
+        term = host_show_term(typ, self._type_table, self._implied)
         if not renders_custom(term):
             return None
         return self._evidence_operand(term, _HOST_CONSTANT_LOCATION)
@@ -1144,7 +1177,6 @@ class _Lowerer:
                 GivenEv,
                 ImpliedEv,
                 TermEv,
-                RigidTermEv,
                 DerivedEv,
                 ParseTargetEv,
                 CompletedParseEv,
@@ -1198,12 +1230,9 @@ class _Lowerer:
                     location,
                 )
             elif isinstance(current, ImpliedEv):
-                value = IrLoad(location=location, symbol=self._evidence_env[current])
+                value = self._load_implied(current, location)
             elif isinstance(current, ExplicitEv):
                 value = self.lower_expr(self._explicit_entries[current.entry])
-            elif isinstance(current, RigidTermEv):
-                leaf = OpaqueTerm(current.type_var)
-                value = IrTypeTerm(location=location, term=leaf, display=leaf, args=())
             elif isinstance(current, ParseTargetEv) and current.decodable is None:
                 value = IrConstText(location=location, value=runtime_label(current.type))
             elif offset is not None:
@@ -1746,10 +1775,13 @@ class _Lowerer:
             captures.append(IrCapture(symbol=sym, by_cell=ref.mutable))
         # Evidence parameters are bindings of the enclosing function like its other
         # parameters: a nested function captures exactly those its occurrences read.
+        used = uses.evidence
+        if self._slot_evidence is not None and used & self._slot_evidence[1]:
+            used = used | {0}  # The trait value holds them.
         captures.extend(
             IrCapture(symbol=sym, by_cell=False)
             for entry, sym in self._evidence_env.items()
-            if entry in uses.evidence
+            if entry in used
         )
         return tuple(captures)
 
@@ -1784,8 +1816,8 @@ class _Lowerer:
         return tuple(ir_params), sig, param_labels, result_label
 
     def _implied_constraints(self, declaration_id: int) -> tuple[ImpliedEv, ...]:
-        """The hidden evidence entries of the module's function *declaration_id*."""
-        return self._checked.implied_constraints.get(declaration_id, ())
+        """The hidden evidence entries of the declaration *declaration_id*."""
+        return self._implied.get(declaration_id, ())
 
     def _lower_funcdef(self, funcdef: "FuncDef") -> IrExpr:
         """Lower a FuncDef to IrBind(sym, IrMakeClosure(fn_id, captures)).
@@ -1895,12 +1927,15 @@ class _Lowerer:
             constraints = self._function_signature(member.node_id).constraints
             self._note_named_entries(member.constraints, constraints)
             if member.body is not None:
-                self._lower_default_body(member)
+                self._lower_default_body(member, nominal)
             fn_id = self._link.fn_node_to_id[member.node_id]
-            evidence_env = self._allocate_evidence_params(constraints, fn_id)
+            evidence_env = self._allocate_evidence_params(
+                constraints, fn_id, self._implied_constraints(member.node_id)
+            )
             with (
                 self._function_scope(),
                 self._evidence_scope(evidence_env),
+                self._trait_slot_scope(nominal),
                 self._function_body(fn_id),
             ):
                 declared_params, _sig, param_labels, result_label = self._lower_declared_params(
@@ -1939,7 +1974,7 @@ class _Lowerer:
             )
         return binds
 
-    def _lower_default_body(self, member: "FuncDef") -> None:
+    def _lower_default_body(self, member: "FuncDef", trait: NominalId) -> None:
         """Lower *member*'s default body to a function led by the trait value and own evidence.
 
         It is lowered once, here, in the trait's module; a construction that omits the
@@ -1948,10 +1983,13 @@ class _Lowerer:
         body = cast(Expr, member.body)
         fn_id = self._link.default_body_ids[member.node_id]
         sig = self._function_signature(member.node_id)
-        evidence_env = self._allocate_evidence_params(sig.constraints, fn_id)
+        evidence_env = self._allocate_evidence_params(
+            sig.constraints, fn_id, self._implied_constraints(member.node_id)
+        )
         with (
             self._function_scope(),
             self._evidence_scope(evidence_env),
+            self._trait_slot_scope(trait),
             self._return_context(sig.result),
             self._function_body(fn_id),
         ):
@@ -1979,13 +2017,16 @@ class _Lowerer:
 
     def _instance_is_function(self, decl_node_id: int) -> bool:
         """Whether to call an instance instead of loading a prebuilt value."""
-        return bool(self._instance_def(decl_node_id).context)
+        return bool(self._instance_def(decl_node_id).context) or bool(
+            self._implied_constraints(decl_node_id)
+        )
 
     def _prealloc_instance(self, item: InstanceDeclaration) -> None:
         """Pre-allocate the symbol (and function) an instance is bound to.
 
-        A contextual instance is bound like a ``def``, even if all evidence is erased.
-        A context-free instance is a static value. Only a named instance has a public name.
+        A contextual instance, or one taking hidden evidence, is bound like a ``def``, even if
+        all evidence is erased. Any other instance is a static value. Only a named instance has a
+        public name.
         """
         name = "" if item.name is None else scoped_public_name(item.scope_path, item.name)
         if self._instance_is_function(item.node_id):
@@ -2012,7 +2053,9 @@ class _Lowerer:
             with self._evidence_scope({}):
                 return IrBind(location=loc, symbol=sym, value=self._lower_instance_value(item))
         fn_id = self._link.fn_node_to_id[item.node_id]
-        evidence_env = self._allocate_evidence_params(instance.context, fn_id)
+        evidence_env = self._allocate_evidence_params(
+            instance.context, fn_id, self._implied_constraints(item.node_id)
+        )
         self._note_named_entries(item.constraints, instance.context)
         with (
             self._function_scope(),
@@ -2049,12 +2092,15 @@ class _Lowerer:
                 return value
             [target] = self._evidence_operands(item.node_id, item.span)
             return IrCompleteParse(location=self._loc(item.span), value=value, target=target)
-        slots = {member.name: self._lower_instance_member(member) for member in item.members}
+        slots = {
+            member.name: self._lower_instance_member(member, item.node_id)
+            for member in item.members
+        }
         return self._lower_constructor_from_slots(
             instance.head, slots, item.span, evidence_node=item.node_id
         )
 
-    def _lower_instance_member(self, member: "FuncDef") -> IrExpr:
+    def _lower_instance_member(self, member: "FuncDef", instance_id: int) -> IrExpr:
         """Lower a member def of a block instance to a closure over the instance's evidence.
 
         As for a lambda given for a polymorphic trait member, the closure takes the member's
@@ -2063,19 +2109,32 @@ class _Lowerer:
         constraints = self._function_signature(member.node_id).constraints
         self._note_named_entries(member.constraints, constraints)
         base = self._checked.member_evidence_bases[member.node_id]
+        signature = self._function_signature(member.node_id)
+        instance_params = self._instance_def(instance_id).type_params
         return self._lower_lambda(
             member.params,
             cast(Expr, member.body),
             member.span,
             member.node_id,
-            own=self._own_evidence(constraints[base:], base),
+            own=self._own_evidence(
+                constraints[base:], base, signature.type_params[len(instance_params) :]
+            ),
         )
 
     def _own_evidence(
-        self, constraints: Sequence[ConstraintSpec], base: int
+        self,
+        constraints: Sequence[ConstraintSpec],
+        base: int,
+        type_params: Sequence[str],
     ) -> _OwnEvidence | None:
-        """The own evidence of a member whose *constraints* take the entries from *base* on."""
-        entries = evidence_entries(constraints, self._type_table, base=base)
+        """The own evidence of a member with *type_params* of its own.
+
+        Its *constraints* take the entries from *base* on; its hidden entries follow.
+        """
+        entries: tuple[_EvidenceKey, ...] = (
+            *evidence_entries(constraints, self._type_table, base=base),
+            *member_implied(type_params),
+        )
         return _OwnEvidence(entries) if entries else None
 
     def _lower_extern_funcdef(self, funcdef: "FuncDef") -> IrExpr:
@@ -4432,7 +4491,7 @@ class _Lowerer:
 
     def _takes_own_evidence(self, scheme: MemberScheme) -> bool:
         """Whether a trait member of *scheme* takes evidence of its own."""
-        return bool(evidence_entries(scheme.constraints, self._type_table))
+        return bool(scheme.type_params or evidence_entries(scheme.constraints, self._type_table))
 
     def _member_value_is_observable(self, arg: Expr) -> bool:
         """Whether creating the value of a member's *arg* is observable (see ``_is_observable``).
@@ -4455,7 +4514,9 @@ class _Lowerer:
         return cast(
             _OwnEvidence,
             self._own_evidence(
-                scheme.constraints, self._checked.member_evidence_bases[arg.node_id]
+                scheme.constraints,
+                self._checked.member_evidence_bases[arg.node_id],
+                scheme.type_params,
             ),
         )
 
@@ -4486,7 +4547,9 @@ class _Lowerer:
             span,
             (IrCapture(symbol=cell, by_cell=True),),
             build_body,
-            evidence_count=len(evidence_entries(sig.constraints, self._type_table)) - 1,
+            evidence_count=len(evidence_entries(sig.constraints, self._type_table))
+            - 1
+            + len(self._implied_constraints(member.decl_node_id)),
             is_dispatcher=True,
         )
 
@@ -4553,8 +4616,8 @@ class _Lowerer:
     ) -> IrExpr:
         """Build the IrMake* node for a constructor from already-lowered slots.
 
-        A trait's value takes the supertrait evidence recorded at *evidence_node* ahead of
-        its members.
+        A trait's value takes the supertrait and hidden evidence recorded at *evidence_node*
+        ahead of its members.
 
         An omitted field (absent from *arg_slots* because the checker allowed
         the call to skip a defaulted field) lowers to ``UseDefault(index)`` —
@@ -4597,7 +4660,9 @@ class _Lowerer:
                 nominal=NominalId(typ.decl_id),
                 fields=tuple(
                     zip(
-                        trait_slot_names(trait, self._type_table),
+                        trait_slot_names(
+                            trait, self._type_table, self._implied_constraints(typ.decl_id)
+                        ),
                         (*evidence, *slots.values()),
                         strict=True,
                     )

@@ -1,0 +1,11 @@
+{
+  "scenarios": [
+    {
+      "name": "trait_needs_cross_an_import_cycle",
+      "module_roots": ["program_modules/traits/show_in_trait_import_cycle"],
+      "expect": {
+        "stdout": "b:a:3 C\na:3 C\nb:a:3 C b:a:3 C\nb:a:[1]\nb:a:3 C\n"
+      }
+    }
+  ]
+}

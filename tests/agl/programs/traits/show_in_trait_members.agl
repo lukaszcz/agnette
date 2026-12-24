@@ -1,0 +1,78 @@
+# Trait default bodies, members with type parameters of their own and instances render type
+# variables through the `Show` instance of the type each use picks.
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+record Box[T]
+  item: T
+
+instance[T] Show[Box[T]]
+  def show(self) = "[" ++ show(self.item) ++ "]"
+
+trait Describe[T]
+  def describe(self) -> text = "a " ++ show(self)
+  def both(self, other: T) -> text = show(self) ++ " and " ++ other.show()
+  def boxed(self) -> text = (fn() => (fn() => show(Box(self)))())()
+  def deep(self, depth: int) -> text = deeper(self, depth)
+  def with-label(self, label: text = show(self)) -> text = "label " ++ label
+  def later(self) -> () -> text = fn() => show(self)
+  def each[U](self, x: U) -> text = show(self) ++ "/" ++ show(x)
+  def only[U](self, x: U, note: text = show(x)) -> text = note
+  def written[U]{Show[U]}(self, x: U) -> text = show(x)
+  def phantom[U](self) -> text = show(self)
+  def give[U](x: U) -> text
+
+instance Describe[Celsius]
+  def give[U](x: U) = show(x)
+
+record Wrap[T]
+  item: T
+
+instance[T] Describe[Wrap[T]]
+  def describe(self) = "wrap " ++ show(self.item)
+  def give[U](x: U) = (fn() => "w " ++ show(x))()
+
+trait Pretty[T]
+  def pretty(self) -> text
+
+instance[T] Pretty[Box[T]]
+  def pretty(self) = "<" ++ show(self.item) ++ ">"
+
+instance[T] Pretty[array[array[T]]]
+  def pretty(self) = "<<" ++ show(self[0][0]) ++ ">>"
+
+def deeper[T](x: T, depth: int) -> text =
+  if depth == 0 => show(x) else => deeper(Box(x), depth - 1)
+
+def via-constraint[T, U]{Describe[T]}(x: T, y: U) -> text = x.each(y)
+def via-value[T](d: Describe[T], x: T) -> text = d.describe(x) ++ ", " ++ d.each(x, x)
+def generic-pretty[T](x: T) -> text = Box(x).pretty() ++ [[x]].pretty()
+def hand[U](x: U) -> text = "hand " ++ show(x)
+
+program def main() -> unit =
+  let c = Celsius(21)
+  print(c.describe())
+  print(c.both(c))
+  print(c.boxed())
+  print(c.deep(2))
+  print(c.with-label())
+  print(c.later()())
+  print(c.each(c))
+  print(c.only(c))
+  print(c.written(c))
+  print(c.phantom::[Celsius]())
+  print(Describe::give::[Celsius, Celsius](c))
+  let own = c.each::[Celsius]
+  print(own(c))
+  print(Wrap(c).describe())
+  print(Describe::give::[Wrap[Celsius], Celsius](c))
+  print(via-constraint(c, Box(c)))
+  let by-hand: Describe[Celsius] = Describe(give = hand)
+  print(via-value(by-hand, c))
+  print(by-hand.give(c))
+  print(Box(Box(c)).pretty())
+  print([[c]].pretty())
+  print(generic-pretty(c))

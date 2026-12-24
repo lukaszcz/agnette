@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "every_construction_supplies_show",
+      "expect": {
+        "stdout": "<21 C>celsius<21 C>21 C\n<7>int<7>7\n<[1]>array of 1<[1]>[1]\n<[1, 2]>array of 1<[1, 2]>[1, 2]\n<21 C>!21 C\n21 C\n<21 C>\n<21 C>\n1 C,21 C\n2 C21 C\n21 C&21 C 21 C\n21\n1\n21 C\n21 C\n<21 C>\n21 C21 C\n<21 C>\n"
+      }
+    }
+  ]
+}

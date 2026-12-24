@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {
+      "name": "another_modules_traits_render_through_show",
+      "module_roots": [
+        "program_modules/traits/show_in_trait_members_across_modules"
+      ],
+      "expect": {
+        "stdout": "named 1 C\nnamed 21 C\nbox of 21 C\nnamed 5\ntag named 21 C\ntag named 21 C named 21 C\nnamed 21 C\ntag named 21 C\n"
+      }
+    }
+  ]
+}

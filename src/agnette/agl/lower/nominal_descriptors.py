@@ -21,11 +21,11 @@ from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.nodes import IrExpr
 from agnette.agl.ir.program import NominalDescriptor, NominalKind, VariantDescriptor
 from agnette.agl.semantics.arguments import has_positional_only, positional_field_names
-from agnette.agl.semantics.evidence import takes_evidence
+from agnette.agl.semantics.evidence import ImpliedEv, takes_evidence
 from agnette.agl.semantics.type_table import TraitDef, TypeDef, TypeTable
 from agnette.agl.semantics.types import EnumType, ExceptionType, RecordType, Type
 
-__all__ = ["nominal_descriptor", "trait_descriptor", "trait_slot_names"]
+__all__ = ["implied_slot_name", "nominal_descriptor", "trait_descriptor", "trait_slot_names"]
 
 
 def json_field_names(
@@ -204,24 +204,38 @@ def record_descriptor(
     )
 
 
-def trait_slot_names(trait: TraitDef, type_table: TypeTable) -> tuple[str, ...]:
-    """Return the slot names of a value of *trait*: its supertrait evidence, then its members."""
+def implied_slot_name(need: ImpliedEv) -> str:
+    """Return the slot name of the hidden evidence *need* in a trait value."""
+    return f"${need.kind.name}:{need.type_var}"
+
+
+def trait_slot_names(
+    trait: TraitDef, type_table: TypeTable, implied: tuple[ImpliedEv, ...]
+) -> tuple[str, ...]:
+    """Return the slot names of a value of *trait*.
+
+    Its supertrait evidence, then its hidden evidence *implied*, then its members.
+    """
     evidence = (
         f"${index}"
         for index, supertrait in enumerate(trait.supertraits)
         if takes_evidence(supertrait, type_table)
     )
-    return (*evidence, *(member.name for member in trait.members))
+    return (*evidence, *map(implied_slot_name, implied), *(member.name for member in trait.members))
 
 
 def trait_descriptor(
-    trait: TraitDef, type_table: TypeTable, *, bears_name_path: bool
+    trait: TraitDef,
+    type_table: TypeTable,
+    implied: tuple[ImpliedEv, ...],
+    *,
+    bears_name_path: bool,
 ) -> NominalDescriptor:
     """Build the record-shaped descriptor of *trait*, flagged ``is_trait``.
 
     It is named as its source declares it.
     """
-    slots = trait_slot_names(trait, type_table)
+    slots = trait_slot_names(trait, type_table, implied)
     module_id, scope_path, name = type_table.trait_source_key(trait.decl_node_id)
     return NominalDescriptor(
         nominal=NominalId(trait.decl_node_id),

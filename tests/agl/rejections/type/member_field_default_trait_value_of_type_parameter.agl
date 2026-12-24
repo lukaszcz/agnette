@@ -1,0 +1,7 @@
+trait M[T]
+  def m(self) -> text = show(self)
+
+enum E[U]
+  | A(v: U, held: Option[M[U]] = Some(M()))
+
+program def main() -> unit = ()

@@ -7,9 +7,11 @@ from collections.abc import Mapping
 from agnette.agl.scope.bindings import ModuleBindingReferences
 from agnette.agl.semantics.evidence import (
     ExplicitEv,
+    ImpliedEv,
     evidence_entries,
-    given_entries,
+    evidence_reads,
     instance_reads,
+    member_implied,
 )
 from agnette.agl.syntax.nodes import EvidenceApply, Expr, TypeApply
 from agnette.agl.syntax.visitor import node_id_of, walk
@@ -39,10 +41,11 @@ def deferred_member_evidence(checked: CheckedModule) -> dict[int, frozenset[int]
             arg = args[name]
             base = checked.member_evidence_bases[arg.node_id]
             own = frozenset(
-                evidence_entries(scheme.constraints, checked.type_env.type_table, base=base)
+                (
+                    *evidence_entries(scheme.constraints, checked.type_env.type_table, base=base),
+                    *member_implied(scheme.type_params),
+                )
             )
-            if not own:
-                continue
             core, explicit = peel_applications(arg)
             slots = frozenset(
                 slot
@@ -50,7 +53,7 @@ def deferred_member_evidence(checked: CheckedModule) -> dict[int, frozenset[int]
                 if not own.isdisjoint(
                     _expression_givens(checked, explicit[term.entry])
                     if isinstance(term, ExplicitEv)
-                    else given_entries((term,))
+                    else evidence_reads((term,))
                 )
             )
             if slots:
@@ -58,17 +61,17 @@ def deferred_member_evidence(checked: CheckedModule) -> dict[int, frozenset[int]
     return deferred
 
 
-def _expression_givens(checked: CheckedModule, expr: Expr) -> set[int]:
+def _expression_givens(checked: CheckedModule, expr: Expr) -> set[int | ImpliedEv]:
     """Collect solved given reads, including those captured by nested lambdas.
 
     Names can refer only to the enclosing declaration's givens, not to the
     additional givens supplied when the member is invoked.
     """
-    used: set[int] = set()
+    used: set[int | ImpliedEv] = set()
 
     def collect(node: object) -> None:
         if (node_id := node_id_of(node)) is not None:
-            used.update(given_entries(checked.evidence.get(node_id, ())))
+            used.update(evidence_reads(checked.evidence.get(node_id, ())))
 
     walk(expr, collect)
     return used

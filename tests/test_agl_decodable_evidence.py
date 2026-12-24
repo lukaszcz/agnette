@@ -17,11 +17,11 @@ from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.semantics.evidence import (
     DecodableEv,
+    EvidenceBuilder,
     GivenEv,
     InstanceEv,
     evidence_entries,
-    evidence_term,
-    given_entries,
+    evidence_reads,
     instance_decls,
     type_var_leaves,
 )
@@ -70,7 +70,6 @@ from tests._agl_helpers import (
     check_agl_program,
     enum_type,
     next_decl_id,
-    no_implied,
     record_type,
     register_typedef,
 )
@@ -648,7 +647,7 @@ class TestEvidenceTerms:
         goal = table.builtin_trait(BuiltinTrait.EQ, (IntType(),))
         solved = solve_goal(goal, table, NO_GIVENS)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, NO_GIVENS, no_implied) is None
+        assert EvidenceBuilder(table, {}).term(goal, solved, NO_GIVENS) is None
 
     def test_a_given_is_its_own_evidence(self) -> None:
         table = _table()
@@ -656,14 +655,14 @@ class TestEvidenceTerms:
         goal = table.builtin_trait(BuiltinTrait.DECODABLE, (T,))
         solved = solve_goal(goal, table, givens)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, givens, no_implied) == GivenEv(1)
+        assert EvidenceBuilder(table, {}).term(goal, solved, givens) == GivenEv(1)
 
     def test_a_closed_type_is_a_descriptor_without_arguments(self) -> None:
         table = _table()
         goal = table.builtin_trait(BuiltinTrait.DECODABLE, (ArrayType(IntType()),))
         solved = solve_goal(goal, table, NO_GIVENS)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, NO_GIVENS, no_implied) == DecodableEv(
+        assert EvidenceBuilder(table, {}).term(goal, solved, NO_GIVENS) == DecodableEv(
             ArrayType(IntType()), ()
         )
 
@@ -674,7 +673,7 @@ class TestEvidenceTerms:
         goal = table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
         solved = solve_goal(goal, table, givens)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, givens, no_implied) == DecodableEv(
+        assert EvidenceBuilder(table, {}).term(goal, solved, givens) == DecodableEv(
             typ, (GivenEv(1),)
         )
 
@@ -691,7 +690,7 @@ class TestEvidenceTerms:
         goal = table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
         solved = solve_goal(goal, table, givens)
         assert isinstance(solved, Solved)
-        assert evidence_term(goal, solved, table, givens, no_implied) == DecodableEv(
+        assert EvidenceBuilder(table, {}).term(goal, solved, givens) == DecodableEv(
             typ, (GivenEv(1), GivenEv(0))
         )
 
@@ -710,12 +709,12 @@ def use() -> int = parse-it::[int]::{raise Abort(message = "wrong")}("4")
     assert source[span.start_offset : span.end_offset] == 'raise Abort(message = "wrong")'
 
 
-def test_given_entries_look_inside_instance_and_decodable_terms() -> None:
+def test_evidence_reads_look_inside_instance_and_decodable_terms() -> None:
     term = InstanceEv(
         1, (GivenEv(entry=0), InstanceEv(2, (DecodableEv(JsonType(), (GivenEv(3),)),)))
     )
 
-    assert sorted(given_entries((term,))) == [0, 3]
+    assert sorted(evidence_reads((term,)), key=str) == [0, 3]
 
 
 def test_deep_shared_instance_evidence_walks_outermost_first() -> None:

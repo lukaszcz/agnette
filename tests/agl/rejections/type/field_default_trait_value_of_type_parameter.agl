@@ -1,0 +1,8 @@
+trait M[T]
+  def m(self) -> text = show(self)
+
+record R[T]
+  v: T
+  f: M[T] = M()
+
+program def main() -> unit = ()

@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "defaults_needing_nothing_of_the_parameters_are_constant",
+      "expect": {
+        "stdout": "21 C\nplain\n"
+      }
+    }
+  ]
+}

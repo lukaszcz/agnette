@@ -94,23 +94,15 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import (
-    DerivedEv,
-    EvidenceTerm,
     ExplicitEv,
-    GivenEv,
-    HostEvidenceTerms,
-    HostTerm,
     ImpliedEv,
-    RigidTermEv,
-    TypeNeed,
-    evidence_term,
-    instance_decls,
-    parse_target,
-    renders_custom,
+    ReadingRequest,
+    TermRequest,
+    TraitRequest,
+    implied_order,
+    member_implied,
     source_names_evidence,
     takes_evidence,
-    term_evidence,
-    type_var_leaves,
 )
 from agnette.agl.semantics.show_plans import analyze_show
 from agnette.agl.semantics.traits import (
@@ -138,7 +130,6 @@ from agnette.agl.semantics.type_table import (
     TypeDef,
     TypeTable,
     as_cast_classification,
-    cast_classification,
     comparable_shape,
     decode_source_of,
     has_widening_sources,
@@ -325,7 +316,16 @@ from agnette.agl.typecheck.function_inference import (
     resolve_function_header,
     validate_required_after_defaulted,
 )
-from agnette.agl.typecheck.implied import GenericUse, NeedNode, complete_implied
+from agnette.agl.typecheck.implied import (
+    GenericUse,
+    HostRequest,
+    HostSite,
+    NeedNode,
+    Recorded,
+    build_evidence,
+    build_host_evidence,
+    complete_implied,
+)
 from agnette.agl.typecheck.inference import (
     ConstraintRole,
     InferenceEngine,
@@ -1354,17 +1354,21 @@ class _Checker:
         self._node_types: dict[int, Type] = {}
         self._module_constants: ModuleConstantBindings | None = None
         self._inference_region: _InferenceRegion | None = None
-        self._evidence: dict[int, tuple[EvidenceTerm, ...]] = {}
-        # The generic function whose body is being checked, those checked so far, and the
-        # uses of generic declarations: the input of ``complete_implied``.
+        # The node whose code is being checked, those checked so far, the uses of
+        # declarations and the solved goals: the input of ``complete_implied``.
         self._need_node: NeedNode | None = None
         self.need_nodes: dict[int, NeedNode] = {}
         self.generic_uses: dict[int, GenericUse] = {}
-        # The hidden entries of this module's functions, set once they are inferred.
+        self._goal_sites: dict[int, dict[int, Recorded | ExplicitEv]] = {}
+        # The fixed hidden entries of this module's trait members.
+        self.member_needs: dict[int, tuple[ImpliedEv, ...]] = {}
+        # The checked field defaults, by the id of their need node (the field's).
+        self.field_default_nodes: dict[int, Param] = {}
+        # The hidden entries of every declaration final when this module's evidence is built.
+        self.final_constraints: Mapping[int, tuple[ImpliedEv, ...]] = {}
+        # The hidden entries of this module's declarations, set once they are inferred.
         self.implied_constraints: dict[int, tuple[ImpliedEv, ...]] = {}
-        self._host_evidence: dict[int, HostEvidenceTerms] = {}
-        # The terms recorded so far per occurrence by slot (``_record_evidence``).
-        self._evidence_slots: dict[int, dict[int, EvidenceTerm]] = {}
+        self._host_sites: dict[int, HostSite] = {}
         # The first entry of a polymorphic member argument's own evidence, by argument node.
         self._member_evidence_bases: dict[int, int] = {}
         # The ``::{…}`` entries being applied, by the occurrence nodes registering their goals.
@@ -1803,18 +1807,23 @@ class _Checker:
             return UnitType()
         if isinstance(item, TypeNamespaceDeclaration):
             if isinstance(item, (RecordDef, ExceptionDef)):
-                self._check_field_defaults(item.fields, frozenset(item.type_params))
+                self._check_field_defaults(item.fields, item.type_params)
             elif isinstance(item, EnumDef):
                 for member in item.members:
                     if isinstance(member, VariantDef):
-                        self._check_field_defaults(member.fields, frozenset(item.type_params))
+                        self._check_field_defaults(member.fields, item.type_params)
             elif isinstance(item, TraitDef):
                 declared = self._env.type_table.trait_named(
                     (self._module_id, scope_names(item.scope_path), item.name)
                 )
                 assert declared is not None
-                for trait_member, registered in zip(item.members, declared.members, strict=True):
-                    self._check_funcdef_body(trait_member, self._env.member_signature(registered))
+                with self._need_scope(declared.decl_node_id, declared.type_params):
+                    for node, registered in zip(item.members, declared.members, strict=True):
+                        signature = self._env.member_signature(registered)
+                        own = signature.type_params[len(declared.type_params) :]
+                        if own:
+                            self.member_needs[registered.decl_node_id] = member_implied(own)
+                        self._check_funcdef_body(node, signature)
             return UnitType()
         if isinstance(item, BuiltinVarDecl):
             self._check_builtin_var(item)
@@ -1912,75 +1921,57 @@ class _Checker:
 
     @contextmanager
     def _need_scope(self, decl: int, type_params: tuple[str, ...]) -> Iterator[None]:
-        """Check the function *decl*, which may take hidden evidence if it is generic."""
+        """Check the node *decl*, which may take hidden evidence if it is generic."""
         if not type_params:
             yield
             return
-        self._need_node = self.need_nodes[decl] = NeedNode(decl, type_params)
+        node = self.need_nodes[decl] = NeedNode(decl, type_params)
+        self._need_node = node
         try:
             yield
         finally:
             self._need_node = None
 
-    def _implied_evidence(self, caller: NeedNode | None, need: ImpliedEv) -> EvidenceTerm:
-        """Record that *caller* needs *need* and return the evidence naming it.
+    def require_constant_field_defaults(self) -> None:
+        """Raise ``AglTypeError`` for a field default that the fixpoint found to need something."""
+        for node_id, fd in self.field_default_nodes.items():
+            node = self.need_nodes.get(node_id)
+            if node is None or not node.needs:
+                continue
+            need = implied_order(node.needs, node.type_params)[0]
+            assert fd.default is not None
+            what = need.kind.value if isinstance(need.kind, BuiltinTrait) else "type"
+            raise AglTypeError(
+                f"Field default must be a constant expression: the default of '{fd.name}' "
+                f"depends on the '{what}' of the type parameter '{need.type_var}'.",
+                span=fd.default.span,
+            )
 
-        Code whose own evidence parameters are all written (trait members, instances) takes
-        the derived evidence instead.
-        """
-        if caller is None or need.type_var not in caller.type_params:
-            if need.kind is TypeNeed.TERM:
-                return RigidTermEv(need.type_var)
-            return DerivedEv(TypeVarType(need.type_var), trait=need.kind)
-        caller.needs[need] = None
-        return need
+    @property
+    def type_table(self) -> TypeTable:
+        """The types the module's goals are solved against."""
+        return self._env.type_table
 
-    def implied_evidence(self, use: GenericUse, need: ImpliedEv) -> EvidenceTerm:
-        """Solve the callee's *need* at *use*: every type has a term and every implied trait."""
-        if need.kind is TypeNeed.TERM:
-            return self._term_evidence(use.type_args[need.type_var], use.givens, use.caller)
-        table = self._env.type_table
-        goal = table.builtin_trait(need.kind, (use.type_args[need.type_var],))
-        solved = solve_goal(goal, table, use.givens)
-        assert isinstance(solved, Solved)
-        term = evidence_term(
-            goal, solved, table, use.givens, partial(self._implied_evidence, use.caller)
+    @property
+    def host_sites(self) -> Mapping[int, HostSite]:
+        """What the host reads the module's parameters with, by node id."""
+        return self._host_sites
+
+    @property
+    def goal_sites(self) -> Mapping[int, Mapping[int, Recorded | ExplicitEv]]:
+        """The written evidence entries of each occurrence, by node id and slot."""
+        return self._goal_sites
+
+    def _trait_value_use(self, node_id: int, owner: TraitType) -> GenericUse:
+        """The construction at *node_id* of a trait value of *owner*, which holds its needs."""
+        trait = self._env.type_table.traits_by_id()[owner.decl_id]
+        return GenericUse(
+            node_id,
+            owner.decl_id,
+            dict(zip(trait.type_params, owner.type_args, strict=True)),
+            self._need_node,
+            self._current_givens,
         )
-        assert term is not None
-        return term
-
-    def _decodable_given(self, type_var: str, givens: Givens) -> GivenEv | None:
-        """The given that makes *type_var* ``Decodable``, if any; its descriptor has its term."""
-        table = self._env.type_table
-        goal = table.builtin_trait(BuiltinTrait.DECODABLE, (TypeVarType(type_var),))
-        solved = solve_goal(goal, table, givens)
-        if isinstance(solved, Solved) and solved.given is not None:
-            return GivenEv(solved.given.entry, solved.given.path)
-        return None
-
-    def _term_evidence(self, typ: Type, givens: Givens, caller: NeedNode | None) -> EvidenceTerm:
-        """Return the evidence of *typ*'s term in *caller* under *givens*, recording its needs."""
-
-        def leaf(name: str) -> EvidenceTerm:
-            given = self._decodable_given(name, givens)
-            return given or self._implied_evidence(caller, ImpliedEv(TypeNeed.TERM, name))
-
-        return term_evidence(typ, leaf)
-
-    def _has_terms(self, types: Iterable[Type]) -> bool:
-        """Whether the code being checked can name the term of every type variable of *types*."""
-        givens = self._zonk_givens(self._current_givens)
-        caller = self._need_node
-        return all(
-            (caller is not None and name in caller.type_params)
-            or self._decodable_given(name, givens) is not None
-            for typ in types
-            for name in type_var_leaves(typ)
-        )
-
-    def complete_evidence(self, node_id: int, terms: Iterable[EvidenceTerm]) -> None:
-        """Append the callee's hidden *terms* to the evidence at *node_id*."""
-        self._evidence[node_id] = (*self._evidence.get(node_id, ()), *terms)
 
     @contextmanager
     def _declaration_scope(
@@ -2030,30 +2021,32 @@ class _Checker:
         """
         instance = self._env.type_table.instance_declared_at(item.node_id)
         assert instance is not None
-        with self._declaration_scope(instance.type_params, instance.context):
-            self._bind_named_constraints(item.constraints, instance.context)
-            if isinstance(item, InstanceValueDef):
-                value_type = self._check_boundary_expr(item.value, expected=instance.head)
-                self._assert_assignable_from(value_type, instance.head, item.span, item.value)
+        with self._need_scope(item.node_id, instance.type_params):
+            with self._declaration_scope(instance.type_params, instance.context):
+                self._bind_named_constraints(item.constraints, instance.context)
+                if isinstance(item, InstanceValueDef):
+                    value_type = self._check_boundary_expr(item.value, expected=instance.head)
+                    self._assert_assignable_from(value_type, instance.head, item.span, item.value)
+                    self._register_instance_reading(instance, item.node_id, item.span)
+                    return
+                signatures = instance_member_signatures(self._env, instance, item)
+                supertraits = trait_constructor_signature(
+                    self._env, instance.head, instance.type_params
+                ).constraints
+                self._register_trait_goals(
+                    tuple(spec.trait for spec in supertraits),
+                    node_id=item.node_id,
+                    span=item.span,
+                    subject=f"The instance '{instance.display_name}'",
+                    site=_GoalSite.INSTANCE,
+                )
                 self._register_instance_reading(instance, item.node_id, item.span)
-                return
-            signatures = instance_member_signatures(self._env, instance, item)
-            supertraits = trait_constructor_signature(
-                self._env, instance.head, instance.type_params
-            ).constraints
-            self._register_trait_goals(
-                tuple(spec.trait for spec in supertraits),
-                node_id=item.node_id,
-                span=item.span,
-                subject=f"The instance '{instance.display_name}'",
-                site=_GoalSite.INSTANCE,
-            )
-            self._register_instance_reading(instance, item.node_id, item.span)
-        for member, signature in zip(item.members, signatures, strict=True):
-            self._env.register_function_signature_by_node_id(member.node_id, signature)
-            self._record_node_type(member.node_id, signature.value_type)
-            self._record_member_evidence_base(member.node_id, len(instance.context))
-            self._check_funcdef_body(member, signature)
+                self.generic_uses[item.node_id] = self._trait_value_use(item.node_id, instance.head)
+            for member, signature in zip(item.members, signatures, strict=True):
+                self._env.register_function_signature_by_node_id(member.node_id, signature)
+                self._record_node_type(member.node_id, signature.value_type)
+                self._record_member_evidence_base(member.node_id, len(instance.context))
+                self._check_funcdef_body(member, signature)
 
     def _register_instance_reading(
         self, instance: InstanceDef, node_id: int, span: SourceSpan
@@ -2072,7 +2065,9 @@ class _Checker:
             reading=reading,
         )
 
-    def _check_field_defaults(self, fields: tuple[Param, ...], type_vars: frozenset[str]) -> None:
+    def _check_field_defaults(
+        self, fields: tuple[Param, ...], type_params: tuple[str, ...]
+    ) -> None:
         """Check a record/enum-member/exception field list's default expressions.
 
         Reuses the function-parameter default rules for omission, named
@@ -2080,16 +2075,18 @@ class _Checker:
         but — unlike a function parameter default — a field default must be a
         constant expression: it is part of the type's shape (wire schema,
         value syntax, host decoding), which has no evaluation context.
-        *type_vars* are the declaration's own type parameters (empty for a
-        non-generic declaration or an exception), rigid while checking, so a
-        default like ``None`` for ``Option[T]`` checks against the field's
-        own generic type.
+        *type_params* are the declaration's own (empty for a non-generic
+        declaration or an exception), rigid while checking, so a default like
+        ``None`` for ``Option[T]`` checks against the field's own generic type.
+        A default is a need node, which must stay without needs: what depends on
+        the ``Show`` of a type parameter is not constant.
         """
         validate_required_after_defaulted(
             fields, self._resolved.attributes.param_zones, entry_desc="Field"
         )
         if not any(fd.default is not None for fd in fields):
             return
+        type_vars = frozenset(type_params)
         old_type_vars = self._current_type_vars
         self._current_type_vars = type_vars
         try:
@@ -2101,7 +2098,9 @@ class _Checker:
                     field_type = self._env.resolve_type_expr(
                         fd.type_expr, span=fd.span, type_vars=type_vars
                     )
-                    default_type = self._check_boundary_expr(fd.default, expected=field_type)
+                    self.field_default_nodes[fd.node_id] = fd
+                    with self._need_scope(fd.node_id, type_params):
+                        default_type = self._check_boundary_expr(fd.default, expected=field_type)
                     self._assert_assignable_from(
                         default_type, field_type, fd.default.span, fd.default
                     )
@@ -2212,10 +2211,7 @@ class _Checker:
         candidate.result_nodes.update(item.node_id for item in result_positions(body))
         self._candidate = candidate
         try:
-            with (
-                self._need_scope(node.node_id, signature.type_params),
-                self._declaration_scope(signature.type_params, signature.constraints),
-            ):
+            with self._declaration_scope(signature.type_params, signature.constraints):
                 self._bind_named_constraints(node.constraints, signature.constraints)
                 for param, spec in zip(node.params, signature.params, strict=True):
                     self._env.set_binding_type(param.node_id, spec.type)
@@ -2305,9 +2301,9 @@ class _Checker:
         """
         if not self._holes_known:
             return True
-        return segment_id not in self._evidence and not (
-            analyze_show(self._node_type(self._holes[segment_id]), self._env.type_table).open
-        )
+        typ = self._node_type(self._holes[segment_id])
+        analysis = analyze_show(typ, self._env.type_table)
+        return not (analysis.custom or analysis.open)
 
     def _once_holes_are_known(self, check: Callable[[_Checker], None]) -> None:
         """Run *check* once the module is checked, passing this checker.
@@ -2411,17 +2407,15 @@ class _Checker:
         self._record_host_evidence(typ, span, node_id)
 
     def _record_host_evidence(self, typ: Type, span: SourceSpan, node_id: int) -> None:
-        """Record how the host reads text as *typ* and completes it, where either reaches a
-        custom ``Parse`` or ``Complete``.
+        """Record how the host reads text as *typ* and completes it; the evidence is built
+        once the module's hidden entries are known.
         """
-        terms = HostEvidenceTerms(
-            parse=self._host_parse_term(typ, span, node_id),
-            complete=self._host_complete_term(typ),
+        self._host_sites[node_id] = HostSite(
+            parse=self._host_parse_request(typ, span, node_id),
+            complete=self._host_complete_request(typ),
         )
-        if terms.entries():
-            self._host_evidence[node_id] = terms
 
-    def _host_parse_term(self, typ: Type, span: SourceSpan, node_id: int) -> HostTerm | None:
+    def _host_parse_request(self, typ: Type, span: SourceSpan, node_id: int) -> HostRequest | None:
         """Return the custom ``Parse`` the host reads a *typ* with, if it reaches one.
 
         An ``Option`` or ``Optional`` reads its value type, unless an instance reads it whole.
@@ -2443,16 +2437,8 @@ class _Checker:
             [value_type] = cast(EnumType, typ).type_args
             goal = table.builtin_trait(BuiltinTrait.PARSE, (value_type,))
             result = solve_goal(goal, table, NO_GIVENS)
-        if isinstance(result, Solved):
-            # A closed type: no bare type variable asks for hidden evidence.
-            term = cast(
-                EvidenceTerm,
-                evidence_term(
-                    goal, result, table, NO_GIVENS, partial(self._implied_evidence, None)
-                ),
-            )
-            if any(instance_decls((term,))):
-                return HostTerm(term, wraps)
+        if isinstance(result, Solved) and result.instance is not None:
+            return HostRequest(TraitRequest(goal, result), wraps)
         if not isinstance(typ, TextType):
             # Only a type's own ``parse`` reads it without a finite schema.
             self._reject_unbounded_extern_type(typ, span=span, use="a parameter type")
@@ -2482,16 +2468,13 @@ class _Checker:
             )
         return None
 
-    def _host_complete_term(self, typ: Type) -> HostTerm | None:
-        """Return the custom ``Complete`` the host completes a *typ* with, if it reaches one."""
+    def _host_complete_request(self, typ: Type) -> HostRequest:
+        """Return what the host completes a *typ* with."""
         table = self._env.type_table
         goal = table.builtin_trait(BuiltinTrait.COMPLETE, (typ,))
         # Every type has ``Complete``, and only one of a goal's aliases can head its match.
         result = cast(Solved, solve_goal(goal, table, NO_GIVENS))
-        # A closed type: no bare type variable asks for hidden evidence.
-        term = evidence_term(goal, result, table, NO_GIVENS, partial(self._implied_evidence, None))
-        term = cast(EvidenceTerm, term)
-        return HostTerm(term, wraps=False) if any(instance_decls((term,))) else None
+        return HostRequest(TraitRequest(goal, result), wraps=False)
 
     def _check_named_binding(self, stmt: LetDecl | VarDecl) -> Type:
         """Check an intentionally single-name binding form."""
@@ -3060,7 +3043,7 @@ class _Checker:
         A goal is solved at once if it and its givens contain no inference variables.
         Otherwise it is queued for the region's close, except in a candidate region:
         the definitive pass decides it. Goal *i* records its evidence
-        (:meth:`_record_evidence`) at the slot after the evidence-taking goals before it,
+        (:meth:`_record_goal_site`) at the slot after the evidence-taking goals before it,
         counting from *first_slot*.
         An *explicit* entry for a goal, given to the function *callee_name*, is checked
         against the goal's trait, which it may fix by inference, and is its evidence instead
@@ -3172,7 +3155,7 @@ class _Checker:
             subject=callee_name,
             error_subject=f"the evidence of '{callee_name}'",
         )
-        self._record_evidence(node_id, slotted.slot, ExplicitEv(entry.node_id))
+        self._record_goal_site(node_id, slotted.slot, ExplicitEv(entry.node_id))
 
     def _finalize_trait_obligation(
         self, region: _InferenceRegion, obligation: PendingTraitObligation
@@ -3202,17 +3185,20 @@ class _Checker:
         table = self._env.type_table
         goal = slotted.goal
         if slotted.site is _GoalSite.READING:
-            target = parse_target(goal.type_args[0], table, givens)
-            self._record_evidence(node_id, slotted.slot, target)
+            reading = ReadingRequest(goal.type_args[0])
+            self._record_goal_site(
+                node_id, slotted.slot, Recorded(reading, givens, self._need_node)
+            )
             return
         result = solve_goal(goal, table, givens)
         if slotted.site is _GoalSite.RENDER:
             # A rendering fails nothing and takes evidence only where it runs user code.
             assert isinstance(result, Solved)
-            implied = partial(self._implied_evidence, self._need_node)
-            term = evidence_term(goal, result, table, givens, implied)
-            if term is not None and renders_custom(term):
-                self._record_evidence(node_id, slotted.slot, term)
+            self._record_goal_site(
+                node_id,
+                slotted.slot,
+                Recorded(TraitRequest(goal, result), givens, self._need_node, rendering=True),
+            )
             return
         if isinstance(result, Unsolved):
             error = AglTypeError(
@@ -3232,27 +3218,19 @@ class _Checker:
                 related=self._declaration_related(result.candidates),
             )
             raise self._frame_with_provenance(error, set(provenance))
-        if not slotted.record:
-            return
-        term = evidence_term(
-            goal, result, table, givens, partial(self._implied_evidence, self._need_node)
-        )
-        if term is not None:
-            self._record_evidence(node_id, slotted.slot, term)
+        if slotted.record and takes_evidence(goal, table):
+            self._record_goal_site(
+                node_id, slotted.slot, Recorded(TraitRequest(goal, result), givens, self._need_node)
+            )
 
-    def _record_evidence(self, node_id: int, slot: int, term: EvidenceTerm) -> None:
-        """Store *term* as evidence slot *slot* of the occurrence at *node_id*.
+    def _record_goal_site(self, node_id: int, slot: int, entry: Recorded | ExplicitEv) -> None:
+        """Store *entry* as evidence slot *slot* of the occurrence at *node_id*.
 
         Slots are the evidence-taking entries of the callee's constraint block, in block
-        order, and may be recorded in any order. The occurrence's table entry is
-        published once the slots recorded so far are contiguous from ``0``.
+        order, and may be recorded in any order.
         """
-        self._record_side_table_addition("evidence_slots", self._evidence_slots, node_id)
-        slots = self._evidence_slots.setdefault(node_id, {})
-        slots[slot] = term
-        if slots.keys() == set(range(len(slots))):
-            self._record_side_table_addition("evidence", self._evidence, node_id)
-            self._evidence[node_id] = tuple(slots[index] for index in range(len(slots)))
+        self._record_side_table_addition("goal_sites", self._goal_sites, node_id)
+        self._goal_sites.setdefault(node_id, {})[slot] = entry
 
     def _record_node_type(self, node_id: int, typ: Type) -> None:
         """Store a node type provisionally while its inference region is open."""
@@ -3809,6 +3787,7 @@ class _Checker:
         subject: str,
         all_defaulted: bool = False,
         reads: bool = True,
+        decl: int | None = None,
     ) -> tuple[Type, Mapping[str, Type]]:
         """Freshen a generic constructor value in the active expression region.
 
@@ -3840,6 +3819,7 @@ class _Checker:
             node_id=node_id,
             span=span,
             subject=subject,
+            decl=decl,
             reading=self._parse_reading(result) if reads else None,
         )
         concrete: Type = (
@@ -3885,6 +3865,7 @@ class _Checker:
             expected=expected,
             subject=ref.name,
             reads=bool(instance.type_params),
+            decl=ref.decl_node_id,
         )
         return value_type
 
@@ -4081,12 +4062,8 @@ class _Checker:
                     subject="A cast",
                     record=False,
                 )
-            if self._has_terms((source_type, target_type)):
-                self._record_generic_cast_evidence(node, source_type, target_type)
-            else:
-                # Without the terms, only what holds under the rigid variables.
-                kind = cast_classification(source_type, target_type, table)
-        if kind is not CastKind.GENERIC:
+            self._record_generic_cast_evidence(node, source_type, target_type)
+        else:
             self._reject_conversion(source_type, target_type, kind, node.span, exprs=(node.expr,))
         if kind == CastKind.FALLIBLE and decode_source_of(source_type) is not None:
             self._require_builtin_trait(
@@ -4126,8 +4103,8 @@ class _Checker:
         )
         givens = self._zonk_givens(self._current_givens)
         for slot, typ in enumerate((source, target), start=1):
-            self._record_evidence(
-                node.node_id, slot, self._term_evidence(typ, givens, self._need_node)
+            self._record_goal_site(
+                node.node_id, slot, Recorded(TermRequest(typ), givens, self._need_node)
             )
 
     def _reject_conversion(
@@ -4226,8 +4203,7 @@ class _Checker:
             ("pattern_constructor_owners", self._pattern_constructor_owners),
             ("partial_calls", self._partial_calls),
             ("method_selections", self._method_selections),
-            ("evidence", self._evidence),
-            ("evidence_slots", self._evidence_slots),
+            ("goal_sites", self._goal_sites),
             ("member_evidence_bases", self._member_evidence_bases),
             ("cast_specs", self._cast_specs),
             ("explicit_builtin_targets", self._explicit_builtin_targets),
@@ -4258,6 +4234,9 @@ class _Checker:
             node_id
         )
         self._constructor_signatures[node_id] = signature
+        owner = signature.result_template
+        if isinstance(owner, TraitType) and self._candidate is None:
+            self._active_region().generic_uses.append(self._trait_value_use(node_id, owner))
 
     def _record_function_call_binding(self, node_id: int, binding: tuple[Expr | None, ...]) -> None:
         self._record_side_table_addition(
@@ -8546,8 +8525,8 @@ class _Checker:
             resolved=self._resolved,
             module_id=self._module_id,
             node_types=self._node_types,
-            evidence=self._evidence,
-            host_evidence=self._host_evidence,
+            evidence=build_evidence(self, self.final_constraints),
+            host_evidence=build_host_evidence(self, self.final_constraints),
             member_evidence_bases=self._member_evidence_bases,
             implied_constraints=self.implied_constraints,
             warnings=tuple(warnings),
@@ -8634,10 +8613,17 @@ def _complete_import_scc(
     SCC's.
     """
     checkers = [module_bodies.checker for module_bodies in bodies]
+    for checker in checkers:
+        constraints.update(checker.member_needs)
     complete_implied(checkers, constraints)
     for checker in checkers:
+        checker.require_constant_field_defaults()
+        checker.final_constraints = constraints
+    for checker in checkers:
         checker.implied_constraints = {
-            decl: constraints[decl] for decl in checker.need_nodes if decl in constraints
+            decl: constraints[decl]
+            for decl in (*checker.need_nodes, *checker.member_needs)
+            if decl in constraints
         }
         checker.env.implied_constraints.update(checker.implied_constraints)
 

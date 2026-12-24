@@ -892,6 +892,7 @@ class EntryPipeline:
                 host=self._ctx._host,
             )
             self._ctx._evaluated_program = lowered.program
+            self._ctx._evaluated_implied = checked_program.implied_constraints
         except AglRaise as exc:
             error = run_error(exc)
             trace.exception(type_name=error.type_name, message=error.traced_message, span=exc.span)
@@ -1142,6 +1143,7 @@ class EntryPipeline:
                 value,
                 value_type,
                 type_table=checked.type_env.type_table,
+                implied=checked_program.implied_constraints,
                 quote_strings=quote_strings,
                 interp=interp,
             )

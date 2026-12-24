@@ -1,0 +1,27 @@
+# Traits, instances and generic functions of another module render this module's type through
+# the `Show` instance declared here, after the instances that need it.
+import things
+use things::*
+
+record Celsius
+  degrees: int
+
+instance Named[Celsius]
+
+instance Tag[Celsius]
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+let early: Named[Celsius] = Named()
+
+program def main() -> unit =
+  let c = Celsius(21)
+  print(early.name(Celsius(1)))
+  print(describe(c))
+  print(describe(Box(c)))
+  print(describe(5))
+  print(tagged(c))
+  print(fresh(c))
+  print(c.name())
+  print(c.tag())

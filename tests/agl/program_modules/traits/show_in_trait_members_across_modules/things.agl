@@ -1,0 +1,23 @@
+trait Named[T]
+  def name(self) -> text = "named " ++ show(self)
+  def rename(self) -> Named[T] = Named()
+
+trait Tag[T] extends Named[T]
+  def tag(self) -> text = "tag " ++ self.name()
+
+record Box[T]
+  item: T
+
+instance[T] Named[Box[T]]
+  def name(self) = "box of " ++ show(self.item)
+
+instance Named[int]
+
+def describe[T]{Named[T]}(x: T) -> text = x.name()
+
+def tagged[T]{Tag[T]}(x: T) -> text = x.tag()
+
+def fresh[T](x: T) -> text =
+  let named: Named[T] = Named()
+  let tags: Tag[T] = Tag::[T]::{named}()
+  tags.tag(x) ++ " " ++ named.rename(x).name(x)

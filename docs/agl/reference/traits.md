@@ -73,6 +73,9 @@ its own, whose first constraint is its trait.
   the trait's. A constraint that another entry of the member, or the trait itself,
   provides as a supertrait is redundant; an entry that itself provides the trait
   as a supertrait is not.
+- **Rendering.** `show` applies to values of the member's own type parameters with
+  no `{Show[T]}` entry, and writes them as the [`Show`](#show) of the type each
+  call picks does.
 - **Name.** The name follows the [member naming rules](#member-names). It must
   differ from its siblings' and from every member of the trait's
   [supertraits](#supertraits).
@@ -221,6 +224,10 @@ trait's members, including those with defaults, through that given. It may use t
 member's own type parameters and constraints, and must have the declared result
 type. It is a function of the module that declares the trait, so it sees that
 module's bindings wherever the trait is constructed.
+
+A default body renders values of the trait's type parameters through the
+[`Show`](#show) of the types the trait value is built at, with no constraint:
+`def describe(self) -> text = "a " ++ show(self)`.
 
 ## Instances
 
@@ -833,11 +840,11 @@ program def main() -> unit =
 Every type is `Show`. Its member `show` returns the result of the type's
 [instance](#instances) where there is one, and otherwise the value as
 `render(value, pretty = false, quote-strings = false)` writes it. It is called, passed as evidence
-and built into [trait values](#trait-values) like any trait's member. A generic
-function needs no `{Show[T]}` entry: it uses the instance of the type it is
-called at ([omitted constraints](generics.md#omitted-show-and-complete-constraints)). In
-a trait's default body or an instance member without such an entry, a value of
-type `T` is rendered the derived way.
+and built into [trait values](#trait-values) like any trait's member. Generic
+functions, [trait members](#members), [default bodies](#default-bodies) and
+[contextual instances](#instances) need no `{Show[T]}` entry: a value of type
+`T` is rendered by the `Show` of the type each use picks for `T`
+([omitted constraints](generics.md#omitted-show-and-complete-constraints)).
 
 The host's own messages use instances too: the report and [trace](ffi.md#trace-hook) of an
 uncaught exception, [REPL](../../commands/agl.md#agm-repl) echo, `:bindings` and `:info`, and
@@ -878,11 +885,10 @@ gives candidates to values typed with the alias, not to every `text`
 `git::ref` and `duration` ([standard candidates](host-environment.md#completion)).
 
 Derived candidates are those starting with `prefix` that hold no line break. An
-`Option[T]` or `Optional[T]` uses `T`'s instance where there is one. A generic
-function needs no `{Complete[T]}` entry: it uses the instance of the type it is
-called at ([omitted constraints](generics.md#omitted-show-and-complete-constraints)). In
-a trait's default body or an instance member without such an entry, a value of
-type `T` has no candidates.
+`Option[T]` or `Optional[T]` uses `T`'s instance where there is one. Generic
+functions, trait members, default bodies and contextual instances need no
+`{Complete[T]}` entry: they use the instance of the type each use picks for `T`
+([omitted constraints](generics.md#omitted-show-and-complete-constraints)).
 
 ### Instances for every type
 

@@ -1,0 +1,5 @@
+import cyc/a::*
+
+def wrap[T](x: T) -> text = "b:" ++ plain(x)
+
+def made[T]() -> Named[T] = Named(pick = fn(x) => wrap(x))

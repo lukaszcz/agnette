@@ -1,0 +1,10 @@
+import cyc/b::*
+
+trait Named[T]
+  def name(self) -> text = wrap(self)
+  def pick[U](x: U) -> text
+
+def plain[T](x: T) -> text = "a:" ++ show(x)
+
+instance[T] Named[array[T]]
+  def pick[U](x: U) = wrap(x)

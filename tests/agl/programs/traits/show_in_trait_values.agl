@@ -1,0 +1,112 @@
+# Every way of building a trait value hands it what its default bodies need to render its type
+# parameters, a generic instance with no context included.
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+trait Label[T]
+  def label(self) -> text = shown(self)
+  def twice(self) -> text = again(self)
+  def plain(self) -> text
+
+trait Loud[T] extends Label[T]
+  def loud(self) -> text = self.label() ++ "!" ++ show(self)
+
+trait Second[A, B]
+  def second(x: A, y: B) -> text = show(y)
+
+instance Second[int, Celsius]
+
+instance Label[Celsius]
+  def plain(self) = "celsius"
+
+instance Loud[Celsius]
+
+instance Label[int]
+  def plain(self) = "int"
+
+instance boxed[T]: Label[array[T]]
+  def plain(self) = "array of " ++ show(self[0])
+
+trait Maker[T]
+  def make(self) -> Maker[T] = Maker(give = fn(x) => show(x) ++ "&" ++ show(self))
+  def give[U](x: U) -> text
+
+trait Printer[T]
+  def emit[U](x: U) -> unit
+
+def shown[T](x: T) -> text = "<" ++ show(x) ++ ">"
+
+def again[T](x: T) -> text =
+  let value: Label[T] = Label(plain = fn(y: T) => show(y))
+  value.label(x) ++ value.plain(x)
+
+def make-label[T]() -> Label[T] = Label(plain = fn(y) => "made " ++ show(y))
+
+def through[T](build: ((T) -> text) -> Label[T], x: T) -> text =
+  build(fn(y) => "value " ++ show(y)).label(x)
+
+def function-value[T](x: T) -> text =
+  let build: ((T) -> text) -> Label[T] = Label(plain = ?)
+  through(build, x)
+
+def use[T]{Label[T]}(x: T) -> text = x.label() ++ x.plain() ++ x.twice()
+
+def pair[A, B](a: A, b: B) -> text = show(a) ++ "," ++ show(b)
+
+def over[T](t: T) -> text =
+  let m: Maker[int] = Maker(give = fn(x) => pair(x, t))
+  m.give(Celsius(1))
+
+def lambdas[T](t: T) -> text =
+  let m: Maker[int] = Maker(give = fn(x) => (fn() => show(x) ++ show(t))())
+  m.give(Celsius(2))
+
+def partial[T](t: T) -> text =
+  let m: Maker[T] = Maker(give = show)
+  m.make(t).give(?)(t) ++ " " ++ m.give(t)
+
+trait Marker[T]
+  def mark(self) -> text = show(self)
+
+type CelsiusLabel = Label[Celsius]
+
+def bare[T](x: T) -> text =
+  let make: ((T) -> text, (T) -> text, (T) -> text) -> Label[T] = Label
+  make(fn(y) => show(y), fn(y) => show(y), fn(y) => "bare").label(x)
+
+def typed[T](x: T) -> text =
+  let make = Label::[T]
+  make(fn(y) => show(y), fn(y) => show(y), fn(y) => "typed").label(x)
+
+def owner[T](x: T) -> text = Label[T]::Label(plain = fn(y) => "owner").label(x)
+
+def marker[T](x: T) -> text =
+  let m: Marker[T] = Marker
+  let n: Marker[T] = Marker()
+  m.mark(x) ++ n.mark(x)
+
+program def main() -> unit =
+  let c = Celsius(21)
+  print(use(c))
+  print(use(7))
+  print(use::[array[int]]::{boxed}([1]))
+  print(use::[array[int]]::{boxed::[int]}([1, 2]))
+  print(c.loud())
+  print(Second::second::[int, Celsius](5, c))
+  print(make-label::[Celsius]().label(c))
+  print(function-value(c))
+  print(over(c))
+  print(lambdas(c))
+  print(partial(c))
+  let printer: Printer[int] = Printer(emit = print)
+  printer.emit(c.degrees)
+  let renderer: Maker[int] = Maker(give = render)
+  print(renderer.give(1))
+  print(bare(c))
+  print(typed(c))
+  print(owner(c))
+  print(marker(c))
+  print(CelsiusLabel(plain = fn(y) => "alias").label(c))

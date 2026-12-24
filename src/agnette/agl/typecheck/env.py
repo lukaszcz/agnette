@@ -641,8 +641,8 @@ class CheckedModule(_Record):
         a record update (its id). Lowering reads field names, types and member schemes here
         instead of re-deriving them.
     ``implied_constraints``
-        The hidden evidence entries of the module's generic functions, by declaration id
-        (``typecheck/implied.py``).
+        The hidden evidence entries of the module's generic functions, instances, traits and
+        trait members, by declaration id (``typecheck/implied.py``).
     ``published_binding_types``
         This module's exported static ``let``/``var`` binding types, keyed by
         declaration node id (see ``syntax.nodes.static_binding_node_id``). Lets
@@ -791,10 +791,10 @@ def assert_checked_output_closed(
         (
             *node_types.values(),
             *(
-                term.type
+                typ
                 for terms in evidence.values()
                 for term in walk_evidence(terms)
-                if isinstance(term, (DecodableEv, DerivedEv, ParseTargetEv))
+                for typ in _evidence_types(term)
             ),
             *(signature.result for signature in function_signatures.values()),
             *(
@@ -842,6 +842,13 @@ def assert_checked_module_output_closed(checked: CheckedModule) -> None:
     # (it is validated as a whole by ``assert_closed``, independent of which
     # published node/call/signature happens to reference each binding).
     checked.type_env.assert_closed()
+
+
+def _evidence_types(term: EvidenceTerm) -> tuple[Type, ...]:
+    """The types *term* itself holds."""
+    if isinstance(term, (DecodableEv, DerivedEv, ParseTargetEv)):
+        return (term.type,)
+    return ()
 
 
 def assert_checked_module_closed(checked: CheckedModule) -> None:
@@ -1318,8 +1325,8 @@ class TypeEnvironment:
         self._function_signatures_by_node_id: dict[int, FunctionSignature] = (
             {} if declared_seed is None else dict(declared_seed.signatures_by_node_id)
         )
-        #: The hidden entries of the generic functions checked so far, by declaration id:
-        #: what a later REPL entry completes its uses of them with.
+        #: The hidden entries of the declarations checked so far, by declaration id: what a
+        #: later REPL entry completes its uses of them with.
         self.implied_constraints: dict[int, tuple[ImpliedEv, ...]] = {}
         # Receiver methods of trait self-members by member node id, each with the signature it
         # was built from: a re-registered signature makes the entry stale.

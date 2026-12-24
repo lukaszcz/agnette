@@ -240,6 +240,9 @@ class CheckedProgram:
         Whether every built-in name denotes what the loaded library sources
         make it denote. Not so while a REPL session declares one itself: then
         library artifacts derived from this program must not be shared.
+    ``implied_constraints``
+        The hidden evidence entries of every declaration that takes any, by
+        declaration id (``typecheck/implied.py``).
     """
 
     modules: dict[ModuleId, CheckedModule]
@@ -251,6 +254,7 @@ class CheckedProgram:
     module_fingerprints: Mapping[ModuleId, bytes] = field(default_factory=dict)
     module_dependencies: Mapping[ModuleId, tuple[ModuleId, ...]] = field(default_factory=dict)
     builtins_follow_sources: bool = True
+    implied_constraints: Mapping[int, tuple[ImpliedEv, ...]] = field(default_factory=dict)
 
 
 def program_funcdefs(
@@ -1771,7 +1775,7 @@ def check_program(
     reused_modules: set[ModuleId] = set()
     sealed_modules: set[ModuleId] = set()
 
-    # The hidden entries of every final function: a session's and reused modules', then
+    # The hidden entries of every final declaration: a session's and reused modules', then
     # those each import SCC infers.
     implied: dict[int, tuple[ImpliedEv, ...]] = (
         {} if entry_seed_env is None else dict(entry_seed_env.implied_constraints)
@@ -1853,6 +1857,7 @@ def check_program(
         ),
         import_sccs=resolved.import_sccs,
         resource_roots={mid: resolved.graph.resource_root_for(mid) for mid in presentation_order},
+        implied_constraints=implied,
         module_fingerprints=module_fingerprints(retainable) if entry_seed_env is None else {},
         module_dependencies=module_dependencies(retainable) if entry_seed_env is None else {},
         builtins_follow_sources=entry_seed_env is None

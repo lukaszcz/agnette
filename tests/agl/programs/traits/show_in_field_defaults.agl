@@ -1,0 +1,22 @@
+# A field default may build a trait value that needs nothing of the type's parameters.
+trait Named[T]
+  def name(self) -> text = show(self)
+
+trait Plain[T]
+  def plain(self) -> text = "plain"
+
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+record Holder[T]
+  item: T
+  named: Named[Celsius] = Named()
+  plain: Plain[T] = Plain()
+
+program def main() -> unit =
+  let held = Holder(item = 1)
+  print(held.named.name(Celsius(21)))
+  print(held.plain.plain(held.item))

@@ -169,6 +169,7 @@ def single_module_program(checked: CheckedModule) -> CheckedProgram:
         warnings=(),
         import_sccs=((ENTRY_ID,),),
         resource_roots={ENTRY_ID: None},
+        implied_constraints=checked.implied_constraints,
     )
 
 

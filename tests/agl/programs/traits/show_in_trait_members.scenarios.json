@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "constructs_render_through_show",
+      "expect": {
+        "stdout": "a 21 C\n21 C and 21 C\n[21 C]\n[[21 C]]\nlabel 21 C\n21 C\n21 C/21 C\n21 C\n21 C\n21 C\n21 C\n21 C/21 C\nwrap 21 C\nw 21 C\n21 C/[21 C]\na 21 C, 21 C/21 C\nhand 21 C\n<[21 C]>\n<<21 C>>\n<21 C><<21 C>>\n"
+      }
+    }
+  ]
+}

@@ -268,3 +268,41 @@ def test_a_repl_session_can_extend_an_imported_trait_from_the_disk_cache(
         session.close()
 
     assert result.value == TextValue("[i1]qi5!i5zb")
+
+
+_SHOWING_KIT = """\
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = "C"
+
+trait Named[T]
+  def name(self) -> text = show(self)
+  def pick[U](x: U) -> text = show(x)
+
+instance Named[Celsius]
+
+def labels() -> text = Celsius(1).name() ++ Named::pick::[Celsius, Celsius](Celsius(1))
+"""
+
+
+def test_cached_ir_keeps_the_show_evidence_of_trait_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clear_retained_artifacts()
+    cache_home = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    (tmp_path / "kit.agl").write_text(_SHOWING_KIT)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+    for _ in ("cold", "warm"):
+        result = run_inline_code(
+            runtime, "import kit::*\nprint(labels())", roots=agl_roots(tmp_path)
+        )
+        assert result.ok, result.diagnostics
+        assert capsys.readouterr().out == "CC\n"
+        artifact_storage.finish_prune()
+        clear_retained_artifacts()

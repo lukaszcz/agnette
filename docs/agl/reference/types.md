@@ -445,7 +445,9 @@ program def main() -> unit =
   one is optional, and a construction that omits it uses the default. A
   default is a [folded position](bindings-and-scope.md#folded-positions): it
   reads no `var`, and an `@param let` it reads contributes its declared
-  initializer, whatever value the host supplies.
+  initializer, whatever value the host supplies. It is not constant if it
+  depends on the [`Show`](traits.md#show) of a type parameter, as building a
+  trait value whose [default bodies](traits.md#default-bodies) render `T` does.
 - **`var` fields.** A field marked `var` is a mutable reference slot:
   `receiver.field := value` updates the shared record in place, so every alias
   observes it. `var` is valid on records and enum-member records, not

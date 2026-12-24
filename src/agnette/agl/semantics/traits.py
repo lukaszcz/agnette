@@ -503,10 +503,14 @@ class GoalFailure(enum.Enum):
 
 @dataclass(frozen=True, slots=True)
 class InstanceUse:
-    """An instance applied to a goal: its context goals, each with how it was solved."""
+    """An instance applied to a goal: its context goals, each with how it was solved.
+
+    ``type_args`` pairs each type parameter of the instance with what the goal makes it.
+    """
 
     instance: InstanceDef
     context: tuple[tuple[TraitType, Solved], ...]
+    type_args: tuple[tuple[str, Type], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -844,7 +848,7 @@ def _solve_by_candidate(
                 return replace(resolved, via=(instance, *resolved.via))
             memo[required] = result = resolved
         context.append((required, result))
-    return Solved(None, InstanceUse(instance, tuple(context)))
+    return Solved(None, InstanceUse(instance, tuple(context), tuple(bindings.items())))
 
 
 class Applicability(enum.Enum):

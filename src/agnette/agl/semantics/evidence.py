@@ -2,20 +2,23 @@
 
 A function with a trait in its constraint block takes one implicit leading argument per
 *non-erased* entry, in block order (``Eq``/``Hashable`` are derived and erased). The
-checker records, per occurrence node, one :class:`EvidenceTerm` for each of the callee's
-non-erased entries; lowering turns the terms into operands.
+checker records, per occurrence node, a :data:`Request` for each of the callee's non-erased
+entries, and :class:`EvidenceBuilder` turns each into an :data:`EvidenceTerm`; lowering
+turns the terms into operands.
 
 - :class:`GivenEv` is evidence the enclosing declaration received: a constraint entry,
   reached through ``path`` through ``TraitDef.supertraits``.
-- :class:`ImpliedEv` is evidence the enclosing function received without a written entry,
-  for one of its type parameters: an implied trait's behaviour, or its type term. A
-  function's hidden entries follow its written ones, in the order of :func:`implied_order`.
+- :class:`ImpliedEv` is evidence the enclosing code received without a written entry, for a
+  type parameter: an implied trait's behaviour, or its type term. Hidden entries follow the
+  written ones, in the order of :func:`implied_order`: those of a function or a contextual
+  instance; of a trait member, which takes those of :func:`member_implied`; or of a trait,
+  whose values hold them for its default bodies and arguments.
 - :class:`DecodableEv` is a type descriptor: the closed *type*, or a template over the type
   variables it mentions, whose descriptors ``args`` supply (one per variable of
   :func:`type_var_leaves`).
 - :class:`TermEv` is a type term, a template over the type variables of a type, whose terms
   ``args`` supply (one per variable of :func:`type_var_leaves`); a type descriptor supplies
-  a term too. :class:`RigidTermEv` is the term of a variable no evidence names.
+  a term too.
 - :class:`DerivedEv` is the derived behaviour of a builtin trait with members, on a type
   no instance matches, composed from the evidence of its parts (a ``Show``'s: that of each
   type variable; a ``Parse``'s: the type's descriptor); a ``Show``'s *plan* names the
@@ -25,14 +28,14 @@ non-erased entries; lowering turns the terms into operands.
   one by a :class:`CompletedParseEv`.
 - :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
 - :class:`InstanceEv` is the trait value of an instance, resolved implicitly or named as a
-  value: the instance's declaration and the evidence its context takes, one term per
-  evidence-taking context entry.
+  value: the instance's declaration and the evidence it takes, one term per
+  evidence-taking context entry, then one per hidden entry.
 """
 
 from __future__ import annotations
 
 import enum
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from agnette.agl.builtin_traits import BuiltinTrait
@@ -49,36 +52,49 @@ from agnette.agl.semantics.traits import (
     type_var_leaves,
 )
 from agnette.agl.semantics.type_table import TypeTable
-from agnette.agl.semantics.types import TraitType, Type, TypeVarType, same_identity
+from agnette.agl.semantics.types import (
+    InternedTypeId,
+    TraitType,
+    Type,
+    TypePool,
+    TypeVarType,
+    same_identity,
+)
 
 __all__ = [
     "CompletedParseEv",
     "DecodableEv",
-    "term_evidence",
-    "TypeNeed",
-    "TermEv",
-    "RigidTermEv",
     "DerivedEv",
+    "EvidenceBuilder",
     "EvidenceTerm",
     "ExplicitEv",
     "GivenEv",
     "HostEvidenceTerms",
     "HostTerm",
     "ImpliedEv",
-    "NeedKind",
     "InstanceEv",
     "ParseTargetEv",
+    "NeedKind",
+    "ReadingRequest",
+    "Request",
+    "TermEv",
+    "TermRequest",
+    "TraitRequest",
+    "TypeNeed",
+    "context_key",
     "evidence_entries",
     "evidence_reads",
-    "evidence_term",
-    "given_entries",
+    "goal_parts",
     "host_show_term",
     "implied_order",
+    "implied_request",
     "instance_decls",
-    "instance_terms",
     "instance_reads",
     "renders_custom",
+    "instance_terms",
     "is_closed",
+    "leaf_needs",
+    "member_implied",
     "parse_target",
     "source_names_evidence",
     "takes_evidence",
@@ -147,13 +163,6 @@ class TermEv(_TypedEv):
     """A type's term, composed from the terms *args* of its type-variable leaves."""
 
 
-@dataclass(frozen=True, slots=True)
-class RigidTermEv:
-    """The term of a type variable whose actual type is unknown: it stands for itself."""
-
-    type_var: str
-
-
 @dataclass(frozen=True, slots=True, eq=False)
 class DerivedEv(_TypedEv):
     """The derived behaviour of *trait* on *type*, composed from the evidence *args*.
@@ -178,7 +187,7 @@ class ExplicitEv:
 
 @dataclass(frozen=True, slots=True)
 class InstanceEv:
-    """The trait value of the instance declared at *decl*, given context evidence *args*."""
+    """The trait value of the instance declared at *decl*, given evidence *args*."""
 
     decl: int
     args: tuple[EvidenceTerm, ...] = ()
@@ -209,7 +218,6 @@ EvidenceTerm = (
     | ImpliedEv
     | DecodableEv
     | TermEv
-    | RigidTermEv
     | DerivedEv
     | ExplicitEv
     | InstanceEv
@@ -242,16 +250,6 @@ class HostEvidenceTerms:
         return tuple(entry for entry in (self.parse, self.complete) if entry is not None)
 
 
-def term_evidence(typ: Type, leaf: Callable[[str], EvidenceTerm]) -> EvidenceTerm:
-    """Return the evidence of *typ*'s term, *leaf* giving that of each of its type variables.
-
-    A bare type variable, not reached through an alias, is its leaf's evidence itself.
-    """
-    if isinstance(typ, TypeVarType) and not typ.aliases:
-        return leaf(typ.name)
-    return TermEv(typ, tuple(leaf(name) for name in type_var_leaves(typ)))
-
-
 def implied_order(
     needs: Collection[ImpliedEv], type_params: Sequence[str]
 ) -> tuple[ImpliedEv, ...]:
@@ -275,6 +273,19 @@ def term_operands(term: EvidenceTerm) -> tuple[EvidenceTerm, ...]:
             return ()
 
 
+def member_implied(own_type_params: Sequence[str]) -> tuple[ImpliedEv, ...]:
+    """The hidden entries of a trait member with *own_type_params*.
+
+    Instances written later may need them, so they are fixed: every implied kind of each.
+    """
+    return tuple(
+        ImpliedEv(kind, name)
+        for name in own_type_params
+        for kind in _NEED_KINDS
+        if isinstance(kind, TypeNeed) or kind.implied
+    )
+
+
 def walk_evidence(terms: Iterable[EvidenceTerm]) -> Iterator[EvidenceTerm]:
     """Walk evidence outermost first, visiting each shared node once."""
     seen: dict[int, EvidenceTerm] = {}
@@ -290,11 +301,6 @@ def walk_evidence(terms: Iterable[EvidenceTerm]) -> Iterator[EvidenceTerm]:
                 break
         else:
             pending.pop()
-
-
-def given_entries(terms: Iterable[EvidenceTerm]) -> Iterator[int]:
-    """Yield the constraint entries of the givens that *terms* read, templates included."""
-    return (term.entry for term in walk_evidence(terms) if isinstance(term, GivenEv))
 
 
 def evidence_reads(terms: Iterable[EvidenceTerm]) -> Iterator[int | ImpliedEv]:
@@ -366,55 +372,235 @@ def evidence_entries(
     )
 
 
-def evidence_term(
-    goal: TraitType,
-    solved: Solved,
-    table: TypeTable,
-    givens: Givens,
-    implied: Callable[[ImpliedEv], EvidenceTerm],
-) -> EvidenceTerm | None:
-    """Return the evidence for *goal*, solved as *solved* under *givens*; ``None`` if erased.
+def goal_parts(
+    solved: Solved, table: TypeTable
+) -> tuple[tuple[tuple[TraitType, Solved], ...], InstanceUse | None]:
+    """Return what the evidence of *solved* is built from.
 
-    An instance is its declaration applied to the evidence of its context goals. A given solves
-    the goal by itself. A derived ``Decodable`` is the type's descriptor, built from the givens
-    that supply each of its type-variable leaves. A derived trait with members is a
-    :class:`DerivedEv` of the evidence of its parts, except that on a bare type variable any
-    but ``Parse`` is whatever *implied* answers. The value of a generic ``Parse`` instance is
-    completed to read the goal's type. An instance use shared between contexts yields one
-    term, shared by identity, so the term is a DAG and never unfolds into a tree.
+    These are the evidence-taking context goals of its instance, or parts of its derivation,
+    and the instance, whose hidden entries (:func:`implied_request`) follow them.
     """
-    if not takes_evidence(goal, table):
-        return None
-    if not _composed(solved):
-        return _leaf_evidence(goal, solved, table, givens, implied)
+    instance = solved.instance
+    parts = solved.derived if instance is None else instance.context
+    return tuple(part for part in parts if takes_evidence(part[0], table)), instance
 
-    memo: dict[int, EvidenceTerm] = {}
-    pending = [(goal, solved, iter(_parts(solved)), list[EvidenceTerm]())]
-    while True:
-        composed, current, parts, args = pending[-1]
-        for required, result in parts:
-            if not takes_evidence(required, table):
-                continue
-            if not _composed(result):
-                args.append(_leaf_evidence(required, result, table, givens, implied))
-            elif (cached := memo.get(id(result.instance or result))) is not None:
-                args.append(cached)
+
+@dataclass(frozen=True, slots=True)
+class TraitRequest:
+    """A request for the evidence of *goal*, solved as *solved*."""
+
+    goal: TraitType
+    solved: Solved
+
+
+@dataclass(frozen=True, slots=True)
+class TermRequest:
+    """A request for the term of *type*."""
+
+    type: Type
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingRequest:
+    """A request for what a ``Parse`` value of *type* reads."""
+
+    type: Type
+
+
+#: What a part of evidence, or a hidden entry, asks for.
+type PartRequest = TraitRequest | TermRequest
+#: What an evidence entry asks for.
+type Request = PartRequest | ReadingRequest
+
+
+def implied_request(
+    need: ImpliedEv, type_args: Mapping[str, Type], table: TypeTable, givens: Givens
+) -> PartRequest:
+    """Return what the hidden entry *need* of a declaration used at *type_args* asks for."""
+    typ = type_args[need.type_var]
+    if isinstance(need.kind, TypeNeed):
+        return TermRequest(typ)
+    goal = table.builtin_trait(need.kind, (typ,))
+    solved = solve_goal(goal, table, givens)
+    assert isinstance(solved, Solved)  # every type has an implied trait
+    return TraitRequest(goal, solved)
+
+
+def _decodable_given(type_var: str, table: TypeTable, givens: Givens) -> GivenEv | None:
+    """The given that makes *type_var* ``Decodable``, if any; its descriptor has its term."""
+    goal = table.builtin_trait(BuiltinTrait.DECODABLE, (TypeVarType(type_var),))
+    solved = solve_goal(goal, table, givens)
+    if isinstance(solved, Solved) and solved.given is not None:
+        return GivenEv(solved.given.entry, solved.given.path)
+    return None
+
+
+def leaf_needs(request: Request, table: TypeTable, givens: Givens) -> tuple[ImpliedEv, ...]:
+    """Return the hidden entries that evidence for *request* reads by itself, parts aside.
+
+    A term reads that of each of its type variables no ``Decodable`` given describes; a
+    derived trait with members on a bare type variable, that trait's.
+    """
+    if isinstance(request, ReadingRequest):
+        return ()
+    if isinstance(request, TermRequest):
+        return tuple(
+            ImpliedEv(TypeNeed.TERM, name)
+            for name in type_var_leaves(request.type)
+            if _decodable_given(name, table, givens) is None
+        )
+    goal, solved = request.goal, request.solved
+    if solved.given is not None or _composed(solved):
+        return ()
+    typ = goal.type_args[0]
+    kind = table.builtin_trait_kind(goal)
+    if kind is not None and kind.has_members and isinstance(typ, TypeVarType):
+        return (ImpliedEv(kind, typ.name),)
+    return ()
+
+
+#: A goal and the givens it is solved under, aliases included.
+type _Key = tuple[tuple[object, ...], TraitType | InternedTypeId]
+
+
+@dataclass(slots=True)
+class _Frame:
+    goal: TraitType
+    solved: Solved
+    key: _Key
+    parts: Iterator[PartRequest]
+    args: list[EvidenceTerm]
+
+
+class EvidenceBuilder:
+    """Builds the evidence of requests, *implied* giving each instance's hidden entries.
+
+    An instance is its declaration applied to the evidence of its context goals, then of its
+    hidden entries. A given solves the goal by itself. A derived ``Decodable`` is the type's
+    descriptor, built from the givens that supply each of its type-variable leaves. A derived
+    trait with members is a :class:`DerivedEv` over the evidence of the parts of its
+    derivation, and on a bare type variable an :class:`ImpliedEv`. A term is composed from
+    those of its type variables, a bare one's being its variable's evidence itself. Equal
+    goals under equal givens share one term, so evidence is a DAG and never unfolds into a
+    tree.
+    """
+
+    def __init__(self, table: TypeTable, implied: Mapping[int, tuple[ImpliedEv, ...]]) -> None:
+        self._table = table
+        self._implied = implied
+        self._types = TypePool()
+        self._terms: dict[_Key, EvidenceTerm] = {}
+
+    def build(self, request: Request, givens: Givens) -> EvidenceTerm:
+        """Return the evidence for *request*, which takes some, under *givens*."""
+        if isinstance(request, TermRequest):
+            return self._type_term(request.type, givens)
+        if isinstance(request, ReadingRequest):
+            return parse_target(request.type, self._table, givens)
+        term = self.term(request.goal, request.solved, givens)
+        assert term is not None
+        return term
+
+    def _type_term(self, typ: Type, givens: Givens) -> EvidenceTerm:
+        def leaf(name: str) -> EvidenceTerm:
+            given = _decodable_given(name, self._table, givens)
+            return given or ImpliedEv(TypeNeed.TERM, name)
+
+        if isinstance(typ, TypeVarType) and not typ.aliases:
+            return leaf(typ.name)
+        return TermEv(typ, tuple(leaf(name) for name in type_var_leaves(typ)))
+
+    def term(self, goal: TraitType, solved: Solved, givens: Givens) -> EvidenceTerm | None:
+        """Return the evidence for *goal*, solved as *solved* under *givens*; ``None`` if erased."""
+        if not takes_evidence(goal, self._table):
+            return None
+        key = self._key(goal, givens)
+        if (known := self._terms.get(key)) is not None:
+            return known
+        if not _composed(solved):
+            term = self._terms[key] = self._leaf(goal, solved, givens)
+            return term
+        pending = [self._frame(goal, solved, key, givens)]
+        while True:
+            frame = pending[-1]
+            for part in frame.parts:
+                if isinstance(part, TermRequest):
+                    frame.args.append(self._type_term(part.type, givens))
+                    continue
+                required, result = part.goal, part.solved
+                part_key = self._key(required, givens)
+                if (known := self._terms.get(part_key)) is not None:
+                    frame.args.append(known)
+                elif not _composed(result):
+                    term = self._terms[part_key] = self._leaf(required, result, givens)
+                    frame.args.append(term)
+                else:
+                    pending.append(self._frame(required, result, part_key, givens))
+                    break
             else:
-                pending.append((required, result, iter(_parts(result)), []))
-                break
-        else:
-            term: EvidenceTerm
-            if current.instance is not None:
-                term = _instance_evidence(composed, current.instance, tuple(args), table, givens)
-            else:
-                kind = table.builtin_trait_kind(composed)
-                assert kind is not None
-                term = _derived(kind, composed.type_args[0], tuple(args), table)
-            pending.pop()
-            if not pending:
-                return term
-            memo[id(current.instance or current)] = term
-            pending[-1][3].append(term)
+                pending.pop()
+                term = self._terms[frame.key] = self._compose(frame, givens)
+                if not pending:
+                    return term
+                pending[-1].args.append(term)
+
+    def _key(self, goal: TraitType, givens: Givens) -> _Key:
+        return context_key(givens, self._types), self._types.exact_key(goal)
+
+    def _frame(
+        self,
+        goal: TraitType,
+        solved: Solved,
+        key: _Key,
+        givens: Givens,
+    ) -> _Frame:
+        context, instance = goal_parts(solved, self._table)
+        parts: list[PartRequest] = [TraitRequest(*part) for part in context]
+        if instance is not None:
+            type_args = dict(instance.type_args)
+            parts.extend(
+                implied_request(need, type_args, self._table, givens)
+                for need in self._implied.get(instance.instance.decl_node_id, ())
+            )
+        return _Frame(goal, solved, key, iter(parts), [])
+
+    def _compose(self, frame: _Frame, givens: Givens) -> EvidenceTerm:
+        args = tuple(frame.args)
+        instance = frame.solved.instance
+        if instance is not None:
+            return _instance_evidence(frame.goal, instance, args, self._table, givens)
+        kind = self._table.builtin_trait_kind(frame.goal)
+        assert kind is not None
+        return _derived(kind, frame.goal.type_args[0], args, self._table)
+
+    def _leaf(self, goal: TraitType, solved: Solved, givens: Givens) -> EvidenceTerm:
+        if solved.given is not None:
+            return GivenEv(solved.given.entry, solved.given.path)
+        if needs := leaf_needs(TraitRequest(goal, solved), self._table, givens):
+            return needs[0]
+        typ = goal.type_args[0]
+        kind = self._table.builtin_trait_kind(goal)
+        if kind is not None and kind.has_members:
+            return _derived(kind, typ, (), self._table)
+        return _decodable_evidence(goal, solved, self._table, givens)
+
+
+def host_show_term(
+    typ: Type, table: TypeTable, implied: Mapping[int, tuple[ImpliedEv, ...]]
+) -> EvidenceTerm:
+    """The ``Show`` evidence of *typ* for a host's rendering, within no declaration.
+
+    *implied* gives each instance's hidden entries.
+    """
+    goal = table.builtin_trait(BuiltinTrait.SHOW, (typ,))
+    solved = solve_goal(goal, table, NO_GIVENS)
+    assert isinstance(solved, Solved)
+    return EvidenceBuilder(table, implied).build(TraitRequest(goal, solved), NO_GIVENS)
+
+
+def context_key(givens: Givens, types: TypePool) -> tuple[object, ...]:
+    """A key equal for givens alike in structure and aliases."""
+    return tuple((types.exact_key(g.trait), g.entry, g.path) for g in givens.entries)
 
 
 def _derived(
@@ -430,11 +616,6 @@ def _derived(
 def _composed(solved: Solved) -> bool:
     """Whether the evidence of *solved* is built from that of other goals."""
     return solved.instance is not None or bool(solved.derived)
-
-
-def _parts(solved: Solved) -> tuple[tuple[TraitType, Solved], ...]:
-    """Return the goals whose evidence that of *solved* is built from."""
-    return solved.derived if solved.instance is None else solved.instance.context
 
 
 def _instance_evidence(
@@ -462,35 +643,6 @@ def parse_target(typ: Type, table: TypeTable, givens: Givens) -> ParseTargetEv:
     if not isinstance(solved, Solved):
         return ParseTargetEv(typ)
     return ParseTargetEv(typ, (_decodable_evidence(goal, solved, table, givens),))
-
-
-def host_show_term(typ: Type, table: TypeTable) -> EvidenceTerm:
-    """The ``Show`` evidence of *typ* for a host's rendering, within no declaration."""
-    goal = table.builtin_trait(BuiltinTrait.SHOW, (typ,))
-    solved = solve_goal(goal, table, NO_GIVENS)
-    assert isinstance(solved, Solved)
-    # A closed type has no type variable to imply evidence for.
-    term = evidence_term(goal, solved, table, NO_GIVENS, lambda need: need)
-    assert term is not None
-    return term
-
-
-def _leaf_evidence(
-    goal: TraitType,
-    solved: Solved,
-    table: TypeTable,
-    givens: Givens,
-    implied: Callable[[ImpliedEv], EvidenceTerm],
-) -> EvidenceTerm:
-    if solved.given is not None:
-        return GivenEv(solved.given.entry, solved.given.path)
-    typ = goal.type_args[0]
-    kind = table.builtin_trait_kind(goal)
-    if kind is not None and kind.has_members:
-        if isinstance(typ, TypeVarType):
-            return implied(ImpliedEv(kind, typ.name))
-        return _derived(kind, typ, (), table)
-    return _decodable_evidence(goal, solved, table, givens)
 
 
 def _decodable_evidence(

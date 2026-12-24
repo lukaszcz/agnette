@@ -1,0 +1,21 @@
+# Default bodies, members and built values need `Show` across the modules of an import cycle.
+import cyc/a::*
+import cyc/b::*
+
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+instance Named[Celsius]
+  def pick[U](x: U) = plain(x)
+
+program def main() -> unit =
+  let c = Celsius(3)
+  print(c.name())
+  print(Named::pick::[Celsius, Celsius](c))
+  let built: Named[Celsius] = made()
+  print(built.name(c) ++ " " ++ built.pick(c))
+  print([1].name())
+  print(Named::pick::[array[int], Celsius](c))

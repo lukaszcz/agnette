@@ -21,6 +21,7 @@ from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
 from agnette.agl.ir.ids import FunctionId, NominalId, SourceId, SymbolId
 from agnette.agl.ir.nodes import IrExpr
 from agnette.agl.ir.program import (
+    DescriptorTables,
     ExceptionShows,
     ExecutableModule,
     ExecutableProgram,
@@ -42,6 +43,7 @@ from agnette.agl.ir.static_keys import (
 )
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.lower import module as module_cache
+from agnette.agl.lower.descriptors import DescriptorRegistry
 from agnette.agl.lower.lowerer import (
     _add_builtin_nominals,
     _LinkState,
@@ -55,7 +57,7 @@ from agnette.agl.lower.nominal_descriptors import nominal_descriptor, trait_desc
 from agnette.agl.matchcompile import MatchCompiledProgram
 from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
-from agnette.agl.semantics.evidence import InstanceEv, host_show_term, instance_decls
+from agnette.agl.semantics.evidence import ImpliedEv, InstanceEv, host_show_term, instance_decls
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.show_plans import analyze_show
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
@@ -185,8 +187,10 @@ def _add_exception_field_encodes(
 def exception_shows(
     nominals: Mapping[NominalId, NominalDescriptor],
     type_table: TypeTable,
+    implied: Mapping[int, tuple[ImpliedEv, ...]],
     symbol_of: Callable[[int], SymbolId],
     function_of: Callable[[int], FunctionId],
+    descriptors: DescriptorRegistry,
 ) -> ExceptionShows | None:
     """How the exceptions of *nominals* that *type_table* declares use custom instances.
 
@@ -203,9 +207,9 @@ def exception_shows(
         ):
             continue
         handle = type_table.typedef_of(nominal.value).exception_handle()
-        term = host_show_term(handle, type_table)
+        term = host_show_term(handle, type_table, implied)
         if isinstance(term, InstanceEv):
-            own[nominal] = lower_closed_show(term, type_table, symbol_of, function_of)
+            own[nominal] = lower_closed_show(term, type_table, symbol_of, function_of, descriptors)
         declared = type_table.exception_fields(handle)
         labels[nominal] = {name: runtime_label(typ) for name, typ in declared.items()}
         fields = {
@@ -558,6 +562,7 @@ def lower_program(
             shape_builder,
             checked.resource_roots[mid],
             has_std_env=STD_ENV_ID in checked.modules,
+            implied=checked.implied_constraints,
             stable_ids=_link is None or mid != checked.entry_id,
             import_peers=import_peers.get(mid, frozenset()),
         )
@@ -734,6 +739,7 @@ def lower_program(
             link.nominals[NominalId(trait.decl_node_id)] = trait_descriptor(
                 trait,
                 type_table,
+                checked.implied_constraints.get(trait.decl_node_id, ()),
                 bears_name_path=type_table.trait_named(source) is trait,
             )
 
@@ -787,6 +793,15 @@ def lower_program(
     param_bindings, function_param_bindings, param_decoders, param_spans = _param_tables(
         checked.modules, link.decl_to_sym, link.fn_node_to_id, shape_builder, label
     )
+    # Built first: the type terms its evidence takes join the program's tables.
+    shows = exception_shows(
+        link.nominals,
+        type_table,
+        checked.implied_constraints,
+        link.decl_to_sym.__getitem__,
+        link.fn_node_to_id.__getitem__,
+        DescriptorRegistry(shape_builder, link.descriptor_tables, DescriptorTables()),
+    )
     program = ExecutableProgram(
         entry_module=checked.entry_id,
         modules=executable_modules,
@@ -825,12 +840,7 @@ def lower_program(
         builtin_nominals=link.builtin_nominals,
         builtin_var_declarations=builtin_var_declarations,
         exception_field_encodes=dict(link.exception_field_encodes),
-        exception_shows=exception_shows(
-            link.nominals,
-            type_table,
-            link.decl_to_sym.__getitem__,
-            link.fn_node_to_id.__getitem__,
-        ),
+        exception_shows=shows,
         builtin_setting_defaults=builtin_setting_defaults,
         program_configs=program_configs,
         tests=tests,

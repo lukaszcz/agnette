@@ -87,6 +87,7 @@ if TYPE_CHECKING:
         ScopeNode,
         TypeOwner,
     )
+    from agnette.agl.semantics.evidence import ImpliedEv
     from agnette.agl.semantics.traits import ConstraintSpec
     from agnette.agl.semantics.type_table import NominalOwner, TypeTable
     from agnette.agl.semantics.types import ExceptionType, FunctionType, TraitType, Type
@@ -567,6 +568,8 @@ class ReplSession:
         self._ir_base_frame: Frame = {}
         # The program of the latest evaluated entry, for renderings outside entries.
         self._evaluated_program: ExecutableProgram | None = None
+        # The hidden entries of every declaration of that program.
+        self._evaluated_implied: Mapping[int, tuple[ImpliedEv, ...]] = {}
         self._next_node_id: int = 0
         self._open_failure: tuple[Diagnostic, ...] = ()
         # Source log of successfully-promoted entries (for dump_source / :save).
@@ -2128,42 +2131,60 @@ class ReplSession:
         value_type: "Type",
         *,
         type_table: "TypeTable | None" = None,
+        implied: "Mapping[int, tuple[ImpliedEv, ...]] | None" = None,
         quote_strings: bool = True,
         interp: "IrInterpreter | None" = None,
     ) -> str | None:
         """The text of *value*, of static type *value_type*, under the ``Show`` instances.
 
         ``None`` where no instance can take part, and for a cyclic value: both render the
-        derived way. The instances are those of *type_table*, by default the session's.
+        derived way. The instances are those of *type_table*, with the hidden entries
+        *implied*, by default the session's.
         ``show`` runs in *interp*, by default in an interpreter of the latest program. A
         ``show`` that fails leaves ``<type>``.
         """
+        from agnette.agl.ir.program import DescriptorTables
+        from agnette.agl.lower.descriptors import DescriptorRegistry
         from agnette.agl.lower.lowerer import lower_closed_show
         from agnette.agl.lower.program import exception_shows
         from agnette.agl.semantics.cycles import AglCyclicValue
         from agnette.agl.semantics.evidence import host_show_term, renders_custom
+        from agnette.agl.semantics.shapes import ShapeBuilder
 
         # A value exists only once an entry has been evaluated.
         program = self._evaluated_program
         assert program is not None
         table = type_table or self._type_env.type_table
-        if interp is None:
-            # The latest entry's table holds its instances even if the entry failed.
-            program = replace(
-                program,
-                exception_shows=exception_shows(
-                    program.nominals,
-                    table,
-                    self._link_image.symbol_of,
-                    self._link_image.function_of,
-                ),
-            )
-        term = host_show_term(value_type, table)
+        hidden = self._evaluated_implied if implied is None else implied
+        tables = DescriptorTables(
+            dict(program.type_descriptors),
+            dict(program.descriptor_templates),
+            dict(program.nominal_shapes),
+        )
+        shapes = ShapeBuilder(table)
+        descriptors = DescriptorRegistry(shapes, tables, DescriptorTables())
+        symbol_of, function_of = self._link_image.symbol_of, self._link_image.function_of
+        term = host_show_term(value_type, table, hidden)
         evidence = (
-            lower_closed_show(term, table, self._link_image.symbol_of, self._link_image.function_of)
+            lower_closed_show(term, table, symbol_of, function_of, descriptors)
             if renders_custom(term)
             else None
         )
+        # A type term may name nominals the program holds no shape of.
+        added = tables.shapes.keys() - program.nominal_shapes.keys()
+        if interp is None or added:
+            interp = None
+            # The latest entry's table holds its instances even if the entry failed.
+            latest = exception_shows(
+                program.nominals, table, hidden, symbol_of, function_of, descriptors
+            )
+            facts = {nominal: shapes.world.facts[nominal] for nominal in tables.shapes}
+            program = replace(
+                program,
+                exception_shows=latest,
+                nominal_shapes=tables.shapes,
+                nominal_facts={**facts, **program.nominal_facts},
+            )
         if evidence is None and program.exception_shows is None:
             return None
         with self.spelling_superseded_apart():
@@ -2201,13 +2222,21 @@ class ReplSession:
         )
 
     def bindings(self) -> list[tuple[str, "Type", "Value"]]:
-        """Return promoted user bindings as (name, declared type, current value)."""
+        """Return promoted user bindings as (name, declared type, current value).
+
+        A named instance is declared at its head.
+        """
         from agnette.agl.semantics.values import Cell
 
         result: list[tuple[str, Type, Value]] = []
         for name, ref in self._session_scope.bindings.items():
-            # Every promoted let/var binding has a recorded type, symbol, and slot.
-            typ = self._type_env.binding_type_of(ref.decl_node_id)
+            # Every promoted binding has a symbol and slot; all but instances a recorded type.
+            instance = self._type_env.type_table.instance_declared_at(ref.decl_node_id)
+            typ = (
+                self._type_env.binding_type_of(ref.decl_node_id)
+                if instance is None
+                else instance.head
+            )
             symbol = self._link_image.symbol_of(ref.decl_node_id)
             slot = self._ir_base_frame[symbol]
             value = slot.value if isinstance(slot, Cell) else slot

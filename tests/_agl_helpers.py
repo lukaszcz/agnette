@@ -69,7 +69,7 @@ import os
 import re
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any
 
 from agnette.agl import PipelineDriver
 from agnette.agl.builtin_traits import BuiltinTrait
@@ -107,7 +107,6 @@ from agnette.agl.runtime.engine_config import decode_engine_raw
 from agnette.agl.runtime.return_check import ExpectedReturn
 from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo
 from agnette.agl.scope.program import resolve_program
-from agnette.agl.semantics.evidence import ImpliedEv
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
@@ -216,11 +215,6 @@ def type_var_givens(table: TypeTable, held: Mapping[str, BuiltinTrait]) -> Given
         ],
         table,
     )
-
-
-def no_implied(need: ImpliedEv) -> NoReturn:
-    """An ``implied`` callback for goals that no inferred constraint may answer."""
-    raise AssertionError(f"unexpected implied evidence: {need}")
 
 
 def eq_comparable(left: Type, right: Type, table: TypeTable, givens: Givens = NO_GIVENS) -> bool:

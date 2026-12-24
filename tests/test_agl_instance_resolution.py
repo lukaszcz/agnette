@@ -11,9 +11,9 @@ from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.semantics.evidence import (
     DecodableEv,
     DerivedEv,
+    EvidenceBuilder,
     GivenEv,
     InstanceEv,
-    evidence_term,
     instance_decls,
     instance_reads,
 )
@@ -51,7 +51,6 @@ from agnette.agl.semantics.types import (
     with_aliases,
 )
 from agnette.agl.typecheck.instances import applies_to_distinct_variables, head_home
-from tests._agl_helpers import no_implied
 
 A, B = TypeVarType("A"), TypeVarType("B")
 _IDS = count(9000)
@@ -210,7 +209,7 @@ def test_an_instance_solution_becomes_nested_instance_evidence() -> None:
     goal = show.handle((ArrayType(IntType()),))
     solved = solve_goal(goal, table, NO_GIVENS)
     assert isinstance(solved, Solved)
-    term = evidence_term(goal, solved, table, NO_GIVENS, no_implied)
+    term = EvidenceBuilder(table, {}).term(goal, solved, NO_GIVENS)
     assert term == InstanceEv(wrapper.decl_node_id, (InstanceEv(base.decl_node_id, ()),))
     assert set(instance_decls([term])) == {wrapper.decl_node_id, base.decl_node_id}
     assert instance_reads({7: (term,), 8: ()}) == {
@@ -239,7 +238,7 @@ def test_diamond_contexts_share_solutions_and_evidence() -> None:
         a is b for (_, a), (_, b) in zip(left.instance.context, right.instance.context, strict=True)
     )
 
-    term = evidence_term(goal, solved, table, NO_GIVENS, no_implied)
+    term = EvidenceBuilder(table, {}).term(goal, solved, NO_GIVENS)
     assert isinstance(term, InstanceEv)
     left_term, right_term = term.args
     assert isinstance(left_term, InstanceEv) and isinstance(right_term, InstanceEv)

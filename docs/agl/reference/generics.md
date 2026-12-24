@@ -346,7 +346,8 @@ call `completions` on a `T`, an `Option[T]` or an `Optional[T]`; other types
 containing `T` offer no candidates and require nothing of it. The requirement is
 inferred from its body and its parameter defaults, including what the generic
 functions they use require, and every call or function value supplies the
-instance of its own type arguments:
+instance of its own type arguments. [Traits](traits.md#show) says the same of
+trait members, default bodies and contextual instances:
 
 <!-- agl-context: record Point -->
 <!-- agl-context:   x: int -->

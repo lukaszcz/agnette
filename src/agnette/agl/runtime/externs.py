@@ -621,7 +621,15 @@ def _comparable_shape(descriptor: NominalDescriptor) -> tuple[object, tuple[bool
     replaced descriptor's own ``__post_init__`` renormalizes an empty tuple
     back to all-``None`` (mirroring ``TypeDef.field_has_default``), so the
     presence pattern must be captured separately, before that happens.
+
+    A trait's slots take no part: the hidden ones follow from the function bodies its
+    default bodies call, which an edited dependency changes under one identity, and a
+    companion reads none of them.
     """
+    if descriptor.is_trait:
+        descriptor = dataclasses.replace(
+            descriptor, fields=(), field_json_names=(), field_defaults=()
+        )
     return (
         dataclasses.replace(descriptor, field_defaults=()),
         tuple(default is not None for default in descriptor.field_defaults),

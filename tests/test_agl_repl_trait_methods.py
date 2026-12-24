@@ -265,3 +265,52 @@ def test_a_method_of_a_redeclared_trait_is_selected_only_from_the_new_one() -> N
     old = s.eval_entry("4.display()")
 
     assert not old.ok
+
+
+def test_later_entries_supply_what_an_earlier_traits_default_body_renders_with() -> None:
+    s = open_session()
+    assert s.eval_entry(
+        "trait Named[T]\n"
+        "  def name(self) -> text = show(self)\n"
+        "  def pick[U](x: U) -> text = show(x)"
+    ).ok
+    assert s.eval_entry("record Celsius\n  degrees: int").ok
+    assert s.eval_entry('instance Show[Celsius]\n  def show(self) = "C"').ok
+    assert s.eval_entry("instance Named[Celsius]").ok
+    assert s.eval_entry("instance[T] Named[array[T]]\n  def name(self) = show(self[0])").ok
+
+    assert s.eval_entry("Celsius(1).name()").value == TextValue("C")
+    assert s.eval_entry("[Celsius(1)].name()").value == TextValue("C")
+    built = s.eval_entry("let n: Named[Celsius] = Named()")
+    assert built.ok, built.diagnostics
+    assert s.eval_entry("n.name(Celsius(1)) ++ n.pick(Celsius(1))").value == TextValue("CC")
+
+
+def test_bindings_list_named_instances_with_their_heads() -> None:
+    s = open_session()
+    assert s.eval_entry("trait Named[T]\n  def name(self) -> text").ok
+    assert s.eval_entry('instance plain: Named[int]\n  def name(self) = "p"').ok
+    assert s.eval_entry('instance listed[T]: Named[array[T]]\n  def name(self) = "a"').ok
+
+    listed = {name: str(typ) for name, typ, _value in s.bindings()}
+
+    assert listed == {"plain": "Named[int]", "listed": "Named[array[T]]"}
+
+
+def test_a_live_trait_value_keeps_its_behaviour_when_what_it_uses_is_redefined() -> None:
+    s = open_session()
+    for entry in (
+        'def helper[T](x: T) -> text = "x"',
+        "trait Named[T]\n  def name(self) -> text = helper(self)",
+        "record R",
+        "let kept: Named[R] = Named()",
+        "def use[T](n: Named[T], x: T) -> text = n.name(x)",
+        "def helper[T](x: T) -> text = show(x)",
+    ):
+        assert s.eval_entry(entry).ok, entry
+
+    assert s.eval_entry("use(kept, R()) ++ use(Named::[R](), R())").value == TextValue("xx")
+
+    assert s.eval_entry("trait Named[T]\n  def name(self) -> text = helper(self)").ok
+    assert s.eval_entry("let renamed: Named[R] = Named()").ok
+    assert s.eval_entry("use(kept, R()) ++ renamed.name(R())").value == TextValue("xR")
