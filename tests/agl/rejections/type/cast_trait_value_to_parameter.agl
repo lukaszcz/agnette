@@ -1,0 +1,4 @@
+def convert[T]{Decodable[T]}(s: Show[int]) -> T = s as T
+
+program def main() -> unit =
+  ()

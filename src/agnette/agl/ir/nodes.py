@@ -629,17 +629,15 @@ class IrConvert:
 
 @dataclass(frozen=True, slots=True)
 class IrDecode:
-    """IR cast of a ``text``, ``json`` or ``unit`` value into the type ``descriptor`` describes.
+    """IR cast of a ``text`` or ``json`` value into the type ``descriptor`` describes.
 
     Evaluates ``value`` once, then converts it as a ``source`` kind value into the type of
     ``descriptor``, an operand evaluating to the target type's descriptor, whose label is the
     target name a failure reports. The conversion is the one ``ir.wire_casts.wire_cast``
-    chooses for the source kind and the type, so it is that of the concrete cast: a decode
-    with the descriptor's recipe, an identity, ``text`` embedded as ``json``, ``json``
-    rendered as ``text``, or a rejection. ``source_label`` is the user-facing source type
-    name. ``failure_mode`` is as for ``IrConvert``, here selecting behavior on a failed
-    conversion; ``RAISE_VALUE_PARSE_ERROR`` marks a ``parse``, which decodes ``text`` into
-    ``json`` rather than embedding it.
+    chooses for the source kind and the type: an identity, a decode with the descriptor's
+    recipe, or a rejection. ``source_label`` is the user-facing source type name.
+    ``failure_mode`` is as for ``IrConvert``, here selecting behavior on a failed
+    conversion; ``RAISE_VALUE_PARSE_ERROR`` marks a ``parse``.
     """
 
     location: Location

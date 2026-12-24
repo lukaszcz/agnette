@@ -3682,7 +3682,7 @@ def json_cast_hint(value_type: Type, target_type: Type, table: TypeTable) -> str
 
 
 def decode_source_of(source: Type) -> DecodeSource | None:
-    """The wire kind of a ``text``, ``json`` or ``unit`` *source*, else ``None``.
+    """The wire kind of a ``text`` or ``json`` *source*, else ``None``.
 
     A fallible cast from a wire-kind source decodes through its target's descriptor; the only
     other fallible cast, narrowing ``decimal`` to ``int``, converts directly.
@@ -3691,8 +3691,6 @@ def decode_source_of(source: Type) -> DecodeSource | None:
         return DecodeSource.TEXT
     if isinstance(source, JsonType):
         return DecodeSource.JSON
-    if isinstance(source, UnitType):
-        return DecodeSource.UNIT
     return None
 
 
@@ -3712,8 +3710,8 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
     # A trait type is a non-data handle: nothing converts to or from it.
     if isinstance(source, TraitType) or isinstance(target, TraitType):
         return CastKind.STATIC_ERROR
-    # Assignable sources (the parameter itself) need no descriptor. Otherwise text, json
-    # or unit decode through the parameter's ``Decodable`` evidence, with
+    # Assignable sources (the parameter itself) need no descriptor. Otherwise text or json
+    # decode through the parameter's ``Decodable`` evidence, with
     # :func:`agnette.agl.ir.wire_casts.wire_cast` choosing the conversion at runtime.
     if isinstance(target, TypeVarType):
         if is_assignable(source, target):
@@ -3753,34 +3751,46 @@ def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKin
             assert_never(unreachable)
 
 
-def is_generic_cast(source: Type, target: Type, table: TypeTable) -> bool:
-    """Whether the cast from *source* to *target* is decided by the actual types at run time.
+def as_cast_classification(source: Type, target: Type, table: TypeTable) -> CastKind:
+    """Classify ``source as target``, either type possibly mentioning type variables.
 
-    That is, the two mention type variables, and either *target* is ``json`` or both are
-    compound, some instantiation makes the cast valid, and what it does under the rigid
-    variables (:func:`cast_classification`) need not hold under every instantiation.
+    :func:`cast_classification` under rigid variables where that is a no-op, an upcast or a
+    rendering, which hold under every instantiation. Any other cast between types mentioning
+    variables is ``GENERIC`` if some types for them make it valid, else ``STATIC_ERROR``.
     """
+    kind = cast_classification(source, target, table)
     names = free_type_vars(source) | free_type_vars(target)
-    if not names:
-        return False
-    if isinstance(target, JsonType):
-        # ``text`` stands for every data type: it is ``Hashable``, so it fills any ``dict`` key.
-        if not is_json_convertible(substitute(source, dict.fromkeys(names, TextType())), table):
-            return False
-    elif not (
-        isinstance(source, _COMPOUND_TYPES)
-        and isinstance(target, _COMPOUND_TYPES)
-        and _may_coincide(source, target, names, table)
-    ):
-        return False
-    return cast_classification(source, target, table) not in (
+    if not names or kind in (
         CastKind.TOTAL_NOOP,
         CastKind.IDENTITY_UPCAST,
         CastKind.TOTAL_RENDER,
-    )
+    ):
+        return kind
+    if _may_cast(source, target, names, table):
+        return CastKind.GENERIC
+    return CastKind.STATIC_ERROR
 
 
-_COMPOUND_TYPES = (ArrayType, DictType, RecordType, EnumType, ExceptionType)
+def _may_cast(source: Type, target: Type, names: frozenset[str], table: TypeTable) -> bool:
+    """Whether some types for the variables *names* make ``source as target`` valid."""
+    non_data = (UnitType, FunctionType, TraitType)
+    if isinstance(target, non_data):
+        return False
+    if isinstance(target, TypeVarType):
+        # ``()`` is its own value under ``unit`` and ``text``.
+        return not isinstance(source, (FunctionType, TraitType))
+    if isinstance(source, TypeVarType):
+        return True
+    if isinstance(source, non_data):
+        return False
+    if isinstance(target, TextType):
+        return True
+    if isinstance(target, JsonType):
+        # ``text`` stands for every data type: it is ``Hashable``, so it fills any ``dict`` key.
+        return is_json_convertible(substitute(source, dict.fromkeys(names, TextType())), table)
+    if isinstance(source, (TextType, JsonType)):
+        return True
+    return _may_coincide(source, target, names, table)
 
 
 def _may_coincide(source: Type, target: Type, names: frozenset[str], table: TypeTable) -> bool:

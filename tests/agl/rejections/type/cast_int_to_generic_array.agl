@@ -1,0 +1,4 @@
+def wrap[T](n: int) -> array[T] = n as array[T]
+
+program def main() -> unit =
+  print(wrap::[int](42))

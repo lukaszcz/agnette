@@ -1118,10 +1118,10 @@ independent snapshot.
 | exception type | `text`, `json` | **static cast error** — an exception cannot be decoded |
 | `Agent` | `text` | fallible — a JSON object, an `Agent` member constructor call, or shorthand; no verbatim command fallback |
 | `Agent` | `json` | fallible — validates a tagged `Agent` member object |
-| type parameter `T` with a `Decodable[T]` constraint | `text`, `json`, `unit` | as the same cast at the type `T` is instantiated with (`text` to `json` embeds a string, `json` to `text` renders, otherwise it decodes; a `unit` source succeeds only where `T` is `unit`, and otherwise raises `CastError`, or yields `None` under `as?`) — see [Decodable type parameters](generics.md#decodable-type-parameters) |
+| a type parameter, or a type mentioning one, as source or target | any that types for the parameters could make valid | as the same cast written with the actual types; `CastError` where that one is a static error — see [Casts of generic types](generics.md#casts-of-generic-types) |
 | type parameter `T` | `T` | total (no-op) |
-| any type | `unit`, function type, trait type | **static cast error**, except a `unit` source to a `Decodable` type parameter |
 | `unit`, function type, trait type | any type | **static cast error** |
+| any type | `unit`, function type, trait type | **static cast error**, except a `unit` source to a type parameter |
 
 Any combination not listed is a static cast error; in particular, booleans
 never convert to or from numbers.

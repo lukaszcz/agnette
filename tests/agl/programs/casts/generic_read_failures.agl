@@ -1,0 +1,52 @@
+# A failed generic cast raises `CastError`, naming the actual types. `raw` is the source text,
+# or else the value as shown.
+record Celsius
+  degrees: int
+
+enum Link
+  | End
+  | Cell(var next: Link)
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+def convert[A, T]{Decodable[T]}(x: A) -> T = x as T
+def read-array[T]{Decodable[T]}(s: text) -> array[T] = s as array[T]
+
+def report(e: CastError) -> unit =
+  print("%{e.message} [%{e.source-type} -> %{e.target-type}: %{e.raw}]")
+
+def failing[A, T]{Decodable[T]}(x: A) -> unit =
+  try
+    let _ = convert::[A, T](x)
+    print("no failure")
+  catch CastError as e => report(e)
+
+def concrete(x: text) -> unit =
+  try
+    let _ = x as int
+    print("no failure")
+  catch CastError as e => report(e)
+
+program def main() -> unit =
+  let cell = Cell(next = End)
+  cell.next := cell
+  let link: Link = cell
+  concrete("x")
+  failing::[text, int]("x")
+  failing::[json, int]("x" as json)
+  failing::[decimal, int](2.5)
+  failing::[int, array[text]](7)
+  failing::[Celsius, int](Celsius(3))
+  failing::[text, unit]("()")
+  failing::[unit, int](())
+  # A cyclic value cannot be rendered into the error.
+  failing::[Link, int](link)
+  try
+    let _ = convert::[Link, text](link)
+    print("no failure")
+  catch CyclicValueError => print("cyclic")
+  try
+    let _ = read-array::[unit]("[]")
+    print("no failure")
+  catch CastError as e => report(e)

@@ -622,7 +622,10 @@ A fallible `as` cast found a value not conforming to the target type
 ([Casts and convertibility](types.md#casts-and-convertibility)), including a
 failed enum-to-member downcast, an overlapping-enum cast whose member is
 absent from the target, and an exception downcast whose value's runtime type
-is not the target or a descendant of it. `source-type` and `target-type` name a
+is not the target or a descendant of it. A
+[cast of generic types](generics.md#casts-of-generic-types) also raises it where
+the cast written with the actual types is a static error. `raw` is then the
+source text for a `text` source, and otherwise the value as shown. `source-type` and `target-type` name a
 type written through an [alias](types.md#type-aliases) by the alias. `as?` never
 raises: it yields `None` where `as` would raise. A cast from `text` to a structured target
 [parses](types.md#parsing-values) the text, so a lone surrogate escape in it

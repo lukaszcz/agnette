@@ -12,8 +12,8 @@ total casts (``TOTAL_NOOP`` / ``TOTAL_RENDER`` / ``TOTAL_JSON``) never fail;
 finite JSON sources carry a static encode plan, while a statically
 JSON-convertible growing polymorphic-recursive source gets an explicit
 generic-template strategy because it has no finite concrete plan. Fallible casts
-(``decimal → int`` narrowing, ``text → T``, ``json → T``, and ``() → T`` for a type
-parameter) decode through the target's descriptor.
+(``decimal → int`` narrowing, ``text → T`` and ``json → T``) decode through the target's
+descriptor.
 """
 
 from __future__ import annotations

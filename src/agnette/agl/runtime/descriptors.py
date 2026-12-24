@@ -28,7 +28,7 @@ from agnette.agl.type_derivation import (
     derive_template_encode_plan,
 )
 
-__all__ = ["DescriptorComposer", "EncodePlans", "NoWireFormError"]
+__all__ = ["DescriptorComposer", "EncodePlans", "NoWireFormError", "TermDescriptors"]
 
 
 class DescriptorComposer:
@@ -63,6 +63,25 @@ class DescriptorComposer:
                 substitute_params(template.display, displays),
             )
             self._memo[key] = descriptor
+        return descriptor
+
+
+class TermDescriptors:
+    """The descriptors of a run's closed types, by term and display term."""
+
+    def __init__(self, shapes: Mapping[NominalId, NominalShape]) -> None:
+        self._shapes = shapes
+        self._memo: dict[tuple[TypeTerm, TypeTerm], TypeDescriptor] = {}
+
+    def add(self, descriptor: TypeDescriptor) -> None:
+        """Record a descriptor already built."""
+        self._memo[descriptor.term, descriptor.display] = descriptor
+
+    def of(self, term: TypeTerm, display: TypeTerm) -> TypeDescriptor:
+        """Return the descriptor of the closed, decodable type *term* spelled as *display*."""
+        descriptor = self._memo.get((term, display))
+        if descriptor is None:
+            descriptor = self._memo[term, display] = derive_descriptor(term, self._shapes, display)
         return descriptor
 
 

@@ -1,0 +1,8 @@
+{
+  "scenarios": [
+    {
+      "name": "casts_from_int_to_a_parameter",
+      "expect": {"stdout": "1\n2\n3\n"}
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# A `Decodable` type parameter is a cast target for any source.
+def convert[T]{Decodable[T]}(n: int) -> T = n as T
+
+program def main() -> unit =
+  print(convert::[int](1))
+  print(convert::[decimal](2))
+  print(convert::[text](3))

@@ -132,13 +132,13 @@ from agnette.agl.semantics.type_table import (
     MethodDef,
     TypeDef,
     TypeTable,
+    as_cast_classification,
     cast_classification,
     comparable_shape,
     decode_source_of,
     has_widening_sources,
     is_assignable_in,
     is_extern_keyable,
-    is_generic_cast,
     json_cast_hint,
     no_builtin_given,
     qualified_decl_name,
@@ -785,6 +785,8 @@ class _SlottedGoal:
     slot: int
     site: _GoalSite = _GoalSite.CALL
     callee: _GoalCallee | None = None
+    #: Whether the goal's evidence is recorded; else it is solved for diagnostics only.
+    record: bool = True
 
     def zonked(self, engine: InferenceEngine) -> _SlottedGoal:
         """Return this goal with the arguments the engine has solved by now."""
@@ -1280,6 +1282,13 @@ def _mentions_narrow_enum_member_type(t: Type, type_table: TypeTable) -> bool:
 # ---------------------------------------------------------------------------
 # Main checker
 # ---------------------------------------------------------------------------
+
+
+def _reads_generically(source: Type, target: Type) -> bool:
+    """Whether a generic cast may decode into *target*, which then has to be ``Decodable``."""
+    return bool(free_type_vars(target)) and (
+        isinstance(source, (TypeVarType, TextType, JsonType)) or isinstance(target, TypeVarType)
+    )
 
 
 class _Checker:
@@ -2863,6 +2872,7 @@ class _Checker:
         callee_name: str = "",
         callees: tuple[_GoalCallee, ...] = (),
         site: _GoalSite = _GoalSite.CALL,
+        record: bool = True,
     ) -> None:
         """Register *goals* needed at one *site*: the single path every trait goal takes.
 
@@ -2886,6 +2896,7 @@ class _Checker:
                 slot,
                 site=_GoalSite.HOLE if explicit and entry is None else site,
                 callee=callees[index] if callees else None,
+                record=record,
             )
             slot += takes_evidence(goal, table)
             if entry is not None:
@@ -2915,14 +2926,19 @@ class _Checker:
         span: SourceSpan,
         subject: str,
         provenance: frozenset[int] = frozenset(),
+        record: bool = True,
     ) -> None:
-        """Require *kind* of each of *types* at one builtin-operation site."""
+        """Require *kind* of each of *types* at one builtin-operation site.
+
+        Without *record*, the site takes no evidence of them.
+        """
         self._register_trait_goals(
             tuple(self._env.type_table.builtin_trait(kind, (typ,)) for typ in types),
             node_id=node_id,
             span=span,
             subject=subject,
             provenance=provenance,
+            record=record,
         )
 
     def _record_explicit_evidence(
@@ -2990,6 +3006,8 @@ class _Checker:
                 related=self._declaration_related(result.candidates),
             )
             raise self._frame_with_provenance(error, set(provenance))
+        if not slotted.record:
+            return
         term = evidence_term(
             goal, result, table, givens, partial(self._implied_evidence, self._need_node)
         )
@@ -3810,13 +3828,25 @@ class _Checker:
             node.target_type, span=node.span, type_vars=self._current_type_vars
         )
         table = self._env.type_table
-        if is_generic_cast(source_type, target_type, table) and self._has_terms(
-            (source_type, target_type)
-        ):
-            kind = CastKind.GENERIC
-            self._record_generic_cast_evidence(node, source_type, target_type)
-        else:
-            kind = self._check_convertible(source_type, target_type, node.span, exprs=(node.expr,))
+        kind = as_cast_classification(source_type, target_type, table)
+        if kind is CastKind.GENERIC:
+            if _reads_generically(source_type, target_type):
+                # Only for its diagnostic: the terms take each parameter's evidence.
+                self._require_builtin_trait(
+                    BuiltinTrait.DECODABLE,
+                    (target_type,),
+                    node_id=node.node_id,
+                    span=node.span,
+                    subject="A cast",
+                    record=False,
+                )
+            if self._has_terms((source_type, target_type)):
+                self._record_generic_cast_evidence(node, source_type, target_type)
+            else:
+                # Without the terms, only what holds under the rigid variables.
+                kind = cast_classification(source_type, target_type, table)
+        if kind is not CastKind.GENERIC:
+            self._reject_conversion(source_type, target_type, kind, node.span, exprs=(node.expr,))
         if kind == CastKind.FALLIBLE and decode_source_of(source_type) is not None:
             self._require_builtin_trait(
                 BuiltinTrait.DECODABLE,
@@ -3844,24 +3874,6 @@ class _Checker:
                 node.node_id, slot, self._term_evidence(typ, givens, self._need_node)
             )
 
-    def _check_convertible(
-        self,
-        source_type: Type,
-        target_type: Type,
-        span: SourceSpan,
-        *,
-        exprs: tuple[Expr, ...],
-    ) -> CastKind:
-        """Classify a cast from *source_type* to *target_type*; reject a bad target.
-
-        Used by ``as``/``as?`` (:meth:`_check_cast`). ``std/value::parse``/
-        ``try-parse`` (``typecheck.builtins``) classify with
-        :func:`semantics.type_table.parse_classification` instead and share
-        the rejection rules via :meth:`_reject_conversion`.
-        """
-        kind = cast_classification(source_type, target_type, self._env.type_table)
-        return self._reject_conversion(source_type, target_type, kind, span, exprs=exprs)
-
     def _reject_conversion(
         self,
         source_type: Type,
@@ -3873,7 +3885,7 @@ class _Checker:
     ) -> CastKind:
         """Raise the shared STATIC_ERROR diagnostic for *kind*; else return it.
 
-        Shared by :meth:`_check_convertible` (casts) and
+        Shared by casts (:meth:`_check_cast`) and
         ``std/value::parse``/``try-parse`` (``typecheck.builtins``, classified
         via :func:`semantics.type_table.parse_classification`) so both report
         the same diagnostics for the same ``CastKind``.

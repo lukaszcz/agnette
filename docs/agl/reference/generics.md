@@ -317,8 +317,8 @@ Every other operation that depends on what `T` is, is a static error:
 - decoding into `T` with `parse`, `try-parse`, `as`, or `as?` — unless a
   constraint block provides [`Decodable`](#decodable-type-parameters) for `T`.
 
-The exceptions are `as json` and casts between compound types, which
-[the actual types decide](#casts-of-generic-types).
+The exception is a [cast](#casts-of-generic-types), which the actual types
+decide.
 
 <!-- agl-check: error -->
 ```agl
@@ -593,65 +593,63 @@ def via[T]{Decodable[T]}(source: text) -> array[T] = decode-all(source)
 - **Agent and shell calls.** The constraint also serves
   [agent and `exec` targets](#decodable-agent-targets).
 
-**Casts.** A cast to a `Decodable` parameter accepts a `text`, `json` or `unit`
-source, or a value of `T` itself (a no-op); any other source is a static
-error. The cast behaves exactly like the same cast at the instantiation of
-`T`:
-
-| `T` instantiated at | `text` source | `json` source |
-| --- | --- | --- |
-| `json` | becomes a JSON string | unchanged |
-| `text` | unchanged | rendered |
-| any other decodable type | decoded | decoded |
-
-`parse` and `try-parse` always decode.
+**Casts.** A `Decodable` constraint lets a cast read or decode into `T`
+([Casts of generic types](#casts-of-generic-types)). `parse` and `try-parse`
+always decode.
 
 **`unit`.** `unit` is decodable. Decoding into a runtime `unit` — `T`
 instantiated at `unit` — succeeds exactly when the source is `()`. Any other
 source fails: a cast raises [`CastError`](exceptions.md#casterror), `parse`
 raises [`ValueParseError`](exceptions.md#valueparseerror) and `try-parse`
-returns `Err`. A `unit` source likewise succeeds only where `T` is `unit`,
-and otherwise raises `CastError`, or yields `None` under `as?`. A cast or
-`parse` whose target is the concrete `unit` stays a static error.
+returns `Err`. A `parse` or cast whose target is the concrete `unit` stays a
+static error.
 
 **Composed targets.** A composed target with no wire form at the instantiation
-(`array[T]` at `T = unit`) raises [`TypeError`](exceptions.md#typeerror) where
-its descriptor is built: at the `parse` or cast that decodes into it, or at the
-call, or the creation of the function value, that passes it to a callee.
+(`array[T]` at `T = unit`) makes a cast fail with `CastError`. It raises
+[`TypeError`](exceptions.md#typeerror) where its descriptor is built: at the
+`parse` that decodes into it, or at the call, or the creation of the function
+value, that passes it to a callee.
 
 ### Casts of generic types
 
-A generic `def`, and each lambda in it, may cast
-
-- any value whose type mentions its type parameters to `json`, provided the
-  type would convert if every parameter were data
-  ([Convertibility to `json`](types.md#convertibility-to-json)); and
-- between compound types (`array`, `dict`, record, enum, exception) that some
-  types for the parameters would make castable.
-
-Such a cast gives what the same cast gives at the actual type arguments, which
-the function receives implicitly. No constraint is needed. A cast that would be
-a static error at those types raises [`CastError`](exceptions.md#casterror)
-naming both, or yields `None` under `as?`.
+A cast whose source or target type mentions type parameters gives what the same
+cast gives at the actual type arguments, which a generic `def`, and each lambda
+in it, receives implicitly:
 
 ```agl
+def convert[A, T]{Decodable[T]}(x: A) -> T = x as T
+def numbers[T]{Decodable[T]}(source: text) -> array[T] = source as array[T]
 def to-json[T](items: array[T]) -> json = items as json
-
 def as-ints[T](value: Option[T]) -> Option[int] = value as Option[int]
 
 program def main() -> unit =
-  print(to-json([1, 2]))     # [1, 2]
-  print(as-ints(Some(1)))    # Option::Some(value = 1)
+  print(convert::[text, int]("42"))    # 42
+  print(to-json([1, 2]))               # [1, 2]
+  print(as-ints(Some(1)))              # Option::Some(value = 1)
   try
     print(as-ints(Some("one")))
   catch CastError as e =>
     print(e.message)
 ```
 
+- **Failure.** A cast that would be a static error with the actual types raises
+  [`CastError`](exceptions.md#casterror) naming them, or yields `None` under
+  `as?`. A cast to `text` never fails for lack of a cast:
+  `convert::[unit, text](())` is `"()"`.
+- **`Decodable`.** A target that mentions a type parameter needs the
+  constraint when the target or the source is a bare parameter, or the source
+  is `text` or `json`. Other casts, such as `array[A]` to `array[T]` or `A` to
+  `json`, decode nothing and need none.
+- **Static errors.** A cast no types for the parameters could make valid is a
+  static error: `42 as array[T]`, `f as T` for a function `f`, `x as unit`.
+  Otherwise the two types could be equal, one could widen or narrow to the
+  other, or either could be `text` or `json` and the cast then exists.
+
 A cast that needs no types, such as `as text` or an upcast, takes none. Trait
-and instance members have no run-time types for their own or their instance's
-type parameters, unless `Decodable` is given for them: casts there treat them as
-distinct opaque types, as do the generic functions they call with them.
+and instance members have run-time types for their own or their instance's
+type parameters only where `Decodable` is given for them: casts there treat the
+other parameters as distinct opaque types, as do the generic functions they call
+with them.
 
 ## Invariance
 

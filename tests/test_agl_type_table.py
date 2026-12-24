@@ -51,6 +51,7 @@ from agnette.agl.semantics.type_table import (
     NonDataLeaf,
     TypeDef,
     TypeTable,
+    as_cast_classification,
     cast_classification,
     create_seeded_type_table,
     is_json_convertible,
@@ -4022,18 +4023,29 @@ class TestCastClassification:
         bad = ArrayType(elem=RecordType(name="Bad", module_id=ENTRY_ID, decl_id=700029))
         assert cast_classification(bad, JsonType(), table) == CastKind.STATIC_ERROR
 
-    @pytest.mark.parametrize("source", [JsonType(), TextType(), UnitType()])
-    def test_type_var_target_decodes_from_text_json_or_unit(self, source: Type) -> None:
-        """``x as T`` inside ``def f[T](x: json) -> T`` decodes through ``T``'s evidence."""
-        assert cast_classification(source, TypeVarType("T"), TypeTable()) == CastKind.FALLIBLE
+    @pytest.mark.parametrize(
+        "source",
+        [
+            JsonType(),
+            TextType(),
+            UnitType(),
+            IntType(),
+            TypeVarType("U"),
+            ArrayType(elem=IntType()),
+        ],
+    )
+    def test_type_var_target_is_decided_by_the_actual_types(self, source: Type) -> None:
+        assert as_cast_classification(source, TypeVarType("T"), TypeTable()) == CastKind.GENERIC
 
     def test_type_var_target_from_itself_is_noop(self) -> None:
         var = TypeVarType("T")
-        assert cast_classification(var, var, TypeTable()) == CastKind.TOTAL_NOOP
+        assert as_cast_classification(var, var, TypeTable()) == CastKind.TOTAL_NOOP
 
-    @pytest.mark.parametrize("source", [IntType(), TypeVarType("U"), ArrayType(elem=IntType())])
-    def test_type_var_target_from_other_sources_static_error(self, source: Type) -> None:
-        assert cast_classification(source, TypeVarType("T"), TypeTable()) == CastKind.STATIC_ERROR
+    @pytest.mark.parametrize("source", [FunctionType(params=(), result=IntType())])
+    def test_type_var_target_from_a_function_is_a_static_error(self, source: Type) -> None:
+        assert (
+            as_cast_classification(source, TypeVarType("T"), TypeTable()) == CastKind.STATIC_ERROR
+        )
 
 
 def _exception_hierarchy_table() -> TypeTable:

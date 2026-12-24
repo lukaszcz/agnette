@@ -488,7 +488,6 @@ class DecodeSource(enum.Enum):
 
     TEXT = "text"  # parsed as host text, then validated and decoded
     JSON = "json"  # a ``json`` value, validated and decoded
-    UNIT = "unit"  # the unit value: converts only to a unit target
 
 
 class ConversionFailureMode(enum.Enum):

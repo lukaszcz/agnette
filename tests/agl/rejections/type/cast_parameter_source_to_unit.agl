@@ -1,0 +1,4 @@
+def discard[T](x: T) -> unit = x as unit
+
+program def main() -> unit =
+  ()

@@ -1,0 +1,118 @@
+# A cast in generic code that reads or decodes gives the result of the same cast written with
+# the actual types, whether its source, its target or both are generic.
+type Issue = text
+
+enum Color
+  | Red
+  | Green
+
+enum Light
+  | Color::Red
+  | Color::Green
+  | Amber
+
+enum Warm
+  | Color::Red
+  | Amber
+
+record Item
+  name: text
+  qty: int
+
+record Box[T]
+  value: T
+
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = self.degrees as text ++ " C"
+
+def convert[A, T]{Decodable[T]}(x: A) -> Option[T] = x as? T
+
+def from[S](x: S) -> Option[int] = x as? int
+def items[S](x: S) -> Option[array[int]] = x as? array[int]
+def encoded[S](x: S) -> Option[json] = x as? json
+
+def read-array[T]{Decodable[T]}(s: text) -> Option[array[T]] = s as? array[T]
+def read-box[T]{Decodable[T]}(s: text) -> Option[Box[T]] = s as? Box[T]
+def decode-array[T]{Decodable[T]}(raw: json) -> Option[array[T]] = raw as? array[T]
+def unbox[T](box: Box[T]) -> Option[Box[int]] = box as? Box[int]
+def recast[A, T](xs: array[A]) -> Option[array[T]] = xs as? array[T]
+def twice-removed[A, T]{Decodable[T]}(x: A) -> Option[T] = convert::[A, T](x)
+
+def same(label: text, generic: text, concrete: text) -> unit =
+  print("%{label}: %{generic == concrete} %{generic}")
+
+program def main() -> unit =
+  let item-text = "Item(name = \"a\", qty = 1)"
+  let item-json: json = {"name": "a", "qty": 1}
+  let issue: Issue = "#12"
+  let n = 42
+  let half = 2.5
+  let two = 2.0
+  let red = Color::Red
+  let green: Color = Color::Green
+  # A `text` source, or an alias of it.
+  same("text-text", render(convert::[text, text]("x")), render("x" as? text))
+  same("text-issue", render(convert::[text, Issue]("#1")), render("#1" as? Issue))
+  same("text-json", render(convert::[text, json]("42")), render("42" as? json))
+  same("text-int", render(convert::[text, int]("42")), render("42" as? int))
+  same("text-record", render(convert::[text, Item](item-text)), render(item-text as? Item))
+  same("alias-int", render(convert::[Issue, int](issue)), render(issue as? int))
+  same("alias-text", render(convert::[Issue, text](issue)), render(issue as? text))
+  # An `int`, a `decimal` and a `json` source.
+  same("int-text", render(convert::[int, text](n)), render(n as? text))
+  same("int-int", render(convert::[int, int](n)), render(n as? int))
+  same("int-decimal", render(convert::[int, decimal](n)), render(n as? decimal))
+  same("int-json", render(convert::[int, json](n)), render(n as? json))
+  same("decimal-int", render(convert::[decimal, int](two)), render(two as? int))
+  same("decimal-int-bad", render(convert::[decimal, int](half)), render(half as? int))
+  same("json-text", render(convert::[json, text](item-json)), render(item-json as? text))
+  same("json-issue", render(convert::[json, Issue](item-json)), render(item-json as? Issue))
+  same("json-json", render(convert::[json, json](item-json)), render(item-json as? json))
+  same("json-record", render(convert::[json, Item](item-json)), render(item-json as? Item))
+  same("json-bad", render(convert::[json, int](item-json)), render(item-json as? int))
+  # Members of enums.
+  same("color-enum", render(convert::[Color, Light](red)), render(red as? Light))
+  same("color-shared", render(convert::[Color, Warm](red)), render(red as? Warm))
+  same("color-member", render(convert::[Color, Color::Red](red)), render(red as? Color::Red))
+  same("color-shared-bad", render(convert::[Color, Warm](green)), render(green as? Warm))
+  # `unit`, and casts no instantiation of which the concrete code allows.
+  print("unit-unit: %{render(convert::[unit, unit](()))}")
+  print("unit-text: %{render(convert::[unit, text](()))}")
+  print("text-unit: %{render(convert::[text, unit]("()"))}")
+  print("unit-int: %{render(convert::[unit, int](()))}")
+  print("int-texts: %{render(convert::[int, array[text]](n))}")
+  print("json-unit: %{render(convert::[json, unit](item-json))}")
+  print("unit-json: %{render(convert::[unit, json](()))}")
+  # Generic source, closed target.
+  same("s-int", render([from(n), from("5"), from(two), from(5 as json)]),
+    render([n as? int, "5" as? int, two as? int, (5 as json) as? int]))
+  let no-int: Option[int] = None
+  same("s-int-bad", render([from(half), from("x"), from(red)]),
+    render([half as? int, "x" as? int, no-int]))
+  same("s-items", render([items("[1]"), items([2]), items(["3"] as json)]),
+    render(["[1]" as? array[int], [2] as? array[int], (["3"] as json) as? array[int]]))
+  same("s-json", render([encoded("42"), encoded(n), encoded([red])]),
+    render(["42" as? json, n as? json, [red] as? json]))
+  # Containers of type parameters.
+  same("array-text", render(read-array::[int]("[1, 2]")), render("[1, 2]" as? array[int]))
+  same("array-bad", render(read-array::[int]("[1, \"a\"]")), render("[1, \"a\"]" as? array[int]))
+  same("box-text", render(read-box::[Color]("Box(value = Red)")),
+    render("Box(value = Red)" as? Box[Color]))
+  same("array-json", render(decode-array::[int]([1] as json)),
+    render(([1] as json) as? array[int]))
+  let no-issues: Option[array[Issue]] = None
+  same("arrays", render(recast::[int, int]([1])), render([1] as? array[int]))
+  same("arrays-bad", render(recast::[int, Issue]([1])), render(no-issues))
+  same("aliases", render(recast::[text, Issue](["a"])), render(["a"] as? array[Issue]))
+  same("nested", render(twice-removed::[text, array[Color]]("[Red]")),
+    render("[Red]" as? array[Color]))
+  let no-box: Option[Box[int]] = None
+  same("closed-target", render([unbox(Box(value = 1)), unbox(Box(value = "a"))]),
+    render([Box(value = 1) as? Box[int], no-box]))
+  # A custom `Show` renders a generic source cast to `text`.
+  print(render(convert::[Celsius, text](Celsius(3))))
+  print(render(read-array::[unit]("[]")))
+  print(render(read-box::[unit]("x")))

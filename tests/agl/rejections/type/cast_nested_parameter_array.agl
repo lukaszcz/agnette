@@ -1,0 +1,4 @@
+def nest[T](xs: array[T]) -> array[array[T]] = xs as array[array[T]]
+
+program def main() -> unit =
+  ()
