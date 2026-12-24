@@ -69,7 +69,7 @@ A **program** is the entry module plus its transitive import and re-export depen
 | Highlighting ([highlighting.md](../highlighting.md)) | `src/agnette/agl/highlight/` |
 | Editor navigation (go-to-definition) | `src/agnette/agl/navigation.py` |
 | Pipeline orchestrator and host leaves | `src/agnette/agl/pipeline.py`, `diagnostics.py`, `recursion.py`, `warning_policy.py`, `standard_decoders.py`, `self_validation.py` |
-| Wire-format derivation | `src/agnette/agl/type_schema.py`, `type_derivation.py` |
+| Wire-format derivation | `src/agnette/agl/semantics/shapes.py`, `type_schema.py`, `type_derivation.py` |
 | Compilation caches | `src/agnette/agl/artifact_cache.py`, `artifact_serialization.py`, `artifact_storage.py` |
 
 ## Layering

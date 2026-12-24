@@ -45,6 +45,7 @@ from agnette.agl.ir.type_terms import (
     ParamTerm,
     ScalarKind,
     ScalarTerm,
+    ShapeFacts,
     UnitTerm,
     render_term,
 )
@@ -56,6 +57,7 @@ from agnette.agl.lower.descriptors import (
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.runtime.descriptors import DescriptorComposer, NoWireFormError
 from agnette.agl.semantics.exceptions import AglRaise
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeDef
 from agnette.agl.semantics.types import (
     ArrayType,
@@ -82,7 +84,7 @@ from agnette.agl.type_derivation import (
     derive_template_encode_plan,
     derive_type_tree,
 )
-from agnette.agl.type_schema import ShapeBuilder, build_type_descriptor
+from agnette.agl.type_schema import build_type_descriptor
 from tests._agl_helpers import enum_typedef, next_decl_id, record_type, type_table_for
 from tests.agl.ir_harness import evaluate_ir_with_externs, lower_modules
 
@@ -686,7 +688,9 @@ def test_validation_rejects_a_stray_parameter_beside_an_unshaped_nominal() -> No
 
 def test_derivation_rejects_terms_without_a_wire_form() -> None:
     boom = NominalId(1)
-    shapes = {boom: ExceptionShape(NominalDisplay("Boom", ENTRY_ID, (), True), ())}
+    facts = ShapeFacts(json_ok=True, hashable=True, decodable=False, key_params=())
+    display = NominalDisplay("Boom", ENTRY_ID, (), True)
+    shapes = {boom: ExceptionShape(display, (), None, facts)}
     for term in (UnitTerm(), NominalTerm(boom)):
         with pytest.raises(NoWireFormError):
             derive_schema_and_decode(term, shapes)

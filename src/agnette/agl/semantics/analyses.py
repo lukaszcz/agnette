@@ -843,10 +843,12 @@ class FiniteClosure:
     :meth:`~agnette.agl.semantics.type_table.TypeTable.has_finite_schema` to
     extend a concrete type's own reachable declarations without re-deriving
     the reference graph.
+    ``reaching_infinite`` — ``infinite`` and every declaration reaching one of them.
     """
 
     infinite: frozenset[DeclId]
     successors: Mapping[DeclId, frozenset[DeclId]]
+    reaching_infinite: frozenset[DeclId]
 
 
 def compute_finite_closure(table: TypeTable) -> FiniteClosure:
@@ -887,7 +889,26 @@ def compute_finite_closure(table: TypeTable) -> FiniteClosure:
     return FiniteClosure(
         infinite=frozenset(infinite),
         successors=successors,
+        reaching_infinite=_reaching(frozenset(infinite), successors),
     )
+
+
+def _reaching(
+    targets: frozenset[DeclId], successors: Mapping[DeclId, frozenset[DeclId]]
+) -> frozenset[DeclId]:
+    """Return *targets* and every declaration reaching one of them through *successors*."""
+    predecessors: dict[DeclId, list[DeclId]] = {}
+    for decl_id, reached in successors.items():
+        for target in reached:
+            predecessors.setdefault(target, []).append(decl_id)
+    result = set(targets)
+    pending = list(targets)
+    while pending:
+        for decl_id in predecessors.get(pending.pop(), ()):
+            if decl_id not in result:
+                result.add(decl_id)
+                pending.append(decl_id)
+    return frozenset(result)
 
 
 def nominal_references(t: Type) -> Iterator[RecordType | EnumType | ExceptionType]:

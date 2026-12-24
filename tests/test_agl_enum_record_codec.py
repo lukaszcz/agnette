@@ -12,6 +12,7 @@ from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.runtime.arguments import decode_param_value
 from agnette.agl.runtime.convert import decode_value
 from agnette.agl.runtime.serialize import dumps_exact, encode_value
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeDef
 from agnette.agl.semantics.types import (
     ArrayType,
@@ -30,12 +31,7 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.agl.type_schema import (
-    ShapeBuilder,
-    build_encode_plan,
-    build_param_decoder,
-    derive_schema_and_decode,
-)
+from agnette.agl.type_schema import build_encode_plan, build_param_decoder, derive_schema_and_decode
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import (
     build_decode_schema,

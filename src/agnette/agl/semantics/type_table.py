@@ -79,6 +79,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, assert_never, cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.ir.cast_plans import CastAction, cast_plan
 from agnette.agl.ir.contracts import DecodeSource
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.reserved_nominals import (
@@ -87,7 +88,6 @@ from agnette.agl.ir.reserved_nominals import (
     require_reserved_enum_member_id,
 )
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
-from agnette.agl.ir.wire_casts import WireCast, WireTarget, wire_cast
 from agnette.agl.modules.ids import RESERVED_ID, ModuleId, NominalLabels
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME, ExternalName
@@ -138,6 +138,7 @@ from agnette.util.graph import bfs_first
 
 if TYPE_CHECKING:
     from agnette.agl.semantics.analyses import DeclarationFlags, FiniteClosure
+    from agnette.agl.semantics.shapes import ShapeBuilder
 
 TypeDefKind = Literal["record", "enum", "exception"]
 #: A declaration's name path — ``(module_id, scope_path, name)``. Used only
@@ -536,7 +537,7 @@ class TypeDef:
     ``field_kinds`` — each field's own ``ParamZone``, in ``fields`` order;
                    for an exception, its OWN kinds only (see
                    :meth:`TypeTable.field_kinds` for the flattened base
-                   chain).
+                   chain). Omitted, every field is ``STANDARD``.
     ``field_has_default`` — whether each field has a declared default,
                    strictly paired with ``fields`` like ``field_kinds``.
                    Construction may leave it ``None``, which
@@ -615,7 +616,7 @@ class TypeDef:
     field_docs: tuple[tuple[str, str], ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
-        """Normalize an omitted ``field_has_default`` into all-``False``.
+        """Normalize an omitted ``field_kinds`` and ``field_has_default``.
 
         Every construction site that declares no defaulted field may simply
         leave ``field_has_default`` unset; this fills the length ``fields``
@@ -625,6 +626,8 @@ class TypeDef:
         argument and a source declaration whose builder computed an explicit
         all-``False`` tuple end up holding the identical value.
         """
+        if not self.field_kinds:
+            object.__setattr__(self, "field_kinds", (ParamZone.STANDARD,) * len(self.fields))
         if self.field_has_default is None:
             object.__setattr__(self, "field_has_default", (False,) * len(self.fields))
 
@@ -903,6 +906,9 @@ class TypeTable:
         # Whole-table finiteness fixpoint (see :meth:`has_finite_schema`),
         # cached and invalidated the same way as ``_declaration_flags_cache``.
         self._finite_closure: FiniteClosure | None = None
+        # Shapes of declarations, memoised for cast classification and
+        # invalidated like the fixpoints they read.
+        self._shape_builder: ShapeBuilder | None = None
         # Whole-table relevant type parameters, shared by both fixpoints.
         self._relevant_params: Mapping[DeclId, frozenset[str]] | None = None
         # Exception declaration id -> its direct children's ids, built in one
@@ -920,6 +926,10 @@ class TypeTable:
         # (module, enum scope path) -> names of every inline-member record
         # declaration ever registered there, superseded ones included.
         self._inline_member_names: dict[tuple[ModuleId, tuple[str, ...]], dict[str, None]] = {}
+
+    def __getstate__(self) -> dict[str, object]:
+        """Persist the table without its shape builder, a memo rebuilt on demand."""
+        return {**cast(dict[str, object], self.__dict__), "_shape_builder": None}
 
     def fork(self) -> TypeTable:
         """Copy declaration state and valid caches into an independent table.
@@ -1081,14 +1091,7 @@ class TypeTable:
                 for member in typedef.members:
                     if member.module_id == typedef.module_id and member.scope_path == member_path:
                         self.declare_inline_member(decl_id, typedef.type_params, member)
-            self._standard_builtins = None
-            self._opaque_ids = None
-            self._declaration_flags_cache = {}
-            self._member_enum_owners = None
-            self._finite_closure = None
-            self._relevant_params = None
-            self._exception_children = None
-            self._exception_nesting = None
+            self._invalidate_table_analyses()
             return
         if self_validation_enabled() and existing != typedef:
             raise AssertionError(
@@ -1706,15 +1709,20 @@ class TypeTable:
         self._exception_fields_cache.clear()
         self._exception_field_kinds_cache.clear()
         self._exception_field_has_default_cache.clear()
-        # The declaration-flags and finiteness fixpoints are whole-table (any
-        # declaration's flag can in principle depend on any other's), so a
-        # single changed identity invalidates the whole cached result rather
-        # than just this one.
+        self._invalidate_table_analyses()
+
+    def _invalidate_table_analyses(self) -> None:
+        """Drop every whole-table result.
+
+        Any declaration's flag or finiteness can depend on any other's, so one changed
+        identity invalidates them all.
+        """
         self._standard_builtins = None
         self._opaque_ids = None
         self._declaration_flags_cache = {}
         self._member_enum_owners = None
         self._finite_closure = None
+        self._shape_builder = None
         self._relevant_params = None
         self._exception_children = None
         self._exception_nesting = None
@@ -2494,7 +2502,7 @@ class TypeTable:
         """Shared declaration-flag + relevant-type-argument walk for one *prop*.
 
         Declaration-level: *handle*'s declaration must not be flagged
-        (:meth:`_declaration_flags`, one fixpoint per *prop*, checked first
+        (:meth:`declaration_flags`, one fixpoint per *prop*, checked first
         so a flag applying by declaration identity alone — e.g. host-minted
         origin — still applies before any ``TypeDef`` is registered), and,
         when registered, each concrete ``type_args`` entry at a relevant
@@ -2512,7 +2520,7 @@ class TypeTable:
         policy = LEAF_POLICIES[prop]
         if isinstance(handle, ExceptionType) and policy.exceptions_bad:
             return False
-        flags = self._declaration_flags(prop)
+        flags = self.declaration_flags(prop)
         if handle.decl_id in flags.flagged:
             return False
         if isinstance(handle, ExceptionType):
@@ -2535,7 +2543,8 @@ class TypeTable:
             if pname in key_params
         )
 
-    def _declaration_flags(self, prop: DataProperty) -> "DeclarationFlags":
+    def declaration_flags(self, prop: DataProperty) -> "DeclarationFlags":
+        """Return the cached whole-table fixpoint for *prop*."""
         cached = self._declaration_flags_cache.get(prop)
         if cached is None:
             from agnette.agl.semantics.analyses import compute_declaration_flags
@@ -2581,6 +2590,18 @@ class TypeTable:
             key=self._decl_id_sort_key,
         )
         return None if result_id is None else self._defs[result_id]
+
+    def reaches_infinite(self, decl_id: DeclId) -> bool:
+        """Whether *decl_id* is, or reaches, a declaration without a finite closure."""
+        return decl_id in self._finite_closure_result().reaching_infinite
+
+    def shape_builder(self) -> "ShapeBuilder":
+        """Return the builder of this table's current declaration shapes."""
+        if self._shape_builder is None:
+            from agnette.agl.semantics.shapes import ShapeBuilder
+
+            self._shape_builder = ShapeBuilder(self)
+        return self._shape_builder
 
     def canonical_schema_type(self, t: Type) -> Type:
         """Return *t* with schema-irrelevant nominal type arguments canonicalized.
@@ -3141,7 +3162,7 @@ class _CulpritSearch:
                 yield self.visit(owner, visit, owned.name, literal)
         typedef = self.table.typedef_of(visit.ref.decl_id)
         if typedef.kind == "exception":
-            flagged = self.table._declaration_flags(self.prop).flagged
+            flagged = self.table.declaration_flags(self.prop).flagged
             related = list(self.table.exception_children(visit.ref.decl_id))
             if typedef.base is not None:
                 related.insert(0, typedef.base)
@@ -3194,7 +3215,7 @@ class _CulpritSearch:
         """
         for link in reversed(self.chain(visit)):
             target = self.table.typedef_of(link.ref.decl_id)
-            key_params = self.table._declaration_flags(self.prop).key_params[link.ref.decl_id]
+            key_params = self.table.declaration_flags(self.prop).key_params[link.ref.decl_id]
             for param, argument in zip(target.type_params, _type_args(link.ref)):
                 if param in key_params and not self.key_ok(argument):
                     source, field_name = self.naming_field(link)
@@ -3482,133 +3503,61 @@ def decode_source_of(source: Type) -> DecodeSource | None:
     return None
 
 
-def _wire_target_of(target: Type) -> WireTarget:
-    """The class of the cast *target* that decides a wire-kind source's conversion.
-
-    The ``Type`` counterpart of :func:`agnette.agl.ir.wire_casts.wire_target_of_term`.
-    """
-    if isinstance(target, TextType):
-        return WireTarget.TEXT
-    if isinstance(target, JsonType):
-        return WireTarget.JSON
-    if isinstance(target, UnitType):
-        return WireTarget.UNIT
-    if isinstance(target, (ExceptionType, FunctionType, BottomType, TraitType)):
-        return WireTarget.NONE
-    return WireTarget.DECODABLE
-
-
-_WIRE_CAST_KINDS = {
-    WireCast.IDENTITY: CastKind.TOTAL_NOOP,
-    WireCast.EMBED_TEXT: CastKind.TOTAL_JSON,
-    WireCast.RENDER_JSON: CastKind.TOTAL_RENDER,
-    WireCast.DECODE: CastKind.FALLIBLE,
-    WireCast.REJECT: CastKind.STATIC_ERROR,
-}
-
-
-def cast_classification(
-    source: Type, target: Type, table: TypeTable, *, parse: bool = False
-) -> CastKind:
+def cast_classification(source: Type, target: Type, table: TypeTable) -> CastKind:
     """Classify a cast from source to target type.
 
-    Returns the CastKind for the (source, target) pair. ``table`` resolves the
-    declaration-level facts a ``json`` target needs (see
-    :func:`is_json_convertible`). *parse* classifies ``std/value::parse`` instead (see
-    :func:`parse_classification`). A ``text``, ``json`` or ``unit`` source is classified by
-    :func:`agnette.agl.ir.wire_casts.wire_cast`.
+    Bottom sources, targets that are type parameters, and casts no data value takes part
+    in are decided here; every other pair by
+    :func:`agnette.agl.ir.cast_plans.cast_plan` over the two types' terms, whose shapes
+    are read from *table*.
     """
     # A target is a resolved annotation or ``parse`` argument, never an inference variable.
     target = cast(CheckedType, target)
+    # A raise expression never reaches the conversion.
+    if isinstance(source, BottomType):
+        return CastKind.TOTAL_NOOP
     # A trait type is a non-data handle: nothing converts to or from it.
     if isinstance(source, TraitType) or isinstance(target, TraitType):
         return CastKind.STATIC_ERROR
-    # Assignable sources (bottom or the parameter itself) need no descriptor.
-    # Otherwise text, json or unit decode through the parameter's ``Decodable``
-    # evidence, with ``wire_cast`` choosing the conversion at runtime.
+    # Assignable sources (the parameter itself) need no descriptor. Otherwise text, json
+    # or unit decode through the parameter's ``Decodable`` evidence, with
+    # :func:`agnette.agl.ir.wire_casts.wire_cast` choosing the conversion at runtime.
     if isinstance(target, TypeVarType):
         if is_assignable(source, target):
             return CastKind.TOTAL_NOOP
         if decode_source_of(source) is not None:
             return CastKind.FALLIBLE
         return CastKind.STATIC_ERROR
-    wire_source = decode_source_of(source)
-    if wire_source is not None:
-        wire_kind = wire_cast(wire_source, _wire_target_of(target), parse=parse)
-        # A unit is no data value: ``() as unit`` is rejected, though the evaluator's
-        # ``wire_cast`` calls it the identity when a type parameter instantiates to ``unit``.
-        if wire_source is DecodeSource.UNIT and wire_kind is WireCast.IDENTITY:
-            return CastKind.STATIC_ERROR
-        return _WIRE_CAST_KINDS[wire_kind]
-    # Bottom is a valid source because a raise expression never reaches the
-    # conversion. Function sources and all non-data targets are invalid.
-    if isinstance(source, FunctionType) or isinstance(target, (UnitType, FunctionType, BottomType)):
+    # Non-data values neither convert nor are converted to, and an exception is never
+    # read from text.
+    if isinstance(source, (UnitType, FunctionType)) or isinstance(target, (UnitType, FunctionType)):
         return CastKind.STATIC_ERROR
-    # Exception hierarchy casts: same declaration is a no-op, an ancestor
-    # (including the root) is an upcast, a descendant is a runtime-checked
-    # downcast; unrelated exceptions are a static error.
-    if isinstance(source, ExceptionType) and isinstance(target, ExceptionType):
-        if source.decl_id == target.decl_id:
+    if isinstance(source, TextType) and isinstance(target, ExceptionType):
+        return CastKind.STATIC_ERROR
+
+    builder = table.shape_builder()
+    leaves: dict[str, int] = {}
+    plan = cast_plan(builder.term(source, leaves), builder.term(target, leaves), builder.shapes)
+    match plan.action:
+        case CastAction.KEEP:
+            # A member record or an exception keeps its value under a wider type.
+            if source != target and isinstance(source, (RecordType, ExceptionType)):
+                return CastKind.IDENTITY_UPCAST
             return CastKind.TOTAL_NOOP
-        if table.is_exception_ancestor(target.decl_id, source.decl_id):
-            return CastKind.IDENTITY_UPCAST
-        if table.is_exception_ancestor(source.decl_id, target.decl_id):
-            return CastKind.NOMINAL_DOWNCAST
-        return CastKind.STATIC_ERROR
-    # Every other source (text/json/etc.) casting to an exception is a static
-    # error: exception construction is never implicit or fallible-decoded.
-    if isinstance(target, ExceptionType):
-        return CastKind.STATIC_ERROR
-
-    # Nominal membership casts preserve the constructor record. Enum widening
-    # is statically established; narrowing to a member or an overlapping enum
-    # needs a runtime constructor-identity check.
-    if isinstance(source, RecordType) and isinstance(target, EnumType):
-        if source in table.enum_members(target):
-            return CastKind.IDENTITY_UPCAST
-        return CastKind.STATIC_ERROR
-    if isinstance(source, EnumType) and isinstance(target, RecordType):
-        if target in table.enum_members(source):
-            return CastKind.NOMINAL_DOWNCAST
-        return CastKind.STATIC_ERROR
-    if isinstance(source, EnumType) and isinstance(target, EnumType):
-        shared = table.shared_enum_members(source, target)
-        if not shared:
-            return CastKind.STATIC_ERROR
-        if len(shared) == len(table.enum_members(source)):
+        case CastAction.WIDEN:
             return CastKind.TOTAL_NOOP
-        return CastKind.NOMINAL_DOWNCAST
-
-    # A source assignable to the target is a no-op or widening (``int`` to ``decimal``, the
-    # same type), except that a scalar source absorbed into ``json`` is canonicalized.
-    if is_assignable(source, target):
-        if isinstance(target, JsonType):
+        case CastAction.SHOW:
+            return CastKind.TOTAL_RENDER
+        case CastAction.ENCODE:
             return CastKind.TOTAL_JSON
-        return CastKind.TOTAL_NOOP
-
-    # The source is not assignable to the target.
-    if isinstance(target, TextType):
-        # Every remaining source is a renderable data type.
-        return CastKind.TOTAL_RENDER
-
-    if isinstance(target, JsonType):
-        # Scalar json-shaped sources are assignable to json (handled above), so
-        # anything reaching here needs the full rule: every type with a JSON
-        # representation converts, and nothing else does.
-        if is_json_convertible(source, table):
-            return CastKind.TOTAL_JSON
-        return CastKind.STATIC_ERROR
-
-    if isinstance(target, (BoolType, IntType, DecimalType)):
-        # decimal → int is a narrowing cast (fallible).
-        if isinstance(target, IntType) and isinstance(source, DecimalType):
+        case CastAction.CHECK:
+            return CastKind.NOMINAL_DOWNCAST
+        case CastAction.NARROW | CastAction.PARSE | CastAction.DECODE:
             return CastKind.FALLIBLE
-        return CastKind.STATIC_ERROR
-
-    if isinstance(target, (ArrayType, DictType, RecordType, EnumType)):
-        return CastKind.STATIC_ERROR
-
-    assert_never(target)  # pragma: no cover
+        case CastAction.NONE:
+            return CastKind.STATIC_ERROR
+        case _ as unreachable:  # pragma: no cover
+            assert_never(unreachable)
 
 
 def parse_classification(target: Type, table: TypeTable) -> CastKind:
@@ -3618,7 +3567,9 @@ def parse_classification(target: Type, table: TypeTable) -> CastKind:
     ``json`` target is ``FALLIBLE`` (parses the text) rather than
     ``TOTAL_JSON`` (wraps the text as a JSON string, as ``text as json`` does).
     """
-    return cast_classification(TextType(), target, table, parse=True)
+    if isinstance(target, JsonType):
+        return CastKind.FALLIBLE
+    return cast_classification(TextType(), target, table)
 
 
 # ---------------------------------------------------------------------------

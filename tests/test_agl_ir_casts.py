@@ -71,6 +71,7 @@ from agnette.agl.ir.type_terms import ScalarTerm
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.runtime.option import none_value, some_value
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeTable
 from agnette.agl.semantics.types import IntType
 from agnette.agl.semantics.values import (
@@ -85,7 +86,7 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.agl.type_schema import ShapeBuilder, build_type_descriptor
+from agnette.agl.type_schema import build_type_descriptor
 from agnette.agl.zones import ParamZone
 from tests.agl.ir_harness import (
     evaluate_ir,

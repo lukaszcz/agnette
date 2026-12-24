@@ -41,6 +41,7 @@ from agnette.agl.runtime.serialize import (
     value_to_json_obj,
 )
 from agnette.agl.semantics.external_names import ExternalName
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
 from agnette.agl.semantics.types import (
     ArrayType,
@@ -68,12 +69,7 @@ from agnette.agl.semantics.values import (
     TextValue,
 )
 from agnette.agl.type_derivation import derive_template_encode_plan
-from agnette.agl.type_schema import (
-    ExceptionFieldEncodes,
-    ShapeBuilder,
-    build_encode_plan,
-    build_param_decoder,
-)
+from agnette.agl.type_schema import ExceptionFieldEncodes, build_encode_plan, build_param_decoder
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import (
     derive_schema,

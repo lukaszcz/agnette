@@ -10,9 +10,9 @@ import pytest
 from agnette.agl import type_schema
 from agnette.agl.ir.contracts import EncodePlan
 from agnette.agl.semantics.external_names import ExternalName
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
 from agnette.agl.semantics.types import Type
-from agnette.agl.type_schema import ShapeBuilder
 from agnette.agm.cli_support.args import CheckArgs
 from agnette.agm.commands import check as check_command
 

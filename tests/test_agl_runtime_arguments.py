@@ -44,6 +44,7 @@ from agnette.agl.runtime.arguments import (
 )
 from agnette.agl.runtime.option import some_value
 from agnette.agl.runtime.types import ProgramParamInfo
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeTable, create_seeded_type_table
 from agnette.agl.semantics.types import (
     BUILTIN_PRELUDE_TYPES,
@@ -65,7 +66,7 @@ from agnette.agl.semantics.values import (
     Value,
 )
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.type_schema import ShapeBuilder, build_param_decoder
+from agnette.agl.type_schema import build_param_decoder
 from agnette.agl.zones import ParamZone
 from tests.agl.module_graph import resolve_and_check_repl_entry
 

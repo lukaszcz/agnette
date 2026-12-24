@@ -107,6 +107,7 @@ from agnette.agl.runtime.engine_config import decode_engine_raw
 from agnette.agl.runtime.return_check import ExpectedReturn
 from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo
 from agnette.agl.scope.program import resolve_program
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     ConstraintSpec,
@@ -154,7 +155,6 @@ from agnette.agl.syntax import (
 )
 from agnette.agl.syntax.spans import UNKNOWN_SOURCE, SourceSpan
 from agnette.agl.type_schema import (
-    ShapeBuilder,
     build_param_decoder,
     derive_schema_and_decode,
     engine_setting_decoders,

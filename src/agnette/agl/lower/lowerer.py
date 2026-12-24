@@ -192,6 +192,7 @@ from agnette.agl.semantics.evidence import (
     type_var_leaves,
     walk_evidence,
 )
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.traits import ConstraintSpec, SuperStep
 from agnette.agl.semantics.type_table import (
     RESERVED_FIELD_DEFAULT_VALUES,
@@ -303,7 +304,6 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.resources import ResourceError, resolve_resource, resource_path
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.type_schema import ShapeBuilder
 from agnette.agl.typecheck.env import (
     CheckedModule,
     FunctionSignature,

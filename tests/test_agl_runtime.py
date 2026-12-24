@@ -32,8 +32,8 @@ from agnette.agl.ir.program import (
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.runtime.request import AgentRequest
 from agnette.agl.runtime.serialize import WalkTags
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.values import ExceptionValue, IntValue, TextValue
-from agnette.agl.type_schema import ShapeBuilder
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.warnings import TAB_INDENTATION
 from tests._agl_helpers import (

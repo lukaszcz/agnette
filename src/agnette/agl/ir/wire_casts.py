@@ -1,10 +1,9 @@
 """The cast matrix of the wire-kind sources: what ``text``, ``json`` and ``unit`` values become.
 
-``wire_cast`` is the one place that chooses the conversion of a ``text``, ``json`` or ``unit``
-source into a target, from the source kind and the target's class. The checker classifies every
-cast from such a source through it (``semantics.type_table.cast_classification``), and the
-evaluator applies it to every ``IrDecode``, on the type its target descriptor denotes, so a cast
-to a type parameter behaves exactly like the same cast at the concrete instantiation.
+``wire_cast`` chooses the conversion of a ``text``, ``json`` or ``unit`` source into a target,
+from the source kind and the target's class. The evaluator applies it to every ``IrDecode``, on
+the type its target descriptor denotes, so a cast to a type parameter behaves like the same cast
+at the concrete instantiation, which ``cast_plans.cast_plan`` classifies.
 
 Imports nothing beyond the IR leaves.
 """
@@ -26,7 +25,6 @@ class WireTarget(enum.Enum):
     JSON = "json"
     UNIT = "unit"
     DECODABLE = "decodable"  # any other type with a wire form
-    NONE = "none"  # a type no value converts to
 
 
 class WireCast(enum.Enum):
@@ -46,8 +44,6 @@ def wire_cast(source: DecodeSource, target: WireTarget, *, parse: bool = False) 
     embedding it. A ``unit`` source converts only to ``unit``.
     """
     match source, target:
-        case _, WireTarget.NONE:
-            return WireCast.REJECT
         case DecodeSource.UNIT, WireTarget.UNIT:
             return WireCast.IDENTITY
         case DecodeSource.UNIT, _:
@@ -69,8 +65,7 @@ def wire_cast(source: DecodeSource, target: WireTarget, *, parse: bool = False) 
 def wire_target_of_term(term: TypeTerm) -> WireTarget:
     """Return the class of the target type *term* denotes.
 
-    A term with no wire form never reaches a descriptor, so none is a ``NONE`` target. The
-    ``TypeTerm`` counterpart of ``semantics.type_table._wire_target_of``.
+    A term with no wire form never reaches a descriptor.
     """
     match term:
         case ScalarTerm(kind=ScalarKind.TEXT):

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Literal, TypeAlias, assert_never
 
 from agnette.agl.ir.contracts import ConversionStrategy, DecodeSource, JsonEncoding
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import decode_source_of
 from agnette.agl.semantics.types import (
     BottomType,
@@ -31,7 +32,7 @@ from agnette.agl.semantics.types import (
     Type,
     runtime_label,
 )
-from agnette.agl.type_schema import ShapeBuilder, build_encode_plan
+from agnette.agl.type_schema import build_encode_plan
 
 __all__ = [
     "ConversionCastKind",

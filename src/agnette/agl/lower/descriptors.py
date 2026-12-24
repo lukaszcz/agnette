@@ -2,7 +2,7 @@
 
 A checker ``Type`` becomes the typeless ``TypeDescriptor`` every ask, exec, cast and
 type-directed extern position reads by turning into a runtime-neutral term plus nominal
-shapes (``type_schema.ShapeBuilder``) and running the one derivation over them
+shapes (``semantics.shapes.ShapeBuilder``) and running the one derivation over them
 (``type_derivation``). ``descriptor_id`` addresses a descriptor or template by its term, so
 modules lowered independently, and cached artifacts, agree on one table entry per type;
 ``merge_table`` adds entries to a table and, under self-validation, checks that equal keys
@@ -28,9 +28,9 @@ from agnette.agl.ir.program import DescriptorTables
 from agnette.agl.ir.type_terms import DescriptorTemplate, TypeTerm
 from agnette.agl.ir.validate import InvalidIrError
 from agnette.agl.self_validation import self_validation_enabled
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.types import Type, TypeVarType, free_type_vars
 from agnette.agl.type_derivation import derive_descriptor
-from agnette.agl.type_schema import ShapeBuilder
 
 __all__ = [
     "DescriptorKind",

@@ -2,11 +2,9 @@
 
 A checker :class:`~agnette.agl.semantics.types.Type` and its
 :class:`~agnette.agl.semantics.type_table.TypeTable` become a runtime-neutral term plus
-the shapes of the nominals it reaches (:class:`ShapeBuilder`); the one derivation in
-:mod:`agnette.agl.type_derivation` then produces the JSON Schema, decode plan, ``TypeTree``
-and encode plans.  The shapes record everything the derivation reads from the table:
-field and member types as terms over the declaration's own parameters, JSON names, zones,
-default presence, docs, external names, schema-relevant parameters and display data.
+the shapes of the nominals it reaches (:mod:`agnette.agl.semantics.shapes`); the one
+derivation in :mod:`agnette.agl.type_derivation` then produces the JSON Schema, decode plan,
+``TypeTree`` and encode plans.
 
 :func:`build_type_descriptor`, :func:`derive_schema_and_decode` and
 :func:`build_encode_plan` keep their checker-type signatures, and the host-parameter
@@ -16,8 +14,8 @@ decoders are built here from the same derivation.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Collection, Iterable, Mapping
-from typing import assert_never, cast
+from collections.abc import Callable, Mapping
+from typing import cast
 
 from agnette.agl.ir.contracts import (
     DecodePlan,
@@ -26,31 +24,8 @@ from agnette.agl.ir.contracts import (
     ParamDecoder,
     TypeDescriptor,
 )
-from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.type_terms import (
-    ArrayTerm,
-    DictTerm,
-    EnumMember,
-    EnumShape,
-    ExceptionShape,
-    FieldShape,
-    FunctionTerm,
-    NominalDisplay,
-    NominalShape,
-    NominalTerm,
-    OpaqueTerm,
-    ParamTerm,
-    RecordShape,
-    ScalarKind,
-    ScalarTerm,
-    TraitTerm,
-    TypeTerm,
-    UnitTerm,
-    free_nominals,
-    shape_nominals,
-)
 from agnette.agl.semantics.engine_keys import ENGINE_KEY_TYPES
-from agnette.agl.semantics.external_names import NO_EXTERNAL_NAME
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import (
     DeclarationNames,
     DeclId,
@@ -59,28 +34,7 @@ from agnette.agl.semantics.type_table import (
     create_seeded_type_table,
     is_json_convertible,
 )
-from agnette.agl.semantics.types import (
-    ArrayType,
-    BoolType,
-    BottomType,
-    DecimalType,
-    DictType,
-    EnumType,
-    ExceptionType,
-    FunctionType,
-    InferenceVarType,
-    IntType,
-    JsonType,
-    RecordType,
-    TextType,
-    TraitType,
-    Type,
-    TypeVarType,
-    UnitType,
-    is_standard_agent_enum,
-    runtime_label,
-    spells_bare,
-)
+from agnette.agl.semantics.types import ExceptionType, Type
 from agnette.agl.type_derivation import (
     derive_descriptor,
     derive_finite_encode_plan,
@@ -89,171 +43,6 @@ from agnette.agl.type_derivation import (
 from agnette.agl.type_derivation import (
     derive_schema_and_decode as _derive_schema_and_decode,
 )
-
-_SCALARS: dict[type[Type], ScalarKind] = {
-    TextType: ScalarKind.TEXT,
-    IntType: ScalarKind.INT,
-    DecimalType: ScalarKind.DECIMAL,
-    BoolType: ScalarKind.BOOL,
-    JsonType: ScalarKind.JSON,
-}
-
-
-class ShapeBuilder:
-    """Turns checker types into terms and collects the shapes of the nominals they reach.
-
-    Shapes are built once per declaration and memoised, so one builder serves every type of
-    a lowering pass.
-    """
-
-    def __init__(self, type_table: TypeTable) -> None:
-        self._table = type_table
-        self._shapes: dict[NominalId, NominalShape] = {}
-
-    @property
-    def type_table(self) -> TypeTable:
-        """The table the shapes are read from."""
-        return self._table
-
-    def term(self, typ: Type, leaves: dict[str, int] | None = None) -> TypeTerm:
-        """Return *typ* as a term.
-
-        A type variable becomes the parameter leaf *leaves* maps its name to; a name not
-        yet in *leaves* is numbered next, so leaves number in order of first occurrence.
-        """
-        if isinstance(typ, ArrayType):
-            return ArrayTerm(self.term(typ.elem, leaves))
-        if isinstance(typ, DictType):
-            return DictTerm(self.term(typ.key, leaves), self.term(typ.value, leaves))
-        if isinstance(typ, (RecordType, EnumType)):
-            return NominalTerm(
-                NominalId(typ.decl_id), tuple(self.term(arg, leaves) for arg in typ.type_args)
-            )
-        if isinstance(typ, ExceptionType):
-            return NominalTerm(NominalId(typ.decl_id))
-        if isinstance(typ, UnitType):
-            return UnitTerm()
-        if isinstance(typ, TypeVarType):
-            assert leaves is not None, f"compiler bug: free type variable {typ.name}"
-            return ParamTerm(leaves.setdefault(typ.name, len(leaves)))
-        if isinstance(typ, (TextType, IntType, DecimalType, BoolType, JsonType)):
-            return ScalarTerm(_SCALARS[type(typ)])
-        if isinstance(typ, TraitType):
-            return TraitTerm(
-                NominalId(typ.decl_id),
-                self._display(typ).qualified_name,
-                tuple(self.term(arg, leaves) for arg in typ.type_args),
-            )
-        if isinstance(typ, FunctionType):
-            return FunctionTerm(
-                tuple(self.term(param, leaves) for param in typ.params),
-                self.term(typ.result, leaves),
-            )
-        if isinstance(typ, (BottomType, InferenceVarType)):
-            return OpaqueTerm(runtime_label(typ))
-        assert_never(typ)  # pragma: no cover
-
-    def closure(
-        self, terms: Iterable[TypeTerm], known: Collection[NominalId] = ()
-    ) -> dict[NominalId, NominalShape]:
-        """Return the shapes of every nominal reachable from *terms*, except under *known*.
-
-        A nominal in *known* is assumed to have its dependencies known as well.
-        """
-        result: dict[NominalId, NominalShape] = {}
-        pending = [nominal for term in terms for nominal in free_nominals(term)]
-        while pending:
-            nominal = pending.pop()
-            if nominal in result or nominal in known:
-                continue
-            shape = result[nominal] = self._shape(nominal)
-            pending.extend(shape_nominals(shape))
-        return result
-
-    def _shape(self, nominal: NominalId) -> NominalShape:
-        shape = self._shapes.get(nominal)
-        if shape is None:
-            typedef = self._table.typedef_of(nominal.value)
-            if typedef.kind == "record":
-                shape = self._record_shape(typedef)
-            elif typedef.kind == "enum":
-                shape = self._enum_shape(typedef)
-            else:
-                shape = ExceptionShape(
-                    self._display(typedef),
-                    tuple(
-                        (name, self.term(field_type))
-                        for name, _json_name, field_type in self._table.json_fields(
-                            typedef.exception_handle()
-                        )
-                    ),
-                )
-            self._shapes[nominal] = shape
-        return shape
-
-    @staticmethod
-    def _display(nominal: TypeDef | TraitType) -> NominalDisplay:
-        return NominalDisplay(
-            nominal.name,
-            nominal.module_id,
-            nominal.scope_path,
-            spells_bare(nominal.module_id, nominal.name),
-        )
-
-    def _relevant(self, typedef: TypeDef) -> tuple[int, ...]:
-        relevant = self._table.schema_relevant_params(typedef.decl_node_id)
-        return tuple(i for i, name in enumerate(typedef.type_params) if name in relevant)
-
-    def _record_shape(self, typedef: TypeDef) -> RecordShape:
-        table = self._table
-        params = {name: index for index, name in enumerate(typedef.type_params)}
-        handle = typedef.record_handle(tuple(TypeVarType(name) for name in typedef.type_params))
-        zones = dict(table.field_kinds(handle))
-        externals = table.field_external_names(handle)
-        defaults = dict(table.field_has_default(handle))
-        docs = table.field_docs(handle)
-        external = table.external_name(handle)
-        return RecordShape(
-            display=self._display(typedef),
-            param_count=len(params),
-            relevant=self._relevant(typedef),
-            fields=tuple(
-                FieldShape(
-                    name,
-                    json_name,
-                    self.term(field_type, dict(params)),
-                    zones[name],
-                    externals.get(name, NO_EXTERNAL_NAME).alias(name),
-                    externals.get(name, NO_EXTERNAL_NAME).extra_names,
-                    defaults[name],
-                    docs.get(name),
-                )
-                for name, json_name, field_type in table.json_fields(handle)
-            ),
-            alias=external.alias(typedef.name),
-            aliases=external.extra_names,
-            json_tag=external.json(typedef.name),
-            doc=table.declaration_doc(handle),
-        )
-
-    def _enum_shape(self, typedef: TypeDef) -> EnumShape:
-        table = self._table
-        params = {name: index for index, name in enumerate(typedef.type_params)}
-        handle = typedef.enum_handle(tuple(TypeVarType(name) for name in typedef.type_params))
-        return EnumShape(
-            display=self._display(typedef),
-            param_count=len(params),
-            relevant=self._relevant(typedef),
-            members=tuple(
-                EnumMember(
-                    NominalId(member.decl_id),
-                    tuple(self.term(arg, dict(params)) for arg in member.type_args),
-                )
-                for member in table.enum_members(handle)
-            ),
-            doc=table.declaration_doc(handle),
-            host_agent=is_standard_agent_enum(handle),
-        )
 
 
 def derive_schema_and_decode(

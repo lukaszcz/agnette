@@ -51,6 +51,7 @@ from agnette.agl.matchcompile import MatchCompiledProgram
 from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import instance_decls
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
 from agnette.agl.semantics.types import Type
 from agnette.agl.syntax.nodes import (
@@ -61,11 +62,7 @@ from agnette.agl.syntax.nodes import (
     static_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.type_schema import (
-    ExceptionFieldEncodes,
-    ShapeBuilder,
-    build_param_decoder,
-)
+from agnette.agl.type_schema import ExceptionFieldEncodes, build_param_decoder
 from agnette.agl.typecheck.env import CheckedModule, FunctionSignature
 from agnette.agl.typecheck.program import TypeLabeller, program_funcdefs
 from agnette.util.text import normalize_newlines

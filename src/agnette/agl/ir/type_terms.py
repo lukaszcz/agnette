@@ -41,6 +41,7 @@ __all__ = [
     "RecordShape",
     "ScalarKind",
     "ScalarTerm",
+    "ShapeFacts",
     "TraitTerm",
     "TypeTerm",
     "UnitTerm",
@@ -198,6 +199,21 @@ class FieldShape:
 
 
 @dataclass(frozen=True, slots=True)
+class ShapeFacts:
+    """What a declaration allows of a type applying it, type arguments aside.
+
+    A nominal term has a property when the declaration's flag holds, every argument at a
+    ``relevant`` position has it, and every argument at a ``key_params`` position, which
+    fills a ``dict`` key, is hashable.
+    """
+
+    json_ok: bool
+    hashable: bool
+    decodable: bool
+    key_params: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RecordShape:
     """A record, or an enum member.
 
@@ -214,6 +230,7 @@ class RecordShape:
     aliases: tuple[str, ...]
     json_tag: str
     doc: str | None
+    facts: ShapeFacts
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +251,7 @@ class EnumShape:
     members: tuple[EnumMember, ...]
     doc: str | None
     host_agent: bool
+    facts: ShapeFacts
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,10 +259,13 @@ class ExceptionShape:
     """An exception, which encodes by its runtime identity alone.
 
     ``fields`` is every field, inherited ones first, as a name and its closed type term.
+    ``base`` is the exception it extends, ``None`` for the root.
     """
 
     display: NominalDisplay
     fields: tuple[tuple[str, TypeTerm], ...]
+    base: NominalId | None
+    facts: ShapeFacts
 
     @property
     def param_count(self) -> int:
@@ -382,12 +403,17 @@ def shape_terms(shape: NominalShape) -> Iterator[TypeTerm]:
 
 
 def shape_nominals(shape: NominalShape) -> Iterator[NominalId]:
-    """Yield every nominal *shape* depends on: those in its terms and its enum members."""
+    """Yield every nominal *shape* depends on.
+
+    Those in its terms, its enum members and its exception base.
+    """
     for term in shape_terms(shape):
         yield from free_nominals(term)
     if isinstance(shape, EnumShape):
         for member in shape.members:
             yield member.nominal
+    if isinstance(shape, ExceptionShape) and shape.base is not None:
+        yield shape.base
 
 
 def render_term(term: TypeTerm, shapes: Mapping[NominalId, NominalShape]) -> str:

@@ -22,6 +22,7 @@ from agnette.agl.runtime.engine_config import (
 )
 from agnette.agl.runtime.option import none_value, some_value
 from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo, ProgramParamInfo
+from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import create_seeded_type_table
 from agnette.agl.semantics.types import (
     BUILTIN_PRELUDE_TYPES,
@@ -36,7 +37,7 @@ from agnette.agl.semantics.types import (
 )
 from agnette.agl.semantics.values import ArrayValue, BoolValue, IntValue, TextValue, Value
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.type_schema import ShapeBuilder, build_param_decoder
+from agnette.agl.type_schema import build_param_decoder
 from agnette.agl.zones import ParamZone
 from agnette.agm.cli_support.engine_seeds import parse_engine_flags
 from agnette.agm.cli_support.program_options import (
