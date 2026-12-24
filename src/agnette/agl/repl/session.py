@@ -183,6 +183,7 @@ class _BootstrapSnapshot:
     wildcard_matches: tuple[tuple[tuple[str, ...], tuple[tuple["ModuleId", "Path"], ...]], ...]
     resolved_modules: dict["ModuleId", "ResolvedModule"]
     checked_modules: dict["ModuleId", "CheckedModule"]
+    closures: dict["ModuleId", tuple["LoadedModule", ...]]
 
 
 class DiagnosedError(AglError):
@@ -604,11 +605,11 @@ class ReplSession:
         self._entry_origins: dict[str, FileOrigin | None] = {}
         self._entry_label: str | None = None
         # Compilation artifacts of the library modules this session has loaded,
-        # retained across entries. Each pass reuses one only while the entry's
-        # graph still holds the very AST object the artifact was derived from,
-        # so a reparse or a redeclaration simply misses.
+        # retained across entries with each module's dependency closure. An entry
+        # reuses one only while its graph holds those very modules.
         self._retained_resolved_modules: dict[ModuleId, ResolvedModule] = {}
         self._retained_checked_modules: dict[ModuleId, CheckedModule] = {}
+        self._retained_closures: dict[ModuleId, tuple[LoadedModule, ...]] = {}
         self._last_match_compilation: MatchCompiledProgram | None = None
         # ``@doc`` prose of promoted entry declarations by node id, and the
         # promoted entry scope regions with their ``@!doc`` prose: what
@@ -825,6 +826,7 @@ class ReplSession:
                     wildcard_matches=self._bootstrap_wildcard_matches(loaded.new_modules),
                     resolved_modules=dict(self._retained_resolved_modules),
                     checked_modules=dict(self._retained_checked_modules),
+                    closures=dict(self._retained_closures),
                 )
                 _bootstrap_cache.move_to_end(cache_key)
                 while len(_bootstrap_cache) > BOOTSTRAP_CACHE_MAX_ENTRIES:
@@ -936,6 +938,7 @@ class ReplSession:
         self._type_env = snapshot.type_env
         self._retained_resolved_modules = dict(snapshot.resolved_modules)
         self._retained_checked_modules = dict(snapshot.checked_modules)
+        self._retained_closures = dict(snapshot.closures)
 
     # ------------------------------------------------------------------
     # Core evaluation
@@ -2683,12 +2686,10 @@ class ReplSession:
         self._roots = None
         self._loaded_lib_modules = {}
         self._pending_bootstrap_warnings = []
-        # The retained library artifacts survive: each is consulted only through
-        # the identity of the AST or checked module it was derived from, so a
-        # reopened session reuses one only when it loads that very module, and
-        # anything else it holds is never consulted again. A reopen that reloads
-        # the same standard library therefore keeps its library image even when
-        # it has to recompile the entry program.
+        # The retained library artifacts survive: a reopened session reuses one
+        # only when it loads the very modules it was derived from. A reopen that
+        # reloads the same standard library therefore keeps its library image even
+        # when it has to recompile the entry program.
         self._accumulated_imports = []
         self._accumulated_scoped_imports = []
         self._accumulated_infix = {}

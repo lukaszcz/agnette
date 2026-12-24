@@ -193,7 +193,9 @@ class EntryPipeline:
             checked_program = check_program(
                 resolved_program,
                 entry_seed_env=self._ctx._type_env,
-                cached_checked_modules=self._ctx._retained_checked_modules,
+                cached_checked_modules=self._current_artifacts(
+                    self._ctx._retained_checked_modules, graph
+                ),
                 session_builtin_declarations=self._ctx._session_builtin_declarations,
             )
         self._retain_module_artifacts(resolved_program, checked_program)
@@ -410,7 +412,9 @@ class EntryPipeline:
         return check_program(
             resolved_program,
             entry_seed_env=self._ctx._type_env,
-            cached_checked_modules=self._ctx._retained_checked_modules,
+            cached_checked_modules=self._current_artifacts(
+                self._ctx._retained_checked_modules, resolved_program.graph
+            ),
             session_builtin_declarations=self._ctx._session_builtin_declarations,
         )
 
@@ -454,17 +458,33 @@ class EntryPipeline:
     ) -> None:
         """Retain every non-entry module of this compilation for later entries.
 
-        Scope resolution and type checking of a module depend only on
-        that module and the modules it imports, so a later entry that carries
-        the same ``Program`` object reuses the artifact instead of rebuilding
-        it. The reuse guards live in the passes themselves and key on object
-        identity, so a reparsed, spliced or superseded module simply misses.
+        Each is kept with its module's dependency closure, which decides whether
+        a later entry may reuse it (see :meth:`_current_artifacts`).
         """
+        closures = resolved_program.graph.dependency_closures()
         for module_id, checked in checked_program.modules.items():
             if module_id == checked_program.entry_id:
                 continue
             self._ctx._retained_resolved_modules[module_id] = resolved_program.modules[module_id]
             self._ctx._retained_checked_modules[module_id] = checked
+            self._ctx._retained_closures[module_id] = closures[module_id]
+
+    def _current_artifacts[A](
+        self, artifacts: Mapping[ModuleId, A], graph: "ModuleGraph"
+    ) -> dict[ModuleId, A]:
+        """Select the retained *artifacts* that are still valid for *graph*.
+
+        A module's artifacts depend on the modules it imports, directly or not, so
+        they are valid only while its closure holds the very same loaded modules.
+        """
+        closures = graph.dependency_closures()
+        retained = self._ctx._retained_closures
+        return {
+            module_id: artifact
+            for module_id, artifact in artifacts.items()
+            if module_id in closures
+            and tuple(map(id, closures[module_id])) == tuple(map(id, retained[module_id]))
+        }
 
     def _resolve_program(
         self,
@@ -483,7 +503,7 @@ class EntryPipeline:
             entry_repl_session_scope_nodes=self._ctx._session_scope_nodes,
             entry_repl_session_type_paths=self._ctx._session_type_paths,
             entry_repl_session_fixities=self._ctx._accumulated_infix,
-            cached_modules=self._ctx._retained_resolved_modules,
+            cached_modules=self._current_artifacts(self._ctx._retained_resolved_modules, graph),
             resolutions=resolutions,
         )
 
