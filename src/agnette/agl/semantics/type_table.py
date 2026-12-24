@@ -828,8 +828,6 @@ class TypeTable:
         # path like ``_name_index``.
         self._traits: dict[DeclId, TraitDef] = {}
         self._trait_name_index: dict[DeclKey, DeclId] = {}
-        # Registration position of each trait in ``_traits``, ordering index reads like it.
-        self._trait_positions: dict[DeclId, int] = {}
         # Method name -> traits with a self-member or a derived method of that name, current or
         # superseded (reads filter by ownership): selection reads it instead of scanning traits.
         # Derived-method names are pruned on method rewind, so a read names only traits that
@@ -969,7 +967,6 @@ class TypeTable:
         result._orphaned = self._orphaned.copy()
         result._traits = self._traits.copy()
         result._trait_name_index = self._trait_name_index.copy()
-        result._trait_positions = self._trait_positions.copy()
         result._trait_methods_by_name = {
             name: ids.copy() for name, ids in self._trait_methods_by_name.items()
         }
@@ -1177,7 +1174,6 @@ class TypeTable:
         """
         if trait.decl_node_id not in self._traits:
             self._trait_generations.setdefault(trait.declaration_key, []).append(trait.decl_node_id)
-            self._trait_positions[trait.decl_node_id] = len(self._trait_positions)
         self._traits[trait.decl_node_id] = trait
         for member in trait.self_members():
             self._trait_methods_by_name.setdefault(member.name, set()).add(trait.decl_node_id)
@@ -1235,8 +1231,16 @@ class TypeTable:
         """Drop the replacements earlier entries recorded; only the current entry can be rewound."""
         self._replaced_instances.clear()
 
-    def rewind_instances_from(self, previous: TypeTable, keys: Collection[DeclKey]) -> None:
-        """Undo the instances declared under *keys*, restoring *previous*'s that they replaced."""
+    def rewind_instances_from(
+        self,
+        previous: TypeTable,
+        keys: Collection[DeclKey],
+        overlaps: Callable[[TraitType, TraitType], bool],
+    ) -> None:
+        """Undo the instances declared under *keys*, restoring *previous*'s that they replaced.
+
+        One whose head *overlaps* that of a surviving candidate is not restored as a candidate.
+        """
         undone = set()
         for instance in self.instances():
             if instance.declaration_key in keys:
@@ -1247,6 +1251,9 @@ class TypeTable:
             if (
                 instance.declaration_key in keys
                 or self._replaced_instances.get(instance.decl_node_id) in undone
+            ) and not any(
+                overlaps(instance.head, other.head)
+                for other in self.instances_of(instance.head.decl_id)
             ):
                 self.register_instance(instance)
 
@@ -1288,7 +1295,7 @@ class TypeTable:
         return self._trait_name_index.get(trait.declaration_key) == trait.decl_node_id
 
     def trait_methods_named(self, name: str) -> tuple[DeclId, ...]:
-        """Return the identities of the current traits with a method *name*, in registration order.
+        """Return the identities of the current traits with a method *name*, in name path order.
 
         A trait has one when it declares a self-member of that name or a derived method
         (:meth:`register_method`) is registered for it.
@@ -1298,7 +1305,11 @@ class TypeTable:
             for trait_id in self._trait_methods_by_name.get(name, ())
             if self._is_current_trait(self._traits[trait_id])
         )
-        return tuple(sorted(current, key=self._trait_positions.__getitem__))
+        return tuple(sorted(current, key=self._trait_path))
+
+    def _trait_path(self, trait_id: DeclId) -> tuple[tuple[str, ...], tuple[str, ...], str]:
+        trait = self._traits[trait_id]
+        return trait.module_id.segments, trait.scope_path, trait.name
 
     def get(
         self, module_id: ModuleId, name: str, scope_path: tuple[str, ...] = ()
@@ -2913,7 +2924,6 @@ class TypeTable:
         for trait_id, trait in other._traits.items():
             if trait_id not in self._traits:
                 self._trait_generations.setdefault(trait.declaration_key, []).append(trait_id)
-                self._trait_positions[trait_id] = len(self._trait_positions)
         self._traits.update(other._traits)
         self._trait_name_index.update(other._trait_name_index)
         for name, trait_ids in other._trait_methods_by_name.items():

@@ -59,6 +59,7 @@ from agnette.agl.scope.type_names import (
 from agnette.agl.scope.type_owners import beneath
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import DecodableEv, EvidenceTerm
+from agnette.agl.semantics.instances import heads_overlap
 from agnette.agl.semantics.persistent import PersistentDict
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import (
@@ -2730,4 +2731,4 @@ class TypeEnvironment:
             if function_signature is not None:
                 self._function_signatures[function_name] = function_signature
         self._type_table.rewind_methods_from(previous._type_table, functions.keys())
-        self._type_table.rewind_instances_from(previous._type_table, instance_keys)
+        self._type_table.rewind_instances_from(previous._type_table, instance_keys, heads_overlap)

@@ -801,7 +801,7 @@ entry is a trait value) makes the function take that data, its **evidence**,
 as an implicit leading argument:
 
 - **A call** supplies it from the type arguments it resolves, the caller's
-  givens, a visible [instance](traits.md#instance-resolution), or
+  givens, an [instance](traits.md#instance-resolution), or
   [explicit evidence](generics.md#explicit-evidence).
 - **A function value, partial application, or bound method value** of such a
   function evaluates it once, when the value is made, and captures it, so the

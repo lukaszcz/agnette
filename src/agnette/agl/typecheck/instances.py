@@ -192,40 +192,40 @@ def validate_instances(
     table: TypeTable,
     spans: Mapping[DeclarationKey, SourceSpan],
 ) -> None:
-    """Reject an instance of *own_modules* whose head overlaps another instance's.
+    """Reject an instance declared in *own_modules* whose head overlaps another instance's.
 
-    Every registered instance is compared, so overlap is program-wide; instances of other
-    modules were compared among themselves when those were prepared. The error is raised
-    at the later instance in module order (*own_modules*' own, after all others), spelled
-    as its module writes types (*env_of*).
+    Every registered instance is compared, so overlap is program-wide; two that *own_modules*
+    declare neither of were compared when theirs was checked. The error is raised at the
+    later instance in module order (*own_modules*' own, after all others), spelled as its
+    module writes types (*env_of*).
     """
-    ranks = {mid: rank for rank, mid in enumerate(own_modules)}
+    declared = {
+        item.node_id: (rank, item.span.start_offset)
+        for rank, resolved in enumerate(own_modules.values())
+        for item in static_instance_items(resolved.program.body.items)
+    }
 
-    def position(instance: InstanceDef) -> tuple[int, int, int]:
-        # One retained from an earlier incremental entry has no span and precedes all.
-        span = spans.get(instance.declaration_key)
-        rank = -1 if span is None else ranks.get(instance.module_id, -1)
-        return rank, 0 if span is None else span.start_offset, instance.decl_node_id
+    def position(instance: InstanceDef) -> tuple[tuple[int, int], int]:
+        return declared.get(instance.decl_node_id, (-1, 0)), instance.decl_node_id
 
     earlier: dict[int, list[InstanceDef]] = {}
     for instance in sorted(table.instances(), key=position):
         seen = earlier.setdefault(instance.head.decl_id, [])
         for other in seen:
-            if (instance.module_id in ranks or other.module_id in ranks) and heads_overlap(
-                instance.head, other.head
-            ):
+            if instance.decl_node_id in declared and heads_overlap(instance.head, other.head):
                 with env_of[instance.module_id].module_spelling():
                     message = (
                         f"The instance '{instance.display_name}' overlaps "
                         f"'{other.display_name}': '{instance.head!r}' and '{other.head!r}' "
                         "can match the same type."
                     )
-                other_span = spans.get(other.declaration_key)
+                related: tuple[tuple[str, SourceSpan], ...] = ()
+                if other.decl_node_id in declared:
+                    where = f"'{other.display_name}' is declared here"
+                    related = ((where, spans[other.declaration_key]),)
                 raise AglTypeError(
                     message,
                     span=spans[instance.declaration_key],
-                    related=()
-                    if other_span is None
-                    else ((f"'{other.display_name}' is declared here", other_span),),
+                    related=related,
                 )
         seen.append(instance)

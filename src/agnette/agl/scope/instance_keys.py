@@ -1,8 +1,9 @@
-"""The name an instance is declared, exported and imported under, and the name it is shown as.
+"""The name an instance is declared under, and the name it is shown as.
 
-A named instance is declared under its name. An unnamed one is declared under its spelling
-(:func:`instance_spelling`): ``instance`` and its head as written, its type parameters
-renamed by position, so it is known before anything resolves and names no node.
+A named instance is declared under its name, by which it is exported and imported. An
+unnamed one is declared under its spelling (:func:`instance_spelling`): ``instance`` and
+its head as written, its type parameters renamed by position, so it is known before
+anything resolves and names no node.
 """
 
 from __future__ import annotations

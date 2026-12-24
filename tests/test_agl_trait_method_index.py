@@ -55,13 +55,13 @@ def test_a_static_member_is_not_indexed() -> None:
     assert table.trait_methods_named("make") == ()
 
 
-def test_candidates_come_in_trait_registration_order() -> None:
+def test_candidates_come_in_name_path_order() -> None:
     table = TypeTable()
     for identity in (7, 3, 5):
         table.register_trait(_trait(f"T{identity}", identity, "m"))
     table.register_trait(_trait("T7", 7, "m"))
 
-    assert table.trait_methods_named("m") == (7, 3, 5)
+    assert table.trait_methods_named("m") == (3, 5, 7)
 
 
 def test_a_superseded_trait_is_not_a_candidate() -> None:

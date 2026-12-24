@@ -2,6 +2,7 @@ import convs::*
 
 record Y
   value: int
+  note: text = ""
 
 instance[A] Conv[A, Y]
   def conv(x, y) = "to Y"

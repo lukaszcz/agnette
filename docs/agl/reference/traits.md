@@ -321,10 +321,11 @@ instance, and a `_` in explicit evidence `::{_}`. It is solved in order:
 
 1. By the enclosing declaration's givens, when one provides it. A goal reached through two
    supertrait paths is ambiguous.
-2. By an instance whose head the goal matches, among all instances of the program. A goal matches a head when substituting the instance's type
-   parameters makes them equal; the goal's own type variables are constants, so the goal
-   `Show[T]` for a parameter `T` matches only `instance[A] Show[A]`, not `Show[int]`.
-   The one match is applied, and the entries of its context are goals solved the same way.
+2. By an instance whose head the goal matches, among all instances of the program. A goal
+   matches a head when substituting the instance's type parameters makes them equal; the
+   goal's own type variables are constants, so the goal `Show[T]` for a parameter `T`
+   matches only `instance[A] Show[A]`, not `Show[int]`. The one match is applied, and the
+   entries of its context are goals solved the same way.
 
 ```agl
 trait Show[A]
@@ -599,7 +600,8 @@ value's members ([Member calls](#member-calls)).
 - a constraint of the enclosing declaration, or a supertrait of one, has `R` as its first
   argument, or
 - an [instance](#instances) declared in the using module or a module it depends on has `R`
-  as the first argument of its head (every loaded instance, in the entry file and the REPL). A parameterised head covers every instantiation (`instance[A]{Show[A]}
+  as the first argument of its head (every loaded instance, in the entry file and the
+  REPL). A parameterised head covers every instantiation (`instance[A]{Show[A]}
   Show[array[A]]` applies to `array[int]`).
 
 **Candidates.** The candidates are the self-members and the derived methods named `f`
@@ -618,9 +620,9 @@ over its enum's, and one generic instance covering both selects the record.
 
 **No applicable trait.** When there are visible candidates but none of their traits
 applies to `R`, the call is an error: there is no instance of the trait for `R`, which a
-constraint, an instance, or a qualified call with explicit evidence supplies. A method that exists only in a declaration not reachable here is
-reported as not visible. Without visible candidates, a type variable has no fields or
-methods.
+constraint, an instance, or a qualified call with explicit evidence supplies. A method
+that exists only in a declaration not reachable here is reported as not visible. Without
+visible candidates, a type variable has no fields or methods.
 
 **Unknown receiver types.** If `R` is not known yet, it must be annotated first. A part
 of `R` that is not known yet (the element type of an empty array, an enum parameter a

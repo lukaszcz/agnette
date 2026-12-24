@@ -383,6 +383,23 @@ def _agm(*argv: str) -> Result:
 
 
 class TestCommands:
+    def test_check_rejects_a_test_tree_instance_of_the_packages_trait_and_type(
+        self, project: Path
+    ) -> None:
+        _write(
+            project / "src" / "shapes.agl",
+            "trait Show[A]\n  def show(x: A) -> text\nrecord Square\n  side: int\n",
+        )
+        _write(
+            project / "tests" / "entry.agl",
+            'import demo/shapes::*\ninstance Show[Square]\n  def show(x) = "square"\n',
+        )
+
+        result = _agm("check", "tests/entry.agl")
+
+        assert result.exit_code == 1
+        assert "'demo/shapes'" in result.stderr
+
     def test_check_accepts_a_test_file_importing_src_and_test_modules(self, project: Path) -> None:
         _write(
             project / "tests" / "helpers.agl",

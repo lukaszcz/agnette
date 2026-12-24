@@ -1595,3 +1595,85 @@ def test_an_unrelated_modules_instances_select_no_method_cold_or_warm(
     warm = run_inline_code(runtime, both, roots=roots)
     assert warm.ok, warm.diagnostics
     assert capsys.readouterr().out == "E\nE\n"
+
+
+_AMBIGUOUS_METHOD_CASES = {
+    "two-traits": {
+        "base": "record R\n  v: int\n",
+        "first": (
+            "import base::*\ntrait First[A]\n  def m(self) -> text\n"
+            'instance First[R]\n  def m(self) = "a"\n'
+        ),
+        "second": (
+            "import base::*\ntrait Second[A]\n  def m(self) -> text\n"
+            'instance Second[R]\n  def m(self) = "b"\n'
+        ),
+    },
+    "two-owning-enums": {
+        "base": "record R\n  v: int\ntrait Tr[A]\n  def m(self) -> text\n",
+        "first": (
+            'import base::*\nenum E\n  | base::R\n  | Other\ninstance Tr[E]\n  def m(self) = "a"\n'
+        ),
+        "second": (
+            'import base::*\nenum F\n  | base::R\n  | Extra\ninstance Tr[F]\n  def m(self) = "b"\n'
+        ),
+    },
+}
+
+
+@pytest.mark.parametrize("modules", _AMBIGUOUS_METHOD_CASES.values(), ids=_AMBIGUOUS_METHOD_CASES)
+def test_an_ambiguous_method_reads_the_same_cold_or_warm(
+    tmp_path: Path, modules: dict[str, str]
+) -> None:
+    for name, source in modules.items():
+        write_module_file(tmp_path, name, source)
+    write_module_file(
+        tmp_path,
+        "user",
+        "import base::*\nimport first::*\nimport second::*\ndef run() -> text = R(v = 1).m()\n",
+    )
+    roots = agl_roots(tmp_path)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+    def rejection() -> list[str]:
+        result = run_inline_code(runtime, "import user\n()", roots=roots)
+        assert not result.ok
+        return [diagnostic.message for diagnostic in result.diagnostics]
+
+    artifact_cache.clear_retained_artifacts()
+    cold = rejection()
+
+    artifact_cache.clear_retained_artifacts()
+    assert run_inline_code(runtime, "import second\n()", roots=roots).ok
+
+    assert rejection() == cold
+
+
+@pytest.mark.parametrize("warm", [False, True], ids=["cold", "warm"])
+def test_overlap_between_modules_names_both_cold_or_warm(tmp_path: Path, warm: bool) -> None:
+    write_module_file(tmp_path, "convs", "trait Conv[A, B]\n  def conv(x: A, y: B) -> text\n")
+    write_module_file(
+        tmp_path,
+        "sources",
+        'import convs::*\nrecord X\ninstance[B] Conv[X, B]\n  def conv(x, y) = "from X"\n',
+    )
+    write_module_file(
+        tmp_path,
+        "targets",
+        'import convs::*\nrecord Y\n\n\ninstance[A] Conv[A, Y]\n  def conv(x, y) = "to Y"\n',
+    )
+    roots = agl_roots(tmp_path)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    artifact_cache.clear_retained_artifacts()
+    if warm:
+        for module in ("sources", "targets"):
+            assert run_inline_code(runtime, f"import {module}\n()", roots=roots).ok
+
+    result = run_inline_code(runtime, "import sources\nimport targets\n()", roots=roots)
+
+    [diagnostic] = result.diagnostics
+    [related] = diagnostic.related
+    assert diagnostic.source_label is not None and diagnostic.source_label.endswith("targets.agl")
+    assert diagnostic.line == 5
+    assert related.source_label is not None and related.source_label.endswith("sources.agl")
+    assert related.line == 3

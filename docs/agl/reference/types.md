@@ -1413,4 +1413,5 @@ a [redeclared type](#repl-type-redeclaration):
   An instance with a context is kept wherever it is declared in the entry,
   provided the types its head and context name are kept. An instance that is
   not kept supersedes nothing, and a trait redeclared in the failed entry is
-  not kept either.
+  not kept either. An earlier instance whose head overlaps that of a kept one
+  stays superseded even if what else superseded it is not kept.

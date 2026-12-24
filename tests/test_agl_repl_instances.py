@@ -227,6 +227,34 @@ def test_an_imported_instance_overlapping_an_earlier_entry_is_rejected(tmp_path:
     assert s.eval_entry("conv(Mine(value = 1), 2)").value == TextValue("from Mine")
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "goal"),
+    [
+        ("Show[int]", "Show[int]", "1"),
+        ("Show[array[int]]", "Show[array[A]]", "[1]"),
+    ],
+    ids=["same-head", "overlapping-head"],
+)
+def test_a_failed_entry_does_not_restore_an_instance_overlapping_a_surviving_one(
+    first: str, second: str, goal: str
+) -> None:
+    s = _session_with_show()
+    assert s.eval_entry(f'instance i: {first}\n  def show(x) = "old"').ok
+    parameters = "[A]" if "[A]" in second else ""
+
+    failed = s.eval_entry(
+        f'instance j{parameters}: {second}\n  def show(x) = "j"\n'
+        "let z: int = [1][5]\n"
+        'instance i: Show[text]\n  def show(x) = "newi"'
+    )
+
+    assert not failed.ok
+    later = s.eval_entry("let k = 1")
+    assert later.ok, later.diagnostics
+    assert s.eval_entry(f"show({goal})").value == TextValue("j")
+    assert s.eval_entry(f"i.show({goal})").value == TextValue("old")
+
+
 def test_an_instance_value_reading_itself_is_rejected() -> None:
     s = _session_with_show()
 

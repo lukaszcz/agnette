@@ -6396,15 +6396,18 @@ class _Checker:
                 related=self._declaration_related([selected.method for selected in applicable]),
             )
         if applicable:
+            # Sorted: the owning enums come in registration order, which caching varies.
             declarations = ", ".join(
-                f"'{_declaration_name(selected.method, self._reader())}' (for '"
-                + (
-                    repr(obj_type)
-                    if selected.widening is None
-                    else qualified_decl_name(selected.widening[0])
+                sorted(
+                    f"'{_declaration_name(selected.method, self._reader())}' (for '"
+                    + (
+                        repr(obj_type)
+                        if selected.widening is None
+                        else qualified_decl_name(selected.widening[0])
+                    )
+                    + "')"
+                    for selected in applicable
                 )
-                + "')"
-                for selected in applicable
             )
             raise AglTypeError(
                 f"Method '{name}' of '{obj_type!r}' is ambiguous between the trait methods "
