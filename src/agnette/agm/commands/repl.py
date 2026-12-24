@@ -122,10 +122,10 @@ def _engine_values(general_config: GeneralConfig, tokens: Sequence[str]) -> Prog
     Raises :class:`CommandUsageError` for a malformed flag.
     """
     try:
-        supplied, flags = parse_engine_flags(tokens)
+        supplied = parse_engine_flags(tokens)
     except ValueError as exc:
         raise CommandUsageError(str(exc)) from exc
-    return programless_engine_values(general_config, supplied, flags)
+    return programless_engine_values(general_config, supplied)
 
 
 def _decode_engine_settings(

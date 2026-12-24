@@ -24,17 +24,19 @@ from agnette.agl.zones import ParamZone
 from agnette.agm.cli_support.program_options import EXEC_RESERVED_FLAGS
 from agnette.config.claims import QualifiedConfigLookupError
 from agnette.config.general import GeneralConfig, PathAnchor
-from agnette.core.origin import HostValue, OriginKind, ValueOrigin
+from agnette.core.origin import HostValue, ValueOrigin
 from agnette.core.toml import TomlDict, toml_dict
 from agnette.host_params.config import (
     DeclaredProgram,
+    ManifestDefaults,
     ParamValueTiers,
     resolve_declaration_route_values,
     resolve_param_values,
 )
 from agnette.host_params.surface import ParamSurface, build_param_surface
-from tests._agl_helpers import EMPTY_REACHABLE
-from tests._config_helpers import unanchored_config as _config
+from tests._agl_helpers import EMPTY_REACHABLE, host_values, raw_values
+from tests._config_helpers import MEMORY_ANCHOR
+from tests._config_helpers import memory_config as _config
 
 _SPAN = SourceSpan(1, 1, 1, 2, 0, 1)
 
@@ -144,13 +146,13 @@ def _resolve(
     tiers = resolve_param_values(
         config,
         program,
-        params,
+        host_values(params),
         entry_segments=("workflow",),
         command_paths=(),
         surface=_surface(program, bindings, reserved),
         declared_params=bindings,
     )
-    return {**tiers.lower, **tiers.upper}
+    return raw_values({**tiers.lower, **tiers.upper})
 
 
 def test_resolves_a_module_route() -> None:
@@ -346,16 +348,21 @@ def test_a_bare_leaf_reaches_the_param_that_shadows_the_engine_setting() -> None
     program = _program(closure=(ModuleId.from_path("app/main"), binding.module))
 
     tiers = _tiers(_config({"workflow": {"run": {"timeout": "30s"}}}), program, (binding,))
-    assert tiers.upper == {binding.key: "30s"}
+    assert raw_values(tiers.upper) == {binding.key: "30s"}
 
 
-def _config_origin(label: str | None, config_dir: Path | None = None) -> ValueOrigin:
-    return ValueOrigin(label, OriginKind.CONFIG, config_dir)
+def _config_origin(label: str | None) -> ValueOrigin:
+    return ValueOrigin.config(label, MEMORY_ANCHOR.config_dir)
 
 
-def _engine(values: Mapping[HostParamKey, object]) -> dict[str, object]:
+def _manifest(config: Mapping[str, object] | None) -> ManifestDefaults | None:
+    """Return *config* as a package's manifest defaults."""
+    return None if config is None else ManifestDefaults(dict(config), MEMORY_ANCHOR)
+
+
+def _engine(values: Mapping[HostParamKey, HostValue]) -> dict[str, object]:
     """Return the engine settings among *values* by name, ``Option`` boxes unwrapped."""
-    engine = split_engine_values(values)[1]
+    engine = split_engine_values(raw_values(values))[1]
     return {k[2]: v.value if isinstance(v, OptionSome) else v for k, v in engine.items()}
 
 
@@ -398,7 +405,7 @@ def test_a_qualified_leaf_always_reaches_the_engine_setting() -> None:
     )
 
     assert _engine(tiers.upper) == {"timeout": "30s"}
-    assert split_engine_values(tiers.upper)[0] == {binding.key: "9s"}
+    assert raw_values(split_engine_values(tiers.upper)[0]) == {binding.key: "9s"}
 
 
 def test_manifest_config_supplies_the_engine_settings_beneath_the_program_table() -> None:
@@ -408,7 +415,7 @@ def test_manifest_config_supplies_the_engine_settings_beneath_the_program_table(
         _config({"workflow": {"run": {"debug": True}}}),
         program,
         (),
-        package_config={"timeout": "5s", "debug": False},
+        manifest=_manifest({"timeout": "5s", "debug": False}),
     )
 
     assert _engine(tiers.upper) == {"debug": True}
@@ -431,20 +438,22 @@ def test_each_value_keeps_the_origin_of_the_source_that_won_it() -> None:
             }
         ),
         program,
-        {trace: True},
+        {trace: HostValue(True, ValueOrigin.argument("--std.config.trace"))},
         entry_segments=("workflow",),
         command_paths=(),
         surface=surface,
         declared_params=(),
-        package_config={"timeout": "5s"},
-        flags={trace: ValueOrigin("--std.config.trace", OriginKind.ARGUMENT)},
+        manifest=_manifest({"timeout": "5s"}),
     )
 
-    assert tiers.origins == {
-        debug: _config_origin("configuration key workflow.run.std.config.debug"),
-        strict_json: _config_origin("configuration key exec.strict-json"),
-        timeout: _config_origin("manifest configuration key config.timeout"),
-        trace: ValueOrigin("--std.config.trace", OriginKind.ARGUMENT),
+    file = MEMORY_ANCHOR.config_dir / "config.toml"
+    manifest = MEMORY_ANCHOR.config_dir / "package.toml"
+    values = {**tiers.lower, **tiers.upper}
+    assert {key: item.origin for key, item in values.items()} == {
+        debug: _config_origin(f"configuration key workflow.run.std.config.debug in {file}"),
+        strict_json: _config_origin(f"configuration key exec.strict-json in {file}"),
+        timeout: _config_origin(f"manifest configuration key config.timeout in {manifest}"),
+        trace: ValueOrigin.argument("--std.config.trace"),
     }
 
 
@@ -495,7 +504,7 @@ def test_a_program_table_and_the_manifest_outrank_the_exec_table() -> None:
         ),
         program,
         (),
-        package_config={"timeout": "5s"},
+        manifest=_manifest({"timeout": "5s"}),
     )
 
     assert _engine(tiers.upper) == {"debug": True}
@@ -653,7 +662,7 @@ def test_a_loose_entrys_program_tables_are_not_keys_of_its_stem_table(
         (_declared(other, (own,)),),
     )
 
-    assert tiers.upper == {own.key: 11}
+    assert raw_values(tiers.upper) == {own.key: 11}
     assert capsys.readouterr().err == ""
 
 
@@ -730,7 +739,7 @@ def test_a_loose_entrys_stem_table_shared_with_a_module_route_warns_once_per_key
 
     tiers = _loose_entry_tiers(_config({"tool": {"depth": 7, "stray": 1}}), (imported,))
 
-    assert tiers.lower == {imported.key: 7}
+    assert raw_values(tiers.lower) == {imported.key: 7}
     _assert_warned(capsys, ("stray", "tool"))
 
 
@@ -793,7 +802,7 @@ class TestTablesEnclosingADeclaration:
             (steps,),
         )
 
-        assert tiers.lower == {steps.key: 3}
+        assert raw_values(tiers.lower) == {steps.key: 3}
         _assert_warned(capsys, ("outer", "lib.s"), ("inner", "lib.s.t"))
 
     def test_a_methods_receiver_table(self, capsys: pytest.CaptureFixture[str]) -> None:
@@ -806,7 +815,7 @@ class TestTablesEnclosingADeclaration:
             (steps,),
         )
 
-        assert tiers.lower == {steps.key: True}
+        assert raw_values(tiers.lower) == {steps.key: True}
         _assert_warned(capsys, ("stray", "review.Agent"))
 
     def test_a_scopes_own_parameter_is_still_set_there(
@@ -822,7 +831,7 @@ class TestTablesEnclosingADeclaration:
             (trace, steps),
         )
 
-        assert tiers.lower == {trace.key: True, steps.key: 3}
+        assert raw_values(tiers.lower) == {trace.key: True, steps.key: 3}
         _assert_warned(capsys, ("stray", "lib.s"))
 
 
@@ -845,7 +854,7 @@ def test_a_registered_command_group_table_is_left_alone_by_a_route_sharing_it(
         package_command_paths=frozenset({("dv", "review")}),
     )
 
-    assert tiers.lower == {imported.key: 7}
+    assert raw_values(tiers.lower) == {imported.key: 7}
     assert capsys.readouterr().err == ""
 
 
@@ -1084,7 +1093,7 @@ class TestDeclaredButUnreachableParams:
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(unreachable,),
-            package_config=None if package_config is None else dict(package_config),
+            manifest=_manifest(package_config),
         )
 
     @pytest.mark.parametrize(
@@ -1142,7 +1151,7 @@ class TestSpellingsLostByReachedParams:
             command_paths=(("devel", "review"),),
             surface=_surface(program, (binding,), reserved),
             declared_params=(binding,),
-            package_config=None if package_config is None else dict(package_config),
+            manifest=_manifest(package_config),
         )
 
     def test_a_manifest_leaf_lost_to_a_reserved_flag_warns(
@@ -1175,7 +1184,7 @@ def _resolve_tiers(
     return resolve_param_values(
         config,
         program,
-        params,
+        host_values(params),
         entry_segments=("workflow",),
         command_paths=(),
         surface=_surface(program, bindings),
@@ -1189,7 +1198,7 @@ def test_a_module_route_only_value_is_in_the_lower_tier() -> None:
 
     tiers = _resolve_tiers(_config({"A": {"logging": {"verbose": True}}}), program, (binding,))
 
-    assert tiers.lower == {binding.key: True}
+    assert raw_values(tiers.lower) == {binding.key: True}
     assert tiers.upper == {}
 
 
@@ -1201,7 +1210,7 @@ def test_a_program_route_value_is_in_the_upper_tier_and_absent_from_lower() -> N
         _config({"workflow": {"run": {"logging.verbose": True}}}), program, (binding,)
     )
 
-    assert tiers.upper == {binding.key: True}
+    assert raw_values(tiers.upper) == {binding.key: True}
     assert tiers.lower == {}
 
 
@@ -1218,7 +1227,7 @@ def test_a_program_route_value_shadows_a_configured_module_route_in_lower() -> N
         (binding,),
     )
 
-    assert tiers.upper == {binding.key: True}
+    assert raw_values(tiers.upper) == {binding.key: True}
     assert binding.key not in tiers.lower
 
 
@@ -1233,7 +1242,7 @@ def test_a_cli_supplied_value_is_in_the_upper_tier_and_shadows_a_module_route_in
         {binding.key: True},
     )
 
-    assert tiers.upper == {binding.key: True}
+    assert raw_values(tiers.upper) == {binding.key: True}
     assert tiers.lower == {}
 
 
@@ -1256,8 +1265,8 @@ def test_supplied_and_program_route_tiers_combine_over_module_route() -> None:
         (module_only, program_routed),
     )
 
-    assert tiers.upper == {program_routed.key: True}
-    assert tiers.lower == {module_only.key: True}
+    assert raw_values(tiers.upper) == {program_routed.key: True}
+    assert raw_values(tiers.lower) == {module_only.key: True}
 
 
 def test_a_group_table_supplies_a_module_parameter_via_the_program_route() -> None:
@@ -1275,7 +1284,7 @@ def test_a_group_table_supplies_a_module_parameter_via_the_program_route() -> No
         declared_params=(binding,),
     )
 
-    assert tiers.upper == {binding.key: True}
+    assert raw_values(tiers.upper) == {binding.key: True}
 
 
 def test_rejects_a_group_table_leaf_claimed_by_peer_parameters() -> None:
@@ -1313,7 +1322,7 @@ def test_a_nearer_command_table_beats_an_inherited_group_table() -> None:
         declared_params=(binding,),
     )
 
-    assert tiers.upper == {binding.key: True}
+    assert raw_values(tiers.upper) == {binding.key: True}
 
 
 def test_an_unconsumed_group_table_leaf_draws_no_warning(
@@ -1411,7 +1420,7 @@ def _resolve_argument_routes(
         command_paths=command_paths,
         surface=_surface(program, bindings),
         declared_params=bindings,
-        package_config=package_config,
+        manifest=_manifest(package_config),
     )
 
 
@@ -1458,7 +1467,7 @@ class TestProgramArgumentsAgainstDeclarationRoutes:
             _config({"review": {"refine": {"steps": 3}}}), "agent", (binding,)
         )
 
-        assert tiers.lower == {binding.key: 3}
+        assert raw_values(tiers.lower) == {binding.key: 3}
 
     def test_rejects_the_dual_feed_set_in_several_layers(self) -> None:
         binding = _binding("devel/review", "agent")
@@ -1476,7 +1485,7 @@ class TestProgramArgumentsAgainstDeclarationRoutes:
             _config({"devel": {"review": {"agent": True}}}), "other", (binding,)
         )
 
-        assert tiers.upper == {binding.key: True}
+        assert raw_values(tiers.upper) == {binding.key: True}
 
     def test_a_leaf_in_a_table_the_program_does_not_read_feeds_only_the_module_parameter(
         self,
@@ -1490,7 +1499,7 @@ class TestProgramArgumentsAgainstDeclarationRoutes:
             command_paths=(("dv", "run"),),
         )
 
-        assert tiers.lower == {binding.key: True}
+        assert raw_values(tiers.lower) == {binding.key: True}
 
     def test_a_positional_only_argument_is_not_addressed_by_the_program_table(self) -> None:
         binding = _binding("devel/review", "agent")
@@ -1502,7 +1511,7 @@ class TestProgramArgumentsAgainstDeclarationRoutes:
             kind=ParamZone.POSITIONAL_ONLY,
         )
 
-        assert tiers.lower == {binding.key: True}
+        assert raw_values(tiers.lower) == {binding.key: True}
 
     def test_an_ambiguous_name_set_only_in_unread_tables_does_not_error(self) -> None:
         binding = _binding("devel/review", "agent")
@@ -1514,7 +1523,7 @@ class TestProgramArgumentsAgainstDeclarationRoutes:
         )
 
         assert tiers.lower == {}
-        assert tiers.upper == {_program().param_key("agent"): True}
+        assert raw_values(tiers.upper) == {_program().param_key("agent"): True}
 
     def test_a_manifest_leaf_does_not_feed_a_shadowed_module_parameter(self) -> None:
         """The program argument wins the bare name, so a manifest leaf names no module parameter."""
@@ -1525,7 +1534,7 @@ class TestProgramArgumentsAgainstDeclarationRoutes:
         )
 
         assert binding.key not in tiers.lower
-        assert tiers.lower == {_program().param_key("agent"): True}
+        assert raw_values(tiers.lower) == {_program().param_key("agent"): True}
 
 
 class TestManifestConfigMergesBelowConfigFileRoutes:
@@ -1543,10 +1552,10 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
             command_paths=(("devel", "review"),),
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
-            package_config={"devel": {"review": {"verbose": True}}},
+            manifest=_manifest({"devel": {"review": {"verbose": True}}}),
         )
 
-        assert tiers.lower == {binding.key: True}
+        assert raw_values(tiers.lower) == {binding.key: True}
         assert tiers.upper == {}
 
     def test_a_manifest_group_table_supplies_a_module_parameter(self) -> None:
@@ -1561,10 +1570,10 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
             command_paths=(("devel", "review"),),
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
-            package_config={"devel": {"verbose": True}},
+            manifest=_manifest({"devel": {"verbose": True}}),
         )
 
-        assert tiers.lower == {binding.key: True}
+        assert raw_values(tiers.lower) == {binding.key: True}
 
     def test_a_manifest_root_leaf_supplies_a_module_parameter(self) -> None:
         binding = _binding("A/logging", "verbose")
@@ -1578,10 +1587,10 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
             command_paths=(),
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
-            package_config={"verbose": True},
+            manifest=_manifest({"verbose": True}),
         )
 
-        assert tiers.lower == {binding.key: True}
+        assert raw_values(tiers.lower) == {binding.key: True}
 
     def test_manifest_wins_over_the_file_module_route(self) -> None:
         binding = _binding("A/logging", "verbose")
@@ -1595,10 +1604,10 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
             command_paths=(("devel", "review"),),
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
-            package_config={"devel": {"review": {"verbose": True}}},
+            manifest=_manifest({"devel": {"review": {"verbose": True}}}),
         )
 
-        assert tiers.lower == {binding.key: True}
+        assert raw_values(tiers.lower) == {binding.key: True}
 
     def test_a_file_program_route_wins_over_the_manifest(self) -> None:
         binding = _binding("A/logging", "verbose")
@@ -1612,10 +1621,10 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
             command_paths=(("devel", "review"),),
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
-            package_config={"devel": {"review": {"verbose": True}}},
+            manifest=_manifest({"devel": {"review": {"verbose": True}}}),
         )
 
-        assert tiers.upper == {binding.key: False}
+        assert raw_values(tiers.upper) == {binding.key: False}
         assert tiers.lower == {}
 
     def test_a_file_group_table_wins_over_the_manifest(self) -> None:
@@ -1630,10 +1639,10 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
             command_paths=(("devel", "review"),),
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
-            package_config={"devel": {"review": {"verbose": True}}},
+            manifest=_manifest({"devel": {"review": {"verbose": True}}}),
         )
 
-        assert tiers.upper == {binding.key: False}
+        assert raw_values(tiers.upper) == {binding.key: False}
         assert tiers.lower == {}
 
     def test_no_manifest_leaves_leaves_the_module_route_default(self) -> None:
@@ -1648,10 +1657,10 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
             command_paths=(("devel", "review"),),
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
-            package_config=None,
+            manifest=_manifest(None),
         )
 
-        assert tiers.lower == {binding.key: True}
+        assert raw_values(tiers.lower) == {binding.key: True}
 
     def test_a_cli_supplied_value_wins_over_the_manifest(self) -> None:
         """A parsed CLI/environment value forms ``upper`` and beats a manifest leaf in ``lower``,
@@ -1662,15 +1671,15 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
         tiers = resolve_param_values(
             _config(),
             program,
-            {binding.key: False},
+            host_values({binding.key: False}),
             entry_segments=("workflow",),
             command_paths=(("devel", "review"),),
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
-            package_config={"devel": {"review": {"verbose": True}}},
+            manifest=_manifest({"devel": {"review": {"verbose": True}}}),
         )
 
-        assert tiers.upper == {binding.key: False}
+        assert raw_values(tiers.upper) == {binding.key: False}
         assert tiers.lower == {}
 
     def test_a_manifest_same_tier_conflicting_spelling_errors(self) -> None:
@@ -1686,7 +1695,7 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
                 command_paths=(("devel", "review"),),
                 surface=_surface(program, (own,)),
                 declared_params=(own,),
-                package_config={"devel": {"review": {"x": True, "logging.x": False}}},
+                manifest=_manifest({"devel": {"review": {"x": True, "logging.x": False}}}),
             )
 
     def test_a_manifest_ambiguous_bare_leaf_errors_like_a_config_file_one(self) -> None:
@@ -1704,7 +1713,7 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
                 command_paths=(("devel", "review"),),
                 surface=_surface(program, (first, second)),
                 declared_params=(first, second),
-                package_config={"devel": {"review": {"verbose": True}}},
+                manifest=_manifest({"devel": {"review": {"verbose": True}}}),
             )
 
         assert first.declaration_path in str(exc_info.value)
@@ -1725,7 +1734,7 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
                 command_paths=(("devel", "review"),),
                 surface=_surface(program, (first, second)),
                 declared_params=(first, second),
-                package_config={"devel": {"verbose": True}},
+                manifest=_manifest({"devel": {"verbose": True}}),
             )
 
     def test_a_manifest_root_ambiguous_leaf_errors(self) -> None:
@@ -1743,7 +1752,7 @@ class TestManifestConfigMergesBelowConfigFileRoutes:
                 command_paths=(),
                 surface=_surface(program, (first, second)),
                 declared_params=(first, second),
-                package_config={"verbose": True},
+                manifest=_manifest({"verbose": True}),
             )
 
 
@@ -1768,7 +1777,7 @@ class TestUnusedManifestLeafWarnings:
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
             package_command_paths=package_command_paths,
-            package_config=dict(package_config),
+            manifest=_manifest(package_config),
         )
 
     def test_warns_for_a_command_table_leaf_naming_no_reachable_parameter(
@@ -1793,7 +1802,7 @@ class TestUnusedManifestLeafWarnings:
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(),
-            package_config={"devel": {"review": {"verbose": True}}},
+            manifest=_manifest({"devel": {"review": {"verbose": True}}}),
         )
 
         assert "verbose" in capsys.readouterr().err
@@ -1812,7 +1821,7 @@ class TestUnusedManifestLeafWarnings:
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(),
-            package_config={"devel": {"review": {"input": "value", "typo": 1}}},
+            manifest=_manifest({"devel": {"review": {"input": "value", "typo": 1}}}),
         )
 
         lines = [line for line in capsys.readouterr().err.splitlines() if "'input'" in line]
@@ -1870,12 +1879,12 @@ class TestProgramArgumentsResolveThroughTheOneChain:
         tiers = resolve_param_values(
             _config() if config is None else config,
             program,
-            {} if params is None else params,
+            host_values({} if params is None else params),
             entry_segments=("workflow",),
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(),
-            package_config=package_config,
+            manifest=_manifest(package_config),
             positional=positional,
         )
         return tiers, program.param_key(argument)
@@ -1883,13 +1892,13 @@ class TestProgramArgumentsResolveThroughTheOneChain:
     def test_a_manifest_leaf_supplies_a_program_argument(self) -> None:
         tiers, key = self._resolve(package_config={"devel": {"review": {"limit": 5}}})
 
-        assert tiers.lower == {key: 5}
+        assert raw_values(tiers.lower) == {key: 5}
         assert tiers.upper == {}
 
     def test_a_manifest_root_leaf_supplies_a_program_argument(self) -> None:
         tiers, key = self._resolve(package_config={"limit": 5})
 
-        assert tiers.lower == {key: 5}
+        assert raw_values(tiers.lower) == {key: 5}
 
     def test_the_program_route_beats_the_manifest(self) -> None:
         tiers, key = self._resolve(
@@ -1897,7 +1906,7 @@ class TestProgramArgumentsResolveThroughTheOneChain:
             package_config={"devel": {"review": {"limit": 5}}},
         )
 
-        assert tiers.upper == {key: 7}
+        assert raw_values(tiers.upper) == {key: 7}
         assert tiers.lower == {}
 
     def test_a_supplied_value_beats_the_program_route_and_the_manifest(self) -> None:
@@ -1909,7 +1918,7 @@ class TestProgramArgumentsResolveThroughTheOneChain:
             package_config={"devel": {"review": {"limit": 5}}},
         )
 
-        assert tiers.upper == {key: "9"}
+        assert raw_values(tiers.upper) == {key: "9"}
         assert tiers.lower == {}
         assert tiers.supplied == {key}
 
@@ -1939,7 +1948,7 @@ class TestProgramArgumentsResolveThroughTheOneChain:
             package_config={"devel": {"review": {"agent": True}}}, argument="agent"
         )
 
-        assert tiers.lower == {key: True}
+        assert raw_values(tiers.lower) == {key: True}
 
     def test_a_program_argument_and_a_surface_entry_never_conflict_with_themselves(self) -> None:
         """One table is the program route and a module route; distinct parameters still apply."""
@@ -1949,7 +1958,7 @@ class TestProgramArgumentsResolveThroughTheOneChain:
             _config({"devel": {"review": {"limit": 3, "other": 4}}}), "limit", (binding,)
         )
 
-        assert tiers.upper == {
+        assert raw_values(tiers.upper) == {
             _program().param_key("limit"): 3,
             binding.key: 4,
         }
@@ -1985,7 +1994,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             declared_params=(),
         )
 
-        assert tiers.upper == {program.param_key("data"): str(config_dir / "data.txt")}
+        assert raw_values(tiers.upper) == {program.param_key("data"): str(config_dir / "data.txt")}
 
     def test_origins_and_ignored_key_warnings_name_the_defining_file(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -2002,14 +2011,13 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(),
-            package_config={"devel": {"review": {"stray": 1}}},
-            manifest_anchor=PathAnchor(config_dir, cwd),
+            manifest=ManifestDefaults(
+                {"devel": {"review": {"stray": 1}}}, PathAnchor(config_dir, cwd)
+            ),
         )
 
-        assert tiers.origins[data] == ValueOrigin(
-            f"configuration key workflow.run.data in {config_dir / 'config.toml'}",
-            OriginKind.CONFIG,
-            config_dir,
+        assert tiers.upper[data].origin == ValueOrigin.config(
+            f"configuration key workflow.run.data in {config_dir / 'config.toml'}", config_dir
         )
         stray, typo = sorted(capsys.readouterr().err.splitlines(), key=lambda line: "typo" in line)
         assert "typo" in typo and str(config_dir / "config.toml") in typo
@@ -2024,10 +2032,9 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             parameters=(
                 _argument("data", type_=TextType()),
                 _argument("out", type_=TextType()),
-                _argument("first", ParamZone.STANDARD, TextType()),
             )
         )
-        data, out, first = (program.param_key(name) for name in ("data", "out", "first"))
+        data, out = (program.param_key(name) for name in ("data", "out"))
 
         tiers = resolve_param_values(
             self._file_config(config_dir, cwd, {"workflow": {"run": {"data": "x"}}}),
@@ -2037,17 +2044,14 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(),
-            package_config={"devel": {"review": {"out": "y"}}},
-            manifest_anchor=PathAnchor(root, cwd),
-            positional=frozenset({first}),
+            manifest=ManifestDefaults({"devel": {"review": {"out": "y"}}}, PathAnchor(root, cwd)),
         )
 
-        assert {key: (o.kind, o.config_dir) for key, o in tiers.origins.items()} == {
-            data: (OriginKind.CONFIG, config_dir),
-            out: (OriginKind.CONFIG, root),
-            first: (OriginKind.ARGUMENT, None),
+        values = {**tiers.lower, **tiers.upper}
+        assert {key: item.origin.config_dir for key, item in values.items()} == {
+            data: config_dir,
+            out: root,
         }
-        assert tiers.origins[first].label is None
 
     def test_a_group_table_argument_anchors_to_its_config_file(self, tmp_path: Path) -> None:
         config_dir, cwd = self._dirs(tmp_path)
@@ -2063,7 +2067,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             declared_params=(),
         )
 
-        assert tiers.upper == {program.param_key("data"): str(config_dir / "data.txt")}
+        assert raw_values(tiers.upper) == {program.param_key("data"): str(config_dir / "data.txt")}
 
     def test_a_module_route_parameter_anchors_to_its_config_file(self, tmp_path: Path) -> None:
         config_dir, cwd = self._dirs(tmp_path)
@@ -2080,7 +2084,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             declared_params=(binding,),
         )
 
-        assert tiers.lower == {binding.key: str(config_dir / "data.txt")}
+        assert raw_values(tiers.lower) == {binding.key: str(config_dir / "data.txt")}
 
     def test_a_path_missing_beside_the_config_file_falls_back_to_the_invocation_directory(
         self, tmp_path: Path
@@ -2098,7 +2102,7 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             declared_params=(),
         )
 
-        assert tiers.upper == {program.param_key("data"): str(cwd / "other.txt")}
+        assert raw_values(tiers.upper) == {program.param_key("data"): str(cwd / "other.txt")}
 
     def test_a_manifest_value_anchors_to_the_package_directory(self, tmp_path: Path) -> None:
         config_dir, cwd = self._dirs(tmp_path)
@@ -2112,11 +2116,10 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(),
-            package_config={"data": "data.txt"},
-            manifest_anchor=PathAnchor(config_dir, cwd),
+            manifest=ManifestDefaults({"data": "data.txt"}, PathAnchor(config_dir, cwd)),
         )
 
-        assert tiers.lower == {program.param_key("data"): str(config_dir / "data.txt")}
+        assert raw_values(tiers.lower) == {program.param_key("data"): str(config_dir / "data.txt")}
 
     def test_a_manifest_path_missing_in_the_package_falls_back_to_the_invocation_directory(
         self, tmp_path: Path
@@ -2132,11 +2135,10 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             command_paths=(("devel", "review"),),
             surface=_surface(program, ()),
             declared_params=(),
-            package_config={"data": "other.txt"},
-            manifest_anchor=PathAnchor(config_dir, cwd),
+            manifest=ManifestDefaults({"data": "other.txt"}, PathAnchor(config_dir, cwd)),
         )
 
-        assert tiers.lower == {program.param_key("data"): str(cwd / "other.txt")}
+        assert raw_values(tiers.lower) == {program.param_key("data"): str(cwd / "other.txt")}
 
     def test_a_manifest_module_parameter_and_engine_path_anchor_to_the_package_directory(
         self, tmp_path: Path
@@ -2153,11 +2155,14 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
             command_paths=(("devel", "review"),),
             surface=_surface(program, (binding,)),
             declared_params=(binding,),
-            package_config={"data": "data.txt", "trace-file": "data.txt"},
-            manifest_anchor=PathAnchor(config_dir, cwd),
+            manifest=ManifestDefaults(
+                {"data": "data.txt", "trace-file": "data.txt"}, PathAnchor(config_dir, cwd)
+            ),
         )
 
-        assert split_engine_values(tiers.lower)[0] == {binding.key: str(config_dir / "data.txt")}
+        assert raw_values(split_engine_values(tiers.lower)[0]) == {
+            binding.key: str(config_dir / "data.txt")
+        }
         assert _engine(tiers.lower) == {"trace-file": str(config_dir / "data.txt")}
 
     def test_a_text_parameter_and_a_supplied_value_stay_as_written(self, tmp_path: Path) -> None:
@@ -2174,32 +2179,17 @@ class TestConfiguredPathValuesAnchorToTheirDefiningFile:
                 config_dir, cwd, {"workflow": {"run": {"note": "data.txt", "data": "data.txt"}}}
             ),
             program,
-            {program.param_key("data"): "data.txt"},
+            host_values({program.param_key("data"): "data.txt"}),
             entry_segments=("workflow",),
             command_paths=(),
             surface=_surface(program, ()),
             declared_params=(),
         )
 
-        assert tiers.upper == {
+        assert raw_values(tiers.upper) == {
             program.param_key("note"): "data.txt",
             program.param_key("data"): "data.txt",
         }
-
-    def test_a_layer_without_an_anchor_leaves_a_path_as_written(self) -> None:
-        program = _program(parameters=(_argument("data", type_=TextType(), is_path=True),))
-
-        tiers = resolve_param_values(
-            _config({"workflow": {"run": {"data": "data.txt"}}}),
-            program,
-            {},
-            entry_segments=("workflow",),
-            command_paths=(),
-            surface=_surface(program, ()),
-            declared_params=(),
-        )
-
-        assert tiers.upper == {program.param_key("data"): "data.txt"}
 
 
 class TestOverlappingRoutesWarnOnce:
@@ -2245,7 +2235,7 @@ class TestOverlappingRoutesWarnOnce:
         )
 
         err = capsys.readouterr().err
-        assert tiers.lower == {module_param.key: 6, function_param.key: 2}
+        assert raw_values(tiers.lower) == {module_param.key: 6, function_param.key: 2}
         assert "bogus" in err
         assert "'other'" not in err
         assert "'steps'" not in err
@@ -2271,7 +2261,7 @@ class TestOverlappingRoutesWarnOnce:
         )
 
         err = capsys.readouterr().err
-        assert tiers.upper == {program.param_key("steps"): 6}
+        assert raw_values(tiers.upper) == {program.param_key("steps"): 6}
         assert "bogus" in err
         assert "'steps'" not in err
 
@@ -2309,7 +2299,7 @@ class TestNestedRouteTablesAreNotLeafValues:
             surface=_surface(program, ()),
             declared_params=(),
             package_command_paths=self._COMMANDS,
-            package_config={"devel": {"other": {"agent": "x"}}},
+            manifest=_manifest({"devel": {"other": {"agent": "x"}}}),
         )
 
         assert tiers.lower == {}
@@ -2333,7 +2323,7 @@ class TestNestedRouteTablesAreNotLeafValues:
         )
 
         assert tiers.upper == {}
-        assert tiers.lower == {refine.key: 6}
+        assert raw_values(tiers.lower) == {refine.key: 6}
 
     def test_a_scope_region_table_is_not_a_module_parameter_value(self) -> None:
         outer = _binding("A/logging", "cfg", IntType())
@@ -2356,10 +2346,10 @@ class TestNestedRouteTablesAreNotLeafValues:
             surface=_surface(program, ()),
             declared_params=(),
             package_command_paths=self._COMMANDS,
-            package_config={"devel": {"cfg": {"b": 2}}},
+            manifest=_manifest({"devel": {"cfg": {"b": 2}}}),
         )
 
-        assert tiers.upper == {program.param_key("cfg"): {"a": 1}}
+        assert raw_values(tiers.upper) == {program.param_key("cfg"): {"a": 1}}
 
 
 class TestOneLeafRoutePredicate:
@@ -2551,7 +2541,7 @@ class TestUndeclaredKeyWarningsPerRouteKind:
             program,
             (binding,),
             (("devel", "review"),),
-            package_config={"devel": {"review": {"stray": 1, "logging.verbose": True}}},
+            manifest=_manifest({"devel": {"review": {"stray": 1, "logging.verbose": True}}}),
         )
 
         _assert_warned(capsys, ("stray", "config.devel.review"))
@@ -2621,7 +2611,7 @@ class TestUndeclaredKeyWarningsPerRouteKind:
             declared_params=(colliding,),
         )
 
-        assert tiers.lower == {colliding.key: True}
+        assert raw_values(tiers.lower) == {colliding.key: True}
         _assert_warned(capsys)
 
 
@@ -2671,7 +2661,7 @@ class TestDeclarationRoutesSharingATable:
             declared_params=(reached, unreached),
         )
 
-        assert tiers.lower == {reached.key: 1}
+        assert raw_values(tiers.lower) == {reached.key: 1}
 
 
 class TestEngineSettingsAgainstModuleParameters:
@@ -2722,7 +2712,7 @@ class TestEngineSettingsAgainstModuleParameters:
             (binding,),
         )
 
-        assert declared.lower[binding.key] == "9s"
+        assert declared.lower[binding.key].value == "9s"
         assert _engine(declared.lower) == {"timeout": "30s"}
-        assert qualified.lower[binding.key] == "9s"
+        assert qualified.lower[binding.key].value == "9s"
         assert _engine(qualified.upper) == {"timeout": "30s"}

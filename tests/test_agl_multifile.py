@@ -21,7 +21,7 @@ from agnette.agent.spec import AgentCommand
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.request import AgentRequest
 from agnette.agl.scope.program import resolve_program
-from tests._agl_helpers import agl_roots, prepare_inline_code, run_inline_code
+from tests._agl_helpers import agl_roots, host_values, prepare_inline_code, run_inline_code
 from tests.agl.ir_harness import make_graph_from_files as _make_graph_from_files
 
 MULTI_FILE_DIR = Path(__file__).parent / "agl" / "multi_file"
@@ -82,9 +82,9 @@ def _run_program(
         prepared,
         entry_program,
         compiled=discovery.compiled,
-        param_values={
-            entry_program.param_key(name): value for name, value in (param_values or {}).items()
-        },
+        param_values=host_values(
+            {entry_program.param_key(name): value for name, value in (param_values or {}).items()}
+        ),
     )
     if not preflight.result.ok:
         return preflight.result

@@ -56,7 +56,9 @@ from agnette.sandbox.request import Default, SandboxLimits
 from tests._agl_helpers import (
     REPO_STDLIB_ROOT,
     agl_roots,
+    declared_value,
     function_param_values,
+    host_values,
     module_param_values,
     prepare_inline_code,
     program_config_engine_seeds,
@@ -1193,15 +1195,18 @@ def _run_prepared_entry(
     argument_preflight = runtime.preflight_arguments(
         prepared,
         entry_program,
-        positional=tuple(positional) if positional else (),
+        positional=tuple(map(declared_value, positional or ())),
         compiled=discovery.compiled,
-        param_values={
-            **module_param_values(discovery, entry_program, module_params),
-            **function_param_values(entry_program, function_params),
-            **{
-                entry_program.param_key(name): value for name, value in (param_values or {}).items()
-            },
-        },
+        param_values=host_values(
+            {
+                **module_param_values(discovery, entry_program, module_params),
+                **function_param_values(entry_program, function_params),
+                **{
+                    entry_program.param_key(name): value
+                    for name, value in (param_values or {}).items()
+                },
+            }
+        ),
     )
     if not argument_preflight.result.ok:
         return argument_preflight.result

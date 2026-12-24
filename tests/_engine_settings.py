@@ -12,7 +12,9 @@ from agnette.agl.type_schema import engine_setting_decoders
 from agnette.agm.cli_support.engine_seeds import engine_seed_values, parse_engine_flags
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
 from agnette.config.general import GeneralConfig
+from agnette.core.origin import HostValue
 from agnette.host_params.config import programless_engine_values
+from tests._config_helpers import memory_config
 from tests._engine_flags import engine_flag_tokens
 
 #: The settings, the configured failures, then the usage failures (supplied by the command line).
@@ -45,17 +47,17 @@ def _flag_tokens(name: str, value: object | None) -> list[str]:
     raise AssertionError(f"no flag for engine setting {name!r}")
 
 
-def _supplied(cli: Mapping[str, object | None]) -> dict[StaticBindingKey, object]:
+def _supplied(cli: Mapping[str, object | None]) -> dict[StaticBindingKey, HostValue]:
     """Return the raw values the real parser yields for the flags spelling *cli*."""
     tokens = [t for name, value in cli.items() for t in _flag_tokens(name, value)]
-    return parse_engine_flags(tokens)[0]
+    return parse_engine_flags(tokens)
 
 
 def resolve_every_setting(
-    config: GeneralConfig, supplied: Mapping[StaticBindingKey, object]
+    config: GeneralConfig, supplied: Mapping[StaticBindingKey, HostValue]
 ) -> tuple[EngineSettings, tuple[Diagnostic, ...], tuple[Diagnostic, ...]]:
     """Resolve every engine setting of a no-program host against the reserved defs."""
-    return programless_engine_values(config, supplied, {}).resolve(
+    return programless_engine_values(config, supplied).resolve(
         engine_setting_decoders({}), ENGINE_KEY_NAMES
     )
 
@@ -66,7 +68,7 @@ def resolve_programless(
     exec_table: Mapping[str, object] | None = None,
 ) -> Resolved:
     """Resolve engine settings from native *cli* flag values over an ``[exec]`` table."""
-    config = GeneralConfig.from_layers([{"exec": dict(exec_table or {})}], [None])
+    config = memory_config({"exec": dict(exec_table or {})})
     settings, diagnostics, usage = resolve_every_setting(config, _supplied(cli or {}))
     return settings, configured_diagnostics(diagnostics, usage), list(usage)
 

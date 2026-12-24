@@ -152,7 +152,7 @@ def resolve_manifest_leaf(
     manifest_config: TomlDict,
     route: ConfigRoute,
     leaf: str,
-    anchor: PathAnchor | None = None,
+    anchor: PathAnchor,
     command_tables: frozenset[Table] = frozenset(),
 ) -> ConfiguredValue | None:
     """Resolve *leaf* of *route* from a package manifest's ``[config]`` table.

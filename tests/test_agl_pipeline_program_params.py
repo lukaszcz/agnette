@@ -20,7 +20,7 @@ from agnette.agl.pipeline import (
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind, ProgramDeclInfo
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
 from agnette.core.origin import HostValue
-from tests._agl_helpers import agl_roots, inherited_value
+from tests._agl_helpers import agl_roots, host_values, inherited_value
 
 
 def _module_params(discovery: ProgramDiscovery, program: ProgramDeclInfo) -> list[HostParamInfo]:
@@ -65,8 +65,8 @@ def _preflight(
         prepared,
         discovery.programs[0],
         compiled=discovery.compiled,
-        param_values=param_values,
-        param_values_lower=param_values_lower,
+        param_values=host_values(param_values or {}),
+        param_values_lower=host_values(param_values_lower or {}),
         param_values_inherited=param_values_inherited,
     )
 
@@ -769,7 +769,7 @@ class TestInheritedTier:
             prepared,
             program,
             compiled=discovery.compiled,
-            param_values_lower={key: 5},
+            param_values_lower=host_values({key: 5}),
             param_values_inherited={key: inherited_value(9)},
         )
 
@@ -820,8 +820,8 @@ class TestProgramArgumentTierMerge:
             prepared,
             program,
             compiled=discovery.compiled,
-            param_values=None if upper is None else {key: upper},
-            param_values_lower=None if lower is None else {key: lower},
+            param_values=host_values({} if upper is None else {key: upper}),
+            param_values_lower=host_values({} if lower is None else {key: lower}),
         )
         assert isinstance(preflight, ArgumentPreflight)
         (value,) = preflight.arguments
@@ -858,7 +858,7 @@ class TestProgramArgumentTierMerge:
             prepared,
             program,
             compiled=discovery.compiled,
-            param_values={key: "not an int"},
+            param_values=host_values({key: "not an int"}),
             supplied=frozenset({key}) if supplied else frozenset(),
         )
 
@@ -883,7 +883,7 @@ class TestProgramArgumentTierMerge:
             prepared,
             program,
             compiled=discovery.compiled,
-            param_values_lower={program.param_key("count"): "not an int"},
+            param_values_lower=host_values({program.param_key("count"): "not an int"}),
         )
 
         assert isinstance(preflight, ArgumentPreflightFailure)

@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
     from agnette.agl.ir.contracts import ParamDecoder
     from agnette.agl.semantics.values import Value
-    from agnette.core.origin import ValueOrigin
+    from agnette.core.origin import HostValue
 
 __all__ = [
     "engine_seed_values",
@@ -64,18 +64,18 @@ __all__ = [
 ]
 
 
-def reject_register_conflicts(flags: "Mapping[HostParamKey, ValueOrigin]") -> None:
+def reject_register_conflicts(supplied: "Mapping[HostParamKey, HostValue]") -> None:
     """Reject two engine settings of one register supplied together.
 
     Keys sharing a register name one destination, so ``--trace-file`` excludes
-    ``--trace`` and ``--no-trace``, whatever spellings were typed. *flags* are the
-    options typed, by parameter; raises ``ValueError`` naming them.
+    ``--trace`` and ``--no-trace``, whatever spellings were typed. *supplied* are the
+    command-line values, by parameter; raises ``ValueError`` naming the options typed.
     """
     for register in ENGINE_REGISTERS:
         given = [
-            flags[key].label
+            supplied[key].origin.label
             for name in sorted(engine_keys_for_register(register))
-            if (key := static_binding_key(STD_CONFIG_ID, (), name)) in flags
+            if (key := static_binding_key(STD_CONFIG_ID, (), name)) in supplied
         ]
         if len(given) > 1:
             quoted = " and ".join(repr(flag) for flag in given)
@@ -84,19 +84,18 @@ def reject_register_conflicts(flags: "Mapping[HostParamKey, ValueOrigin]") -> No
 
 def parse_engine_flags(
     tokens: "Sequence[str]",
-) -> tuple[dict[StaticBindingKey, object], dict[HostParamKey, ValueOrigin]]:
+) -> "dict[StaticBindingKey, HostValue]":
     """Parse *tokens* as the bare engine-setting flags of a host with no program.
 
-    Returns the explicit raw values by setting key, as ``agm exec`` parses them, and the
-    option typed for each; raises ``ValueError`` for a malformed flag, a conflicting pair,
-    or a leftover positional token.
+    Returns the explicit raw values by setting key, as ``agm exec`` parses them; raises
+    ``ValueError`` for a malformed flag, a conflicting pair, or a leftover positional token.
     """
     command = engine_command()
     parsed = command.parse(tokens)
     if parsed.arguments.positional:
-        raise ValueError(f"unexpected argument: {parsed.arguments.positional[0]!r}")
-    reject_register_conflicts(parsed.flags)
-    return split_engine_values(parsed.params)[1], parsed.flags
+        raise ValueError(f"unexpected argument: {parsed.arguments.positional[0].value!r}")
+    reject_register_conflicts(parsed.params)
+    return split_engine_values(parsed.params)[1]
 
 
 def resolve_timeout(engine_seeds: "Mapping[str, Value]") -> float | None:

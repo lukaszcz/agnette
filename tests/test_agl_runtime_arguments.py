@@ -68,7 +68,7 @@ from agnette.agl.semantics.values import (
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.type_schema import build_param_decoder
 from agnette.agl.zones import ParamZone
-from tests._agl_helpers import inherited_value
+from tests._agl_helpers import declared_value, host_values, inherited_value
 from tests.agl.module_graph import resolve_and_check_repl_entry
 
 _TABLE = create_seeded_type_table()
@@ -158,7 +158,7 @@ class TestProgramSignatureFuse:
         # The decode failure for "count" must be anchored at count's own
         # span (line 2), not name's (line 1) — proving the pairing is by
         # name, not position.
-        failure = decode_program_argument(by_name["count"], "not-an-int")
+        failure = decode_program_argument(by_name["count"], declared_value("not-an-int"))
         assert isinstance(failure, Diagnostic)
         assert failure.line == 2
 
@@ -170,7 +170,7 @@ def _param(
 
 
 def _decoded(param: ProgramParameter, raw: object) -> Value:
-    value = decode_program_argument(param, raw)
+    value = decode_program_argument(param, declared_value(raw))
     assert not isinstance(value, Diagnostic)
     return value
 
@@ -180,27 +180,40 @@ class TestBindPositional:
 
     def test_positional_only_supplied_positionally(self) -> None:
         name = _param_and_info("name", ParamZone.POSITIONAL_ONLY, TextType(), required=True, line=1)
-        assert bind_positional_arguments(_signature(name), ("alice",)) == ({"name": "alice"}, ())
+        assert bind_positional_arguments(
+            _signature(name), tuple(map(declared_value, ("alice",)))
+        ) == (host_values({"name": "alice"}), ())
 
     def test_standard_parameter_supplied_positionally(self) -> None:
         count = _param_and_info("count", ParamZone.STANDARD, IntType(), required=True, line=1)
-        assert bind_positional_arguments(_signature(count), (3,)) == ({"count": 3}, ())
+        positional = tuple(map(declared_value, (3,)))
+        assert bind_positional_arguments(_signature(count), positional) == (
+            host_values({"count": 3}),
+            (),
+        )
 
     def test_mixed_zones_bind_in_order_leaving_named_only_unbound(self) -> None:
         name = _param_and_info("name", ParamZone.POSITIONAL_ONLY, TextType(), required=True, line=1)
         flag = _param_and_info("flag", ParamZone.NAMED_ONLY, BoolType(), required=False, line=2)
-        assert bind_positional_arguments(_signature(name, flag), ("bob",)) == ({"name": "bob"}, ())
+        assert bind_positional_arguments(
+            _signature(name, flag), tuple(map(declared_value, ("bob",)))
+        ) == (host_values({"name": "bob"}), ())
 
     def test_no_positional_values_bind_nothing(self) -> None:
-        assert bind_positional_arguments(_signature(), ()) == ({}, ())
+        positional = tuple(map(declared_value, ()))
+        assert bind_positional_arguments(_signature(), positional) == ({}, ())
 
     def test_an_explicit_json_null_is_a_bound_value_not_an_omitted_one(self) -> None:
         payload = _param_and_info("payload", ParamZone.STANDARD, JsonType(), required=False, line=1)
-        assert bind_positional_arguments(_signature(payload), (None,)) == ({"payload": None}, ())
+        assert bind_positional_arguments(
+            _signature(payload), tuple(map(declared_value, (None,)))
+        ) == (host_values({"payload": None}), ())
 
     def test_named_only_rejected_positionally_at_the_program_span(self) -> None:
         flag = _param_and_info("flag", ParamZone.NAMED_ONLY, BoolType(), required=True, line=1)
-        bound, diagnostics = bind_positional_arguments(_signature(flag), (True,))
+        bound, diagnostics = bind_positional_arguments(
+            _signature(flag), tuple(map(declared_value, (True,)))
+        )
         assert bound == {}
         # The violation names no single parameter: anchored at the program's own span.
         assert [d.line for d in diagnostics] == [_PROGRAM_LINE]
@@ -208,7 +221,9 @@ class TestBindPositional:
 
     def test_too_many_positional_values_are_rejected_at_the_program_span(self) -> None:
         name = _param_and_info("name", ParamZone.POSITIONAL_ONLY, TextType(), required=True, line=1)
-        bound, diagnostics = bind_positional_arguments(_signature(name), ("alice", "extra"))
+        bound, diagnostics = bind_positional_arguments(
+            _signature(name), tuple(map(declared_value, ("alice", "extra")))
+        )
         assert bound == {}
         assert [d.line for d in diagnostics] == [_PROGRAM_LINE]
         assert '"extra"' in diagnostics[0].message
@@ -227,27 +242,27 @@ class TestDecodeProgramArgument:
 
     def test_a_malformed_value_is_a_diagnostic_at_the_parameter(self) -> None:
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True, line=4)
-        failure = decode_program_argument(count, "not-json-int")
+        failure = decode_program_argument(count, declared_value("not-json-int"))
         assert isinstance(failure, Diagnostic)
         assert failure.line == 4
 
     @pytest.mark.parametrize("raw", ["x", '"abc', "[1,"])
     def test_a_malformed_value_names_the_given_text(self, raw: str) -> None:
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
-        failure = decode_program_argument(count, raw)
+        failure = decode_program_argument(count, declared_value(raw))
         assert isinstance(failure, Diagnostic)
         assert json.dumps(raw) in failure.message
 
     def test_a_native_value_with_no_json_form_is_a_diagnostic(self) -> None:
         """A TOML date reaches decoding as a Python date; reporting it must not fail."""
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
-        failure = decode_program_argument(count, datetime.date(1979, 5, 27))
+        failure = decode_program_argument(count, declared_value(datetime.date(1979, 5, 27)))
         assert isinstance(failure, Diagnostic)
         assert "1979-05-27" in failure.message
 
     def test_an_inherited_value_decodes_the_same_way(self) -> None:
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True, line=4)
-        failure = decode_program_argument(count, "nope", origin=inherited_value("nope").origin)
+        failure = decode_program_argument(count, inherited_value("nope"))
         assert isinstance(failure, Diagnostic)
         assert failure.line == 4
 
@@ -278,14 +293,14 @@ class TestAcceptedValues:
     def test_a_rejected_value_is_rejected_every_time(self) -> None:
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
         for _ in range(2):
-            assert isinstance(decode_program_argument(count, "1.5"), Diagnostic)
+            assert isinstance(decode_program_argument(count, declared_value("1.5")), Diagnostic)
 
     def test_unavailable_storage_still_checks_every_value(self, tmp_path: Path) -> None:
         (tmp_path / "cache").write_text("a file cannot hold a cache directory")
         count = _param("count", ParamZone.NAMED_ONLY, IntType(), required=True)
 
         assert _decoded(count, 5) == IntValue(5)
-        assert isinstance(decode_program_argument(count, "1.5"), Diagnostic)
+        assert isinstance(decode_program_argument(count, declared_value("1.5")), Diagnostic)
 
 
 class TestCompleteProgramArguments:

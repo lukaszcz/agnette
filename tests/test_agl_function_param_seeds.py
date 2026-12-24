@@ -20,7 +20,7 @@ from agnette.agl.pipeline import (
 )
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind
 from agnette.agl.semantics.values import IntValue, TextValue
-from tests._agl_helpers import agl_roots
+from tests._agl_helpers import agl_roots, declared_value, host_values
 
 _LIBRARY = """\
 def tries(@param count: int = 3, label: text = "l") -> text = "%{label}:%{count}"
@@ -98,8 +98,8 @@ def _preflight(
         prepared,
         discovery.programs[index],
         compiled=discovery.compiled,
-        param_values=values,
-        param_values_lower=lower,
+        param_values=host_values(values),
+        param_values_lower=host_values(lower or {}),
         supplied=supplied,
     )
 
@@ -308,7 +308,10 @@ class TestSeeding:
         runtime, prepared, discovery = _setup(_RECURSIVE, tmp_path, library=None)
         preflight = _ok(
             runtime.preflight_arguments(
-                prepared, discovery.programs[0], compiled=discovery.compiled, positional=(5,)
+                prepared,
+                discovery.programs[0],
+                compiled=discovery.compiled,
+                positional=tuple(map(declared_value, (5,))),
             )
         )
         _run(runtime, prepared, discovery, preflight)
@@ -332,8 +335,8 @@ class TestSeeding:
             prepared,
             discovery.programs[0],
             compiled=discovery.compiled,
-            positional=(5,),
-            param_values={n: 7},
+            positional=tuple(map(declared_value, (5,))),
+            param_values=host_values({n: 7}),
             supplied=frozenset({n}),
         )
         assert isinstance(failure, ArgumentPreflightFailure)

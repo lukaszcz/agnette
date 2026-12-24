@@ -730,12 +730,8 @@ class EntryPipeline:
         default_resolver = default_field_resolver(lowered.program)
         decoded_params = resolve_host_params(
             {ParamTier.DECLARED: pending_raw_param_values},
-            lambda key, _tier, item: decode_host_param(
-                lowered.program,
-                key,
-                item.value,
-                default_resolver=default_resolver,
-                origin=item.origin,
+            lambda key, _tier, raw: decode_host_param(
+                lowered.program, key, raw, default_resolver=default_resolver
             ),
         )
         if decoded_params.diagnostics:

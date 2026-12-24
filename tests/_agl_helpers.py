@@ -165,9 +165,10 @@ from agnette.agl.warning_policy import WarningPolicy
 from agnette.agl.zones import ParamZone
 from agnette.agm.cli_support.engine_seeds import engine_seed_values
 from agnette.config.context import ConfigContext
-from agnette.core.origin import HostValue, OriginKind, ValueOrigin
+from agnette.core.origin import HostValue, ValueOrigin
 from agnette.host_params.projection import decode_engine_config_value
 from agnette.sandbox.prepare import SandboxContext, lazy_sandbox_context
+from tests._config_helpers import MEMORY_ANCHOR
 
 if TYPE_CHECKING:
     import pytest
@@ -447,15 +448,18 @@ def run_inline_code(
     argument_preflight = runtime.preflight_arguments(
         prepared,
         entry_program,
-        positional=tuple(positional) if positional else (),
+        positional=tuple(map(declared_value, positional or ())),
         compiled=discovery.compiled,
-        param_values={
-            **module_param_values(discovery, entry_program, module_params),
-            **function_param_values(entry_program, function_params),
-            **{
-                entry_program.param_key(name): value for name, value in (param_values or {}).items()
-            },
-        },
+        param_values=host_values(
+            {
+                **module_param_values(discovery, entry_program, module_params),
+                **function_param_values(entry_program, function_params),
+                **{
+                    entry_program.param_key(name): value
+                    for name, value in (param_values or {}).items()
+                },
+            }
+        ),
     )
     if not argument_preflight.result.ok:
         return argument_preflight.result
@@ -1130,9 +1134,20 @@ def retries_ir(max_attempts: int, location: Location) -> IrExpr:
 
 def inherited_value(value: object) -> HostValue:
     """Return *value* as inherited from the ``@inherit`` address ``a.b``."""
-    return HostValue(value, ValueOrigin("@inherit address 'a.b'", OriginKind.CONFIG))
+    origin = ValueOrigin.config("@inherit address 'a.b'", MEMORY_ANCHOR.config_dir)
+    return HostValue(value, origin)
 
 
 def declared_value(value: object) -> HostValue:
     """Return *value* as a declaration route supplies it: a config value no diagnostic names."""
-    return HostValue(value, ValueOrigin(None, OriginKind.CONFIG))
+    return HostValue(value, ValueOrigin.config(None, MEMORY_ANCHOR.config_dir))
+
+
+def raw_values[K](values: Mapping[K, HostValue]) -> dict[K, object]:
+    """Return the raw values of host *values* by key."""
+    return {key: item.value for key, item in values.items()}
+
+
+def host_values[K](values: Mapping[K, object]) -> dict[K, HostValue]:
+    """Return raw *values* by key as host values, none of which a diagnostic names."""
+    return {key: declared_value(value) for key, value in values.items()}

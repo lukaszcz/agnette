@@ -117,9 +117,9 @@ def table_at(config: TomlDict, path: tuple[str, ...]) -> dict[str, object] | Non
 
 
 def defining_anchor(
-    layers: Iterable[TomlDict], anchors: Iterable[PathAnchor | None], key: tuple[str, ...]
+    layers: Iterable[TomlDict], anchors: Iterable[PathAnchor], key: tuple[str, ...]
 ) -> PathAnchor | None:
-    """Return the anchor of the most specific of *layers* setting *key*, when anchored."""
+    """Return the anchor of the most specific of *layers* setting *key*; ``None`` when unset."""
     *table, leaf = key
     pairs = tuple(zip(layers, anchors, strict=True))
     setting = (
@@ -143,11 +143,11 @@ class GeneralConfig:
 
     layers: tuple[TomlDict, ...]
     merged: TomlDict
-    anchors: tuple[PathAnchor | None, ...]
+    anchors: tuple[PathAnchor, ...]
 
     @classmethod
     def from_layers(
-        cls, layers: Iterable[TomlDict], anchors: Iterable[PathAnchor | None]
+        cls, layers: Iterable[TomlDict], anchors: Iterable[PathAnchor]
     ) -> GeneralConfig:
         """Build a config view from normalized layers in precedence order.
 
@@ -257,15 +257,13 @@ class RunConfig:
         return self.pty.for_command(command_name)
 
 
-def anchor_path_value(value: object, anchor: PathAnchor | None) -> object:
-    """Return *value*, a configured path, anchored at *anchor*.
-
-    Anchoring is that of :func:`~agnette.core.path.anchor_path`.
+def anchor_path_value(value: object, anchor: PathAnchor) -> object:
+    """Return *value*, a configured path, anchored by :func:`~agnette.core.path.anchor_path`.
 
     For a value whose type is only known to be a path once its declaring parameter
-    is known; a value that is no text, or has no *anchor*, is returned as written.
+    is known; a value that is no text is returned as written.
     """
-    if anchor is None or not isinstance(value, str):
+    if not isinstance(value, str):
         return value
     return anchor_path(value, anchor.config_dir, anchor.cwd)
 

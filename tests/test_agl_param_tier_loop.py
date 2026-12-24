@@ -26,7 +26,7 @@ from agnette.agl.pipeline import (
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.types import HostParamKind, ProgramDeclInfo
 from agnette.agl.semantics.values import IntValue
-from tests._agl_helpers import agl_roots, inherited_value
+from tests._agl_helpers import agl_roots, declared_value, host_values, inherited_value
 
 _ENGINE_SETTING = "parse-error-retries"
 
@@ -156,9 +156,9 @@ def _preflight(
         prepared,
         program,
         compiled=discovery.compiled,
-        param_values=upper,
+        param_values=host_values(upper),
         param_values_lower=(
-            {key: values[ParamTier.DECLARED]} if ParamTier.DECLARED in values else {}
+            host_values({key: values[ParamTier.DECLARED]} if ParamTier.DECLARED in values else {})
         ),
         param_values_inherited=(
             {key: inherited_value(values[ParamTier.INHERITED])}
@@ -267,9 +267,9 @@ class TestProgramArguments:
         outcome = runtime.preflight_arguments(
             prepared,
             program,
-            positional=positional,
+            positional=tuple(map(declared_value, positional)),
             compiled=discovery.compiled,
-            param_values=keys,
+            param_values=host_values(keys),
             supplied=frozenset(keys) if supplied else frozenset(),
         )
         return outcome, program
@@ -377,9 +377,9 @@ class TestProgramArguments:
         failure = runtime.preflight_arguments(
             prepared,
             program,
-            positional=("bad",),
+            positional=tuple(map(declared_value, ("bad",))),
             compiled=discovery.compiled,
-            param_values=upper,
+            param_values=host_values(upper),
             supplied=frozenset({program.param_key("scale"), retries}),
         )
 

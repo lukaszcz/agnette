@@ -120,11 +120,12 @@ from agnette.config.general import (
 from agnette.core.cleanup import preserve_primary_error
 from agnette.core.fs import read_text_arg
 from agnette.core.log import LiveTracePathResolver, prepare_trace_log_from_decision
+from agnette.core.origin import HostValue
 from agnette.core.path import display_path
 from agnette.core.process import terminating_signals_exit
-from agnette.core.toml import TomlDict
 from agnette.host_params.config import (
     DeclaredProgram,
+    ManifestDefaults,
     ParamValueTiers,
     report_colliding_declarations,
     resolve_param_values,
@@ -175,11 +176,10 @@ def _bind_host_inputs(
     entry_segments: tuple[str, ...],
     command_paths: tuple[tuple[str, ...], ...],
     package_command_paths: frozenset[tuple[str, ...]],
-    package_config: TomlDict | None = None,
-    manifest_anchor: PathAnchor | None = None,
+    manifest: ManifestDefaults | None = None,
     inherit_scope: InheritScope | None = None,
     source_name: str | None,
-) -> tuple[ProgramCommand, tuple[object, ...], ParamValueTiers]:
+) -> tuple[ProgramCommand, tuple[HostValue, ...], ParamValueTiers]:
     """Bind one selected program's CLI, environment, and config host inputs.
 
     *params* are the host parameters the program reaches, engine settings
@@ -215,13 +215,13 @@ def _bind_host_inputs(
     program_command = command_result
     try:
         parsed_tail = program_command.parse(tokens)
-        reject_register_conflicts(parsed_tail.flags)
+        reject_register_conflicts(parsed_tail.params)
     except ProgramHelpRequested as exc:
         raise ProgramHelpRequested(exc.command, program) from exc
     except ValueError as exc:
         raise CommandUsageError(str(exc), program, program_command) from exc
 
-    named: dict[HostParamKey, object] = {
+    named: dict[HostParamKey, HostValue] = {
         program.param_key(name): raw for name, raw in parsed_tail.arguments.named.items()
     }
     try:
@@ -233,18 +233,13 @@ def _bind_host_inputs(
             command_paths=command_paths,
             surface=program_command.surface,
             package_command_paths=package_command_paths,
-            package_config=package_config,
-            manifest_anchor=manifest_anchor,
+            manifest=manifest,
             inherit_scope=inherit_scope,
             declared_params=declared_params,
             declared_programs=declared_programs,
             positional=frozenset(
                 program.param_key(name) for name in parsed_tail.positionally_filled
             ),
-            flags={
-                **parsed_tail.flags,
-                **{program.param_key(n): flag for n, flag in parsed_tail.argument_flags.items()},
-            },
         )
     except QualifiedConfigLookupError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -619,9 +614,10 @@ def run(
         entry_segments=config_entry_segments,
         command_paths=command_paths,
         package_command_paths=package_command_paths,
-        package_config=(owning_package_info.config() if owning_package_info is not None else None),
-        manifest_anchor=(
-            PathAnchor(owning_package_info.root, ctx.cwd)
+        manifest=(
+            ManifestDefaults(
+                owning_package_info.config(), PathAnchor(owning_package_info.root, ctx.cwd)
+            )
             if owning_package_info is not None
             else None
         ),
@@ -645,7 +641,6 @@ def run(
         param_values_lower=param_tiers.lower,
         param_values_inherited=param_tiers.inherited,
         supplied=param_tiers.supplied,
-        param_origins=param_tiers.origins,
     )
     if isinstance(argument_preflight, ArgumentPreflightFailure):
         fail_with_diagnostics(

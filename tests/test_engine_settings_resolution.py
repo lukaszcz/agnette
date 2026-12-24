@@ -29,10 +29,17 @@ from agnette.agl.runtime.param_resolution import resolve_host_params
 from agnette.agl.semantics.values import BoolValue, TextValue, Value
 from agnette.agl.standard_decoders import StandardEngineDecoders
 from agnette.agl.type_schema import engine_setting_decoders
-from agnette.agm.cli_support.engine_seeds import engine_seed_values, trace_decision
+from agnette.agm.cli_support.engine_seeds import (
+    engine_seed_values,
+    parse_engine_flags,
+    trace_decision,
+)
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
 from agnette.core.log import TraceDecision
-from tests._agl_helpers import prepare_inline_code
+from agnette.core.origin import ValueOrigin
+from agnette.host_params.config import programless_engine_values
+from tests._agl_helpers import host_values, prepare_inline_code
+from tests._config_helpers import MEMORY_ANCHOR, memory_config
 
 _Tiers = list[tuple[ParamTier, dict[str, object]]]
 
@@ -45,8 +52,8 @@ def _resolve(tiers: _Tiers) -> tuple[EngineSettings, list[Diagnostic], list[Diag
     """Resolve raw values given by setting name; return the settings, then the configured and
     the usage failures."""
     decoded = resolve_host_params(
-        {tier: {_key(n): raw for n, raw in values.items()} for tier, values in tiers},
-        engine_setting_decoder(engine_setting_decoders({}), {}),
+        {tier: host_values({_key(n): raw for n, raw in values.items()}) for tier, values in tiers},
+        engine_setting_decoder(engine_setting_decoders({})),
     )
     return (
         decoded.engine,
@@ -262,6 +269,23 @@ def test_the_seeded_trace_always_agrees_with_the_trace_decision(tiers: _Tiers) -
     assert trace_decision(settings).enabled == (
         engine_seed_values(settings).get("trace") == BoolValue(True)
     )
+
+
+def test_a_programless_host_pairs_the_exec_table_with_its_flags() -> None:
+    config = memory_config({"exec": {"timeout": "30s"}})
+    engine = programless_engine_values(config, parse_engine_flags(["--debug"]))
+
+    settings, diagnostics, usage = engine.resolve(engine_setting_decoders({}), ENGINE_KEY_NAMES)
+
+    assert (diagnostics, usage) == ((), ())
+    assert settings.ranks == {"timeout": ParamTier.DECLARED, "debug": ParamTier.SUPPLIED}
+    assert {item.origin for item in engine.declared.values()} == {
+        ValueOrigin.config(
+            f"configuration key exec.timeout in {MEMORY_ANCHOR.config_dir / 'config.toml'}",
+            MEMORY_ANCHOR.config_dir,
+        )
+    }
+    assert {item.origin for item in engine.supplied.values()} == {ValueOrigin.argument("--debug")}
 
 
 def test_each_programs_engine_decoders_are_its_own() -> None:

@@ -628,7 +628,7 @@ def _cli_module_params(driver: PipelineDriver, source: str, tokens: list[str]) -
     command = build_program_command(program, EXEC_RESERVED_FLAGS, params)
     assert isinstance(command, ProgramCommand)
     paths = {param.key: param.declaration_path for param in params}
-    return {paths[key]: value for key, value in command.parse(tokens).params.items()}
+    return {paths[key]: item.value for key, item in command.parse(tokens).params.items()}
 
 
 @pytest.mark.parametrize(

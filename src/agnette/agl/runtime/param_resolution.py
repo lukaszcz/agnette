@@ -40,7 +40,6 @@ from agnette.agl.runtime.engine_config import (
     split_engine_values,
 )
 from agnette.agl.zones import ParamZone
-from agnette.core.origin import UNNAMED_ARGUMENT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -53,7 +52,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.convert import DefaultResolver
     from agnette.agl.runtime.types import ProgramDeclInfo
     from agnette.agl.semantics.values import Value
-    from agnette.core.origin import HostValue, ValueOrigin
+    from agnette.core.origin import HostValue
 
 __all__ = [
     "DecodedParams",
@@ -100,17 +99,17 @@ class DecodedParams[K]:
     engine: EngineSettings
 
 
-def _decode_ranked[K: HostParamKey, V](
-    ranked: "Mapping[K, tuple[ParamTier, V]]",
-    decode: "Callable[[K, ParamTier, V], Value | Diagnostic]",
+def _decode_ranked[K: HostParamKey](
+    ranked: "Mapping[K, tuple[ParamTier, HostValue | _Typed]]",
+    decode: "Callable[[K, ParamTier, HostValue], Value | Diagnostic]",
 ) -> DecodedParams[K]:
-    """Decode every winner of *ranked* with *decode*, which returns a value or a diagnostic."""
+    """Decode every raw winner of *ranked* with *decode*, which returns a value or a diagnostic."""
     values: dict[K, tuple[ParamTier, Value]] = {}
     diagnostics: list[Diagnostic] = []
     usage: list[Diagnostic] = []
     failed: set[K] = set()
     for key, (tier, raw) in ranked.items():
-        decoded = decode(key, tier, raw)
+        decoded = raw.value if isinstance(raw, _Typed) else decode(key, tier, raw)
         if isinstance(decoded, Diagnostic):
             diagnostics.append(decoded)
             if tier is ParamTier.SUPPLIED:
@@ -123,9 +122,9 @@ def _decode_ranked[K: HostParamKey, V](
     )
 
 
-def resolve_host_params[K: HostParamKey, V](
-    tiers: "Mapping[ParamTier, Mapping[K, V]]",
-    decode: "Callable[[K, ParamTier, V], Value | Diagnostic]",
+def resolve_host_params[K: HostParamKey](
+    tiers: "Mapping[ParamTier, Mapping[K, HostValue | _Typed]]",
+    decode: "Callable[[K, ParamTier, HostValue], Value | Diagnostic]",
 ) -> DecodedParams[K]:
     """Rank *tiers* and decode the winners with *decode*; the one resolution of every host."""
     return _decode_ranked(_rank_param_tiers(tiers), decode)
@@ -184,26 +183,23 @@ def resolve_program_params(
     executable: "ExecutableProgram",
     program: "ProgramDeclInfo",
     *,
-    positional: "tuple[object, ...]",
-    lower: "Mapping[HostParamKey, object]",
+    positional: "tuple[HostValue, ...]",
+    lower: "Mapping[HostParamKey, HostValue]",
     config: "Mapping[HostParamKey, Value]",
     inherited: "Mapping[HostParamKey, HostValue]",
-    upper: "Mapping[HostParamKey, object]",
+    upper: "Mapping[HostParamKey, HostValue]",
     supplied: "AbstractSet[HostParamKey]",
     default_resolver: "DefaultResolver",
     engine_decoders: "Mapping[str, ParamDecoder]",
-    origins: "Mapping[HostParamKey, ValueOrigin]",
 ) -> ProgramParamResolution:
     """Rank and decode every host parameter value of *program*, whatever its kind.
 
     The tiers, lowest first: *lower* (the declaration route), *config* (the program's own
-    ``@config`` values, already typed), *inherited* (each with its origin),
-    then *upper* split by *supplied* into configured and supplied values, the *positional*
-    arguments ranking with the latter, first. A value a higher tier overrides is never
+    ``@config`` values, already typed), *inherited*, then *upper* split by *supplied* into
+    configured and supplied values, the *positional* arguments ranking with the latter,
+    first. A value a higher tier overrides is never
     decoded, except an invalid ``@config`` engine value, which is always reported. An
     argument given positionally and in any tier but ``@config`` is a usage error.
-    *origins* gives what set each *lower* and *upper* value; a positional one is an
-    argument.
     Diagnostics come in the order: positional binding, duplicates, ``@config`` engine
     values, decode failures (by winning tier, highest first, then input order), missing
     arguments.
@@ -211,7 +207,7 @@ def resolve_program_params(
     signature = program_signature(executable, program)
     parameters = {param.name: param for param in signature.parameters}
     positional_args, positional_diagnostics = bind_positional_arguments(signature, positional)
-    positional_values: dict[HostParamKey, object] = {
+    positional_values: dict[HostParamKey, HostValue] = {
         program.param_key(name): raw for name, raw in positional_args.items()
     }
     duplicate_diagnostics = tuple(
@@ -238,15 +234,15 @@ def resolve_program_params(
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
 
-    config_tier: dict[HostParamKey, object] = {
+    config_tier: dict[HostParamKey, _Typed] = {
         key: _Typed(value)
         for key, value in chain(valid_engine_config.items(), others.items())
         if declared(key)
     }
-    tiers: dict[ParamTier, Mapping[HostParamKey, object]] = {
+    tiers: "dict[ParamTier, Mapping[HostParamKey, HostValue | _Typed]]" = {
         ParamTier.DECLARED: lower,
         ParamTier.CONFIG: config_tier,
-        ParamTier.INHERITED: {key: item.value for key, item in inherited.items()},
+        ParamTier.INHERITED: inherited,
         ParamTier.CONFIGURED: {key: raw for key, raw in upper.items() if key not in supplied},
         ParamTier.SUPPLIED: {
             **positional_values,
@@ -257,18 +253,9 @@ def resolve_program_params(
             },
         },
     }
-    decode_engine = engine_setting_decoder(engine_decoders, origins)
+    decode_engine = engine_setting_decoder(engine_decoders)
 
-    def decode(key: HostParamKey, tier: ParamTier, raw: object) -> "Value | Diagnostic":
-        if isinstance(raw, _Typed):
-            return raw.value
-        origin = (
-            inherited[key].origin
-            if tier is ParamTier.INHERITED
-            else UNNAMED_ARGUMENT
-            if key in positional_values
-            else origins.get(key)
-        )
+    def decode(key: HostParamKey, tier: ParamTier, raw: "HostValue") -> "Value | Diagnostic":
         match kind(key):
             case _Engine():
                 return decode_engine(key, tier, raw)
@@ -278,17 +265,9 @@ def resolve_program_params(
                     return unknown_argument_diagnostic(signature, name)
                 if param.kind is ParamZone.POSITIONAL_ONLY and key not in positional_values:
                     return positional_only_by_name_diagnostic(param)
-                return decode_program_argument(
-                    param, raw, default_resolver=default_resolver, origin=origin
-                )
+                return decode_program_argument(param, raw, default_resolver=default_resolver)
             case _Param():
-                return decode_host_param(
-                    executable,
-                    key,
-                    raw,
-                    default_resolver=default_resolver,
-                    origin=origin,
-                )
+                return decode_host_param(executable, key, raw, default_resolver=default_resolver)
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
 

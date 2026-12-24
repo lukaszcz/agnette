@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import cast
 
 import click
@@ -75,7 +75,7 @@ from agnette.agm.cli_support.execution_options import (
     execution_option_flags,
     write_execution_options,
 )
-from agnette.core.origin import OriginKind, ValueOrigin
+from agnette.core.origin import UNNAMED_ARGUMENT, HostValue, ValueOrigin
 from agnette.host_params.projection import (
     ProjectedOption,
     ValueForm,
@@ -289,30 +289,25 @@ class ExecTail:
 class ProgramArguments:
     """Raw program argument values parsed from one command line.
 
-    ``positional`` is in token order; ``named`` maps a parameter name to its value. Values
-    are plain Python objects (strings, native TOML or JSON-shaped values) not yet decoded
+    ``positional`` is in token order; ``named`` maps a parameter name to its value. The raw
+    values are plain Python objects (strings, native TOML or JSON-shaped values) not yet decoded
     against any parameter type.
     """
 
-    positional: tuple[object, ...]
-    named: Mapping[str, object]
+    positional: tuple[HostValue, ...]
+    named: Mapping[str, HostValue]
 
 
 @dataclass(frozen=True, slots=True)
 class ParsedTail:
     """Raw program arguments and host-parameter values from one CLI tail.
 
-    ``positionally_filled`` names the parameters a positional token supplied;
-    ``flags`` names what supplied each of ``params`` (the option as typed, or its
-    ``@opt-env`` variable) and ``argument_flags`` that of each named program argument,
-    by parameter name.
+    ``positionally_filled`` names the parameters a positional token supplied.
     """
 
     arguments: ProgramArguments
-    params: dict["HostParamKey", object]
+    params: dict["HostParamKey", HostValue]
     positionally_filled: frozenset[str] = frozenset()
-    flags: dict["HostParamKey", ValueOrigin] = field(default_factory=dict)
-    argument_flags: dict[str, ValueOrigin] = field(default_factory=dict)
 
 
 def _is_option_token(token: str) -> bool:
@@ -668,9 +663,9 @@ def _value_origin(typed: Sequence[str], envs: Sequence[str]) -> ValueOrigin:
     value, so one of them is always there.
     """
     if typed:
-        return ValueOrigin(typed[0], OriginKind.ARGUMENT)
+        return ValueOrigin.argument(typed[0])
     env = next(env for env in envs if os.environ.get(env))
-    return ValueOrigin(f"environment variable {env}", OriginKind.ENVIRONMENT)
+    return ValueOrigin.environment(f"environment variable {env}")
 
 
 # One parameter no CLI token and no ``@opt-env`` value supplied, which no
@@ -1239,8 +1234,7 @@ class ProgramCommand:
         positionally_filled = frozenset(slot.name for slot, _by_name in slots if slot is not None)
         typed_options = self._read_tokens(tokens, frozenset())[3]
 
-        named: dict[str, object] = {}
-        argument_flags: dict[str, ValueOrigin] = {}
+        named: dict[str, HostValue] = {}
         for index, (param, projected) in enumerate(self.options):
             # A STANDARD parameter can be filled by either its positional
             # slot or its name. A positional CLI token outranks an envvar
@@ -1265,20 +1259,19 @@ class ProgramCommand:
                 and _from_environment(ctx, _positive_dest(index)),
             )
             if value is not _NOT_SUPPLIED:
-                named[param.name] = value
-                argument_flags[param.name] = _value_origin(typed, param.cli.envs)
-        positional: list[object] = []
+                named[param.name] = HostValue(value, _value_origin(typed, param.cli.envs))
+        positional: list[HostValue] = []
         for token, (slot, by_name) in zip(cli_tokens, slots, strict=True):
             if slot is None:
-                positional.append(token)
+                positional.append(HostValue(token, UNNAMED_ARGUMENT))
                 continue
-            value = token_raw_value(project_option(slot.cli.name, slot.type), token)
+            raw = token_raw_value(project_option(slot.cli.name, slot.type), token)
+            value = HostValue(raw, UNNAMED_ARGUMENT)
             if by_name:
                 named[slot.name] = value
             else:
                 positional.append(value)
-        surface_params: dict[HostParamKey, object] = {}
-        surface_flags: dict[HostParamKey, ValueOrigin] = {}
+        surface_params: dict[HostParamKey, HostValue] = {}
         for offset, (entry, projected) in enumerate(self.surface_options, start=len(self.options)):
             # Every surface spelling is resolved ahead of the parse, so a
             # polarity whose spellings a higher level claimed has no Click
@@ -1295,14 +1288,12 @@ class ProgramCommand:
                 suppress_positive=False,
             )
             if value is not _NOT_SUPPLIED:
-                surface_params[entry.param.key] = value
-                surface_flags[entry.param.key] = _value_origin(typed, entry.param.cli.envs)
+                origin = _value_origin(typed, entry.param.cli.envs)
+                surface_params[entry.param.key] = HostValue(value, origin)
         return ParsedTail(
             arguments=ProgramArguments(positional=tuple(positional), named=named),
             params=surface_params,
             positionally_filled=positionally_filled,
-            flags=surface_flags,
-            argument_flags=argument_flags,
         )
 
     def _usage_message(self, error: click.UsageError) -> str:

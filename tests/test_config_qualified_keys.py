@@ -17,7 +17,8 @@ from agnette.config.qualified_keys import (
     route_table_paths,
 )
 from agnette.core.toml import TomlDict
-from tests._config_helpers import unanchored_config as _config
+from tests._config_helpers import MEMORY_ANCHOR
+from tests._config_helpers import memory_config as _config
 
 _REVIEW = ConfigRoute(("review-tools", "judge"), ("review",))
 _MAIN = ConfigRoute(("tools", "review"), ("main",), (("devel", "review"),))
@@ -30,7 +31,7 @@ def _value(route: ConfigRoute, leaf: str, *layers: Mapping[str, object]) -> obje
 
 
 def _manifest_value(route: ConfigRoute, leaf: str, manifest: TomlDict) -> object:
-    found = resolve_manifest_leaf(manifest, route, leaf)
+    found = resolve_manifest_leaf(manifest, route, leaf, MEMORY_ANCHOR)
     return None if found is None else found.value
 
 

@@ -54,14 +54,14 @@ class ConfiguredValue(NamedTuple):
     """
 
     value: object
-    anchor: PathAnchor | None
+    anchor: PathAnchor
     key: str
-    file: Path | None = None
+    file: Path
 
     @property
-    def config_dir(self) -> Path | None:
-        """The directory of the file that sets the value, when known."""
-        return None if self.anchor is None else self.anchor.config_dir
+    def config_dir(self) -> Path:
+        """The directory of the file that sets the value."""
+        return self.anchor.config_dir
 
 
 class QualifiedConfigLookupError(ValueError):
@@ -145,7 +145,7 @@ class ConfigSource:
     """
 
     layers: tuple[TomlDict, ...]
-    anchors: tuple[PathAnchor | None, ...]
+    anchors: tuple[PathAnchor, ...]
     nested_routes: frozenset[Table]
     manifest: bool = False
     file_name: str = CONFIG_FILE_NAME
@@ -159,7 +159,7 @@ class ConfigSource:
     def from_manifest(
         cls,
         manifest_config: TomlDict,
-        anchor: PathAnchor | None,
+        anchor: PathAnchor,
         nested_routes: frozenset[Table],
     ) -> ConfigSource:
         """Return a package manifest's ``[config]`` table as a single layer."""
@@ -171,13 +171,14 @@ class ConfigSource:
             file_name="package.toml",
         )
 
-    def file_of(self, anchor: PathAnchor | None) -> Path | None:
-        """Return the file of the layer anchored at *anchor*; ``None`` when unanchored."""
-        return None if anchor is None else anchor.config_dir / self.file_name
+    def file_of(self, anchor: PathAnchor) -> Path:
+        """Return the file of the layer anchored at *anchor*."""
+        return anchor.config_dir / self.file_name
 
     def defining_file(self, table: Table, leaf: str) -> Path | None:
         """Return the file of the most specific layer setting *leaf* in *table*, when known."""
-        return self.file_of(defining_anchor(self.layers, self.anchors, (*table, leaf)))
+        anchor = defining_anchor(self.layers, self.anchors, (*table, leaf))
+        return None if anchor is None else self.file_of(anchor)
 
     def set_leaves(self, tables: Iterable[Table]) -> Iterator[tuple[str, Table]]:
         """Yield ``(leaf, table)`` for each key of *tables* in the layers that is no route."""

@@ -16,6 +16,7 @@ from agnette.agl.attributes import ProgramOptionSpec
 from agnette.agl.pipeline import ArgumentPreflightFailure, PipelineDriver, PreparedProgram
 from agnette.agl.semantics.types import BoolType, IntType, TextType
 from agnette.agl.zones import ParamZone
+from tests._agl_helpers import declared_value, host_values
 
 
 def _prepared(source: str) -> PreparedProgram:
@@ -113,12 +114,14 @@ class TestPreflightArgumentsAndRun:
         preflight = runtime.preflight_arguments(
             prepared,
             program,
-            positional=(3,),
+            positional=tuple(map(declared_value, (3,))),
             compiled=discovery.compiled,
-            param_values={
-                program.param_key("label"): "hi",
-                program.param_key("verbose"): True,
-            },
+            param_values=host_values(
+                {
+                    program.param_key("label"): "hi",
+                    program.param_key("verbose"): True,
+                }
+            ),
         )
         assert preflight.result.ok
         assert preflight.executable is not None
@@ -190,7 +193,7 @@ class TestPreflightArgumentsFailures:
             prepared,
             program,
             compiled=discovery.compiled,
-            param_values={program.param_key("value"): "not-an-int"},
+            param_values=host_values({program.param_key("value"): "not-an-int"}),
         )
         assert not preflight.result.ok
         assert preflight.result.error is None
@@ -204,7 +207,7 @@ class TestPreflightArgumentsFailures:
 
         bad_prepared = _prepared('program def main(value: int) -> unit = value + "x"\n')
         preflight = runtime.preflight_arguments(
-            bad_prepared, program, param_values={program.param_key("value"): 1}
+            bad_prepared, program, param_values=host_values({program.param_key("value"): 1})
         )
         assert isinstance(preflight, ArgumentPreflightFailure)
         assert not preflight.result.ok

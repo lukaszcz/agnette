@@ -15,7 +15,6 @@ from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.messages import invalid_value_message
 from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
 from agnette.config.engine_keys import ENGINE_KEYS, NON_NEGATIVE_ENGINE_KEYS, EngineKeyKind
-from agnette.core.origin import origin_label
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -27,7 +26,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.types import HostParamInfo
     from agnette.agl.semantics.values import Value
     from agnette.agl.syntax.spans import SourceSpan
-    from agnette.core.origin import ValueOrigin
+    from agnette.core.origin import HostValue
 
 __all__ = [
     "AgentSandboxResolver",
@@ -312,23 +311,20 @@ def _invalid_engine_message(name: str, origin: str | None, error: ValueError) ->
 
 def engine_setting_decoder(
     decoders: "Mapping[str, ParamDecoder]",
-    origins: "Mapping[HostParamKey, ValueOrigin]",
-) -> "Callable[[HostParamKey, ParamTier, object], Value | Diagnostic]":
+) -> "Callable[[HostParamKey, ParamTier, HostValue], Value | Diagnostic]":
     """Return the decoder of an engine setting's raw winning value, for ``resolve_host_params``.
 
     Decodes through *decoders* (:func:`~agnette.agl.type_schema.engine_setting_decoders`)
     onto the standard identity; an invalid value is a diagnostic without a source location
-    naming its origin in *origins*: the option or the configuration key, as the user wrote it.
+    naming its origin: the option or the configuration key, as the user wrote it.
     """
 
-    def decode(key: HostParamKey, _tier: ParamTier, raw: object) -> "Value | Diagnostic":
+    def decode(key: HostParamKey, _tier: ParamTier, raw: "HostValue") -> "Value | Diagnostic":
         name = cast(str, engine_setting_name(key))
         try:
-            return decode_engine_raw(name, raw, decoders[name])
+            return decode_engine_raw(name, raw.value, decoders[name])
         except ValueError as exc:
-            return Diagnostic(
-                message=_invalid_engine_message(name, origin_label(origins.get(key)), exc)
-            )
+            return Diagnostic(message=_invalid_engine_message(name, raw.origin.label, exc))
 
     return decode
 

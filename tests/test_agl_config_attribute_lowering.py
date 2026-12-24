@@ -27,7 +27,7 @@ from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, Json
 from agnette.agl.syntax.nodes import FuncDef, static_items
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import check_program
-from tests._agl_helpers import agl_roots
+from tests._agl_helpers import agl_roots, host_values
 from tests.agl.ir_harness import make_file_graph_from_files
 from tests.agl.module_graph import resolve_and_check_entry
 
@@ -147,10 +147,16 @@ class TestFunctionParameterTargets:
         key = program.param_key("count")
 
         upper = runtime.preflight_arguments(
-            prepared, program, compiled=discovery.compiled, param_values={key: "9"}
+            prepared,
+            program,
+            compiled=discovery.compiled,
+            param_values=host_values({key: "9"}),
         )
         lower = runtime.preflight_arguments(
-            prepared, program, compiled=discovery.compiled, param_values_lower={key: "9"}
+            prepared,
+            program,
+            compiled=discovery.compiled,
+            param_values_lower=host_values({key: "9"}),
         )
 
         assert upper.arguments == (IntValue(9),)

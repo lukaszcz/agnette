@@ -17,7 +17,7 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.manifest import CommandSpec, PackageManifest
 from agnette.packages.model import PackageInfo
 from agnette.packages.record import write_record
-from tests._config_helpers import unanchored_config
+from tests._config_helpers import memory_config
 from tests._package_helpers import install_directory
 
 _SCHEMA_SECTIONS = ("agent", "deps", "modules", "packages", "params", "warnings")
@@ -61,7 +61,7 @@ def test_a_command_path_may_contain_a_schema_section_below_its_root(tmp_path: Pa
 def test_agent_tables_never_configure_an_agent_module(
     module_segments: tuple[str, ...], scope_path: tuple[str, ...]
 ) -> None:
-    config = unanchored_config(
+    config = memory_config(
         {"agent": {"effort": "low", "claude": {"effort": "medium", "opus": {"effort": "high"}}}}
     )
     route = ConfigRoute(module_segments, scope_path)

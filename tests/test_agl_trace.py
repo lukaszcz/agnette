@@ -32,7 +32,14 @@ from agnette.agl.runtime.request import AgentRequest, AgentResponse
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.packages.manifest import PackageManifest
 from agnette.packages.model import PackageInfo
-from tests._agl_helpers import REPO_STDLIB_ROOT, agl_roots, run_inline_code, write_file_program
+from tests._agl_helpers import (
+    REPO_STDLIB_ROOT,
+    agl_roots,
+    declared_value,
+    host_values,
+    run_inline_code,
+    write_file_program,
+)
 from tests._engine_flags import engine_flag_tokens
 from tests._http_helpers import install as install_fake_http
 from tests._process_helpers import FakeShell
@@ -930,14 +937,16 @@ class TestRunBoundaryRecords:
         preflight = runtime.preflight_arguments(
             prepared,
             program,
-            positional=(7,),
+            positional=tuple(map(declared_value, (7,))),
             compiled=discovery.compiled,
-            param_values={
-                program.param_key("label"): "release",
-                parameters[0].key: "production",
-                parameters[1].key: 4,
-                parameters[2].key: "0.125",
-            },
+            param_values=host_values(
+                {
+                    program.param_key("label"): "release",
+                    parameters[0].key: "production",
+                    parameters[1].key: 4,
+                    parameters[2].key: "0.125",
+                }
+            ),
         )
         assert preflight.result.ok
         assert preflight.executable is not None

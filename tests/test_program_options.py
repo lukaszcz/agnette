@@ -57,9 +57,9 @@ from agnette.agm.cli_support.program_options import (
     protect_host_option_values,
     split_exec_tail,
 )
-from agnette.core.origin import OriginKind, ValueOrigin
+from agnette.core.origin import HostValue, ValueOrigin
 from agnette.host_params.projection import ValueForm, native_raw_value, project_option
-from tests._agl_helpers import EMPTY_REACHABLE, next_decl_id
+from tests._agl_helpers import EMPTY_REACHABLE, next_decl_id, raw_values
 from tests._help_helpers import assert_lists_execution_options, execution_options_is_last
 
 _SPAN = SourceSpan(1, 1, 1, 2, 0, 1)
@@ -162,6 +162,11 @@ def _keeps_listing_lines(help_text: str) -> bool:
     """Report whether *help_text* prints :data:`_LISTING_DOC`'s items on their own lines."""
     lines = [line.strip() for line in help_text.splitlines()]
     return "simplicity" in lines and lines[lines.index("simplicity") + 1] == "efficiency"
+
+
+def _positional(parsed: ParsedTail) -> tuple[object, ...]:
+    """Return the raw positional values of *parsed*."""
+    return tuple(item.value for item in parsed.arguments.positional)
 
 
 def _command(*params: ProgramParamInfo, doc: str | None = None) -> ProgramCommand:
@@ -394,8 +399,8 @@ class TestBuildProgramCommand:
 
         assert isinstance(result, ProgramCommand)
         parsed = result.parse(["--timeout", "abc", "--std.config.timeout", "5s"])
-        assert parsed.arguments.named == {"timeout": "abc"}
-        assert parsed.params[(STD_CONFIG_ID, (), "timeout")] == OptionSome("5s")
+        assert raw_values(parsed.arguments.named) == {"timeout": "abc"}
+        assert parsed.params[(STD_CONFIG_ID, (), "timeout")].value == OptionSome("5s")
 
     def test_bool_param_colliding_only_via_its_negative_flag_is_rejected(self) -> None:
         # ``--no-stdlib`` is a reserved built-in host flag with no paired
@@ -529,15 +534,15 @@ class TestParseText:
     def test_named_value_flag(self) -> None:
         args = _command(_param("name", TextType())).parse(["--name", "hello"])
         assert args.arguments.positional == ()
-        assert args.arguments.named == {"name": "hello"}
+        assert raw_values(args.arguments.named) == {"name": "hello"}
 
     def test_equals_form(self) -> None:
         args = _command(_param("name", TextType())).parse(["--name=hello"])
-        assert args.arguments.named == {"name": "hello"}
+        assert raw_values(args.arguments.named) == {"name": "hello"}
 
     def test_equals_form_preserves_embedded_equals(self) -> None:
         args = _command(_param("expr", TextType())).parse(["--expr=a=b"])
-        assert args.arguments.named == {"expr": "a=b"}
+        assert raw_values(args.arguments.named) == {"expr": "a=b"}
 
     def test_missing_value_raises(self) -> None:
         with pytest.raises(ValueError):
@@ -545,13 +550,13 @@ class TestParseText:
 
     def test_equals_form_with_empty_value_yields_empty_string(self) -> None:
         args = _command(_param("name", TextType())).parse(["--name="])
-        assert args.arguments.named == {"name": ""}
+        assert raw_values(args.arguments.named) == {"name": ""}
 
     def test_a_flag_shaped_token_is_taken_as_the_preceding_options_value(self) -> None:
         """Click's convention: an option that requires a value consumes the
         next token whatever it looks like, so ``--msg --x`` supplies ``--x``."""
         args = _command(_param("msg", TextType())).parse(["--msg", "--x"])
-        assert args.arguments.named == {"msg": "--x"}
+        assert raw_values(args.arguments.named) == {"msg": "--x"}
 
     def test_a_repeated_option_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="more than once"):
@@ -582,25 +587,25 @@ class TestParseText:
 class TestParseShortOptions:
     def test_separate_value(self) -> None:
         args = _command(_param("name", TextType(), short="n")).parse(["-n", "hello"])
-        assert args.arguments.named == {"name": "hello"}
+        assert raw_values(args.arguments.named) == {"name": "hello"}
 
     def test_attached_value(self) -> None:
         args = _command(_param("name", TextType(), short="n")).parse(["-nhello"])
-        assert args.arguments.named == {"name": "hello"}
+        assert raw_values(args.arguments.named) == {"name": "hello"}
 
     def test_bundled_bool_flags(self) -> None:
         args = _command(
             _param("alpha", BoolType(), short="a"),
             _param("beta", BoolType(), short="b"),
         ).parse(["-ab"])
-        assert args.arguments.named == {"alpha": True, "beta": True}
+        assert raw_values(args.arguments.named) == {"alpha": True, "beta": True}
 
     def test_bundled_bool_flag_followed_by_a_value_option(self) -> None:
         args = _command(
             _param("alpha", BoolType(), short="a"),
             _param("name", TextType(), short="n"),
         ).parse(["-an", "hello"])
-        assert args.arguments.named == {"alpha": True, "name": "hello"}
+        assert raw_values(args.arguments.named) == {"alpha": True, "name": "hello"}
 
     def test_a_repetition_across_the_short_and_long_spellings_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="more than once"):
@@ -614,17 +619,17 @@ class TestParseShortOptions:
         args = _command(_param("who", TextType(), external="addressee", short="a")).parse(
             ["-a", "agm"]
         )
-        assert args.arguments.named == {"who": "agm"}
+        assert raw_values(args.arguments.named) == {"who": "agm"}
 
 
 class TestParseBool:
     def test_positive_flag_is_true(self) -> None:
         args = _command(_param("verbose", BoolType())).parse(["--verbose"])
-        assert args.arguments.named == {"verbose": True}
+        assert raw_values(args.arguments.named) == {"verbose": True}
 
     def test_negative_flag_is_false(self) -> None:
         args = _command(_param("verbose", BoolType())).parse(["--no-verbose"])
-        assert args.arguments.named == {"verbose": False}
+        assert raw_values(args.arguments.named) == {"verbose": False}
 
     def test_value_for_a_bool_flag_is_rejected(self) -> None:
         with pytest.raises(ValueError):
@@ -658,15 +663,15 @@ class TestParseBool:
 class TestParseJson:
     def test_json_form_value_stays_a_raw_string(self) -> None:
         args = _command(_param("count", IntType())).parse(["--count", "42"])
-        assert args.arguments.named == {"count": "42"}
+        assert raw_values(args.arguments.named) == {"count": "42"}
 
     def test_array_typed_value_stays_a_raw_string(self) -> None:
         args = _command(_param("tags", ArrayType(elem=TextType()))).parse(["--tags", '["a","b"]'])
-        assert args.arguments.named == {"tags": '["a","b"]'}
+        assert raw_values(args.arguments.named) == {"tags": '["a","b"]'}
 
     def test_equals_form_with_empty_value_yields_empty_string(self) -> None:
         args = _command(_param("count", IntType())).parse(["--count="])
-        assert args.arguments.named == {"count": ""}
+        assert raw_values(args.arguments.named) == {"count": ""}
 
     def test_a_repeated_option_is_rejected(self) -> None:
         with pytest.raises(ValueError, match=r"'--n' specified more than once"):
@@ -676,20 +681,20 @@ class TestParseJson:
 class TestParseOption:
     def test_positive_text_option_boxes_the_value_verbatim(self) -> None:
         args = _command(_param("region", _option_type(TextType()))).parse(["--region", "eu"])
-        assert args.arguments.named == {"region": OptionSome("eu")}
+        assert raw_values(args.arguments.named) == {"region": OptionSome("eu")}
 
     def test_negative_option_flag_is_none(self) -> None:
         args = _command(_param("region", _option_type(TextType()))).parse(["--no-region"])
-        assert args.arguments.named == {"region": {"$case": "None"}}
+        assert raw_values(args.arguments.named) == {"region": {"$case": "None"}}
 
     def test_positive_int_option_boxes_the_raw_token(self) -> None:
         """A CLI token is boxed, not parsed: decoding is deferred to ``decode_param_value``."""
         args = _command(_param("count", _option_type(IntType()))).parse(["--count", "5"])
-        assert args.arguments.named == {"count": OptionSome("5")}
+        assert raw_values(args.arguments.named) == {"count": OptionSome("5")}
 
     def test_positive_bool_option_boxes_the_raw_token(self) -> None:
         args = _command(_param("flag", _option_type(BoolType()))).parse(["--flag", "true"])
-        assert args.arguments.named == {"flag": OptionSome("true")}
+        assert raw_values(args.arguments.named) == {"flag": OptionSome("true")}
 
     @pytest.mark.parametrize(
         "token",
@@ -703,27 +708,27 @@ class TestParseOption:
             ["--worker", token]
         )
 
-        assert args.arguments.named == {"worker": OptionSome(token)}
+        assert raw_values(args.arguments.named) == {"worker": OptionSome(token)}
 
     def test_positive_nested_option_boxes_the_raw_token(self) -> None:
         token = '{"$case": "Some", "value": 7}'
         args = _command(_param("nested", _option_type(_option_type(IntType())))).parse(
             ["--nested", token]
         )
-        assert args.arguments.named == {"nested": OptionSome(token)}
+        assert raw_values(args.arguments.named) == {"nested": OptionSome(token)}
 
     def test_malformed_option_value_is_not_rejected_at_parse_time(self) -> None:
         """Decoding (and any diagnostic) is deferred to ``decode_param_value``."""
         args = _command(_param("count", _option_type(IntType()))).parse(["--count", "not-json"])
-        assert args.arguments.named == {"count": OptionSome("not-json")}
+        assert raw_values(args.arguments.named) == {"count": OptionSome("not-json")}
 
     def test_text_option_empty_inline_value_is_a_verbatim_empty_string(self) -> None:
         args = _command(_param("region", _option_type(TextType()))).parse(["--region="])
-        assert args.arguments.named == {"region": OptionSome("")}
+        assert raw_values(args.arguments.named) == {"region": OptionSome("")}
 
     def test_json_option_empty_inline_value_is_boxed(self) -> None:
         args = _command(_param("count", _option_type(IntType()))).parse(["--count="])
-        assert args.arguments.named == {"count": OptionSome("")}
+        assert raw_values(args.arguments.named) == {"count": OptionSome("")}
 
     def test_a_repeated_positive_flag_is_rejected(self) -> None:
         with pytest.raises(ValueError, match=r"'--region' specified more than once"):
@@ -752,17 +757,17 @@ class TestParseOptional:
     def test_positive_value_boxes_some(self) -> None:
         args = _command(_param("file", _optional_type(TextType()))).parse(["--file", "result.txt"])
 
-        assert args.arguments.named == {"file": OptionSome("result.txt")}
+        assert raw_values(args.arguments.named) == {"file": OptionSome("result.txt")}
 
     def test_negative_flag_supplies_none(self) -> None:
         args = _command(_param("file", _optional_type(TextType()))).parse(["--no-file"])
 
-        assert args.arguments.named == {"file": {"$case": "None"}}
+        assert raw_values(args.arguments.named) == {"file": {"$case": "None"}}
 
     def test_default_token_supplies_default(self) -> None:
         args = _command(_param("file", _optional_type(TextType()))).parse(["--file", "default"])
 
-        assert args.arguments.named == {"file": {"$case": "Default"}}
+        assert raw_values(args.arguments.named) == {"file": {"$case": "Default"}}
 
     def test_config_default_string_supplies_default(self) -> None:
         projected = project_option("file", _optional_type(TextType()))
@@ -776,7 +781,7 @@ class TestParsePositional:
             _param("first", TextType(), ParamZone.POSITIONAL_ONLY),
             _param("second", TextType(), ParamZone.POSITIONAL_ONLY),
         ).parse(["a", "b"])
-        assert args.arguments.positional == ("a", "b")
+        assert _positional(args) == ("a", "b")
         assert args.arguments.named == {}
 
     def test_positional_and_options_interleave(self) -> None:
@@ -784,8 +789,8 @@ class TestParsePositional:
             _param("first", TextType(), ParamZone.POSITIONAL_ONLY),
             _param("name", TextType()),
         ).parse(["a", "--name", "hello"])
-        assert args.arguments.positional == ("a",)
-        assert args.arguments.named == {"name": "hello"}
+        assert _positional(args) == ("a",)
+        assert raw_values(args.arguments.named) == {"name": "hello"}
 
     def test_more_positional_tokens_than_declared_are_collected_unconditionally(self) -> None:
         """No cap here: an excess positional argument is diagnosed downstream
@@ -794,21 +799,21 @@ class TestParsePositional:
         named-only parameters — this parser defers to it rather than
         duplicating (and pre-empting) that diagnosis."""
         args = _command(_param("first", TextType(), ParamZone.POSITIONAL_ONLY)).parse(["a", "b"])
-        assert args.arguments.positional == ("a", "b")
+        assert _positional(args) == ("a", "b")
 
     def test_bare_token_with_no_positional_params_is_still_collected(self) -> None:
         args = _command(_param("name", TextType())).parse(["bare"])
-        assert args.arguments.positional == ("bare",)
+        assert _positional(args) == ("bare",)
         assert args.arguments.named == {}
 
     def test_double_dash_ends_options(self) -> None:
         args = _command(_param("first", TextType(), ParamZone.POSITIONAL_ONLY)).parse(
             ["--", "--not-a-flag"]
         )
-        assert args.arguments.positional == ("--not-a-flag",)
+        assert _positional(args) == ("--not-a-flag",)
 
     def test_double_dash_with_no_positional_params_still_collects_the_rest(self) -> None:
-        assert _command().parse(["--", "x"]).arguments.positional == ("x",)
+        assert _positional(_command().parse(["--", "x"])) == ("x",)
 
     def test_a_bare_leading_dash_token_is_an_unknown_option(self) -> None:
         """``@opt-short`` makes single-dash spellings real options, so a bare
@@ -826,7 +831,7 @@ class TestParsePositional:
 
     def test_a_leading_dash_positional_is_spelled_after_the_end_of_options_marker(self) -> None:
         args = _command(_param("first", IntType(), ParamZone.POSITIONAL_ONLY)).parse(["--", "-5"])
-        assert args.arguments.positional == ("-5",)
+        assert _positional(args) == ("-5",)
 
     def test_a_token_skips_a_standard_slot_filled_by_name_to_reach_a_cli_positional_slot(
         self,
@@ -837,7 +842,7 @@ class TestParsePositional:
         )
         args = command.parse(["--n", "2", "Bob"])
         assert args.arguments.positional == ()
-        assert args.arguments.named == {"n": "2", "name": "Bob"}
+        assert raw_values(args.arguments.named) == {"n": "2", "name": "Bob"}
 
     def test_tokens_fill_every_slot_in_order_when_none_is_filled_by_name(self) -> None:
         command = _command(
@@ -845,8 +850,8 @@ class TestParsePositional:
             _param("name", TextType(), cli_positional=True),
         )
         args = command.parse(["3", "Bob"])
-        assert args.arguments.positional == ("3",)
-        assert args.arguments.named == {"name": "Bob"}
+        assert _positional(args) == ("3",)
+        assert raw_values(args.arguments.named) == {"name": "Bob"}
 
     def test_a_standard_slot_after_a_skipped_one_is_still_filled_by_the_next_token(self) -> None:
         command = _command(
@@ -856,7 +861,7 @@ class TestParsePositional:
         )
         args = command.parse(["--a", "1", "x", "Bob"])
         assert args.arguments.positional == ()
-        assert args.arguments.named == {"a": "1", "b": "x", "name": "Bob"}
+        assert raw_values(args.arguments.named) == {"a": "1", "b": "x", "name": "Bob"}
 
     def test_a_standard_slot_filled_by_name_is_not_skipped_without_a_cli_positional_slot(
         self,
@@ -869,8 +874,8 @@ class TestParsePositional:
             _param("tag", TextType(), ParamZone.STANDARD, has_default=True),
         )
         args = command.parse(["a", "x", "--tag", "y"])
-        assert args.arguments.positional == ("a", "x")
-        assert args.arguments.named == {"tag": "y"}
+        assert _positional(args) == ("a", "x")
+        assert raw_values(args.arguments.named) == {"tag": "y"}
 
     def test_an_environment_value_does_not_make_a_slot_skipped(
         self, monkeypatch: pytest.MonkeyPatch
@@ -881,8 +886,8 @@ class TestParsePositional:
             _param("name", TextType(), cli_positional=True),
         )
         args = command.parse(["7", "Bob"])
-        assert args.arguments.positional == ("7",)
-        assert args.arguments.named == {"name": "Bob"}
+        assert _positional(args) == ("7",)
+        assert raw_values(args.arguments.named) == {"name": "Bob"}
 
     def test_a_surplus_token_after_a_slot_filled_by_name_is_a_usage_error(self) -> None:
         """The binder pairs a leftover positional token with the first
@@ -905,12 +910,12 @@ class TestParsePositional:
     @pytest.mark.parametrize("zone", [ParamZone.POSITIONAL_ONLY, ParamZone.STANDARD])
     def test_a_positional_option_token_is_boxed_like_a_flag_value(self, zone: ParamZone) -> None:
         args = _command(_param("region", _option_type(TextType()), zone)).parse(["eu"])
-        assert args.arguments.positional == (OptionSome("eu"),)
+        assert _positional(args) == (OptionSome("eu"),)
 
     def test_a_positional_optional_token_reads_the_default_shortcut(self) -> None:
         command = _command(_param("file", _optional_type(TextType()), ParamZone.POSITIONAL_ONLY))
-        assert command.parse(["default"]).arguments.positional == ({"$case": "Default"},)
-        assert command.parse(["out.txt"]).arguments.positional == (OptionSome("out.txt"),)
+        assert _positional(command.parse(["default"])) == ({"$case": "Default"},)
+        assert _positional(command.parse(["out.txt"])) == (OptionSome("out.txt"),)
 
     def test_a_positional_option_token_routed_by_name_is_boxed(self) -> None:
         command = _command(
@@ -920,16 +925,20 @@ class TestParsePositional:
         )
         args = command.parse(["--a", "1", "eu", "Bob"])
         assert args.arguments.positional == ()
-        assert args.arguments.named == {"a": "1", "region": OptionSome("eu"), "name": "Bob"}
+        assert raw_values(args.arguments.named) == {
+            "a": "1",
+            "region": OptionSome("eu"),
+            "name": "Bob",
+        }
 
     def test_a_token_past_the_last_slot_stays_verbatim(self) -> None:
         command = _command(_param("region", _option_type(TextType()), ParamZone.POSITIONAL_ONLY))
-        assert command.parse(["eu", "extra"]).arguments.positional == (OptionSome("eu"), "extra")
+        assert _positional(command.parse(["eu", "extra"])) == (OptionSome("eu"), "extra")
 
     def test_a_leading_dash_option_value_is_spelled_inline_or_as_the_next_token(self) -> None:
         param = _param("n", IntType())
-        assert _command(param).parse(["--n=-5"]).arguments.named == {"n": "-5"}
-        assert _command(param).parse(["--n", "-5"]).arguments.named == {"n": "-5"}
+        assert raw_values(_command(param).parse(["--n=-5"]).arguments.named) == {"n": "-5"}
+        assert raw_values(_command(param).parse(["--n", "-5"]).arguments.named) == {"n": "-5"}
 
 
 class TestParseErrors:
@@ -960,12 +969,12 @@ class TestParseEnvironment:
     def test_env_supplies_an_omitted_value(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("GREET_WHO", "world")
         args = _command(_param("who", TextType(), env="GREET_WHO")).parse([])
-        assert args.arguments.named == {"who": "world"}
+        assert raw_values(args.arguments.named) == {"who": "world"}
 
     def test_a_cli_token_overrides_the_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("GREET_WHO", "world")
         args = _command(_param("who", TextType(), env="GREET_WHO")).parse(["--who", "agm"])
-        assert args.arguments.named == {"who": "agm"}
+        assert raw_values(args.arguments.named) == {"who": "agm"}
 
     def test_a_positional_standard_argument_overrides_the_environment(
         self, monkeypatch: pytest.MonkeyPatch
@@ -974,20 +983,20 @@ class TestParseEnvironment:
         args = _command(_param("who", TextType(), ParamZone.STANDARD, env="GREET_WHO")).parse(
             ["agm"]
         )
-        assert args.arguments.positional == ("agm",)
+        assert _positional(args) == ("agm",)
         assert args.arguments.named == {}
 
     def test_env_supplies_a_bool_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("VERBOSE", "true")
         args = _command(_param("verbose", BoolType(), env="VERBOSE")).parse([])
-        assert args.arguments.named == {"verbose": True}
+        assert raw_values(args.arguments.named) == {"verbose": True}
 
     def test_env_supplies_an_option_value_wrapped_some(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("REGION", "eu")
         args = _command(_param("region", _option_type(TextType()), env="REGION")).parse([])
-        assert args.arguments.named == {"region": OptionSome("eu")}
+        assert raw_values(args.arguments.named) == {"region": OptionSome("eu")}
 
     def test_an_unset_variable_supplies_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("GREET_WHO", raising=False)
@@ -1001,7 +1010,7 @@ class TestParseEnvironment:
         environment fallback can never look like a repeated flag."""
         monkeypatch.setenv("GREET_WHO", "a:b")
         args = _command(_param("who", TextType(), env="GREET_WHO")).parse([])
-        assert args.arguments.named == {"who": "a:b"}
+        assert raw_values(args.arguments.named) == {"who": "a:b"}
 
     def test_the_negative_flag_beats_an_environment_supplied_option_value(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1012,7 +1021,7 @@ class TestParseEnvironment:
         args = _command(_param("region", _option_type(TextType()), env="REGION")).parse(
             ["--no-region"]
         )
-        assert args.arguments.named == {"region": {"$case": "None"}}
+        assert raw_values(args.arguments.named) == {"region": {"$case": "None"}}
 
 
 # ---------------------------------------------------------------------------
@@ -1109,7 +1118,7 @@ class TestDecodeSeam:
         self, name: str, typ: Type, tokens: tuple[str, ...], expected: Value
     ) -> None:
         args = _command(_param(name, typ)).parse(list(tokens))
-        assert _decode(typ, args.arguments.named[name]) == expected
+        assert _decode(typ, args.arguments.named[name].value) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -1584,7 +1593,7 @@ class TestModuleParameterOptions:
             parsed = command.parse(tokens)
             assert isinstance(parsed, ParsedTail)
             assert parsed.arguments.named == {}
-            assert parsed.params == expected
+            assert raw_values(parsed.params) == expected
 
     def test_module_param_value_equals_form_and_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         program = self._program()
@@ -1592,9 +1601,9 @@ class TestModuleParameterOptions:
         command = _command_with_module_params(program, count)
 
         assert command.parse([]).params == {}
-        assert command.parse(["--count=3"]).params == {count.key: "3"}
+        assert raw_values(command.parse(["--count=3"]).params) == {count.key: "3"}
         monkeypatch.setenv("TOOL_COUNT", "4")
-        assert command.parse([]).params == {count.key: "4"}
+        assert raw_values(command.parse([]).params) == {count.key: "4"}
         assert "TOOL_COUNT" in command.render_help("agm exec tool.agl")
 
     def test_module_option_param_supports_present_and_absent_forms(self) -> None:
@@ -1602,8 +1611,10 @@ class TestModuleParameterOptions:
         region = _module_param(program.module, "region", _option_type(TextType()))
         command = _command_with_module_params(program, region)
 
-        assert command.parse(["--region", "eu"]).params == {region.key: OptionSome("eu")}
-        assert command.parse(["--no-region"]).params == {region.key: {"$case": "None"}}
+        assert raw_values(command.parse(["--region", "eu"]).params) == {
+            region.key: OptionSome("eu")
+        }
+        assert raw_values(command.parse(["--no-region"]).params) == {region.key: {"$case": "None"}}
         assert command.parse([]).params == {}
         with pytest.raises(ValueError):
             command.parse(["--region", "eu", "--no-region"])
@@ -1667,7 +1678,7 @@ class TestModuleParameterOptions:
         right = _module_param(ModuleId(("B", "two")), "level", BoolType(), short="t")
         command = _command_with_module_params(program, tag, left, right)
 
-        assert command.parse(["-xt"]).params == {tag.key: "t"}
+        assert raw_values(command.parse(["-xt"]).params) == {tag.key: "t"}
 
     def test_click_command_rejects_ambiguous_options_when_used_directly(self) -> None:
         program = self._program()
@@ -1705,9 +1716,9 @@ class TestModuleParameterOptions:
         right = _module_param(ModuleId(("B", "two")), "level", TextType())
         command = _command_with_module_params(program, tag, left, right)
 
-        assert command.parse(["--tag", "--level"]).params == {tag.key: "--level"}
-        assert command.parse(["-t", "--level"]).params == {tag.key: "--level"}
-        assert command.parse(["-t--level"]).params == {tag.key: "--level"}
+        assert raw_values(command.parse(["--tag", "--level"]).params) == {tag.key: "--level"}
+        assert raw_values(command.parse(["-t", "--level"]).params) == {tag.key: "--level"}
+        assert raw_values(command.parse(["-t--level"]).params) == {tag.key: "--level"}
 
     def test_direct_click_ambiguity_with_an_equals_value_reports_candidates(self) -> None:
         program = self._program()
@@ -1767,8 +1778,8 @@ class TestModuleParameterOptions:
         )
         command = _command_with_module_params(program, own)
 
-        assert command.parse(["--tool.verbose"]).params == {own.key: True}
-        assert command.parse(["--verbose"]).arguments.named == {"verbose": True}
+        assert raw_values(command.parse(["--tool.verbose"]).params) == {own.key: True}
+        assert raw_values(command.parse(["--verbose"]).arguments.named) == {"verbose": True}
 
     def test_negation_collision_keeps_unrelated_resolving_forms(self) -> None:
         program = self._program()
@@ -1776,8 +1787,8 @@ class TestModuleParameterOptions:
         no_foo = _module_param(program.module, "no-foo", BoolType())
         command = _command_with_module_params(program, foo, no_foo)
 
-        assert command.parse(["--foo"]).params == {foo.key: True}
-        assert command.parse(["--no-no-foo"]).params == {no_foo.key: False}
+        assert raw_values(command.parse(["--foo"]).params) == {foo.key: True}
+        assert raw_values(command.parse(["--no-no-foo"]).params) == {no_foo.key: False}
         with pytest.raises(ValueError) as exc_info:
             command.parse(["--no-foo"])
         assert foo.declaration_path in str(exc_info.value)
@@ -1792,8 +1803,8 @@ class TestModuleParameterOptions:
         )
         command = _command_with_module_params(program, foo, no_foo, qualified_shadow)
 
-        assert command.parse(["--foo"]).params == {foo.key: True}
-        assert command.parse(["--no-no-foo"]).params == {no_foo.key: False}
+        assert raw_values(command.parse(["--foo"]).params) == {foo.key: True}
+        assert raw_values(command.parse(["--no-no-foo"]).params) == {no_foo.key: False}
 
     def test_module_bool_keeps_only_a_resolving_negative_polarity(self) -> None:
         program = self._program()
@@ -1804,7 +1815,7 @@ class TestModuleParameterOptions:
         )
         command = _command_with_module_params(program, foo, no_foo, qualified_shadow)
 
-        assert command.parse(["--no-no-foo"]).params == {no_foo.key: False}
+        assert raw_values(command.parse(["--no-no-foo"]).params) == {no_foo.key: False}
 
     def test_an_indented_example_block_in_a_module_parameter_doc_keeps_its_lines(self) -> None:
         program = self._program()
@@ -1865,14 +1876,16 @@ class TestModuleParameterOptions:
         )
         command = _command_with_module_params(program, region, no_region, qualified_shadow)
 
-        assert command.parse(["--no-no-region"]).params == {no_region.key: {"$case": "None"}}
+        assert raw_values(command.parse(["--no-no-region"]).params) == {
+            no_region.key: {"$case": "None"}
+        }
 
     def test_host_shadowing_keeps_only_the_module_qualified_form(self) -> None:
         program = self._program()
         help_param = _module_param(program.module, "help", BoolType())
         command = _command_with_module_params(program, help_param)
 
-        assert command.parse(["--tool.help"]).params == {help_param.key: True}
+        assert raw_values(command.parse(["--tool.help"]).params) == {help_param.key: True}
         with pytest.raises(ProgramHelpRequested):
             command.parse(["--help"])
 
@@ -1888,8 +1901,8 @@ class TestModuleParameterOptions:
         command = _command_with_module_params(program, foo, no_foo, qualified_shadow)
         monkeypatch.setenv("TOOL_NO_FOO", "true")
 
-        assert command.parse([]).params == {no_foo.key: True}
-        assert command.parse(["--no-no-foo"]).params == {no_foo.key: False}
+        assert raw_values(command.parse([]).params) == {no_foo.key: True}
+        assert raw_values(command.parse(["--no-no-foo"]).params) == {no_foo.key: False}
 
     def test_module_env_applies_when_every_cli_spelling_is_shadowed(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1904,7 +1917,7 @@ class TestModuleParameterOptions:
         assert isinstance(result, ProgramCommand)
         monkeypatch.setenv("TOOL_FOO", "value")
 
-        assert result.parse([]).params == {foo.key: "value"}
+        assert raw_values(result.parse([]).params) == {foo.key: "value"}
         # The declaration standing for the variable is not one anyone can type.
         with pytest.raises(ValueError):
             result.parse(["--_module-env-0", "typed"])
@@ -1919,7 +1932,7 @@ class TestModuleParameterOptions:
         monkeypatch.setenv("LEFT_LEVEL", "true")
         monkeypatch.setenv("RIGHT_LEVEL", "false")
 
-        assert command.parse([]).params == {left.key: True, right.key: False}
+        assert raw_values(command.parse([]).params) == {left.key: True, right.key: False}
 
     def test_all_hidden_module_params_omit_their_help_section(self) -> None:
         program = self._program()
@@ -1980,7 +1993,7 @@ class TestModuleParameterOptions:
 
         parsed = command.parse(["--name", "Ada"])
 
-        assert parsed.arguments.named == {"name": "Ada"}
+        assert raw_values(parsed.arguments.named) == {"name": "Ada"}
         assert parsed.params == {}
 
 
@@ -1993,7 +2006,7 @@ class TestEngineSettingFlags:
 
     @staticmethod
     def _values(*tokens: str) -> dict[str, object]:
-        return {key[2]: raw for key, raw in parse_engine_flags(tokens)[0].items()}
+        return {key[2]: item.value for key, item in parse_engine_flags(tokens).items()}
 
     def test_no_reserved_flag_is_an_engine_setting_flag(self) -> None:
         """So no host with a program-less surface needs to reserve against them."""
@@ -2068,9 +2081,9 @@ class TestEngineSettingFlags:
 
         assert isinstance(result, ProgramCommand)
         parsed = result.parse(["--debug", "--std.config.debug"])
-        assert parsed.arguments.named == {"debug": True}
+        assert raw_values(parsed.arguments.named) == {"debug": True}
         engine = split_engine_values(parsed.params)[1]
-        assert {key[2]: raw for key, raw in engine.items()} == {"debug": True}
+        assert {key[2]: item.value for key, item in engine.items()} == {"debug": True}
 
     @staticmethod
     def _qualified_command() -> ProgramCommand:
@@ -2094,9 +2107,10 @@ class TestEngineSettingFlags:
     def test_the_parse_records_each_option_as_typed(self) -> None:
         parsed = self._qualified_command().parse(["--std.config.timeout", "1", "--debug"])
 
-        assert {key[2]: flag for key, flag in split_engine_values(parsed.flags)[1].items()} == {
-            "timeout": ValueOrigin("--std.config.timeout", OriginKind.ARGUMENT),
-            "debug": ValueOrigin("--debug", OriginKind.ARGUMENT),
+        engine = split_engine_values(parsed.params)[1]
+        assert {key[2]: item.origin for key, item in engine.items()} == {
+            "timeout": ValueOrigin.argument("--std.config.timeout"),
+            "debug": ValueOrigin.argument("--debug"),
         }
 
     def test_the_parse_records_where_each_value_was_written(
@@ -2115,12 +2129,29 @@ class TestEngineSettingFlags:
 
         parsed = command.parse(["--name", "x", "-n", "2", "-l", "3"])
 
-        assert parsed.argument_flags == {
-            "who": ValueOrigin("environment variable GREET_WHO", OriginKind.ENVIRONMENT),
-            "name": ValueOrigin("--name", OriginKind.ARGUMENT),
-            "count": ValueOrigin("-n", OriginKind.ARGUMENT),
+        assert {name: item.origin for name, item in parsed.arguments.named.items()} == {
+            "who": ValueOrigin.environment("environment variable GREET_WHO"),
+            "name": ValueOrigin.argument("--name"),
+            "count": ValueOrigin.argument("-n"),
         }
-        assert parsed.flags == {level.key: ValueOrigin("-l", OriginKind.ARGUMENT)}
+        assert parsed.params[level.key].origin == ValueOrigin.argument("-l")
+
+    @pytest.mark.parametrize("env_set", [True, False])
+    @pytest.mark.parametrize("by_name", [True, False])
+    def test_a_positional_token_filling_a_parameter_with_a_variable_is_an_argument(
+        self, env_set: bool, by_name: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if env_set:
+            monkeypatch.setenv("GREET_WHO", "world")
+        command = _command(
+            _param("who", TextType(), ParamZone.STANDARD, env="GREET_WHO", cli_positional=by_name)
+        )
+
+        arguments = command.parse(["moon"]).arguments
+
+        token = arguments.named["who"] if by_name else arguments.positional[0]
+        assert token == HostValue("moon", ValueOrigin.argument(None))
+        assert len(arguments.named) + len(arguments.positional) == 1
 
     def test_a_register_conflict_names_the_options_as_typed(self) -> None:
         from agnette.agm.cli_support.engine_seeds import reject_register_conflicts
@@ -2130,7 +2161,7 @@ class TestEngineSettingFlags:
         )
 
         with pytest.raises(ValueError, match="--std.config.trace-file") as exc_info:
-            reject_register_conflicts(parsed.flags)
+            reject_register_conflicts(parsed.params)
         assert "--no-std.config.trace" in str(exc_info.value)
 
 

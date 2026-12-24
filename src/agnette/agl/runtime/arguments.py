@@ -29,7 +29,6 @@ from agnette.agl.semantics.arguments import (
     bind_arguments,
 )
 from agnette.agl.zones import ParamZone
-from agnette.core.origin import ValueOrigin, origin_label
 from agnette.util.text import counted, quoted_excerpt
 from agnette.util.unicode import require_scalar_text, surrogate_index, visible_text
 
@@ -43,6 +42,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.types import ProgramDeclInfo, ProgramParamInfo
     from agnette.agl.semantics.values import Value
     from agnette.agl.syntax.spans import SourceSpan
+    from agnette.core.origin import HostValue
 
 __all__ = [
     "OptionSome",
@@ -293,21 +293,6 @@ def decode_param_value(
     return decode_value(decoder.decode, obj, defs, default_resolver=default_resolver)
 
 
-@dataclass(frozen=True, slots=True)
-class _Supplied:
-    """Box a raw host argument so ``None`` keeps meaning "not supplied".
-
-    ``bind_arguments`` is generic over an opaque item type and returns
-    ``None`` for a parameter slot the caller must default; a host may
-    legitimately *supply* ``None`` itself (JSON ``null`` for a ``json``-typed
-    parameter), so every raw value is boxed before it enters the pure binder
-    and unboxed on the way out.  An absent ``Option[T]`` is not such a case:
-    it crosses as the ``{"$case": "None"}`` envelope, never a bare ``None``.
-    """
-
-    value: object
-
-
 def program_signature(
     executable: "ExecutableProgram", program: "ProgramDeclInfo"
 ) -> ProgramSignature:
@@ -322,8 +307,8 @@ def program_signature(
 
 
 def bind_positional_arguments(
-    signature: ProgramSignature, positional: "tuple[object, ...]"
-) -> "tuple[dict[str, object], tuple[Diagnostic, ...]]":
+    signature: ProgramSignature, positional: "tuple[HostValue, ...]"
+) -> "tuple[dict[str, HostValue], tuple[Diagnostic, ...]]":
     """Map *positional* raw values onto *signature*'s parameter names, in zone order.
 
     The shared zone binder is positional-greedy; a host supplies plain values rather
@@ -335,13 +320,13 @@ def bind_positional_arguments(
         BindParam(name=p.name, kind=p.kind, has_default=True) for p in signature.parameters
     ]
     try:
-        bound = bind_arguments(bind_params, [_Supplied(value) for value in positional], [])
+        bound = bind_arguments(bind_params, positional, [])
     except ArgumentBindingError as exc:
         return {}, (_diagnose_binding_error(exc, signature, positional),)
     return {
-        param.name: box.value
-        for param, box in zip(signature.parameters, bound, strict=True)
-        if box is not None
+        param.name: item
+        for param, item in zip(signature.parameters, bound, strict=True)
+        if item is not None
     }, ()
 
 
@@ -356,26 +341,25 @@ def _unparsable(raw: object, target_label: str, reason: Exception) -> str:
 
 def decode_program_argument(
     param: ProgramParameter,
-    raw: object,
+    raw: "HostValue",
     *,
     default_resolver: "DefaultResolver | None" = None,
-    origin: ValueOrigin | None = None,
 ) -> "Value | Diagnostic":
     """Decode *raw* against *param*'s decoder; a failure is a diagnostic at its declaration.
 
     *default_resolver*, when given, fills an omitted defaulted field nested in *raw*
-    (see :func:`decode_param_value`); *origin*, when known, is what supplied *raw*.
+    (see :func:`decode_param_value`).
     """
     from agnette.agl.runtime.convert import StrictJsonParseError
 
     try:
-        return decode_param_value(param.decoder, raw, default_resolver=default_resolver)
+        return decode_param_value(param.decoder, raw.value, default_resolver=default_resolver)
     except (StrictJsonParseError, ValueError) as exc:
         return diagnostic_from_span(
             invalid_value_message(
                 f"program argument '{param.name}'",
-                origin_label(origin),
-                _unparsable(raw, param.decoder.target_type_label, exc),
+                raw.origin.label,
+                _unparsable(raw.value, param.decoder.target_type_label, exc),
             ),
             param.span,
         )
@@ -437,17 +421,15 @@ def complete_program_arguments(
 def decode_host_param(
     executable: "ExecutableProgram",
     key: HostParamKey,
-    raw: object,
+    raw: "HostValue",
     *,
     default_resolver: "DefaultResolver | None" = None,
-    origin: ValueOrigin | None = None,
 ) -> "Value | Diagnostic":
     """Decode a module- or function-parameter value *raw* against *executable*'s tables.
 
     An unknown *key* or a malformed value is a diagnostic (the latter at the parameter's
     declaration). *default_resolver*, when given, fills a defaulted field a value omits
-    (built by the caller over *executable*'s own real nominal table); *origin*, when
-    known, is what supplied *raw*.
+    (built by the caller over *executable*'s own real nominal table).
     """
     from agnette.agl.runtime.convert import StrictJsonParseError
 
@@ -455,12 +437,12 @@ def decode_host_param(
     if decoder is None:
         return Diagnostic(message=f"Unknown parameter: '{_host_param_name(key)}'")
     try:
-        return decode_param_value(decoder, raw, default_resolver=default_resolver)
+        return decode_param_value(decoder, raw.value, default_resolver=default_resolver)
     except (StrictJsonParseError, ValueError) as exc:
         message = invalid_value_message(
             f"parameter '{_host_param_name(key)}'",
-            origin_label(origin),
-            _unparsable(raw, decoder.target_type_label, exc),
+            raw.origin.label,
+            _unparsable(raw.value, decoder.target_type_label, exc),
         )
         return diagnostic_from_span(message, cast("SourceSpan", executable.param_spans[key]))
 
@@ -501,14 +483,14 @@ type StructuralBindingErrorKind = Literal[
 
 
 def _diagnose_binding_error(
-    exc: ArgumentBindingError, signature: ProgramSignature, positional: "tuple[object, ...]"
+    exc: ArgumentBindingError, signature: ProgramSignature, positional: "tuple[HostValue, ...]"
 ) -> Diagnostic:
     """Translate one positional zone-binding violation into a pre-execution diagnostic.
 
     It names the first positional value that has no parameter to bind to, and why.
     """
     index = cast(int, exc.positional_index)
-    value = positional[index]
+    value = positional[index].value
     subject = f"Unexpected positional program argument {index + 1}" + (
         f" ({quoted_excerpt(value)})" if isinstance(value, str) else ""
     )

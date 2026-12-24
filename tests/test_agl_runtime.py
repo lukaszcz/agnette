@@ -38,6 +38,7 @@ from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.warnings import TAB_INDENTATION
 from tests._agl_helpers import (
     agl_roots,
+    host_values,
     prepare_inline_code,
     run_inline_code,
     type_table_for,
@@ -3046,7 +3047,7 @@ class TestRunPreparedEdgeCases:
             prepared,
             program,
             compiled=match_result.compiled,
-            param_values={program.param_key("n"): 7},
+            param_values=host_values({program.param_key("n"): 7}),
         )
         assert preflight.result.ok
         executable = preflight.executable
