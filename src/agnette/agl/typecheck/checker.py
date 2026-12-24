@@ -250,7 +250,6 @@ from agnette.agl.syntax.nodes import (
     result_positions,
     scope_names,
     static_items,
-    static_trait_items,
 )
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import (
@@ -302,10 +301,8 @@ from agnette.agl.typecheck.function_inference import (
     CandidateBody,
     CandidateSession,
     FunctionSignatureRecord,
-    ModuleCandidateComponent,
     NominalResolvedReceiver,
     ResolvedReceiver,
-    infer_module_component_candidates,
     non_uniform_recursion_error,
     register_method_header,
     resolve_function_header,
@@ -317,13 +314,12 @@ from agnette.agl.typecheck.inference import (
     InferenceError,
 )
 from agnette.agl.typecheck.instance_members import instance_member_signatures
-from agnette.agl.typecheck.instances import prepare_module_instances, validate_instances
+from agnette.agl.typecheck.instances import prepare_module_instances
 from agnette.agl.typecheck.member_evidence import initialization_bindings
 from agnette.agl.typecheck.references import compute_references
 from agnette.agl.typecheck.trait_members import (
     method_call_signature,
     prepare_module_trait_members,
-    reject_member_name_clashes,
     trait_constructor_signature,
     trait_member_method,
     trait_receiver_method,
@@ -8192,15 +8188,12 @@ class _ModuleBodies:
     """One module's checked bodies, to finalize once its whole import SCC is checked."""
 
     checker: _Checker
-    validate_shared_tables: bool
 
     def finalize(self) -> CheckedModule:
         """Check initialization, summarize references and seal the module."""
         with self.checker.env.module_spelling():
             checked = self.checker.result()
             seal_checked_module(checked)
-            if self_validation_enabled() and self.validate_shared_tables:
-                checked.type_env.assert_shared_tables_closed()
             return checked
 
     def check_initialization(self) -> None:
@@ -8235,46 +8228,17 @@ def _check_module_bodies(
     resolved: ModuleResolution,
     *,
     env: TypeEnvironment,
-    module_id: ModuleId = ENTRY_ID,
-    prepare_headers: bool = True,
-    infer_candidates: bool = True,
+    module_id: ModuleId,
     candidate_records: Mapping[int, FunctionSignatureRecord] | None = None,
     declaration_spans: Mapping[DeclarationKey, SourceSpan] | None = None,
-    validate_shared_tables: bool = True,
 ) -> _ModuleBodies:
-    """Check a module's bodies using a prepared environment.
+    """Check a module's bodies using an environment with its headers prepared.
 
     ``_Checker`` owns expression-region close/finalize validation, so no
-    provisional inference state outlives this call.
-
-    ``prepare_headers`` runs type-table and function-header preparation and
-    trait-member clash rejection. The program driver disables it, rejecting
-    clashes and validating shared tables once at its graph boundary instead of
-    separately for each module. Diagnostics spell types as the module writes them.
+    provisional inference state outlives this call. Diagnostics spell types as
+    the module writes them.
     """
     with env.module_spelling():
-        if prepare_headers:
-            prepare_module_headers(
-                resolved,
-                env=env,
-                module_id=module_id,
-            )
-            reject_member_name_clashes(
-                ((module_id, trait) for trait in static_trait_items(resolved.program.body.items)),
-                env.type_table,
-            )
-            validate_instances(
-                {module_id: resolved},
-                {module_id: env},
-                env.type_table,
-                {key: ref.decl_span for key, ref in resolved.declarations.items()},
-            )
-        if infer_candidates:
-            inferred_records = infer_module_component_candidates(
-                ModuleCandidateComponent.singleton(resolved, env, module_id)
-            )
-            candidate_records = {record.declaration_node_id: record for record in inferred_records}
-
         checker = _Checker(
             env=env,
             resolved=resolved,
@@ -8283,13 +8247,4 @@ def _check_module_bodies(
             declaration_spans=declaration_spans,
         )
         checker.check_body(resolved.program)
-        return _ModuleBodies(checker, validate_shared_tables)
-
-
-def _check_prepared_module(resolved: ModuleResolution, *, env: TypeEnvironment) -> CheckedModule:
-    """Check and finalize one module on its own, as a one-module SCC.
-
-    The single-module seam for tests with hand-built resolver output.
-    """
-    (checked,) = _finalize_import_scc((_check_module_bodies(resolved, env=env),))
-    return checked
+        return _ModuleBodies(checker)

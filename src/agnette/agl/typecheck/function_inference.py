@@ -1,9 +1,7 @@
 """Function-header resolution and disposable candidate return inference.
 
-Whole-program checking and a lone module checked in isolation (the sanctioned
-test seam over ``_check_prepared_module``) share this seam. Candidate
-discovery builds function dependency SCCs within either one import SCC or a
-single isolated module, closes each component before its dependents, and
+Candidate discovery builds function dependency SCCs within one component of
+modules (an import SCC), closes each component before its dependents, and
 publishes only concrete signatures outside that import SCC.
 """
 
@@ -171,17 +169,6 @@ class ModuleCandidateComponent:
 
     modules: tuple[CandidateModule, ...]
     publication_envs: tuple[TypeEnvironment, ...] = ()
-
-    @classmethod
-    def singleton(
-        cls,
-        resolved: "ModuleResolution",
-        env: TypeEnvironment,
-        module_id: ModuleId,
-    ) -> "ModuleCandidateComponent":
-        """Build the synthetic component for one module checked in isolation."""
-        declaration_spans = {key: ref.decl_span for key, ref in resolved.declarations.items()}
-        return cls((CandidateModule(resolved, env, module_id, declaration_spans),), (env,))
 
     def discovery_targets(self) -> tuple[TypeEnvironment, ...]:
         """Return the import-SCC environments that need provisional signatures."""

@@ -1777,11 +1777,8 @@ def check_program(
             resolved.modules[mid].resolved,
             env=env,
             module_id=mid,
-            prepare_headers=False,
-            infer_candidates=False,
             candidate_records=candidate_records,
             declaration_spans=declaration_spans,
-            validate_shared_tables=False,
         )
 
     for component in resolved.graph.sccs:

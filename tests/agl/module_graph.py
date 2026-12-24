@@ -74,10 +74,29 @@ from agnette.agl.scope.symbols import ScopeNode, ScopePath, TypeOwner
 from agnette.agl.semantics.evidence import DecodableEv
 from agnette.agl.semantics.types import Type
 from agnette.agl.syntax.advisories import SpacedQualifier
-from agnette.agl.syntax.nodes import Block, ExportDecl, FuncDef, ImportDecl, Program, static_items
-from agnette.agl.typecheck.checker import _check_prepared_module
+from agnette.agl.syntax.nodes import (
+    Block,
+    ExportDecl,
+    FuncDef,
+    ImportDecl,
+    Program,
+    static_items,
+    static_trait_items,
+)
+from agnette.agl.typecheck.checker import (
+    _check_module_bodies,
+    _finalize_import_scc,
+    prepare_module_headers,
+)
 from agnette.agl.typecheck.env import CheckedModule, TypeEnvironment
+from agnette.agl.typecheck.function_inference import (
+    CandidateModule,
+    ModuleCandidateComponent,
+    infer_module_component_candidates,
+)
+from agnette.agl.typecheck.instances import validate_instances
 from agnette.agl.typecheck.program import check_program
+from agnette.agl.typecheck.trait_members import reject_member_name_clashes
 from agnette.util.text import normalize_newlines
 from tests._agl_helpers import agl_roots
 
@@ -474,16 +493,16 @@ def check_resolved(
     deliberately corrupted resolver output, or needs the intermediate
     ``ModuleResolution`` object itself (asserting on it before checking, or
     re-checking it more than once) — there is no source text to hand to
-    :func:`resolve_and_check_entry`. This calls ``_check_prepared_module``
-    (sharing the program driver's body checker) directly: env setup,
-    then ``_check_prepared_module``. *seed_env* seeds the
+    :func:`resolve_and_check_entry`. This prepares the environment and checks
+    the module as a one-module import SCC, sharing the program driver's body
+    checker. *seed_env* seeds the
     environment before checking, mirroring ``resolve_and_check_entry``'s
     ``seed_env``.
 
     ``check_program`` validates declaration collisions
     (``validate_builtin_declaration_uniqueness`` /
     ``validate_method_declaration_collisions``) once, over the whole program,
-    outside of any single module's ``_check_prepared_module`` call — this
+    outside of any single module's body check — this
     per-module seam never runs that validation, exactly like production. A
     test exercising either validator needs a real module graph and belongs
     behind :func:`resolve_and_check_entry`, not this seam.
@@ -491,7 +510,27 @@ def check_resolved(
     env = TypeEnvironment(owner_declarations=resolved.owner_declarations)
     if seed_env is not None:
         env.seed_from(seed_env)
-    return _check_prepared_module(resolved, env=env)
+    with env.module_spelling():
+        prepare_module_headers(resolved, env=env, module_id=ENTRY_ID)
+        reject_member_name_clashes(
+            ((ENTRY_ID, trait) for trait in static_trait_items(resolved.program.body.items)),
+            env.type_table,
+        )
+        spans = {key: ref.decl_span for key, ref in resolved.declarations.items()}
+        validate_instances({ENTRY_ID: resolved}, {ENTRY_ID: env}, env.type_table, spans)
+        component = ModuleCandidateComponent(
+            (CandidateModule(resolved, env, ENTRY_ID, spans),), (env,)
+        )
+        records = {
+            record.declaration_node_id: record
+            for record in infer_module_component_candidates(component)
+        }
+        bodies = _check_module_bodies(
+            resolved, env=env, module_id=ENTRY_ID, candidate_records=records
+        )
+    (checked,) = _finalize_import_scc((bodies,))
+    checked.type_env.assert_shared_tables_closed()
+    return checked
 
 
 def _single_module_graph(program: Program, *, origin_path: Path | None) -> ModuleGraph:
