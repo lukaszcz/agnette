@@ -23,8 +23,7 @@ instance Parse[duration]
 scope DurationInternals
   @extern-name("read_duration")
   @doc("""
-    Read the notation `parse` adds to a `duration`: a number of seconds, or a number with
-    unit `s`, `m` or `h`.
+    Read a number of seconds, or a number with unit `s`, `m` or `h`.
 
     Raises `TimeParseError` when `source` is no such text or its seconds are out of range.
   """)

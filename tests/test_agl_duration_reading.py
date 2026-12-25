@@ -135,6 +135,27 @@ def test_the_command_line_rejects_what_is_no_duration(
     assert capsys.readouterr().out == ""
 
 
+def test_a_path_and_a_duration_are_configured_together(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = write_home_config(tmp_path, monkeypatch, '[prog.main]\nlog = "~/x"\nwait = "30m"\n')
+    source = "program def main(log: path, wait: duration) =\n  print(log)\n  print(wait)\n"
+
+    assert run(source) == f"{home}/x\n1800\n"
+
+
+def test_an_alias_of_duration_takes_the_notation(run: Run) -> None:
+    source = (
+        "type wait = duration\n"
+        "program def main(pause: wait) =\n"
+        '  let more: wait = parse("2m")\n'
+        "  print(pause)\n"
+        "  print(more)\n"
+    )
+
+    assert run(source, "1.5h") == "5400\n120\n"
+
+
 def test_help_names_the_notation_in_the_placeholder(tmp_path: Path) -> None:
     agl_file = tmp_path / "prog.agl"
     write_file_program(agl_file, _PRINT_WAIT)

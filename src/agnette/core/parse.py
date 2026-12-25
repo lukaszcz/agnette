@@ -9,7 +9,7 @@ from threading import TIMEOUT_MAX
 from agnette.util.decimal import AGL_DECIMAL_CONTEXT, decimal_in_range
 
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
-_DURATION = re.compile(rf"(\d+(?:\.\d+)?)({'|'.join(_UNIT_SECONDS)})?")
+_DURATION = re.compile(rf"([0-9]+(?:\.[0-9]+)?)({'|'.join(_UNIT_SECONDS)})?")
 _TOO_LONG = "duration is too long"
 
 

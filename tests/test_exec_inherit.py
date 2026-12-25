@@ -152,6 +152,21 @@ class TestTargetLookup:
 
         assert out == f"config set in {(tmp_path / file).parent.resolve()}\n"
 
+    def test_an_inherited_duration_takes_the_notation(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        config_home: Callable[[str], None],
+    ) -> None:
+        config_home('[tools]\nlimit = "30m"\n')
+        entry = _packages(
+            tmp_path,
+            _main("limit: duration = 1"),
+            beta_commands=_BETA_COMMANDS.replace("limit: int", "limit: duration"),
+        )
+
+        assert _printed(capsys, entry) == ("1800\n", "")
+
     def test_a_group_table_of_the_target_supplies_the_default(
         self,
         tmp_path: Path,

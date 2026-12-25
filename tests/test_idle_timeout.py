@@ -40,7 +40,7 @@ class TestReadDuration:
     def test_seconds_are_exact(self, value: str, seconds: str) -> None:
         assert read_duration(value) == Decimal(seconds)
 
-    @pytest.mark.parametrize("value", ["soon", "", "-5", ".5", "1e3", "5M"])
+    @pytest.mark.parametrize("value", ["soon", "", "-5", ".5", "1e3", "5M", "٣s"])
     def test_other_text_is_no_duration(self, value: str) -> None:
         with pytest.raises(ValueError, match="expected a number"):
             read_duration(value)
