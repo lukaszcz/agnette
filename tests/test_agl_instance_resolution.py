@@ -385,6 +385,23 @@ class TestAliasHeads:
         assert match_head(head, ("A",), _head(_named("Name", _id(IntType())))) == {"A": IntType()}
         assert match_head(head, ("A",), _head(IntType())) is None
 
+    def test_matching_repeated_alias_runs_prefers_the_unexpanded_goal(self) -> None:
+        goal = _id(_id(IntType()))
+        bindings = match_head(_head(_id(A)), ("A",), _head(goal))
+        assert bindings is not None and same_identity(bindings["A"], _id(IntType()))
+
+    def test_alias_arguments_must_agree_with_later_repeated_variable_runs(self) -> None:
+        pattern = with_aliases(IntType(), (_ref("Id", A),))
+        actual = with_aliases(IntType(), (_ref("Id", TextType()),))
+        head = TraitType("Tr", (pattern, _id(A)))
+        goal = TraitType("Tr", (actual, _id(_id(IntType()))))
+        assert match_head(head, ("A",), goal) is None
+
+    def test_alias_arguments_must_have_matching_constructors(self) -> None:
+        pattern = with_aliases(IntType(), (_ref("Id", ArrayType(A)),))
+        actual = with_aliases(IntType(), (_ref("Id", TextType()),))
+        assert match_head(_head(pattern), ("A",), _head(actual)) is None
+
     def test_a_repeated_variable_stands_for_the_common_ancestor(self) -> None:
         head = _head(DictType(A, A))
         name = _named("Name", IntType())
