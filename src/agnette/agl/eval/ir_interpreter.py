@@ -1409,9 +1409,10 @@ class IrInterpreter:
         """Read *source*, written where *origin* says, with the ``Parse`` value *evidence*.
 
         The one way ``parse`` is called, casts included. The value's own ``parse`` runs first.
-        Where it raises anything but a refusal of an effect, or the value has none, the derived
-        reading of its ``Decodable`` type applies, to *derived_source* if given, unless not
-        *derive*. *origin* is a ``ParseOrigin``, ``None`` for ``Program``.
+        Where it raises, or the value has none, the derived reading of its ``Decodable`` type
+        applies, to *derived_source* if given, unless not *derive*. Effect refusals and configured
+        paths that cannot be encoded propagate instead. *origin* is a ``ParseOrigin``, ``None``
+        for ``Program``.
 
         Raises ``AglCastConversion`` when no reading succeeds.
         """
@@ -1456,6 +1457,19 @@ class IrInterpreter:
                 reasons.append("its 'parse' returned a cyclic value")
             except AglRaise as raised:
                 nominal = raised.exc.nominal
+                error_type = self._program.nominals[nominal]
+                if (
+                    isinstance(parse, IrClosureValue)
+                    and self._program.functions[parse.function_id].module_id.segments
+                    == ("std", "path")
+                    and self._program.functions[parse.function_id].result_label == "path"
+                    and isinstance(origin, RecordValue)
+                    and origin.nominal == nominals.resolve_member("ParseOrigin", "Config")
+                    and error_type.module_id.segments == ("std", "errors")
+                    and error_type.declared_name == "EncodingError"
+                ):
+                    # A derived text fallback would silently select a different file from cwd.
+                    raise
                 if nominal_conforms(
                     self._program.nominals, nominal, (nominals.resolve("BlockedEffectError"),)
                 ):

@@ -135,6 +135,23 @@ def test_a_configured_path_belongs_to_its_config_file(
     assert printed == shown.format(written if read is None else tmp_path / read) + "\n"
 
 
+@pytest.mark.parametrize("type_", ["path", "Option[path]"])
+def test_configured_path_rejects_non_unicode_canonical_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], type_: str
+) -> None:
+    home = _home(tmp_path, monkeypatch, '[prog.main]\np = "here"\n')
+    target = home / ".agm" / os.fsdecode(b"invalid-\xff")
+    target.write_text("config")
+    (home / ".agm" / "here").symlink_to(target.name)
+    (tmp_path / "here").write_text("cwd")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(SystemExit) as exc:
+        _printed(capsys, tmp_path, _PARAMETER.format(type=type_, default=""))
+
+    assert exc.value.code != 0
+
+
 _SETTING = "import std/config\nprogram def main() -> unit = print(config::trace-file)\n"
 
 
