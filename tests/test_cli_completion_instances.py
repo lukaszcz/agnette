@@ -476,6 +476,7 @@ def _complete_through_agm(
     )
 
 
+@pytest.mark.usefixtures("default_sigint")
 def test_an_interrupt_ends_the_completion_quietly(tmp_path: Path) -> None:
     files = {"prog.py": _NOISY_COMPANION, "prog.agl": _EXTERN_PROGRAM}
 
