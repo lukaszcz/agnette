@@ -714,9 +714,9 @@ finite runtime value always converts).
 [`Decodable`-constrained](#decodable-type-parameters) type parameters. The entry's
 descriptor is the call's output contract, so a call has the schema, format
 instructions, `format`, `strict-json` and `parse-error-retries` semantics, and
-the `unit` and `ExecResult` forms of its instantiation of `T` (see
+the `unit` form of its instantiation of `T` (see
 [`ask`](agent-calls.md#target-types-types-as-contracts) and
-[`exec`](shell-execution.md#the-three-forms-of-exec)):
+[`exec`](shell-execution.md#exec-the-commands-output)):
 
 ```agl
 def ask-all[T]{Decodable[T]}(prompt: text) -> array[T] = ask(prompt)

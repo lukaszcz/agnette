@@ -644,7 +644,7 @@ constructor's own scope** depends on whether the constructor stays reachable:
 - A constructor **declared in another module** may be claimed, since module
   qualification still reaches it. This covers the **prelude** names —
   exception types (`Abort`, `AgentParseError`, …), enum members (`Some`,
-  `AgentCommand`, …), and records (`ExecResult`, `AgentRequest`). They are
+  `AgentCommand`, …), and records (`ShellResult`, `AgentRequest`). They are
   conveniences, not reserved words.
 - A **record**, **exception**, or **type alias** declared in the *same* module
   may **not** be claimed. Its constructor name is the declaration itself, with
@@ -658,7 +658,7 @@ enum Color
   | Blue
 
 let Red = 5                 # allowed — 'Color::Red' still names the member
-let ExecResult = 0          # allowed — declared in another module
+let ShellResult = 0         # allowed — declared in another module
 def AgentCommand(n: int) -> int = n + 1
 
 scope Collision

@@ -264,7 +264,7 @@ What a value has depends on its type:
 
 | Static type of the value | Fields | Methods |
 | ------------------------ | ------ | ------- |
-| record (member records and `ExecResult` included) | its fields | its own, and those of every enum that declares or references it |
+| record (member records and `ShellResult` included) | its fields | its own, and those of every enum that declares or references it |
 | exception | its fields, inherited ones included | its own and its ancestors' |
 | enum | none | the enum's own |
 | built-in receiver type, such as an array, a dictionary, or `text` | none | that type's |

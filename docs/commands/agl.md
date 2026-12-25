@@ -1241,7 +1241,7 @@ but not the other files. Tests then run in parallel, in forked processes.
 
 | Effect | By default | Replaced or allowed with |
 |---|---|---|
-| Shell commands (`exec`, `std/git`) | real | `std/test`: `fake-exec`, `script-exec` |
+| Shell commands (`exec`, `shell`, `std/git`) | real | `std/test`: `fake-exec`, `script-exec` |
 | Agent prompts and chats | blocked | `std/test`: `fake-agent`, `script-agent`, `allow-real-agents` |
 | `std/http` requests | blocked | `std/test-http`: `fake-http`, `allow-real-http` |
 

@@ -41,7 +41,7 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 A `HostSession` given a `TestContext` (`runtime/test_context.py`) runs a test. Each effect kind is blocked (agents and HTTP by default), real (the shell) or faked by an AgL handler; a running handler sees the defaults. A blocked effect raises `BlockedEffectError` and is logged, caught or not. The seams:
 
-- **Shell** — the evaluator's `exec` (`eval/effects.py`).
+- **Shell** — the evaluator's `exec` and `shell` (`eval/effects.py`).
 - **Agents** — the test's session host (`runtime/test_sessions.py`), `std/agent::chat` included. A session stays fake (in memory) or real (the embedder's `RealAgents`, from `agm.cli_support.real_agents`) as it was opened.
 - **HTTP** — the `std/http` companion.
 

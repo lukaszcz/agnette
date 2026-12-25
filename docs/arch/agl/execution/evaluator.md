@@ -23,9 +23,9 @@ Direct, indirect, extern, and program-entry calls share one parameter-order argu
 Effects dispatch through `eval/effects.py`, which derives each call's output contract from its descriptor operands, composes prompts, and records requests and responses for tracing.
 
 - **Agents.** An explicit-agent `ask` opens an ephemeral session spanning its parse-retry loop; a free `ask` uses the default session; session nodes drive persistent handles ([runtime.md](runtime.md)).
-- **Shell.** `exec` returns `ExecResult` for any exit code, or decodes stdout per its descriptor's contract; failures raise `ExecError`. A `sandbox` operand routes through the shared sandbox library ([../../sandbox.md](../../sandbox.md)).
+- **Shell.** `shell` returns `ShellResult` for any exit code; `exec` requires exit 0 and decodes stdout per its descriptor's contract; failures raise `ExecError`. Both run commands the same way. A `sandbox` operand routes through the shared sandbox library ([../../sandbox.md](../../sandbox.md)).
 - **Conversions.** Casts and value parsing convert by the checker's wire-cast rule (`ir/wire_casts.py`) applied to the operand descriptor's term, decoding strictly through its recipe and raising `CastError`/`ValueParseError`; agent and `exec` output use the configurable strict/lenient codec. Casts and `is` share one nominal conformance check.
-- **Host-minted values** (built-in exceptions, `ExecResult`, `AgentRequest`, `Option` members) take identity from the program's builtin nominal table, so they behave like source-constructed values.
+- **Host-minted values** (built-in exceptions, `ShellResult`, `AgentRequest`, `Option` members) take identity from the program's builtin nominal table, so they behave like source-constructed values.
 - **Externs** delegate to the FFI registry ([ffi.md](ffi.md)).
 
 ## Code Entry Points

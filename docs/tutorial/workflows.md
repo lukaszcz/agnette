@@ -20,7 +20,7 @@ program def main(
   @doc("Fix attempts before giving up.")
   max-rounds: int = 3
 ) -> unit =
-  var tests: ExecResult = exec test-command
+  var tests = shell test-command
   for round in 1 to max-rounds while tests.exit-code != 0 do
     let outcome: Outcome = ask """
       `%{test-command}` fails. Fix the code, not the tests.
@@ -31,7 +31,7 @@ program def main(
     case outcome of
       | Fixed(summary) => print "Round %{round}: %{summary}"
       | Stuck(reason) => raise Abort(message = reason)
-    tests := exec test-command
+    tests := shell test-command
   done
   if tests.exit-code != 0 =>
     raise Abort(message = "Tests still fail after round %{max-rounds}.")
@@ -56,7 +56,7 @@ The new constructs:
 - **`case … of`** branches on the alternative. A pattern names the fields it binds:
   `Fixed(summary)` binds the field `summary`.
 - **`var`** declares a mutable binding, and `:=` assigns to it.
-- **`exec test-command`** runs a command that is a value, here a parameter of the program,
+- **`shell test-command`** runs a command that is a value, here a parameter of the program,
   where the earlier programs wrote theirs after `$`.
 - **The loop** runs `round` from 1 to `max-rounds` while the tests fail. Each `ask` continues
   the same conversation, so the agent knows what it has already tried.
@@ -175,7 +175,7 @@ program: `agm exec` reports it with its source location and exits with status 2.
 
 | Failure | Exception |
 |---|---|
-| A command cannot start or times out, or exits nonzero in a call that does not take the `ExecResult` | `ExecError`, with `exit-code`, `stdout`, and `stderr` |
+| A command cannot start or times out, or exits nonzero in an `exec` | `ExecError`, with `exit-code`, `stdout`, and `stderr` |
 | A library function fails | A type of its module, such as `GitError` or `FsError` |
 | The agent cannot run, or exits with an error | `AgentCallError` |
 | A reply still breaks its contract after the retries | `AgentParseError`, with the `raw` reply |

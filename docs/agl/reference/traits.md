@@ -151,7 +151,7 @@ wins, hiding the trait removes its members, and a trait inside a scope region
 injects only where the trait itself is bare. Two kinds of name outrank an injected
 member, which is then reached as `Trait::name` or by dot notation:
 
-- a built-in call or type (`ask`, `print`, `Abort`, `ExecResult`): the bare name
+- a built-in call or type (`ask`, `print`, `Abort`, `ShellResult`): the bare name
   keeps meaning the built-in function or constructor;
 - a declaration of that name beside the trait: where a module declares
   `trait Show[A]` with a member `show` and a function `show`, bare `show` is the

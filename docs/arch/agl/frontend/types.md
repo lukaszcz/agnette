@@ -10,7 +10,7 @@ Record, enum, exception, and trait types are handles: identity is the declaratio
 - A later declaration can take a path's name without invalidating earlier handles, which lets the REPL supersede declarations ([repl.md](../repl.md)).
 - Named types and qualified owners are read from scope's side tables, never re-resolved ([scope.md](scope.md#declarations-and-aliases)).
 - An enum is a closed nominal union of member record declarations; widening (member → enum, enum → superset enum) is directed and does not propagate through containers.
-- Built-in and host-contract shapes (`ExecResult`, `AgentRequest`, `Option`, the exception hierarchy) live in the same table: source `builtin` declarations (the standard library's unless a program declares its own) are authoritative over the seeded shapes and validated against contracts in `typecheck/builtin_contracts.py`. Lowering derives its host nominal table from the same queries.
+- Built-in and host-contract shapes (`ShellResult`, `AgentRequest`, `Option`, the exception hierarchy) live in the same table: source `builtin` declarations (the standard library's unless a program declares its own) are authoritative over the seeded shapes and validated against contracts in `typecheck/builtin_contracts.py`. Lowering derives its host nominal table from the same queries.
 - Diagnostics spell a type as the erroring module could write it, through scope's speller.
 - `@opaque` records are companion- or host-minted handles: the checker rejects source construction and treats them as non-data, while fields stay readable.
 

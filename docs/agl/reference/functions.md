@@ -294,7 +294,8 @@ parameters keep their defaults:
 program def main() -> unit =
   let emit: text -> unit = print
   let query: text -> int = ask
-  let run: text -> ExecResult = exec
+  let run: text -> text = exec
+  let inspect: text -> ShellResult = shell
   let open-session: Agent -> Session = Session::open
   let current-session: () -> Session = Session::default
   ()
@@ -858,7 +859,7 @@ constructor, or built-in) evaluates, in this order:
    parameters they bind to: named arguments are evaluated where they are
    written;
 4. the defaults of omitted parameters, including the ambient settings a
-   built-in reads (such as `exec`'s environment), in parameter order.
+   built-in reads (such as `exec`'s and `shell`'s environment), in parameter order.
 
 A trait constructor builds the evidence of a polymorphic member where the
 member is written, except for [deferred entries](traits.md#polymorphic-members).

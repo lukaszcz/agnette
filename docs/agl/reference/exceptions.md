@@ -461,12 +461,12 @@ metadata: json
 
 A shell command failed ([Shell execution](shell-execution.md)):
 
-- **In every form of `exec`:** it failed to spawn, timed out, or produced
+- **From `exec` and `shell`:** it failed to spawn, timed out, or produced
   output that is not valid UTF-8. A `sandbox`-prepared command that fails to
   prepare raises it too, like a spawn failure; no shell process is started.
-- **In the parsed or unit form:** it exited nonzero. The structured form
-  represents a nonzero exit as `ExecResult` data.
-- **In the parsed form:** its output failed to parse on every attempt.
+- **From `exec`:** it exited nonzero, which `shell` returns as
+  [`ShellResult`](types.md#shellresult) data, or its output failed to parse on
+  every attempt.
 
 ```text
 command: text     # the rendered command
@@ -478,7 +478,7 @@ timed-out: bool
 ```
 
 For an undecodable stream the message names the stream and the byte offset
-of the first invalid byte. A decode failure in the parsed form is never
+of the first invalid byte. A decode failure of `exec` output is never
 retried by `parse-error-retries`. For output that failed to parse, `exit-code`
 is `0`, `stdout` is the last attempt's output, and `stderr` holds the parse
 errors.
@@ -707,7 +707,7 @@ an HTTP request in a test. The effect does not take place. Carries only
 | A dict literal computes an equal key twice at run time | `DuplicateKeyError` |
 | Agent transport failure, including sandbox preparation failure and output that is not valid UTF-8 | `AgentCallError` |
 | Invalid structured agent output after all attempts | `AgentParseError` |
-| Shell spawn failure, timeout, or undecodable output (any `exec` form); nonzero exit (parsed or unit form); unparseable output (parsed form) | `ExecError` |
+| Shell spawn failure, timeout, or undecodable output (`exec`, `shell`); nonzero exit or unparseable output (`exec`) | `ExecError` |
 | Session lifecycle or capability failure | `SessionError` |
 | Session prompt transport failure | `AgentCallError` |
 | Extern companion raised, or its return value violated the contract | `ExternError` |
