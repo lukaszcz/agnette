@@ -10,9 +10,15 @@ from agnette.agl import artifact_cache
 from agnette.agl.ir.program import IrFunctionBody
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.semantics.values import ArrayValue, TextValue
+from agnette.agl.syntax.nodes import FuncDef
 from tests._agl_helpers import agl_roots, run_inline_code
 from tests.agl.ir_harness import compile_checked_module, lower_compiled_module
-from tests.agl.module_graph import resolve_and_check_inline_entry
+from tests.agl.module_graph import (
+    check_resolved,
+    resolve_and_check_inline_entry,
+    resolve_and_check_repl_entry,
+    resolve_inline_entry,
+)
 from tests.test_agl_repl_session import open_session
 
 
@@ -50,6 +56,21 @@ def held[T](x: T) -> text = "%{x}"
         "held": 1,
     }
     assert {name: counts[name] for name in expected} == expected
+
+
+def test_checking_a_resolved_entry_inherits_seed_evidence() -> None:
+    first = resolve_and_check_repl_entry(
+        "def unused(x: int) -> int = x\ndef shown[T](x: T) -> text = show(x)"
+    )
+    resolved = resolve_inline_entry(
+        "def outer[T](x: T) -> text = shown(x)", parent_scope=first.resolved.root_scope
+    )
+
+    checked = check_resolved(resolved, seed_env=first.type_env)
+
+    outer = resolved.program.body.items[0]
+    assert isinstance(outer, FuncDef)
+    assert len(checked.implied_constraints[outer.node_id]) == 1
 
 
 def test_needs_of_a_cached_module_reach_a_new_importer(
