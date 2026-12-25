@@ -16,9 +16,10 @@ import pytest
 
 from agnette.packages.store import global_store
 
-# Third-party modules a run imports only for the work that needs them: schema
-# validation, format-preserving TOML edits, Python requirement checks, parsing,
-# lenient output decoding, and package file selection; and AgM's test runner.
+# Modules a run imports only for the work that needs them: schema validation,
+# format-preserving TOML edits, Python requirement checks, parsing, lenient output
+# decoding, package file selection, and dotenv files; and AgM's agent session
+# backends, test runner, and test sessions.
 _DEFERRED = (
     "jsonschema",
     "tomlkit",
@@ -26,7 +27,12 @@ _DEFERRED = (
     "lark",
     "json_repair",
     "pathspec",
+    "importlib.metadata",
+    "dotenv",
+    "agnette.agent.session.cli_adapters",
+    "agnette.agent.session.rpc",
     "agnette.agl.testing.runner",
+    "agnette.agl.runtime.test_sessions",
 )
 
 # The settle window guards against edits within timestamp granularity; a store

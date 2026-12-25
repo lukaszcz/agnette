@@ -408,12 +408,12 @@ def create_agl_session_host(
     services all resolve sandbox configuration from the same context.
     *agent_config* supplies the settings that shape a CLI agent's environment.
     """
-    from agnette.agent.session.cli_adapters import open_cli_session
-    from agnette.agent.session.rpc import PiRpcSessionBackend
     from agnette.agent.spec import AgentPi
 
     def backend_for(request: SessionOpenRequest) -> SessionBackend:
         if request.transport is SessionTransport.CLI:
+            from agnette.agent.session.cli_adapters import open_cli_session
+
             return open_cli_session(
                 request,
                 idle_timeout=idle_timeout,
@@ -425,6 +425,8 @@ def create_agl_session_host(
                 f"RPC transport is only supported by AgentPi, got {type(request.agent).__name__}",
                 "open",
             )
+        from agnette.agent.session.rpc import PiRpcSessionBackend
+
         return PiRpcSessionBackend.open(
             request.agent,
             BackendSettings(

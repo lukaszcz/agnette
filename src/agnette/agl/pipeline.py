@@ -38,7 +38,6 @@ from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.convert import json_excerpt
 from agnette.agl.runtime.engine_config import EngineSettings, engine_setting_params
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.test_sessions import TestSessionHost
 from agnette.agl.runtime.types import (
     HostEnvironment,
     HostParamInfo,
@@ -1408,6 +1407,8 @@ class PipelineDriver:
 
         def evaluate() -> dict[str, Value]:
             """Run the test on a host session of its own."""
+            from agnette.agl.runtime.test_sessions import TestSessionHost
+
             declared = executable.tests[test.node_id]
             values = _case_values(declared, lazy_interpreter(executable))
             if before_execution is not None:

@@ -7,8 +7,8 @@ environment. A project's requirements may instead be installed into an
 distributions first, and :func:`installed_pins` lets the installer keep the
 overlay from holding a different version of any distribution AgM has.
 
-``packaging`` is imported on first use: a run that loads no companion of a
-package with requirements never needs it.
+``packaging`` and ``importlib.metadata`` are imported on first use: a run that loads
+no companion of a package with requirements never needs them.
 """
 
 from __future__ import annotations
@@ -18,13 +18,14 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
-from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agnette.core import process
 
 if TYPE_CHECKING:
+    from importlib.metadata import Distribution
+
     from packaging.markers import EvaluateContext, Marker
     from packaging.requirements import Requirement
 
@@ -70,6 +71,8 @@ def installed_versions(path: Sequence[str] | None = None) -> dict[str, str]:
     entries, the first (the one an import finds) counts. A distribution
     without a name or version is skipped.
     """
+
+    from importlib import metadata
 
     from packaging.utils import canonicalize_name
 
@@ -255,9 +258,11 @@ def _installed_holds(
     return True
 
 
-def _overlay_distribution(name: str, overlay: Path | None) -> metadata.Distribution | None:
+def _overlay_distribution(name: str, overlay: Path | None) -> Distribution | None:
     if overlay is None:
         return None
+    from importlib import metadata
+
     return next(iter(metadata.distributions(name=name, path=[str(overlay)])), None)
 
 
@@ -265,6 +270,8 @@ def _installed_version(name: str, overlay: Path | None) -> str | None:
     distribution = _overlay_distribution(name, overlay)
     if distribution is not None:
         return distribution.version
+    from importlib import metadata
+
     try:
         return metadata.version(name)
     except metadata.PackageNotFoundError:
@@ -275,4 +282,6 @@ def _declared_requirements(name: str, overlay: Path | None) -> Sequence[str]:
     distribution = _overlay_distribution(name, overlay)
     if distribution is not None:
         return distribution.requires or ()
+    from importlib import metadata
+
     return metadata.requires(name) or ()

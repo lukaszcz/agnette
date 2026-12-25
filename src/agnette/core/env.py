@@ -11,9 +11,6 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from dotenv.parser import parse_stream
-from dotenv.variables import parse_variables
-
 from agnette.core import dry_run
 from agnette.core.fs import read_text_arg
 from agnette.core.path import display_path
@@ -170,6 +167,8 @@ def load_dotenv_file(path: Path, env: Mapping[str, str] | None = None) -> dict[s
 
     if not path.is_file():
         return {}
+    from dotenv.parser import parse_stream
+    from dotenv.variables import parse_variables
 
     resolved_env = clone_env(env)
     values: dict[str, str] = {}

@@ -18,7 +18,7 @@ Tests assert behavior, never exact help, warning, or error text.
 
 - **Static typing and lint** — strict mypy and ruff, configured in `pyproject.toml`.
 - **Package layering** — `tests/test_agl_dependencies.py` asserts the AgL import contract ([agl/index.md](agl/index.md)) and keeps `core`/`util` below both subsystems.
-- **Startup imports** — `tests/test_startup_imports.py` keeps costly third-party modules and the AgL test runner out of a trivial `agm` run.
+- **Startup imports** — `tests/test_startup_imports.py` keeps costly modules only some runs need (third-party libraries, agent session backends, the AgL test runner) out of a trivial `agm` run.
 - **Coverage** — 100% line and branch coverage of `src/` and `packages/stdlib/src/` via `sys.monitoring` (hence Python 3.14). Isolated children are measured and combined; e2e `agm` processes are not. `packages/sysone`'s companion is not measured.
 - **Command coverage** — every leaf command must be dispatched by an e2e run, observed by `tests/_command_coverage.py`; help and parser rejections do not count.
 - **Documented examples compile** — every `agl` fence under `docs/agl/reference/` and `docs/tutorial/` runs through the static pipeline (`tests/test_agl_doc_snippets.py`).
