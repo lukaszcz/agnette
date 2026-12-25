@@ -4,17 +4,21 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
 from agnette.agl import completion
+from tests.agl.isolated_runner import run_callable
 
 
 @pytest.mark.parametrize("times_out", [False, True])
-def test_completion_leaves_caller_children_alone(
-    monkeypatch: pytest.MonkeyPatch, times_out: bool
-) -> None:
-    monkeypatch.setattr(completion, "TIME_LIMIT", 0.1 if times_out else 10.0)
+def test_completion_leaves_caller_children_alone(tmp_path: Path, times_out: bool) -> None:
+    run_callable(_completion_leaves_caller_children_alone, tmp_path, {"times_out": times_out})
+
+
+def _completion_leaves_caller_children_alone(tmp_path: Path, times_out: bool) -> None:
+    completion.TIME_LIMIT = 0.1 if times_out else 10.0
 
     def complete() -> bytes:
         if times_out:

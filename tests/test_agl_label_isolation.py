@@ -10,9 +10,14 @@ import pytest
 
 from agnette.agl.diagnostics import Diagnostic, RelatedDiagnostic
 from agnette.agl.testing.isolation import show_isolated
+from tests.agl.isolated_runner import run_callable
 
 
 def test_label_report_does_not_execute_pickle(tmp_path: Path) -> None:
+    run_callable(_label_report_does_not_execute_pickle, tmp_path)
+
+
+def _label_report_does_not_execute_pickle(tmp_path: Path) -> None:
     marker = tmp_path / "executed"
 
     class Payload:
@@ -33,12 +38,16 @@ def test_label_report_does_not_execute_pickle(tmp_path: Path) -> None:
     assert not marker.exists()
 
 
-@pytest.mark.parametrize("report", [b"{}\n", b'[{"message": 2}]\n', b"[]\n42\n", b'[]\n"partial"'])
-def test_invalid_label_report_is_ignored(report: bytes) -> None:
+@pytest.mark.parametrize("report", ["{}\n", '[{"message": 2}]\n', "[]\n42\n", '[]\n"partial"'])
+def test_invalid_label_report_is_ignored(tmp_path: Path, report: str) -> None:
+    run_callable(_invalid_label_report_is_ignored, tmp_path, {"report": report})
+
+
+def _invalid_label_report_is_ignored(tmp_path: Path, report: str) -> None:
     @contextmanager
     def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
         def show(index: int) -> str:
-            Path("shown-0").write_bytes(report)
+            Path("shown-0").write_text(report)
             os._exit(0)
 
         yield [], show
@@ -48,7 +57,11 @@ def test_invalid_label_report_is_ignored(report: bytes) -> None:
     assert not diagnostics
 
 
-def test_setup_diagnostics_round_trip() -> None:
+def test_setup_diagnostics_round_trip(tmp_path: Path) -> None:
+    run_callable(_setup_diagnostics_round_trip, tmp_path)
+
+
+def _setup_diagnostics_round_trip(tmp_path: Path) -> None:
     diagnostic = Diagnostic("failed", line=3, related=(RelatedDiagnostic("note", 2),))
 
     @contextmanager
