@@ -237,7 +237,13 @@ def _bash_line(words: list[str], cword: int) -> tuple[list[str], str, str, str]:
 
 def _bash_result(typed: list[str], raw: str, current: str) -> tuple[list[str], str, str, str]:
     # Bash replaces the cursor's own token, or nothing after a break character.
-    kept = raw if set(current) <= _BASH_WORD_BREAKS else raw[: len(raw) - len(current)]
+    if set(current) <= _BASH_WORD_BREAKS:
+        kept = raw
+    else:
+        length = min(len(raw), len(current))
+        while length and not raw.endswith(current[:length]):
+            length -= 1
+        kept = raw[: len(raw) - length]
     quote = ""
     opened = _read_bash_word(raw[len(kept) :])[1]
     if opened is not None:

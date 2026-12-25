@@ -142,6 +142,15 @@ def test_bash_completion_uses_cursor_not_end_of_line(
     assert line == "agm exec p.agl --trace-file é: --mode alp --out other"
 
 
+def test_bash_completion_inside_quoted_value(
+    tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    (work / "p.agl").write_text(_PROGRAM, encoding="utf-8")
+    with CompletionShell("bash", tmp_path, work, env) as shell:
+        line = shell.tab('agm exec p.agl --mode "alph', suffix='"')
+    assert line == 'agm exec p.agl --mode "alpha"'
+
+
 @pytest.mark.parametrize("name", SHELLS)
 def test_hostile_candidates_and_help_of_a_program_are_only_text(
     name: str, tmp_path: Path, work: Path, env: dict[str, str]

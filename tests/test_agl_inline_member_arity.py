@@ -13,7 +13,7 @@ from tests.agl.module_graph import resolve_and_check_inline_entry
 
 _ERASING_ALIAS = "type C[a] = text\n"
 _GENERIC_ENUM = "enum E[t]\n  | M(x: C[t])\n  | Q(y: t)\n"
-_REFERRER = "enum F\n  | A(v: E::M)\n  | B\n"
+_REFERRER = "enum F\n  | A(v: E::M[int])\n  | B\n"
 
 
 def _run(source: str) -> str:
@@ -32,7 +32,7 @@ def _rejected(source: str) -> tuple[int, str]:
 
 
 @pytest.mark.parametrize("referrer_first", [True, False], ids=("forward", "backward"))
-def test_a_member_naming_a_later_or_earlier_alias_erased_member_resolves_in_one_module(
+def test_a_member_naming_a_later_or_earlier_alias_parameterized_member_resolves_in_one_module(
     referrer_first: bool,
 ) -> None:
     declarations = [_REFERRER, _ERASING_ALIAS + _GENERIC_ENUM]
@@ -47,13 +47,13 @@ def test_a_member_naming_a_later_or_earlier_alias_erased_member_resolves_in_one_
 
 
 @pytest.mark.parametrize("referrer", ["entry", "zzz"])
-def test_a_member_naming_an_alias_erased_member_of_another_module_resolves(
+def test_a_member_naming_an_alias_parameterized_member_of_another_module_resolves(
     tmp_path: Path, referrer: str
 ) -> None:
     check_agl_program(
         tmp_path,
         {
-            referrer: "import lib\nenum F\n  | A(v: lib::E::M)\n  | B\n()",
+            referrer: "import lib\nenum F\n  | A(v: lib::E::M[int])\n  | B\n()",
             "lib": _ERASING_ALIAS + _GENERIC_ENUM,
         },
     )
@@ -62,9 +62,9 @@ def test_a_member_naming_an_alias_erased_member_of_another_module_resolves(
 def test_members_naming_each_other_through_arrays_settle_together() -> None:
     source = (
         _ERASING_ALIAS
-        + "enum E[t]\n  | M(x: C[t], y: array[G::N])\n  | Q(z: t)\n"
-        + "enum G[u]\n  | N(w: array[E::M], v: C[u])\n  | R\n"
-        + 'let g: G::N = N(w = [M(x = "inner", y = [])], v = "outer")\n'
+        + "enum E[t]\n  | M(x: C[t], y: array[G::N[int]])\n  | Q(z: t)\n"
+        + "enum G[u]\n  | N(w: array[E::M[int]], v: C[u])\n  | R\n"
+        + 'let g: G::N[int] = N(w = [M(x = "inner", y = [])], v = "outer")\n'
         + "print(g.w[0].x)\nprint(g.v)\n"
     )
 
@@ -74,8 +74,8 @@ def test_members_naming_each_other_through_arrays_settle_together() -> None:
 def test_a_member_naming_itself_settles() -> None:
     source = (
         _ERASING_ALIAS
-        + "enum E[t]\n  | M(x: C[t], y: array[E::M])\n  | Q(z: t)\n"
-        + 'let m: E::M = M(x = "outer", y = [M(x = "inner", y = [])])\n'
+        + "enum E[t]\n  | M(x: C[t], y: array[E::M[t]])\n  | Q(z: t)\n"
+        + 'let m: E::M[int] = M(x = "outer", y = [M(x = "inner", y = [])])\n'
         + "print(m.y[0].x)\n"
     )
 
@@ -88,10 +88,10 @@ def test_a_member_that_keeps_a_parameter_still_requires_its_argument() -> None:
     assert _rejected(source) == (5, "E::M")
 
 
-def test_type_arguments_for_an_alias_erased_member_are_still_rejected() -> None:
-    source = _ERASING_ALIAS + _GENERIC_ENUM + "enum F\n  | A(v: E::M[int])\n  | B\n()"
+def test_alias_parameterized_member_requires_type_arguments() -> None:
+    source = _ERASING_ALIAS + _GENERIC_ENUM + "enum F\n  | A(v: E::M)\n  | B\n()"
 
-    assert _rejected(source) == (6, "E::M[int]")
+    assert _rejected(source) == (6, "E::M")
 
 
 def test_a_member_applied_to_too_many_arguments_is_rejected() -> None:

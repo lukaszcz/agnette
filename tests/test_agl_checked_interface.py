@@ -107,9 +107,9 @@ def test_snapshot_includes_final_aliases_inline_arities_and_scoped_definitions(
     assert interface == module.type_env.module_interface()
     assert interface.types[(_LIB_ID, (), "Count")] == IntType()
     assert interface.aliases[(_LIB_ID, (), "Items")].type_params == ("T",)
-    assert (_LIB_ID, ("Choice",), "erased") not in interface.generics
+    assert interface.generics[(_LIB_ID, ("Choice",), "erased")].type_params == ("T",)
     definitions = {(td.scope_path, td.name): td for td in interface.definitions}
-    assert definitions[(("Choice",), "erased")].type_params == ()
+    assert definitions[(("Choice",), "erased")].type_params == ("T",)
     assert definitions[(("Choice",), "boxed")].type_params == ("T",)
     assert definitions[(("Region",), "Marker")].fields == (("value", IntType()),)
     box = interface.generics[(_LIB_ID, (), "Box")].template
