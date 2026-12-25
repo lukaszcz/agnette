@@ -1335,7 +1335,8 @@ class PipelineDriver:
 
                     yield [], show
             except _HostUnavailableError as unavailable:
-                yield unavailable.diagnostics, _nothing_shown
+                # Nothing is shown where there are diagnostics.
+                yield unavailable.diagnostics, str
 
         tests, diagnostics = _declared_tests(checked, executable, open_show, label_timeout)
         return DiscoveredSuite(
@@ -1979,11 +1980,6 @@ class PipelineDriver:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _nothing_shown(index: int) -> str:
-    """Stand in for showing where the program cannot run."""
-    raise AssertionError(index)
 
 
 class _HostUnavailableError(Exception):
