@@ -554,11 +554,19 @@ That is a run of operator characters and `=' standing on its own."
 
 The line read is the nearest above with anything on it, which may close a
 multi-line literal."
-  (save-excursion
-    (let (found)
-      (while (and (not found) (zerop (forward-line -1)))
-        (setq found (not (agl--line-skippable-p))))
-      (and found (agl--line-dangles-p)))))
+  (agl--memoized
+   'code-above-dangles
+   (lambda ()
+     (let (found links answer hit)
+       (while (and (not found) (not hit) (zerop (forward-line -1)))
+         (if (agl--line-skippable-p)
+             (progn
+               (setq hit (agl--cache-get 'code-above-dangles (point)))
+               (unless hit (push (point) links)))
+           (setq found t)))
+       (setq answer (if hit (cdr hit) (and found (agl--line-dangles-p))))
+       (dolist (line links) (agl--cache-put 'code-above-dangles line answer))
+       answer))))
 
 (defun agl--module-header-line-p ()
   "Return non-nil if the current line opens a module header.

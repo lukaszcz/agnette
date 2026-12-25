@@ -77,6 +77,16 @@ level under a deeper body."
   (should (= (agl-ind--indent-of "def f()\nx\n" 2) 2))
   (should (= (agl-ind--indent-of "while condition do\nx\n" 2) 2)))
 
+(ert-deftest agl-ind-region-scans-comment-runs-linearly ()
+  (with-temp-buffer
+    (agl-mode)
+    (insert "def f() =\n" (apply #'concat (make-list 300 "  # comment\n")) "  pass\n")
+    (let ((calls 0) (original (symbol-function 'agl--line-skippable-p)))
+      (cl-letf (((symbol-function 'agl--line-skippable-p)
+                 (lambda () (setq calls (1+ calls)) (funcall original))))
+        (indent-region (point-min) (point-max))
+        (should (< calls 10000))))))
+
 (ert-deftest agl-ind-assignment-suite-keeps-body-indentation ()
   (should (= (agl-ind--indent-of
               "def f() =\n  x :=\n    print x\nvalue\n" 4) 4)))
