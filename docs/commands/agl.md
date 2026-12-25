@@ -295,8 +295,9 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
   Candidates follow `--x`, `-x`, and
   `--x=`, and fill the positional slot.
 
-The `path`, `git::ref` and `duration` candidates come from `Complete` instances of the standard
-library, so under `--no-stdlib` these types offer nothing.
+The `path`, `git::ref` and `duration` candidates come from standard-library `Complete`
+instances. `--no-stdlib` disables automatic prelude imports, not explicit imports, so these
+instances can still provide completions when their modules are explicitly imported.
 
 Completion works alike under `agm exec FILE`, a registered package command, and for engine
 settings (`--agent`, `--sandbox`, …).
