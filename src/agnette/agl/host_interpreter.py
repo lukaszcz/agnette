@@ -6,7 +6,8 @@ defaults, and agent calls and HTTP are blocked while the shell is real. Each cal
 own such state, over one host session. The caller wires the program's extern companions first.
 
 :class:`HostReading` reads host parameters with their ``Parse`` on such an interpreter,
-opening it only when a text needs one.
+opening it only when a text needs one. :meth:`HostInterpreter.show` renders values for host
+messages the same way.
 """
 
 from __future__ import annotations
