@@ -66,17 +66,35 @@ def test_a_hostile_file_name_is_completed_as_it_is(
 def test_a_hostile_file_name_is_completed_after_a_quote_or_a_flag(
     name: str, typed: str, tmp_path: Path, work: Path, env: dict[str, str]
 ) -> None:
-    files = _HOSTILE[:4]
+    files = (*_HOSTILE[:4], "(draft) x", "What now?", "wow!", "it's'", 'q"')
     for file in files:
         (work / file).touch()
     flag = "--trace-file=" if typed.endswith("=") else ""
+    if flag:
+        # Unquoted, only a stem of plain characters can be typed.
+        files = tuple(file for file in files if file[0].isalnum())
 
     with CompletionShell(name, tmp_path, work, env) as shell:
         for file in files:
-            line = shell.tab(f"{typed}{file[:2]}")
+            stem = file[:2] if typed[-1] not in file[:2] else file[:1]
+            line = shell.tab(f"{typed}{stem}")
             assert shell.words(line)[-1] == f"{flag}{file}", line
 
     assert not (work / "ran").exists()
+
+
+@pytest.mark.parametrize("name", SHELLS)
+def test_completion_continues_inside_a_completed_directory_of_any_name(
+    name: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    (work / "d*?[1]").mkdir()
+    (work / "d*?[1]" / "inner").touch()
+
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        directory = shell.tab("agm config cp d").rstrip()
+        line = shell.tab(f"{directory}in")
+
+    assert shell.words(line)[-1] == "d*?[1]/inner", line
 
 
 @pytest.mark.parametrize("name", SHELLS)

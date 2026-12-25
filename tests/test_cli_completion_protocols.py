@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import shlex
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -11,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agm import cli
-from agnette.agm.shell_completion import bash_quote, powershell_quote, zsh_quote
+from agnette.agm.shell_completion import powershell_quote, zsh_quote
 from tests._shell_completion_helpers import offering, offering_main
 
 _HOSTILE = ("a$(x)", "a\\$(x)", "a`x`", "a 'b\" \\", "a*?[x](y);&|<>", "a:b=c", "a\x1b[1m!")
@@ -156,26 +155,115 @@ def test_zsh_completes_files_when_nothing_is_offered(
     assert complete("zsh", _zsh(line)) == expected
 
 
-def test_bash_receives_every_candidate_quoted(complete: Complete) -> None:
-    items = [(value, "") for value in _HOSTILE if "\x1b" not in value]
+_BASH_INERT = re.compile(
+    r"\$'(?P<ansi>(?:[^'\\]|\\.)*)'"
+    r"|'(?P<single>[^']*)'"
+    r'|"(?P<double>[^"$`\\!]*)"'
+    r"|(?P<bare>[A-Za-z0-9_./:=@%+,~-]|[^\x00-\x7f])"
+)
+_BASH_ANSI = {"n": "\n", "e": "\x1b"}
 
-    output = complete("bash", {**_bash("agm", "go", "a"), **offering(items)}, offering_main)
 
-    assert [shlex.split(line) for line in output.split("\n")] == [[value] for value, _ in items]
+def _bash_value(line: str) -> str:
+    """Return the value of *line*, which may only hold quoted and inert plain text."""
+    value = ""
+    position = 0
+    while position < len(line):
+        match = _BASH_INERT.match(line, position)
+        assert match is not None, f"live text at {position} of {line!r}"
+        position = match.end()
+        if match["ansi"] is not None:
+            value += re.sub(
+                r"\\(?:x([0-9a-f]{2})|(.))",
+                lambda m: chr(int(m[1], 16)) if m[1] else _BASH_ANSI[m[2]],
+                match["ansi"],
+            )
+        else:
+            value += match[match.lastgroup or "bare"]
+    return value
+
+
+_AWKWARD = (
+    *_HOSTILE,
+    "p$(touch ran)",
+    "(draft) x",
+    "What now?",
+    "wow!",
+    "*",
+    "'a b",
+    "it's'",
+    'q"',
+    "a\nb",
+    "a\\",
+    "[a]+(b)",
+    "~a",
+    "$'x'",
+)
+
+
+@pytest.mark.parametrize("quote", ["", '"', "'"])
+def test_bash_receives_text_that_stays_quoted_without_its_backslashes(
+    complete: Complete, quote: str
+) -> None:
+    items = [(value, "") for value in _AWKWARD]
+
+    output = complete("bash", {**_bash("agm", "go", quote), **offering(items)}, offering_main)
+
+    words = output.split("\n")
+    assert len(words) == len(items)
+    for word, (value, _help) in zip(words, items, strict=True):
+        # Nothing the glob bash applies to the word could match another name with.
+        assert not set("*?[") & set(word)
+        # Readline drops an open quote the word repeats, and closes one it does not end with.
+        opening = "" if quote and word.startswith(quote) else quote
+        closing = "" if quote and word.endswith(quote) else quote
+        line = f"{opening}{word}{closing}"
+        assert _bash_value(line) == value
+        # Bash 5.0 may match the word as a pattern and drop its backslashes.
+        _bash_value(line.replace("\\", ""))
 
 
 @pytest.mark.parametrize(
     ("text", "quote", "expected"),
     [
-        ("a b*~é", "", "a\\ b\\*\\~é"),
-        ("a\nb\x1b", "", "a$'\\n'b$'\\e'"),
-        ('a "$`\\', '"', 'a \\"\\$\\`\\\\'),
-        ("a!*(\n", '"', 'a"\\!""\\*""\\(""$\'\\n\'"'),
-        ("a'b $!?\n", "'", "a'\\''b $!'\\?''$'\\n''"),
+        ("a b~é", "", "a' 'b'~'é"),
+        ("*?[\n\x1b'", "", "$'\\x2a'$'\\x3f'$'\\x5b'$'\\n'$'\\e'\"'\""),
+        ('a "$`\\!(', '"', 'a "\'"\'""\'$\'""\'`\'""\'\\\'""\'!\'""\'(\'""'),
+        ("a'b $*", "'", "a'\"'\"'b $'$'\\x2a'''"),
+        ("(x)", '"', '""\'(\'"x)'),
+        ('x"', '"', 'x"\'"\'""'),
     ],
 )
-def test_bash_quoting_follows_the_open_quote(text: str, quote: str, expected: str) -> None:
-    assert bash_quote(text, quote) == expected
+def test_bash_quoting_follows_the_open_quote(
+    complete: Complete, text: str, quote: str, expected: str
+) -> None:
+    variables = {**_bash("agm", "go", quote), **offering([(text, "")])}
+
+    assert complete("bash", variables, offering_main) == expected
+
+
+@pytest.mark.parametrize(
+    ("typed", "directory"),
+    [
+        ("d$'\\x2a'/", "d*"),
+        ("$'\\e\\x74'/", "\x1bt"),
+        ('a"\'"b/', "a'b"),
+        ("'a\\'/", "a\\"),
+        ('"a\\"$b"/', 'a"$b'),
+        ('"a"\\ b/', "a b"),
+        ("a\\ b/", "a b"),
+        ("a\\ b/\\", "a b"),
+    ],
+)
+def test_bash_words_are_read_as_bash_reads_them(
+    complete: Complete, tmp_path: Path, typed: str, directory: str
+) -> None:
+    (tmp_path / directory).mkdir()
+    (tmp_path / directory / "f").touch()
+
+    output = complete("bash", _bash("agm", "config", "cp", typed))
+
+    assert output.endswith("f")
 
 
 @pytest.mark.parametrize(
@@ -189,15 +277,15 @@ def test_bash_quoting_follows_the_open_quote(text: str, quote: str, expected: st
         # A ``COMP_WORDBREAKS`` without ``:`` leaves the word whole.
         (_bash("agm", "exec", "--trace-file", "x:"), "x:y"),
         (_bash("agm", "exec", "--trace-file", '"x:'), "x:y"),
+        (_bash("agm", "exec", "--trace-file", ""), "x:y"),
         (_bash("agm", "exec", "--trace-file", "=", '"'), "x:y"),
         (_bash("agm", "exec", "--trace-file", 'x":'), ":y"),
         # An earlier attached value, and a cursor before later words.
         (_bash("agm", "exec", "--max-call-depth", "=", "3", "--trace-file", "x"), "x:y"),
         (_bash("agm", "exec", "--trace-file", "x", "tail", cword=3), "x:y"),
-        # Quoting within the word, and a word not begun.
+        # Quoting within the word.
         (_bash("agm", "exec", "--trace-file", "x\\:"), "x:y"),
         (_bash("agm", "exec", "--trace-file", '"x":'), "x:y"),
-        (_bash("agm", "exec", "--trace-file", cword=3), "x:y"),
     ],
 )
 def test_bash_offers_what_replaces_the_word_it_split(
@@ -218,6 +306,10 @@ def test_bash_leaves_a_home_prefix_bare_and_an_attached_directory_to_the_shell(
     assert complete("bash", _bash("agm", "exec", "--trace-file", "=", "~/lo")) == ""
     assert complete("bash", _bash("agm", "exec", "--trace-file", "=", "da")) == ""
     assert complete("bash", _bash("agm", "exec", "--trace-file", "da")) == "data/"
+    assert complete("bash", _bash("agm", "exec", "--trace-file", "=", '"da')) == ""
+    # Bash replaces the whole word here, so its own completion would not apply.
+    for word in ('"--trace-file=da', "--trace-file=da"):
+        assert complete("bash", _bash("agm", "exec", word)).endswith("data/")
 
 
 def test_fish_receives_one_line_per_candidate(complete: Complete) -> None:
@@ -240,7 +332,7 @@ def test_fish_offers_an_attached_value_with_its_flag(complete: Complete) -> None
 
 @pytest.mark.parametrize("shell", ["powershell", "pwsh"])
 def test_powershell_receives_quoted_candidates(complete: Complete, shell: str) -> None:
-    items = [("v$(x)", "a ::: b"), ("v'’", ""), ("v:::w", ""), ("v\nw", "")]
+    items = [("v$(x)", "a ::: b"), ("v'’", " \n\t"), ("v:::w", ""), ("v\nw", "")]
     variables = {
         "_TYPER_COMPLETE_ARGS": "agm go 'v",
         "_TYPER_COMPLETE_WORD_TO_COMPLETE": "'v",

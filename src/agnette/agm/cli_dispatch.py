@@ -63,7 +63,7 @@ def set_dry_run(ctx: object, param: object, value: bool) -> None:
 def is_click_error(error: BaseException, kind: str = "ClickException") -> bool:
     """Whether *error* is a Click exception of class *kind*, by class and package name.
 
-    Typer vendors its own copy of Click (``typer._click``) from 0.25 onward, so the
+    Typer vendors its own copy of Click (``typer._click``) from 0.26 onward, so the
     errors its parser raises are *different classes* from ``click``'s whenever AgM is
     installed against such a Typer; an ``isinstance`` check alone silently stops
     recognizing them there.

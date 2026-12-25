@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import string
+from typing import cast
 
 from click.shell_completion import split_arg_string
 from typer._click.shell_completion import (
@@ -36,11 +37,28 @@ from agnette.util.unicode import surrogate_index
 # Characters bash splits words at that a candidate or a ``--flag=value`` word may hold.
 _BASH_WORD_BREAKS = frozenset("=:@")
 _BASH_BARE = frozenset(string.ascii_letters + string.digits + "_-./:=@%+,")
-# Characters no backslash can carry: a newline would continue the line, and Click strips
-# escape sequences from its output.
-_ANSI_C = {"\n": "$'\\n'", "\x1b": "$'\\e'"}
-# Characters that stay special in the glob bash applies to every candidate.
-_GLOB = frozenset("*?[(")
+# Words bash would not read, or would expand, however else they were quoted. A glob
+# character must not reach the pattern bash matches against file names.
+_BASH_ANSI_C = {
+    "\n": "$'\\n'",
+    "\x1b": "$'\\e'",  # Click strips escape sequences from its output.
+    "*": "$'\\x2a'",
+    "?": "$'\\x3f'",
+    "[": "$'\\x5b'",
+}
+# What each ``$'...'`` escape above stands for.
+_BASH_ESCAPE = re.compile(r"\\(?:x([0-9a-f]{2})|(.))", re.DOTALL)
+_BASH_ESCAPED = {"n": "\n", "e": "\x1b"}
+# One piece of a bash word; an unclosed quote is what no other quoting matches.
+_BASH_PIECE = re.compile(
+    r"\\(?P<escaped>.)"
+    r"|\$'(?P<ansi>(?:[^'\\]|\\.)*)'"
+    r"|'(?P<single>[^']*)'"
+    r'''|"(?P<double>(?:[^"\\]|\\.)*)"'''
+    r"""|(?P<open>\$?['"])"""
+    r"|(?P<plain>[^\\])",
+    re.DOTALL,
+)
 _POWERSHELL_BARE = re.compile(r"[\w./\\=+:~-]*[\w./\\=+~-]")
 # The matching ``_arguments`` applies, which partial words like ``--s-j`` rely on.
 _ZSH_MATCHER = "r:|[_-]=* r:|=*"
@@ -60,22 +78,32 @@ def zsh_quote(text: str) -> str:
 
 
 def bash_quote(text: str, quote: str = "") -> str:
-    """Return *text* as typed into a bash command line, safe from pathname expansion.
+    """Return *text* as typed into a bash command line.
 
     *quote* is the quote character left open before it, if any. The result quotes each
     character by itself, so the quoting of a prefix is a prefix of the quoting.
+
+    Bash applies pathname expansion to every candidate, and bash 5.0 takes a word
+    holding a backslash for a pattern. So no backslash protects anything, and dropping
+    them all leaves no live code. What remains on bash 5.0: under ``nullglob`` it drops
+    a candidate holding a backslash (for a backslash, newline, escape or ``*?[``).
     """
 
+    def unquoted(char: str) -> str:
+        if char in _BASH_ANSI_C:
+            return _BASH_ANSI_C[char]
+        if char in _BASH_BARE or not char.isascii():
+            return char
+        return '''"'"''' if char == "'" else f"'{char}'"
+
     def quoted(char: str) -> str:
-        if char in _ANSI_C:
-            return f"{quote}{_ANSI_C[char]}{quote}"
         if not quote:
-            return char if char in _BASH_BARE or not char.isascii() else f"\\{char}"
-        if char in _GLOB or (quote == '"' and char == "!"):
-            return f"{quote}\\{char}{quote}"
-        if quote == "'":
-            return "'\\''" if char == "'" else char
-        return f"\\{char}" if char in '\\$`"' else char
+            return unquoted(char)
+        # Left inside the quotes unless special there, or to the glob (``(``).
+        special = char in _BASH_ANSI_C or char in (quote, "(")
+        if special or (quote == '"' and char in "$`\\!"):
+            return f"{quote}{unquoted(char)}{quote}"
+        return char
 
     return "".join(map(quoted, text))
 
@@ -138,25 +166,32 @@ def _typed_args(line: str) -> tuple[list[str], str]:
     return words[1:-1], words[-1] if len(words) > 1 else ""
 
 
+def _escaped_char(escape: re.Match[str]) -> str:
+    code, char = cast("tuple[str | None, str]", escape.groups())
+    return chr(int(code, 16)) if code else _BASH_ESCAPED.get(char, char)
+
+
+def _read_bash_word(word: str) -> tuple[str, int | None]:
+    """Return the text of the bash *word*, and where the text of a quote left open starts."""
+    text = ""
+    for piece in _BASH_PIECE.finditer(word):
+        kind = piece.lastgroup or "plain"
+        content = cast(str, piece[kind])
+        if kind == "open":
+            rest = word[piece.end() :]
+            if content == '"':
+                rest = re.sub(r'\\([\\$`"])', r"\1", rest)
+            return text + rest, piece.end()
+        if kind == "ansi":
+            content = _BASH_ESCAPE.sub(_escaped_char, content)
+        elif kind == "double":
+            content = re.sub(r'\\([\\$`"])', r"\1", content)
+        text += content
+    return text, None
+
+
 def _unquote(word: str) -> str:
-    return "".join(split_arg_string(word))
-
-
-def _open_quote(word: str) -> int | None:
-    """Return the position of the quote *word* leaves open, or ``None``."""
-    opened: int | None = None
-    escaped = False
-    for position, char in enumerate(word):
-        if escaped:
-            escaped = False
-        elif opened is None:
-            escaped = char == "\\"
-            opened = position if char in "'\"" else None
-        elif char == word[opened]:
-            opened = None
-        else:
-            escaped = char == "\\" and word[opened] == '"'
-    return opened
+    return _read_bash_word(word)[0]
 
 
 def _bash_line(words: list[str], cword: int) -> tuple[list[str], str, str, str]:
@@ -180,17 +215,15 @@ def _bash_line(words: list[str], cword: int) -> tuple[list[str], str, str, str]:
         else:
             typed.append(token)
         glue = breaks
-    if cword >= len(words) or not typed:
-        return [_unquote(word) for word in typed], "", "", ""
     raw = typed.pop()
     # Bash replaces the cursor's own token, or nothing after a break character.
     current = words[cword]
     kept = raw if set(current) <= _BASH_WORD_BREAKS else raw[: len(raw) - len(current)]
     quote = ""
-    opened = _open_quote(raw[len(kept) :])
+    opened = _read_bash_word(raw[len(kept) :])[1]
     if opened is not None:
-        quote = raw[len(kept) + opened]
-        kept = raw[: len(kept) + opened + 1]
+        kept = raw[: len(kept) + opened]
+        quote = kept[-1]
     return [_unquote(word) for word in typed], _unquote(raw), _unquote(kept), quote
 
 
@@ -206,13 +239,25 @@ class SafeBashComplete(BashComplete):
             home = not quote and incomplete.removeprefix(kept).startswith("~/")
             if home and rest.startswith("~/"):
                 return f"~{bash_quote(rest[1:])}"
-            return bash_quote(rest, quote)
+            text = bash_quote(rest, quote)
+            if quote:
+                # Readline drops an open quote the text repeats, and closes none it
+                # ends with.
+                before = quote if text.startswith(quote) else ""
+                after = quote if text.endswith(quote) else ""
+                return f"{before}{text}{after}"
+            return text
 
         items = _word_completions(self, args, incomplete)
         prefix = _attached_prefix(incomplete)
-        # Bash appends a blank to a candidate; a lone ``--flag=`` directory is left to
-        # its own filename completion, which appends none.
-        if prefix and len(items) == 1 and _is_directory(items[0].value[len(prefix) :]):
+        # Bash appends a blank to a candidate. A lone directory after ``--flag=`` is left
+        # to its own filename completion, which appends none, if it replaces the value alone.
+        if (
+            prefix
+            and kept.startswith(prefix)
+            and len(items) == 1
+            and _is_directory(items[0].value[len(prefix) :])
+        ):
             return ""
         return "\n".join(inserted(item.value) for item in items if item.value.startswith(kept))
 
@@ -280,7 +325,7 @@ class SafePowerShellComplete(PowerShellComplete):
         return [item for item in items if ":::" not in item.value]
 
     def format_completion(self, item: CompletionItem) -> str:
-        help_text = _plain_help(item.help) if item.help else " "
+        help_text = _plain_help(item.help or "") or " "
         return f"{powershell_quote(item.value)}:::{re.sub(':{3,}', '::', help_text)}"
 
 

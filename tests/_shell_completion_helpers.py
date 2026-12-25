@@ -45,7 +45,8 @@ bind 'set enable-bracketed-paste off'
 
 _ZSH_RC = """\
 PS1='{prompt}'
-unsetopt beep prompt_cr prompt_sp
+# Without history expansion, zsh spells ``!`` as ``words`` reads it.
+unsetopt banghist beep prompt_cr prompt_sp
 autoload -Uz compinit && compinit -u -d {out}.dump
 source {script}
 _dump() {{ print -rn -- "$BUFFER" > {out}.part; mv {out}.part {out}; BUFFER= }}
@@ -154,12 +155,18 @@ class CompletionShell:
         os.close(self._terminal)
 
     def _await(self, done: Callable[[], bool]) -> None:
+        """Read the terminal until *done*, then until nothing is pending."""
         deadline = time.monotonic() + _DEADLINE_SECONDS
-        while not done():
+        finished = False
+        while True:
+            # Asked before the read, so a finished wait still reads what preceded it.
+            finished = finished or done()
+            if select.select([self._terminal], [], [], 0 if finished else 0.01)[0]:
+                self.output += os.read(self._terminal, 65536)
+            elif finished:
+                return
             assert time.monotonic() < deadline, self.output.decode(errors="replace")
             assert self._process.poll() is None, self.output.decode(errors="replace")
-            if select.select([self._terminal], [], [], 0.01)[0]:
-                self.output += os.read(self._terminal, 65536)
 
     def tab(self, line: str, tabs: int = 1) -> str:
         """Type *line*, press Tab, and return the resulting command line."""
