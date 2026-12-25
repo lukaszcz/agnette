@@ -2500,9 +2500,23 @@ class _Checker:
         """Record how the host reads text as *typ* and completes it; the evidence is built
         once the module's hidden entries are known.
         """
+        parse = self._host_parse_request(typ, span, node_id)
+        payload_parse = None
+        if (
+            parse is not None
+            and not parse.wraps
+            and (is_standard_option_enum(typ) or is_standard_optional_enum(typ))
+        ):
+            # A whole optional parser can refuse text even when its payload has no data form.
+            [payload] = typ.type_args
+            goal = self._env.type_table.builtin_trait(BuiltinTrait.PARSE, (payload,))
+            result = solve_goal(goal, self._env.type_table, NO_GIVENS)
+            if isinstance(result, Solved) and result.instance is not None:
+                payload_parse = HostRequest(TraitRequest(goal, result), wraps=True)
         self._host_sites[node_id] = HostSite(
-            parse=self._host_parse_request(typ, span, node_id),
+            parse=parse,
             complete=self._host_complete_request(typ),
+            payload_parse=payload_parse,
         )
 
     def _host_parse_request(self, typ: Type, span: SourceSpan, node_id: int) -> HostRequest | None:

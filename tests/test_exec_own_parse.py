@@ -717,6 +717,59 @@ record Job
             run(source, "--item", '{"tags": ["x"]}')
         assert capsys.readouterr().out == "reading\n"
 
+    def test_whole_option_refusal_reads_payload_without_json_form(self, run: Run) -> None:
+        source = (
+            "record Step\n  apply: (int) -> int\n"
+            "type Steps = Option[Step]\n"
+            "instance Parse[Step]\n  def parse(source, origin) = Step(fn(x) => x + 1)\n"
+            "instance Parse[Steps]\n"
+            '  def parse(source, origin) = raise Abort(message = "not whole")\n'
+            "program def main(@arg-named step: Steps) =\n"
+            "  case step of\n"
+            "    | Some(value) => print(value.apply(2))\n"
+            "    | None => print(0)\n"
+        )
+
+        assert run(source, "--step", "anything") == "3\n"
+
+    def test_schema_less_option_uses_whole_reading_before_payload(self, run: Run) -> None:
+        source = (
+            "record Step\n  apply: (int) -> int\n"
+            "type Steps = Option[Step]\n"
+            "instance Parse[Step]\n  def parse(source, origin) = Step(fn(x) => x + 1)\n"
+            "instance Parse[Steps]\n  def parse(source, origin) = Some(Step(fn(x) => x + 10))\n"
+            "program def main(@arg-named step: Steps) =\n"
+            "  case step of\n"
+            "    | Some(value) => print(value.apply(2))\n"
+            "    | None => print(0)\n"
+        )
+
+        assert run(source, "--step", "anything") == "12\n"
+        assert run(source, "--no-step") == "0\n"
+
+    def test_schema_less_option_reports_payload_refusal(self, run: Run) -> None:
+        source = (
+            "record Step\n  apply: (int) -> int\n"
+            "type Steps = Option[Step]\n"
+            'instance Parse[Step]\n  def parse(source, origin) = raise Abort(message = "payload")\n'
+            'instance Parse[Steps]\n  def parse(source, origin) = raise Abort(message = "whole")\n'
+            "program def main(@arg-named step: Steps) = ()\n"
+        )
+
+        with pytest.raises(SystemExit):
+            run(source, "--step", "anything")
+
+    def test_schema_less_option_without_payload_parser_reports_refusal(self, run: Run) -> None:
+        source = (
+            "record Step\n  apply: (int) -> int\n"
+            "type Steps = Option[Step]\n"
+            'instance Parse[Steps]\n  def parse(source, origin) = raise Abort(message = "whole")\n'
+            "program def main(@arg-named step: Steps) = ()\n"
+        )
+
+        with pytest.raises(SystemExit):
+            run(source, "--step", "anything")
+
     def test_whole_option_and_payload_refusal_fall_back_to_payload_structure(
         self, run: Run
     ) -> None:

@@ -225,6 +225,7 @@ class HostReading:
         if evidence is None or evidence.parse is None:
             return None
         parse = evidence.parse
+        payload_parse = evidence.payload_parse
 
         def opened() -> HostInterpreter:
             if self._interpreter is None:
@@ -238,4 +239,11 @@ class HostReading:
             ),
             planned=lambda: opened().planned(parse, origin, use),
             wraps=parse.wraps,
+            read_payload=(
+                lambda text, derived_text, derive: opened().read(
+                    payload_parse, text, origin, use, derived_text, derive
+                )
+            )
+            if payload_parse is not None
+            else None,
         )

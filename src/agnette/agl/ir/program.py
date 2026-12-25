@@ -444,14 +444,17 @@ class HostOperand:
 
 @dataclass(frozen=True, slots=True)
 class HostEvidence:
-    """What the host uses a parameter with, one optional entry per trait."""
+    """Host trait evidence, including the optional payload's fallback parser."""
 
     parse: HostOperand | None = None
     complete: HostOperand | None = None
+    payload_parse: HostOperand | None = None
 
     def entries(self) -> tuple[HostOperand, ...]:
         """The entries it has."""
-        return tuple(entry for entry in (self.parse, self.complete) if entry is not None)
+        return tuple(
+            entry for entry in (self.parse, self.complete, self.payload_parse) if entry is not None
+        )
 
 
 @dataclass(frozen=True, slots=True)

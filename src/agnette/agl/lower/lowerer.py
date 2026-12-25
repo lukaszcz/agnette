@@ -1335,7 +1335,11 @@ class _Lowerer:
                 return None
             return HostOperand(self._evidence_operand(term.evidence, location), term.wraps)
 
-        return HostEvidence(parse=operand(terms.parse), complete=operand(terms.complete))
+        return HostEvidence(
+            parse=operand(terms.parse),
+            complete=operand(terms.complete),
+            payload_parse=operand(terms.payload_parse),
+        )
 
     def _lower_reading(self, reading: ParseReadingEv, location: Location) -> IrExpr:
         """Lower what a ``Parse`` value reads."""

@@ -395,14 +395,17 @@ class HostTerm:
 
 @dataclass(frozen=True, slots=True)
 class HostEvidenceTerms:
-    """What the host uses a parameter with, one optional entry per trait."""
+    """Host trait evidence, including the optional payload's fallback parser."""
 
     parse: HostTerm | None = None
     complete: HostTerm | None = None
+    payload_parse: HostTerm | None = None
 
     def entries(self) -> tuple[HostTerm, ...]:
         """The entries it has."""
-        return tuple(entry for entry in (self.parse, self.complete) if entry is not None)
+        return tuple(
+            entry for entry in (self.parse, self.complete, self.payload_parse) if entry is not None
+        )
 
 
 def implied_order(

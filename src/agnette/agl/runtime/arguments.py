@@ -234,12 +234,14 @@ class TextReader:
     has none, :class:`Unparsed` if no reading it tried accepts it. ``planned`` yields the
     cursor over the parse plan that the strings within other data are read by, ``None``
     without one; reading them raises as ``read`` does. With ``wraps`` both read the value
-    type of an ``Option``/``Optional`` parameter.
+    type of an ``Option``/``Optional`` parameter. ``read_payload`` reads that value type
+    when a whole optional reading refuses text and the parameter has no data form.
     """
 
     read: "Callable[[str, str | None, bool], Value]"
     planned: "Callable[[], AbstractContextManager[PlanCursor | None]]"
     wraps: bool
+    read_payload: "Callable[[str, str | None, bool], Value] | None" = None
 
 
 def decode_param_value(
@@ -320,8 +322,18 @@ def decode_param_value(
         try:
             value = reader.read(require_scalar_text(text), encoded, not whole)
         except Unparsed as exc:
-            if not whole or schema is None:
+            if not whole:
                 raise
+            if schema is None:
+                if reader.read_payload is None:
+                    raise
+                try:
+                    payload = reader.read_payload(text, encoded, True)
+                except Unparsed as refused:
+                    raise ValueError(f"{exc}; {refused}") from refused
+                return RecordValue(
+                    nominal=dict(decoder.envelopes)["Some"], fields={"value": payload}
+                )
             try:
                 return decode(
                     raw if encoded is None else OptionSome(encoded),

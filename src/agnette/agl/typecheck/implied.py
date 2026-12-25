@@ -124,6 +124,7 @@ class HostSite:
 
     parse: HostRequest | None
     complete: HostRequest
+    payload_parse: HostRequest | None = None
 
 
 class ImpliedModule(Protocol):
@@ -399,7 +400,11 @@ def build_host_evidence(
     evidence: dict[int, HostEvidenceTerms] = {}
     for node_id, site in module.host_sites.items():
         with _at(node_id):
-            terms = HostEvidenceTerms(parse=term(site.parse), complete=term(site.complete))
+            terms = HostEvidenceTerms(
+                parse=term(site.parse),
+                complete=term(site.complete),
+                payload_parse=term(site.payload_parse),
+            )
         if terms.entries():
             evidence[node_id] = terms
     return evidence
