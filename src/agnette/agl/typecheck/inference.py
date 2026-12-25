@@ -29,6 +29,7 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     contains_inference_var,
+    exact_arguments,
     expand_aliases,
     has_aliases,
     iter_distinct_types,
@@ -169,6 +170,10 @@ class _Zonk:
         return result
 
 
+def _has_exact_arguments(typ: Type) -> bool:
+    return exact_arguments(typ) or any(map(_has_exact_arguments, type_children(typ)))
+
+
 class InferenceEngine:
     """A provenance-aware, first-order unifier for one inference region.
 
@@ -274,7 +279,10 @@ class InferenceEngine:
         or loses its aliases where another type widens to it. With *keep_params*, a
         function's parameters stay, for a lambda to read them.
         """
-        if self._aliases is None and not has_aliases(slot):
+        # A trait argument states its type, so a value read from it must not take a collected one.
+        if self._aliases is None and not (
+            has_aliases(slot) or _has_exact_arguments(self.structure(slot))
+        ):
             return slot
         return self._activate().expectation(slot, self.fresh, keep_params=keep_params)
 

@@ -177,6 +177,7 @@ from agnette.agl.semantics.types import (
     UnitType,
     contains_inference_var,
     convertible,
+    expand_aliases,
     free_type_vars,
     fresh_type_var,
     is_standard_option_enum,
@@ -3827,10 +3828,8 @@ class _Checker:
         )
         if widens_to is None:
             argument_type = self._check_expr(arg_expr, expected=hint)
-        # The unsolved form links the slot to the variables of an inner call, so that raising
-        # or restating its solution reaches the call.
-        if flexible and self._inference_region is not None:
-            argument_type = self._inference_region.node_types.get(arg_expr.node_id, argument_type)
+        if flexible:
+            argument_type = self._flowing(arg_expr, argument_type)
         if flexible or contains_inference_var(argument_type):
             engine = self._active_inference_engine()
             expected, got = engine.zonk(slot_type), engine.zonk(argument_type)
@@ -5814,7 +5813,7 @@ class _Checker:
             if not has_else:
                 self._assert_assignable_from(bt, UnitType(), branch.body.span, branch.body)
             if has_else:
-                branch_types.append(self._branch_result(bt, body_expected, branch.body))
+                branch_types.append(self._branch_evidence(bt, body_expected, branch.body))
             else:
                 branch_types.append(bt)
 
@@ -5850,7 +5849,7 @@ class _Checker:
             except AglTypeError as exc:
                 raise self._frame_inferred_return_error(exc, exprs=(node.subject,)) from exc
             bt = self._check_expr(branch.body, expected=expected)
-            branch_types.append(self._branch_result(bt, expected, branch.body))
+            branch_types.append(self._branch_evidence(bt, expected, branch.body))
         try:
             result = self._unify_branch_types(
                 branch_types, node.span, "Case expression branches", node_id=node.node_id
@@ -5970,7 +5969,7 @@ class _Checker:
     # --- try ---
 
     def _check_try(self, node: Try, *, expected: Type | None) -> Type:
-        body_type = self._branch_result(
+        body_type = self._branch_evidence(
             self._check_expr(node.body, expected=expected), expected, node.body
         )
         handler_types: list[Type] = [body_type]
@@ -5980,7 +5979,7 @@ class _Checker:
             ht, clause_type = self._check_catch_clause(clause, expected=expected)
             self._check_catch_reachable(clause, clause_type, earlier_clause_types)
             earlier_clause_types.append(clause_type)
-            handler_types.append(self._branch_result(ht, expected, clause.body))
+            handler_types.append(self._branch_evidence(ht, expected, clause.body))
             handler_bodies.append(clause.body)
         try:
             result = self._unify_branch_types(
@@ -7809,7 +7808,7 @@ class _Checker:
         self, elements: Sequence[Expr], *, kind: str, parts: str, span: SourceSpan, node_id: int
     ) -> Type:
         """Find the common type of a *kind* literal's *parts* without coercing flexibles."""
-        types = [self._check_expr(e, expected=None) for e in elements]
+        types = [self._flowing(e, self._check_expr(e, expected=None)) for e in elements]
         engine = self._active_inference_engine()
         if all(isinstance(engine.zonk(typ), BottomType) for typ in types):
             # No element carries a type, so it must be annotated.
@@ -7892,6 +7891,12 @@ class _Checker:
             evidence = [typ for typ in resolved if not isinstance(typ, BottomType)]
             if not evidence:
                 return BottomType()
+            if (
+                any(map(contains_inference_var, types))
+                and not any(map(contains_inference_var, evidence))
+                and len(set(map(expand_aliases, evidence))) == 1
+            ):
+                return self._join_flows(types, span, subject, engine=engine, branches=branches)
             concrete = [typ for typ in evidence if not contains_inference_var(typ)]
             provisional = [typ for typ in evidence if contains_inference_var(typ)]
             if concrete:
@@ -7914,6 +7919,32 @@ class _Checker:
             raise _CandidateEvidenceError(
                 str(exc), span=exc.span, related=exc.related, node_id=node_id
             ) from exc
+
+    def _join_flows(
+        self,
+        types: Sequence[Type],
+        span: SourceSpan,
+        subject: str,
+        *,
+        engine: InferenceEngine,
+        branches: bool,
+    ) -> Type:
+        """The variable every one of *types*, of one structure, flows into."""
+        joined = engine.fresh()
+        origin = engine.origin(span, role=ConstraintRole.LITERAL_ELEMENT, subject=subject)
+        for typ in types:
+            try:
+                engine.unify(typ, joined, origin, allow_widening=False)
+            except InferenceError as exc:
+                raise self._common_type_error(
+                    engine.zonk(joined),
+                    engine.zonk(typ),
+                    span,
+                    subject,
+                    branches=branches,
+                    related=exc.related,
+                ) from exc
+        return joined
 
     def _unify_provisional_common_types(
         self,
@@ -8744,6 +8775,16 @@ class _Checker:
             return solved
         self._assert_assignable_from(actual, solved, body.span, body)
         return solved
+
+    def _branch_evidence(self, actual: Type, expected: Type | None, body: Expr) -> Type:
+        """:meth:`_branch_result`, as it flows into the branches' common type."""
+        result = self._branch_result(actual, expected, body)
+        return self._flowing(body, result) if result is actual else result
+
+    def _flowing(self, expr: Expr, typ: Type) -> Type:
+        """The type *expr* flows as: still linked to the variables its own types came from."""
+        region = self._inference_region
+        return typ if region is None else region.node_types.get(expr.node_id, typ)
 
     def _unify_branch_types(
         self,
