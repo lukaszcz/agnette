@@ -1,0 +1,52 @@
+# `s as text` in generic code takes every value: it is shown, or gives its plain text if its type
+# is an alias of `text`. It refuses no type and needs no constraint.
+type issue = text
+
+instance Show[issue]
+  def show(self) = "#" ++ (self as text)
+
+record Point
+  x: int
+
+record Cell
+  var next: Option[Cell]
+
+record Loud
+  n: int
+
+instance Show[Loud]
+  def show(self) = raise Abort(message = "no rendering")
+
+def shown[T](s: T) -> text = s as text
+
+def shown?[T](s: T) -> Option[text] = s as? text
+
+def increment(x: int) -> int = x + 1
+
+program def main() -> unit =
+  print(shown(42))
+  print(shown(["a"]))
+  print(shown(Point(1)))
+  let data = parse::[json]("{\"a\": null}")
+  print(shown(data))
+  print(shown("plain"))
+  let id: issue = "7"
+  print(shown(id))
+  print(id.show())
+  print(shown([id]))
+  print(shown(()))
+  print(shown(increment))
+  let value: Show[int] = Show(show = fn(x: int) => "%{x}")
+  print(shown(value))
+  let cell = Cell(None)
+  cell.next := Some(cell)
+  print(shown?(cell))
+  try
+    print(shown(cell))
+  catch CyclicValueError => print("cyclic")
+  try
+    print(shown(Loud(1)))
+  catch Abort as e => print(e.message)
+  try
+    print(shown?(Loud(1)))
+  catch Abort as e => print(e.message)

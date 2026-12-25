@@ -427,6 +427,7 @@
   "tests/agl/programs/casts/generic_casts_that_read.agl": "3f54545c6ba54cfb9e3767da9801978193e27812f888fc108d65d92e61499852",
   "tests/agl/programs/casts/generic_casts_without_return_types.agl": "c7c9bdde02fd5dec4cdbe3496d595553a1900e3e853a19b8bb49e6d6b4884046",
   "tests/agl/programs/casts/generic_read_failures.agl": "e78aeb6b0e2c42fedf56c9f5840f7f32c9e71d84fbc5e679f79e8ab807e18c76",
+  "tests/agl/programs/casts/generic_source_to_text.agl": "b1fe5fe820e93312e30b8c2b298de66ff60b06015fcb7faa23a0e39fbb84f913",
   "tests/agl/programs/casts/json_parse.agl": "ad0fbc46c5289719e24952f0277966136502196eff748c9dd7a0672a27225dd9",
   "tests/agl/programs/casts/json_surrogates.agl": "8d37ca11400eaf5d5d405471bced15b9d9699782e0df6f23c0a957af8e6af734",
   "tests/agl/programs/casts/json_to_record_enum.agl": "3dc042713974e750404da21082ca088fc70fca418ae6d5c580eb04b0d5d34472",

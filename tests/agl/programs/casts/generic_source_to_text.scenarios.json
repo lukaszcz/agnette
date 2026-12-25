@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "every_value_is_shown_or_gives_its_text",
+     "expect": {"stdout": "42\n[\"a\"]\nPoint(x = 1)\n{\"a\": null}\nplain\n7\n#7\n[\"#7\"]\n()\n<function: int -> int>\n<Show>\nOption::None\ncyclic\nno rendering\nno rendering\n"}}
+  ]
+}
