@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import PipelineDriver
+from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.runtime.request import AgentRequest
-from tests._agl_helpers import run_inline_code
+from tests._agl_helpers import check_agl_program, run_inline_code
 from tests._agl_testing_helpers import run_the_test, source_of_test
 from tests.test_agl_scope import reject_scope
 
@@ -20,6 +21,18 @@ record Reply
 instance Parse[Reply]
   def parse(source: text, origin) = Reply(text = ask(source))
 """
+
+
+def test_a_parameter_whose_parse_instance_needs_a_missing_one_is_rejected(tmp_path: Path) -> None:
+    source = (
+        "trait Mark[A]\n  def mark(self) -> int\n"
+        "record Wrapped[T]\n  value: T\n"
+        "instance[T]{Mark[T], Parse[T]} Parse[Wrapped[T]]\n"
+        "  def parse(source, origin) = Wrapped(value = parse::[T](source))\n"
+        "program def main(x: Wrapped[int]) -> unit = ()\n"
+    )
+    with pytest.raises(AglTypeError):
+        check_agl_program(tmp_path, {"entry": source})
 
 
 def test_a_refused_effect_is_raised_instead_of_the_derived_reading(tmp_path: Path) -> None:
