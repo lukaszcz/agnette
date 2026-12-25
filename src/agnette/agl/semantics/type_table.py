@@ -3837,7 +3837,6 @@ _PRELUDE_SHAPES: Mapping[str, TypeDef] = {
                 ("strict-json", JsonType()),
                 ("format-instructions", TextType()),
                 ("json-schema", JsonType()),
-                ("structured-exec", BoolType()),
             )
         ),
         field_kinds=_standard(_fields),

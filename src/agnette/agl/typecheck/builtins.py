@@ -96,7 +96,6 @@ class PendingBuiltinObligation:
     # Retained so region-close diagnostics point at the offending argument rather
     # than the whole call span.
     parse_option_spans: tuple[tuple[str, SourceSpan], ...]
-    # A direct ``exec`` call's command argument, whose holes are analysed at region close.
 
     @property
     def has_parse_shaping_option(self) -> bool:

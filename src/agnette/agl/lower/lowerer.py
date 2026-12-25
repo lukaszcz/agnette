@@ -429,7 +429,7 @@ def builtin_nominals_from_declarations(type_table: TypeTable) -> BuiltinNominals
     -- the SAME resolution (same forward-scan, last-match-wins tie-break,
     same orphan skip) the checker itself queries
     (:meth:`~agnette.agl.semantics.type_table.TypeTable.builtin_declaration`) to
-    type a host call (e.g. ``exec``'s default result type) against a
+    type a host call (e.g. ``shell``'s result type) against a
     program's selected declaration, rather than an independent walk of the
     modules' ASTs. Enum members are derived from those same definitions, with
     the loaded standard-library members retained separately for nested standard
@@ -621,11 +621,10 @@ class _Operand:
 #: lifecycle operation.
 _BuiltinOp = BuiltinKind | BuiltinStaticKind | IrSessionOpKind
 
-#: Every spelling a reserved ``builtin def`` may carry -- free function or
-#: method -- mapped to the operation it dispatches. The checker admits no
-#: other spelling. ``parse``/``try-parse`` are absent by design: their
-#: spellings are ordinary names that only the resolver's own classification
-#: identifies (see ``NON_RESERVED_BUILTIN_CALL_NAMES``).
+#: Every spelling of a ``builtin def`` -- free function or method -- that
+#: dispatches a host operation, mapped to it. ``parse``/``try-parse`` are
+#: absent by design: only the resolver's own classification identifies them
+#: (see ``NON_RESERVED_BUILTIN_CALL_NAMES``).
 _BUILTIN_OPS: dict[str, _BuiltinOp] = {
     **BUILTIN_CALL_NAMES,
     "shell": BuiltinKind.SHELL,

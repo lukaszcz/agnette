@@ -288,7 +288,7 @@ _HELP_TEXTS: dict[str, str] = {
         A test gets empty working and temporary directories and no input.
         Settings and @param bindings have their declared defaults. Agent calls
         and std/http requests are blocked unless the test fakes or allows them.
-        exec and the filesystem are real; a test can fake exec.
+        Shell commands and the filesystem are real; a test can fake shell commands.
 
         Options:
         """)

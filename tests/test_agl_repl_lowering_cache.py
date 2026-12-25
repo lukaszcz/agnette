@@ -463,8 +463,8 @@ def _descriptors_named(program: ExecutableProgram, label: str) -> list[TypeDescr
     return [d for d in program.type_descriptors.values() if d.label == label]
 
 
-_STD_EXEC_RESULT_JSON = '"{\\"stdout\\": \\"o\\", \\"exit-code\\": 0, \\"stderr\\": \\"\\"}"'
-_CUSTOM_EXEC_RESULT = (
+_STD_SHELL_RESULT_JSON = '"{\\"stdout\\": \\"o\\", \\"exit-code\\": 0, \\"stderr\\": \\"\\"}"'
+_CUSTOM_SHELL_RESULT = (
     "scope Custom\n  builtin record ShellResult\n    stdout: text\n    exit-code: int\n"
     "    stderr: text\nend Custom\n"
 )
@@ -479,10 +479,10 @@ def test_shell_follows_the_current_contract_shell_result(
     session = ReplSession(cwd=tmp_path)
     assert session.open() == ()
     try:
-        entries = [f"let a = {_STD_EXEC_RESULT_JSON} as ShellResult", _CUSTOM_EXEC_RESULT]
+        entries = [f"let a = {_STD_SHELL_RESULT_JSON} as ShellResult", _CUSTOM_SHELL_RESULT]
         for entry in reversed(entries) if override_first else entries:
             assert session.eval_entry(entry).ok
-        assert session.eval_entry(f"let b = {_STD_EXEC_RESULT_JSON} as ShellResult").ok
+        assert session.eval_entry(f"let b = {_STD_SHELL_RESULT_JSON} as ShellResult").ok
         result = session.eval_entry('let c = shell("echo hi")')
         assert result.ok and isinstance(result.value, RecordValue)
         assert result.value.fields["stdout"] == TextValue("hi\n")

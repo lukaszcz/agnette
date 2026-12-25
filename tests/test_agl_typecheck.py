@@ -1586,7 +1586,7 @@ class TestQualifiedGenericFunctionBuiltinCollisions:
         )
 
 
-_EXEC_RESULT_FIELDS = "  stdout: text\n  exit-code: int\n  stderr: text\n"
+_SHELL_RESULT_FIELDS = "  stdout: text\n  exit-code: int\n  stderr: text\n"
 
 
 class TestScopedBuiltinTypes:
@@ -1600,7 +1600,7 @@ class TestScopedBuiltinTypes:
         as part of its nominal identity, the same path-keyed identity every
         other scoped type already has."""
         r = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n"
+            f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n"
             "def use(value: A::ShellResult) -> int = value.exit-code\n"
             'use(A::ShellResult(stdout = "a", exit-code = 1, stderr = ""))\n',
             default_stdlib=False,
@@ -1726,7 +1726,7 @@ class TestScopedBuiltinTypes:
         receiver resolves to the canonical nominal regardless of where the
         method itself is spelled."""
         checked = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n"
+            f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n"
             "def A::ShellResult::describe(self) -> text = self.stdout\n"
             'A::ShellResult(stdout = "a", exit-code = 1, stderr = "")'
             ".describe()",
@@ -1742,7 +1742,7 @@ class TestScopedBuiltinTypes:
         that declares its ``builtin`` receiver."""
         checked = resolve_and_check_repl_entry(
             "scope A\n"
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
             "def ShellResult::describe(self) -> text = self.stdout\n"
             "end A\n"
             'A::ShellResult(stdout = "a", exit-code = 1, stderr = "")'
@@ -1911,7 +1911,6 @@ class TestScopedBuiltinTypes:
             "    strict-json: json\n"
             "    format-instructions: text\n"
             "    json-schema: json\n"
-            "    structured-exec: bool\n"
             "  builtin\n"
             "  enum OutputContractOption =\n"
             "    | None\n"
@@ -1930,17 +1929,17 @@ class TestScopedBuiltinTypes:
         canonical (path-``()``) signature once re-rooted."""
         r = resolve_and_check_repl_entry(
             "scope A\nbuiltin trait Decodable[A]\n"
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
             "builtin def exec[T]{Decodable[T]}("
             "@arg-pos @shell-command command: text) -> T\nend A\n()\n",
             default_stdlib=False,
         )
         assert r.resolved.program is not None
 
-    def test_exec_value_uses_the_scoped_live_contract(self) -> None:
+    def test_shell_value_uses_the_scoped_live_contract(self) -> None:
         result = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n"
-            "let run: text -> A::ShellResult = exec\n"
+            f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n"
+            "let run = shell\n"
             "run\n"
         )
         value = result.resolved.program.body.items[-1]
@@ -2042,8 +2041,8 @@ class TestBuiltinDeclarationUniqueness:
 
     def test_same_builtin_type_at_distinct_scoped_names_is_accepted(self) -> None:
         r = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n"
-            f"scope B\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end B\n"
+            f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n"
+            f"scope B\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end B\n"
             "()\n",
             default_stdlib=False,
         )
@@ -2061,7 +2060,7 @@ class TestBuiltinDeclarationUniqueness:
         assert r.resolved.program is not None
 
     def test_same_scoped_builtin_declaration_is_rejected(self) -> None:
-        declaration = f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+        declaration = f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
         reject_at(
             f"scope A\n{declaration}end A\nscope A\n{declaration}end A\n()\n",
             declaration.rstrip("\n"),
@@ -2091,7 +2090,7 @@ class TestBuiltinTypeModuleIdentity:
         from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID
 
         checked = resolve_and_check_repl_entry(
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}()", default_stdlib=False
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}()", default_stdlib=False
         )
         handle = checked.type_env.get_type("ShellResult")
         assert isinstance(handle, RecordType)

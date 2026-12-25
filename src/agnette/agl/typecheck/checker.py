@@ -17,7 +17,7 @@ Rules implemented
 5.  ``print(expr)`` — accepts any value and yields ``unit``.
 6.  ``render(expr, pretty:, quote-strings:)`` — accepts any value and yields ``text``.
 7.  ``ask(prompt, ...)`` — default-session call with codec; ``Agent::ask`` selects a receiver.
-8.  ``exec(cmd, ...)`` — shell call.
+8.  ``exec(cmd, ...)`` — shell call with codec; ``shell(cmd, ...)`` yields ``ShellResult``.
 9.  Declared-name calls — checked against the full ``FunctionSignature``.
 10. Value calls — checked against the ``FunctionType``; named args disallowed.
 11. Lambdas — inferred or annotated return type.

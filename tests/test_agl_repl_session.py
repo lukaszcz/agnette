@@ -3446,7 +3446,7 @@ class TestStdlib:
 # Builtin identity across REPL entries
 # ---------------------------------------------------------------------------
 
-_EXEC_RESULT_FIELDS = "  stdout: text\n  exit-code: int\n  stderr: text\n"
+_SHELL_RESULT_FIELDS = "  stdout: text\n  exit-code: int\n  stderr: text\n"
 
 _AGENT_VARIANTS = (
     "  | AgentCommand(command: text)\n"
@@ -3949,7 +3949,7 @@ class TestBuiltinIdentityAcrossEntries:
         s = open_session(default_stdlib=False)
         declare = s.eval_entry(
             "scope Stdlib\n"
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
             "builtin def print[T](@arg-pos value: T) -> unit\n"
             "builtin trait Decodable[A]\n"
             "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
@@ -3975,14 +3975,14 @@ class TestBuiltinIdentityAcrossEntries:
         s = open_session(default_stdlib=False)
         first = s.eval_entry(
             "scope A\n"
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
             "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
             "end A\n"
         )
         second = s.eval_entry(
             "scope B\n"
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
             "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
             "end B\n"
@@ -4070,7 +4070,7 @@ class TestBuiltinIdentityAcrossEntries:
         entry's own module graph for the whole-program check to find there, so
         this rejection must not depend on how the two are grouped into entries.
         """
-        declaration = f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+        declaration = f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
         (tmp_path / "lib.agl").write_text(declaration, encoding="utf-8")
         session = ReplSession(cwd=tmp_path, default_stdlib=False)
         assert not session.open()
@@ -4098,7 +4098,7 @@ class TestBuiltinIdentityAcrossEntries:
         """
         s = open_session(default_stdlib=False)
         declare = s.eval_entry(
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
             "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
             "builtin\nexception Exception\n  @arg-named message: text\n"
@@ -4111,7 +4111,7 @@ class TestBuiltinIdentityAcrossEntries:
 
         failed = s.eval_entry(
             'let stop: int = raise Abort(message = "stop")\n'
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
         )
         assert not failed.ok
         # A RUNTIME (partial-promotion) failure, so the redeclaration was
@@ -4281,7 +4281,7 @@ class TestBuiltinIdentityWithStandardLibrary:
         success, for every ``builtin`` kind (record/enum/exception share one
         uniqueness namespace)."""
         s = open_session()
-        declare = s.eval_entry(f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}")
+        declare = s.eval_entry(f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}")
         assert not declare.ok
         assert any(
             "ShellResult" in d.message and "declared" in d.message for d in declare.diagnostics
@@ -4295,7 +4295,9 @@ class TestBuiltinIdentityWithStandardLibrary:
         and ``a == b`` was wrongly ``False`` even though ``a`` and ``b`` name
         the identical declaration."""
         s = open_session()
-        declare = s.eval_entry(f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n")
+        declare = s.eval_entry(
+            f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n"
+        )
         assert declare.ok, declare.diagnostics
 
         shell = FakeShell(stdout="hi")
@@ -4320,7 +4322,7 @@ class TestBuiltinIdentityWithStandardLibrary:
     ) -> None:
         s = open_session(default_stdlib=False)
         declare = s.eval_entry(
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
             "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
         )
@@ -4384,7 +4386,9 @@ class TestBuiltinIdentityWithStandardLibrary:
         assert before.ok, before.diagnostics
         assert isinstance(before.value_type, RecordType)
 
-        declare = s.eval_entry(f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n")
+        declare = s.eval_entry(
+            f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n"
+        )
         assert declare.ok, declare.diagnostics
 
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
@@ -4424,7 +4428,7 @@ class TestBuiltinIdentityAcrossModules:
         self, tmp_path: Path
     ) -> None:
         (tmp_path / "lib.agl").write_text(
-            f"scope Lib\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end Lib\n"
+            f"scope Lib\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end Lib\n"
         )
         s = repl_session_with_root(tmp_path)
         declare = s.eval_entry("import lib")
@@ -4454,10 +4458,10 @@ class TestBuiltinIdentityAcrossModules:
         the checker and the host agree on whichever declaration that is, not
         which declaration wins."""
         (tmp_path / "lib_a.agl").write_text(
-            f"scope X\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end X\n"
+            f"scope X\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end X\n"
         )
         (tmp_path / "lib_b.agl").write_text(
-            f"scope Y\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end Y\n"
+            f"scope Y\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end Y\n"
         )
         s = repl_session_with_root(tmp_path)
         declare = s.eval_entry("import lib_a\nimport lib_b")
@@ -5759,7 +5763,7 @@ enum Agent
         """
         session = open_session(default_stdlib=False)
         declared = session.eval_entry(
-            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
             "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
         )
@@ -5767,7 +5771,7 @@ enum Agent
 
         failed = session.eval_entry(
             'let stop: int = raise Abort(message = "stop")\n'
-            f"scope Ghost\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end Ghost"
+            f"scope Ghost\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end Ghost"
         )
         assert not failed.ok
 

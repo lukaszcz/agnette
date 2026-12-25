@@ -29,9 +29,7 @@ it remains legal as a field or method name. `shell` is an ordinary standard
 library function: a program may declare that name for itself. Referenced
 without a call, `exec` is a `text -> T` function value and `shell` a
 `text -> ShellResult` one, both with default options
-([Built-in functions](functions.md#built-in-functions)). A host may statically
-disallow shell execution, in which case every `exec` and `shell` call or value
-is a static error.
+([Built-in functions](functions.md#built-in-functions)).
 
 ## Spawn parameters
 

@@ -982,7 +982,8 @@ source write > CLI > program table > @config > manifest [config] > [exec] > engi
 - `trace`/`trace-file` writes reconfigure the trace destination for subsequent calls;
   `trace-file := Some(path)` enables tracing, and a later `trace := false` disables it without
   clearing the path.
-- `strict-json` and `timeout` writes affect subsequent agent-output parsing and `exec` calls.
+- `strict-json` and `timeout` writes affect subsequent agent-output parsing and `exec` and `shell`
+  calls.
 - `debug` matters only when the run ends: its final value decides whether `std/fs` temporary
   paths are kept.
 
@@ -1231,8 +1232,8 @@ but not the other files. Tests then run in parallel, in forked processes.
 - **Hermetic configuration.** Configuration only locates modules and packages. Engine settings
   and `@param` parameters have their declared defaults: no config file, manifest `[config]` or
   environment option applies, nor does the `[warnings]` table. The two exceptions are the
-  sandbox settings files, for a sandboxed `exec`, and the agent configuration, for the agents a
-  test allows.
+  sandbox settings files, for a sandboxed shell command, and the agent configuration, for the
+  agents a test allows.
 - **Effects.** See [effects in a test](#effects-in-a-test).
 - **Failure.** A test fails on an uncaught exception, a blocked effect, its timeout, or if its
   process ends before the function returns (a signal, or `std/os::exit`, even with status 0).
@@ -1257,7 +1258,7 @@ the test ends.
   but closing it is refused.
 - After `allow-real-agents`, agent calls use the host's [agent](#agent-defaults) and agent
   sandbox configuration.
-- A sandboxed `exec` of the test is confined by the [sandbox settings files](run.md), without
+- A sandboxed shell command of the test is confined by the [sandbox settings files](run.md), without
   the `[run]` configuration, whether or not real agents are allowed.
 - Nothing else is intercepted: the filesystem, `std/os` and other companions are real.
 
@@ -1585,7 +1586,7 @@ Import `std/config` and write a qualified target (`std/config::strict-json := tr
 - The write takes effect positionally, so subsequent entries see it even if a later expression in
   the same entry fails; `trace`/`trace-file` writes reconfigure the trace destination.
 - The initial timeout (`--timeout` or `[exec] timeout`) is also the idle timeout for CLI and Pi
-  RPC agent sessions; a source `timeout` write changes only shell `exec`.
+  RPC agent sessions; a source `timeout` write changes only `exec` and `shell`.
 - `:reset` restores the pre-loop CLI/`[exec]` defaults.
 
 ### Exit codes

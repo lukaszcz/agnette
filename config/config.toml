@@ -1,7 +1,7 @@
 # [run.<name>] keys apply by the real command name (never an alias): `memory`
-# and `swap` also limit AgL agent calls and sandboxed `exec` runs under that
-# same name, not only `agm run`. `alias` is read by `agm run` alone — it is
-# never applied to an AgL agent's or `exec`'s argv.
+# and `swap` also limit AgL agent calls and sandboxed `exec` and `shell`
+# commands under that same name, not only `agm run`. `alias` is read by
+# `agm run` alone — it is never applied to an AgL agent's or shell command's argv.
 
 [run.claude]
 alias = "claude --dangerously-skip-permissions"

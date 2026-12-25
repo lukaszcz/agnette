@@ -1,7 +1,7 @@
 """Host-effect handler collaborator for the AgL IR evaluator.
 
 ``EffectHandlers`` implements agent dispatch (``ask``, ``ask-request``) and
-``exec`` (shell execution + output parsing/retry).  It is driven by
+shell execution (``exec``, with output parsing/retry, and ``shell``).  It is driven by
 ``IrInterpreter`` via the narrow ``EffectCtx`` Protocol and must NOT import
 ``ir_interpreter`` (no cycle).
 """
@@ -1528,21 +1528,20 @@ class EffectHandlers:
         # Run shell once (raises on spawn error or timeout).
         stdout, stderr, returncode = self._run_exec_shell(invocation)
 
-        # 4. Non-zero exit raises ExecError (for text/typed execs)
         if returncode is not None and returncode != 0:
             self._raise_nonzero_exit_error(cmd, returncode, stdout, stderr)
 
-        # 5. Unit contract: successful output is deliberately discarded.
+        # Unit contract: successful output is deliberately discarded.
         if isinstance(contract, UnitContractRequest):
             return UNIT_VALUE
 
-        # 6. Text codec: return stdout directly
+        # Text codec: return stdout directly
         exit_code = returncode if returncode is not None else 0
         captured = self._decode_exec_stdout(cmd, exit_code, stdout)
         if isinstance(contract, TextContractRequest):
             return TextValue(captured)
 
-        # 7. Parse/retry loop for typed exec
+        # Parse/retry loop for typed exec
         effective_strict = self._effective_strict(output)
 
         last_raw: str | None = captured

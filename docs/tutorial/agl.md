@@ -80,8 +80,8 @@ needs quoting. `%!{expr}` inserts it as one quoted shell word, whatever it conta
 
 ```agl
 program def main(file: path) -> unit =
-  let report: text = exec $ uv run linkcheck %!{file}
-  print report
+  let report = shell $ uv run linkcheck %!{file}
+  print report.stdout
 ```
 
 ```bash
@@ -93,7 +93,7 @@ command would break on the space in this file name, and `agm exec` would warn be
 it:
 
 ```text
-report.agl:2:40-46: warning: This hole inserts its value into the shell command verbatim.
+report.agl:2:41-47: warning: This hole inserts its value into the shell command verbatim.
 Quote it with '%!{…}' ('%!${NAME}' for an environment variable), or mark a deliberate splice
 with 'shell-raw'. [unquoted-exec-hole]
 ```
