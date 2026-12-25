@@ -258,7 +258,7 @@ class AliasFlow:
                     value, widened, structure, slot, constraint, pin=pin, exact=exact, fill=fill
                 )
                 return
-            source = self._node(value, True, exact or exact_arguments(value), constraint, fill)
+            source = self._node(value, True, exact or exact_arguments(value), constraint)
             add = value.aliases if isinstance(value, InferenceVarType) else ()
             self._link(
                 source,
@@ -273,7 +273,7 @@ class AliasFlow:
             )
             return
         if isinstance(value, InferenceVarType):
-            target = self._node(slot, False, exact or exact_arguments(slot), constraint, fill)
+            target = self._node(slot, False, exact or exact_arguments(slot), constraint)
             target.param = takes
             self._link(
                 self._place(value),
@@ -352,7 +352,7 @@ class AliasFlow:
                 self._flow(a, b, constraint, pin=pin, exact=exact, fill=fill)
                 continue
             child = self._child(place, arguments.index(part), exact, False)
-            source = self._node(a, True, child.exact, constraint, fill)
+            source = self._node(a, True, child.exact, constraint)
             add = a.aliases if isinstance(a, InferenceVarType) else ()
             self._link(source, child, add, (), child.exact, pin, constraint, fill)
             if not fill and self._takes(value, index):
@@ -360,13 +360,8 @@ class AliasFlow:
                     self._take(a)
                 self._link(child, source, (), add, child.exact, pin, constraint, fill)
 
-    def _node(
-        self, typ: Type, as_value: bool, exact: bool, constraint: Constraint, fill: bool = False
-    ) -> _Place:
+    def _node(self, typ: Type, as_value: bool, exact: bool, constraint: Constraint) -> _Place:
         """The place of *typ*: a variable's own, else stated places for what it spells.
-
-        With *fill*, *typ* is a context only, and so is every link between its parts: whether
-        a hint names a slot's variable or a fresh one depends on the order of arguments.
 
         With *as_value*, *typ* flows somewhere, so what its variables hold leaves it
         through its places and what its parameters are passed reaches them; else *typ*
@@ -386,11 +381,11 @@ class AliasFlow:
                 if param and as_value:
                     self._take(part)
                 if out_of_variable:
-                    self._link(variable, child, part.aliases, (), inner, False, constraint, fill)
+                    self._link(variable, child, part.aliases, (), inner, False, constraint, False)
                 else:
-                    self._link(child, variable, (), part.aliases, inner, False, constraint, fill)
+                    self._link(child, variable, (), part.aliases, inner, False, constraint, False)
             else:
-                child = self._node(part, out_of_variable, inner, constraint, fill)
+                child = self._node(part, out_of_variable, inner, constraint)
             child.param = param
             place.children[index] = child
         if not as_value and any(child.param for child in place.children.values()):
