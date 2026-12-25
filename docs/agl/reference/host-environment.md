@@ -387,7 +387,8 @@ any other text for a `duration` offer nothing. A `path` or `duration` engine set
 alike.
 
 Where the candidates of a parameter's type come from an instance, its `completions` function
-runs while the command line is completed:
+runs while the command line is completed, loading only the companions of the instance's module
+and of what it imports:
 
 - Nothing typed on the command line is read: module bindings have their initial values, and
   `@param` values and engine settings their declared defaults. The environment and working

@@ -2,6 +2,7 @@
 
 :func:`complete_value` lowers the already checked program and runs the instance in a forked
 process, so that no program code, a companion's import included, runs in the caller's.
+Only the companions the instance can reach are imported.
 The child sees the program through a host interpreter (:mod:`~agnette.agl.host_interpreter`),
 with standard streams discarded, no controlling terminal and without the shell's completion
 variables. It and whatever
@@ -31,7 +32,7 @@ from agnette.core.std_streams import redirect_output
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from agnette.agl.ir.program import ExecutableProgram, HostOperand
+    from agnette.agl.ir.program import ExecutableProgram
     from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.matchcompile import MatchCompiledProgram
     from agnette.agl.pipeline import PreparedProgram
@@ -73,9 +74,7 @@ def complete_value(
     executable = driver.lower_selected(prepared, program, compiled=compiled)
     if executable is None:
         return []
-    complete = executable.host_evidence[key].complete
-    assert complete is not None
-    return _in_child(partial(_complete, driver, prepared, compiled, executable, complete, prefix))
+    return _in_child(partial(_complete, driver, prepared, compiled, executable, key, prefix))
 
 
 def _in_child(complete: "Callable[[], bytes]") -> list[str]:
@@ -111,7 +110,7 @@ def _complete(
     prepared: "PreparedProgram",
     compiled: "MatchCompiledProgram",
     executable: "ExecutableProgram",
-    complete: "HostOperand",
+    key: "HostParamKey",
     prefix: str,
 ) -> bytes:
     """Run the completion in the forked process it has to itself; return its candidates."""
@@ -123,7 +122,7 @@ def _complete(
         prepared,
         compiled.checked,
         executable,
-        complete,
+        key,
         prefix,
         process_environment=dict(os.environ),
     )

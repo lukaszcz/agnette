@@ -52,7 +52,7 @@ from agnette.agl.testing.labels import case_labels, labelling_field
 from agnette.agl.warning_policy import WarningOutcome, WarningPolicy, apply_program_policy
 from agnette.core.cleanup import notes_of
 from agnette.core.parse import DEFAULT_TEST_TIMEOUT
-from agnette.util.graph import reachable_nodes
+from agnette.util.graph import reachable_from, reachable_nodes
 from agnette.util.text import bounded, quoted_excerpt
 
 if TYPE_CHECKING:
@@ -68,7 +68,6 @@ if TYPE_CHECKING:
     from agnette.agl.ir.nodes import IrExpr
     from agnette.agl.ir.program import (
         ExecutableProgram,
-        HostOperand,
         IrTest,
         NominalDescriptor,
         SourceFile,
@@ -1620,16 +1619,24 @@ class PipelineDriver:
         prepared: PreparedProgram,
         checked: "CheckedProgram",
         executable: "ExecutableProgram",
-        complete: "HostOperand",
+        key: "HostParamKey",
         prefix: str,
         *,
         process_environment: "Mapping[str, str]",
     ) -> list[str]:
-        """Run the ``completions`` of *complete* for *prefix*, on *executable* in this process.
+        """Run the ``completions`` of *key*'s ``Complete`` for *prefix*, on *executable* in
+        this process.
 
-        It imports the companions, so a host that must not run program code calls it in a
-        process of its own. Raises if the program cannot be run or the completion fails.
+        It imports the companions of the modules those instances can reach through imports,
+        so a host that must not run program code calls it in a process of its own. Raises if
+        they cannot be wired or the completion fails.
         """
+        from agnette.agl.lower.program import completion_instances
+
+        complete = executable.host_evidence[key].complete
+        assert complete is not None and prepared.resolved is not None
+        adjacency = prepared.resolved.graph.adjacency
+        reachable = reachable_from(completion_instances(checked, key), adjacency.__getitem__)
         with self._open_host_interpreter(
             prepared,
             checked,
@@ -1637,6 +1644,7 @@ class PipelineDriver:
             use="completing a value",
             builtin_host_settings={},
             process_environment=process_environment,
+            module_ids=set(reachable),
         ) as host:
             return host.complete(complete, prefix)
 
@@ -1775,8 +1783,10 @@ class PipelineDriver:
         use: str,
         builtin_host_settings: "Mapping[str, Value]",
         process_environment: "Mapping[str, str] | None",
+        module_ids: "set[ModuleId] | None" = None,
     ) -> "Iterator[HostInterpreter]":
-        """Wire *executable*'s companions and open a host-call interpreter over it.
+        """Wire *executable*'s companions, or those of *module_ids* alone, and open a
+        host-call interpreter over it.
 
         Raises ``_HostUnavailableError`` if the program could not be run.
         """
@@ -1789,7 +1799,7 @@ class PipelineDriver:
             checked=checked,
             host_env=host_env,
             prepared=prepared,
-            module_ids=set(executable.modules),
+            module_ids=set(executable.modules) if module_ids is None else module_ids,
             descriptors=ValueDescriptors.from_program(executable),
             on_failure=_HostUnavailableError,
         )

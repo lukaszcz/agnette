@@ -114,6 +114,7 @@ def parse(raw: str, fmt: str) -> Decimal:
 
 
 __all__ = [
+    "candidates",
     "format",
     "format_iso",
     "monotonic",
@@ -121,7 +122,6 @@ __all__ = [
     "now_iso",
     "parse",
     "parse_iso",
-    "candidates",
     "read_duration",
     "sleep",
 ]

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._completion_helpers import complete_branch, shell_answers
 from tests._git_helpers import clone_local_remote, git_run, init_repo
 
@@ -138,3 +139,95 @@ def test_there_are_no_refs_without_git(tmp_path: Path) -> None:
     (tmp_path / "bin").mkdir()
 
     assert complete_branch(repo, _REF, environment={"PATH": str(tmp_path / "bin")}) == []
+
+
+_RAISING = 'raise RuntimeError("cannot be imported")\n'
+_EXTERN = "extern def f() -> int\n"
+_UNMET = (
+    '[package]\nname = "lib"\nversion = "1.0.0"\n'
+    '[python]\ndependencies = ["agnette-test-absent-distribution>=1"]\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("program", "files"),
+    [
+        pytest.param("prog.agl", {"prog.agl": _EXTERN + _PATH, "prog.py": _RAISING}, id="own"),
+        pytest.param(
+            "prog.agl",
+            {
+                "prog.agl": "import helper\n" + _PATH,
+                "helper.agl": _EXTERN,
+                "helper.py": _RAISING,
+            },
+            id="imported",
+        ),
+        pytest.param(
+            f"lib/{MODULE_TREE_DIRNAME}/prog.agl",
+            {
+                "lib/package.toml": _UNMET,
+                f"lib/{MODULE_TREE_DIRNAME}/prog.agl": _EXTERN + _PATH,
+                f"lib/{MODULE_TREE_DIRNAME}/prog.py": "def f() -> int:\n    return 1\n",
+            },
+            id="unmet-requirement",
+        ),
+    ],
+)
+def test_companions_the_instance_cannot_reach_do_not_matter(
+    tmp_path: Path, program: str, files: dict[str, str]
+) -> None:
+    found = shell_answers(
+        tmp_path,
+        [(["exec", program, "--branch"], "src/ap")],
+        files={**_TREE, **files},
+    )
+
+    assert found == [["src/api/", "src/app.py"]]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "prog.agl": """\
+record Branch
+  name: text
+
+extern def known() -> array[text]
+
+instance Complete[Branch]
+  def completions(prefix) = known()
+
+program def main(@arg-named branch: Branch = Branch("x")) -> unit = ()
+""",
+                "prog.py": "from agl import array\n\ndef known():\n    return array(['main'])\n",
+            },
+            id="of-the-program",
+        ),
+        pytest.param(
+            {
+                "prog.agl": "import branch::Branch\n"
+                + _EXTERN
+                + 'program def main(@arg-named branch: Branch = Branch("x")) -> unit = ()\n',
+                "prog.py": _RAISING,
+                "branch.agl": """\
+import names::known
+
+record Branch
+  name: text
+
+instance Complete[Branch]
+  def completions(prefix) = known()
+""",
+                "names.agl": "extern def known() -> array[text]\n",
+                "names.py": "from agl import array\n\ndef known():\n    return array(['main'])\n",
+            },
+            id="imported-by-its-module",
+        ),
+    ],
+)
+def test_an_instance_has_the_companions_it_can_reach(tmp_path: Path, files: dict[str, str]) -> None:
+    found = shell_answers(tmp_path, [(["exec", "prog.agl", "--branch"], "")], files=files)
+
+    assert found == [["main"]]

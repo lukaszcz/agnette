@@ -70,7 +70,7 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.type_schema import ExceptionFieldEncodes, build_param_decoder
 from agnette.agl.typecheck.env import CheckedModule, FunctionSignature
-from agnette.agl.typecheck.program import TypeLabeller, program_funcdefs
+from agnette.agl.typecheck.program import CheckedProgram, TypeLabeller, program_funcdefs
 from agnette.util.text import normalize_newlines
 
 __all__ = ["exception_shows", "lower_program"]
@@ -362,6 +362,21 @@ def _host_parameters(
         name = static_binding_name(binding.item)
         key = static_binding_key(module_id, binding.scope_path, name)
         yield key, binding.node_id, binding.item.span
+
+
+def completion_instances(checked: CheckedProgram, key: HostParamKey) -> Iterator[ModuleId]:
+    """Yield the modules declaring the instances that complete the host parameter *key*."""
+    owners = {
+        instance.decl_node_id: mid
+        for mid, cm in checked.modules.items()
+        for instance in cm.interface.instances
+    }
+    for mid, cm in checked.modules.items():
+        for param_key, node_id, _span in _host_parameters(mid, cm):
+            terms = cm.host_evidence.get(node_id)
+            if param_key == key and terms is not None and terms.complete is not None:
+                for decl in instance_decls((terms.complete.evidence,)):
+                    yield owners[decl]
 
 
 def _lower_host_evidence(
