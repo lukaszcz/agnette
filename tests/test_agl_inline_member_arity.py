@@ -82,6 +82,14 @@ def test_a_member_naming_itself_settles() -> None:
     assert _run(source) == "inner\n"
 
 
+def test_applied_owner_of_fieldless_member_does_not_capture_parameter() -> None:
+    resolve_and_check_inline_entry(
+        "enum E[T]\n  | Empty\n  | Value(value: T)\n"
+        "enum F[T]\n  | Item(value: E[T]::Empty)\n"
+        "let item: F::Item = Item(value = Empty)\n()"
+    )
+
+
 def test_a_member_that_keeps_a_parameter_still_requires_its_argument() -> None:
     source = "enum E[t]\n  | M(x: t)\n  | Q\nenum F\n  | A(v: E::M)\n  | B\n()"
 
