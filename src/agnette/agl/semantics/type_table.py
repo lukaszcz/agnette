@@ -75,6 +75,7 @@ import string
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from itertools import chain
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, assert_never, cast
 
@@ -835,6 +836,7 @@ class AliasDef:
 _GROWN_ALIAS = AliasRef("_", RESERVED_ID, (), NO_DECL_ID)
 #: Marks a type whose aliases with arguments were dropped; it is not spelled.
 _DROPPED_ALIAS = AliasRef("", RESERVED_ID, (), NO_DECL_ID)
+_MARKERS = (_GROWN_ALIAS, _DROPPED_ALIAS)
 
 #: Stands for a type argument nothing depends on, taking unboundedly many types: ``unit``,
 #: told apart from it by its alias.
@@ -856,7 +858,7 @@ def mentions_grown(typ: Type) -> bool:
     pending = [typ]
     while pending:
         node = pending.pop()
-        if any(ref in (_GROWN_ALIAS, _DROPPED_ALIAS) for ref in node.aliases):
+        if any(ref in _MARKERS for ref in node.aliases):
             return True
         pending.extend(type_children(node))
     return False
@@ -2940,8 +2942,9 @@ class TypeTable:
         depends on them, or in their aliases. Those parts are erased, so the types that the
         fields of canonical types reach are finitely many. Making arguments canonical never
         changes which instance applies: only aliases that the cycle writes in them are
-        dropped, and where an instance depends on one, or on an erased argument,
-        :class:`DependsOnGrown` is raised.
+        dropped, and :class:`DependsOnGrown` is raised where an instance that may match within
+        *typ* is written through a dropped alias, or through an alias of a part within which
+        anything is erased or dropped.
         """
         if not isinstance(typ, (RecordType, EnumType)):
             return typ
@@ -2950,29 +2953,36 @@ class TypeTable:
         params = self._defs[typ.decl_id].type_params
         relevant = self.relevant_params_by_decl()
 
+        # The results within which something is erased or dropped, by identity.
+        changed: dict[int, Type] = {id(GROWN): GROWN}
+
         def canonical(node: Type) -> Type:
+            through = {ref.decl_id for ref in node.aliases}
             if isinstance(node, (RecordType, EnumType)) and node.decl_id in growth.nominals:
                 kept = relevant[node.decl_id]
                 declared = self._defs[node.decl_id].type_params
                 args = tuple(
                     arg if name in kept else GROWN for name, arg in zip(declared, node.type_args)
                 )
-                if node.aliases and not kept.issuperset(declared):
-                    through = {ref.decl_id for ref in node.aliases}
-                    if (instance := self._instance_written_as(through)) is not None:
-                        raise DependsOnGrown(instance)
                 node = replace(node, type_args=args)
-            dropped = {ref.decl_id for ref in node.aliases if ref.decl_id in growth.aliases}
-            if dropped:
-                if (instance := self._instance_written_as(dropped)) is not None:
-                    raise DependsOnGrown(instance)
+            if not through.isdisjoint(growth.aliases):
                 kept_aliases = tuple(
                     ref
                     for ref in node.aliases
-                    if ref.decl_id not in dropped and ref != _DROPPED_ALIAS
+                    if ref.decl_id not in growth.aliases and ref != _DROPPED_ALIAS
                 )
                 # Outermost, where matching an instance head expands it away.
                 node = with_aliases(node, (_DROPPED_ALIAS, *kept_aliases))
+            parts = chain(type_children(node), *(ref.type_args for ref in node.aliases))
+            below = any(id(part) in changed for part in parts)
+            # Dropping an alias of a node leaves what its other aliases match unchanged.
+            affected = (
+                through if below or _GROWN_ALIAS in node.aliases else through & growth.aliases
+            )
+            if affected and (instance := self._instance_written_as(affected, typ)) is not None:
+                raise DependsOnGrown(instance)
+            if below or any(ref in _MARKERS for ref in node.aliases):
+                changed[id(node)] = node
             return node
 
         args = tuple(
@@ -2985,23 +2995,49 @@ class TypeTable:
         )
         return replace(typ, aliases=(), type_args=args)
 
-    def _instance_written_as(self, aliases: Collection[int]) -> InstanceDef | None:
+    def _instance_written_as(self, aliases: Collection[int], within: Type) -> InstanceDef | None:
         """Return an instance of ``Parse`` or ``Show`` whose head is written through one of
-        the alias declarations *aliases*, anywhere within it.
+        the alias declarations *aliases*, anywhere within it, and may match within *within*.
         """
+        written = (
+            instance
+            for kind in (BuiltinTrait.PARSE, BuiltinTrait.SHOW)
+            for instance in self.instances_of(RESERVED_TRAIT_IDS[kind])
+            if any(
+                ref.decl_id in aliases
+                for node in iter_distinct_types(instance.head.type_args[0], alias_args=True)
+                for ref in node.aliases
+            )
+        )
+        if (first := next(written, None)) is None:
+            return None
+        reached = self._constructors_within(within)
         return next(
             (
                 instance
-                for kind in (BuiltinTrait.PARSE, BuiltinTrait.SHOW)
-                for instance in self.instances_of(RESERVED_TRAIT_IDS[kind])
-                if any(
-                    ref.decl_id in aliases
-                    for node in iter_distinct_types(instance.head.type_args[0], alias_args=True)
-                    for ref in node.aliases
-                )
+                for instance in chain((first,), written)
+                if _head_constructor(instance.head.type_args[0]) in reached
             ),
             None,
         )
+
+    def _constructors_within(self, typ: Type) -> set[object]:
+        """The constructors of the types that *typ* and the fields of the declarations it
+        reaches are made of, and that of type variables.
+        """
+        from agnette.agl.semantics.analyses import field_templates
+
+        found: set[object] = {TypeVarType}
+        entered: set[DeclId] = set()
+        pending = [typ]
+        while pending:
+            for node in iter_distinct_types(pending.pop(), alias_args=True):
+                found.add(_head_constructor(node))
+                if isinstance(node, (RecordType, EnumType)) and node.decl_id not in entered:
+                    entered.add(node.decl_id)
+                    templates = field_templates(self._defs[node.decl_id], self._defs)
+                    pending.extend(template for _, template in templates)
+        return found
 
     def _growth_result(self) -> "Mapping[DeclId, Growth]":
         if self._growth is None:

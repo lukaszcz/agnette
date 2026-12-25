@@ -1763,6 +1763,74 @@ def test_a_growing_type_whose_instance_depends_on_what_grows_is_refused(source: 
     assert "unboundedly" in diagnostic.message
 
 
+_BELOW_AN_ALIAS = """\
+record Two[A]
+  s: text
+
+record Grow[T, U]
+  v: T
+  n: array[Grow[U, Ph[T]]]
+
+"""
+
+
+@pytest.mark.parametrize(
+    ("alias", "instance", "root"),
+    [
+        (
+            "Row = Two[Ph[int]]",
+            "[T] Parse[Two[T]]\n  def parse(source, origin) = Two(source)",
+            "Row",
+        ),
+        ("Row = array[Ph[int]]", "", "Row"),
+        ("Row = Option[Ph[int]]", "", "Row"),
+        ("Row[T] = array[Ph[T]]", "", "Row[int]"),
+    ],
+    ids=["record", "array", "enum", "generic_alias"],
+)
+@pytest.mark.parametrize("trait", ["Parse", "Show"])
+def test_an_erasure_below_an_alias_an_instance_is_written_through_is_refused(
+    alias: str, instance: str, root: str, trait: str
+) -> None:
+    head = "[T] Parse[Row[T]]" if "[T] =" in alias else " Parse[Row]"
+    body = "  def parse(source, origin) = raise ValueParseError(\n"
+    body += '    message = "", source-type = "", target-type = "", raw = source)'
+    if trait == "Show":
+        head, body = head.replace("Parse", "Show"), '  def show(self) = "row"'
+    declared = f"type {alias}\n\n" + (f"instance{instance}\n\n" if instance else "")
+    declared += f"instance{head}\n{body}\n\n"
+    source = declared + f'let _ = parse::[Grow[int, {root}]]("x")\n'
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+    result = run_inline_code(runtime, _ALIASED_ROOT + _BELOW_AN_ALIAS + source)
+
+    assert not result.ok
+    [diagnostic] = result.diagnostics
+    assert "unboundedly" in diagnostic.message
+
+
+def test_an_instance_on_a_type_a_growing_one_cannot_hold_does_not_refuse_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    body = """\
+record Money[T]
+  cur: text
+
+type Cash[T] = Money[Same[T]]
+
+instance[T] Parse[Cash[T]]
+  def parse(source, origin) = Money(source)
+
+record Grow[T]
+  v: T
+  n: array[Grow[Same[T]]]
+
+let read = parse::[Grow[int]]('{"v": 1, "n": [{"v": 2, "n": []}]}')
+print(read.n[0].v)"""
+
+    assert _run(_ALIASED_ROOT + body, capsys) == "2\n"
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -1804,8 +1872,44 @@ instance holding[T]{Show[T]}: Parse[Holder[T]]
 
 program def main(value: array[Holder[Deep[int]]]) -> unit = ()
 """,
+        # An instance whose body casts to its parameter's type.
+        """\
+record Deeper[T]
+  tag: text
+  inner: array[Deeper[array[T]]] = []
+
+instance[T] Parse[Deeper[T]]
+  def parse(source, origin) =
+    let none: Option[int] = None
+    let cast = none as Option[T]
+    Deeper(source)
+
+let _ = parse::[array[Deeper[int]]]("x")
+""",
+        # The same, through a helper function.
+        """\
+record Deeper[T]
+  tag: text
+  inner: array[Deeper[array[T]]] = []
+
+def absent[T]() -> Option[T] =
+  let none: Option[int] = None
+  none as Option[T]
+
+instance[T] Parse[Deeper[T]]
+  def parse(source, origin) =
+    let cast: Option[T] = absent()
+    Deeper(source)
+
+let _ = parse::[array[Deeper[int]]]("x")
+""",
     ],
-    ids=["beside_an_unmatched_instance", "host_parameter_needing_show"],
+    ids=[
+        "beside_an_unmatched_instance",
+        "host_parameter_needing_show",
+        "cast_to_a_growing_parameter",
+        "cast_in_a_helper",
+    ],
 )
 def test_a_reading_needing_evidence_without_end_is_refused(source: str) -> None:
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)

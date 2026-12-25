@@ -51,7 +51,6 @@ from collections.abc import (
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import chain
-from typing import cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.parse_plans import ParseNode
@@ -1006,9 +1005,10 @@ class _Group:
 
     def _describe_need(self, need: ImpliedEv) -> str:
         """What the hidden entry *need* asks for, as messages name it."""
-        # A type term is needed only beside a trait of the same variable, which is listed first.
-        kind = cast(BuiltinTrait, need.kind)
-        return f"'{self._table.builtin_trait(kind, (TypeVarType(need.type_var),))!r}'"
+        if isinstance(need.kind, TypeNeed):
+            return f"the run-time type of '{need.type_var}'"
+        goal = self._table.builtin_trait(need.kind, (TypeVarType(need.type_var),))
+        return f"'{goal!r}'"
 
     def _parse_structure(self, typ: Type) -> ParseStructure:
         """The structure of *typ*'s derived reading: a slot is a type that a ``Parse`` given
