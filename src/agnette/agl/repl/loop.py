@@ -189,7 +189,8 @@ def run_repl_loop(
         if not has_runnable_statements(lexed):
             continue
 
-        result = session.eval_entry(entry, lexed=lexed)
+        with session.entry_echo(echo=ctx.echo, echo_unit=ctx.echo_unit):
+            result = session.eval_entry(entry, lexed=lexed)
         rendered = render_mod.render_entry_result(result, echo=ctx.echo, echo_unit=ctx.echo_unit)
         if rendered is not None:
             writer(rendered)

@@ -93,14 +93,19 @@ def format_typed_value(
     return f"{prefix} {type_text} = {rendered}"
 
 
-def _is_unit_entry(result: "EntryResult") -> bool:
-    """Whether *result*'s checked type is ``unit`` — an entry that echoes nothing.
-
-    Decided from the entry's checked static type, never from a value-carried flag.
-    """
+def should_echo(kind: str, value_type: "Type | None", *, echo: bool, echo_unit: bool) -> bool:
+    """Whether an entry is eligible for echo under the front end's settings."""
     from agnette.agl.semantics.types import UnitType
 
-    return result.kind in ("expression", "binding") and isinstance(result.value_type, UnitType)
+    return (
+        echo
+        and kind != "statement"
+        and (
+            echo_unit
+            or kind not in ("expression", "binding")
+            or not isinstance(value_type, UnitType)
+        )
+    )
 
 
 def render_entry_result(
@@ -114,8 +119,7 @@ def render_entry_result(
     *echo* mirrors the session echo setting: when off, successful entries
     produce no echo line (errors and warnings are always reported regardless).
     A ``unit``-typed expression or binding never echoes (see
-    :func:`_is_unit_entry`), unless *echo_unit* is set — the single place that
-    decision is gated.
+    :func:`should_echo`), unless *echo_unit* is set.
     """
     lines: list[str] = []
 
@@ -130,7 +134,7 @@ def render_entry_result(
             lines.append(f"Installed before failure: {', '.join(result.installed)}")
         return "\n".join(lines) if lines else None
 
-    if echo and (echo_unit or not _is_unit_entry(result)):
+    if should_echo(result.kind, result.value_type, echo=echo, echo_unit=echo_unit):
         echo_line = _render_echo(result)
         if echo_line is not None:
             lines.append(echo_line)

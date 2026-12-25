@@ -251,7 +251,8 @@ def _handle_load(arg: str, ctx: MetaContext) -> MetaOutcome:
     if not arg:
         return MetaOutcome(text="usage: :load FILE")
     try:
-        results = ctx.session.load_file(Path(arg))
+        with ctx.session.entry_echo(echo=ctx.echo, echo_unit=ctx.echo_unit):
+            results = ctx.session.load_file(Path(arg))
     except UnicodeDecodeError:
         return MetaOutcome(text=f"error: cannot read {arg}: file is not valid UTF-8 text")
     except OSError as exc:

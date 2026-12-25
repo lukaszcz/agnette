@@ -1100,8 +1100,15 @@ class EntryPipeline:
         with self._ctx.spelling_superseded_apart():
             value_type_display = None if value_type is None else repr(value_type)
         quote_strings = self._ctx._quote_strings_for_entry(orig_program)
+        from agnette.agl.repl.render import should_echo
+
+        echo, echo_unit = self._ctx._entry_echo
         shown = None
-        if value is not None and value_type is not None:
+        if (
+            value is not None
+            and value_type is not None
+            and should_echo(kind, value_type, echo=echo, echo_unit=echo_unit)
+        ):
             shown = self._ctx.shown_value(
                 value,
                 value_type,

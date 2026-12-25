@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from threading import Lock
 from typing import TYPE_CHECKING, NamedTuple, cast
@@ -633,6 +633,7 @@ class ReplSession:
         # session is one module, so each entry declares them too.
         self._accumulated_infix: dict[str, Fixity] = {}
         self._entry_pipeline = EntryPipeline(self)
+        self._entry_echo = (True, True)
 
     # ------------------------------------------------------------------
     # Module roots
@@ -980,6 +981,16 @@ class ReplSession:
         source = self._begin_entry(origin)
         result = self._eval_entry(text, check_only=check_only, source=source, lexed=lexed)
         return relocate(result, self._place, unplaced=REPL_LABEL)
+
+    @contextmanager
+    def entry_echo(self, *, echo: bool, echo_unit: bool) -> Iterator[None]:
+        """Apply the front end's echo policy while evaluating entries."""
+        previous = self._entry_echo
+        self._entry_echo = (echo, echo_unit)
+        try:
+            yield
+        finally:
+            self._entry_echo = previous
 
     def spelling_superseded_apart(self) -> AbstractContextManager[None]:
         """Spell the session's superseded declarations apart in the diagnostics and displays inside.
