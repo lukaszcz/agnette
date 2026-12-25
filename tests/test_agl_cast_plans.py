@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import pytest
 
 from agnette.agl import artifact_serialization
-from agnette.agl.ir import type_terms
+from agnette.agl.ir import cast_plans, type_terms
 from agnette.agl.ir.cast_plans import CastAction, CastPlan, cast_plan, is_decodable
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.type_terms import (
@@ -48,6 +48,9 @@ record P
   x: int
 record VP
   var x: int
+record Pair[A, B]
+  a: A
+  b: B
 record Box[T]
   v: T
 record Ph[T]
@@ -105,6 +108,7 @@ _TYPES = (
     "P",
     "VP",
     "Box[int]",
+    "Pair[int, int]",
     "Box[text]",
     "Box[int -> int]",
     "Ph[int]",
@@ -182,6 +186,28 @@ def test_json_cast_checks_shared_type_terms_once(
 
     monkeypatch.setattr(type_terms, "term_children", counted)
     assert cast_plan(term, matrix.term("json"), matrix.builder().world).action is CastAction.NONE
+    assert visits < 100
+
+
+def test_json_cast_checks_shared_nominal_properties_once(
+    matrix: _Matrix, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    term = matrix.term("int")
+    pair = matrix.nominal("Pair[int, int]")
+    for _ in range(12):
+        term = NominalTerm(pair, (term, term))
+    visits = 0
+    original = cast_plans._nominal_has
+
+    def counted(*args: object, **kwargs: object) -> bool:
+        nonlocal visits
+        visits += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(cast_plans, "_nominal_has", counted)
+    builder = matrix.builder()
+    builder.term(matrix.types["Pair[int, int]"])
+    assert cast_plan(term, matrix.term("json"), builder.world).action is CastAction.ENCODE
     assert visits < 100
 
 

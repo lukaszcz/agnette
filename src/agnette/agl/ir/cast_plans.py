@@ -151,25 +151,45 @@ def is_decodable(term: TypeTerm, world: NominalWorld) -> bool:
 
 def _has(term: TypeTerm, world: NominalWorld, flag: Callable[[NominalFacts], bool]) -> bool:
     """Whether *term* has the data property whose declaration flag *flag* reads."""
-    match term:
-        case ScalarTerm():
-            return True
-        case ArrayTerm(elem=elem):
-            return _has(elem, world, flag)
-        case DictTerm(key=key, value=value):
-            return _is_hashable(key, world) and _has(key, world, flag) and _has(value, world, flag)
-        case NominalTerm():
-            return _nominal_has(term, world, flag, lambda arg: _has(arg, world, flag))
-        case _:
-            return False
+    return _PropertyWalk(world, flag).has(term)
 
 
-def _is_hashable(term: TypeTerm, world: NominalWorld) -> bool:
-    if isinstance(term, ScalarTerm):
-        return True
-    return isinstance(term, NominalTerm) and _nominal_has(
-        term, world, lambda facts: facts.hashable, lambda arg: _is_hashable(arg, world)
-    )
+class _PropertyWalk:
+    """Check shared type subterms once per property."""
+
+    def __init__(self, world: NominalWorld, flag: Callable[[NominalFacts], bool]) -> None:
+        self.world = world
+        self.flag = flag
+        self.data: dict[int, bool] = {}
+        self.keys: dict[int, bool] = {}
+
+    def has(self, term: TypeTerm) -> bool:
+        key = id(term)
+        if key not in self.data:
+            match term:
+                case ScalarTerm():
+                    result = True
+                case ArrayTerm(elem=elem):
+                    result = self.has(elem)
+                case DictTerm(key=k, value=value):
+                    result = self.hashable(k) and self.has(k) and self.has(value)
+                case NominalTerm():
+                    result = _nominal_has(term, self.world, self.flag, self.has, self.hashable)
+                case _:
+                    result = False
+            self.data[key] = result
+        return self.data[key]
+
+    def hashable(self, term: TypeTerm) -> bool:
+        key = id(term)
+        if key not in self.keys:
+            self.keys[key] = isinstance(term, ScalarTerm) or (
+                isinstance(term, NominalTerm)
+                and _nominal_has(
+                    term, self.world, lambda facts: facts.hashable, self.hashable, self.hashable
+                )
+            )
+        return self.keys[key]
 
 
 def _nominal_has(
@@ -177,10 +197,11 @@ def _nominal_has(
     world: NominalWorld,
     flag: Callable[[NominalFacts], bool],
     arg_has: Callable[[TypeTerm], bool],
+    hashable: Callable[[TypeTerm], bool],
 ) -> bool:
     shape, facts = world.shapes[term.nominal], world.facts[term.nominal]
     return (
         flag(facts)
         and all(arg_has(term.args[i]) for i in shape.relevant)
-        and all(_is_hashable(term.args[i], world) for i in facts.key_params)
+        and all(hashable(term.args[i]) for i in facts.key_params)
     )
