@@ -111,7 +111,6 @@ class AliasFlow:
         self._places: list[_Place] = []
         self._edges: dict[tuple[_Place, _Place, object, object], _Edge] = {}
         self._pending: list[_Edge] = []
-        self._draining = False
         # Variables standing for the joined arguments of an alias, and those left to solve.
         self._joins: set[InferenceVarType] = set()
         self._phantoms: list[tuple[Type, InferenceVarType, Constraint]] = []
@@ -134,6 +133,7 @@ class AliasFlow:
         """
         self._filling = fill
         self._flow(value, slot, constraint, pin=pin, exact=False)
+        self._filling = False
         self._drain()
 
     def _flow(
@@ -207,8 +207,6 @@ class AliasFlow:
         """Let the type *value* flow into *place*."""
         if isinstance(value, InferenceVarType):
             self._link(self._place(value), place, value.aliases, strip, exact, pin, constraint)
-            return
-        if isinstance(value, BottomType):
             return
         inner = exact or exact_arguments(value)
         if self._filling and not (exact or place.exact):
@@ -311,14 +309,8 @@ class AliasFlow:
         self._pending.append(edge)
 
     def _drain(self) -> None:
-        if self._draining:
-            return
-        self._draining = True
-        try:
-            while self._pending:
-                self._push(self._pending.pop())
-        finally:
-            self._draining = False
+        while self._pending:
+            self._push(self._pending.pop())
 
     def _push(self, edge: _Edge) -> None:
         source = edge.source

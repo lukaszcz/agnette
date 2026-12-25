@@ -36,6 +36,7 @@ def pk[T](a: T, b: T) -> T = a
 def wrap[V](x: V) -> Tr[V] = raise Abort(message = "")
 def mk[V]() -> Tr[V] = raise Abort(message = "")
 def mktag[V]() -> Tag[V] = "x"
+def getv[V](t: Tr[V]) -> V = raise Abort(message = "")
 def mkbox[V]() -> Box[V] = raise Abort(message = "")
 def read[T](c: Nm[T]) -> T = raise Abort(message = "")
 """
@@ -121,6 +122,19 @@ def _values(*arguments: str) -> tuple[tuple[str, str], ...]:
         pytest.param("U", (("Nm[U]", "gid(np)"), ("U", "r")), None, id="c-stated-through-call"),
         pytest.param("U", (("U", "r"), ("U", "read(np)")), "text", id="c-result-of-exact"),
         pytest.param("U", (("U", "np"), ("U", "nt")), None, id="c-same"),
+        pytest.param("U", _values("check(ip)", "check(ip)"), "Checked[Id[P]]", id="same-chain"),
+        pytest.param(
+            "Tr[U]",
+            (("Tr[U]", "wrap(tp)"), ("Tr[U]", "getv(wrap(tp))")),
+            None,
+            id="stated-inside-unstated",
+        ),
+        pytest.param(
+            "Box[U]",
+            (("array[Tr[U]]", "[pk(tpp, tpp), tr]"), ("Box[U]", "br")),
+            None,
+            id="stated-elements",
+        ),
         pytest.param(
             "Box[U]",
             (("U", "(if true => gid(t) | else => gid(p))"), ("Tr[U]", "tr")),
@@ -143,6 +157,7 @@ def test_every_argument_order_types_a_call_alike(
 @pytest.mark.parametrize(
     ("result", "arguments", "expected"),
     [
+        pytest.param("U", (("U", "tag-n"), ("U", "mktag()")), "Tag[int]", id="phantom-argument"),
         pytest.param("U", _values("wrap(p)", "wrap(r)"), "Tr[text]", id="siblings"),
         pytest.param("U", _values("wrap(p)", "wrap(t)", "mk()"), "Tr[text]", id="unknown"),
         pytest.param("U", _values("wrap(p)", "tt"), "Tr[text]", id="converts-to-stated"),
@@ -175,6 +190,10 @@ def test_calls_with_no_let_form_and_results_that_state_nothing(
         pytest.param("[tp, tt]", None, id="stated-disagree"),
         pytest.param("if true => wrap(p) | else => wrap(r)", "Tr[text]", id="branches"),
         pytest.param("if true => tp | else => tt", None, id="stated-branches"),
+        pytest.param(
+            "if true => read(gid(np)) | else => r", "text", id="result-of-a-trait-argument"
+        ),
+        pytest.param("if true => gid(tp) | else => tt", None, id="stated-through-calls"),
     ],
 )
 def test_every_element_order_types_a_common_type_alike(

@@ -282,7 +282,7 @@ class InferenceEngine:
         if self._aliases is None and not (
             has_aliases(slot) or _has_exact_arguments(self.structure(slot))
         ):
-            return slot
+            return self.structure(slot)
         return self._activate().expectation(slot, self.fresh, keep_params=keep_params)
 
     def _relate(

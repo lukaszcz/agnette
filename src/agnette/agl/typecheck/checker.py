@@ -8789,7 +8789,11 @@ class _Checker:
     def _flowing(self, expr: Expr, typ: Type) -> Type:
         """The type *expr* flows as: still linked to the variables its own types came from."""
         region = self._inference_region
-        return typ if region is None else region.node_types.get(expr.node_id, typ)
+        if region is None:
+            return typ
+        raw = region.node_types.get(expr.node_id, typ)
+        # A value widened into its context no longer has the type its own parts give.
+        return raw if self._active_inference_engine().zonk(raw) == typ else typ
 
     def _unify_branch_types(
         self,
