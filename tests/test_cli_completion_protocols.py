@@ -55,7 +55,10 @@ def _option_main() -> None:
         pass
 
     @app.command()
-    def run(mode: str = typer.Option("", "--mode", "-m", autocompletion=lambda: ["blue"])) -> None:
+    def run(
+        mode: str = typer.Option("", "--mode", "-m", autocompletion=lambda: ["blue", "-xyz"]),
+        word: str = typer.Argument("", autocompletion=lambda: ["-x=on"]),
+    ) -> None:
         pass
 
     get_command(app).main(prog_name="agm")
@@ -377,6 +380,20 @@ def test_bash_offers_attached_directories_and_leaves_a_home_prefix_bare(
 def test_short_option_equals_does_not_offer_invalid_value(complete: Complete) -> None:
     variables = {**_zsh("agm run -m=blu"), "_TYPER_COMPLETE_FISH_ACTION": "get-args"}
     assert complete("fish", variables, _option_main) == ""
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [("agm run --mode -x", "-xyz"), ("agm run -- -x=", "-x=on")],
+)
+def test_dash_prefixed_values_are_completed(complete: Complete, line: str, expected: str) -> None:
+    variables = {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"}
+    assert complete("fish", variables, _option_main) == expected
+    assert [
+        _described(spec)[0]
+        for group in _zsh_arrays(complete("zsh", _zsh(line), _option_main))
+        for spec in group
+    ] == [expected]
 
 
 def test_fish_receives_one_line_per_candidate(complete: Complete) -> None:

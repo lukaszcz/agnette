@@ -22,6 +22,7 @@ from typer import _completion_shared
 from typer._click.shell_completion import (
     CompletionItem,
     ShellComplete,
+    _is_incomplete_option,
     _resolve_context,
     _resolve_incomplete,
     add_completion_class,
@@ -138,26 +139,36 @@ def _attached_prefix(incomplete: str) -> str:
 
 def _word_completions(
     shell: ShellComplete, args: list[str], incomplete: str, unusable: str = ""
-) -> list[CompletionItem]:
-    """Return the items completing the word *incomplete*, each value being a whole word.
+) -> tuple[list[CompletionItem], str]:
+    """Return the items completing *incomplete* and the attached option prefix.
 
     Items holding a character of *unusable*, or one no command line can carry, are
     dropped.
     """
     words = list(args)
     ctx = _resolve_context(shell.cli, shell.ctx_args, shell.prog_name, words)
-    prefix = _attached_prefix(incomplete)
+    pending = next(
+        (
+            param
+            for param in ctx.command.get_params(ctx)
+            if _is_incomplete_option(ctx, words, param)
+        ),
+        None,
+    )
+    prefix = _attached_prefix(incomplete) if not pending and "--" not in words else ""
     # Short options consume the equals sign as part of their value.
-    if prefix and len(prefix) == 3 and prefix.startswith("-") and not prefix.startswith("--"):
-        return []
-    # Resolve the option before its value: Click treats a value starting with '-' as
-    # another option even when it is attached with '='.
-    target, value = _resolve_incomplete(ctx, words, prefix if prefix else incomplete)
-    if prefix:
-        value = incomplete[len(prefix) :]
+    if prefix and len(prefix) == 3 and not prefix.startswith("--"):
+        return [], prefix
+    # Resolve the option before its value, including values starting with '-'.
+    if pending:
+        target, value = pending, incomplete
+    else:
+        target, value = _resolve_incomplete(ctx, words, prefix if prefix else incomplete)
+        if prefix:
+            value = incomplete[len(prefix) :]
     # Only an option takes an attached value.
     if prefix and not isinstance(target, TyperOption):
-        return []
+        return [], prefix
     unusable += "\0"
     return [
         CompletionItem(word, help=item.help)
@@ -165,7 +176,7 @@ def _word_completions(
         if (word := f"{prefix}{item.value}")
         and surrogate_index(word) is None
         and not any(char in word for char in unusable)
-    ]
+    ], prefix
 
 
 def _is_directory(word: str) -> bool:
@@ -307,7 +318,7 @@ class SafeBashComplete(BashComplete):
                 return f"{before}{text}{after}"
             return text
 
-        items = _word_completions(self, args, incomplete)
+        items, _prefix = _word_completions(self, args, incomplete)
         return "\n".join(inserted(item.value) for item in items if item.value.startswith(kept))
 
 
@@ -317,8 +328,7 @@ class SafeZshComplete(ZshComplete):
 
     def complete(self) -> str:
         args, incomplete = self.get_completion_args()
-        items = _word_completions(self, args, incomplete)
-        prefix = _attached_prefix(incomplete)
+        items, prefix = _word_completions(self, args, incomplete)
         # What compsys keeps of the word, so that it matches and quotes only the rest.
         steps = ["compset -P '[^=]#='"] if prefix else []
         if not items:
@@ -357,7 +367,8 @@ class SafeFishComplete(FishComplete):
 
     def get_completions(self, args: list[str], incomplete: str) -> list[CompletionItem]:
         # One line per candidate, a tab before its help; fish does the quoting.
-        return _word_completions(self, args, incomplete, unusable="\n\r\t\x1b")
+        items, _prefix = _word_completions(self, args, incomplete, unusable="\n\r\t\x1b")
+        return items
 
     def format_completion(self, item: CompletionItem) -> str:
         return f"{item.value}\t{_plain_help(item.help)}" if item.help else f"{item.value}"
@@ -369,7 +380,7 @@ class SafePowerShellComplete(PowerShellComplete):
         return args, incomplete[1:] if incomplete.startswith(("'", '"')) else incomplete
 
     def get_completions(self, args: list[str], incomplete: str) -> list[CompletionItem]:
-        items = _word_completions(self, args, incomplete, unusable="\n\r\x1b")
+        items, _prefix = _word_completions(self, args, incomplete, unusable="\n\r\x1b")
         # ``:::`` separates the fields of a line.
         return [item for item in items if ":::" not in item.value]
 
