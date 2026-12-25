@@ -883,6 +883,10 @@ scope GitInternals
     let args = ["config", config-level(level)].concat(flags).concat(["--end-of-options"])
     let _ = run(repo, args.concat(operands))
 
+  @extern-name("ref_names")
+  @doc("List UTF-8 ref names produced by git with `args` in `repo`.")
+  extern def raw-ref-names(repo: path, args: array[text]) -> array[ref]
+
   @doc("""
     `HEAD`, then the local branches, remote-tracking branches and tags of the repository of
     `repo`, each in its short unambiguous form; empty if git cannot list them.
@@ -894,11 +898,7 @@ scope GitInternals
       "%(else)%(refname:short)%(end)"
     let args = ["-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--format=%{format}",
                 "refs/heads", "refs/remotes", "refs/tags"]
-    let res = attempt(repo, args)
-    if res.exit-code == 0 =>
-      ["HEAD"].concat(res.stdout.lines().select(fn(name: text) => name != ""))
-    else =>
-      []
+    raw-ref-names(repo, args)
 end GitInternals
 
 @doc("""

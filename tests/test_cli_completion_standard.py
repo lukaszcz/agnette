@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,19 @@ def test_a_ref_completes_head_branches_and_tags(tmp_path: Path) -> None:
     repo = _repository_with_every_ref(tmp_path)
 
     assert complete_branch(repo, _REF) == _REFS
+
+
+@pytest.mark.skipif(os.name == "nt", reason="non-UTF-8 ref names require POSIX byte arguments")
+def test_ref_completion_omits_invalid_utf8_without_losing_valid_refs(tmp_path: Path) -> None:
+    repo = _repository_with_every_ref(tmp_path)
+    subprocess.run(
+        [b"git", b"-C", os.fsencode(repo), b"update-ref", b"refs/heads/bad-\xff", b"HEAD"],
+        check=True,
+    )
+    git_run(repo, ["branch", "valid-\ufffd"], dict(os.environ))
+    git_run(repo, ["pack-refs", "--all"], dict(os.environ))
+
+    assert complete_branch(repo, _REF) == [*_REFS[:4], "valid-\ufffd", *_REFS[4:]]
 
 
 def test_an_optional_ref_completes_alike(tmp_path: Path) -> None:
