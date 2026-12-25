@@ -953,6 +953,7 @@ class AliasFlow:
         if (
             hidden is not None
             and hidden.hides
+            and not (place is not None and place.written)
             and not (
                 children or isinstance(result, (DecimalType, JsonType, EnumType, ExceptionType))
             )
@@ -1010,56 +1011,42 @@ class AliasFlow:
     ) -> Chain:
         """*chain* with its arguments read, without entries mentioning a place in *reading*.
 
-        An entry applied to variables only keeps them, read by :meth:`_read_within`.
+        Entries applied to such variables only, with others below, apply to what those
+        make of each: in ``start(twice, use-name)`` the chain of ``T`` is ``Checked[V]``
+        ``Checked[T]`` ``Name``, and its inner ``T`` is what follows, ``Name``.
 
         That ends the reading of every graph: in ``U -> Tag[U]`` the alias of ``U`` may
         mention ``U``. A variable merely equal to one being read is read like any other: in
         ``[res, res]`` the position of the elements' result is not the place of ``V``.
         """
         read: list[AliasRef] = []
-        for ref in chain:
+        for index, ref in enumerate(chain):
             if not ref.type_args:
                 read.append(ref)
                 continue
             if reading and any(self._mentions(reading, argument) for argument in ref.type_args):
                 self._dropped += 1
+                rest = chain[index + 1 :]
                 variables = [a for a in ref.type_args if isinstance(a, InferenceVarType)]
-                if len(variables) != len(ref.type_args):
+                if not rest or len(variables) != len(ref.type_args):
                     continue
-                args = tuple(self._read_within(v, reading, hidden) for v in variables)
+                below = self._read_chain(rest, reading, hidden)
+                args = tuple(
+                    prepend_aliases(self._engine.structure(v), below)
+                    if self._mentions(reading, v)
+                    else self._read_type(v, reading, hidden)
+                    for v in variables
+                )
             else:
                 args = tuple(self._read_type(arg, reading, hidden) for arg in ref.type_args)
             read.append(replace(ref, type_args=args))
         return tuple(read)
 
-    def _read_within(
-        self, variable: InferenceVarType, reading: frozenset[_Place], hidden: _Hidden | None
-    ) -> Type:
-        """:meth:`_read_type` of *variable*, the argument of an alias in its own chain.
-
-        In ``start(twice, use-name)`` the chain of ``T`` is ``Checked[V]`` ``Checked[T]``
-        ``Name``, and its inner ``T`` is what follows: ``Name``.
-        """
-        place = self._variables.get(with_aliases(variable, ()))
-        if place is None or place not in reading:
-            return self._read_type(variable, reading, hidden)
-        chain = tuple(
-            ref
-            for ref in self._filled(place, set()) or ()
-            if not any(self._mentions(reading, arg) for arg in ref.type_args)
-        )
-        return prepend_aliases(
-            self._engine.structure(variable), self._read_chain(chain, reading, hidden)
-        )
-
     def _mentions(self, places: frozenset[_Place], typ: Type) -> bool:
         """Whether *typ* is spelled with a variable whose place is one of *places*."""
         if isinstance(typ, InferenceVarType):
-            if self._variables.get(with_aliases(typ, ())) in places:
-                return True
-        elif any(self._mentions(places, child) for child in type_children(typ)):
-            return True
-        return any(self._mentions(places, a) for ref in typ.aliases for a in ref.type_args)
+            return self._variables.get(with_aliases(typ, ())) in places
+        return any(self._mentions(places, child) for child in type_children(typ))
 
 
 def _variables_of(typ: Type) -> Iterator[InferenceVarType]:
