@@ -409,6 +409,29 @@ def test_dash_prefixed_values_are_completed(complete: Complete, line: str, expec
     ] == [expected]
 
 
+@pytest.mark.parametrize("host_options", ["", "--no-stdlib "])
+def test_option_completion_reads_program_once(
+    complete: Complete, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host_options: str
+) -> None:
+    from agnette.core import fs
+
+    program = tmp_path / "program.agl"
+    program.write_text("program def main(@arg-named mode: text) -> unit = ()\n")
+    read_text = fs.read_text
+    reads = 0
+
+    def counted(path: Path) -> str:
+        nonlocal reads
+        if path == program:
+            reads += 1
+        return read_text(path)
+
+    monkeypatch.setattr(fs, "read_text", counted)
+    output = complete("zsh", _zsh(f"agm exec {host_options}{program} --mo"))
+    assert "--mode" in output
+    assert reads == 1
+
+
 def test_double_dash_preserves_positional_value_with_equals(complete: Complete) -> None:
     line = "agm run -- --foo=ba"
     variables = {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"}

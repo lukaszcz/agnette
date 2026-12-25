@@ -148,13 +148,17 @@ def _word_completions(
     """
     words = list(args)
     ctx = _resolve_context(shell.cli, shell.ctx_args, shell.prog_name, words)
-    pending = next(
-        (
-            param
-            for param in ctx.command.get_params(ctx)
-            if _is_incomplete_option(ctx, words, param)
-        ),
-        None,
+    pending = (
+        next(
+            (
+                param
+                for param in ctx.command.get_params(ctx)
+                if _is_incomplete_option(ctx, words, param)
+            ),
+            None,
+        )
+        if any(word.startswith("-") and word != "--" for word in words)
+        else None
     )
     prefix = _attached_prefix(incomplete) if not pending and "--" not in words else ""
     # Short options consume the equals sign as part of their value.

@@ -767,6 +767,7 @@ def _positional_candidates(
 
 
 _EXEC_PROGRAM_META_KEY = "exec_completion_program"
+_EXEC_SELECTION_META_KEY = "exec_completion_selection"
 
 
 def _exec_discovery(params: dict[str, object]) -> ExecProgramDiscovery:
@@ -789,6 +790,12 @@ def _exec_selection_inputs(ctx: click.Context) -> tuple[ExecProgramDiscovery, Ex
     """Return one discovery for ``agm exec``'s parsed options and the tail split it settles."""
     from agnette.agm.cli_support.program_options import split_exec_tail
 
+    meta = cast(_ContextWithMetadata, ctx).meta
+    cached = cast(
+        "tuple[ExecProgramDiscovery, ExecTail] | None", meta.get(_EXEC_SELECTION_META_KEY)
+    )
+    if cached is not None:
+        return cached
     params = cast(dict[str, object], ctx.params)
     raw_code = params.get("code")
     # One discovery for this completion: the FILE derivation below may
@@ -804,6 +811,7 @@ def _exec_selection_inputs(ctx: click.Context) -> tuple[ExecProgramDiscovery, Ex
             None if isinstance(raw_code, str) else discovery.command_for_file
         ),
     )
+    meta[_EXEC_SELECTION_META_KEY] = (discovery, tail)
     return discovery, tail
 
 
