@@ -56,6 +56,7 @@ from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID
 from agnette.agl.pipeline import RunError, RunResult
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.request import AgentCancelled
+from agnette.core.process import TerminationInterrupt
 from agnette.agl.semantics.values import (
     IntValue,
     TextValue,
@@ -1191,6 +1192,13 @@ def test_a_finally_raise_replaces_a_pending_return(tmp_path: Path) -> None:
     )
     _, outcome = _run_finally(tmp_path, body)
     assert _uncaught(outcome).fields["message"] == "fin"
+
+
+def test_agent_ask_propagates_termination_interrupt(tmp_path: Path) -> None:
+    _, outcome = _run_finally(
+        tmp_path, 'let _ = ask """x"""\n', agent=RaisingAgent(TerminationInterrupt())
+    )
+    assert type(outcome) is TerminationInterrupt
 
 
 _TERMINATIONS: list[tuple[str, type[BaseException], AgentFn | None]] = [

@@ -120,7 +120,7 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.core.process import CapturedOutput, ProcessCaptureResult
+from agnette.core.process import CapturedOutput, ProcessCaptureResult, TerminationInterrupt
 from agnette.sandbox.backend import SANDBOX_PREPARATION_ERRORS
 from agnette.sandbox.profile import profile_name_for_shell
 from agnette.sandbox.request import (
@@ -900,6 +900,8 @@ class EffectHandlers:
             self._raise_agent_call_error(agent_value, _agent_call_host_error(error))
         except SessionHostError as error:
             self._session_error(error)
+        except TerminationInterrupt:
+            raise
         except KeyboardInterrupt as error:
             self._ctx._trace.agent_response(
                 ok=False,
