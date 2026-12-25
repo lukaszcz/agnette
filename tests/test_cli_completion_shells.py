@@ -133,6 +133,22 @@ def test_attached_value_starting_with_dash_is_completed(
         assert shell.words(line)[-1] == "--branch=-draft", line
 
 
+def test_bash_completion_does_not_insert_partial_quoting(
+    tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    typed = "agm config cp "
+    for file in ("report*one", "report?two"):
+        (work / file).touch()
+    with CompletionShell("bash", tmp_path, work, env) as shell:
+        line = shell.tab(f"{typed}rep")
+        assert shell.words(line)[-1] == "report"
+        line = shell.tab(f"{typed}report", tabs=2)
+        assert shell.words(line)[-1] == "report"
+        assert b"one" in shell.output and b"two" in shell.output
+        line = shell.tab(f"{typed}report*")
+        assert shell.words(line)[-1] == "report*one"
+
+
 def test_bash_completion_preserves_at_in_filename(
     tmp_path: Path, work: Path, env: dict[str, str]
 ) -> None:

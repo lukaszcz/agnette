@@ -334,7 +334,15 @@ class SafeBashComplete(BashComplete):
             return text
 
         items, _prefix = _word_completions(self, args, incomplete)
-        return "\n".join(inserted(item.value) for item in items if item.value.startswith(kept))
+        values = [item.value for item in items if item.value.startswith(kept)]
+        answers = [inserted(value) for value in values]
+        if len(values) > 1:
+            prefix = inserted(os.path.commonprefix(values))
+            if len(os.path.commonprefix(answers)) > len(prefix):
+                # Stop Readline before a partial quote, without adding a fake match.
+                marker = quote or "'"
+                answers[0] = f"{prefix}{marker}{marker}{answers[0][len(prefix):]}"
+        return "\n".join(answers)
 
 
 class SafeZshComplete(ZshComplete):
