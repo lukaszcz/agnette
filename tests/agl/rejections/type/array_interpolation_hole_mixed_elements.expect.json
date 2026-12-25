@@ -1,7 +1,8 @@
 {
   "diagnostic": {
-    "line": 4,
+    "line": 3,
     "message_contains": [
+      "int",
       "text"
     ]
   }

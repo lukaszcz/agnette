@@ -51,7 +51,7 @@
             },
             "call": 2,
             "contains": [
-              "data: {\"kind\": \"demo\", \"tags\": [\"alpha\", \"beta\"]}"
+              "data: {\"kinds\": [\"demo\"], \"tags\": [\"alpha\", \"beta\"]}"
             ]
           },
           {

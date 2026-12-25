@@ -168,3 +168,4 @@ program def main() -> unit =
   print([Box(3)])
   print(Noted(Abort(message = "x"), t))
   print(Stamped(1, t))
+  print("%{[t]} %{[[t]]} %{ {1: t} } %{[Signal::On(t)]}")

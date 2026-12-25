@@ -3351,29 +3351,6 @@ class TestTemplateLowering:
         assert isinstance(segs[1], IrTemplateValue)
         assert isinstance(segs[1].value, IrLoad)
 
-    def test_template_nested_array_literal_lowers_to_ir_make_json_array(self) -> None:
-        """ "%{[1, [2, 3]]}" — the nested array literal child is typed json directly.
-
-        Regression test: the nested array literal is checked against an
-        expected type of json (not array[json]), so it lowers to
-        IrMakeJsonArray, never IrMakeArray. The two render identically, so
-        only a structural/value-representation assertion like this one
-        catches a regression here.
-        """
-        source = 'let msg = "%{[1, [2, 3]]}"\n()\n'
-        prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        msg_bind = _let_root_capture(inits[0])
-        template = msg_bind.value
-        assert isinstance(template, IrRenderTemplate)
-        (seg,) = template.segments
-        assert isinstance(seg, IrTemplateValue)
-        outer = seg.value
-        assert isinstance(outer, IrMakeArray)
-        nested = outer.items[1]
-        assert isinstance(nested, IrMakeJsonArray)
-        assert not isinstance(nested, IrCoerce)
-
 
 # ---------------------------------------------------------------------------
 # Structural lowering: IrMakeException

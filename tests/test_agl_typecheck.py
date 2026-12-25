@@ -91,6 +91,7 @@ from agnette.agl.syntax.nodes import (
     If,
     IndexAccess,
     IndexTarget,
+    InterpSegment,
     IsTest,
     Lambda,
     LetDecl,
@@ -101,6 +102,7 @@ from agnette.agl.syntax.nodes import (
     Raise,
     Return,
     ScopeRegion,
+    Template,
     Try,
     TypeApply,
     VarDecl,
@@ -6108,47 +6110,37 @@ class TestTemplate:
         node = r.resolved.program.body.items[0]
         assert r.node_types[node.node_id] == TextType()
 
-    def test_interpolated_nested_json(self) -> None:
-        # nested dict inside template interpolation
-        r = resolve_and_check_repl_entry('let n = 42\n"%{{"a": n}}"')
-        node = r.resolved.program.body.items[1]
-        assert r.node_types[node.node_id] == TextType()
-
-    def test_interpolated_non_json_in_dict_rejected(self) -> None:
-        reject_at('record R\n  x: int\nlet r = R(x = 1)\n"%{{"a": r}}"', "r")
-
     def test_template_empty_dict_in_template(self) -> None:
         # An empty dict inside a template needs annotation context
         r = resolve_and_check_repl_entry('let d: json = {}\n"%{d}"')
         node = r.resolved.program.body.items[1]
         assert r.node_types[node.node_id] == TextType()
 
-    def test_template_empty_array_in_dict_value(self) -> None:
-        # Exercises empty-array in _check_template_literal_child
-        r = resolve_and_check_repl_entry('"%{{ "a": []}}"')
-        node = r.resolved.program.body.items[0]
-        assert r.node_types[node.node_id] == TextType()
-
-    def test_template_empty_dict_as_array_child(self) -> None:
-        # Exercises empty-dict in _check_template_literal_child
-        r = resolve_and_check_repl_entry('"%{[{}]}"')
-        node = r.resolved.program.body.items[0]
-        assert r.node_types[node.node_id] == TextType()
+    @pytest.mark.parametrize(
+        ("literal", "untyped"),
+        [("[]", "[]"), ("{}", "{}"), ('{"a": []}', "[]"), ("[{}]", "{}")],
+    )
+    def test_an_empty_literal_in_a_hole_needs_a_type(self, literal: str, untyped: str) -> None:
+        reject_at(f'"%{{ {literal} }}"', untyped)
 
     def test_template_dup_key_in_interp_dict(self) -> None:
         reject_at('"%{{"a": 1, "a": 2}}"', '"a": 2')
 
-    def test_template_nested_array_in_array(self) -> None:
-        # Exercises a non-empty ArrayLit as a child of a template array.
-        r = resolve_and_check_repl_entry('"%{[1, [2, 3]]}"')
-        node = r.resolved.program.body.items[0]
-        assert r.node_types[node.node_id] == TextType()
-
-    def test_template_nested_dict_in_dict(self) -> None:
-        # Exercises a non-empty DictLit as a child of a template dict.
-        r = resolve_and_check_repl_entry('"%{{"a": {"b": 1}}}"')
-        node = r.resolved.program.body.items[0]
-        assert r.node_types[node.node_id] == TextType()
+    @pytest.mark.parametrize(
+        ("literal", "expected"),
+        [
+            ("[1, 2]", "array[int]"),
+            ("[R(1)]", "array[R]"),
+            ("{1: [2.5]}", "dict[int, array[decimal]]"),
+            ("[1 as json, null]", "array[json]"),
+        ],
+    )
+    def test_a_literal_in_a_hole_is_typed_as_elsewhere(self, literal: str, expected: str) -> None:
+        checked = resolve_and_check_repl_entry(f'record R\n  x: int\n"%{{ {literal} }}"')
+        template = checked.resolved.program.body.items[-1]
+        assert isinstance(template, Template)
+        (hole,) = [seg for seg in template.segments if isinstance(seg, InterpSegment)]
+        assert repr(checked.node_types[hole.expr.node_id]) == expected
 
 
 # ---------------------------------------------------------------------------

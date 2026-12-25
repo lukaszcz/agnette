@@ -3365,8 +3365,8 @@ class _Lowerer:
         See ``_lower_array_lit`` for the ``json``-typed literal case: it
         lowers to ``IrMakeJsonObject`` directly rather than building a
         ``DictValue`` and coercing it. A ``json``-typed literal's keys are
-        checked ``text`` (``_check_dict_lit``/``_check_template_literal``), so
-        each key lowers directly with no coercion to apply.
+        checked ``text`` (``_check_dict_lit``), so each key lowers directly with
+        no coercion to apply.
         """
         own_type = self._node_type(node.node_id)
         if isinstance(own_type, JsonType):

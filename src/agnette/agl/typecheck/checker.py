@@ -6151,50 +6151,10 @@ class _Checker:
     def _check_template(self, node: Template) -> TextType:
         for seg in node.segments:
             if isinstance(seg, InterpSegment):
-                match seg.expr:
-                    case DictLit(entries=items) | ArrayLit(elements=items) if items:
-                        seg_type = self._check_template_literal(seg.expr)
-                        self._record_node_type(seg.expr.node_id, seg_type)
-                    case _:
-                        seg_type = self._check_expr(seg.expr, expected=None)
+                seg_type = self._check_expr(seg.expr, expected=None)
                 self._holes[seg.node_id] = seg.expr.node_id
                 self._require_show(seg_type, seg.node_id, seg.span)
         return TextType()
-
-    def _check_template_literal(self, expr: ArrayLit | DictLit) -> Type:
-        """Check a non-empty container literal in a ``%{ … }`` context."""
-        if isinstance(expr, ArrayLit):
-            for elem in expr.elements:
-                self._check_template_literal_child(elem)
-            return ArrayType(elem=JsonType())
-        # DictLit — caller guarantees non-empty. Keys are text (always Hashable),
-        # so no constraint check gates the duplicate check here.
-        self._check_dict_keys_against(expr.entries, TextType())
-        self._check_dict_literal_duplicate_keys(expr.entries)
-        for entry in expr.entries:
-            self._check_template_literal_child(entry.value)
-        return DictType(key=TextType(), value=JsonType())
-
-    def _check_template_literal_child(self, expr: Expr) -> Type:
-        """Check a single child of a template container literal.
-
-        A nested ``ArrayLit``/``DictLit`` child — empty or not — is checked
-        directly against an expected type of ``json``, exactly like a
-        top-level ``json``-typed literal (see ``_check_array_lit`` /
-        ``_check_dict_lit``): it is typed ``json`` itself, not
-        ``array[json]``/``dict[text, json]``, so it lowers to
-        ``IrMakeJsonArray``/``IrMakeJsonObject`` rather than leaving an AgL
-        array/dict value silently sitting in a ``json``-typed slot (a
-        container assignable to ``json`` only via the checked-literal path,
-        never via an implicit coercion).
-        """
-        if isinstance(expr, (StringLit, IntLit, DecimalLit, BoolLit, NullLit)):
-            return self._check_expr(expr, expected=JsonType())
-        if isinstance(expr, (ArrayLit, DictLit)):
-            return self._check_expr(expr, expected=JsonType())
-        child_type = self._check_expr(expr, expected=None)
-        self._assert_assignable_from(child_type, JsonType(), expr.span, expr)
-        return child_type
 
     # --- binary ops ---
 

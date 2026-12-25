@@ -222,16 +222,9 @@ program def main() -> unit =
 - `value as text` returns a `text` value unchanged, and otherwise what `show`
   returns.
 
-A container literal written directly in a hole keeps the type [described
-below](#container-literals-in-interpolation), so its elements are shown as `json`.
+### JSON in templates
 
-### Container literals in interpolation
-
-A non-empty array or dict literal written directly in a hole is checked as
-`array[json]` or `dict[text, json]`, respectively, and a container literal
-nested inside it as `json`; it keeps AgL container rendering. Its elements are
-`json` values, so no `Show` instance of their own types applies to them. Cast
-with `as json` when JSON rendering is required:
+A hole renders AgL value syntax. Cast with `as json` for JSON:
 
 ```agl
 record R
@@ -241,7 +234,8 @@ program def main() -> unit =
   let r = R(x = 1)
   print "%{r}"                              # R(x = 1)
   print "%{r as json}"                      # {"x": 1}
-  print "%{[r as json, null]}"              # [{"x": 1}, null]
+  print "%{[r]}"                            # [R(x = 1)]
+  print "%{[r] as json}"                    # [{"x": 1}]
 ```
 
 ## Templates in `exec` commands
