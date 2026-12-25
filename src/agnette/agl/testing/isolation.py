@@ -103,12 +103,13 @@ def show_isolated(
             while len(texts) < count:
                 report = tree / f"shown-{len(texts)}"
                 report.touch()
-                child = partial(_supervise_show, open_show, len(texts), count, tree, report)
-                info = host.fork(child, ())
-                host.settle_any([info.id], time.monotonic() + timeout)
-                # Read before terminating: what a terminated process still shows is no result.
-                diagnostics_record, shown = _read_records(report, count - len(texts))
-                host.terminate(info.id)
+                with report.open("rb") as records:
+                    child = partial(_supervise_show, open_show, len(texts), count, tree, report)
+                    info = host.fork(child, ())
+                    host.settle_any([info.id], time.monotonic() + timeout)
+                    # Read before terminating: what a terminated process still shows is no result.
+                    diagnostics_record, shown = _read_records(records, count - len(texts))
+                    host.terminate(info.id)
                 if diagnostics_record is None:
                     break
                 diagnostics = diagnostics_record
@@ -206,9 +207,9 @@ def _diagnostic(value: object) -> Diagnostic:
     return Diagnostic(**cast(_DiagnosticFields, fields))
 
 
-def _read_records(report: Path, limit: int) -> tuple[tuple[Diagnostic, ...] | None, list[str]]:
+def _read_records(report: BinaryIO, limit: int) -> tuple[tuple[Diagnostic, ...] | None, list[str]]:
     """Read complete, validated records; discard a malformed or partial suffix."""
-    lines = report.read_bytes().splitlines(keepends=True)
+    lines = report.read().splitlines(keepends=True)
     diagnostics: tuple[Diagnostic, ...] | None = None
     shown: list[str] = []
     for index, line in enumerate(lines[: limit + 1]):
