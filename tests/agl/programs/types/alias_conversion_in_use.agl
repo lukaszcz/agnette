@@ -24,12 +24,19 @@ program def main() -> unit =
   let head: ref = "main"
   let longer: text = source ++ "x"
   print(longer)
-  print(source.trim())
+  # A method declares its return type: the trimmed text of a ``path`` is a ``text``.
+  let trimmed: ref = source.trim()
+  print(trimmed)
   let both: array[text] = [source.trim() as path, head]
   print(both)
   var refs: array[ref] = [head]
   print(refs.concat(both))
   print([source] as array[ref])
+  # Converting never copies: the array of texts and the array of paths are one.
+  let texts: array[text] = ["a"]
+  let paths: array[path] = texts
+  paths.push("b")
+  print(texts)
   # A known limit: a text bound at `text` converts to any alias of it.
   let plain: text = source
   let as-ref: ref = plain
