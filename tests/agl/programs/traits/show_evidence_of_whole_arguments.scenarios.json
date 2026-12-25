@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "show_evidence_of_whole_arguments",
+      "expect": {
+        "stdout": "Two(a = Q(t = \"ask[\\\"cc\\\"]\"), b = Q(t = \"ask[\\\"true\\\", \\\"false\\\"]\"))\nPair(a = Q(t = \"ask[\\\"cc\\\"]\"), b = Q(t = \"ask[\\\"true\\\", \\\"false\\\"]\"))\nTwof(a = Qf(t = \"ask[\\\"cc\\\"]\"), b = Qf(t = \"ask[\\\"true\\\", \\\"false\\\"]\"))\nTwoc(a = Qc(t = \"ask[\\\"cc\\\"]\"), b = Qc(t = \"ask[\\\"true\\\", \\\"false\\\"]\"))\nTwon(a = Node(next = \"ask[\\\"cc\\\"]\"), b = Node(next = \"ask[\\\"true\\\", \\\"false\\\"]\"))\nTwot(a = Qt(t = \"typed [{\\\"x\\\": 1}]\"), b = Qt(t = \"typed [{\\\"x\\\": 1}]\"))\nD1(f0 = \"S[]\")\nKeep(o = \"o\")\nKeep(o = \"o\")\n"
+      }
+    }
+  ]
+}

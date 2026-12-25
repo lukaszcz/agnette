@@ -1,0 +1,142 @@
+# Evidence depends on whole type arguments, also those a type never renders.
+record C
+  d: int
+
+instance Complete[C]
+  def completions(prefix) = ["cc"]
+
+record Ask[T]
+  item: T
+
+instance[T] Show[Ask[T]]
+  def show(self) = "ask%{completions::[T]("")}"
+
+# A type parameter no field mentions.
+record Ph[A]
+  x: int
+
+instance[T] Complete[Ph[T]]
+  def completions(prefix) = completions::[T](prefix)
+
+record Q[A]
+  t: Ask[Ph[A]]
+
+record Two
+  a: Q[C]
+  b: Q[bool]
+
+# One only a function mentions.
+record Fn[A]
+  get: () -> A
+
+instance[T] Complete[Fn[T]]
+  def completions(prefix) = completions::[T](prefix)
+
+record Qf[A]
+  t: Ask[Fn[A]]
+
+record Twof
+  a: Qf[C]
+  b: Qf[bool]
+
+# A field rendering by an alias's own instance.
+type Cents = int
+
+instance Show[Cents]
+  def show(self) = "c"
+
+record Pc[A]
+  x: Cents
+
+instance[T] Complete[Pc[T]]
+  def completions(prefix) = completions::[T](prefix)
+
+record Qc[A]
+  t: Ask[Pc[A]]
+
+record Twoc
+  a: Qc[C]
+  b: Qc[bool]
+
+# A parameter that only the type itself passes on.
+record Node[A]
+  next: Ask[Option[Node[A]]]
+
+instance[T] Complete[Node[T]]
+  def completions(prefix) = completions::[T](prefix)
+
+record Twon
+  a: Node[C]
+  b: Node[bool]
+
+# Only the run-time type of the argument is needed.
+record Typed[T]
+  item: T
+
+instance[T] Show[Typed[T]]
+  def show(self) = "typed %{[self.item] as json}"
+
+record Qt[A]
+  t: Typed[Ph[A]]
+
+record Twot
+  a: Qt[C]
+  b: Qt[bool]
+
+# A type nesting itself in a parameter it never renders needs no evidence here.
+record Ot[T]
+  item: T
+
+instance[T] Show[Ot[T]]
+  def show(self) = "S%{self.item}"
+
+record Pp[A]
+  l: A
+
+record D1[A]
+  f0: Ot[array[D1[Pp[A]]]]
+
+def nested[T](x: D1[T]) -> text = "%{x}"
+
+# Evidence for an argument that renders nothing is not asked for.
+record Tag[T]
+  item: T
+
+instance[T] Show[Tag[T]]
+  def show(self) = "tag %{[self.item] as json}"
+
+record Cased[T]
+  item: T
+
+instance[T]{Complete[T]} Show[Cased[T]]
+  def show(self) = "cased %{completions::[T]("")}"
+
+record Other[T]
+  item: T
+
+instance[T] Show[Other[T]]
+  def show(self) = "o"
+
+record Keep[B]
+  o: Other[B]
+
+def kept[T](x: Keep[Tag[T]]) -> text = "%{x}"
+
+def kept_cased[T](x: Keep[Cased[T]]) -> text = "%{x}"
+
+def two[T](a: Q[C], b: Q[T]) -> text = "%{Pair(a, b)}"
+
+record Pair[L, R]
+  a: L
+  b: R
+
+program def main() -> unit =
+  print(Two(Q(Ask(Ph(1))), Q(Ask(Ph(1)))))
+  print(two(Q(Ask(Ph(1))), Q::[bool](Ask(Ph(1)))))
+  print(Twof(Qf(Ask(Fn(fn() => C(1)))), Qf(Ask(Fn(fn() => true)))))
+  print(Twoc(Qc(Ask(Pc(1))), Qc(Ask(Pc(1)))))
+  print(Twon(Node(Ask(None)), Node(Ask(None))))
+  print(Twot(Qt(Typed(Ph(1))), Qt(Typed(Ph(1)))))
+  print(nested(D1::[int](Ot([]))))
+  print(kept(Keep(Other(Tag(1)))))
+  print(kept_cased(Keep(Other(Cased(true)))))

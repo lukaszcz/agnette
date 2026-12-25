@@ -47,7 +47,6 @@ from agnette.agl.semantics.types import (
     RecordType,
     Type,
     TypeVarType,
-    UnitType,
 )
 
 __all__ = [
@@ -163,24 +162,25 @@ class _Builder[E]:
             case ExceptionType():
                 return _OPEN
             case RecordType() | EnumType():
-                # Arguments the definition never renders are not expanded.
-                relevant = self._table.show_closure().relevant_params[typ.decl_id]
-                params = self._table.typedef_of(typ.decl_id).type_params
-                args = tuple(
-                    arg if name in relevant else None
-                    for name, arg in zip(params, typ.type_args, strict=True)
-                )
-                parametric = self._parametric(tuple(arg for arg in args if arg is not None))
+                # Evidence depends on whole arguments, also on those never rendered.
+                parametric = self._parametric(typ.type_args)
                 # Passing a definition's parameters on uses the definition over parameters.
                 keyed = typ.decl_id in self._keyed and not parametric
-                index = self._definition(typ, args, keyed)
+                index = self._definition(typ, keyed)
                 if parametric:
                     assert self._generic is not None
                     self.passing.setdefault(index, set()).add(self._generic[0])
                 if keyed:
                     return ShowRef(index)
+                # Arguments the definition never renders are not expanded.
+                relevant = self._table.show_closure().relevant_params[typ.decl_id]
+                params = self._table.typedef_of(typ.decl_id).type_params
                 return ShowRef(
-                    index, tuple(None if arg is None else self.node(arg, slots) for arg in args)
+                    index,
+                    tuple(
+                        self.node(arg, slots) if name in relevant else None
+                        for name, arg in zip(params, typ.type_args, strict=True)
+                    ),
                 )
             case _:
                 return None
@@ -219,15 +219,12 @@ class _Builder[E]:
             name in self._generic[1] for typ in types for name in type_var_leaves(typ)
         )
 
-    def _definition(
-        self, typ: RecordType | EnumType, args: tuple[Type | None, ...], keyed: bool
-    ) -> int:
+    def _definition(self, typ: RecordType | EnumType, keyed: bool) -> int:
         decl = typ.decl_id
         params = self._table.typedef_of(decl).type_params
         key: object = decl
         if keyed:
-            exact = tuple(UnitType() if arg is None else arg for arg in args)
-            key = self._table.exact_type_key(replace(typ, type_args=exact, aliases=()))
+            key = self._table.exact_type_key(replace(typ, aliases=()))
         if (index := self._indices.get(key)) is not None:
             return index
         index = self._indices[key] = len(self.bodies)
@@ -311,12 +308,18 @@ class _Builder[E]:
 
 
 class _Pruner:
-    """Drop what renders the derived way, keeping only the definitions still referenced."""
+    """Drop what renders the derived way, keeping only what is still referenced: definitions,
+    instances and evidence.
+    """
 
-    def __init__[E](self, builder: _Builder[E]) -> None:
+    def __init__[E](self, builder: _Builder[E], type_vars: int) -> None:
         self._builder = builder
+        self._type_vars = type_vars
         self._indices: dict[int, int] = {}
         self.definitions: list[ShowNode | None] = []
+        #: The builder's index of each instance and each other evidence kept, in plan order.
+        self.instances: dict[int, int] = {}
+        self.extras: dict[int, int] = {}
 
     def prune(self, node: ShowNode | None) -> ShowNode | None:
         summary = self._builder.summary(node)
@@ -324,7 +327,8 @@ class _Pruner:
             return None
         match node:
             case ShowCustom(instance=instance, context=context, is_function=is_function):
-                return ShowCustom(instance, self._prune_context(context), is_function)
+                kept = self.instances.setdefault(instance, len(self.instances))
+                return ShowCustom(kept, self._prune_context(context), is_function)
             case ShowParam() | ShowGiven():
                 return node
             case ShowEvidence() | ShowMarker():  # pragma: no cover
@@ -357,7 +361,14 @@ class _Pruner:
                 assert_never(unreachable)
 
     def _prune_context(self, nodes: Sequence[ShowNode | None]) -> tuple[ShowNode | None, ...]:
-        return tuple(node if isinstance(node, ShowEvidence) else self.prune(node) for node in nodes)
+        return tuple(
+            self._evidence(node) if isinstance(node, ShowEvidence) else self.prune(node)
+            for node in nodes
+        )
+
+    def _evidence(self, node: ShowEvidence) -> ShowEvidence:
+        next_index = self._type_vars + len(self.extras)
+        return ShowEvidence(self.extras.setdefault(node.index - self._type_vars, next_index))
 
     def _prune_fields(self, node: ShowFields) -> ShowFields:
         return ShowFields(
@@ -459,10 +470,11 @@ def show_plan[E](
     if needing is not None:
         raise UnboundedShow(typ, needing)
     builder.summarize()
-    pruner = _Pruner(builder)
+    pruner = _Pruner(builder, len(type_var_leaves(typ)))
     pruned = pruner.prune(root)
-    plan = ShowPlan(pruned, tuple(pruner.definitions), tuple(builder.instances))
-    return plan, tuple(builder.extras)
+    instances = tuple(builder.instances[index] for index in pruner.instances)
+    plan = ShowPlan(pruned, tuple(pruner.definitions), instances)
+    return plan, tuple(builder.extras[index] for index in pruner.extras)
 
 
 def show_sites(typ: Type, table: TypeTable) -> Sequence[InstanceUse]:

@@ -813,8 +813,11 @@ program def main() -> unit =
 
 A cast `source as Perfect[int]` reports the same unsolved `Decodable` goal.
 The last needs that evidence for every type the rendering reaches, so it is
-rejected only where such an instance is reached through the growing types, at
-the rendering or at the call that supplies the type argument. A field of an
+rejected only where a type nesting itself at growing arguments, as `Perfect`
+does, reaches such an instance at a type made of its parameters. That holds even
+where the evidence would be the same at every level, or the growing argument is
+never shown. The error is at the rendering or at the call that supplies the type
+argument. A field of an
 exception, which renders by the exception's run-time type, and a value in a
 host message (such as a REPL echo) are then written as `<TypeName>`. So is
 evidence that would contain itself: a `Show` needing a `Complete` that needs

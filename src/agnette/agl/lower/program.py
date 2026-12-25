@@ -808,7 +808,6 @@ def lower_program(
     )
 
     _add_exception_field_encodes(link.exception_field_encodes, link.nominals, shape_builder)
-    # Before the program takes the link's tables, which its evidence operands add to.
     live_functions, live_symbols = _live_functions_and_symbols(link, executable_modules)
     program_symbols = {
         item.node_id: link.fn_node_to_sym[item.node_id]

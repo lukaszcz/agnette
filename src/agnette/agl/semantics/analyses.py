@@ -89,7 +89,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache, partial
 from heapq import heappop, heappush
 from itertools import count
@@ -900,7 +900,9 @@ def compute_show_closure(table: TypeTable, custom: frozenset[DeclId]) -> FiniteC
     ``Show`` instances.
 
     A plan enters no function type, and expands neither an exception nor a *custom*
-    declaration, whose instance may take evidence for any type argument.
+    declaration, whose instance may take evidence for any type argument. ``relevant_params``
+    are those a rendering reaches; growth counts every parameter, as evidence depends on
+    whole type arguments.
     """
     defs = table.defs
     relevant = {
@@ -912,8 +914,9 @@ def compute_show_closure(table: TypeTable, custom: frozenset[DeclId]) -> FiniteC
     unexpanded = custom | {
         decl_id for decl_id, typedef in defs.items() if typedef.kind == "exception"
     }
-    edges = _reference_edges(defs, relevant, through_functions=False, unexpanded=unexpanded)
-    return _closure(defs, relevant, edges)
+    every = {decl_id: frozenset(typedef.type_params) for decl_id, typedef in defs.items()}
+    edges = _reference_edges(defs, every, through_functions=False, unexpanded=unexpanded)
+    return replace(_closure(defs, every, edges), relevant_params=relevant)
 
 
 def _closure(
