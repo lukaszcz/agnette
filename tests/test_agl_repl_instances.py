@@ -199,6 +199,33 @@ def test_an_interrupted_import_can_replace_an_overlapping_instance(
     assert retried.value == TextValue("i1new")
 
 
+def test_interrupted_import_does_not_leave_parse_definitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "worker.agl").write_text(
+        "record Node\n  children: array[Node]\n"
+        "instance Parse[Node]\n  def parse(source: text, origin) = Node(children = [])\n"
+        'def read() -> array[Node] = parse::[array[Node]]("[]")\n'
+        "let pending = 0\n"
+    )
+    s = repl_session_with_root(tmp_path)
+    original = IrInterpreter._eval_and_record_initializer
+    interrupted = False
+
+    def interrupt(interp: IrInterpreter, module_id: ModuleId, node: IrExpr) -> None:
+        nonlocal interrupted
+        if module_id == ModuleId(("worker",)):
+            interrupted = True
+            raise KeyboardInterrupt
+        original(interp, module_id, node)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(IrInterpreter, "_eval_and_record_initializer", interrupt)
+        assert not s.eval_entry("import worker").ok
+    assert interrupted
+    assert s.eval_entry("1").ok
+
+
 def test_a_later_instance_of_one_head_replaces_an_earlier_one_in_any_scope() -> None:
     s = _session_with_show()
     assert s.eval_entry(_SHOW_INT).ok

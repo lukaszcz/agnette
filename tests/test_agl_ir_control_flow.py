@@ -56,7 +56,6 @@ from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID
 from agnette.agl.pipeline import RunError, RunResult
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.request import AgentCancelled
-from agnette.core.process import TerminationInterrupt
 from agnette.agl.semantics.values import (
     IntValue,
     TextValue,
@@ -64,6 +63,7 @@ from agnette.agl.semantics.values import (
     Value,
 )
 from agnette.agl.typecheck.env import AglTypeError
+from agnette.core.process import TerminationInterrupt
 from tests._agl_helpers import let_root_capture
 from tests.agl.ir_harness import (
     RaisingAgent,

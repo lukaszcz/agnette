@@ -867,7 +867,11 @@ def lower_program(
         builtin_setting_defaults=builtin_setting_defaults,
         program_configs=program_configs,
         tests=tests,
-        parse_definitions=dict(link.parse_definitions),
+        parse_definitions={
+            symbol: definition
+            for symbol, definition in link.parse_definitions.items()
+            if symbol in live_symbols
+        },
     )
     if self_validation_enabled():
         _validate(program, library_artifacts, checked.module_dependencies)
