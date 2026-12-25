@@ -20,6 +20,7 @@ from typer._completion_shared import get_completion_script
 from typer.main import get_command
 
 from agnette.agm.cli_dispatch import RegisteredCommandGroup
+from agnette.agm.shell_completion import install_script
 from tests._completion_helpers import AGM_WITH_AN_AMPLE_LIMIT
 from tests._timeouts import DEADLOCK_TIMEOUT
 
@@ -101,6 +102,7 @@ class CompletionShell:
         agm.write_text(f"#!{sys.executable}\n{program}", encoding="utf-8")
         agm.chmod(0o755)
         script = home / f"agm.{shell}"
+        install_script()
         script.write_text(
             get_completion_script(prog_name="agm", complete_var="_AGM_COMPLETE", shell=shell),
             encoding="utf-8",
@@ -171,11 +173,14 @@ class CompletionShell:
             assert time.monotonic() < deadline, self.output.decode(errors="replace")
             assert self._process.poll() is None, self.output.decode(errors="replace")
 
-    def tab(self, line: str, tabs: int = 1) -> str:
-        """Type *line*, press Tab, and return the resulting command line."""
+    def tab(self, line: str, tabs: int = 1, suffix: str = "") -> str:
+        """Type *line* and *suffix*, complete between them, and return the command line."""
         self.output = b""
         self._out.unlink(missing_ok=True)
-        os.write(self._terminal, (line + "\t" * tabs + "\x18\x02").encode())
+        os.write(
+            self._terminal,
+            (line + suffix + "\x02" * len(suffix) + "\t" * tabs + "\x18\x02").encode(),
+        )
         self._await(self._out.exists)
         return self._out.read_text(encoding="utf-8")
 

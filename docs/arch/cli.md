@@ -29,7 +29,7 @@ When no built-in command matches, a lazy fallback (`cli_dispatch.py`) resolves t
 
 Help texts and the command overview live in `parser.py`, keyed by command path; the overview appends registered package commands. A selected program renders its own help from its `@doc` and parameter docs. Shell completion (`completion.py`) discovers dynamic values — branches, dependencies, project paths, tmux sessions, registered command paths, and program parameters — from git, the project layout, the package index, and AgL source (AgM paths and path settings through `core/path.py`; program values from the candidates derived from their types, `agl/semantics/completion.py`, or from their type's `Complete` instance, the standard library's for `path`, `git::ref` and `duration` included, run by `agl/completion.py`, which only such a slot imports); failures degrade to no suggestions. Help, completion, and execution of a program derive from the same built command, so they never disagree.
 
-The installed shell scripts are Typer's; `shell_completion.py` replaces what answers them, since each shell reads the reply differently (zsh evaluates it): every candidate and help text is quoted or filtered there, and `--flag=value` is completed as one word.
+The installed shell scripts are Typer's, with Bash's script extended to transmit the command line and cursor. `shell_completion.py` handles each shell's reply protocol: candidates and help text are quoted or filtered, and `--flag=value` is completed as one word.
 
 ## Code Entry Points
 

@@ -125,12 +125,21 @@ def test_attached_value_starting_with_dash_is_completed(
 ) -> None:
     (work / "p.agl").write_text(
         'record Branch\ninstance Complete[Branch]\n  def completions(prefix) = ["-draft"]\n'
-        'program def main(@arg-named branch: Branch) -> unit = ()\n',
+        "program def main(@arg-named branch: Branch) -> unit = ()\n",
         encoding="utf-8",
     )
     with CompletionShell(name, tmp_path, work, env) as shell:
         line = shell.tab("agm exec p.agl --branch=-dr")
         assert shell.words(line)[-1] == "--branch=-draft", line
+
+
+def test_bash_completion_uses_cursor_not_end_of_line(
+    tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    (work / "p.agl").write_text(_PROGRAM, encoding="utf-8")
+    with CompletionShell("bash", tmp_path, work, env) as shell:
+        line = shell.tab("agm exec p.agl --trace-file é: --mode al", suffix=" --out other")
+    assert line == "agm exec p.agl --trace-file é: --mode alp --out other"
 
 
 @pytest.mark.parametrize("name", SHELLS)
@@ -166,6 +175,11 @@ def test_hostile_candidates_and_help_of_a_program_are_only_text(
         ("agm exec p.agl --trace-file=x:", "agm exec p.agl --trace-file=x:y=z "),
         ("agm exec p.agl --trace-file=x:y=", "agm exec p.agl --trace-file=x:y=z "),
         ("agm exec p.agl --trace-file x:", "agm exec p.agl --trace-file x:y=z "),
+        ("agm exec p.agl --trace-file x: --mode al", "agm exec p.agl --trace-file x: --mode alp"),
+        (
+            "agm  exec p.agl --trace-file 'é:'  --mode al",
+            "agm  exec p.agl --trace-file 'é:'  --mode alp",
+        ),
         ("agm exec --warning=tab-indentation=al", "agm exec --warning=tab-indentation=allow "),
         ("agm exec p.agl --out=su", "agm exec p.agl --out=subdir/"),
         ("agm exec p.agl --out=~/ho", "agm exec p.agl --out=~/homedir/"),

@@ -2,8 +2,9 @@
 
 zsh evaluates what a completion run prints, bash splits and globs it and inserts
 it unquoted, fish and PowerShell split it into fields. Each class here replaces
-Typer's for one shell, keeping its installed script: candidates reach the command
-line as they are, and neither they nor help texts are read as shell code.
+Typer's for one shell: candidates reach the command line as they are, and neither
+they nor help texts are read as shell code. Bash's installed script also passes the
+command line and cursor position.
 
 A candidate is handled as the whole word it completes, so one offered after
 ``--flag=`` starts with ``--flag=``.
@@ -17,6 +18,7 @@ import string
 from typing import cast
 
 from click.shell_completion import split_arg_string
+from typer import _completion_shared
 from typer._click.shell_completion import (
     CompletionItem,
     ShellComplete,
@@ -57,6 +59,7 @@ _BASH_PIECE = re.compile(
     r"|'(?P<single>[^']*)'"
     r'''|"(?P<double>(?:[^"\\]|\\.)*)"'''
     r"""|(?P<open>\$?['"])"""
+    r"|(?P<trailing>\\$)"
     r"|(?P<plain>[^\\])",
     re.DOTALL,
 )
@@ -227,8 +230,11 @@ def _bash_line(words: list[str], cword: int) -> tuple[list[str], str, str, str]:
             typed.append(token)
         glue = breaks
     raw = typed.pop()
+    return _bash_result(typed, raw, words[cword])
+
+
+def _bash_result(typed: list[str], raw: str, current: str) -> tuple[list[str], str, str, str]:
     # Bash replaces the cursor's own token, or nothing after a break character.
-    current = words[cword]
     kept = raw if set(current) <= _BASH_WORD_BREAKS else raw[: len(raw) - len(current)]
     quote = ""
     opened = _read_bash_word(raw[len(kept) :])[1]
@@ -238,11 +244,42 @@ def _bash_line(words: list[str], cword: int) -> tuple[list[str], str, str, str]:
     return [_unquote(word) for word in typed], _unquote(raw), _unquote(kept), quote
 
 
+def _bash_command_line(line: str, words: list[str], cword: int) -> tuple[list[str], str, str, str]:
+    """Use shell word boundaries, retaining Bash's current replacement boundary."""
+    tokens: list[str] = []
+    raw = ""
+    for piece in _BASH_PIECE.finditer(line):
+        if piece.lastgroup == "open":
+            raw += line[piece.start() :]
+            break
+        if piece.lastgroup == "plain" and piece.group() in " \t\n":
+            if raw:
+                tokens.append(raw)
+                raw = ""
+        else:
+            raw += piece.group()
+    return _bash_result(tokens[1:], raw, words[cword])
+
+
+def install_script() -> None:
+    """Include Bash's command line and cursor in Typer's installed script."""
+    script = _completion_shared.COMPLETION_SCRIPT_BASH
+    _completion_shared._completion_scripts["bash"] = script.replace(
+        "COMP_CWORD=$COMP_CWORD",
+        'COMP_CWORD=$COMP_CWORD COMP_LINE="$COMP_LINE" COMP_POINT=$COMP_POINT',
+    )
+
+
 class SafeBashComplete(BashComplete):
     def complete(self) -> str:
         # The script joins the words with newlines, its ``IFS``.
         words = os.environ["COMP_WORDS"].split("\n")
-        args, incomplete, kept, quote = _bash_line(words, int(os.environ["COMP_CWORD"]))
+        cword = int(os.environ["COMP_CWORD"])
+        if "COMP_LINE" in os.environ and "COMP_POINT" in os.environ:
+            line = os.fsencode(os.environ["COMP_LINE"])[: int(os.environ["COMP_POINT"])]
+            args, incomplete, kept, quote = _bash_command_line(os.fsdecode(line), words, cword)
+        else:
+            args, incomplete, kept, quote = _bash_line(words, cword)
 
         def inserted(word: str) -> str:
             rest = word[len(kept) :]

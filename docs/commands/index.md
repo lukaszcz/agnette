@@ -224,7 +224,8 @@ agm <command> [options] [args]
   are marked `dry-run:` too, and result lines are omitted.
 - `agm --version` prints the AgM and AgL standard-library versions.
 - `agm --install-completion` installs shell completion for the current shell, and
-  `agm --show-completion` prints the completion script.
+  `agm --show-completion` prints the completion script. Reinstall an existing Bash
+  script to enable completion using the current command line and cursor position.
 
 | Chapter | Commands |
 | ------- | -------- |

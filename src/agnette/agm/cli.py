@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, NoReturn, Protocol, cast
 
 import typer
 
-from agnette.agm import completion
+from agnette.agm import completion, shell_completion
 from agnette.agm.cli_dispatch import RegisteredCommandGroup, set_dry_run
 from agnette.agm.cli_support.args import (
     CheckArgs,
@@ -60,6 +60,8 @@ from agnette.core.parse import (
 if TYPE_CHECKING:
     from agnette.agl.runtime.types import ProgramDeclInfo
     from agnette.agm.cli_support.program_discovery import ExecProgramDiscovery
+
+shell_completion.install_script()
 
 _BASE_CONTEXT_SETTINGS: dict[str, bool | list[str]] = {"help_option_names": []}
 # Lets the engine-setting flags, which the command parses itself, through Click.

@@ -1218,6 +1218,8 @@ class TestTopLevel:
             result = invoke(runner, ["--show-completion"])
             assert result.exit_code == 0
             assert "_AGM_COMPLETE" in result.stdout
+            assert 'COMP_LINE="$COMP_LINE"' in result.stdout
+            assert "COMP_POINT=$COMP_POINT" in result.stdout
 
 
 class TestEveryCommandHasHelpText:
