@@ -294,7 +294,10 @@ def test_builtin_traits_their_members_and_duration(highlight_roots: RootSet) -> 
     _partition(source, spans)
     found = [(source[a:b], category) for a, b, category in spans]
     for name in ("Show", "Parse", "Complete", "duration", "R", "T"):
-        assert {c for n, c in found if n == name} - {Category.CONSTRUCTOR} == {Category.TYPE}
+        categories = {c for n, c in found if n == name}
+        if name == "R":  # also the record's constructor
+            categories -= {Category.CONSTRUCTOR}
+        assert categories == {Category.TYPE}
     # Members at their declarations and calls; no trait function is a builtin call.
     for name in ("show", "parse", "completions", "try-parse"):
         assert {c for n, c in found if n == name} == {Category.FUNCTION}

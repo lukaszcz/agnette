@@ -50,7 +50,7 @@ class BuiltinTrait(enum.Enum):
     @property
     def accepts_instances(self) -> bool:
         """Whether source may declare instances of it and supply its evidence."""
-        return self in (BuiltinTrait.SHOW, BuiltinTrait.COMPLETE, BuiltinTrait.PARSE)
+        return self.has_members
 
     @property
     def implied(self) -> bool:

@@ -1030,7 +1030,6 @@ def _build_program_static_binding_table(
 def _build_program_builtin_var_table(
     resolved: ResolvedProgram,
     module_envs: Mapping[ModuleId, TypeEnvironment],
-    type_table: TypeTable,
 ) -> dict[int, Type]:
     """Compute binding types for every ``builtin var`` across all modules.
 
@@ -1546,7 +1545,7 @@ def _prepare_modules(
     # module for cross-module references only after computing them here.
     binding_types = _build_program_static_binding_table(
         program, module_envs, cached_modules=cached_checked_modules
-    ) | _build_program_builtin_var_table(program, module_envs, shared_type_table)
+    ) | _build_program_builtin_var_table(program, module_envs)
     if prepared is not None:
         binding_types = prepared.binding_types | binding_types
     _seed_program_bindings(module_envs, program.entry_id, declared_seed, binding_types)
