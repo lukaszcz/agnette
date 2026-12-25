@@ -485,6 +485,21 @@ def test_a_case_label_of_a_show_is_made_apart(
     assert found.stdout == ""
 
 
+def test_case_label_cleanup_stops_detached_descendants(tmp_path: Path) -> None:
+    (tmp_path / "shown.agl").write_text(_SHOWN)
+    marker = tmp_path / "escaped"
+    child = f"import time; time.sleep(1); open({str(marker)!r}, 'w').close()"
+    (tmp_path / "shown.py").write_text(
+        "import subprocess, sys\n\ndef mask(value):\n"
+        f"    subprocess.Popen([sys.executable, '-c', {child!r}], start_new_session=True)\n"
+        "    return value\n"
+    )
+
+    assert _labels(tmp_path, _SHOWN_TEST) == ("a", "b", "c")
+    time.sleep(1.3)
+    assert not marker.exists()
+
+
 def test_a_hanging_label_is_not_retried_after_earlier_labels(tmp_path: Path) -> None:
     (tmp_path / "shown.agl").write_text(_SHOWN)
     (tmp_path / "shown.py").write_text(

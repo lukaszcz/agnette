@@ -18,7 +18,7 @@ from agnette.agl.diagnostics import Diagnostic, RelatedDiagnostic
 from agnette.agl.runtime.fork_participants import StdioFlushParticipant
 from agnette.agl.runtime.processes import Disposition, ProcessHost
 from agnette.core.cleanup import preserve_primary_error
-from agnette.core.process import terminating_signals_exit
+from agnette.core.process import killing_descendants, terminating_signals_exit
 from agnette.core.signals import held_signals
 from agnette.core.std_streams import redirect_output
 
@@ -103,7 +103,7 @@ def show_isolated(
             while len(texts) < count:
                 report = tree / f"shown-{len(texts)}"
                 report.touch()
-                child = partial(_show_from, open_show, len(texts), count, tree, report)
+                child = partial(_supervise_show, open_show, len(texts), count, tree, report)
                 info = host.fork(child, ())
                 host.settle_any([info.id], time.monotonic() + timeout)
                 # Read before terminating: what a terminated process still shows is no result.
@@ -119,6 +119,19 @@ def show_isolated(
                     texts.append(None)
     texts.extend([None] * (count - len(texts)))
     return tuple(texts), diagnostics
+
+
+def _supervise_show(open_show: OpenShow, start: int, count: int, tree: Path, report: Path) -> bytes:
+    """Adopt and clean the showing process's descendants without touching the caller's children."""
+    with terminating_signals_exit(), killing_descendants():
+        pid = os.fork()
+        if pid == 0:
+            try:
+                _show_from(open_show, start, count, tree, report)
+            finally:
+                os._exit(0)
+        os.waitpid(pid, 0)
+    return b""
 
 
 def _show_from(open_show: OpenShow, start: int, count: int, tree: Path, report: Path) -> bytes:
