@@ -2,8 +2,9 @@
 
 :func:`host_interpreter` opens a fresh interpreter over a lowered program: module bindings
 have their initial values, each initialised on first read, ``@param`` values their declared
-defaults, and agent calls and HTTP are blocked while the shell is real. Each call has its
-own such state, over one host session. The caller wires the program's extern companions first.
+defaults unless seeded, and agent calls and HTTP are blocked while the shell is real. Each call
+has its own such state, over one host session. The caller wires the program's extern companions
+first.
 
 :class:`HostReading` reads host parameters with their ``Parse`` on such an interpreter,
 opening it only when a text needs one. :meth:`HostInterpreter.show` renders values for host
@@ -162,8 +163,8 @@ def host_interpreter(
     """Yield an interpreter over *program* for the host's calls made while *use*.
 
     It sees the engine settings *builtin_host_settings* and *process_environment*, and the
-    module bindings *base_frame* already holds, each reading a copy of them. Its host
-    session, processes and companion state included, ends on leaving, also on failure.
+    module bindings *base_frame* already holds, and *function_param_seeds*, each reading a
+    copy of them. Its host session, processes and companion state included, ends on leaving.
     """
     policy = blocked_policy(use)
     settings: dict[str | BuiltinVarKey, Value] = {}
