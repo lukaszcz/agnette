@@ -8,8 +8,9 @@ type time = decimal
 @doc("""
   A length of time in seconds, shown as that number.
 
-  `parse` reads a number with unit `s`, `m` or `h`, such as `30s`, `10m` or `1.5h`, or a
-  number of seconds, as `30`, `-5` or `1e3`.
+  `parse` reads an unsigned number with optional unit `s`, `m` or `h`, such as `30`, `30s`,
+  `10m` or `1.5h`. The number has digits before and after any decimal point; signs and
+  exponents are not accepted.
 """)
 builtin type duration = decimal
 
@@ -21,9 +22,8 @@ instance Parse[duration]
   def parse(source, origin) = DurationInternals::raw-duration(source)
 
 @doc("""
-  Complete a number with each unit, and a number with a unit with itself.
-
-  Other text offers nothing.
+  Complete an unsigned number without an exponent with each unit, and such a number with a
+  unit with itself. Other text offers nothing.
 """)
 instance Complete[duration]
   def completions(prefix) = DurationInternals::raw-candidates(prefix)
