@@ -1039,7 +1039,7 @@ instead of failing it."
   (agl-ind--kept
    "def f(a: int, end: int) -> int =\n  let x = a +\n    end\n  let y = a +\n        a *\n        end\n  y\n"
    "def f(a: int, use: int) -> int =\n  let x = a +\n    use\n  x\n"
-   "def f(a: int, def: int) -> int =\n  let x = a and\n    def\n  x\n")
+   "def f(a: int, scope: int) -> int =\n  let x = a and\n    scope\n  x\n")
   (dolist (operand '("use" "end" "done" "b"))
     (should (= (agl-ind--indent-of (format "  let x = a +\n%s\n" operand) 2) 4)))
   (should (= (agl-ind--indent-of "  let x = a +\n      b +\nc\n" 3) 4))
@@ -1055,6 +1055,28 @@ instead of failing it."
   (should (= (agl-ind--indent-of "let f = a->\nx\n" 2) 0))
   (should (= (agl-ind--indent-of "import a::*\nx\n" 2) 0))
   (should (= (agl-ind--indent-of "exec $ echo a +\nx\n" 2) 0)))
+
+(ert-deftest agl-ind-declarations-are-no-operand ()
+  (dolist (line '("def g() =" "record R" "enum E" "type T = int" "trait T[A]" "instance Show[R]"
+                  "program def main() =" "exception X" "extern def g()" "builtin def g()"
+                  "infixl +" "infixr +" "let y = 1" "var y = 1" "@doc(\"x\")"))
+    (should (= (agl-ind--indent-of (format "let a = b +\n\n%s\n" line) 3) 0)))
+  (dolist (operand '("import" "use" "export" "scope" "end"))
+    (should (= (agl-ind--indent-of (format "let a = b +\n%s\n" operand) 2) 2))))
+
+(ert-deftest agl-ind-word-operator-after-and-or-is-a-name ()
+  (dolist (operator '("and" "or"))
+    (should (= (agl-ind--indent-of (format "  let x = a %s to\ny\n" operator) 2) 2)))
+  (agl-ind--kept "def f(a: bool, to: bool) -> bool =\n  let x = a and to\n  print x\n  x\n"))
+
+(ert-deftest agl-ind-declaration-closing-a-multi-line-attribute-has-a-body ()
+  (agl-ind--kept
+   "@doc(\"\"\"\n  t\n  \"\"\") record P\n  x: int\n"
+   "@doc(\"\"\"\n  t\n  \"\"\") def f() -> int\n  1\n"
+   "@doc(\"\"\"\n  t\n  \"\"\") enum E\n  | A\n      x: int\n  | B\n"
+   "@json-name(\n  \"p\"\n) record P\n  x: int\n")
+  (should (= (agl-ind--indent-of "@doc(\"\"\"\n  t\n  \"\"\") record P\nx: int\n" 4) 2))
+  (should (= (agl-ind--indent-of "@doc(\"\"\"\n  t\n  \"\"\")\nrecord P\n" 4) 0)))
 
 (ert-deftest agl-ind-attributes-on-the-declaration-line-are-skipped ()
   (agl-ind--kept
