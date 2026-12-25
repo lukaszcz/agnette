@@ -272,7 +272,8 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
 
 - **Own `Parse`.** A type with its own `Parse` instance, or the `T` of `Option[T]` and
   `Optional[T]`, [reads the value text itself](../agl/reference/host-environment.md#a-types-own-parse),
-  from the command line, `@opt-env` or a config string.
+  from the command line, `@opt-env` or a config string: a `duration` takes `30m`, a `path`
+  `~/x`.
 - **Positional tokens.** A positional token is read exactly as the same parameter's `--x VALUE`
   is: for an `@arg-pos` or `@arg-std` slot of `Option[T]` or `Optional[T]` it is a `T` and
   supplies `Some` (`hi` for `Option[text]`), and `default` supplies `Optional`'s `Default`. A

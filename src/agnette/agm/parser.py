@@ -353,7 +353,9 @@ _EXECUTION_HELP_TEXTS: dict[str, tuple[str, str]] = {
               The selected program's value parameters fill ARG slots (positional)
               and take --NAME options (named). bool: --NAME/--no-NAME; Option[T]:
               --NAME VALUE/--no-NAME, Optional[T] also --NAME default; text:
-              verbatim; Agent: host Agent syntax; others: JSON or AgL value syntax.
+              verbatim; Agent: host Agent syntax; others: JSON or AgL value syntax,
+              but a type with its own `Parse` reads its own notation (duration:
+              30m, path: ~/x).
               Reached `@param` bindings and `def` parameters add bare and
               dotted flags (--A.logging.verbose). An omitted value falls back
               through @opt-env, the program's tables, @inherit, @config, the

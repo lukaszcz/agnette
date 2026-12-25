@@ -761,7 +761,7 @@ class _EnvironmentFallbackOption(_ProgramOption):
 
 
 # The placeholder a bare (non-optional) value form announces; every form left
-# out reads one strict-JSON or AgL value-syntax token.
+# out reads one strict-JSON or AgL value-syntax token, or what its type's own ``Parse`` takes.
 _VALUE_FORM_METAVARS: dict[ValueForm, str] = {
     ValueForm.TEXT: "TEXT",
     ValueForm.AGENT: "AGENT",
@@ -781,8 +781,8 @@ def _default_metavar(param: "ProgramParamInfo | HostParamInfo", projected: Proje
     one, else that of the ``T`` of an optional enum. Otherwise it names how the
     token is read rather than the declared type: a ``text`` parameter takes its
     token verbatim, standard ``Agent`` uses host syntax, ``json`` parses one JSON
-    value, and every other type reads strict JSON or AgL value syntax. Both
-    optional enums follow ``T``.
+    value, and every other type reads strict JSON or AgL value syntax; a type with its
+    own ``Parse`` reads its own notation too. Both optional enums follow ``T``.
     """
     aliases = param.type.aliases or strip_option(param.type).aliases
     if aliases:
