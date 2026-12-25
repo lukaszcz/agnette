@@ -353,6 +353,10 @@ def test_receiver_unknowns_respect_known_aliases() -> None:
     assert not head_covers_receiver(head, (), ArrayType(InferenceVarType()), unknowns=True)
     assert not head_covers_receiver(head, (), other, unknowns=True)
     assert head_covers_receiver(_head(A), ("A",), other, unknowns=True)
+    assert not head_covers_receiver(
+        _head(_id(A)), ("A",), ArrayType(InferenceVarType()), unknowns=True
+    )
+    assert head_covers_receiver(_head(_id(A)), ("A",), _id(ArrayType(IntType())), unknowns=True)
 
 
 class TestAliasHeads:

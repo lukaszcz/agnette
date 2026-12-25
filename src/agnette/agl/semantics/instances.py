@@ -261,9 +261,7 @@ def head_covers_receiver(
 
 def _known_aliases_match(pattern: Type, actual: Type, parameters: Collection[str]) -> bool:
     """Prune incompatible known aliases while leaving unknown subtrees open."""
-    if isinstance(actual, InferenceVarType) or (
-        isinstance(pattern, TypeVarType) and pattern.name in parameters
-    ):
+    if isinstance(actual, InferenceVarType):
         return True
     if len(pattern.aliases) > len(actual.aliases):
         return False
@@ -272,5 +270,7 @@ def _known_aliases_match(pattern: Type, actual: Type, parameters: Collection[str
             _known_aliases_match(a, b, parameters) for a, b in zip(written.type_args, met.type_args)
         ):
             return False
+    if isinstance(pattern, TypeVarType) and pattern.name in parameters:
+        return True
     pairs = child_pairs(pattern, actual)
     return pairs is not None and all(_known_aliases_match(a, b, parameters) for a, b in pairs)
