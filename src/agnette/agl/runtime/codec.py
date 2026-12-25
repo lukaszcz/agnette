@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from enum import Enum
 from typing import TYPE_CHECKING, cast
 
@@ -36,8 +37,10 @@ from agnette.agl.runtime.convert import (
     parse_json_strict,
     resolve_decode,
     validation_message,
+    with_refusal,
 )
 from agnette.agl.runtime.request import ValidationError
+from agnette.agl.runtime.slot_reading import RefusedText, UnreadText
 from agnette.agl.semantics.values import TextValue, Value
 from agnette.util.text import quoted
 
@@ -470,9 +473,16 @@ def classify_violations(
     command output, a cast, or a host parameter value. *errors* holds every error
     jsonschema yields, its per-instance order kept (a stable sort keeps it).
     """
+    found = tuple(errors)
+    # A slot left unread is no failure of its own.
+    found = tuple(e for e in found if not isinstance(e.instance, UnreadText)) or found
     missing_seen: dict[tuple[object, ...], int] = {}
+    worded = (
+        (error, _make_validation_error(error, decode_schema, defs, missing_seen)) for error in found
+    )
     return tuple(
-        _make_validation_error(error, decode_schema, defs, missing_seen) for error in errors
+        replace(result, message=with_refusal(result.message, error.instance))
+        for error, result in worded
     )
 
 
@@ -565,12 +575,23 @@ def _classify_enum_failure(
                 field=key,
             )
 
-    return ValidationError(
-        category="bad_case",
-        message=f"a field of enum member {quoted(case_val)} has a value of the wrong type",
-        path=path,
-        field=None,
-    )
+    message = f"a field of enum member {quoted(case_val)} has a value of the wrong type"
+    if (refused := _first_refused(error)) is not None:
+        where = json_path(refused.absolute_path)
+        message = with_refusal(
+            f"{message}: {validation_message(refused)} at {where}", refused.instance
+        )
+    return ValidationError(category="bad_case", message=message, path=path, field=None)
+
+
+def _first_refused(error: JsonschemaValidationError) -> JsonschemaValidationError | None:
+    """Return the first failure within *error* of a text a slot's ``parse`` refused."""
+    pending = list(error.context or ())
+    for inner in pending:
+        if isinstance(inner.instance, RefusedText):
+            return inner
+        pending.extend(inner.context or ())
+    return None
 
 
 def _parse_json_core(

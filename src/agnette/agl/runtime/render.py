@@ -51,6 +51,7 @@ from agnette.agl.semantics.values import (
     IrClosureValue,
     JsonValue,
     ObservableValue,
+    ParseScopeValue,
     RecordValue,
     ShowPosition,
     TextValue,
@@ -344,7 +345,7 @@ def _render(
             active.discard(id(value))
         return _render_sequence(f"{display_name}(", ")", items, level=level, pretty=pretty)
 
-    if isinstance(value, DescriptorValue):
+    if isinstance(value, (DescriptorValue, ParseScopeValue)):
         raise AglNonDataValue("type descriptor")
 
     if isinstance(value, TypeTermValue):

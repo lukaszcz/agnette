@@ -209,6 +209,11 @@ class DescriptorRegistry:
             args=tuple(leaves[name] for name in names),
         )
 
+    def deferred(self, target: Type, location: Location) -> IrComposeDescriptor:
+        """Return an operand deriving the closed *target*'s descriptor when first evaluated."""
+        template_id, _ = self._template_id(target)
+        return IrComposeDescriptor(location=location, template_id=template_id, args=())
+
     def operand(
         self, target: Type, evidence: Mapping[TypeVarType, IrExpr], location: Location
     ) -> IrExpr:

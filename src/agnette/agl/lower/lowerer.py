@@ -58,7 +58,6 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
-    IrCompleteParse,
     IrCompletions,
     IrComposeDescriptor,
     IrConstBool,
@@ -107,6 +106,11 @@ from agnette.agl.ir.nodes import (
     IrNot,
     IrOr,
     IrParse,
+    IrParseComponent,
+    IrParseDefinition,
+    IrParseReading,
+    IrParseScope,
+    IrParseValue,
     IrPrint,
     IrRaise,
     IrRenderTemplate,
@@ -195,7 +199,6 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.semantics.completion import derived_completion, optional_value_type
 from agnette.agl.semantics.evidence import (
-    CompletedParseEv,
     DecodableEv,
     DerivedEv,
     EvidenceTerm,
@@ -205,8 +208,13 @@ from agnette.agl.semantics.evidence import (
     HostTerm,
     ImpliedEv,
     InstanceEv,
-    ParseTargetEv,
+    ParseDefinitionEv,
+    ParseEntryEv,
+    ParseGroupEv,
+    ParseReadingEv,
+    ParseRefEv,
     TermEv,
+    complete_instance,
     evidence_entries,
     evidence_reads,
     host_show_term,
@@ -395,11 +403,7 @@ def _derived_evidence(
             candidates=derived_completion(term.type, table).own,
             payload=None if optional_value_type(term.type) is None else args[0],
         )
-    value = IrDerivedEvidence(location=location, nominal=nominal)
-    if term.trait is not BuiltinTrait.PARSE:
-        return value
-    [target] = args
-    return IrCompleteParse(location=location, value=value, target=target)
+    return IrDerivedEvidence(location=location, nominal=nominal)
 
 
 def lower_closed_show(
@@ -555,8 +559,6 @@ def builtin_nominals_from_declarations(type_table: TypeTable) -> BuiltinNominals
 
 def _nested_instance(term: EvidenceTerm) -> InstanceEv | DerivedEv | None:
     """Return the instance or derived value whose evidence *term* is, if it is one's."""
-    if isinstance(term, CompletedParseEv):
-        return term.value
     return term if isinstance(term, (InstanceEv, DerivedEv)) else None
 
 
@@ -654,6 +656,7 @@ class _LinkState:
     # ``functions``/``symbols`` so an already-linked module's descriptors keep
     # their defaults without being lowered again.
     field_defaults: dict[NominalId, tuple[IrExpr | None, ...]] = field(default_factory=dict)
+    parse_definitions: dict[SymbolId, IrParseDefinition] = field(default_factory=dict)
     builtin_nominals: BuiltinNominals = NO_BUILTIN_DECLARATIONS
     sources: dict[SourceId, SourceFile] = field(default_factory=dict)
     descriptor_tables: DescriptorTables = field(default_factory=DescriptorTables)
@@ -692,6 +695,7 @@ class _LinkState:
             functions=dict(self.functions),
             nominals=dict(self.nominals),
             field_defaults=dict(self.field_defaults),
+            parse_definitions=dict(self.parse_definitions),
             builtin_nominals=self.builtin_nominals,
             sources=dict(self.sources),
             descriptor_tables=self.descriptor_tables.copy(),
@@ -974,6 +978,17 @@ class _Lowerer:
         self._type_pool = TypePool()
         self._instance_keys: dict[int, tuple[InstanceEv | DerivedEv, int]] = {}
         self._shared_instances: dict[int, _SharedInstance] = {}
+        # Each entry a parse reference stands for, and the symbols of this module's parse
+        # definitions, by exact type.
+        self._parse_terms: dict[ParseRefEv, ParseEntryEv] = {}
+        self._parse_symbols: dict[object, SymbolId] = {}
+        # While lowering one parse group: how its references load, the plan definition of each
+        # type read, those of them open, and whether a definition is being lowered.
+        self._parse_refs: dict[ParseRefEv, IrParseComponent] = {}
+        self._parse_readings: dict[object, tuple[SymbolId, IrExpr | None]] = {}
+        self._open_refs: frozenset[ParseRefEv] = frozenset()
+        self._lowering_closed_definition = False
+        self._lowering_definition = False
         self._source_index = 0
         self._static_loads: dict[FunctionId, set[int]] = {}
         self._closures: dict[int, frozenset[int]] = {}
@@ -1178,8 +1193,11 @@ class _Lowerer:
                 ImpliedEv,
                 TermEv,
                 DerivedEv,
-                ParseTargetEv,
-                CompletedParseEv,
+                ParseRefEv,
+                ParseReadingEv,
+                ParseEntryEv,
+                ParseDefinitionEv,
+                ParseGroupEv,
             ),
         ):
             return False
@@ -1233,8 +1251,14 @@ class _Lowerer:
                 value = self._load_implied(current, location)
             elif isinstance(current, ExplicitEv):
                 value = self.lower_expr(self._explicit_entries[current.entry])
-            elif isinstance(current, ParseTargetEv) and current.decodable is None:
-                value = IrConstText(location=location, value=runtime_label(current.type))
+            elif isinstance(current, ParseRefEv):
+                value = replace(self._parse_refs[current], location=location)
+            elif isinstance(current, ParseGroupEv):
+                value = self._lower_parse_group(current, location)
+            elif isinstance(current, ParseReadingEv):
+                value = self._lower_reading(current, location)
+            elif isinstance(current, ParseEntryEv):
+                value = self._lower_entry(current, location)
             elif offset is not None:
                 args = tuple(operands[offset:])
                 del operands[offset:]
@@ -1272,15 +1296,6 @@ class _Lowerer:
                 )
             case DerivedEv():
                 return _derived_evidence(term, args, self._type_table, self._sym_for_decl, location)
-            case ParseTargetEv():
-                [target] = args
-                # Its instance reads where the composed target has no derived reading.
-                if isinstance(target, IrComposeDescriptor):
-                    return replace(target, otherwise=runtime_label(term.type))
-                return target
-            case CompletedParseEv():
-                value_ir, target = args
-                return IrCompleteParse(location=location, value=value_ir, target=target)
             case _ as unreachable:  # pragma: no cover
                 raise AssertionError(unreachable)
 
@@ -1294,6 +1309,196 @@ class _Lowerer:
             return HostOperand(self._evidence_operand(term.evidence, location), term.wraps)
 
         return HostEvidence(parse=operand(terms.parse), complete=operand(terms.complete))
+
+    def _lower_reading(self, reading: ParseReadingEv, location: Location) -> IrExpr:
+        """Lower what a ``Parse`` value reads."""
+        if not reading.args:
+            return IrConstText(location=location, value=runtime_label(reading.type))
+        [decodable] = reading.args
+        descriptor = (
+            self._lower_descriptor(decodable, location)
+            if self._lowering_definition
+            else self._evidence_operand(decodable, location)
+        )
+        # A composed type may turn out to have no derived reading.
+        if isinstance(descriptor, IrComposeDescriptor) and descriptor.args:
+            descriptor = replace(descriptor, otherwise=runtime_label(reading.type))
+        found = self._parse_readings.get(self._type_pool.exact_key(reading.type))
+        if found is None:
+            return descriptor
+        symbol, scope = found
+        return IrParseReading(
+            location=location, descriptor=descriptor, definition=symbol, scope=scope
+        )
+
+    def _lower_descriptor(self, term: EvidenceTerm, location: Location) -> IrExpr:
+        """Lower descriptor evidence that a parse definition holds.
+
+        A closed type's descriptor is derived when first read: each holds all the types it
+        reaches, so deriving one per definition ahead of time is quadratic in them.
+        """
+        if isinstance(term, DecodableEv) and not term.args:
+            return self._descriptors.deferred(term.type, location)
+        return self._evidence_operand(term, location)
+
+    def _lower_entry(self, entry: ParseEntryEv, location: Location) -> IrExpr:
+        """Build the ``Parse`` value of *entry*."""
+        value: IrExpr
+        if entry.value is None:
+            nominal = NominalId(self._type_table.builtin_trait(BuiltinTrait.PARSE).decl_id)
+            value = IrDerivedEvidence(location=location, nominal=nominal)
+        else:
+            value = self._evidence_operand(entry.value, location)
+        target = self._lower_reading(entry.reading, location)
+        return IrParseValue(
+            location=location, value=value, target=target, reads_strings=entry.reads_strings
+        )
+
+    def _open_definitions(self, definitions: Mapping[object, ParseDefinitionEv]) -> set[object]:
+        """The types whose definitions differ between evaluations: those that read a given or
+        are observably built, and those referring to such.
+        """
+        key_of = self._type_pool.exact_key
+        referrers: dict[object, list[object]] = {}
+        opened: list[object] = []
+        for key, definition in definitions.items():
+            operands = term_operands(definition)
+            if any(not is_closed(part) or self._is_observable(part) for part in operands):
+                opened.append(key)
+            refs = [key_of(ref) for ref in definition.refs]
+            refs += [
+                key_of(term.type)
+                for term in walk_evidence(operands)
+                if isinstance(term, ParseRefEv)
+            ]
+            for ref in refs:
+                referrers.setdefault(ref, []).append(key)
+        found = set(opened)
+        while opened:
+            for key in referrers.get(opened.pop(), ()):
+                if key not in found:
+                    found.add(key)
+                    opened.append(key)
+        return found
+
+    def _lower_parse_group(self, group: ParseGroupEv, location: Location) -> IrExpr:
+        """Lower *group*: its closed definitions become the module's parse definitions, the
+        others those of a scope opened here.
+        """
+        key_of = self._type_pool.exact_key
+        definitions: dict[object, ParseDefinitionEv] = {
+            key_of(definition.type): definition
+            for definition in group.definitions
+            if definition.node is not None or definition.value is not None
+        }
+        if isinstance(group.root, ParseRefEv):
+            root = definitions[key_of(group.root.type)]
+            entry = root.value
+            assert isinstance(entry, ParseEntryEv)
+            if entry.value is None and root.node is None:
+                # Nothing but this value refers to the definition.
+                return self._lower_entry(entry, location)
+        opened = self._open_definitions(definitions)
+        symbols: dict[object, SymbolId] = {}
+        for key in definitions:
+            symbol = None if key in opened else self._parse_symbols.get(key)
+            if symbol is None:
+                symbol = self._alloc_synthetic_sym(mutable=False, owner=self._module_id)
+                if key not in opened:
+                    self._parse_symbols[key] = symbol
+            symbols[key] = symbol
+        scope_symbol: SymbolId | None = None
+        scope: IrExpr | None = None
+        captures: tuple[SymbolId, ...] = ()
+        if opened:
+            scope_symbol = self._alloc_synthetic_sym(mutable=False)
+            scope = IrLoad(location=location, symbol=scope_symbol)
+            reads = evidence_reads(
+                part for key in opened for part in term_operands(definitions[key])
+            )
+            symbols_read: dict[SymbolId, None] = dict.fromkeys(
+                self._evidence_env[read] for read in reads
+            )
+            captures = tuple(symbols_read)
+        refs: dict[ParseRefEv, IrParseComponent] = {}
+        for key, definition in definitions.items():
+            if isinstance(entry := definition.value, ParseEntryEv):
+                decl = None if entry.value is None else entry.value.decl
+                ref = ParseRefEv(definition.type, decl)
+                self._parse_terms[ref] = entry
+                refs[ref] = IrParseComponent(
+                    location=location,
+                    definition=symbols[key],
+                    scope=scope if key in opened else None,
+                )
+        readings = {
+            key: (symbols[key], scope if key in opened else None)
+            for key, definition in definitions.items()
+            if definition.node is not None
+        }
+        open_refs = frozenset(ref for ref in refs if key_of(ref.type) in opened)
+        with self._parse_scope(refs, readings, open_refs):
+            for key, definition in definitions.items():
+                closed = key not in opened
+                known = self._link.parse_definitions.get(symbols[key])
+                if known is not None and (
+                    (known.value is not None or definition.value is None)
+                    and (known.node is not None or definition.node is None)
+                ):
+                    continue
+                with self._definition_scope(closed=closed):
+                    value = descriptor = None
+                    if definition.value is not None:
+                        value = self._evidence_operand(definition.value, location)
+                    if definition.decodable is not None:
+                        descriptor = self._lower_descriptor(definition.decodable, location)
+                self._link.parse_definitions[symbols[key]] = IrParseDefinition(
+                    location=location,
+                    node=definition.node,
+                    refs=tuple(symbols[key_of(ref)] for ref in definition.refs),
+                    value=value,
+                    descriptor=descriptor,
+                    captures=None if closed else (*captures, cast(SymbolId, scope_symbol)),
+                )
+            lowered = self._evidence_operand(group.root, location)
+        if scope_symbol is None:
+            return lowered
+        bind = IrBind(
+            location=location,
+            symbol=scope_symbol,
+            value=IrParseScope(location=location, symbol=scope_symbol, captures=captures),
+        )
+        return IrSequence(location=location, items=(bind, lowered))
+
+    @contextmanager
+    def _parse_scope(
+        self,
+        refs: dict[ParseRefEv, IrParseComponent],
+        readings: dict[object, tuple[SymbolId, IrExpr | None]],
+        open_refs: frozenset[ParseRefEv],
+    ) -> Iterator[None]:
+        """Lower the terms of one parse group, whose references load as *refs* say and whose
+        types' plans are the definitions *readings* name.
+        """
+        outer = self._parse_refs, self._parse_readings, self._open_refs
+        self._parse_refs, self._parse_readings, self._open_refs = refs, readings, open_refs
+        try:
+            yield
+        finally:
+            self._parse_refs, self._parse_readings, self._open_refs = outer
+
+    @contextmanager
+    def _definition_scope(self, *, closed: bool) -> Iterator[None]:
+        """Lower the expressions of one parse definition."""
+        outer = self._lowering_closed_definition, self._lowering_definition
+        self._lowering_closed_definition, self._lowering_definition = (
+            self._lowering_closed_definition or closed,
+            True,
+        )
+        try:
+            yield
+        finally:
+            self._lowering_closed_definition, self._lowering_definition = outer
 
     def _evidence_operands(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
         """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""
@@ -2087,11 +2292,7 @@ class _Lowerer:
         """
         instance = self._instance_def(item.node_id)
         if isinstance(item, InstanceValueDef):
-            value = self.lower_coerced(item.value, instance.head)
-            if item.node_id not in self._checked.evidence:
-                return value
-            [target] = self._evidence_operands(item.node_id, item.span)
-            return IrCompleteParse(location=self._loc(item.span), value=value, target=target)
+            return self.lower_coerced(item.value, instance.head)
         slots = {
             member.name: self._lower_instance_member(member, item.node_id)
             for member in item.members
@@ -3427,8 +3628,11 @@ class _Lowerer:
         args = self._checked.evidence.get(node_id, ())
         term: EvidenceTerm
         match args:
-            case (*context, ParseTargetEv() as target):
-                term = CompletedParseEv(InstanceEv(ref.decl_node_id, tuple(context)), target)
+            case (*context, ParseReadingEv() as target) | (
+                *context,
+                ParseGroupEv(root=ParseReadingEv()) as target,
+            ):
+                term = complete_instance(ref.decl_node_id, context, target)
             case _:
                 term = InstanceEv(ref.decl_node_id, args)
         return self._evidence_operand(term, self._loc(span))
@@ -3459,18 +3663,17 @@ class _Lowerer:
             self._instance_keys[identity] = (current, key)  # Keep temporary terms alive too.
         return self._instance_keys[id(term)][1]
 
-    def _argument_shape(self, term: EvidenceTerm) -> int | tuple[int, object] | EvidenceTerm:
+    def _argument_shape(self, term: EvidenceTerm) -> int | EvidenceTerm:
         """The part of an instance's structural shape that its context argument *term* gives."""
         nested = _nested_instance(term)
-        if nested is None:
-            return term
-        key = self._instance_keys[id(nested)][1]
-        return (key, term.target) if isinstance(term, CompletedParseEv) else key
+        return term if nested is None else self._instance_keys[id(nested)][1]
 
     def _load_instance_evidence(self, term: InstanceEv, location: Location) -> IrExpr | None:
         """Load an existing instance binding without lowering its context again."""
         if not self._instance_is_function(term.decl):
             return IrLoad(location=location, symbol=self._sym_for_decl(term.decl))
+        if self._lowering_closed_definition or not is_closed(term, self._open_refs):
+            return None
         key = self._instance_key(term)
         if (shared := self._shared_instances.get(key)) is None:
             return None
@@ -3508,7 +3711,15 @@ class _Lowerer:
         key = self._instance_key(term)
         closure = self._closures.get(key)
         if closure is None:
-            closure = self._binding_references.construction_closure(instance_decls((term,)))
+            # The entries the term refers to, directly or not, build with it.
+            terms: list[EvidenceTerm] = [term]
+            seen: set[ParseRefEv] = set()
+            for built in terms:
+                for part in walk_evidence((built,)):
+                    if isinstance(part, ParseRefEv) and part not in seen:
+                        seen.add(part)
+                        terms.append(self._parse_terms[part])
+            closure = self._binding_references.construction_closure(instance_decls(terms))
             self._closures[key] = closure
         return closure
 
@@ -3519,7 +3730,11 @@ class _Lowerer:
         instance of another module of this module's import cycle, which may not be
         initialized yet.
         """
-        if not is_closed(term) or self._is_observable(term):
+        if (
+            self._lowering_closed_definition
+            or not is_closed(term, self._open_refs)
+            or self._is_observable(term)
+        ):
             return False
         return not any(
             (instance := self._type_table.instance_declared_at(decl)) is not None
@@ -4212,20 +4427,16 @@ class _Lowerer:
     ) -> IrExpr:
         """Build the reading of *source* with the ``Parse`` value *evidence*.
 
-        Purely derived evidence with no *origin* is the decoding conversion itself, or
-        *source* unchanged where the type is ``text``.
+        Purely derived evidence with no *origin*, no plan and a type sure to be readable is the
+        decoding conversion itself, or *source* unchanged where the type is ``text``.
         """
-        if (
-            origin is None
-            and isinstance(evidence, IrCompleteParse)
-            and isinstance(evidence.value, IrDerivedEvidence)
-        ):
-            if self._descriptors.denotes_text(evidence.target):
+        if origin is None and (target := self._derived_target(evidence)) is not None:
+            if self._descriptors.denotes_text(target):
                 return source
             return IrDecode(
                 location=location,
                 value=source,
-                descriptor=evidence.target,
+                descriptor=target,
                 source=DecodeSource.TEXT,
                 source_label=runtime_label(TextType()),
                 failure_mode=ConversionFailureMode.RAISE_VALUE_PARSE_ERROR,
@@ -4237,6 +4448,19 @@ class _Lowerer:
             origin=origin,
             failure_mode=ConversionFailureMode.RAISE_VALUE_PARSE_ERROR,
         )
+
+    def _derived_target(self, evidence: IrExpr) -> IrExpr | None:
+        """The descriptor *evidence* reads by, if it is a purely derived, unplanned value of a
+        type whose composition cannot fail.
+        """
+        match evidence:
+            case IrParseValue(value=IrDerivedEvidence(), target=target) if not (
+                isinstance(target, IrParseReading)
+                or (isinstance(target, IrComposeDescriptor) and target.otherwise is not None)
+            ):
+                return target
+            case _:
+                return None
 
     def _member_slots(self) -> Mapping[int, tuple[NominalId, str]]:
         """Each trait member's declaration id mapped to its trait and name."""
@@ -4670,7 +4894,7 @@ class _Lowerer:
             )
             if reading:
                 [target] = reading
-                record = IrCompleteParse(location=loc, value=record, target=target)
+                record = IrParseValue(location=loc, value=record, target=target)
             if cell is None:
                 return record
             return IrSequence(

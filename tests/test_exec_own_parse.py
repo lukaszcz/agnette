@@ -564,3 +564,294 @@ def test_a_program_without_its_own_parse_needs_no_interpreter_for_its_parameters
     source = "record Point\n  x: int\nprogram def main(point: Point) = print(point.x)\n"
 
     assert run(source, "Point(1)") == "1\n"
+
+
+class TestNestedNotations:
+    """Components with their own ``Parse`` inside a parameter's value."""
+
+    _SOURCE = """\
+import std/value::ParseOrigin
+
+record Secs
+  total: int
+  from: text
+
+instance Show[Secs]
+  def show(self) = "%{self.total}s %{self.from}"
+
+instance Parse[Secs]
+  def parse(source, origin) =
+    let from = case origin of
+      | ParseOrigin::Argument => "argument"
+      | ParseOrigin::Config(_) => "config"
+      | _ => "other"
+    if source.ends-with("s") => Secs(parse::[int](source.replace("s", "")), from)
+    else => raise Abort(message = "no unit")
+
+record Job
+  waits: array[Secs]
+
+"""
+
+    def test_text_of_any_structure_is_read_with_the_components_parse(self, run: Run) -> None:
+        source = self._SOURCE + (
+            "program def main(@arg-named job: Job, @arg-named list: array[Secs],\n"
+            "                 @arg-named one: Option[array[Secs]] = None,\n"
+            "                 @arg-named table: dict[Secs, Secs] = {}) =\n"
+            "  print(job)\n"
+            "  print(list)\n"
+            "  print(one)\n"
+            "  print(table)\n"
+        )
+
+        out = run(
+            source,
+            "--job",
+            '{"waits": ["1s"]}',
+            "--list",
+            '["2s"]',
+            "--one",
+            '["3s"]',
+            "--table",
+            '{"4s": "5s"}',
+        )
+
+        assert out.splitlines() == [
+            'Job(waits = ["1s argument"])',
+            '["2s argument"]',
+            'Option::Some(value = ["3s argument"])',
+            '{"4s argument": "5s argument"}',
+        ]
+
+    @pytest.mark.parametrize(
+        ("config", "printed"),
+        [
+            ('job = { waits = ["1s"] }', 'Job(waits = ["1s config"])'),
+            ('job = { waits = "[\\"1s\\"]" }', 'Job(waits = ["1s config"])'),
+            ('list = ["2s", { total = 3, from = "f" }]', '["2s config", "3s f"]'),
+            ('one = ["3s"]', 'Option::Some(value = ["3s config"])'),
+            ('table = { "4s" = "5s" }', '{"4s config": "5s config"}'),
+            ('whole = { waits = ["6s"] }', 'Option::Some(value = Job(waits = ["6s config"]))'),
+            ('deep = [["7s"], []]', '[["7s config"], []]'),
+            ('same = ["8s"]', 'Option::Some(value = ["8s config"])'),
+        ],
+    )
+    def test_strings_of_native_config_data_are_read_with_their_components_parse(
+        self, run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str, printed: str
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
+        name = config.partition(" ")[0]
+        declared = {
+            "job": "Job",
+            "list": "array[Secs]",
+            "one": "Option[array[Secs]]",
+            "table": "dict[Secs, Secs]",
+            "whole": "Option[Job]",
+            "deep": "array[array[Secs]]",
+            "same": "Waits",
+        }[name]
+        source = self._SOURCE + (
+            "type Waits = Option[array[Secs]]\n"
+            "instance Parse[Waits]\n"
+            "  def parse(source, origin) = None\n"
+            f"program def main({name}: {declared}) = print({name})\n"
+        )
+
+        out = run(source)
+
+        assert out == printed + "\n"
+
+    def test_text_refused_as_a_whole_option_reads_components_with_their_parse(
+        self, run: Run
+    ) -> None:
+        source = self._SOURCE + (
+            "type Waits = Option[array[Secs]]\n"
+            "instance Parse[Waits]\n"
+            '  def parse(source, origin) = raise Abort(message = "not whole")\n'
+            "program def main(@arg-named same: Waits) = print(same)\n"
+        )
+
+        out = run(source, "--same", '["9s"]')
+
+        assert out == 'Option::Some(value = ["9s argument"])\n'
+
+    def test_a_string_of_native_data_its_component_refuses_is_reported(
+        self,
+        run: Run,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, '[prog.main]\nwaits = ["x"]\n')
+        source = self._SOURCE + "program def main(waits: array[Secs]) = print(waits)\n"
+
+        with pytest.raises(SystemExit) as exc_info:
+            run(source)
+
+        assert exc_info.value.code == 1
+        assert "no unit" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("config", "tokens"),
+    [("", ['["5s"]']), ('[prog.main]\nvalues = ["5s"]\n', [])],
+    ids=["argument", "config"],
+)
+def test_nested_readers_of_a_parameter_receive_what_their_bodies_need(
+    run: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+    tokens: list[str],
+) -> None:
+    write_home_config(tmp_path, monkeypatch, config)
+    source = (
+        "record Secs\n  total: int\n"
+        'instance Show[Secs]\n  def show(self) = "%{self.total}s"\n'
+        "instance Parse[Secs]\n"
+        '  def parse(source, origin) = Secs(parse::[int](source.replace("s", "")))\n'
+        "record Probe[T]\n  value: T\n  note: text\n"
+        "instance[T]{Parse[T]} Parse[Probe[T]]\n"
+        "  def parse(source, origin) =\n"
+        "    let value = parse::[T](source)\n"
+        "    let ints = [1] as? array[T]\n"
+        '    Probe(value, "%{show(value)} %{completions::[T]("t")} %{ints}")\n'
+        "program def main(values: array[Probe[Secs]]) = print(values)\n"
+    )
+
+    out = run(source, *tokens)
+
+    assert out == '[Probe(value = "5s", note = "5s [] Option::None")]\n'
+
+
+def test_a_parameter_with_a_component_whose_instance_does_not_apply_is_refused(
+    run: Run, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = (
+        "trait Marked[T]\n  def mark(self) -> text\n"
+        "record Box[T]\n  value: T\n"
+        "instance[T]{Marked[T]} Parse[Box[T]]\n"
+        '  def parse(source, origin) = raise Abort(message = "no")\n'
+        "record Holder\n  box: Box[int]\n"
+        'program def main(holder: array[Holder]) = print("started")\n'
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        run(source, "x")
+
+    captured = capsys.readouterr()
+    assert exc_info.value.code == 1
+    assert captured.out == ""
+    assert "Marked" in captured.err
+    assert "$[].box" in captured.err
+
+
+@pytest.mark.parametrize(
+    ("type_", "config", "tokens", "printed"),
+    [
+        ("array[duration]", 'p = ["5m", "1h"]', [], "[300, 3600]"),
+        ("array[duration]", "", ["--p", '["5m", "1h"]'], "[300, 3600]"),
+        ("Waits", 'p = { waits = ["5m"] }', [], "Waits(waits = [300])"),
+        ("Waits", "", ["--p", 'Waits(waits = ["5m"])'], "Waits(waits = [300])"),
+        ("dict[duration, int]", 'p = { "5m" = 1 }', [], "{300: 1}"),
+        ("dict[duration, int]", "", ["--p", '{"5m": 1}'], "{300: 1}"),
+    ],
+)
+def test_nested_durations_are_read_from_config_and_command_line(
+    run: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    type_: str,
+    config: str,
+    tokens: list[str],
+    printed: str,
+) -> None:
+    write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
+    source = (
+        "record Waits\n  waits: array[duration]\n\n"
+        f"program def main(@arg-named p: {type_}) = print(p)\n"
+    )
+
+    assert run(source, *tokens) == printed + "\n"
+
+
+@pytest.mark.parametrize(
+    ("type_", "config", "tokens", "printed"),
+    [
+        (
+            "array[path]",
+            'p = ["~/x", "data.txt", "missing"]',
+            [],
+            '["{home}/x", "{config}/data.txt", "{cwd}/missing"]',
+        ),
+        ("array[path]", "", ["--p", '["~/x", "data.txt"]'], '["{home}/x", "data.txt"]'),
+        ("dict[text, path]", 'p = { a = "data.txt" }', [], '{{"a": "{config}/data.txt"}}'),
+        ("dict[path, int]", 'p = { "data.txt" = 1 }', [], '{{"{config}/data.txt": 1}}'),
+        ("Files", 'p = { all = ["data.txt"] }', [], 'Files(all = ["{config}/data.txt"])'),
+    ],
+)
+def test_nested_paths_are_resolved_like_top_level_paths(
+    run: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    type_: str,
+    config: str,
+    tokens: list[str],
+    printed: str,
+) -> None:
+    home = write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
+    (home / ".agm" / "data.txt").write_text("")
+    source = (
+        "record Files\n  all: array[path]\n\n"
+        f"program def main(@arg-named p: {type_}) = print(render(p, pretty = false))\n"
+    )
+
+    out = run(source, *tokens)
+
+    assert out == printed.format(home=home, config=home / ".agm", cwd=tmp_path) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("type_", "config", "tokens", "printed"),
+    [
+        ("array[Tags]", 'p = ["a b"]', [], '[["own", "a b"]]'),
+        ("dict[text, Tags]", 'p = { k = "a b" }', [], '{"k": ["own", "a b"]}'),
+        ("array[Tags]", "", ["--p", '["a b"]'], '[["own", "a b"]]'),
+        ("array[Tags]", 'p = [["kept"]]', [], '[["kept"]]'),
+        ("array[Tags]", 'p = ["refused"]', [], '["refused"]'),
+    ],
+)
+def test_a_nested_json_alias_reads_strings_in_its_own_notation(
+    run: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    type_: str,
+    config: str,
+    tokens: list[str],
+    printed: str,
+) -> None:
+    write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
+    source = (
+        "type Tags = json\n\n"
+        "instance Parse[Tags]\n"
+        "  def parse(source, origin) =\n"
+        '    if source == "refused" => raise Abort(message = "not this")\n'
+        '    else => ["own", source]\n\n'
+        f"program def main(@arg-named p: {type_}) = print(render(p, pretty = false))\n"
+    )
+
+    assert run(source, *tokens) == printed + "\n"
+
+
+def test_nested_durations_are_read_by_parse_and_a_parse_bound(run: Run) -> None:
+    source = (
+        "record Job\n  waits: array[duration]\n  by: dict[duration, int]\n\n"
+        "def load-any[T]{Parse[T]}(source: text) -> T = parse(source)\n\n"
+        "program def main() =\n"
+        '  let waits = "[\\"5m\\", \\"1h\\"]"\n'
+        "  print(parse::[array[duration]](waits))\n"
+        "  print(load-any::[array[duration]](waits))\n"
+        '  print(load-any::[Job]("{\\"waits\\": [\\"5m\\"], \\"by\\": {\\"1h\\": 1}}"))\n'
+    )
+
+    assert run(source) == "[300, 3600]\n[300, 3600]\nJob(waits = [300], by = {3600: 1})\n"

@@ -46,6 +46,7 @@ from agnette.agl.zones import ParamZone
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from collections.abc import Set as AbstractSet
+    from contextlib import AbstractContextManager
 
     from agnette.agl.ir.contracts import ParamDecoder
     from agnette.agl.ir.nodes import UseDefault
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.static_keys import StaticBindingKey
     from agnette.agl.runtime.arguments import ProgramParameter
     from agnette.agl.runtime.convert import DefaultResolver
+    from agnette.agl.runtime.slot_reading import PlanCursor
     from agnette.agl.runtime.types import ProgramDeclInfo
     from agnette.agl.semantics.values import Value
     from agnette.core.origin import HostValue, ValueOrigin
@@ -164,6 +166,10 @@ class _Unread(Exception):
 
 
 def _leave_unread(_text: str, _derived_text: str | None, _derive: bool) -> "Value":
+    raise _Unread
+
+
+def _leave_unplanned() -> "AbstractContextManager[PlanCursor | None]":
     raise _Unread
 
 
@@ -354,7 +360,7 @@ def resolve_program_params(
         found = None if readers is None else readers(key, subject, origin, engine)
         if found is None or not refused:
             return found
-        return TextReader(_leave_unread, found.wraps)
+        return TextReader(_leave_unread, _leave_unplanned, found.wraps)
 
     def decode(key: HostParamKey, tier: ParamTier, raw: "HostValue") -> "Value | Diagnostic | None":
         try:

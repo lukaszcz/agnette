@@ -695,6 +695,14 @@ def solve_goal(goal: TraitType, table: TypeTable, givens: Givens) -> Solved | Un
     return _solve_goal(goal, table, givens, None, {})
 
 
+def matches_goal(goal: TraitType, table: TypeTable, givens: Givens) -> bool:
+    """Whether a given provides *goal* or an instance head matches it, whatever its context."""
+    return bool(_providing(goal, givens, table)) or any(
+        match_head(instance.head, instance.type_params, goal) is not None
+        for instance in table.instances_matching(goal.decl_id, goal.type_args[0])
+    )
+
+
 def _candidates(
     table: TypeTable, trait: DeclId, within: Container[ModuleId] | None
 ) -> Iterator[InstanceDef]:

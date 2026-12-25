@@ -29,18 +29,27 @@ from agnette.agl.semantics.evidence import (
     ImpliedEv,
     ReadingRequest,
     Request,
+    TermRequest,
     TraitRequest,
+    UnreadableType,
     context_key,
     goal_parts,
     implied_order,
     implied_request,
     instance_decls,
     leaf_needs,
+    reading_sites,
     renders_custom,
     takes_evidence,
 )
 from agnette.agl.semantics.show_plans import UnboundedShow, analyze_show, show_sites
-from agnette.agl.semantics.traits import NO_GIVENS, Givens, InstanceUse, type_var_leaves
+from agnette.agl.semantics.traits import (
+    NO_GIVENS,
+    Givens,
+    InstanceUse,
+    Solved,
+    type_var_leaves,
+)
 from agnette.agl.semantics.type_table import TypeTable
 from agnette.agl.semantics.types import InternedTypeId, TraitType, Type, TypePool
 
@@ -51,7 +60,7 @@ __all__ = [
     "ImpliedModule",
     "NeedNode",
     "Recorded",
-    "UnboundedOccurrence",
+    "UnbuiltOccurrence",
     "build_evidence",
     "build_host_evidence",
     "complete_implied",
@@ -219,13 +228,14 @@ class _Fixpoint:
                     caller.needs[need] = None
                     for use in self._uses.get(caller.decl, ()):
                         self._require(use, need)
+            parts: tuple[tuple[TraitType, Solved], ...] = ()
+            instance = None
             if isinstance(request, TraitRequest):
                 parts, instance = goal_parts(request.solved, table)
-                for site in _render_sites(request, table):
-                    self.use(
-                        module, site.instance.decl_node_id, dict(site.type_args), caller, givens
-                    )
-                    parts += tuple(part for part in site.context if takes_evidence(part[0], table))
+            for site in _component_sites(request, table, givens):
+                self.use(module, site.instance.decl_node_id, dict(site.type_args), caller, givens)
+                parts += tuple(part for part in site.context if takes_evidence(part[0], table))
+            if isinstance(request, TraitRequest | ReadingRequest):
                 for part in parts:
                     self.visit(module, Recorded(TraitRequest(*part), givens, caller))
                 if instance is not None:
@@ -233,20 +243,24 @@ class _Fixpoint:
                     self.use(module, decl, dict(instance.type_args), caller, givens)
 
 
-def _render_sites(request: TraitRequest, table: TypeTable) -> Sequence[InstanceUse]:
-    """The instance uses the show plan of *request*'s derived ``Show`` reaches, whose
-    evidence its caller builds.
+def _component_sites(request: Request, table: TypeTable, givens: Givens) -> Sequence[InstanceUse]:
+    """The instance uses that the values within *request*'s type reach, whose evidence its
+    caller builds: those of a ``Parse`` value's reading or a derived ``Show``'s plan.
     """
-    solved = request.solved
-    if solved.instance is not None or solved.given is not None:
+    if isinstance(request, TermRequest):
         return ()
-    if table.builtin_trait_kind(request.goal) is not BuiltinTrait.SHOW:
-        return ()
+    if isinstance(request, ReadingRequest):
+        # Only type variables give the caller needs.
+        return reading_sites(request, table, givens) if type_var_leaves(request.type) else ()
     typ = request.goal.type_args[0]
-    # Only type variables give the caller needs.
-    if not type_var_leaves(typ) or not analyze_show(typ, table).custom:
+    if request.solved.given is not None or not type_var_leaves(typ):
         return ()
-    return show_sites(typ, table)
+    kind = table.builtin_trait_kind(request.goal)
+    if kind is BuiltinTrait.PARSE:
+        return reading_sites(request, table, givens)
+    if kind is not BuiltinTrait.SHOW or request.solved.instance is not None:
+        return ()
+    return show_sites(typ, table) if analyze_show(typ, table).custom else ()
 
 
 def complete_implied(
@@ -274,21 +288,21 @@ def complete_implied(
             constraints[decl] = implied_order(node.needs, node.type_params)
 
 
-class UnboundedOccurrence(Exception):
-    """The evidence of the occurrence *node_id* has no finite show plan."""
+class UnbuiltOccurrence(Exception):
+    """The occurrence *node_id* has no evidence, for *error*."""
 
-    def __init__(self, node_id: int, unbounded: UnboundedShow) -> None:
-        super().__init__(node_id, unbounded)
+    def __init__(self, node_id: int, error: UnboundedShow | UnreadableType) -> None:
+        super().__init__(node_id, error)
         self.node_id = node_id
-        self.unbounded = unbounded
+        self.error = error
 
 
 @contextmanager
 def _at(node_id: int) -> Iterator[None]:
     try:
         yield
-    except UnboundedShow as error:
-        raise UnboundedOccurrence(node_id, error) from error
+    except (UnboundedShow, UnreadableType) as error:
+        raise UnbuiltOccurrence(node_id, error) from error
 
 
 def build_evidence(
@@ -298,7 +312,8 @@ def build_evidence(
     then what a ``Parse`` value built there reads.
 
     *constraints* holds the hidden entries of the declarations used. Raises
-    :class:`UnboundedOccurrence` where showing a type has no finite plan.
+    :class:`UnbuiltOccurrence` where showing a type has no finite plan, or reading one is
+    impossible.
     """
     builder = EvidenceBuilder(module.type_table, constraints)
 
@@ -340,7 +355,7 @@ def build_host_evidence(
 ) -> dict[int, HostEvidenceTerms]:
     """Return what the host reads *module*'s parameters with.
 
-    Raises :class:`UnboundedOccurrence` as :func:`build_evidence` does.
+    Raises :class:`UnbuiltOccurrence` as :func:`build_evidence` does.
     """
     builder = EvidenceBuilder(module.type_table, constraints)
 

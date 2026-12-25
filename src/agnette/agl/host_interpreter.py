@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.runtime.engine_config import EngineSettings
     from agnette.agl.runtime.externs import ExternRegistry
+    from agnette.agl.runtime.slot_reading import PlanCursor
     from agnette.agl.semantics.values import Frame, RecordValue, TraitValue, Value
     from agnette.core.origin import ValueOrigin
     from agnette.sandbox.prepare import SandboxContext
@@ -76,17 +77,36 @@ class HostInterpreter:
         Raises ``ValueError`` with the reason: :class:`~agnette.agl.runtime.arguments.Unparsed`
         if no reading accepts the text, a plain one for a refused effect.
         """
+        with self._reading(parse, origin, use) as (interpreter, evidence, written):
+            return interpreter.run_parse(
+                evidence, text, written, derived_source=derived_text, derive=derive
+            )
+
+    @contextmanager
+    def planned(
+        self, parse: "HostOperand", origin: "ValueOrigin", use: str
+    ) -> "Iterator[PlanCursor | None]":
+        """Yield the cursor that strings of data written at *origin* are read by while *use*.
+
+        ``None`` where *parse*'s trait value has no parse plan. Raises as :meth:`read` does.
+        """
+        with self._reading(parse, origin, use) as (interpreter, evidence, written):
+            yield interpreter.reading_cursor(evidence, written)
+
+    @contextmanager
+    def _reading(
+        self, parse: "HostOperand", origin: "ValueOrigin", use: str
+    ) -> "Iterator[tuple[IrInterpreter, TraitValue, Value]]":
+        """Yield an unused interpreter, *parse*'s trait value on it, and *origin* as AgL's."""
         self._describe(use)
         try:
             with self._calling(parse) as (interpreter, evidence):
-                return interpreter.run_parse(
+                yield (
+                    interpreter,
                     evidence,
-                    text,
                     parse_origin_value(
                         origin.kind, origin.config_dir, nominals=self._program.builtin_nominals
                     ),
-                    derived_source=derived_text,
-                    derive=derive,
                 )
         except AglCastConversion as exc:
             raise Unparsed(exc.message) from exc
@@ -173,7 +193,7 @@ class HostReading:
 
     Calling it returns the reading of one parameter's text, ``None`` for a parameter without
     ``Parse`` evidence. The host, given by *open* for the decoded engine settings, is opened
-    on the first text read and shared by every later one.
+    on the first text or data read and shared by every later one.
     """
 
     def __init__(
@@ -206,11 +226,16 @@ class HostReading:
             return None
         parse = evidence.parse
 
-        def read(text: str, derived_text: str | None, derive: bool) -> "Value":
+        def opened() -> HostInterpreter:
             if self._interpreter is None:
                 self._interpreter = self._exit.enter_context(self._open(engine))
-            return self._interpreter.read(
-                parse, text, origin, f"reading {subject}", derived_text, derive
-            )
+            return self._interpreter
 
-        return TextReader(read, parse.wraps)
+        use = f"reading {subject}"
+        return TextReader(
+            read=lambda text, derived_text, derive: opened().read(
+                parse, text, origin, use, derived_text, derive
+            ),
+            planned=lambda: opened().planned(parse, origin, use),
+            wraps=parse.wraps,
+        )

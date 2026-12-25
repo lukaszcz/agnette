@@ -42,6 +42,7 @@ from agnette.agl.semantics.values import (
     IrClosureValue,
     JsonValue,
     ObservableValue,
+    ParseScopeValue,
     RecordValue,
     TextValue,
     TraitValue,
@@ -1022,7 +1023,7 @@ def _encode_boundary_value(
         if contract_encoder is None:
             raise BoundaryViolation("a type descriptor crosses only into its extern call")
         return contract_encoder(value)
-    if isinstance(value, TypeTermValue):
+    if isinstance(value, (ParseScopeValue, TypeTermValue)):
         raise BoundaryViolation("a type term does not cross the boundary")
     encoded = memo.get(id(value))
     if encoded is not None:

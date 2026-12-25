@@ -6,12 +6,12 @@
       "expect": {"stdout": "[1, 2]\n"}
     },
     {
-      "name": "composed_unit_target_raises_type_error",
+      "name": "composed_unit_target_fails_to_parse",
       "params": {"mode": "array-of-unit"},
-      "expect": {"raises": {"type": "TypeError", "message_contains": ["no JSON form"]}}
+      "expect": {"raises": {"type": "ValueParseError", "message_contains": ["no JSON form"]}}
     },
     {
-      "name": "type_error_is_catchable",
+      "name": "parse_error_is_catchable",
       "params": {"mode": "caught"},
       "expect": {"stdout": "no wire form\n"}
     },

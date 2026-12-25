@@ -44,6 +44,7 @@ from agnette.agl.ir.type_terms import ScalarTerm, UnitTerm
 from agnette.agl.runtime.codec import classify_violations, violations_summary
 from agnette.agl.runtime.convert import DefaultResolver, decode_value, validator_for_schema
 from agnette.agl.runtime.serialize import encode_value
+from agnette.agl.runtime.slot_reading import PlanCursor
 from agnette.agl.runtime.value_decode import host_param_text_to_json, host_text_to_json
 from agnette.agl.semantics.arithmetic import int_to_decimal
 from agnette.agl.semantics.values import (
@@ -167,14 +168,18 @@ def decode_wire(
     return _decode_from_json(recipe, obj, default_resolver)
 
 
-def _text_wire(text: str, target: TypeDescriptor, *, host: bool) -> object:
+def _text_wire(
+    text: str, target: TypeDescriptor, *, host: bool, cursor: PlanCursor | None = None
+) -> object:
     """Read *text*, as a program or a *host* writes it, as the wire form of *target*."""
     recipe = cast(DecodeRecipe, target.decode)
     defs = dict(recipe.defs)
     try:
         if host:
-            return host_param_text_to_json(text, recipe.decode, defs)
-        return host_text_to_json(text, recipe.decode, defs, agent_command_fallback=False)
+            return host_param_text_to_json(text, recipe.decode, defs, cursor=cursor)
+        return host_text_to_json(
+            text, recipe.decode, defs, agent_command_fallback=False, cursor=cursor
+        )
     except ValueError as exc:
         raise AglCastConversion(str(exc)) from exc
 
@@ -185,10 +190,12 @@ def read_derived(
     *,
     host: bool,
     default_resolver: DefaultResolver,
+    cursor: PlanCursor | None = None,
 ) -> Value:
     """Read *text* as the derived ``parse`` of *target* does; raise ``AglCastConversion``.
 
     *host* selects the reading of text a host supplies over that of text a program holds.
+    *cursor* follows the type's parse plan.
     ``unit``, which has no wire form, is read from ``()``.
     """
     term = target.term
@@ -200,7 +207,7 @@ def read_derived(
         return TextValue(text)
     return _decode_from_json(
         cast(DecodeRecipe, target.decode),
-        _text_wire(text, target, host=host),
+        _text_wire(text, target, host=host, cursor=cursor),
         default_resolver,
     )
 

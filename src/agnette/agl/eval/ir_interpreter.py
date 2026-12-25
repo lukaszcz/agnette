@@ -14,6 +14,7 @@ import decimal
 import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, ContextManager, NamedTuple, TypeVar, assert_never, cast
 from weakref import proxy
@@ -68,7 +69,6 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
-    IrCompleteParse,
     IrCompletions,
     IrComposeDescriptor,
     IrConstBool,
@@ -116,6 +116,11 @@ from agnette.agl.ir.nodes import (
     IrNot,
     IrOr,
     IrParse,
+    IrParseComponent,
+    IrParseDefinition,
+    IrParseReading,
+    IrParseScope,
+    IrParseValue,
     IrPrint,
     IrRaise,
     IrRenderTemplate,
@@ -144,6 +149,7 @@ from agnette.agl.ir.operations import (
     IntToDecimal,
     ToJson,
 )
+from agnette.agl.ir.parse_plans import ParseNode
 from agnette.agl.ir.program import (
     ExecutableProgram,
     ExternFunctionBody,
@@ -196,6 +202,7 @@ from agnette.agl.runtime.serialize import (
     report_exception_fields,
 )
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
+from agnette.agl.runtime.slot_reading import PlanCursor, RefusedText, SlotEncoder
 from agnette.agl.runtime.trace import TraceStore, noop_trace
 from agnette.agl.semantics.arithmetic import (
     AglArithmeticSignal,
@@ -231,6 +238,7 @@ from agnette.agl.semantics.values import (
     IrClosureValue,
     IteratorValue,
     JsonValue,
+    ParseScopeValue,
     RecordValue,
     TextValue,
     TraitValue,
@@ -267,6 +275,7 @@ __all__ = [
 
 
 _ArgT = TypeVar("_ArgT")
+_Read = TypeVar("_Read")
 
 
 def _debug_setting(settings: Mapping[str, Value]) -> bool:
@@ -370,9 +379,91 @@ class CastFacts(NamedTuple):
     raw: str
 
 
-#: The field of a ``Parse`` trait value naming what it reads (``IrCompleteParse``); no member
+#: The field of a ``Parse`` trait value naming what it reads (``IrParseValue``); no member
 #: of the trait can have the name.
 _PARSE_TARGET_SLOT = "$target"
+#: The field present in a ``Parse`` trait value that reads no nested string.
+_PARSE_NO_STRINGS_SLOT = "$no-strings"
+
+
+def _unchanged(value: Value) -> Value:
+    return value
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _ParseDefinition:
+    """One parse definition as a plan cursor follows it, in *scope* if it has captures."""
+
+    interpreter: IrInterpreter
+    symbol: SymbolId
+    scope: ParseScopeValue | None
+    origin: Value | None
+    location: Location | None
+
+    @property
+    def node(self) -> ParseNode | None:
+        return self.interpreter._program.parse_definitions[self.symbol].node
+
+    def ref(self, index: int) -> _ParseDefinition:
+        refs = self.interpreter._program.parse_definitions[self.symbol].refs
+        return replace(self, symbol=refs[index])
+
+    def slot(self) -> _ParseSlotReader:
+        return _ParseSlotReader(self)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _ParseSlotReader:
+    """Reads one slot of a parse plan by its ``Parse`` value (see ``runtime.slot_reading``).
+
+    The value and the slot's descriptor are built only once needed: a descriptor holds all
+    the types it reaches, so building one for every slot passed is quadratic in them.
+    """
+
+    definition: _ParseDefinition
+
+    def reads_strings(self) -> bool:
+        interpreter, at = self.definition.interpreter, self.definition
+        value = interpreter._program.parse_definitions[at.symbol].value
+        if isinstance(value, IrParseValue):
+            return value.reads_strings
+        # A given's value says so itself.
+        given = interpreter._parse_component(at.symbol, at.scope)
+        return _PARSE_NO_STRINGS_SLOT not in given.fields
+
+    def read(self, text: str) -> object:
+        interpreter, at = self.definition.interpreter, self.definition
+        value = interpreter._parse_component(at.symbol, at.scope)
+        descriptor = self._target(value).descriptor
+        encode = partial(interpreter.encode_slot, descriptor=descriptor)
+        try:
+            return interpreter.read_parse(value, text, at.origin, at.location, encode)
+        except AglCastConversion as refused:
+            # Then the text itself, as the JSON string it is.
+            return RefusedText(text, refused.message)
+
+    def structure(self) -> PlanCursor | None:
+        interpreter, at = self.definition.interpreter, self.definition
+        if isinstance(interpreter._program.parse_definitions[at.symbol].value, IrParseValue):
+            # A value built here reads by this very definition.
+            return PlanCursor.at(at, at.node)
+        value = interpreter._parse_component(at.symbol, at.scope)
+        return interpreter._plan_cursor(self._target(value), at.origin, at.location)
+
+    def _target(self, value: TraitValue) -> DescriptorValue:
+        """What *value* reads; the slot's type where it has no derived reading of its own."""
+        target = value.fields[_PARSE_TARGET_SLOT]
+        if isinstance(target, DescriptorValue):
+            return target
+        at = self.definition
+        descriptor = at.interpreter._program.parse_definitions[at.symbol].descriptor
+        assert descriptor is not None
+        described = (
+            at.interpreter._eval(descriptor)
+            if at.scope is None
+            else at.interpreter._eval_expr_in_frame(descriptor, at.scope.frame)
+        )
+        return cast(DescriptorValue, described)
 
 
 # ---------------------------------------------------------------------------
@@ -493,6 +584,9 @@ class IrInterpreter:
         self._cast_plans: dict[tuple[TypeTermValue, TypeTermValue], CastPlan] = {}
         self._encode_plans = EncodePlans(program.nominal_shapes)
         self._term_descriptors = TermDescriptors(program.nominal_shapes)
+        self._slot_encoder = SlotEncoder(program.nominal_shapes)
+        # The built values of the program's parse definitions, by definition identity.
+        self._parse_values: dict[int, tuple[IrParseDefinition, TraitValue]] = {}
         self._derived_evidence: dict[NominalId, TraitValue] = {}
         self._descriptor_composer = DescriptorComposer(
             program.descriptor_templates, program.nominal_shapes
@@ -1207,6 +1301,23 @@ class IrInterpreter:
             return target.descriptor, target.descriptor.label
         return None, cast(TextValue, target).value
 
+    def _parse_component(self, symbol: SymbolId, scope: ParseScopeValue | None) -> TraitValue:
+        """Return the ``Parse`` value of the parse definition *symbol*, built on first use: a
+        definition of *scope* if it has captures.
+        """
+        definition = self._program.parse_definitions[symbol]
+        assert definition.value is not None
+        if definition.captures is None:
+            # Keyed by the definition: a rolled-back REPL entry's symbols are reused.
+            if (known := self._parse_values.get(id(definition))) is None:
+                value = cast(TraitValue, self._eval(definition.value))
+                known = self._parse_values[id(definition)] = definition, value
+            return known[1]
+        assert scope is not None
+        if (built := scope.frame.get(symbol)) is None:
+            built = scope.frame[symbol] = self._eval_expr_in_frame(definition.value, scope.frame)
+        return cast(TraitValue, built)
+
     def run_parse(
         self,
         evidence: TraitValue,
@@ -1225,21 +1336,45 @@ class IrInterpreter:
 
         Raises ``AglCastConversion`` when no reading succeeds.
         """
-        descriptor, _ = self._parse_reading(evidence)
+        return self.read_parse(
+            evidence, source, origin, location, _unchanged, derived_source, derive
+        )
+
+    def read_parse(
+        self,
+        evidence: TraitValue,
+        source: str,
+        origin: Value | None,
+        location: Location | None,
+        finish: Callable[[Value], _Read],
+        derived_source: str | None = None,
+        derive: bool = True,
+    ) -> _Read:
+        """:meth:`run_parse`, giving what *finish* makes of the value read.
+
+        A value *finish* raises ``AglCyclicValue`` on is a failed reading of the value's own
+        ``parse``.
+        """
+        target = evidence.fields[_PARSE_TARGET_SLOT]
+        planned = target if isinstance(target, DescriptorValue) else None
         nominals = self._program.builtin_nominals
         program_origin = nominals.resolve_member("ParseOrigin", "Program")
         reasons: list[str] = []
         parse = evidence.fields.get("parse")
         if parse is not None:
             try:
-                return self._invoke_crossed_function(
-                    cast(FunctionValue, parse),
-                    (
-                        TextValue(source),
-                        origin or RecordValue(nominal=program_origin, fields={}),
-                    ),
-                    location,
+                return finish(
+                    self._invoke_crossed_function(
+                        cast(FunctionValue, parse),
+                        (
+                            TextValue(source),
+                            origin or RecordValue(nominal=program_origin, fields={}),
+                        ),
+                        location,
+                    )
                 )
+            except AglCyclicValue:
+                reasons.append("its 'parse' returned a cyclic value")
             except AglRaise as raised:
                 nominal = raised.exc.nominal
                 if nominal_conforms(
@@ -1250,17 +1385,43 @@ class IrInterpreter:
                 reasons.append(
                     reason if reason.strip() else self._program.nominals[nominal].display_name
                 )
-        if descriptor is not None and derive:
+        if planned is not None and derive:
             try:
-                return read_derived(
-                    source if derived_source is None else derived_source,
-                    descriptor,
-                    host=origin is not None and cast(RecordValue, origin).nominal != program_origin,
-                    default_resolver=self.default_for_field,
+                return finish(
+                    read_derived(
+                        source if derived_source is None else derived_source,
+                        planned.descriptor,
+                        host=origin is not None
+                        and cast(RecordValue, origin).nominal != program_origin,
+                        default_resolver=self.default_for_field,
+                        cursor=self._plan_cursor(planned, origin, location),
+                    )
                 )
             except AglCastConversion as exc:
                 reasons.append(exc.message)
+        if parse is None and planned is None:
+            reasons.append("the type has no JSON form")
         raise AglCastConversion("; ".join(reasons))
+
+    def encode_slot(self, value: Value, descriptor: TypeDescriptor) -> object:
+        """The JSON-native form of *value*, read at a slot of type *descriptor*."""
+        return self._slot_encoder.encode(value, descriptor, self._descriptors)
+
+    def reading_cursor(self, evidence: TraitValue, origin: Value) -> PlanCursor | None:
+        """The cursor over the parse plan of what *evidence* reads, for data at *origin*."""
+        target = evidence.fields[_PARSE_TARGET_SLOT]
+        if not isinstance(target, DescriptorValue):
+            return None
+        return self._plan_cursor(target, origin, None)
+
+    def _plan_cursor(
+        self, target: DescriptorValue, origin: Value | None, location: Location | None
+    ) -> PlanCursor | None:
+        """The cursor over the parse plan of *target*, reading text written at *origin*."""
+        if target.definition is None:
+            return None
+        root = _ParseDefinition(self, target.definition, target.scope, origin, location)
+        return PlanCursor.at(root, root.node)
 
     def _eval_parse(self, node: IrParse) -> Value:
         evidence = cast(TraitValue, self._eval(node.evidence))
@@ -2566,15 +2727,38 @@ class IrInterpreter:
                         nominal=nominal, position=root_position(nominal, plan, values)
                     )
 
-                case IrCompleteParse(value=val_expr, target=target_expr):
-                    parse_value = cast(TraitValue, self._eval(val_expr))
-                    return TraitValue(
-                        nominal=parse_value.nominal,
-                        fields={
-                            **parse_value.fields,
-                            _PARSE_TARGET_SLOT: self._eval(target_expr),
-                        },
+                case IrParseValue(value=val_expr, target=target_expr, reads_strings=strings):
+                    reads = self._eval(target_expr)
+                    completed = cast(TraitValue, self._eval(val_expr))
+                    slots = {**completed.fields, _PARSE_TARGET_SLOT: reads}
+                    if not strings:
+                        slots[_PARSE_NO_STRINGS_SLOT] = UNIT_VALUE
+                    return TraitValue(nominal=completed.nominal, fields=slots)
+
+                case IrParseComponent(definition=definition, scope=scope_expr):
+                    scope = None if scope_expr is None else self._eval(scope_expr)
+                    return self._parse_component(definition, cast("ParseScopeValue | None", scope))
+
+                case IrParseReading(
+                    descriptor=descriptor_expr, definition=definition, scope=scope_expr
+                ):
+                    scope = None if scope_expr is None else self._eval(scope_expr)
+                    described = self._eval(descriptor_expr)
+                    if not isinstance(described, DescriptorValue):
+                        return described  # A type with no derived reading names itself.
+                    return DescriptorValue(
+                        described.descriptor,
+                        definition,
+                        cast("ParseScopeValue | None", scope),
                     )
+
+                case IrParseScope(symbol=symbol, captures=captures):
+                    frame: Frame = {
+                        read: self._eval(IrLoad(location=node.location, symbol=read))
+                        for read in captures
+                    }
+                    built_scope = frame[symbol] = ParseScopeValue(frame)
+                    return built_scope
 
                 case IrParse():
                     return self._eval_parse(node)

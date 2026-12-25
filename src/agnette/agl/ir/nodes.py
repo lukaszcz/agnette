@@ -46,6 +46,7 @@ from agnette.agl.ir.operations import (
     MutableIndexKind,
     NumericKind,
 )
+from agnette.agl.ir.parse_plans import ParseNode
 from agnette.agl.ir.show_plans import ShowPlan
 from agnette.agl.ir.type_terms import TypeTerm
 
@@ -121,7 +122,11 @@ __all__ = [
     "IrTypeTerm",
     "IrCompletions",
     "IrShowEvidence",
-    "IrCompleteParse",
+    "IrParseComponent",
+    "IrParseDefinition",
+    "IrParseReading",
+    "IrParseScope",
+    "IrParseValue",
     "IrParse",
     "IrRenderTemplate",
     "IrSequence",
@@ -1098,16 +1103,71 @@ class IrShowEvidence:
 
 
 @dataclass(frozen=True, slots=True)
-class IrCompleteParse:
-    """The ``Parse`` trait value *value* with *target* as what it reads in the derived way.
+class IrParseValue:
+    """A new ``Parse`` value: the trait value *value*, reading *target* in the derived way.
 
     *target* evaluates to the descriptor of a ``Decodable`` type, or to the text naming a type
-    that has no derived reading.
+    that has no derived reading, and is evaluated first. Unless it *reads_strings*, a string
+    nested at its type is not read by it.
     """
 
     location: Location
     value: "IrExpr"
     target: "IrExpr"
+    reads_strings: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class IrParseDefinition:
+    """What is read at one type, built on first use.
+
+    *node* plans the derived reading of the type's structure, its indices naming those of
+    *refs* in ``program.parse_definitions``. Where the type is a slot, *value* is its
+    ``Parse`` value and *descriptor* its descriptor.
+
+    A definition of the module has no *captures*, and its value is kept. Otherwise it belongs
+    to an ``IrParseScope``, whose symbols *captures* lists; its expressions read them, and
+    its value is kept with the scope.
+    """
+
+    location: Location
+    node: ParseNode | None
+    refs: tuple[SymbolId, ...]
+    value: "IrExpr | None"
+    descriptor: "IrExpr | None"
+    captures: tuple[SymbolId, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IrParseScope:
+    """The scope of one evaluation's definitions: the values of the symbols *captures* now,
+    with *symbol* naming the scope itself among them.
+    """
+
+    location: Location
+    symbol: SymbolId
+    captures: tuple[SymbolId, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class IrParseComponent:
+    """The ``Parse`` value of the definition *definition*, in *scope* if it has captures."""
+
+    location: Location
+    definition: SymbolId
+    scope: "IrExpr | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class IrParseReading:
+    """The descriptor *descriptor* evaluates to, read by the plan of the definition
+    *definition*, in *scope* if it has captures.
+    """
+
+    location: Location
+    descriptor: "IrExpr"
+    definition: SymbolId
+    scope: "IrExpr | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1491,7 +1551,10 @@ IrExpr = (
     | IrGenericCast
     | IrCompletions
     | IrShowEvidence
-    | IrCompleteParse
+    | IrParseValue
+    | IrParseComponent
+    | IrParseReading
+    | IrParseScope
     | IrParse
     | IrCopyValue
     | IrAsk

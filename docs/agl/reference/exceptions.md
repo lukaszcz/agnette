@@ -568,7 +568,7 @@ Raised in three cases:
 - an `exec` call with such a `timeout` ([Spawn
   parameters](shell-execution.md#spawn-parameters));
 - a decoding target with no wire form at a `Decodable` instantiation:
-  `parse::[array[T]]` in a function constrained by `Decodable[T]`, called at
+  `ask::[array[T]]` in a function constrained by `Decodable[T]`, called at
   `T = unit` ([Decodable type
   parameters](generics.md#decodable-type-parameters)).
 

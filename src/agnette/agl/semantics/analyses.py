@@ -877,6 +877,36 @@ class FiniteClosure:
     relevant_params: Mapping[DeclId, frozenset[str]]
 
 
+@dataclass(frozen=True, slots=True)
+class Growth:
+    """A declaration on a cycle that nests itself at ever larger type arguments: the *cycle*,
+    and the declaration's *params* taking unboundedly many types.
+    """
+
+    cycle: frozenset[DeclId]
+    params: frozenset[str]
+
+
+def compute_growth(table: TypeTable) -> Mapping[DeclId, Growth]:
+    """Return the growth of every declaration on a growing cycle, phantom parameters included.
+
+    A finite schema leaves only phantom parameters unbounded.
+    """
+    defs = table.defs
+    params = {decl_id: frozenset(typedef.type_params) for decl_id, typedef in defs.items()}
+    edges = _reference_edges(defs, params)
+    adjacency = {decl_id: tuple({edge.target for edge in refs}) for decl_id, refs in edges.items()}
+    found: dict[DeclId, Growth] = {}
+    for component in sccs(adjacency, key=lambda decl_id: decl_id_sort_key(defs, decl_id)):
+        members = frozenset(component)
+        unbounded = _unbounded_parameters(members, edges, defs, params)
+        if unbounded:
+            for decl_id in members:
+                own = frozenset(name for owner, name in unbounded if owner == decl_id)
+                found[decl_id] = Growth(members, own)
+    return found
+
+
 def compute_finite_closure(table: TypeTable) -> FiniteClosure:
     """Compute the declaration-level finiteness fixpoint over *table*.
 
@@ -949,7 +979,7 @@ def _closure(
     infinite: set[DeclId] = set()
     for component in components:
         members = frozenset(component)
-        if _scc_has_growing_cycle(members, edges, defs, relevant):
+        if _unbounded_parameters(members, edges, defs, relevant):
             infinite.update(members)
     return FiniteClosure(
         infinite=frozenset(infinite),
@@ -1170,13 +1200,15 @@ def _reference_edges(
     return result
 
 
-def _scc_has_growing_cycle(
+def _unbounded_parameters(
     members: frozenset[DeclId],
     edges: Mapping[DeclId, tuple[_RefEdge, ...]],
     defs: Mapping[DeclId, TypeDef],
     relevant_params: Mapping[DeclId, AbstractSet[str]],
-) -> bool:
-    """Return ``True`` if *members*'s parameter-dependency graph has a growing cycle."""
+) -> set[ParamKey]:
+    """Return the parameters of *members* on a growing cycle of their parameter-dependency
+    graph, or taking the types of one.
+    """
     adjacency: dict[ParamKey, list[ParamKey]] = {}
     growing_edges: set[tuple[ParamKey, ParamKey]] = set()
     for source_id in members:
@@ -1205,7 +1237,8 @@ def _scc_has_growing_cycle(
                     if growing:
                         growing_edges.add((src, dst))
     if not adjacency:
-        return False
+        return set()
+    unbounded: set[ParamKey] = set()
     param_components = sccs(adjacency, key=lambda n: (*decl_id_sort_key(defs, n[0]), n[1]))
     for component in param_components:
         # A growing self-loop within a singleton SCC ``{node}`` is the pair
@@ -1213,8 +1246,14 @@ def _scc_has_growing_cycle(
         # need no special case.
         comp_set = frozenset(component)
         if any(src in comp_set and dst in comp_set for src, dst in growing_edges):
-            return True
-    return False
+            unbounded.update(comp_set)
+    pending = list(unbounded)
+    while pending:
+        for reached in adjacency.get(pending.pop(), ()):
+            if reached not in unbounded:
+                unbounded.add(reached)
+                pending.append(reached)
+    return unbounded
 
 
 def _param_occurrences(

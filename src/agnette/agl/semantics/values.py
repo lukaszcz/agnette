@@ -785,6 +785,20 @@ class DescriptorValue:
     """
 
     descriptor: TypeDescriptor
+    #: Where the derived ``parse`` of the type uses other ``Parse`` values: the symbol of the
+    #: parse definition that plans it, and the scope that definition belongs to.
+    definition: SymbolId | None = None
+    scope: ParseScopeValue | None = None
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ParseScopeValue:
+    """The values that the parse definitions of one evaluation read, and those they built.
+
+    Opaque non-data, like :class:`DescriptorValue`.
+    """
+
+    frame: Frame
 
 
 @dataclass(frozen=True, slots=True)
@@ -825,6 +839,7 @@ ObservableValue: TypeAlias = (
     | ConstructorValue
     | IrClosureValue
     | DescriptorValue
+    | ParseScopeValue
     | TypeTermValue
 )
 
@@ -864,6 +879,7 @@ __all__ = [
     "Cell",
     "ConstructorValue",
     "DescriptorValue",
+    "ParseScopeValue",
     "TypeTermValue",
     "DecimalValue",
     "DictValue",

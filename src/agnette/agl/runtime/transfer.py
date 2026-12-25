@@ -20,7 +20,9 @@ on first visit, which preserves internal sharing and cycles. A body is
 - ``("T", nominal, [(field, ref)], position)`` trait value; ``position`` is ``None`` or the
   reference of a derived ``Show``'s position; ``("P", node, instances, env)`` show position;
   ``("S", trait, plan, refs)`` its instances;
-- ``("K", nominal)`` constructor; ``("V", descriptor)`` descriptor evidence;
+- ``("K", nominal)`` constructor; ``("V", descriptor, definition, scope)`` descriptor evidence,
+  with the symbol of the parse definition planning its type, and that definition's scope, each
+  ``None`` if absent; ``("O", [(symbol, ref)])`` parse scope;
 - ``("Y", term, display)`` type-term evidence;
 - ``("F", function, [(symbol, ref)])`` closure; ``("C", ref)`` cell; ``("J", json_ref)`` json value;
 - ``("jl", json_refs)`` and ``("jd", [(key, json_ref)])`` json list and object.
@@ -28,16 +30,15 @@ on first visit, which preserves internal sharing and cycles. A body is
 A reference to a value is ``None`` (unit), a ``bool``, ``int``, ``str`` or ``Decimal``
 scalar, or ``(index,)`` for a node. A json reference is a json scalar or ``(index,)``.
 
-Rebuilding allocates every mutable node first (arrays, dicts, records, exceptions, cells,
-json containers, show instances), then show positions in argument order and the trait values
-holding them, then closures in capture-dependency order, then fills the mutable
-nodes, and inserts dict entries last because a key's token reads its fields. Cycles
-always pass through a mutable node, since a closure's captures and a json value's payload
-are fixed at creation.
-
-A payload that passes the header check and unpickles was written by :meth:`dumps` of this
-image, so :meth:`ImageTransfer.loads` trusts the table's structure; its content is the
-producing companion's responsibility, as with any companion return value.
+Rebuilding allocates every mutable node first (arrays, dicts, records, exceptions,
+cells, json containers, show instances, parse scopes), then descriptor evidence, then
+show positions in argument order and the trait values holding them, then closures in
+capture-dependency order, then fills the mutable nodes, and inserts dict entries last
+because a key's token reads its fields. Cycles always pass through a mutable node, since
+a closure's captures and a json value's payload are fixed at creation. A payload that
+passes the header check and unpickles was written by :meth:`dumps` of this image, so
+:meth:`ImageTransfer.loads` trusts the table's structure; its content is the producing
+companion's responsibility, as with any companion return value.
 """
 
 from __future__ import annotations
@@ -75,6 +76,7 @@ from agnette.agl.semantics.values import (
     IrClosureValue,
     IteratorValue,
     JsonValue,
+    ParseScopeValue,
     RecordValue,
     ShowInstances,
     ShowPosition,
@@ -215,7 +217,11 @@ class _Flattener:
             instances = [self._value(instance) for instance in node.instances]
             return "S", node.trait, node.plan, instances
         if isinstance(node, DescriptorValue):
-            return "V", node.descriptor
+            definition = None if node.definition is None else node.definition.value
+            scope = None if node.scope is None else self._node(node.scope)
+            return "V", node.descriptor, definition, scope
+        if isinstance(node, ParseScopeValue):
+            return "O", [(symbol.value, self._value(slot)) for symbol, slot in node.frame.items()]
         if isinstance(node, TypeTermValue):
             return "Y", node.term, node.display
         if isinstance(node, ConstructorValue):
@@ -243,7 +249,7 @@ _SHELLS: dict[str, Callable[[tuple[object, ...]], object]] = {
     "R": lambda entry: RecordValue(NominalId(cast("int", entry[1])), {}),
     "E": lambda entry: ExceptionValue(NominalId(cast("int", entry[1])), {}),
     "S": lambda entry: ShowInstances(cast("NominalId", entry[1]), cast("ShowPlan", entry[2]), []),
-    "V": lambda entry: DescriptorValue(cast("contracts.TypeDescriptor", entry[1])),
+    "O": lambda entry: ParseScopeValue({}),
     "Y": lambda entry: TypeTermValue(
         cast("type_terms.TypeTerm", entry[1]), cast("type_terms.TypeTerm", entry[2])
     ),
@@ -276,6 +282,8 @@ class _Rebuilder:
         for index, entry in enumerate(entries):
             if self._kinds[index] == "J":
                 nodes[index] = JsonValue(self._json(entry[1]))
+            elif self._kinds[index] == "V":
+                nodes[index] = self._descriptor(entry)
         for index in self._ordered("P", self._position_dependencies):
             self._nodes[index] = self._position(index)
         for index, entry in enumerate(entries):
@@ -317,6 +325,11 @@ class _Rebuilder:
     def _json(self, ref: object) -> object:
         return self._node(ref) if type(ref) is tuple else ref
 
+    def _descriptor(self, entry: tuple[object, ...]) -> DescriptorValue:
+        definition = None if entry[2] is None else SymbolId(cast("int", entry[2]))
+        scope = None if entry[3] is None else cast("ParseScopeValue", self._node(entry[3]))
+        return DescriptorValue(cast("contracts.TypeDescriptor", entry[1]), definition, scope)
+
     def _fill(self, node: object, entry: tuple[object, ...]) -> None:
         if isinstance(node, ArrayValue):
             node.elements.extend(self.value(ref) for ref in cast("list[object]", entry[1]))
@@ -326,6 +339,9 @@ class _Rebuilder:
         elif isinstance(node, ShowInstances):
             instances = cast("list[Value]", node.instances)
             instances.extend(self.value(ref) for ref in cast("list[object]", entry[3]))
+        elif isinstance(node, ParseScopeValue):
+            for symbol, ref in cast("list[tuple[int, object]]", entry[1]):
+                node.frame[SymbolId(symbol)] = self.slot(ref)
         elif isinstance(node, Cell):
             node.value = self.value(entry[1])
         elif isinstance(node, list):

@@ -11,7 +11,7 @@ from agnette.agl import artifact_serialization
 from agnette.agl.artifact_cache import retain_lowered_module, retained_lowered_module
 from agnette.agl.ir.builtin_vars import BuiltinVarKey
 from agnette.agl.ir.ids import FunctionId, NominalId, SymbolId
-from agnette.agl.ir.nodes import IrExpr
+from agnette.agl.ir.nodes import IrExpr, IrParseDefinition
 from agnette.agl.ir.program import (
     DescriptorTables,
     ExecutableModule,
@@ -45,6 +45,7 @@ class LoweredModule:
     host_evidence: dict[HostParamKey, HostEvidence]
     resources: tuple[tuple[Path | None, str | None, Path], ...]
     field_defaults: dict[NominalId, tuple[IrExpr | None, ...]]
+    parse_definitions: dict[SymbolId, IrParseDefinition]
 
     def link_into(self, link: _LinkState) -> None:
         """Publish this module's declarations and bodies to the program linker."""
@@ -56,6 +57,7 @@ class LoweredModule:
         link.fn_node_to_id.update(self.function_ids)
         link.default_body_ids.update(self.default_body_ids)
         link.field_defaults.update(self.field_defaults)
+        link.parse_definitions.update(self.parse_definitions)
 
 
 def capture(
@@ -103,6 +105,7 @@ def capture(
         host_evidence,
         resources,
         field_defaults,
+        {sid: definition for sid, definition in link.parse_definitions.items() if sid in symbols},
     )
 
 

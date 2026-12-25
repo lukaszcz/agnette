@@ -317,13 +317,13 @@
       ]
     },
     {
-      "name": "parse_evidence_precedes_argument",
+      "name": "parse_without_a_wire_form_fails_to_read",
       "params": {
         "mode": "parse",
         "wire": false
       },
       "expect": {
-        "stdout": "TypeError\n"
+        "stdout": "arg [1]\nValueParseError\n"
       }
     },
     {

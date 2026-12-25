@@ -1,6 +1,5 @@
 # A `Decodable` bound on `unit` holds at run time, but a composed target with `unit` in a
-# wire position (an array of it, say) has no wire form: composing its descriptor raises
-# `TypeError`. A bare `unit` target needs no wire form and decodes from `()` only.
+# wire position (an array of it, say) has no wire form, so reading it fails. A bare `unit` target needs no wire form and decodes from `()` only.
 def decode-array[T]{Decodable[T]}(source: text) -> array[T] = parse(source)
 
 def decode-bare[T]{Decodable[T]}(nothing: unit) -> T = nothing as T
@@ -12,7 +11,7 @@ program def main(mode: text) -> unit =
     | mode == "caught" =>
         try
           print(decode-array::[unit]("[]"))
-        catch TypeError as error =>
+        catch ValueParseError as error =>
           print("no wire form")
     | else =>
         decode-bare::[unit](())

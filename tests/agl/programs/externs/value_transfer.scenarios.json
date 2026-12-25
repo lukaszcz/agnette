@@ -67,6 +67,33 @@
       }
     },
     {
+      "name": "closures_capture_the_parse_values_of_planned_slots",
+      "params": {
+        "mode": "slot_evidence"
+      },
+      "expect": {
+        "stdout": "[Secs(total = 1), Secs(total = 2)]\n"
+      }
+    },
+    {
+      "name": "closures_capture_parse_values_that_refer_to_themselves",
+      "params": {
+        "mode": "cyclic_evidence"
+      },
+      "expect": {
+        "stdout": "[Branch(twigs = []), Branch(twigs = [Branch(twigs = [])])]\n"
+      }
+    },
+    {
+      "name": "closures_capture_the_scope_of_parse_values_reading_a_given",
+      "params": {
+        "mode": "scoped_evidence"
+      },
+      "expect": {
+        "stdout": "[Secs(total = 1)]\n[Secs(total = 2)]\n"
+      }
+    },
+    {
       "name": "closures_capture_decodable_evidence",
       "params": {
         "mode": "evidence"

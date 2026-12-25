@@ -821,3 +821,17 @@ def test_exceptions_render_instances_needing_evidence_declared_in_later_entries(
     shown = s.eval_entry('show([Failed(message = "no", held = Tag(item = true))])')
 
     assert shown.value == TextValue('[Failed(message = "no", held = "[\\"true\\"]")]')
+
+
+def test_a_redeclared_parse_instance_reads_in_place_of_the_earlier_one() -> None:
+    s = open_session()
+    declaration = "instance Parse[Mark]\n  def parse(source: text, origin) = Mark({})"
+    read = "parse::[array[Mark]]('[\"x\"]')[0].n"
+    assert s.eval_entry("record Mark\n  n: int").ok
+
+    assert s.eval_entry(declaration.format(1)).ok
+    first = s.eval_entry(read)
+    assert s.eval_entry(declaration.format(2)).ok
+    second = s.eval_entry(read)
+
+    assert (first.value, second.value) == (IntValue(1), IntValue(2))

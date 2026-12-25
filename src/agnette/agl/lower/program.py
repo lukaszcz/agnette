@@ -867,6 +867,7 @@ def lower_program(
         builtin_setting_defaults=builtin_setting_defaults,
         program_configs=program_configs,
         tests=tests,
+        parse_definitions=dict(link.parse_definitions),
     )
     if self_validation_enabled():
         _validate(program, library_artifacts, checked.module_dependencies)

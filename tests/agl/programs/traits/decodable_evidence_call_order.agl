@@ -1,8 +1,9 @@
 # The evidence belongs to the callee: it evaluates after the callee and, for a dot call, after the
 # receiver, and before any argument; a qualified call's receiver is an ordinary argument. Evidence
 # with no wire form (an array of `unit`) raises `TypeError` before any argument is evaluated. The
-# built-in `ask`, `ask-request`, `exec` and `parse` follow the same rule, and a built-in call
-# evaluates all its operands before its call-time option checks.
+# built-in `ask`, `ask-request` and `exec` follow the same rule, and a built-in call
+# evaluates all its operands before its call-time option checks. A `parse` into such a type is a
+# failed reading of its argument.
 record Shelf[T]
   label: text
 
@@ -71,5 +72,7 @@ program def main(mode: text, wire: bool) -> unit =
       | else => go::[unit](mode)
   catch TypeError =>
     print("TypeError")
+  catch ValueParseError =>
+    print("ValueParseError")
   catch RangeError =>
     print("RangeError")

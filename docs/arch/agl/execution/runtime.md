@@ -12,6 +12,8 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 `runtime/codec.py` keeps strict parsing and lenient recovery separate: agent and shell output use the configured policy, while casts and value parsing are always strict. Output contracts and cast decoders consume the typeless schemas and decode walks held by type descriptors. Session hosts use native response schemas where the agent supports them and prompt instructions otherwise; AgL validation and parse retries apply either way. Every JSON/TOML decoder reads numbers exactly and rejects non-finite values and duplicate object keys.
 
+`parse` of a planned type follows the plan beside the decode walk (`runtime/slot_reading.py`): the text's form (JSON or value syntax) is chosen first, then each slot is read once. Casts and agent or shell output carry no plan.
+
 ## Rendering and Serialization
 
 - **Values carry only identity and data.** Display names, field labels, and signatures come from a `ValueDescriptors` view of the compiled program, threaded to every render site (evaluator, FFI, REPL).

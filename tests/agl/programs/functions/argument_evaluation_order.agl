@@ -86,7 +86,7 @@ def dep(a: int, b: int = a + mark("default b", 1), c: int = b + mark("default c"
 
 def Cell::lab[T]{Label[T]}(self, x: T, n: int) -> text = label(x)
 
-def parse-wrap[T]{Decodable[T]}(n: int) -> array[T] = parse::[array[T]](render(mark("s", n)))
+def ask-wrap[T]{Decodable[T]}(n: int) -> array[T] = ask::[array[T]](render(mark("s", n)))
 
 def labelled[T]{Label[T]}(x: T, n: int, m: int = mark("default m", 0)) -> text = label(x)
 
@@ -225,7 +225,7 @@ program def main(mode: text) -> unit =
         print(dep(c = mark("c", 5), a = mark("a", 1)))
     | mode == "builtin-composed-evidence" =>
         try
-          print(parse-wrap::[unit](1))
+          print(ask-wrap::[unit](1))
         catch TypeError as e => print("type error")
     | mode == "exec-ambient-env-one-operand" =>
         environ.set("FOO", "before")

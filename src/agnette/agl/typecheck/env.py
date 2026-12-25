@@ -64,7 +64,9 @@ from agnette.agl.semantics.evidence import (
     EvidenceTerm,
     HostEvidenceTerms,
     ImpliedEv,
-    ParseTargetEv,
+    ParseDefinitionEv,
+    ParseReadingEv,
+    ParseRefEv,
     walk_evidence,
 )
 from agnette.agl.semantics.instances import heads_overlap
@@ -846,7 +848,7 @@ def assert_checked_module_output_closed(checked: CheckedModule) -> None:
 
 def _evidence_types(term: EvidenceTerm) -> tuple[Type, ...]:
     """The types *term* itself holds."""
-    if isinstance(term, (DecodableEv, DerivedEv, ParseTargetEv)):
+    if isinstance(term, (DecodableEv, DerivedEv, ParseDefinitionEv, ParseReadingEv, ParseRefEv)):
         return (term.type,)
     return ()
 

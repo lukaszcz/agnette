@@ -613,10 +613,11 @@ returns `Err`. A cast whose target is the concrete `unit` stays a
 static error.
 
 **Composed targets.** A composed target with no wire form at the instantiation
-(`array[T]` at `T = unit`) makes a cast fail with `CastError`. It raises
-[`TypeError`](exceptions.md#typeerror) where its descriptor is built: at the
-`parse` that decodes into it, or at the call, or the creation of the function
-value, that passes it to a callee.
+(`array[T]` at `T = unit`) cannot be read: a cast to it fails with `CastError`,
+`parse` with `ValueParseError`, and `try-parse` returns `Err`. `ask`, `exec`
+and `ask-request` into it raise [`TypeError`](exceptions.md#typeerror), as does
+passing it for a callee's `Decodable` type parameter, at the call or the creation
+of the function value.
 
 ### Casts of generic types
 
@@ -778,9 +779,11 @@ position require the instantiations a type reaches to close finitely:
   [`@param`](attributes.md#function-parameters) parameter, or a
   [`@param`](attributes.md#module-parameters) binding.
 - **An `extern def` parameter or result** ([Python FFI](ffi.md)).
-- **A rendering that reaches a `Show` instance needing more than `Show`** of
-  its type arguments, as for a `{Complete[T]}` constraint or a
-  [generic cast](#casts-of-generic-types) in `show`.
+- **A rendering or reading that reaches an instance needing evidence** of its
+  type arguments: a `Show` instance needing more than `Show`, as for a
+  `{Complete[T]}` constraint or a [generic cast](#casts-of-generic-types) in
+  `show`, or a `Parse` instance with a context, as
+  `instance[T]{Parse[T]} Parse[Box[T]]`.
 
 The first two derive a **finite JSON Schema**; the FFI requires the same
 closure without deriving one, except for a type a `Decodable` entry names
@@ -812,12 +815,12 @@ program def main() -> unit =
 ```
 
 A cast `source as Perfect[int]` reports the same unsolved `Decodable` goal.
-The last needs that evidence for every type the rendering reaches, so it is
+The last needs that evidence for every type rendered or read, so it is
 rejected only where a type nesting itself at growing arguments, as `Perfect`
 does, reaches such an instance at a type made of its parameters. That holds even
 where the evidence would be the same at every level, or the growing argument is
-never shown. The error is at the rendering or at the call that supplies the type
-argument. A field of an
+never shown or read. The error is at the rendering or reading, or at the call that
+supplies the type argument. A field of an
 exception, which renders by the exception's run-time type, and a value in a
 host message (such as a REPL echo) are then written as `<TypeName>`. So is
 evidence that would contain itself: a `Show` needing a `Complete` that needs

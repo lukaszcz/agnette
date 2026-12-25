@@ -159,8 +159,8 @@ A `path`-typed AgL host parameter set in config (a program argument, module para
 engine path setting such as `trace-file`) is path-valued too: it expands a leading `~`,
 and a relative value resolves against its defining config file, else the invocation
 directory when that path does not exist there ([Reading
-paths](../agl/reference/types.md#reading-paths)). Paths nested in an array or table value are
-left as written.
+paths](../agl/reference/types.md#reading-paths)). So are paths nested in an array or table
+value, table keys included.
 
 A parameter type with its own `Parse` instance reads a config string itself, with the
 directory of the file that sets it

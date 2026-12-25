@@ -25,7 +25,7 @@ every string nested in it.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from types import MappingProxyType
 from typing import Literal, assert_never, cast
 
@@ -52,6 +52,7 @@ from agnette.agl.runtime.convert import (
     resolve_decode,
 )
 from agnette.agl.runtime.serialize import JsonShaped, stringified_key_text
+from agnette.agl.runtime.slot_reading import PlanCursor, SlotText, UnreadText
 from agnette.agl.semantics.arguments import (
     ArgumentBindingError,
     ArgumentBindingErrorKind,
@@ -127,7 +128,10 @@ def _node_kind(node: ValueNode) -> str:
 
 
 def value_node_to_json(
-    node: ValueNode, schema: DecodeSchema, defs: DefsMap = _EMPTY_DEFS
+    node: ValueNode,
+    schema: DecodeSchema,
+    defs: DefsMap = _EMPTY_DEFS,
+    cursor: PlanCursor | None = None,
 ) -> object:
     """Convert one value-syntax *node* into a JSON-native object per *schema*.
 
@@ -139,9 +143,15 @@ def value_node_to_json(
     whose arguments bind through the shared zone binder. A dict inside a
     ``json`` slot takes text keys only. *defs* resolves a
     ``RefDecode`` node exactly like :func:`~agnette.agl.runtime.convert.decode_value`.
+    A quoted text at a slot of the parse plan *cursor* follows stays unread, whatever the
+    slot's type, as a :class:`~agnette.agl.runtime.slot_reading.SlotText`.
 
     :raises ValueDecodeError: on any type/shape mismatch.
     """
+    if cursor is not None:
+        if isinstance(node, TextNode) and (marked := cursor.mark(node.value)) is not None:
+            return marked
+        cursor = cursor.structure()
     resolved = resolve_decode(schema, defs)
     match resolved:
         case ScalarDecode(kind=kind):
@@ -149,15 +159,16 @@ def value_node_to_json(
         case ArrayDecode(elem=elem):
             if not isinstance(node, ArrayNode):
                 raise ValueDecodeError(f"expected an array, got {_node_kind(node)}", node.start)
-            return [value_node_to_json(item, elem, defs) for item in node.items]
+            element = cursor and cursor.element()
+            return [value_node_to_json(item, elem, defs, element) for item in node.items]
         case DictDecode(key_form=key_form, key=key_schema, value=value_schema):
             if not isinstance(node, DictNode):
                 raise ValueDecodeError(f"expected a dict, got {_node_kind(node)}", node.start)
-            return _convert_dict(node, key_form, key_schema, value_schema, defs)
+            return _convert_dict(node, key_form, key_schema, value_schema, defs, cursor)
         case RecordDecode():
-            return _convert_record(node, resolved, defs)
+            return _convert_record(node, resolved, defs, cursor)
         case EnumDecode():
-            return _convert_enum(node, resolved, defs)
+            return _convert_enum(node, resolved, defs, cursor)
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 
@@ -210,14 +221,16 @@ def _convert_dict(
     key_schema: DecodeSchema,
     value_schema: DecodeSchema,
     defs: DefsMap,
+    cursor: PlanCursor | None,
 ) -> object:
     """Convert a dict *node* into the JSON wire shape *key_form* names."""
+    keys, values = cursor and cursor.key(), cursor and cursor.value()
     return _dict_wire(
         key_form,
         (
             (
-                value_node_to_json(entry.key, key_schema, defs),
-                value_node_to_json(entry.value, value_schema, defs),
+                value_node_to_json(entry.key, key_schema, defs, keys),
+                value_node_to_json(entry.value, value_schema, defs, values),
                 entry.start,
             )
             for entry in node.entries
@@ -232,7 +245,15 @@ def _dict_wire(key_form: DictKeyForm, pairs: Iterable[tuple[object, object, int 
             return _object_of((cast(str, key), value, at) for key, value, at in pairs)
         case DictKeyForm.OBJECT_STRINGIFIED:
             return _object_of(
-                (stringified_key_text(cast(JsonShaped, key)), value, at) for key, value, at in pairs
+                (
+                    # An unread slot text is stringified once read.
+                    cast(str, key)
+                    if isinstance(key, SlotText)
+                    else stringified_key_text(cast(JsonShaped, key)),
+                    value,
+                    at,
+                )
+                for key, value, at in pairs
             )
         case DictKeyForm.ENTRIES:
             return [{"key": key, "value": value} for key, value, _ in pairs]
@@ -261,7 +282,9 @@ def _enclosing_name(display_name: str) -> str | None:
     return segments[-2] if len(segments) > 1 else None
 
 
-def _convert_record(node: ValueNode, schema: RecordDecode, defs: DefsMap) -> dict[str, object]:
+def _convert_record(
+    node: ValueNode, schema: RecordDecode, defs: DefsMap, cursor: PlanCursor | None
+) -> dict[str, object]:
     if not isinstance(node, CtorNode):
         raise ValueDecodeError(
             f"expected {schema.display_name}, got {_node_kind(node)}", node.start
@@ -274,7 +297,7 @@ def _convert_record(node: ValueNode, schema: RecordDecode, defs: DefsMap) -> dic
         raise ValueDecodeError(
             f"{node.qualifier}::{node.name} does not name {schema.display_name!r}", node.start
         )
-    return _convert_ctor_args(node, schema.fields, schema.display_name, defs)
+    return _convert_ctor_args(node, schema.fields, schema.display_name, defs, cursor)
 
 
 def _match_variant(node: CtorNode, schema: EnumDecode) -> VariantDecode | None:
@@ -297,7 +320,9 @@ def _match_variant(node: CtorNode, schema: EnumDecode) -> VariantDecode | None:
     return variant
 
 
-def _convert_enum(node: ValueNode, schema: EnumDecode, defs: DefsMap) -> object:
+def _convert_enum(
+    node: ValueNode, schema: EnumDecode, defs: DefsMap, cursor: PlanCursor | None = None
+) -> object:
     if not isinstance(node, CtorNode):
         raise ValueDecodeError(
             f"expected {schema.display_name}, got {_node_kind(node)}", node.start
@@ -309,14 +334,28 @@ def _convert_enum(node: ValueNode, schema: EnumDecode, defs: DefsMap) -> object:
             f"{node.name!r} does not name a member of enum {schema.display_name!r} ({members})",
             node.start,
         )
-    payload = _convert_ctor_args(node, variant.fields, variant.display_name, defs)
+    payload = _convert_ctor_args(
+        node,
+        variant.fields,
+        variant.display_name,
+        defs,
+        cursor and cursor.member(variant.nominal),
+    )
     if is_plain_enum(schema):
         return variant.json_name
     return {"$case": variant.json_name, **payload}
 
 
+def _written_at(pair: "tuple[FieldDecode, ValueArg]") -> int:
+    return pair[1].value.start
+
+
 def _convert_ctor_args(
-    node: CtorNode, fields: "tuple[FieldDecode, ...]", type_label: str, defs: DefsMap
+    node: CtorNode,
+    fields: "tuple[FieldDecode, ...]",
+    type_label: str,
+    defs: DefsMap,
+    cursor: PlanCursor | None,
 ) -> dict[str, object]:
     """Bind and convert one constructor call's arguments against *fields*.
 
@@ -356,11 +395,16 @@ def _convert_ctor_args(
         bound = bind_arguments(bind_params, positional, named)
     except ArgumentBindingError as exc:
         raise _binding_error(exc, node, positional, named, type_label) from exc
+    # In the order of the text, which is the order planned slots are read in.
+    supplied = sorted(
+        ((field, arg) for field, arg in zip(fields, bound, strict=True) if arg is not None),
+        key=_written_at,
+    )
     result: dict[str, object] = {}
-    for field, bound_arg in zip(fields, bound, strict=True):
-        if bound_arg is None:
-            continue
-        result[field.json_name] = value_node_to_json(bound_arg.value, field.schema, defs)
+    for field, bound_arg in supplied:
+        result[field.json_name] = value_node_to_json(
+            bound_arg.value, field.schema, defs, cursor and cursor.field(field.name)
+        )
     return result
 
 
@@ -434,8 +478,109 @@ def option_some_json_name(schema: DecodeSchema, defs: DefsMap = _EMPTY_DEFS) -> 
     return _some_variant(schema, defs).json_name
 
 
+def option_some_nominal(schema: DecodeSchema, defs: DefsMap = _EMPTY_DEFS) -> NominalId:
+    """Return the standard ``Option[T]``'s ``Some`` variant's own identity."""
+    return _some_variant(schema, defs).nominal
+
+
+def _mark_json(
+    obj: object, schema: DecodeSchema, defs: DefsMap, cursor: PlanCursor | None
+) -> object:
+    """Mark the strings of parsed JSON *obj* that lie at slots of the plan *cursor* follows.
+
+    Data whose shape *schema* does not give is left as it is.
+    """
+    if cursor is None:
+        return obj
+    if isinstance(obj, str) and (marked := cursor.mark(obj)) is not None:
+        return marked
+    if (cursor := cursor.structure()) is None:
+        return obj
+    match resolve_decode(schema, defs):
+        case ArrayDecode(elem=elem) if isinstance(obj, list):
+            element = cursor.element()
+            return [_mark_json(item, elem, defs, element) for item in obj]
+        case DictDecode(key_form=DictKeyForm.ENTRIES, key=key, value=value) if isinstance(
+            obj, list
+        ):
+            slots = {"key": (key, cursor.key()), "value": (value, cursor.value())}
+            return [_mark_object(entry, slots, defs) for entry in obj]
+        case DictDecode(value=value) if isinstance(obj, dict):
+            keys, values = cursor.key(), cursor.value()
+            return {
+                (keys and keys.mark(name)) or name: _mark_json(item, value, defs, values)
+                for name, item in obj.items()
+            }
+        case RecordDecode(fields=fields):
+            return _mark_object(obj, _field_slots(fields, cursor), defs)
+        case EnumDecode(variants=variants) if isinstance(obj, dict):
+            variant = next((v for v in variants if v.json_name == obj.get("$case")), None)
+            if variant is None:
+                return obj
+            member = cursor.member(variant.nominal)
+            return _mark_object(obj, _field_slots(variant.fields, member), defs)
+        case _:
+            return obj
+
+
+def _field_slots(
+    fields: "tuple[FieldDecode, ...]", cursor: PlanCursor | None
+) -> dict[str, tuple[DecodeSchema, PlanCursor | None]]:
+    """Each field's schema and cursor, by JSON name."""
+    return {f.json_name: (f.schema, cursor and cursor.field(f.name)) for f in fields}
+
+
+def _mark_object(
+    obj: object, slots: Mapping[str, tuple[DecodeSchema, PlanCursor | None]], defs: DefsMap
+) -> object:
+    if not isinstance(obj, dict):
+        return obj
+    marked: dict[object, object] = {}
+    for name, item in obj.items():
+        if (slot := slots.get(name)) is None:
+            marked[name] = item
+        else:
+            schema, cursor = slot
+            marked[name] = _mark_json(item, schema, defs, cursor)
+    return marked
+
+
+def _read_slot(marked: SlotText) -> object:
+    return marked.slot.read(marked.text)
+
+
+def _leave_unread(marked: SlotText) -> object:
+    return UnreadText(marked.text)
+
+
+def _resolve_marks(obj: object, resolve: Callable[[SlotText], object]) -> object:
+    """Replace every marked slot text of *obj* by what *resolve* gives, in order."""
+    if isinstance(obj, SlotText):
+        return resolve(obj)
+    if isinstance(obj, list):
+        return [_resolve_marks(item, resolve) for item in obj]
+    if not isinstance(obj, dict):
+        return obj
+    result: dict[str, object] = {}
+    for key, item in cast("dict[str | SlotText, object]", obj).items():
+        name = (
+            stringified_key_text(cast(JsonShaped, resolve(key)))
+            if isinstance(key, SlotText)
+            else key
+        )
+        if name in result:
+            raise ValueDecodeError(f"duplicate dict key {name!r}")
+        result[name] = _resolve_marks(item, resolve)
+    return result
+
+
 def host_text_to_json(
-    text: str, schema: DecodeSchema, defs: DefsMap = _EMPTY_DEFS, *, agent_command_fallback: bool
+    text: str,
+    schema: DecodeSchema,
+    defs: DefsMap = _EMPTY_DEFS,
+    *,
+    agent_command_fallback: bool,
+    cursor: PlanCursor | None = None,
 ) -> object:
     """Decode one host-supplied text token into a JSON-native object per *schema*.
 
@@ -453,6 +598,9 @@ def host_text_to_json(
     JSON reason would mostly restate it); JSON that
     fits nowhere is returned as parsed, for the caller's own decode to reject
     with its precise message.
+
+    *cursor* follows a parse plan: either form accepts any text at its slots, and the slots of
+    the chosen one are then read. No slot is read where no form is chosen.
     """
     resolved = resolve_decode(schema, defs)
     if isinstance(resolved, ScalarDecode) and resolved.kind is ScalarKind.TEXT:
@@ -468,16 +616,19 @@ def host_text_to_json(
         is_json = False
     else:
         is_json = True
+        parsed = _mark_json(parsed, resolved, defs, cursor)
         if _fits_schema(parsed, resolved, defs):
-            return parsed
+            return _resolve_marks(parsed, _read_slot)
     try:
-        return value_node_to_json(read_value(text), resolved, defs)
+        chosen = value_node_to_json(read_value(text), resolved, defs, cursor)
     except (ValueSyntaxError, ValueDecodeError) as exc:
         if is_json:
-            return parsed
-        if isinstance(exc, ValueDecodeError):
+            return _resolve_marks(parsed, _leave_unread)
+        elif isinstance(exc, ValueDecodeError):
             raise
-        raise ValueDecodeError(exc.message, exc.start) from exc
+        else:
+            raise ValueDecodeError(exc.message, exc.start) from exc
+    return _resolve_marks(chosen, _read_slot)
 
 
 def _shape_only_default(_nominal: NominalId, _index: int) -> Value:
@@ -488,13 +639,19 @@ def _shape_only_default(_nominal: NominalId, _index: int) -> Value:
 def _fits_schema(parsed: object, schema: DecodeSchema, defs: DefsMap) -> bool:
     """Return whether JSON *parsed* decodes into *schema* (defaults checked by shape only)."""
     try:
-        decode_value(schema, parsed, defs, default_resolver=_shape_only_default)
+        decode_value(schema, parsed, defs, default_resolver=_shape_only_default, exact=True)
     except ValueError:
         return False
     return True
 
 
-def host_param_text_to_json(text: str, schema: DecodeSchema, defs: DefsMap = _EMPTY_DEFS) -> object:
+def host_param_text_to_json(
+    text: str,
+    schema: DecodeSchema,
+    defs: DefsMap = _EMPTY_DEFS,
+    *,
+    cursor: PlanCursor | None = None,
+) -> object:
     """Decode one host parameter or config string into a JSON-native object per *schema*.
 
     :func:`host_text_to_json` with the ``Agent`` command fallback, plus one
@@ -507,44 +664,63 @@ def host_param_text_to_json(text: str, schema: DecodeSchema, defs: DefsMap = _EM
         and any(text == variant.json_name for variant in resolved.variants)
     ):
         return text
-    return host_text_to_json(text, resolved, defs, agent_command_fallback=True)
+    return host_text_to_json(text, resolved, defs, agent_command_fallback=True, cursor=cursor)
 
 
-def host_data_to_json(value: object, schema: DecodeSchema, defs: DefsMap = _EMPTY_DEFS) -> object:
+def host_data_to_json(
+    value: object,
+    schema: DecodeSchema,
+    defs: DefsMap = _EMPTY_DEFS,
+    *,
+    cursor: PlanCursor | None = None,
+) -> object:
     """Read every string nested in JSON-native host config data as its slot's host text.
 
     A native config array or table is JSON data, except that a string inside
     it reads exactly as a top-level config string of that slot's type does
     (:func:`host_param_text_to_json`). A ``json`` slot keeps its data as is,
     and data matching no slot is returned unchanged for validation to reject.
+
+    *cursor* follows a parse plan: a string at one of its slots is read by that slot.
     """
+    if cursor is not None:
+        if isinstance(value, str) and (marked := cursor.mark(value)) is not None:
+            return _read_slot(marked)
+        cursor = cursor.structure()
     resolved = resolve_decode(schema, defs)
     if isinstance(resolved, ScalarDecode) and resolved.kind is ScalarKind.JSON:
         return value
     if isinstance(value, str):
-        return host_param_text_to_json(value, resolved, defs)
+        return host_param_text_to_json(value, resolved, defs, cursor=cursor)
     if isinstance(value, list) and isinstance(resolved, ArrayDecode):
-        return [host_data_to_json(item, resolved.elem, defs) for item in value]
+        element = cursor and cursor.element()
+        return [host_data_to_json(item, resolved.elem, defs, cursor=element) for item in value]
     if isinstance(value, list) and isinstance(resolved, DictDecode):
-        return [_host_entry_to_json(item, resolved, defs) for item in value]
+        return [_host_entry_to_json(item, resolved, defs, cursor) for item in value]
     if not isinstance(value, dict):
         return value
-    return _host_table_to_json(value, resolved, defs)
+    return _host_table_to_json(value, resolved, defs, cursor)
 
 
-def _host_entry_to_json(item: object, schema: DictDecode, defs: DefsMap) -> object:
+def _host_entry_to_json(
+    item: object, schema: DictDecode, defs: DefsMap, cursor: PlanCursor | None
+) -> object:
     """Read a native ``{key, value}`` entry table through *schema*'s key and value slots."""
     if not isinstance(item, dict) or "key" not in item or "value" not in item:
         return item
     entry: Mapping[str, object] = item
     return {
         **entry,
-        "key": host_data_to_json(item["key"], schema.key, defs),
-        "value": host_data_to_json(item["value"], schema.value, defs),
+        "key": host_data_to_json(item["key"], schema.key, defs, cursor=cursor and cursor.key()),
+        "value": host_data_to_json(
+            item["value"], schema.value, defs, cursor=cursor and cursor.value()
+        ),
     }
 
 
-def _host_table_to_json(data: Mapping[str, object], schema: DecodeSchema, defs: DefsMap) -> object:
+def _host_table_to_json(
+    data: Mapping[str, object], schema: DecodeSchema, defs: DefsMap, cursor: PlanCursor | None
+) -> object:
     """Read each entry of the table *data* as host data for the slot *schema* gives its key.
 
     A table in a dict slot is laid out in the key's wire form, each table key
@@ -552,29 +728,36 @@ def _host_table_to_json(data: Mapping[str, object], schema: DecodeSchema, defs: 
     """
     match schema:
         case DictDecode(key_form=key_form, key=key_schema, value=item_schema):
+            keys, values = cursor and cursor.key(), cursor and cursor.value()
             return _dict_wire(
                 key_form,
                 (
                     (
-                        host_data_to_json(key, key_schema, defs),
-                        host_data_to_json(item, item_schema, defs),
+                        host_data_to_json(key, key_schema, defs, cursor=keys),
+                        host_data_to_json(item, item_schema, defs, cursor=values),
                         None,
                     )
                     for key, item in data.items()
                 ),
             )
         case RecordDecode(fields=record_fields):
-            fields = record_fields
+            slots = _field_slots(record_fields, cursor)
         case EnumDecode(variants=variants):
             tag = data.get("$case")
-            fields = next((v.fields for v in variants if v.json_name == tag), ())
+            variant = next((v for v in variants if v.json_name == tag), None)
+            if variant is None:
+                return data
+            slots = _field_slots(variant.fields, cursor and cursor.member(variant.nominal))
         case _:
             return data
-    slots = {field.json_name: field.schema for field in fields}
-    return {
-        key: host_data_to_json(item, slots[key], defs) if key in slots else item
-        for key, item in data.items()
-    }
+    converted: dict[str, object] = {}
+    for key, item in data.items():
+        if (slot := slots.get(key)) is None:
+            converted[key] = item
+        else:
+            field_schema, field_cursor = slot
+            converted[key] = host_data_to_json(item, field_schema, defs, cursor=field_cursor)
+    return converted
 
 
 def _agent_ctor_probe(text: str, schema: EnumDecode) -> bool:

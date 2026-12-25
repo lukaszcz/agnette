@@ -24,7 +24,7 @@ from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS, BuiltinNomi
 from agnette.agl.ir.builtin_vars import BuiltinVarKey
 from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder, TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SourceId, SymbolId
-from agnette.agl.ir.nodes import IrExpr, IrFunctionParam, IrMakeClosure
+from agnette.agl.ir.nodes import IrExpr, IrFunctionParam, IrMakeClosure, IrParseDefinition
 from agnette.agl.ir.show_plans import ShowPlan
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
 from agnette.agl.ir.type_terms import DescriptorTemplate, NominalFacts, NominalShape, TypeTerm
@@ -585,6 +585,7 @@ class ExecutableProgram:
         when the host did not seed that binding. String keys identify root
         ``std/config`` engine settings.
       ``tests`` — every ``@test`` function's declaration node id -> its ``IrTest``.
+      ``parse_definitions`` — what ``Parse`` values read, per type (``IrParseDefinition``).
       ``program_configs`` — a linked ``program def`` symbol -> its ``@config``
         entries, each a target ``HostParamKey`` (a ``@param`` binding, a root
         ``std/config`` engine setting, or a ``def`` parameter) paired with its
@@ -626,3 +627,4 @@ class ExecutableProgram:
         default_factory=dict
     )
     tests: Mapping[int, IrTest] = field(default_factory=dict)
+    parse_definitions: Mapping[SymbolId, IrParseDefinition] = field(default_factory=dict)

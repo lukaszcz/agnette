@@ -131,7 +131,6 @@ from agnette.agl.ir.nodes import (
     IrCatchHandler,
     IrCoerce,
     IrCompare,
-    IrCompleteParse,
     IrCompletions,
     IrComposeDescriptor,
     IrConstBool,
@@ -178,6 +177,10 @@ from agnette.agl.ir.nodes import (
     IrNot,
     IrOr,
     IrParse,
+    IrParseComponent,
+    IrParseReading,
+    IrParseScope,
+    IrParseValue,
     IrPrint,
     IrRaise,
     IrRenderTemplate,
@@ -266,6 +269,7 @@ class _Context:
         "dominating_payload_symbols",
         "dominators",
         "foreign_uses",
+        "scoped_symbols",
         "payload_symbols",
         "program",
         "payload_requirements",
@@ -314,6 +318,8 @@ class _Context:
         # function, and the symbols each function's closures capture;
         # :func:`_check_foreign_uses` pairs them.
         self.foreign_uses: set[tuple[FunctionId | None, SymbolId]] = set()
+        # Those the expressions being walked read from their parse scope.
+        self.scoped_symbols: frozenset[SymbolId] = frozenset()
         self.captured_symbols: dict[FunctionId, set[SymbolId]] = {}
 
 
@@ -483,6 +489,13 @@ def _check_nominal_field(nominal: NominalId, field: str, ctx: _Context, node_nam
     if field not in known_fields:
         raise InvalidIrError(
             f"{node_name} references unknown field {field!r} of nominal {nominal!r}"
+        )
+
+
+def _check_parse_definition(definition: SymbolId, ctx: _Context) -> None:
+    if definition not in ctx.program.parse_definitions:
+        raise InvalidIrError(
+            f"parse definition symbol_id={definition.value!r} is not in parse_definitions"
         )
 
 
@@ -1057,7 +1070,11 @@ def _validate_expr(
 def _note_use(symbol: SymbolId, ctx: _Context) -> None:
     """Record a use of *symbol* from the current function when another function owns it."""
     owner = ctx.program.symbols[symbol].owner
-    if isinstance(owner, FunctionId) and owner != ctx.current_function:
+    if (
+        isinstance(owner, FunctionId)
+        and owner != ctx.current_function
+        and symbol not in ctx.scoped_symbols
+    ):
         ctx.foreign_uses.add((ctx.current_function, symbol))
 
 
@@ -1481,10 +1498,36 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
                 for given in node.givens:
                     _validate_expr(given, ctx)
 
-        case IrCompleteParse(value=val, target=target):
+        case IrParseValue(value=val, target=target):
             _validate_location(node.location, ctx)
             _validate_expr(val, ctx)
             _validate_expr(target, ctx)
+
+        case IrParseComponent(definition=definition, scope=scope):
+            _validate_location(node.location, ctx)
+            if ctx.deep:
+                _check_parse_definition(definition, ctx)
+            if scope is not None:
+                _validate_expr(scope, ctx)
+
+        case IrParseReading(descriptor=descriptor, definition=definition, scope=scope):
+            _validate_location(node.location, ctx)
+            if ctx.deep:
+                _check_parse_definition(definition, ctx)
+            _validate_expr(descriptor, ctx)
+            if scope is not None:
+                _validate_expr(scope, ctx)
+
+        case IrParseScope(symbol=symbol, captures=captures):
+            _validate_location(node.location, ctx)
+            if ctx.deep:
+                for read in (symbol, *captures):
+                    if read not in ctx.program.symbols:
+                        raise InvalidIrError(
+                            f"IrParseScope references symbol_id={read.value!r}"
+                            " which is not in program.symbols"
+                        )
+                    _note_use(read, ctx)
 
         case IrParse(value=val, evidence=evidence, origin=origin):
             _validate_location(node.location, ctx)
@@ -2250,6 +2293,20 @@ def validate_ir(
             continue
         for node in em.initializers:
             _validate_expr(node, ctx)
+    for symbol, definition in program.parse_definitions.items():
+        if ctx.deep:
+            if symbol not in program.symbols:
+                raise InvalidIrError(f"parse definition symbol_id={symbol.value!r} has no symbol")
+            for ref in definition.refs:
+                _check_parse_definition(ref, ctx)
+            if program.symbols[symbol].owner in validated_modules:
+                continue
+        _validate_location(definition.location, ctx)
+        ctx.scoped_symbols = frozenset(definition.captures or ())
+        for part in (definition.value, definition.descriptor):
+            if part is not None:
+                _validate_expr(part, ctx)
+        ctx.scoped_symbols = frozenset()
     for default in program.builtin_setting_defaults.values():
         _validate_expr(default, ctx)
 

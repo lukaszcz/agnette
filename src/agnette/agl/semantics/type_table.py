@@ -134,6 +134,7 @@ from agnette.agl.semantics.types import (
     standard_option_type,
     standard_optional_type,
     substitute,
+    transform_type,
     type_children,
     types_can_unify,
     with_aliases,
@@ -143,7 +144,8 @@ from agnette.agl.zones import ParamZone
 from agnette.util.graph import bfs_first
 
 if TYPE_CHECKING:
-    from agnette.agl.semantics.analyses import DeclarationFlags, FiniteClosure
+    from agnette.agl.semantics.analyses import DeclarationFlags, FiniteClosure, Growth
+    from agnette.agl.semantics.parse_plans import ParseStructure
     from agnette.agl.semantics.shapes import ShapeBuilder
 
 TypeDefKind = Literal["record", "enum", "exception"]
@@ -828,6 +830,29 @@ class AliasDef:
         return (self.module_id, self.scope_path, self.name)
 
 
+#: Stands for a type argument nothing depends on, taking unboundedly many types: ``unit``,
+#: told apart from it by an alias no source can write.
+GROWN: Type = with_aliases(UnitType(), (AliasRef("_", RESERVED_ID, (), NO_DECL_ID),))
+
+
+def mentions_grown(typ: Type) -> bool:
+    """Whether *typ* holds :data:`GROWN`."""
+    pending = [typ]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, UnitType) and node.aliases == GROWN.aliases:
+            return True
+        pending.extend(type_children(node))
+    return False
+
+
+def _head_constructor(typ: Type) -> object:
+    """What instances are found by: the constructor of *typ*, one for all type variables."""
+    if isinstance(typ, (RecordType, EnumType, ExceptionType)):
+        return type(typ), typ.decl_id
+    return type(typ)
+
+
 class TypeTable:
     """Mutable registry of ``TypeDef``s keyed by declaration identity (``DeclId``).
 
@@ -877,6 +902,10 @@ class TypeTable:
         self._instances: dict[DeclId, dict[DeclId, InstanceDef]] = {}
         self._instances_by_decl: dict[DeclId, InstanceDef] = {}
         self._replaced_instances: dict[DeclId, DeclId] = {}
+        # Parse structures built without givens, by exact type (:meth:`cached_parse_structure`).
+        self._parse_structures: dict[Type | InternedTypeId, ParseStructure] = {}
+        # Each trait's instances by the constructor of their first argument, built on demand.
+        self._instance_heads: dict[DeclId, dict[object, list[InstanceDef]]] = {}
         self._record_fields_cache: dict[
             DeclId, dict[RecordType | InternedTypeId, Mapping[str, Type]]
         ] = {}
@@ -947,6 +976,7 @@ class TypeTable:
         # cached and invalidated the same way as ``_declaration_flags_cache``.
         self._finite_closure: FiniteClosure | None = None
         self._show_closure: FiniteClosure | None = None
+        self._growth: Mapping[DeclId, Growth] | None = None
         # Shapes of declarations, memoised for cast classification and
         # invalidated like the fixpoints they read.
         self._shape_builder: ShapeBuilder | None = None
@@ -981,6 +1011,8 @@ class TypeTable:
             "_enum_member_names_cache": {},
             "_enum_member_by_decl_cache": {},
             "_show_analyses": {},
+            "_parse_structures": {},
+            "_instance_heads": {},
         }
         del state["_cache_keys"]
         return state
@@ -1070,6 +1102,7 @@ class TypeTable:
         result._declaration_flags_cache = self._declaration_flags_cache.copy()
         result._finite_closure = self._finite_closure
         result._show_closure = self._show_closure
+        result._growth = self._growth
         result._opaque_ids = self._opaque_ids
         result._standard_builtins = (
             None if self._standard_builtins is None else self._standard_builtins.copy()
@@ -1191,12 +1224,13 @@ class TypeTable:
     def alias_body(self, alias: AliasRef) -> tuple[Type, tuple[str, ...]]:
         """Return the target *alias* stands for and the parameters it is over.
 
-        *alias* is one a checked type carries: a declared alias with its target resolved, or
-        a builtin one no source declares.
+        *alias* is one a checked type carries: a declared alias with its target resolved, a
+        builtin one no source declares, or that of :data:`GROWN`.
         """
         declared = self._aliases.get(alias.decl_id)
         if declared is None:
-            return with_aliases(BUILTIN_ALIAS_TYPES[alias.name], ()), ()
+            target = BUILTIN_ALIAS_TYPES.get(alias.name, UnitType())
+            return with_aliases(target, ()), ()
         return cast(Type, declared.body), declared.type_params
 
     def alias_defs(self) -> Iterable[AliasDef]:
@@ -1340,6 +1374,8 @@ class TypeTable:
         self._instances.setdefault(instance.head.decl_id, {})[instance.decl_node_id] = instance
         self._instances_by_decl[instance.decl_node_id] = instance
         self._forget_show_analyses()
+        self._parse_structures.clear()
+        self._instance_heads.clear()
 
     def supersede_instance(self, instance: InstanceDef, by: InstanceDef | None = None) -> None:
         """Stop *instance* from being a candidate; it stays declared, with its checked header.
@@ -1349,6 +1385,8 @@ class TypeTable:
         """
         del self._instances[instance.head.decl_id][instance.decl_node_id]
         self._forget_show_analyses()
+        self._parse_structures.clear()
+        self._instance_heads.clear()
         if by is not None:
             self._replaced_instances[instance.decl_node_id] = by.decl_node_id
 
@@ -1381,6 +1419,30 @@ class TypeTable:
                 for other in self.instances_of(instance.head.decl_id)
             ):
                 self.register_instance(instance)
+
+    def cached_parse_structure(
+        self, typ: Type, build: Callable[[], ParseStructure]
+    ) -> ParseStructure:
+        """Return the parse structure of *typ* built without givens, *build* making it on
+        first use.
+        """
+        key = self._cache_keys.exact_key(typ)
+        if (structure := self._parse_structures.get(key)) is None:
+            structure = self._parse_structures[key] = build()
+        return structure
+
+    def instances_matching(self, trait: DeclId, argument: Type) -> Iterator[InstanceDef]:
+        """Iterate the instances of *trait* whose head's first argument may match *argument*:
+        those of its type constructor, and those of a variable.
+        """
+        if (heads := self._instance_heads.get(trait)) is None:
+            heads = self._instance_heads[trait] = {}
+            for instance in self.instances_of(trait):
+                key = _head_constructor(instance.head.type_args[0])
+                heads.setdefault(key, []).append(instance)
+        yield from heads.get(_head_constructor(argument), ())
+        if not isinstance(argument, TypeVarType):
+            yield from heads.get(TypeVarType, ())
 
     def instances_of(self, trait: DeclId) -> tuple[InstanceDef, ...]:
         """Return every instance of the trait declared as *trait*, in registration order."""
@@ -1946,8 +2008,11 @@ class TypeTable:
         self._declaration_flags_cache = {}
         self._member_enum_owners = None
         self._finite_closure = None
+        self._growth = None
         self._shape_builder = None
         self._relevant_params = None
+        self._parse_structures.clear()
+        self._instance_heads.clear()
         self._exception_children = None
         self._exception_nesting = None
         self._forget_show_analyses()
@@ -2838,6 +2903,39 @@ class TypeTable:
         """Whether *decl_id* is, or reaches, a declaration without a finite closure."""
         return decl_id in self._finite_closure_result().reaching_infinite
 
+    def erase_grown(self, outer: Type, component: Type) -> Type:
+        """Return *component*, met within the declaration of *outer*, as a reading refers to it.
+
+        On a cycle nesting itself at ever larger type arguments, a finite schema leaves those
+        arguments phantom: they read as :data:`GROWN`, so the types reached are finitely many.
+        """
+        if not isinstance(outer, (RecordType, EnumType)):
+            return component
+        growth = self._growth_result()
+        if (cycle := growth.get(outer.decl_id)) is None:
+            return component
+
+        def erase(node: Type) -> Type:
+            if not isinstance(node, (RecordType, EnumType)):
+                return node
+            found = growth.get(node.decl_id)
+            if found is None or found.cycle != cycle.cycle:
+                return node
+            params = self._defs[node.decl_id].type_params
+            args = tuple(
+                GROWN if name in found.params else arg for name, arg in zip(params, node.type_args)
+            )
+            return replace(node, type_args=args)
+
+        return transform_type(component, erase)
+
+    def _growth_result(self) -> "Mapping[DeclId, Growth]":
+        if self._growth is None:
+            from agnette.agl.semantics.analyses import compute_growth
+
+            self._growth = compute_growth(self)
+        return self._growth
+
     def shape_builder(self) -> "ShapeBuilder":
         """Return the builder of this table's current declaration shapes."""
         if self._shape_builder is None:
@@ -3151,6 +3249,8 @@ class TypeTable:
             self._install_builtin_trait(binding)
         for trait_id, found in other._instances.items():
             self._instances.setdefault(trait_id, {}).update(found)
+        self._parse_structures.clear()
+        self._instance_heads.clear()
         self._instances_by_decl.update(other._instances_by_decl)
         self._forget_show_analyses()
         self._replaced_instances.update(other._replaced_instances)

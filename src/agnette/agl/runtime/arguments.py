@@ -15,7 +15,9 @@ parameter is at fault (an excess or misdirected positional argument, an unknown 
 from __future__ import annotations
 
 import enum
+from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Literal, assert_never, cast
 
 from agnette.agl.diagnostics import Diagnostic, diagnostic_from_span
@@ -35,10 +37,12 @@ from agnette.util.unicode import require_scalar_text, surrogate_index, visible_t
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from collections.abc import Set as AbstractSet
+    from contextlib import AbstractContextManager
 
     from agnette.agl.ir.contracts import DecodeSchema, ParamDecoder
     from agnette.agl.ir.program import ExecutableProgram, IrProgramParam
     from agnette.agl.runtime.convert import DefaultResolver
+    from agnette.agl.runtime.slot_reading import PlanCursor
     from agnette.agl.runtime.types import ProgramDeclInfo, ProgramParamInfo
     from agnette.agl.semantics.values import Value
     from agnette.agl.syntax.spans import SourceSpan
@@ -223,15 +227,18 @@ class Unparsed(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class TextReader:
-    """Reads a parameter's text with the program's own ``Parse``.
+    """Reads what a host supplies for a parameter with the program's own ``Parse``.
 
     ``read`` takes the text, the text the derived reading takes if that differs, and whether
     to try that reading. It returns the value, or raises ``ValueError`` saying why the text
-    has none, :class:`Unparsed` if no reading it tried accepts it.
-    With ``wraps`` it reads the value type of an ``Option``/``Optional`` parameter.
+    has none, :class:`Unparsed` if no reading it tried accepts it. ``planned`` yields the
+    cursor over the parse plan that the strings within other data are read by, ``None``
+    without one; reading them raises as ``read`` does. With ``wraps`` both read the value
+    type of an ``Option``/``Optional`` parameter.
     """
 
     read: "Callable[[str, str | None, bool], Value]"
+    planned: "Callable[[], AbstractContextManager[PlanCursor | None]]"
     wraps: bool
 
 
@@ -256,7 +263,8 @@ def decode_param_value(
     JSON when it decodes into the slot, else AgL value syntax. An :class:`OptionSome` payload
     decodes its own ``value`` the same way (when textual) before being wrapped
     back into the optional enum's JSON shape. A native value's nested strings
-    are read the same way for their own slots. Every value then crosses the
+    are read the same way for their own slots, a slot with a ``Parse`` of its own by
+    *reader*. Every value then crosses the
     canonical JSON boundary (JSON-Schema validation, then the typeless
     ``decode_value`` walk).
     *default_resolver*, when given, fills an omitted defaulted field nested in
@@ -275,18 +283,9 @@ def decode_param_value(
     :raises ValueError: on a type/shape mismatch, schema-validation failure, or a raw
         string that is not valid Unicode (:class:`~agnette.util.unicode.LoneSurrogateError`).
     """
-    from agnette.agl.runtime.accepted_values import record_accepted, was_accepted
-    from agnette.agl.runtime.convert import decode_value, parse_json_strict, validator_for_schema
-    from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
-    from agnette.agl.runtime.value_decode import (
-        host_data_to_json,
-        host_param_text_to_json,
-        option_some_field_schema,
-        option_some_json_name,
-    )
+    from agnette.agl.runtime.serialize import dumps_exact
     from agnette.agl.semantics.values import RecordValue
 
-    defs = dict(decoder.defs)
     wrapped = isinstance(raw, OptionSome)
     text = raw.value if isinstance(raw, OptionSome) else raw
     encoded: str | None = None
@@ -296,6 +295,13 @@ def decode_param_value(
         if reader is None:
             raw = OptionSome(encoded) if wrapped else encoded
 
+    decode = partial(
+        _decode_data,
+        decoder,
+        reader=reader,
+        default_resolver=default_resolver,
+        trusted=trusted,
+    )
     schema = decoder.decode
     if reader is not None and isinstance(text, str):
         # The derived reading of a whole ``Option`` would not take its value's text.
@@ -306,9 +312,7 @@ def decode_param_value(
             if not whole or schema is None:
                 raise
             try:
-                return decode_param_value(
-                    decoder, raw, default_resolver=default_resolver, trusted=trusted
-                )
+                return decode(raw if encoded is None else OptionSome(encoded))
             except ValueError as derived:
                 raise ValueError(f"{exc}; {derived}") from derived
         if not (reader.wraps and wrapped):
@@ -322,8 +326,36 @@ def decode_param_value(
             if nominal is not None and tag != "Some":
                 return RecordValue(nominal=nominal, fields={})
         raise ValueError("expected text")
+    return decode(raw)
 
-    def native_to_json(value: object, schema: "DecodeSchema") -> object:
+
+def _decode_data(
+    decoder: "ParamDecoder",
+    raw: object,
+    *,
+    reader: TextReader | None,
+    default_resolver: "DefaultResolver | None",
+    trusted: bool,
+) -> "Value":
+    """Decode *raw* against *decoder*'s decode plan (see :func:`decode_param_value`)."""
+    from agnette.agl.runtime.accepted_values import record_accepted, was_accepted
+    from agnette.agl.runtime.convert import decode_value, parse_json_strict, validator_for_schema
+    from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
+    from agnette.agl.runtime.value_decode import (
+        host_data_to_json,
+        host_param_text_to_json,
+        option_some_field_schema,
+        option_some_json_name,
+        option_some_nominal,
+    )
+
+    defs = dict(decoder.defs)
+    schema = decoder.decode
+    assert schema is not None
+
+    def native_to_json(
+        value: object, schema: "DecodeSchema", cursor: "PlanCursor | None"
+    ) -> object:
         """Cross an already-native (non-string) host value into JSON-native form.
 
         Round-trips through the same strict-parse boundary a textual value's
@@ -338,22 +370,33 @@ def decode_param_value(
         if not _is_json_shaped(value):
             raise ValueError(f"expected a JSON-compatible value, got {type(value).__name__}")
         return host_data_to_json(
-            parse_json_strict(dumps_exact(cast(JsonShaped, value), indent=None)), schema, defs
+            parse_json_strict(dumps_exact(cast(JsonShaped, value), indent=None)),
+            schema,
+            defs,
+            cursor=cursor,
         )
 
-    if isinstance(raw, OptionSome):
-        inner = raw.value
-        field_schema = option_some_field_schema(schema, defs)
-        inner_obj = (
-            host_param_text_to_json(require_scalar_text(inner), field_schema, defs)
-            if isinstance(inner, str)
-            else native_to_json(inner, field_schema)
-        )
-        obj: object = {"$case": option_some_json_name(schema, defs), "value": inner_obj}
-    elif isinstance(raw, str):
-        obj = host_param_text_to_json(require_scalar_text(raw), schema, defs)
-    else:
-        obj = native_to_json(raw, schema)
+    obj: object
+    with nullcontext() if reader is None else reader.planned() as cursor:
+        if isinstance(raw, OptionSome):
+            inner = raw.value
+            field_schema = option_some_field_schema(schema, defs)
+            # A plan of the whole ``Option`` leads to its value through ``Some``.
+            if cursor is not None and reader is not None and not reader.wraps:
+                some = cursor.member(option_some_nominal(schema, defs))
+                cursor = some and some.field("value")
+            if isinstance(inner, str):
+                inner_obj = host_param_text_to_json(
+                    require_scalar_text(inner), field_schema, defs, cursor=cursor
+                )
+            else:
+                inner_obj = native_to_json(inner, field_schema, cursor)
+            obj = {"$case": option_some_json_name(schema, defs), "value": inner_obj}
+        elif isinstance(raw, str):
+            # Text reaches here with a reader only once that has refused it as a whole.
+            obj = host_param_text_to_json(require_scalar_text(raw), schema, defs, cursor=cursor)
+        else:
+            obj = native_to_json(raw, schema, cursor)
     if not trusted and not was_accepted(decoder.json_schema, obj):
         validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(obj))
         if validation_errors:

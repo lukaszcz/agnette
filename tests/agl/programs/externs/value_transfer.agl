@@ -64,11 +64,31 @@ def make-counter(start: int) -> Counter =
     read = fn() => count,
   )
 
+record Secs
+  total: int
+
+instance Parse[Secs]
+  def parse(source: text, origin) = Secs(total = parse::[int](source.replace("s", "")))
+
+record Branch
+  twigs: array[Branch]
+
+instance Parse[Branch]
+  def parse(source: text, origin) =
+    if source == "leaf" => Branch(twigs = [])
+    else => raise CastError(message = "no leaf", source-type = "text", target-type = "Branch", raw = source)
+
+def parse-one[T]{Parse[T]}(source: text) -> T = parse::[T](source)
+
+def parser[T]{Parse[T]}() -> (text) -> T = parse-one
+
 def decode[T]{Decodable[T]}(source: text) -> T = parse(source)
 
 def decoder[T]{Decodable[T]}() -> (text) -> T = decode
 
 def array-decoder[T]{Decodable[T]}() -> (text) -> array[T] = decode::[array[T]]
+
+def array-parser[T]{Parse[T], Decodable[T]}() -> (text) -> array[T] = parser::[array[T]]()
 
 trait Reader[A] extends Decodable[A]
 
@@ -123,6 +143,17 @@ program def main(mode: text) -> unit =
 
   if mode == "deep" =>
     print chain-sum(via-bytes(chain-of(5000)))
+
+  if mode == "slot_evidence" =>
+    print via-bytes(parser::[array[Secs]]())("[\"1s\", \"2s\"]")
+
+  if mode == "cyclic_evidence" =>
+    print via-bytes(parser::[array[Branch]]())("[\"leaf\", {\"twigs\": [\"leaf\"]}]")
+
+  if mode == "scoped_evidence" =>
+    let read = array-parser::[Secs]()
+    print read("[\"1s\"]")
+    print via-bytes(read)("[\"2s\"]")
 
   if mode == "evidence" =>
     let decode-int = decoder::[int]()

@@ -291,8 +291,8 @@ program def main(ticket: Ticket) = print(ticket.id)
   directly, as `Option[path]` or `Optional[path]`, or through an alias — reads
   its text with `path`'s [`Parse` instance](types.md#reading-paths); a host
   presents it as a filesystem location, with filesystem completion. A `path`
-  inside a structured value (`array[path]`, `dict[text, path]`) is left as
-  written.
+  inside a structured value (`array[path]`, `dict[text, path]`) is read the same
+  way.
 
 Every string in a config file, whatever its parameter's type, first expands
 `$VAR` and `${VAR}`, to the value `%${VAR}` has in the program
@@ -320,6 +320,12 @@ with no lenient recovery. A cast to `Agent` accepts a JSON object, a
 member constructor call, or shorthand, but never falls back to a verbatim
 command the way a host `Agent` input does.
 
+- **Custom notations.** `parse` reads a quoted string that stands where a type
+  has its own `Parse` or `Show` instance with that type's `parse`
+  ([Parsing values](types.md#parse-and-try-parse)), in JSON as in value syntax:
+  `["5s", "90s"]`. A string in a config file's array or table reads the same way,
+  so a `type tags = json` with its own `Parse` reads the strings of an
+  `array[tags]`.
 - **Text.** A quoted text literal takes the [template
   escapes](strings-and-interpolation.md#escapes) and holds no interpolation: an
   unescaped hole opener (`%{`, `%!{`, `%${NAME}`, `%!${NAME}`) is an error,

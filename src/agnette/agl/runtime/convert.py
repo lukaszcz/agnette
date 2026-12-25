@@ -51,6 +51,7 @@ from agnette.agl.ir.contracts import (
 )
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
+from agnette.agl.runtime.slot_reading import RefusedText, SlotText
 from agnette.agl.semantics.arithmetic import checked_decimal
 from agnette.agl.semantics.values import (
     ArrayValue,
@@ -231,7 +232,12 @@ def json_excerpt(instance: object) -> str:
 
 def _mismatch(expected: str, obj: object) -> ValueError:
     """The decode failure of JSON-shaped *obj* where *expected* was wanted."""
-    return ValueError(f"expected {expected}, got {json_excerpt(obj)}")
+    return ValueError(with_refusal(f"expected {expected}, got {json_excerpt(obj)}", obj))
+
+
+def with_refusal(message: str, obj: object) -> str:
+    """Add to *message*, the failure of *obj*, why a slot's ``parse`` refused it, if it did."""
+    return f"{message} ({obj.reason})" if isinstance(obj, RefusedText) else message
 
 
 def enum_member_mismatch(schema: EnumDecode, instance: object) -> str:
@@ -296,6 +302,7 @@ def decode_value(
     defs: Mapping[str, DecodeSchema] = _EMPTY_DEFS,
     *,
     default_resolver: DefaultResolver | None = None,
+    exact: bool = False,
 ) -> Value:
     """Construct a typed ``Value`` from JSON-shaped *obj* per *schema*.
 
@@ -306,7 +313,7 @@ def decode_value(
     A record/enum-variant field missing from *obj* fills from *default_resolver*
     when its ``default_index`` is set and a resolver is given; otherwise it
     raises the ordinary missing-field error (see *default_resolver*'s own
-    docstring).
+    docstring). With *exact*, an object with a key no field has is a mismatch too.
 
     *defs* resolves ``RefDecode`` nodes for a recursive target type — the
     ``$defs`` table built alongside *schema* by ``type_derivation.derive_schema_and_decode``
@@ -316,25 +323,39 @@ def decode_value(
     always match its own ``RefDecode`` occurrences one-to-one and always name
     real, eventually non-ref bodies.
     """
+    if isinstance(obj, SlotText):
+        # A shape check: a planned slot accepts any text (see ``runtime.slot_reading``).
+        return TextValue(obj.text)
     match schema:
         case RefDecode():
             resolved = resolve_decode(schema, defs)
-            return decode_value(resolved, obj, defs, default_resolver=default_resolver)
+            return decode_value(resolved, obj, defs, default_resolver=default_resolver, exact=exact)
         case ScalarDecode(kind=kind):
             return _decode_scalar(kind, obj)
         case ArrayDecode(elem=elem):
             if not isinstance(obj, list):
                 raise _mismatch("array", obj)
             return ArrayValue(
-                [decode_value(elem, e, defs, default_resolver=default_resolver) for e in obj]
+                [
+                    decode_value(elem, e, defs, default_resolver=default_resolver, exact=exact)
+                    for e in obj
+                ]
             )
         case DictDecode(key_form=key_form, key=key_schema, value=value_schema):
             return _decode_dict(
-                key_form, key_schema, value_schema, obj, defs, default_resolver=default_resolver
+                key_form,
+                key_schema,
+                value_schema,
+                obj,
+                defs,
+                default_resolver=default_resolver,
+                exact=exact,
             )
         case RecordDecode(nominal=nominal, fields=fields):
             if not isinstance(obj, dict):
                 raise _mismatch("object", obj)
+            if exact:
+                _refuse_unknown_keys(obj, (f.json_name for f in fields))
             record_fields: dict[str, Value] = {}
             for rfield in fields:
                 if rfield.json_name not in obj:
@@ -343,7 +364,11 @@ def decode_value(
                     record_fields[rfield.name] = default_resolver(nominal, rfield.default_index)
                     continue
                 record_fields[rfield.name] = decode_value(
-                    rfield.schema, obj[rfield.json_name], defs, default_resolver=default_resolver
+                    rfield.schema,
+                    obj[rfield.json_name],
+                    defs,
+                    default_resolver=default_resolver,
+                    exact=exact,
                 )
             return RecordValue(nominal=nominal, fields=record_fields)
         case EnumDecode():
@@ -362,6 +387,8 @@ def decode_value(
                     f"{quoted(schema.display_name)}"
                 )
             variant = _enum_variant(schema, case_val)
+            if exact:
+                _refuse_unknown_keys(obj, ("$case", *(f.json_name for f in variant.fields)))
             payload: dict[str, Value] = {}
             for vfield in variant.fields:
                 if vfield.json_name not in obj:
@@ -373,11 +400,21 @@ def decode_value(
                     payload[vfield.name] = default_resolver(variant.nominal, vfield.default_index)
                     continue
                 payload[vfield.name] = decode_value(
-                    vfield.schema, obj[vfield.json_name], defs, default_resolver=default_resolver
+                    vfield.schema,
+                    obj[vfield.json_name],
+                    defs,
+                    default_resolver=default_resolver,
+                    exact=exact,
                 )
             return RecordValue(nominal=variant.nominal, fields=payload)
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
+
+
+def _refuse_unknown_keys(obj: Mapping[str, object], known: Iterable[str]) -> None:
+    names = frozenset(known)
+    if unknown := [key for key in obj if key not in names]:
+        raise ValueError(f"unknown field {quoted(min(unknown))}")
 
 
 def _decode_dict(
@@ -388,6 +425,7 @@ def _decode_dict(
     defs: Mapping[str, DecodeSchema],
     *,
     default_resolver: DefaultResolver | None,
+    exact: bool,
 ) -> DictValue:
     """Decode a dict from the wire shape *key_form* names.
 
@@ -415,10 +453,14 @@ def _decode_dict(
         else None
     )
     for wire_key, wire_value in pairs:
-        if key_form is DictKeyForm.OBJECT_STRINGIFIED:
+        if key_form is DictKeyForm.OBJECT_STRINGIFIED and not isinstance(wire_key, SlotText):
             wire_key = _stringified_key_json(stringified_kind, wire_key)
-        key = decode_value(key_schema, wire_key, defs, default_resolver=default_resolver)
-        value = decode_value(value_schema, wire_value, defs, default_resolver=default_resolver)
+        key = decode_value(
+            key_schema, wire_key, defs, default_resolver=default_resolver, exact=exact
+        )
+        value = decode_value(
+            value_schema, wire_value, defs, default_resolver=default_resolver, exact=exact
+        )
         if not result.insert(key, value):
             raise ValueError(f"duplicate dict key {json_excerpt(wire_key)}")
     return result

@@ -94,6 +94,7 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import (
+    EvidenceBuilder,
     EvidenceTerm,
     ExplicitEv,
     HostEvidenceTerms,
@@ -101,7 +102,11 @@ from agnette.agl.semantics.evidence import (
     ReadingRequest,
     TermRequest,
     TraitRequest,
+    UnboundedComponent,
+    Unreadable,
+    UnreadableType,
     implied_order,
+    instance_decls,
     member_implied,
     source_names_evidence,
     takes_evidence,
@@ -324,7 +329,7 @@ from agnette.agl.typecheck.implied import (
     HostSite,
     NeedNode,
     Recorded,
-    UnboundedOccurrence,
+    UnbuiltOccurrence,
     build_evidence,
     build_host_evidence,
     complete_implied,
@@ -637,7 +642,8 @@ def _parse_constraint_hint(failed: TraitType, missing: Sequence[tuple[BuiltinTra
 class _GoalSite(Enum):
     """Where a user trait's goal arises; the value is how its evidence is given by hand there.
 
-    ``READING`` marks no goal to solve: the type a ``Parse`` value built there reads.
+    Nothing is given by hand at ``RENDER``, a rendering, or at ``READING``, which marks no
+    goal to solve: the type a ``Parse`` value made there reads.
     """
 
     CALL = "pass it with '::{…}'"
@@ -1309,6 +1315,14 @@ def _reads_generically(source: Type, target: Type) -> bool:
     )
 
 
+def _unbounded_message(action: str, typ: Type, instance: InstanceDef, needed: str) -> str:
+    """The message that no finite plan can *action* *typ*, as *instance* needs *needed*."""
+    return (
+        f"cannot {action} '{typ!r}': 'instance {instance.head!r}' needs {needed}, "
+        "for unboundedly many types"
+    )
+
+
 def _unbounded_show_message(unbounded: UnboundedShow) -> str:
     needing = unbounded.needing
     if needing is None:
@@ -1319,9 +1333,8 @@ def _unbounded_show_message(unbounded: UnboundedShow) -> str:
     else:
         assert isinstance(required, TraitRequest)
         needed, typ = f"'{required.goal.name}'", required.goal.type_args[0]
-    return (
-        f"cannot render '{unbounded.typ!r}': 'instance {needing.use.instance.head!r}' needs "
-        f"{needed} of '{typ!r}' of '{needing.owner}', for unboundedly many types"
+    return _unbounded_message(
+        "render", unbounded.typ, needing.use.instance, f"{needed} of '{typ!r}' of '{needing.owner}'"
     )
 
 
@@ -1388,6 +1401,8 @@ class _Checker:
         # The hidden entries of this module's declarations, set once they are inferred.
         self.implied_constraints: dict[int, tuple[ImpliedEv, ...]] = {}
         self._host_sites: dict[int, HostSite] = {}
+        #: Per occurrence, the error of a type it reads that cannot be read.
+        self._unreadable: dict[int, Callable[[Unreadable], AglTypeError]] = {}
         # The first entry of a polymorphic member argument's own evidence, by argument node.
         self._member_evidence_bases: dict[int, int] = {}
         # The ``::{…}`` entries being applied, by the occurrence nodes registering their goals.
@@ -2046,7 +2061,6 @@ class _Checker:
                 if isinstance(item, InstanceValueDef):
                     value_type = self._check_boundary_expr(item.value, expected=instance.head)
                     self._assert_assignable_from(value_type, instance.head, item.span, item.value)
-                    self._register_instance_reading(instance, item.node_id, item.span)
                     return
                 signatures = instance_member_signatures(self._env, instance, item)
                 supertraits = trait_constructor_signature(
@@ -2059,30 +2073,12 @@ class _Checker:
                     subject=f"The instance '{instance.display_name}'",
                     site=_GoalSite.INSTANCE,
                 )
-                self._register_instance_reading(instance, item.node_id, item.span)
                 self.generic_uses[item.node_id] = self._trait_value_use(item.node_id, instance.head)
             for member, signature in zip(item.members, signatures, strict=True):
                 self._env.register_function_signature_by_node_id(member.node_id, signature)
                 self._record_node_type(member.node_id, signature.value_type)
                 self._record_member_evidence_base(member.node_id, len(instance.context))
                 self._check_funcdef_body(member, signature)
-
-    def _register_instance_reading(
-        self, instance: InstanceDef, node_id: int, span: SourceSpan
-    ) -> None:
-        """Register what the value of a non-generic ``Parse`` *instance* reads, at its
-        declaration; a generic one is completed where it is used.
-        """
-        reading = self._parse_reading(instance.head)
-        if reading is None or instance.type_params:
-            return
-        self._register_trait_goals(
-            (),
-            node_id=node_id,
-            span=span,
-            subject=f"The instance '{instance.display_name}'",
-            reading=reading,
-        )
 
     def _check_field_defaults(
         self, fields: tuple[Param, ...], type_params: tuple[str, ...]
@@ -2456,8 +2452,19 @@ class _Checker:
             [value_type] = cast(EnumType, typ).type_args
             goal = table.builtin_trait(BuiltinTrait.PARSE, (value_type,))
             result = solve_goal(goal, table, NO_GIVENS)
-        if isinstance(result, Solved) and result.instance is not None:
-            return HostRequest(TraitRequest(goal, result), wraps)
+        if isinstance(result, Solved):
+            self._unreadable[node_id] = partial(
+                self._unmet_error,
+                subject="the parameter",
+                givens=NO_GIVENS,
+                site=_GoalSite.INSTANCE,
+                callee=None,
+                node_id=node_id,
+                span=span,
+            )
+            request = TraitRequest(goal, result)
+            if result.instance is not None or self._reaches_instance(node_id, request):
+                return HostRequest(request, wraps)
         if not isinstance(typ, TextType):
             # Only a type's own ``parse`` reads it without a finite schema.
             self._reject_unbounded_extern_type(typ, span=span, use="a parameter type")
@@ -2486,6 +2493,19 @@ class _Checker:
                 span=span,
             )
         return None
+
+    def _reaches_instance(self, node_id: int, request: TraitRequest) -> bool:
+        """Whether the derived reading that *request* asks for, at *node_id*, uses an instance.
+
+        Raises where it is impossible.
+        """
+        try:
+            term = EvidenceBuilder(self._env.type_table, {}).build(request, NO_GIVENS)
+        except UnreadableType as error:
+            raise self._unreadable[node_id](error.component) from error
+        except UnboundedShow:
+            return True  # An instance's: building the parameter's evidence reports it.
+        return any(instance_decls((term,)))
 
     def _host_complete_request(self, typ: Type) -> HostRequest:
         """Return what the host completes a *typ* with."""
@@ -2913,7 +2933,7 @@ class _Checker:
         the receiver fixes; *callee* is how the source spells the function whose type
         parameters are *type_args*, when they can be given as ``callee::[…]``. *decl* is
         the declaration used, if it may be a function with hidden entries. *reading* is the
-        type a ``Parse`` value built at this site reads (:meth:`_parse_reading`).
+        type a ``Parse`` value made at this site reads (:meth:`_parse_reading`).
 
         Every instantiation site calls this once its type arguments are
         chosen, whether already concrete or still solver-owned
@@ -3191,6 +3211,43 @@ class _Checker:
                 obligation.provenance,
             )
 
+    def _unmet_error(
+        self,
+        component: Unreadable,
+        *,
+        subject: str,
+        givens: Givens,
+        site: _GoalSite,
+        callee: _GoalCallee | None,
+        node_id: int,
+        span: SourceSpan,
+        provenance: frozenset[int] = frozenset(),
+    ) -> AglTypeError:
+        """The error that reading needs *component*, whose instance does not apply."""
+        if isinstance(component, UnboundedComponent):
+            message = _unbounded_message(
+                "read", component.owner, component.instance, component.needed
+            )
+            return self._frame_with_provenance(AglTypeError(message, span=span), set(provenance))
+        message = _goal_failure_message(
+            component.goal,
+            component.failure,
+            subject,
+            self._env.type_table,
+            givens,
+            site=site,
+            reader=self._reader(),
+            callee=callee,
+            spell_types=partial(self._env.spell_types_at, node_id=node_id),
+            within=self._env.instance_modules,
+        )
+        error = AglTypeError(
+            f"{message} It is read at '${component.path}' of '{component.owner}'.",
+            span=span,
+            related=self._declaration_related(component.failure.candidates),
+        )
+        return self._frame_with_provenance(error, set(provenance))
+
     def _solve_goal(
         self,
         slotted: _SlottedGoal,
@@ -3203,7 +3260,20 @@ class _Checker:
         """Solve one goal, or raise its (framed) error; record the evidence it takes."""
         table = self._env.type_table
         goal = slotted.goal
+        within = self._env.instance_modules
+
+        unmet = partial(
+            self._unmet_error,
+            subject=subject,
+            givens=givens,
+            site=slotted.site,
+            callee=slotted.callee,
+            node_id=node_id,
+            span=span,
+            provenance=provenance,
+        )
         if slotted.site is _GoalSite.READING:
+            self._unreadable[node_id] = unmet
             reading = ReadingRequest(goal.type_args[0])
             self._record_goal_site(
                 node_id, slotted.slot, Recorded(reading, givens, self._need_node)
@@ -3231,13 +3301,14 @@ class _Checker:
                     reader=self._reader(),
                     callee=slotted.callee,
                     spell_types=partial(self._env.spell_types_at, node_id=node_id),
-                    within=self._env.instance_modules,
+                    within=within,
                 ),
                 span=span,
                 related=self._declaration_related(result.candidates),
             )
             raise self._frame_with_provenance(error, set(provenance))
         if slotted.record and takes_evidence(goal, table):
+            self._unreadable.setdefault(node_id, unmet)
             self._record_goal_site(
                 node_id, slotted.slot, Recorded(TraitRequest(goal, result), givens, self._need_node)
             )
@@ -3811,7 +3882,8 @@ class _Checker:
         """Freshen a generic constructor value in the active expression region.
 
         *constraints* (a trait's supertraits) are queued as obligations at *node_id*, as is
-        the reading of a ``Parse`` value unless *reads* is false.
+        the reading of a ``Parse`` value unless *reads* is false. A value that is no *instance*'s
+        is constructed.
 
         *all_defaulted* extends the nullary-constructor rule: a
         field-bearing constructor whose fields all have declared defaults
@@ -3883,7 +3955,6 @@ class _Checker:
             span=node.span,
             expected=expected,
             subject=ref.name,
-            reads=bool(instance.type_params),
             decl=ref.decl_node_id,
         )
         return value_type
@@ -8539,14 +8610,14 @@ class _Checker:
     def _built_evidence(
         self,
     ) -> tuple[dict[int, tuple[EvidenceTerm, ...]], dict[int, HostEvidenceTerms]]:
-        """Build the module's evidence, rejecting a rendering that has no finite plan."""
+        """Build the module's evidence, rejecting a rendering or reading that has none."""
         try:
             return (
                 build_evidence(self, self.final_constraints),
                 build_host_evidence(self, self.final_constraints),
             )
-        except UnboundedOccurrence as error:
-            node_id = error.node_id
+        except UnbuiltOccurrence as occurrence:
+            node_id = occurrence.node_id
             spans: list[SourceSpan] = []
 
             def find(node: object) -> None:
@@ -8554,7 +8625,19 @@ class _Checker:
                     spans.append(cast("Program", node).span)
 
             walk(self._resolved.program, find)
-            raise AglTypeError(_unbounded_show_message(error.unbounded), span=spans[0]) from error
+            error = occurrence.error
+            if isinstance(error, UnboundedShow):
+                raise AglTypeError(_unbounded_show_message(error), span=spans[0]) from occurrence
+            report = self._unreadable.get(node_id) or partial(
+                self._unmet_error,
+                subject="the value",
+                givens=NO_GIVENS,
+                site=_GoalSite.CALL,
+                callee=None,
+                node_id=node_id,
+                span=spans[0],
+            )
+            raise report(error.component) from occurrence
 
     def initialized_result(self) -> CheckedModule:
         """The checked module without summaries, rejecting its initialization cycles."""

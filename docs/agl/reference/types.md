@@ -1194,6 +1194,33 @@ And:
   constraint ([`Parse` and `Decodable` in generic
   code](generics.md#parse-and-decodable-in-generic-code)).
 
+**Nested values.** Inside a structured value, a quoted string standing where the
+type has its own `Parse` or `Show` instance is read with that type's `parse`,
+dict keys included, under the same `origin` as the whole text. If `parse` fails,
+the string is decoded as a JSON string of that type, and a failure of both gives
+both reasons. Numbers, booleans and constructors are already raw input and are
+decoded directly. An instance applies to a nested type as at top level: where
+its context has no solution, the reading is a static error. A custom notation
+inside another value is therefore quoted:
+
+```agl
+record Seconds
+  count: int
+
+instance Show[Seconds]
+  def show(self) = "%{self.count}s"
+
+instance Parse[Seconds]
+  def parse(source, origin) = Seconds(count = source.replace("s", "") as int)
+
+program def main() -> unit =
+  let waits = parse::[array[Seconds]]('["5s", "90s"]')
+  print(show(waits))  # ["5s", "90s"]
+```
+
+Casts, including casts from `json`, and agent and `exec` output use no `Parse`
+instance for nested values.
+
 **Round trip.** For every type `T` with `Parse` and every value `t`,
 `parse::[T](show(t)) == t` at the default origin, `Program`; for a type without
 `==` the result is an equivalent value, and for an alias of `text` the law

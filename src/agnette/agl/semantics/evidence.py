@@ -23,9 +23,12 @@ turns the terms into operands.
   no instance matches, composed from the evidence of its parts (a ``Show``'s: that of each
   type variable; a ``Parse``'s: the type's descriptor); a ``Show``'s *plan* names the
   instances and arguments the values within it use.
-- A ``Parse`` value reads its type in the derived way where its own ``parse`` fails. An
-  instance's value is told what it reads by a :class:`ParseTargetEv`, the value of a generic
-  one by a :class:`CompletedParseEv`.
+- A ``Parse`` value reads its type in the derived way where its own ``parse`` fails or is
+  absent: what it reads is a :class:`ParseReadingEv`. That reading uses the ``Parse`` of the
+  types within, found by solving their goals, so a flat :class:`ParseGroupEv` holds one
+  :class:`ParseDefinitionEv` per exact type reached, referring to the others by type. A value
+  not given is a :class:`ParseEntryEv`, referred to by :class:`ParseRefEv`. Terms hold no
+  cycles.
 - :class:`ExplicitEv` is the value of an explicit ``::{…}`` entry, named by its node.
 - :class:`InstanceEv` is the trait value of an instance, resolved implicitly or named as a
   value: the instance's declaration and the evidence it takes, one term per
@@ -35,11 +38,25 @@ turns the terms into operands.
 from __future__ import annotations
 
 import enum
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections import deque
+from collections.abc import (
+    Callable,
+    Collection,
+    Container,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
+from functools import partial
+from itertools import chain
 
 from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.ir.parse_plans import ParseNode
 from agnette.agl.ir.show_plans import ShowPlan
+from agnette.agl.semantics.instances import match_head
+from agnette.agl.semantics.parse_plans import ParseStructure, parse_structure, prune_structures
 from agnette.agl.semantics.show_plans import (
     ShowContext,
     UnboundedShow,
@@ -54,21 +71,23 @@ from agnette.agl.semantics.traits import (
     InstanceUse,
     Solved,
     SuperStep,
+    Unsolved,
+    matches_goal,
     solve_goal,
     type_var_leaves,
 )
-from agnette.agl.semantics.type_table import TypeTable
+from agnette.agl.semantics.type_table import InstanceDef, TypeTable, mentions_grown
 from agnette.agl.semantics.types import (
     InternedTypeId,
     TraitType,
     Type,
     TypePool,
     TypeVarType,
+    free_type_vars,
     same_identity,
 )
 
 __all__ = [
-    "CompletedParseEv",
     "DecodableEv",
     "DerivedEv",
     "EvidenceBuilder",
@@ -79,7 +98,11 @@ __all__ = [
     "HostTerm",
     "ImpliedEv",
     "InstanceEv",
-    "ParseTargetEv",
+    "ParseDefinitionEv",
+    "ParseEntryEv",
+    "ParseGroupEv",
+    "ParseReadingEv",
+    "ParseRefEv",
     "NeedKind",
     "ReadingRequest",
     "Request",
@@ -87,6 +110,11 @@ __all__ = [
     "TermRequest",
     "TraitRequest",
     "TypeNeed",
+    "UnboundedComponent",
+    "UnmetComponent",
+    "Unreadable",
+    "UnreadableType",
+    "complete_instance",
     "context_key",
     "evidence_entries",
     "evidence_reads",
@@ -101,7 +129,7 @@ __all__ = [
     "is_closed",
     "leaf_needs",
     "member_implied",
-    "parse_target",
+    "reading_sites",
     "source_names_evidence",
     "takes_evidence",
     "term_operands",
@@ -200,23 +228,122 @@ class InstanceEv:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class ParseTargetEv(_TypedEv):
-    """The type a ``Parse`` value reads: *type*, with the descriptor evidence of its derived
-    reading as *args*, empty where it is not known to be ``Decodable``.
+class ParseRefEv:
+    """The ``Parse`` value of the definition of *type*, exact in its aliases: the one that
+    completes the value of the instance declared at *instance*, or the derived one for ``None``.
     """
 
-    @property
-    def decodable(self) -> EvidenceTerm | None:
-        """The descriptor evidence, ``None`` where the type is not known to be ``Decodable``."""
-        return self.args[0] if self.args else None
+    type: Type
+    instance: int | None = None
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, ParseRefEv)
+            and self.instance == other.instance
+            and same_identity(self.type, other.type)
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.type, self.instance))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ParseReadingEv(_TypedEv):
+    """What a ``Parse`` value of *type* reads: the descriptor evidence of its derived reading
+    as *args*, empty where the type is not known to be ``Decodable``, with the definition of
+    *type* in the same group. A *derived* value has no other reading.
+    """
+
+    derived: bool = field(default=False, kw_only=True)
+
+    def _key(self) -> tuple[object, ...]:
+        return (type(self), self.args, self.derived)
 
 
 @dataclass(frozen=True, slots=True)
-class CompletedParseEv:
-    """The ``Parse`` value *value* of a generic instance, completed to read *target*."""
+class ParseEntryEv:
+    """The ``Parse`` value of the instance term *value*, or the derived one for ``None``,
+    completed to read *reading*.
 
-    value: InstanceEv
-    target: ParseTargetEv
+    Where it does not *read_strings*, a string nested at its type is not read by it: the
+    derived value of a type with neither ``Parse`` nor ``Show`` instance of its own.
+    """
+
+    value: InstanceEv | None
+    reading: ParseReadingEv
+    reads_strings: bool = True
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ParseDefinitionEv:
+    """What is read at *type*: the *node* of its derived reading, whose indices are those of
+    *refs*; where the type is a slot, its ``Parse`` *value* and descriptor evidence.
+    """
+
+    type: Type
+    node: ParseNode | None = None
+    refs: tuple[Type, ...] = ()
+    value: GivenEv | ParseEntryEv | None = None
+    decodable: GivenEv | DecodableEv | None = None
+
+    def _key(self) -> tuple[object, ...]:
+        return (self.node, self.value, self.decodable)
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, ParseDefinitionEv)
+            and self._key() == other._key()
+            and len(self.refs) == len(other.refs)
+            and all(map(same_identity, (self.type, *self.refs), (other.type, *other.refs)))
+        )
+
+    def __hash__(self) -> int:
+        return hash((self._key(), self.type, self.refs))
+
+
+@dataclass(frozen=True, slots=True)
+class ParseGroupEv:
+    """*root* with the *definitions* it refers to, one per exact type.
+
+    A definition is evaluated only when read, so definitions may refer to each other.
+    """
+
+    definitions: tuple[ParseDefinitionEv, ...]
+    root: EvidenceTerm
+
+
+@dataclass(frozen=True, slots=True)
+class UnboundedComponent:
+    """The type *owner* nests itself at ever larger arguments, and there reaches *instance*,
+    which needs *needed* for unboundedly many types.
+    """
+
+    instance: InstanceDef
+    needed: str
+    owner: Type
+
+
+@dataclass(frozen=True, slots=True)
+class UnmetComponent:
+    """A component at *path* of the type *owner*, whose ``Parse`` goal *goal* fails as
+    *failure*.
+    """
+
+    goal: TraitType
+    failure: Unsolved
+    path: str
+    owner: Type
+
+
+Unreadable = UnboundedComponent | UnmetComponent
+
+
+class UnreadableType(Exception):
+    """Evidence asks for a reading that *component* makes impossible."""
+
+    def __init__(self, component: Unreadable) -> None:
+        super().__init__(component)
+        self.component = component
 
 
 EvidenceTerm = (
@@ -227,8 +354,11 @@ EvidenceTerm = (
     | DerivedEv
     | ExplicitEv
     | InstanceEv
-    | ParseTargetEv
-    | CompletedParseEv
+    | ParseRefEv
+    | ParseReadingEv
+    | ParseEntryEv
+    | ParseDefinitionEv
+    | ParseGroupEv
 )
 
 
@@ -271,10 +401,14 @@ def implied_order(
 def term_operands(term: EvidenceTerm) -> tuple[EvidenceTerm, ...]:
     """Return the terms *term* is built from."""
     match term:
-        case DecodableEv() | TermEv() | DerivedEv() | InstanceEv() | ParseTargetEv():
+        case DecodableEv() | TermEv() | DerivedEv() | InstanceEv() | ParseReadingEv():
             return term.args
-        case CompletedParseEv(value=value, target=target):
-            return (value, target)
+        case ParseEntryEv(value=value, reading=reading):
+            return (reading,) if value is None else (reading, value)
+        case ParseDefinitionEv(value=value, decodable=decodable):
+            return tuple(part for part in (value, decodable) if part is not None)
+        case ParseGroupEv(definitions=definitions, root=root):
+            return (*definitions, root)
         case _:
             return ()
 
@@ -318,13 +452,15 @@ def evidence_reads(terms: Iterable[EvidenceTerm]) -> Iterator[int | ImpliedEv]:
             yield term
 
 
-def is_closed(term: EvidenceTerm) -> bool:
-    """Whether *term* reads no evidence parameter and no explicit entry.
+def is_closed(term: EvidenceTerm, open_refs: Container[ParseRefEv] = ()) -> bool:
+    """Whether *term* reads no evidence parameter, explicit entry or entry of *open_refs*.
 
     Such a term denotes one value everywhere.
     """
     return not any(
-        isinstance(node, (GivenEv, ImpliedEv, ExplicitEv)) for node in walk_evidence((term,))
+        isinstance(node, (GivenEv, ImpliedEv, ExplicitEv))
+        or (isinstance(node, ParseRefEv) and node in open_refs)
+        for node in walk_evidence((term,))
     )
 
 
@@ -347,8 +483,43 @@ def instance_reads(evidence: Mapping[int, tuple[EvidenceTerm, ...]]) -> dict[int
     return {
         node_id: reads
         for node_id, terms in evidence.items()
-        if (reads := frozenset(instance_decls(terms)))
+        if (reads := frozenset(chain.from_iterable(map(_evaluated_instances, terms))))
     }
+
+
+def _evaluated_instances(term: EvidenceTerm) -> Iterator[int]:
+    """Yield the declarations of the instances that building *term* uses.
+
+    What a ``Parse`` value reads is evaluated only when it reads: of a group, building takes
+    the root and the values that it and their contexts refer to.
+    """
+    values: dict[ParseRefEv, InstanceEv | None] = {}
+    if isinstance(term, ParseGroupEv):
+        values = {
+            ParseRefEv(definition.type, None if value is None else value.decl): value
+            for definition in term.definitions
+            if isinstance(entry := definition.value, ParseEntryEv)
+            for value in (entry.value,)
+        }
+        term = term.root
+    pending = [term]
+    seen: set[ParseRefEv] = set()
+    while pending:
+        current = pending.pop()
+        match current:
+            case ParseRefEv() if current not in seen:
+                seen.add(current)
+                if (value := values[current]) is not None:
+                    pending.append(value)
+            case InstanceEv():
+                yield current.decl
+                pending.extend(current.args)
+            case DerivedEv():
+                if current.plan is not None:
+                    yield from current.plan.instances
+                pending.extend(current.args)
+            case _:
+                pass
 
 
 def renders_custom(term: EvidenceTerm) -> bool:
@@ -460,7 +631,7 @@ def leaf_needs(request: Request, table: TypeTable, givens: Givens) -> tuple[Impl
         return ()
     typ = goal.type_args[0]
     kind = table.builtin_trait_kind(goal)
-    if kind is not None and kind.has_members and isinstance(typ, TypeVarType):
+    if kind is not None and kind.implied and isinstance(typ, TypeVarType):
         return (ImpliedEv(kind, typ.name),)
     return ()
 
@@ -471,11 +642,17 @@ type _Key = tuple[tuple[object, ...], TraitType | InternedTypeId]
 
 @dataclass(slots=True)
 class _Frame:
+    """A solved goal whose evidence is being composed from that of its parts.
+
+    A *local* one refers to definitions of its group.
+    """
+
     goal: TraitType
     solved: Solved
     key: _Key
     parts: Iterator[PartRequest]
     args: list[EvidenceTerm]
+    local: bool = False
 
 
 class EvidenceBuilder:
@@ -486,9 +663,13 @@ class EvidenceBuilder:
     descriptor, built from the givens that supply each of its type-variable leaves. A derived
     trait with members is a :class:`DerivedEv` over the evidence of the parts of its
     derivation, and on a bare type variable an :class:`ImpliedEv`. A term is composed from
-    those of its type variables, a bare one's being its variable's evidence itself. Equal
-    goals under equal givens share one term, so evidence is a DAG and never unfolds into a
-    tree.
+    those of its type variables, a bare one's being its variable's evidence itself. A
+    ``Parse`` value not given is that of a definition of a :class:`ParseGroupEv`, which the
+    group's root and definitions refer to by :class:`ParseRefEv`. Equal goals under equal
+    givens share one term, so evidence is a DAG and never unfolds into a tree.
+
+    Raises :class:`UnreadableType` where a type to be read has a component no ``Parse``
+    reads, or needs an instance for unboundedly many types.
     """
 
     def __init__(self, table: TypeTable, implied: Mapping[int, tuple[ImpliedEv, ...]]) -> None:
@@ -504,7 +685,8 @@ class EvidenceBuilder:
         if isinstance(request, TermRequest):
             return self._type_term(request.type, givens)
         if isinstance(request, ReadingRequest):
-            return parse_target(request.type, self._table, givens)
+            group = _Group(self, givens)
+            return group.close(lambda: group.reading(request.type, _Origin(request.type)))
         term = self.term(request.goal, request.solved, givens)
         assert term is not None
         return term
@@ -522,61 +704,17 @@ class EvidenceBuilder:
         """Return the evidence for *goal*, solved as *solved* under *givens*; ``None`` if erased."""
         if not takes_evidence(goal, self._table):
             return None
-        key = self._key(goal, givens)
-        if (known := self._terms.get(key)) is not None:
-            return known
-        if not _composed(solved):
-            term = self._terms[key] = self._leaf(goal, solved, givens)
-            return term
-        pending = [self._frame(goal, solved, key, givens)]
-        while True:
-            frame = pending[-1]
-            for part in frame.parts:
-                if isinstance(part, TermRequest):
-                    frame.args.append(self._type_term(part.type, givens))
-                    continue
-                required, result = part.goal, part.solved
-                part_key = self._key(required, givens)
-                if (known := self._terms.get(part_key)) is not None:
-                    frame.args.append(known)
-                elif not _composed(result):
-                    term = self._terms[part_key] = self._leaf(required, result, givens)
-                    frame.args.append(term)
-                else:
-                    pending.append(self._frame(required, result, part_key, givens))
-                    break
-            else:
-                pending.pop()
-                term = self._terms[frame.key] = self._compose(frame, givens)
-                if not pending:
-                    return term
-                pending[-1].args.append(term)
+        group = _Group(self, givens)
+        return group.close(lambda: group.term(goal, solved, _Origin(goal.type_args[0])))
 
     def _key(self, goal: TraitType, givens: Givens) -> _Key:
         return context_key(givens, self._types), self._types.exact_key(goal)
 
-    def _frame(
-        self,
-        goal: TraitType,
-        solved: Solved,
-        key: _Key,
-        givens: Givens,
-    ) -> _Frame:
-        context, instance = goal_parts(solved, self._table)
-        parts: list[PartRequest] = [TraitRequest(*part) for part in context]
-        if instance is not None:
-            type_args = dict(instance.type_args)
-            parts.extend(
-                implied_request(need, type_args, self._table, givens)
-                for need in self._implied.get(instance.instance.decl_node_id, ())
-            )
-        return _Frame(goal, solved, key, iter(parts), [])
-
-    def _compose(self, frame: _Frame, givens: Givens) -> EvidenceTerm:
+    def _combine(self, frame: _Frame, givens: Givens) -> EvidenceTerm:
         args = tuple(frame.args)
         instance = frame.solved.instance
         if instance is not None:
-            return _instance_evidence(frame.goal, instance, args, self._table, givens)
+            return InstanceEv(instance.instance.decl_node_id, args)
         kind = self._table.builtin_trait_kind(frame.goal)
         assert kind is not None
         return self._derived(kind, frame.goal.type_args[0], args, givens)
@@ -661,31 +799,324 @@ def _composed(solved: Solved) -> bool:
     return solved.instance is not None or bool(solved.derived)
 
 
-def _instance_evidence(
-    goal: TraitType,
-    use: InstanceUse,
-    args: tuple[EvidenceTerm, ...],
-    table: TypeTable,
-    givens: Givens,
-) -> InstanceEv | CompletedParseEv:
-    """Return the evidence for *goal* of the instance *use*, given its context evidence *args*.
+@dataclass(frozen=True, slots=True)
+class _Origin:
+    """Where a type is met: at *path* of the type *owner*."""
 
-    A generic ``Parse`` instance cannot know at its declaration what it reads, so its value is
-    completed here; any other is complete where it is declared.
+    owner: Type
+    path: str = ""
+
+    def below(self, path: str) -> _Origin:
+        return _Origin(self.owner, self.path + path)
+
+
+@dataclass(slots=True)
+class _Definition:
+    """A definition being collected."""
+
+    type: Type
+    node: ParseNode | None = None
+    refs: tuple[object, ...] = ()
+    value: GivenEv | ParseEntryEv | None = None
+    decodable: GivenEv | DecodableEv | None = None
+    #: Whether the value and the structure have been asked for.
+    valued: bool = False
+    structured: bool = False
+
+
+class _Group:
+    """The definitions one evidence term refers to, completed from a worklist, so that no
+    depth of types recurses.
     """
-    value = InstanceEv(use.instance.decl_node_id, args)
-    if table.builtin_trait_kind(goal) is not BuiltinTrait.PARSE or not use.instance.type_params:
-        return value
-    return CompletedParseEv(value, parse_target(goal.type_args[0], table, givens))
+
+    def __init__(self, builder: EvidenceBuilder, givens: Givens) -> None:
+        self._builder = builder
+        self._table = builder._table
+        self._givens = givens
+        self._pool = TypePool()
+        self._definitions: dict[object, _Definition] = {}
+        self._pending: deque[Callable[[], None]] = deque()
+        #: The terms referring to this group's definitions, by goal.
+        self._local: dict[_Key, EvidenceTerm] = {}
+        self._slots: dict[object, bool] = {}
+        #: The instances the group's terms use.
+        self.uses: list[InstanceUse] = []
+
+    def close(self, root: Callable[[], EvidenceTerm]) -> EvidenceTerm:
+        """Return *root*'s term, grouped with the definitions it refers to."""
+        term = root()
+        while self._pending:
+            self._pending.popleft()()
+        if not self._definitions:
+            return term
+        structures = prune_structures(
+            {key: (found.node, found.refs) for key, found in self._definitions.items()}
+        )
+        definitions = []
+        for key, found in self._definitions.items():
+            node, refs = structures[key]
+            types = tuple(self._definitions[ref].type for ref in refs)
+            definitions.append(
+                ParseDefinitionEv(found.type, node, types, found.value, found.decodable)
+            )
+        return ParseGroupEv(tuple(definitions), term)
+
+    def term(self, goal: TraitType, solved: Solved, origin: _Origin) -> EvidenceTerm:
+        """Return the term of *goal*, met at *origin*."""
+        if self._is_parse(goal):
+            return self._value(goal, solved, origin)
+        return self._compose(goal, solved)
+
+    def reading(
+        self, typ: Type, origin: _Origin, *, derived: bool = False, decodable: bool = False
+    ) -> ParseReadingEv:
+        """Return what a ``Parse`` value of *typ*, met at *origin*, reads; *decodable* says the
+        type is known to be.
+        """
+        described = self._descriptor(typ, known=decodable)
+        if described is None:
+            return ParseReadingEv(typ, derived=derived)
+        self._structure_later(self._definition(typ), origin)
+        return ParseReadingEv(typ, (described,), derived=derived)
+
+    def _is_parse(self, goal: TraitType) -> bool:
+        return self._table.builtin_trait_kind(goal) is BuiltinTrait.PARSE
+
+    def _definition(self, typ: Type) -> _Definition:
+        key = self._pool.exact_key(typ)
+        if (definition := self._definitions.get(key)) is None:
+            definition = self._definitions[key] = _Definition(typ)
+        return definition
+
+    def _descriptor(self, typ: Type, *, known: bool) -> GivenEv | DecodableEv | None:
+        """The descriptor evidence of *typ*, or ``None`` where it is not ``Decodable``."""
+        if known and not free_type_vars(typ):
+            return DecodableEv(typ)
+        goal = self._table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
+        solved = solve_goal(goal, self._table, self._givens)
+        if not isinstance(solved, Solved):
+            return None
+        return _decodable_evidence(goal, solved, self._table, self._givens)
+
+    def _structure_later(self, definition: _Definition, origin: _Origin) -> None:
+        if not definition.structured:
+            definition.structured = True
+            self._pending.append(partial(self._structure, definition, origin))
+
+    def _structure(self, definition: _Definition, origin: _Origin) -> None:
+        """Complete the structure of *definition* and ask for what it refers to."""
+        structure = self._parse_structure(definition.type)
+        definition.node = structure.node
+        definition.refs = tuple(self._pool.exact_key(ref.type) for ref in structure.refs)
+        for ref in structure.refs:
+            met = origin.below(ref.path)
+            component = self._definition(ref.type)
+            if not ref.slot:
+                self._structure_later(component, met)
+                continue
+            required = self._table.builtin_trait(BuiltinTrait.PARSE, (ref.type,))
+            if mentions_grown(ref.type):
+                self._check_bounded(required, met.owner)
+            solved = solve_goal(required, self._table, self._givens)
+            if not isinstance(solved, Solved):
+                raise UnreadableType(UnmetComponent(required, solved, met.path, met.owner))
+            self._value(required, solved, met, component=True)
+            component.decodable = self._descriptor(ref.type, known=True)
+
+    def _check_bounded(self, goal: TraitType, owner: Type) -> None:
+        """Refuse an instance of *goal*, met within a growing type, that needs evidence for
+        the growing arguments: it would need it for unboundedly many types.
+        """
+        for instance in self._table.instances_matching(goal.decl_id, goal.type_args[0]):
+            bindings = match_head(instance.head, instance.type_params, goal)
+            if bindings is None:
+                continue
+            grown = {name for name, typ in bindings.items() if mentions_grown(typ)}
+            needed = chain(
+                (
+                    f"'{constraint.trait!r}'"
+                    for constraint in instance.context
+                    if not grown.isdisjoint(free_type_vars(constraint.trait))
+                ),
+                (
+                    self._describe_need(need)
+                    for need in self._builder._implied.get(instance.decl_node_id, ())
+                    if need.type_var in grown
+                ),
+            )
+            if (first := next(needed, None)) is not None:
+                raise UnreadableType(UnboundedComponent(instance, first, owner))
+
+    def _describe_need(self, need: ImpliedEv) -> str:
+        """What the hidden entry *need* asks for, as messages name it."""
+        if isinstance(need.kind, TypeNeed):
+            return f"the run-time type of '{need.type_var}'"
+        goal = self._table.builtin_trait(need.kind, (TypeVarType(need.type_var),))
+        return f"'{goal!r}'"
+
+    def _parse_structure(self, typ: Type) -> ParseStructure:
+        """The structure of *typ*'s derived reading: a slot is a type that a ``Parse`` given
+        or instance, or a ``Show`` instance, matches.
+        """
+        table, givens = self._table, self._givens
+        shown = table.has_instances(BuiltinTrait.SHOW)
+        if not (shown or table.has_instances(BuiltinTrait.PARSE) or givens.entries):
+            return ParseStructure(None, ())
+
+        def is_slot(component: Type) -> bool:
+            key = self._pool.exact_key(component)
+            if (found := self._slots.get(key)) is None:
+                parse = table.builtin_trait(BuiltinTrait.PARSE, (component,))
+                found = self._slots[key] = matches_goal(parse, table, givens) or self._is_shown(
+                    component
+                )
+            return found
+
+        if givens.entries:
+            return parse_structure(typ, table, is_slot)
+        return table.cached_parse_structure(typ, lambda: parse_structure(typ, table, is_slot))
+
+    def _is_shown(self, typ: Type) -> bool:
+        """Whether a ``Show`` instance matches *typ*."""
+        table = self._table
+        return table.has_instances(BuiltinTrait.SHOW) and matches_goal(
+            table.builtin_trait(BuiltinTrait.SHOW, (typ,)), table, NO_GIVENS
+        )
+
+    def _value(
+        self, goal: TraitType, solved: Solved, origin: _Origin, *, component: bool = False
+    ) -> GivenEv | ParseRefEv:
+        """Return the ``Parse`` value of *goal*, asking for that of its definition where not
+        given. A *component* of a type read is a slot, ``Decodable`` with it.
+        """
+        typ = goal.type_args[0]
+        if solved.given is not None:
+            given = GivenEv(solved.given.entry, solved.given.path)
+            if component:
+                self._definition(typ).value = given
+            return given
+        use = solved.instance
+        definition = self._definition(typ)
+        if not definition.valued:
+            definition.valued = True
+            self._pending.append(partial(self._entry, definition, use, origin, component))
+        return ParseRefEv(typ, None if use is None else use.instance.decl_node_id)
+
+    def _entry(
+        self, definition: _Definition, use: InstanceUse | None, origin: _Origin, decodable: bool
+    ) -> None:
+        """Complete the ``Parse`` value of *definition*, that of the instance *use* or derived."""
+        typ = definition.type
+        value = None
+        if use is not None:
+            goal = self._table.builtin_trait(BuiltinTrait.PARSE, (typ,))
+            term = self._compose(goal, Solved(None, instance=use))
+            assert isinstance(term, InstanceEv)
+            value = term
+        reading = self.reading(typ, origin, derived=value is None, decodable=decodable)
+        definition.value = ParseEntryEv(value, reading, value is not None or self._is_shown(typ))
+
+    def _compose(self, goal: TraitType, solved: Solved) -> EvidenceTerm:
+        """Return the term of *goal*, which is no ``Parse`` value unless the instance's own."""
+        builder, givens = self._builder, self._givens
+        key = builder._key(goal, givens)
+        if (known := self._local.get(key) or builder._terms.get(key)) is not None:
+            return known
+        if not _composed(solved):
+            leaf = builder._terms[key] = builder._leaf(goal, solved, givens)
+            return leaf
+        pending = [self._frame(goal, solved, key)]
+        while True:
+            frame = pending[-1]
+            for part in frame.parts:
+                if isinstance(part, TermRequest):
+                    frame.args.append(builder._type_term(part.type, givens))
+                    continue
+                required, result = part.goal, part.solved
+                if self._is_parse(required):
+                    # A context's goal starts its own type: paths are relative to it.
+                    value = self._value(required, result, _Origin(required.type_args[0]))
+                    frame.args.append(value)
+                    frame.local |= isinstance(value, ParseRefEv)
+                    continue
+                part_key = builder._key(required, givens)
+                if (known := self._local.get(part_key)) is not None:
+                    frame.args.append(known)
+                    frame.local = True
+                elif (known := builder._terms.get(part_key)) is not None:
+                    frame.args.append(known)
+                elif not _composed(result):
+                    leaf = builder._terms[part_key] = builder._leaf(required, result, givens)
+                    frame.args.append(leaf)
+                else:
+                    pending.append(self._frame(required, result, part_key))
+                    break
+            else:
+                pending.pop()
+                term = builder._combine(frame, givens)
+                (self._local if frame.local else builder._terms)[frame.key] = term
+                if not pending:
+                    return term
+                pending[-1].args.append(term)
+                pending[-1].local |= frame.local
+
+    def _frame(self, goal: TraitType, solved: Solved, key: _Key) -> _Frame:
+        context, instance = goal_parts(solved, self._table)
+        parts: list[PartRequest] = [TraitRequest(*part) for part in context]
+        if instance is not None:
+            self.uses.append(instance)
+            type_args = dict(instance.type_args)
+            parts.extend(
+                implied_request(need, type_args, self._table, self._givens)
+                for need in self._builder._implied.get(instance.instance.decl_node_id, ())
+            )
+        return _Frame(goal, solved, key, iter(parts), [])
 
 
-def parse_target(typ: Type, table: TypeTable, givens: Givens) -> ParseTargetEv:
-    """Return what a ``Parse`` value of *typ* built under *givens* reads."""
-    goal = table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
-    solved = solve_goal(goal, table, givens)
-    if not isinstance(solved, Solved):
-        return ParseTargetEv(typ)
-    return ParseTargetEv(typ, (_decodable_evidence(goal, solved, table, givens),))
+def reading_sites(
+    request: TraitRequest | ReadingRequest, table: TypeTable, givens: Givens
+) -> Sequence[InstanceUse]:
+    """The instance uses that the evidence of the reading *request* asks for reaches, whose
+    hidden entries its caller builds.
+
+    Building the evidence raises what makes the reading impossible.
+    """
+    group = _Group(EvidenceBuilder(table, {}), givens)
+
+    def root() -> EvidenceTerm:
+        if isinstance(request, ReadingRequest):
+            return group.reading(request.type, _Origin(request.type))
+        return group.term(request.goal, request.solved, _Origin(request.goal.type_args[0]))
+
+    try:
+        group.close(root)
+    except (UnreadableType, UnboundedShow):
+        pass
+    return group.uses
+
+
+def complete_instance(
+    decl: int, context: Sequence[EvidenceTerm], target: EvidenceTerm
+) -> ParseGroupEv:
+    """The value of the instance declared at *decl*, given *context*, completed to read
+    *target*, with the definitions of both.
+    """
+    pool = TypePool()
+    definitions: dict[object, ParseDefinitionEv] = {}
+
+    def root_of(term: EvidenceTerm) -> EvidenceTerm:
+        if not isinstance(term, ParseGroupEv):
+            return term
+        for definition in term.definitions:
+            key = pool.exact_key(definition.type)
+            if (known := definitions.get(key)) is None or known.value is None:
+                definitions[key] = definition
+        return term.root
+
+    args = tuple(map(root_of, context))
+    reading = root_of(target)
+    assert isinstance(reading, ParseReadingEv)
+    return ParseGroupEv(tuple(definitions.values()), ParseEntryEv(InstanceEv(decl, args), reading))
 
 
 def _decodable_evidence(
