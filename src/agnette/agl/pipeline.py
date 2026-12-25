@@ -2458,7 +2458,7 @@ def compile_retained_matches(
     from agnette.agl.matchcompile import cached_module_sites, compile_program_matches
 
     retainable = retained_module_sources(graph)
-    cached = retained_match_sites(retainable, owners=checked.modules)
+    cached = retained_match_sites(retainable, checked.modules)
     for module_id, sites in cached_module_sites(previous).items():
         if sites.owner is checked.modules.get(module_id):
             cached[module_id] = sites

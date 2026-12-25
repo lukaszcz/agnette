@@ -1478,48 +1478,9 @@ def test_replayed_module_headers_reproduce_a_from_source_preparation(
     assert _diverging_environments(from_source, replayed, resolved) == []
 
 
-def test_match_sites_preserve_the_matching_owner_over_a_different_global_owner(
-    tmp_path: Path,
-) -> None:
-    from agnette.agl.matchcompile import cached_module_sites
-
-    graph = make_inline_graph_from_files(
-        tmp_path,
-        {
-            "entry": "import lib::*\npick(1)\n",
-            "lib": "def pick(n: int) -> int = case n of | 1 => 2 | _ => 3\n",
-        },
-        default_stdlib=False,
-    )
-    original_checked = check_program(resolve_program(graph))
-    compiled = compile_program_matches(original_checked).compiled
-    assert compiled is not None
-    retainable = artifact_cache.retained_module_sources(graph)
-    cached = cached_module_sites(compiled)
-    lib_id = ModuleId.from_path("lib")
-    original_owner = original_checked.modules[lib_id]
-    assert cached[lib_id].sites
-    assert cached[lib_id].owner is original_owner
-    artifact_cache.retain_match_sites(retainable, cached)
-
-    # Rehydration can publish an equivalent checked module with a new identity.
-    global_owner = replace(original_owner)
-    assert global_owner == original_owner
-    assert global_owner is not original_owner
-    artifact_cache.retain_checked_modules(retainable, {lib_id: global_owner})
-    assert artifact_cache.retained_checked_modules(retainable)[lib_id] is global_owner
-
-    retained = artifact_cache.retained_match_sites(retainable, owners=original_checked.modules)
-
-    assert retained[lib_id].owner is original_owner
-    assert retained[lib_id] is cached[lib_id]
-    reused = compile_program_matches(original_checked, retained).compiled
-    assert reused is not None
-    assert lib_id in reused.reused_modules
-
-
-def test_persisted_match_sites_are_not_served_without_their_checked_module(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("cold", [False, True], ids=["memory", "disk"])
+def test_match_sites_are_paired_with_the_asking_compilations_checked_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cold: bool
 ) -> None:
     from agnette.agl.matchcompile import cached_module_sites
 
@@ -1534,14 +1495,30 @@ def test_persisted_match_sites_are_not_served_without_their_checked_module(
     )
     resolved = resolve_program(graph)
     artifact_cache.clear_retained_artifacts()
-    compiled = compile_program_matches(check_program(resolved)).compiled
+    original = check_program(resolved)
+    compiled = compile_program_matches(original).compiled
     assert compiled is not None
     retainable = artifact_cache.retained_module_sources(resolved.graph)
     artifact_cache.retain_match_sites(retainable, cached_module_sites(compiled))
 
-    artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
+    lib_id = ModuleId.from_path("lib")
+    if cold:
+        artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
+        checked = check_program(resolved)
+    else:
+        owner = replace(original.modules[lib_id])
+        checked = replace(original, modules={**original.modules, lib_id: owner})
+    retained = artifact_cache.retained_match_sites(retainable, checked.modules)
 
-    assert artifact_cache.retained_match_sites(retainable) == {}
+    assert retained[lib_id].owner is checked.modules[lib_id]
+    assert retained[lib_id].owner is not original.modules[lib_id]
+    assert retained[lib_id].sites.keys() == compiled.sites_by_module[lib_id].keys()
+    if cold:
+        table = checked.modules[lib_id].type_env.type_table
+        assert all(site.normalized.type_table is table for site in retained[lib_id].sites.values())
+    reused = compile_program_matches(checked, retained).compiled
+    assert reused is not None
+    assert lib_id in reused.reused_modules
 
 
 _UNRELATED_INSTANCE_CASES = {

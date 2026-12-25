@@ -23,6 +23,7 @@ from .model import (
 from .stage import (
     CachedModuleSites,
     MatchCompiledProgram,
+    ModuleSitesImage,
     cached_module_sites,
     compile_program_matches,
     diagnostics_from_match_issues,
@@ -31,6 +32,7 @@ from .stage import (
 __all__ = [
     "BoolConstructor",
     "CachedModuleSites",
+    "ModuleSitesImage",
     "CompiledMatchSite",
     "Constructor",
     "Decision",

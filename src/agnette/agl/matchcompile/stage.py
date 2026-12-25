@@ -60,6 +60,13 @@ class MatchCompiledProgram:
 
 
 @dataclass(frozen=True, slots=True)
+class ModuleSitesImage:
+    """One module's compiled match sites without their owner, ready to persist."""
+
+    sites: Mapping[int, CompiledMatchSite]
+
+
+@dataclass(frozen=True, slots=True)
 class CachedModuleSites:
     """One module's compiled match sites and the checked module they came from.
 
@@ -264,6 +271,7 @@ __all__ = [
     "MatchCompilationResult",
     "MatchCompiledProgram",
     "CachedModuleSites",
+    "ModuleSitesImage",
     "cached_module_sites",
     "compile_program_matches",
     "diagnostic_from_match_issue",

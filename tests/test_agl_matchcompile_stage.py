@@ -76,6 +76,7 @@ def test_matchcompile_public_exports_are_narrow_and_stable() -> None:
         "FieldOccurrenceProvenance",
         "LiteralKind",
         "MatchCompiledProgram",
+        "ModuleSitesImage",
         "NominalConstructor",
         "Occurrence",
         "OccurrenceId",

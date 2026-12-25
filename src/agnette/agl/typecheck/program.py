@@ -1803,9 +1803,8 @@ def check_program(
             elif isinstance(cached, CheckedModuleImage):
                 # Rehydrated, not reused: left out of `reused_modules` so
                 # self-validation below covers it like a freshly checked module.
-                # Storing the full object here lets `retain_checked_modules`
-                # restore `_CHECKED`'s in-memory entry to a full `CheckedModule`,
-                # which `retained_match_sites`'s `matches`-kind anchors need.
+                # `retain_checked_modules` then holds the full object for later
+                # compilations to reuse.
                 checked_modules[mid] = cached.rehydrate(resolved.modules[mid], module_envs[mid])
             else:
                 fresh.append(mid)

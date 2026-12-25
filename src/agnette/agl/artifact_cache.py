@@ -28,7 +28,7 @@ from agnette.agl.syntax.nodes import TypeNamespaceDeclaration, static_items
 
 if TYPE_CHECKING:
     from agnette.agl.lower.module import LoweredModule
-    from agnette.agl.matchcompile import CachedModuleSites
+    from agnette.agl.matchcompile import CachedModuleSites, ModuleSitesImage
     from agnette.agl.modules.loader import LoadedModule, ModuleGraph
     from agnette.agl.scope.program import (
         ResolvedModule,
@@ -48,6 +48,9 @@ _CAPACITY = 1024
 # one library (a project's and an installed one, say) each keep their own.
 _VERSIONS = 4
 
+
+# The objects a stage anchors, beyond the sources' programs, for one group of modules.
+_Anchored = Callable[[tuple["ModuleId", ...]], list[object]]
 
 # Each wildcard prefix some modules import or export, with the modules it expanded to.
 _Expansions = tuple[tuple[tuple[str, ...], tuple[ModuleId, ...]], ...]
@@ -171,7 +174,7 @@ _RESOLVED: _ArtifactStore["ResolvedModule", ModuleId] = _ArtifactStore(kind="sco
 _CHECKED: _ArtifactStore["CheckedModule | CheckedModuleImage", ModuleId] = _ArtifactStore(
     kind="checked"
 )
-_SITES: _ArtifactStore["CachedModuleSites", ModuleId] = _ArtifactStore(kind="matches")
+_SITES: _ArtifactStore["ModuleSitesImage", ModuleId] = _ArtifactStore(kind="matches")
 # Header preparation replays onto an environment the current compilation built,
 # so its facts are only worth keeping while the objects they name are still
 # live in this process -- memory only.
@@ -423,7 +426,7 @@ def retained_checked_modules(
     from agnette.agl.typecheck.env import CheckedModule, CheckedModuleImage
 
     # Disk holds only images; a full object in `served` came from memory.
-    served = _served(_CHECKED, retainable, CheckedModuleImage)
+    served = _served(_CHECKED, retainable, CheckedModuleImage, _resolved_anchors(retainable))
     for mid, module in served.items():
         # An image has no `resolved` to refresh: it is not yet a CheckedModule,
         # and rehydration always attaches the current compilation's resolved
@@ -456,7 +459,26 @@ def retain_checked_modules(
         retainable,
         modules,
         disk_form=lambda mid: modules[mid].image(),
+        anchored=_resolved_anchors(retainable),
     )
+
+
+def _resolved_anchors(retainable: RetainedSources) -> _Anchored:
+    """Anchor a group's checked images to the resolved modules they could name.
+
+    `retain_resolved_modules` populates `_RESOLVED` for every retainable module
+    before any checked artifact is saved or loaded.
+    """
+
+    def anchored(group: tuple[ModuleId, ...]) -> list[object]:
+        return [
+            resolved.resolved
+            for module in retainable[group[0]]
+            if (sources := retainable.get(module.module_id)) is not None
+            and (resolved := _RESOLVED.get(module.module_id, sources)) is not None
+        ]
+
+    return anchored
 
 
 def retained_module_headers(
@@ -482,38 +504,52 @@ def retain_module_headers(
 
 def retained_match_sites(
     retainable: RetainedSources,
-    *,
-    owners: Mapping[ModuleId, CheckedModule] | None = None,
+    owners: Mapping[ModuleId, CheckedModule],
 ) -> dict[ModuleId, CachedModuleSites]:
-    from agnette.agl.matchcompile import CachedModuleSites
-    from agnette.agl.typecheck.env import CheckedModule
+    """Return the match sites retained for these sources, paired with *owners*.
 
-    served = _served(_SITES, retainable, CachedModuleSites)
-    for mid, sites in served.items():
-        # A session's exact checked owner takes precedence over a different
-        # process-global object for the same sources; do not undo its identity hit.
-        if owners is not None and sites.owner is owners.get(mid):
-            continue
-        checked = _CHECKED.get(mid, retainable[mid])
-        # A stale or bare-image `checked` just misses `compile_program_matches`'s
-        # `cached.owner is checked_module` identity gate -- never a wrong reuse.
-        if isinstance(checked, CheckedModule) and sites.owner is not checked:
-            served[mid] = replace(sites, owner=checked)
-            _SITES.put(mid, retainable[mid], served[mid])
-    return served
+    Sites are a function of the sources, so they serve whichever checked module
+    the current compilation holds for them, however any host came by it.
+    """
+    from agnette.agl.matchcompile import CachedModuleSites, ModuleSitesImage
+
+    served = _served(
+        _SITES,
+        retainable,
+        ModuleSitesImage,
+        lambda group: [owners[mid].type_env.type_table for mid in group],
+    )
+    return {mid: CachedModuleSites(owners[mid], image.sites) for mid, image in served.items()}
 
 
 def retain_match_sites(
     retainable: RetainedSources,
     sites: Mapping[ModuleId, CachedModuleSites],
 ) -> None:
-    _retain(_SITES, retainable, sites)
+    """Retain a compilation's match sites, without the checked modules owning them."""
+    from agnette.agl.matchcompile import ModuleSitesImage
+
+    def type_table(mid: ModuleId) -> object:
+        # The table the sites name, which a carried-over compilation need not share
+        # with its owner.
+        return next(
+            (site.normalized.type_table for site in sites[mid].sites.values()),
+            sites[mid].owner.type_env.type_table,
+        )
+
+    _retain(
+        _SITES,
+        retainable,
+        {mid: ModuleSitesImage(cached.sites) for mid, cached in sites.items()},
+        anchored=lambda group: [type_table(mid) for mid in group],
+    )
 
 
 def _served[V](
     store: _ArtifactStore[V, ModuleId],
     retainable: RetainedSources,
     expected: type[V],
+    anchored: _Anchored | None = None,
 ) -> dict[ModuleId, V]:
     """Collect every artifact these modules still qualify for.
 
@@ -534,7 +570,7 @@ def _served[V](
             payload = artifact_serialization.load(
                 _disk_key(sources),
                 store.kind,
-                _anchors(store.kind, sources, retainable),
+                _anchors(group, retainable, anchored),
             )
             if isinstance(payload, dict):
                 artifacts = cast(dict[object, object], payload)
@@ -556,6 +592,7 @@ def _retain[V](
     artifacts: Mapping[ModuleId, V],
     *,
     disk_form: Callable[[ModuleId], object] | None = None,
+    anchored: _Anchored | None = None,
 ) -> None:
     """Retain every artifact belonging to one of these modules.
 
@@ -582,45 +619,25 @@ def _retain[V](
                 _disk_key(sources),
                 store.kind,
                 {mid: (members[mid] if disk_form is None else disk_form(mid)) for mid in members},
-                _anchors(store.kind, sources, retainable),
+                _anchors(group, retainable, anchored),
             )
 
 
-def _anchors(kind: str, sources: Sources, retainable: RetainedSources) -> tuple[object, ...]:
-    """Return this stage's positional anchor table, indexed by persistent id.
+def _anchors(
+    group: tuple[ModuleId, ...], retainable: RetainedSources, anchored: _Anchored | None
+) -> tuple[object, ...]:
+    """Return a group's positional anchor table, indexed by persistent id.
 
-    The layout cannot differ between a save and a later load of the same
-    entry: `retain_resolved_modules` populates `_RESOLVED` for every
-    retainable module before any `checked` anchor build runs here, and
-    entry-ness moves a module's node ids between the reserved band and
-    ordinary allocation (`modules/parsed_module_cache.py`), so any change to
-    group membership breaks `_disk_key` first. Were a shorter tuple ever to
-    reach a load regardless, an out-of-range persistent id makes
-    `_Reader.persistent_load` raise and the load reports a miss. An in-range
-    id shifted onto the wrong anchor is the hazard this table cannot rule
-    out itself. For `matches` the identity gate downstream does --
-    `compile_program_matches`'s `cached.owner is checked_module` check. For
-    `checked` it is the layout argument above: the anchored objects are the
-    retained `ResolvedModule`s of the very group `_disk_key` keys on.
+    It holds the source programs, then what the stage's *anchored* adds. The
+    layout cannot differ between a save and a later load of the same entry:
+    entry-ness moves a module's node ids between the reserved band and ordinary
+    allocation (`modules/parsed_module_cache.py`), so any change to group
+    membership breaks `_disk_key` first. Were a shorter tuple ever to reach a
+    load regardless, an out-of-range persistent id makes
+    `_Reader.persistent_load` raise and the load reports a miss.
     """
-    from agnette.agl.typecheck.env import CheckedModule
-
-    anchors: list[object] = [module.program for module in sources]
-    for module in sources:
-        retained = retainable.get(module.module_id)
-        if retained is None:
-            continue
-        if kind == "checked":
-            resolved = _RESOLVED.get(module.module_id, retained)
-            if resolved is not None:
-                anchors.append(resolved.resolved)
-        elif kind == "matches":
-            checked = _CHECKED.get(module.module_id, retained)
-            # A stale or bare-image `checked` just misses the same identity
-            # gate `retained_match_sites` relies on -- never a wrong reuse.
-            if isinstance(checked, CheckedModule):
-                anchors.extend((checked, checked.type_env.type_table))
-    return tuple(anchors)
+    programs = tuple(module.program for module in retainable[group[0]])
+    return programs if anchored is None else (*programs, *anchored(group))
 
 
 def _groups(retainable: RetainedSources) -> tuple[tuple[ModuleId, ...], ...]:

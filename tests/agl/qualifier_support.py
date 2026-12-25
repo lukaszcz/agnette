@@ -212,7 +212,9 @@ def _graph_outcome(
         return ("typecheck", type(exc), exc.span, None), exc
     # Offer imported sites exactly as PipelineDriver does; entries still compile afresh.
     retainable = retained_module_sources(graph)
-    match_result = compile_program_matches(checked_program, retained_match_sites(retainable))
+    match_result = compile_program_matches(
+        checked_program, retained_match_sites(retainable, checked_program.modules)
+    )
     if match_result.compiled is None:
         match_error = match_issue_error(match_result.issues[0], resolved.speller)
         return ("matchcompile", type(match_error), match_error.span, None), match_error

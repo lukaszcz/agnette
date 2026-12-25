@@ -33,6 +33,7 @@ Imported modules are precompiled on demand and reused in memory and across proce
 - **Validation.** `artifact_cache.py` keys artifacts on the module's import/export closure and the sources of program-wide builtin types; disk reuse is content- and compiler-derived.
 - **Identity.** `modules/parsed_module_cache.py` assigns content-addressed node namespaces, so unchanged declarations keep identity across processes. AST-only callers (package command discovery) parse through the same cache.
 - **Checked modules** persist their side tables, an immutable type interface, and a journal of their environment mutations, replayed onto each program's environment; the whole-program environment is never persisted. Cached data is allowlisted by `artifact_serialization.py`.
+- **Match sites** persist without their checked module or type table; each compilation pairs them with its own, so every host writes and reuses the same entries.
 - **Library preparation.** Whole-program scope and typecheck preparation over a set of reused library modules is retained in memory; each program forks it and prepares only its entry.
 - **Storage.** `artifact_storage.py` owns the versioned on-disk slot under `$XDG_CACHE_HOME/agm/agl`: compiler-digest validation, atomic writes, and background reclamation. Any unusable or evicted entry falls back to ordinary compilation.
 
