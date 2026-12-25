@@ -61,8 +61,8 @@ class Slot(Protocol):
         """Whether it reads a string met at the slot."""
         ...
 
-    def read(self, text: str, derived_text: str | None = None) -> object:
-        """Read *text*, using *derived_text* for its derived reading when given."""
+    def read(self, text: str, derived_text: str | None = None, *, derive: bool = True) -> object:
+        """Read *text*, optionally using *derived_text* for its derived reading."""
         ...
 
     def structure(self) -> PlanCursor | None:

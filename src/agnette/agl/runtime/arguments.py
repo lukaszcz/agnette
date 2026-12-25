@@ -404,7 +404,7 @@ def _decode_data(
                 else None
             )
             if marked is not None:
-                inner_obj = marked.slot.read(marked.text, payload_derived_text)
+                inner_obj = marked.slot.read(marked.text, payload_derived_text, derive=False)
                 if isinstance(inner_obj, RefusedText):
                     assert cursor is not None
                     inner_obj = host_param_text_to_json(

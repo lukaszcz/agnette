@@ -436,13 +436,15 @@ class _ParseSlotReader:
         given = interpreter._parse_component(at.symbol, at.scope)
         return _PARSE_NO_STRINGS_SLOT not in given.fields
 
-    def read(self, text: str, derived_text: str | None = None) -> object:
+    def read(self, text: str, derived_text: str | None = None, *, derive: bool = True) -> object:
         interpreter, at = self.definition.interpreter, self.definition
         value = interpreter._parse_component(at.symbol, at.scope)
         descriptor = self._target(value).descriptor
         encode = partial(interpreter.encode_slot, descriptor=descriptor)
         try:
-            return interpreter.read_parse(value, text, at.origin, at.location, encode, derived_text)
+            return interpreter.read_parse(
+                value, text, at.origin, at.location, encode, derived_text, derive
+            )
         except AglCastConversion as refused:
             # Then the text itself, as the JSON string it is.
             return RefusedText(text, refused.message)

@@ -696,6 +696,27 @@ record Job
 
         assert run(source, "--value", token) == f'Option::Some(value = "{expected}")\n'
 
+    def test_refused_payload_does_not_read_nested_slots_twice(
+        self, run: Run, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        source = (
+            "record Tag\n  number: int\n"
+            "record Item\n  tags: array[Tag]\n"
+            "type Items = Option[Item]\n"
+            "instance Parse[Tag]\n"
+            '  def parse(source, origin) =\n    print("reading")\n'
+            '    raise Abort(message = "bad")\n'
+            "instance Parse[Item]\n"
+            '  def parse(source, origin) = raise Abort(message = "not item")\n'
+            "instance Parse[Items]\n"
+            '  def parse(source, origin) = raise Abort(message = "not option")\n'
+            "program def main(@arg-named item: Items) = print(item)\n"
+        )
+
+        with pytest.raises(SystemExit):
+            run(source, "--item", '{"tags": ["x"]}')
+        assert capsys.readouterr().out == "reading\n"
+
     def test_whole_option_and_payload_refusal_fall_back_to_payload_structure(
         self, run: Run
     ) -> None:
