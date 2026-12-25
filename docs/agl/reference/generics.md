@@ -678,7 +678,8 @@ allows `parse` and `try-parse`, which read `T` by that `Parse`, also within
 types built from `T`. The converse does not hold: a type with its own `Parse`
 need not be `Decodable`.
 
-A function takes the `Parse[T]` only where it reads with it, so a type of the
+A function takes the `Parse[T]` only where it reads with it, in its body or in
+a parameter's default, even when that argument is passed; a type of the
 exception can be given to one which does not. Instances of a trait may be
 written later, so a member with `{Decodable[U]}` always takes the `Parse[U]`:
 calling it at a type of the exception is a static error.

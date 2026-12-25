@@ -422,3 +422,17 @@ def test_a_member_takes_its_parse_even_if_its_body_reads_nothing(body: str) -> N
     )
 
     assert any("Marked[int]" in diagnostic.message for diagnostic in result.diagnostics)
+
+
+def test_evidence_passed_for_an_unreadable_type_gets_no_advice_to_pass_it() -> None:
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    body = """\
+def read[T]{Parse[T]}(s: text) -> T = parse(s)
+def f() -> array[Wrap[int]] = read::{Parse(parse = fn(s, origin) => [])}("")"""
+
+    result = run_inline_code(runtime, _HEADER + _UNREADABLE_TYPE + body + "\n")
+
+    [diagnostic] = result.diagnostics
+    assert "Parse[Wrap[" in diagnostic.message
+    assert "given by hand" not in diagnostic.message
+    assert "::{" not in diagnostic.message

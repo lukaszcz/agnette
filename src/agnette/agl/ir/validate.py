@@ -2127,20 +2127,28 @@ def _check_term(term: TypeTerm, arity: int | None, ctx: _Context, *, display: bo
 
 
 def _validate_extern_result(extern: ExternFunctionBody, ctx: _Context) -> None:
-    """Deep tier: an extern's result is well formed; its leaves and callables name operands."""
+    """Deep tier: an extern's result is well formed; its leaves and callables name written
+    operands, and no more entries are hidden than it takes.
+    """
+    if extern.hidden_count > extern.evidence_count:
+        raise InvalidIrError(
+            f"extern {extern.name!r} has {extern.hidden_count} hidden entries"
+            f" but takes {extern.evidence_count} evidence operands"
+        )
+    written = extern.evidence_count - extern.hidden_count
     _check_term(extern.result, len(extern.result_leaves), ctx)
     _check_term(extern.result_display, len(extern.result_leaves), ctx, display=True)
     for operand in extern.result_leaves:
-        if operand is not None and operand >= extern.evidence_count:
+        if operand is not None and operand >= written:
             raise InvalidIrError(
                 f"extern {extern.name!r} resolves a result leaf by operand {operand}"
-                f" but takes {extern.evidence_count} evidence operands"
+                f" but takes {written} written evidence operands"
             )
     for adapted in extern.callables:
-        if adapted.operand >= extern.evidence_count:
+        if adapted.operand >= written:
             raise InvalidIrError(
                 f"extern {extern.name!r} adapts operand {adapted.operand}"
-                f" but takes {extern.evidence_count} evidence operands"
+                f" but takes {written} written evidence operands"
             )
         _validate_expr(adapted.closure, ctx)
 

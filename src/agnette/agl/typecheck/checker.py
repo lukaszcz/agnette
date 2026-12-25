@@ -3269,7 +3269,7 @@ class _Checker:
     ) -> AglTypeError:
         """The error that reading needs *component*, whose instance does not apply."""
         if isinstance(component, UnmetNeed):
-            subject = f"{subject}, for its '{{Decodable[{component.type_var}]}}',"
+            subject = f"{subject}, because its '{component.type_var}' is 'Decodable',"
             site = _GoalSite.RENDER  # No source writes a hidden entry.
         if isinstance(component, UnboundedComponent):
             message = _unbounded_message(

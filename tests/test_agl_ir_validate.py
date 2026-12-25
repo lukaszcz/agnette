@@ -175,6 +175,7 @@ def _extern_body(
     name: str,
     *,
     evidence_count: int = 0,
+    hidden_count: int = 0,
     result: TypeTerm = UnknownTerm(),
     result_leaves: tuple[int | None, ...] = (),
     callables: tuple[EvidenceCallable, ...] = (),
@@ -183,6 +184,7 @@ def _extern_body(
         name=name,
         companion_name=name,
         evidence_count=evidence_count,
+        hidden_count=hidden_count,
         result=result,
         result_display=result,
         result_leaves=result_leaves,
@@ -2381,6 +2383,8 @@ class TestExternEvidenceOperands:
         *initializers: IrExpr,
         evidence_count: int = 1,
         default: IrExpr | None = None,
+        hidden_count: int = 0,
+        result_leaves: tuple[int | None, ...] = (),
     ) -> ExecutableProgram:
         extern = FunctionDescriptor(
             function_id=FN0,
@@ -2390,7 +2394,12 @@ class TestExternEvidenceOperands:
                 *((_make_fn_param(self._EVIDENCE_PARAM),) * evidence_count),
                 IrFunctionParam(symbol=SYM1, default=default),
             ),
-            impl=_extern_body("query", evidence_count=evidence_count),
+            impl=_extern_body(
+                "query",
+                evidence_count=evidence_count,
+                hidden_count=hidden_count,
+                result_leaves=result_leaves,
+            ),
         )
         prog = _make_program(
             symbols={
@@ -2466,6 +2475,37 @@ class TestExternEvidenceOperands:
                 },
             )
         )
+
+    def test_a_hidden_leading_operand_may_be_any_expression(self) -> None:
+        constant = IrConstText(location=LOC, value="c")
+        validate_ir(
+            self._program(
+                _make_direct_call(FN0, args=(self._contract(), constant, constant)),
+                evidence_count=2,
+                hidden_count=1,
+            )
+        )
+
+    def test_a_written_leading_operand_may_not_be_a_constant(self) -> None:
+        constant = IrConstText(location=LOC, value="c")
+        program = self._program(
+            _make_direct_call(FN0, args=(constant, constant, constant)),
+            evidence_count=2,
+            hidden_count=1,
+        )
+
+        with pytest.raises(InvalidIrError, match="descriptor operand"):
+            validate_ir(program)
+
+    def test_more_hidden_entries_than_entries_raise(self) -> None:
+        with pytest.raises(InvalidIrError, match="hidden"):
+            validate_ir(self._program(hidden_count=2))
+
+    def test_a_result_leaf_naming_a_hidden_entry_raises(self) -> None:
+        program = self._program(evidence_count=2, hidden_count=1, result_leaves=(1,))
+
+        with pytest.raises(InvalidIrError, match="result leaf"):
+            validate_ir(program)
 
     def test_descriptor_is_a_plain_value_outside_the_leading_operands(self) -> None:
         self._validate(self._contract(), self._contract())
