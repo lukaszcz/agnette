@@ -145,6 +145,14 @@ def _match(
     one occurring several times, for the closest common ancestor of the types it meets.
     """
 
+    # Fixed arguments cannot be changed by any choice of alias run.
+    if any(
+        not set(parameters).intersection(free_type_vars(pattern, alias_args=True))
+        and not expands_to(actual, pattern)
+        for pattern, actual in zip(patterns, actuals)
+    ):
+        return None
+
     def solve(
         pending: list[tuple[Type, Type]], bindings: dict[str, Type]
     ) -> dict[str, Type] | None:

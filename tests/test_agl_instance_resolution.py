@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from itertools import count
 
 import pytest
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
+from agnette.agl.semantics import instances
 from agnette.agl.semantics.evidence import (
     DecodableEv,
     DerivedEv,
@@ -376,6 +378,35 @@ class TestAliasHeads:
         assert match_head(_head(IntType()), (), _head(name)) == {}
         assert not head_covers_receiver(_head(name), (), IntType())
         assert head_covers_receiver(_head(name), (), _named("Other", name))
+
+    def test_fixed_mismatch_is_rejected_before_alias_run_combinations(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        parameters = tuple(f"T{i}" for i in range(12))
+        patterns = tuple(_id(TypeVarType(name)) for name in parameters)
+        actuals = tuple(_id(_id(IntType())) for _ in parameters)
+        head = TraitType("Tr", (*patterns, _named("Name", IntType())))
+        goal = TraitType("Tr", (*actuals, _named("Other", IntType())))
+        runs = instances._runs
+        calls = 0
+
+        def counted_runs(
+            chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]
+        ) -> Iterator[tuple[int, list[tuple[Type, Type]]]]:
+            nonlocal calls
+            calls += 1
+            assert calls < 100
+            return runs(chain, aliases)
+
+        monkeypatch.setattr(instances, "_runs", counted_runs)
+        assert match_head(head, parameters, goal) is None
+
+    def test_fixed_precheck_preserves_expansion_and_alias_argument_bindings(self) -> None:
+        pattern = with_aliases(IntType(), (_ref("Id", A),))
+        actual = with_aliases(IntType(), (_ref("Id", IntType()),))
+        head = TraitType("Tr", (pattern, IntType()))
+        goal = TraitType("Tr", (actual, _named("Name", IntType())))
+        assert match_head(head, ("A",), goal) == {"A": IntType()}
 
     def test_trait_types_in_arguments_are_exact(self) -> None:
         name = _named("Name", IntType())
