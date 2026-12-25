@@ -82,7 +82,7 @@ def _bind(
         bare_name=_bare_name,
         span_of=_span_of,
         call_span=_CALL_SPAN,
-        context_desc=context_desc,
+        context_desc=lambda: context_desc,
     )
 
 
@@ -101,7 +101,7 @@ def test_pattern_binding_keeps_each_nested_pattern_in_its_selected_field() -> No
         (left, right),
         (),
         call_span=_CALL_SPAN,
-        context_desc="pattern for variant 'pair'",
+        context_desc=lambda: "pattern for variant 'pair'",
     )
 
     assert bound == (left, right)
@@ -118,14 +118,14 @@ def test_pattern_binding_leaves_partial_record_fields_wild_and_uses_named_only_s
         (left,),
         (),
         call_span=_CALL_SPAN,
-        context_desc="pattern for constructor 'Record'",
+        context_desc=lambda: "pattern for constructor 'Record'",
     )
     bound = bind_pattern_args(
         (("left", STANDARD), ("middle", STANDARD), ("label", NAMED_ONLY)),
         (left, middle, label),
         (),
         call_span=_CALL_SPAN,
-        context_desc="pattern for constructor 'Record'",
+        context_desc=lambda: "pattern for constructor 'Record'",
     )
 
     assert partial == (left, None, None)
@@ -150,7 +150,7 @@ def test_duplicate_named_field_in_pattern_reports_second_occurrence() -> None:
             (),
             (first_field, second_field),
             call_span=_CALL_SPAN,
-            context_desc="pattern for constructor 'R'",
+            context_desc=lambda: "pattern for constructor 'R'",
         )
     assert exc_info.value.span == second.span
     assert exc_info.value.span != first.span

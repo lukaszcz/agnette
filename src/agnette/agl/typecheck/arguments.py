@@ -97,7 +97,7 @@ def bind_arguments(
     bare_name: Callable[[T], str | None],
     span_of: Callable[[T], SourceSpan],
     call_span: SourceSpan,
-    context_desc: str,
+    context_desc: Callable[[], str],
 ) -> tuple[T | None, ...]:
     """Bind positional and named arguments against a kind-annotated parameter list.
 
@@ -121,8 +121,8 @@ def bind_arguments(
         The span of the entire call expression (used when no per-item span is
         available, e.g. for missing-arg errors).
     context_desc:
-        Human-readable description of the call site for error messages, e.g.
-        ``"call to 'f'"``.
+        Describes the call site for error messages, e.g. ``"call to 'f'"``.
+        Called only on a violation: spelling a type is expensive.
 
     Returns
     -------
@@ -152,7 +152,7 @@ def bind_arguments(
             named,
             span_of=span_of,
             call_span=call_span,
-            context_desc=context_desc,
+            context_desc=context_desc(),
         ) from err
 
 
@@ -235,7 +235,7 @@ def bind_constructor_args[A: CallArg](
     *,
     has_default: tuple[bool, ...],
     call_span: SourceSpan,
-    context_desc: str,
+    context_desc: Callable[[], str],
 ) -> dict[str, A]:
     """Bind positional and named arguments for a record/enum/exception constructor.
 
@@ -260,7 +260,7 @@ def bind_constructor_args[A: CallArg](
     call_span:
         The span of the entire call expression (for missing-arg errors).
     context_desc:
-        Human-readable description for error messages, e.g.
+        Describes the constructor as :func:`bind_arguments` takes it, e.g.
         ``"constructor 'R'"``, ``"variant 'E.Some'"``, ``"exception 'Boom'"``.
 
     Returns
@@ -310,7 +310,7 @@ def bind_call_args[A: CallArg](
     named: Sequence[NamedArg[A]],
     *,
     call_span: SourceSpan,
-    context_desc: str,
+    context_desc: Callable[[], str],
 ) -> tuple[A | None, ...]:
     """Bind positional and named arguments for a function call against *params*.
 
@@ -350,7 +350,7 @@ def bind_pattern_args(
     named: Sequence[PatternField],
     *,
     call_span: SourceSpan,
-    context_desc: str,
+    context_desc: Callable[[], str],
 ) -> tuple[Pattern | None, ...]:
     """Bind positional and named sub-patterns for a constructor pattern.
 

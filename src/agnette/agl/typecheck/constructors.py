@@ -605,7 +605,7 @@ class ConstructorChecker:
             node.named_args,
             has_default=sig.field_has_default,
             call_span=span,
-            context_desc=f"constructor '{owner_name}'",
+            context_desc=lambda: f"constructor '{owner_name}'",
         )
 
         # The fields the context fixes to a type that other types widen to.
@@ -777,17 +777,6 @@ class ConstructorChecker:
                 callee_kind="constructor",
             )
 
-    def _constructor_fields_and_context(
-        self, owner: RecordType | ExceptionType
-    ) -> tuple[Mapping[str, Type], str]:
-        owner = self._ctx._zonk_constructor_owner(owner)
-        context = (
-            f"constructor '{owner!r}'"
-            if isinstance(owner, RecordType)
-            else f"exception '{owner!r}'"
-        )
-        return _nominal_fields(self._ctx._env, owner), context
-
     @staticmethod
     def _constructor_call_result_type(
         field_kinds: tuple[tuple[str, ParamZone], ...],
@@ -818,7 +807,7 @@ class ConstructorChecker:
         hole_indices: Mapping[int, int],
     ) -> Type:
         owner = self._ctx._zonk_constructor_owner(owner)
-        fields, _context_desc = self._constructor_fields_and_context(owner)
+        fields = _nominal_fields(self._ctx._env, owner)
 
         if node is not None:
             self._record_call_binding(node, bound_exprs, hole_indices, field_kinds)
@@ -976,7 +965,7 @@ class ConstructorChecker:
         hole_indices: Mapping[int, int] | None = None,
     ) -> Type:
         owner = self._ctx._zonk_constructor_owner(owner)
-        fields, context_desc = self._constructor_fields_and_context(owner)
+        noun = "constructor" if isinstance(owner, RecordType) else "exception"
 
         sig = constructor_signature_of_nominal(self._ctx._env, owner, ())
         if node is not None:
@@ -992,7 +981,7 @@ class ConstructorChecker:
             named,
             has_default=sig.field_has_default,
             call_span=span,
-            context_desc=context_desc,
+            context_desc=lambda: f"{noun} '{owner!r}'",
         )
         return self._finish_constructor_call(
             owner=owner,

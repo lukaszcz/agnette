@@ -321,7 +321,7 @@ class BuiltinCallChecker:
             node.args,
             node.named_args,
             call_span=node.span,
-            context_desc=f"call to '{callee}'",
+            context_desc=lambda: f"call to '{callee}'",
         )
         self._ctx._check_command_args(params, (subject, *options))
         written = {argument.name: argument for argument in node.named_args}
@@ -556,7 +556,7 @@ class BuiltinCallChecker:
             node.args,
             node.named_args,
             call_span=node.span,
-            context_desc=f"call to '{name}'",
+            context_desc=lambda: f"call to '{name}'",
         )
         for param, argument in zip(params, binding, strict=True):
             if argument is None:

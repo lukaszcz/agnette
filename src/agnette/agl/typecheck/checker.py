@@ -5242,7 +5242,7 @@ class _Checker:
             node.args,
             node.named_args,
             call_span=node.span,
-            context_desc=f"call to '{func_name}'",
+            context_desc=lambda: f"call to '{func_name}'",
         )
 
     def _argument_check_order(self, binding: Sequence[CallArg | None]) -> tuple[int, ...]:
@@ -7749,7 +7749,7 @@ class _Checker:
                 call.named_args,
                 has_default=signature.field_has_default,
                 call_span=call.span,
-                context_desc=f"constructor '{owner!r}'",
+                context_desc=lambda: f"constructor '{owner!r}'",
             )
             return ctor, bound
         kind = self._resolved.builtin_calls.get(call.node_id)
@@ -8156,8 +8156,8 @@ class _Checker:
         """Resolve a constructor pattern against its scrutinee's owner type and bind its fields."""
         subj_type = self._known_operand_type(subj_type)
 
-        owner_type, fields, context_desc, constructor_ref = (
-            self._resolve_nominal_pattern_constructor(pattern, subj_type)
+        owner_type, fields, noun, constructor_ref = self._resolve_nominal_pattern_constructor(
+            pattern, subj_type
         )
         self._record_pattern_constructor_ref(pattern.node_id, constructor_ref, owner_type)
         field_kinds = self._env.type_table.field_kinds(owner_type)
@@ -8166,7 +8166,7 @@ class _Checker:
             pattern.positional,
             pattern.named,
             call_span=pattern.span,
-            context_desc=f"pattern for {context_desc}",
+            context_desc=lambda: f"pattern for {noun} '{owner_type!r}'",
         )
         bound_pairs: list[tuple[str, Pattern]] = []
         constructor_field_names = frozenset(fields)
@@ -8249,6 +8249,8 @@ class _Checker:
     ) -> tuple[RecordType, Mapping[str, Type], str, ConstructorRef]:
         """Resolve one applied pattern to its exact record or enum constructor shape.
 
+        The string says what the pattern names: a ``member`` or a ``constructor``.
+
         Scope supplies the source-spelling candidates. Their source type templates
         are matched against the concrete scrutinee, so aliases still
         select the underlying nominal handle while module, name, and instantiated
@@ -8256,7 +8258,7 @@ class _Checker:
         """
         owner_type: RecordType
         fields: Mapping[str, Type]
-        context_desc: str
+        noun: str
         constructor_ref: ConstructorRef | None
         if isinstance(subj_type, EnumType):
             constructor_ref, owner_type = self._select_enum_member(
@@ -8269,7 +8271,7 @@ class _Checker:
                 subject="Constructor pattern",
             )
             fields = self._env.type_table.record_fields(owner_type)
-            context_desc = f"member '{owner_type!r}'"
+            noun = "member"
         elif isinstance(subj_type, RecordType):
             constructor_ref = self._record_constructor_pattern_ref(pattern, subj_type)
             if pattern.qualifier is not None:
@@ -8298,7 +8300,7 @@ class _Checker:
                     )
             owner_type = subj_type
             fields = self._env.type_table.record_fields(owner_type)
-            context_desc = f"constructor '{owner_type!r}'"
+            noun = "constructor"
         else:
             raise AglTypeError(
                 f"Cannot match constructor pattern '{pattern.name}' against '{subj_type!r}', "
@@ -8307,7 +8309,7 @@ class _Checker:
             )
         if constructor_ref is None:
             raise _pattern_outside_owner(pattern.name, owner_type, pattern.span)
-        return owner_type, fields, context_desc, constructor_ref
+        return owner_type, fields, noun, constructor_ref
 
     def _pattern_constructor_candidates(
         self, pattern: ConstructorPattern | VarPattern
