@@ -122,7 +122,7 @@ def run(args: TestArgs, *, warning_policy: "WarningPolicy | None" = None) -> Non
             ),
         )
 
-    compilation = compile_tests(targets, load)
+    compilation = compile_tests(targets, load, label_timeout=args.timeout)
     selection = compilation.selection
     report = (ProgressReport if args.quiet else TextReport)(sys.stdout, sys.stderr)
     report.compilation(compilation)

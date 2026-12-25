@@ -171,6 +171,8 @@ def run_repl_loop(
                     highlighted_writer(outcome.text, outcome.agl_ranges)
                 else:
                     writer(outcome.text)
+            if outcome.error is not None:
+                outcome.error.end_if_terminated()
             if outcome.setting_change is not None and on_setting_change is not None:
                 try:
                     on_setting_change(*outcome.setting_change)
@@ -191,3 +193,5 @@ def run_repl_loop(
         rendered = render_mod.render_entry_result(result, echo=ctx.echo, echo_unit=ctx.echo_unit)
         if rendered is not None:
             writer(rendered)
+        if result.error is not None:
+            result.error.end_if_terminated()

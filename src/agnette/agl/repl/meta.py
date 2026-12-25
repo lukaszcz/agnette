@@ -24,6 +24,7 @@ from agnette.agl.repl.theme_selection import THEME_NAMES
 
 if TYPE_CHECKING:
     from agnette.agl.diagnostics import Diagnostic
+    from agnette.agl.pipeline import RunError
     from agnette.agl.repl.session import ReplSession
 
 
@@ -68,11 +69,13 @@ class MetaOutcome:
                       requested. The loop forwards this to ``on_setting_change``
                       so the front end can apply it live (theme) and the
                       command layer can persist it.
+    ``error``          — the uncaught exception that ``text`` reports, if any.
     """
 
     text: str | None = None
     highlight_as_agl: bool = False
     agl_ranges: tuple[tuple[int, int], ...] = ()
+    error: "RunError | None" = None
     quit: bool = False
     setting_change: tuple[str, "str | bool"] | None = None
 
@@ -185,7 +188,10 @@ def _handle_bindings(arg: str, ctx: MetaContext) -> MetaOutcome:
     descriptors = ctx.session.descriptors()
     with ctx.session.spelling_superseded_apart():
         lines = [
-            format_typed_value(name, repr(typ), value, descriptors) for name, typ, value in bindings
+            format_typed_value(
+                name, repr(typ), value, descriptors, ctx.session.shown_value(value, typ)
+            )
+            for name, typ, value in bindings
         ]
     return MetaOutcome(text="\n".join(lines))
 
@@ -257,7 +263,8 @@ def _handle_load(arg: str, ctx: MetaContext) -> MetaOutcome:
         for r in results
         if (text := render_entry_result(r, echo=ctx.echo, echo_unit=ctx.echo_unit)) is not None
     ]
-    return MetaOutcome(text="\n".join(rendered) if rendered else None)
+    # The load halts at the first failing entry, the last.
+    return MetaOutcome(text="\n".join(rendered) if rendered else None, error=results[-1].error)
 
 
 def _handle_save(arg: str, ctx: MetaContext) -> MetaOutcome:

@@ -190,7 +190,11 @@ from agnette.agl.runtime.messages import invalid_value_message
 from agnette.agl.runtime.option import none_value, option_text, some_value
 from agnette.agl.runtime.processes import ProcessInfo
 from agnette.agl.runtime.render import render_key_value_syntax, render_value
-from agnette.agl.runtime.serialize import AglNonDataValue, encode_scalar
+from agnette.agl.runtime.serialize import (
+    AglNonDataValue,
+    encode_scalar,
+    report_exception_fields,
+)
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
 from agnette.agl.runtime.trace import TraceStore, noop_trace
 from agnette.agl.semantics.arithmetic import (
@@ -201,7 +205,12 @@ from agnette.agl.semantics.arithmetic import (
 )
 from agnette.agl.semantics.copying import deep_copy_value, shallow_copy_value
 from agnette.agl.semantics.cycles import AglCyclicValue, cyclic_value_raise
-from agnette.agl.semantics.exceptions import AglRaise, exception_message
+from agnette.agl.semantics.exceptions import (
+    NOTHING_SHOWN,
+    AglRaise,
+    ShownException,
+    exception_message,
+)
 from agnette.agl.semantics.exceptions import make_builtin_exception as _make_exc_value
 from agnette.agl.semantics.types import TextType, runtime_label
 from agnette.agl.semantics.values import (
@@ -235,6 +244,7 @@ from agnette.config.engine_keys import (
     trace_write_implies_enabled,
 )
 from agnette.core.heap import resume_collection
+from agnette.core.process import TERMINATIONS
 from agnette.util.decimal import AGL_DECIMAL_CONTEXT, integral_to_int
 from agnette.util.recursion import raised_recursion_limit
 from agnette.util.text import matching_candidates
@@ -850,7 +860,7 @@ class IrInterpreter:
         self,
         value: Value,
         evidence: IrExpr | None,
-        location: Location,
+        location: Location | None,
         *,
         pretty: bool = False,
         quote_strings: bool = False,
@@ -860,20 +870,129 @@ class IrInterpreter:
             return render_value(
                 value, self._descriptors, pretty=pretty, quote_strings=quote_strings
             )
-        # Built per rendering: a stored one would tie the interpreter into a reference cycle.
-        renderer = ShowRenderer(
-            self._descriptors,
-            self._program.exception_shows,
-            load=lambda symbol, at: self._eval(IrLoad(location=at, symbol=symbol)),
-            invoke=self._invoke_crossed_function,
-        )
-        return renderer.render(
+        return self._show_renderer().render(
             value,
             None if evidence is None else cast(TraitValue, self._eval(evidence)),
             location,
             pretty=pretty,
             quote_strings=quote_strings,
         )
+
+    def _show_renderer(self) -> ShowRenderer:
+        """A renderer of this program's values.
+
+        Built per use: a stored one would tie the interpreter into a reference cycle.
+        """
+        return ShowRenderer(
+            self._descriptors,
+            self._program.exception_shows,
+            load=self._load_instance,
+            invoke=self._invoke_crossed_function,
+        )
+
+    def _load_instance(self, symbol: SymbolId) -> Value:
+        """Read the binding of an instance, a module binding."""
+        root = self._frames[0]
+        if symbol not in root:
+            self._initialize_pending_binding(symbol)
+        return cast(Value, root[symbol])
+
+    def show_for_host(
+        self,
+        value: Value,
+        evidence: IrExpr | None,
+        *,
+        type_label: str,
+        pretty: bool = False,
+        quote_strings: bool = False,
+    ) -> str:
+        """Render *value* by *evidence* for a host message, outside a run.
+
+        ``<type_label>`` stands for a value whose ``show`` fails. A cycle in the
+        derived structure raises ``AglCyclicValue``.
+        """
+        return self._shown_outside_run(
+            type_label,
+            lambda: self._render(value, evidence, None, pretty=pretty, quote_strings=quote_strings),
+        )
+
+    def show_field_for_host(
+        self, record: RecordValue, name: str, evidence: IrExpr, *, type_label: str
+    ) -> str:
+        """As :meth:`show_for_host`, of field *name* of *record* shown by the derived
+        *evidence*.
+        """
+
+        def render() -> str:
+            renderer = self._show_renderer()
+            shown = renderer.field_evidence(cast(TraitValue, self._eval(evidence)), record, name)
+            return renderer.render(record.fields[name], shown, None)
+
+        return self._shown_outside_run(type_label, render)
+
+    def _shown_outside_run(self, type_label: str, render: Callable[[], str]) -> str:
+        with self.evaluating(own=False):
+            text, _ = self._or_opaque(type_label, render)
+        return text
+
+    def _or_opaque(self, type_label: str, render: Callable[[], str]) -> tuple[str, bool]:
+        """The text *render* gives, else ``<type_label>``, never the raw value.
+
+        A ``show`` that raises, exits or is interrupted fails; also says whether an
+        interrupt ended it. A termination signal propagates.
+        """
+        try:
+            return render(), False
+        except TERMINATIONS:
+            raise
+        except (AglRaise, RecursionError, HostConfigurationError, SystemExit):
+            return f"<{type_label}>", False
+        except KeyboardInterrupt:
+            return f"<{type_label}>", True
+
+    def _shown_by_own(self, exc: ExceptionValue) -> str | None:
+        """The text of *exc* by its own ``Show`` instance, ``None`` if it has none."""
+        shows = self._program.exception_shows
+        if shows is None or (own := shows.own.get(exc.nominal)) is None:
+            return None
+        label = self._program.nominals[exc.nominal].display_name
+        text, _ = self._or_opaque(label, partial(self._render, exc, own, None))
+        return text
+
+    def _shown_exception(self, exc: ExceptionValue) -> ShownException:
+        """What custom ``Show`` instances make of the uncaught *exc*.
+
+        After an interrupt or a termination signal no further ``show`` runs: what is
+        left is named by its type.
+        """
+        shows = self._program.exception_shows
+        if shows is None:
+            return NOTHING_SHOWN
+        try:
+            if (text := self._shown_by_own(exc)) is not None:
+                return ShownException(text=text)
+        except TERMINATIONS as signalled:
+            label = self._program.nominals[exc.nominal].display_name
+            return ShownException(text=f"<{label}>", termination=signalled)
+        fields: dict[str, str] = {}
+        interrupted = False
+        termination: BaseException | None = None
+        for name, value in exc.fields.items():
+            label = shows.labels[exc.nominal][name]
+            if interrupted:
+                fields[name] = f"<{label}>"
+                continue
+            renderer = self._show_renderer()
+            render = partial(renderer.render_field, exc.nominal, name, value)
+            try:
+                text, interrupted = self._or_opaque(label, render)
+            except AglCyclicValue:
+                continue
+            except TERMINATIONS as signalled:
+                text, interrupted, termination = f"<{label}>", True, signalled
+            if renderer.ran:
+                fields[name] = text
+        return ShownException(fields=fields, termination=termination)
 
     def _render_or_raise(
         self,
@@ -1770,26 +1889,44 @@ class IrInterpreter:
         honoring the final debug setting. A supplied host stays with its owner.
         """
         with self.evaluating(own=self._owns_host):
-            for mod in self._program.modules.values():
-                # Restored, not left at the last module visited: module order is a
-                # lowering detail, not a call chain, so this is a plain save/restore
-                # rather than `_enter_call` (no call site to record).
-                previous_module = self._current_module
-                self._current_module = mod.module_id
-                try:
-                    for node in mod.initializers:
-                        if id(node) not in self._successful_initializers:
-                            self._eval_and_record_initializer(mod.module_id, node)
-                finally:
-                    self._current_module = previous_module
-            if entry is not None:
-                try:
-                    self._invoke_entry(entry, arguments)
-                except RecursionError:
-                    error = self._recursion_error()
-                    error.span = self._entry(entry)[1].body.location
-                    raise error from None
+            try:
+                self._run_program(entry, arguments)
+            except AglRaise as error:
+                # Before the services a ``show`` may use close.
+                error.shown = self._shown_exception(error.exc)
+                # Encoded here, under the raised recursion limit.
+                encodes = self._program.exception_field_encodes
+                # A program built without declarations has nothing to report.
+                if error.exc.nominal in encodes:
+                    error.report_fields = report_exception_fields(
+                        error.exc, encodes, self._program.nominals
+                    )
+                raise
         return self._collect_results()
+
+    def _run_program(
+        self, entry: FunctionId | None, arguments: "tuple[Value | UseDefault, ...]"
+    ) -> None:
+        """Initialize the modules, then invoke *entry*, if any."""
+        for mod in self._program.modules.values():
+            # Restored, not left at the last module visited: module order is a
+            # lowering detail, not a call chain, so this is a plain save/restore
+            # rather than `_enter_call` (no call site to record).
+            previous_module = self._current_module
+            self._current_module = mod.module_id
+            try:
+                for node in mod.initializers:
+                    if id(node) not in self._successful_initializers:
+                        self._eval_and_record_initializer(mod.module_id, node)
+            finally:
+                self._current_module = previous_module
+        if entry is not None:
+            try:
+                self._invoke_entry(entry, arguments)
+            except RecursionError:
+                error = self._recursion_error()
+                error.span = self._entry(entry)[1].body.location
+                raise error from None
 
     def _eval_and_record_initializer(self, module_id: ModuleId, node: IrExpr) -> None:
         """Record success, or remember a language failure without rerunning effects."""

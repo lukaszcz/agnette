@@ -8,7 +8,7 @@ symbol/function/nominal table and per-module initializer sequences.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from itertools import chain
 
 from agnette.agl.artifact_cache import (
@@ -47,6 +47,7 @@ from agnette.agl.lower.lowerer import (
     _LinkState,
     _Lowerer,
     builtin_nominals_from_declarations,
+    lower_closed_show,
     reserved_fallback_superseded,
     reserved_field_defaults,
 )
@@ -54,11 +55,11 @@ from agnette.agl.lower.nominal_descriptors import nominal_descriptor, trait_desc
 from agnette.agl.matchcompile import MatchCompiledProgram
 from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
-from agnette.agl.semantics.evidence import instance_decls
+from agnette.agl.semantics.evidence import InstanceEv, host_show_term, instance_decls
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.show_plans import analyze_show
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
-from agnette.agl.semantics.types import Type
+from agnette.agl.semantics.types import Type, runtime_label
 from agnette.agl.syntax.nodes import (
     BuiltinVarDecl,
     FuncDef,
@@ -72,7 +73,7 @@ from agnette.agl.typecheck.env import CheckedModule, FunctionSignature
 from agnette.agl.typecheck.program import TypeLabeller, program_funcdefs
 from agnette.util.text import normalize_newlines
 
-__all__ = ["lower_program"]
+__all__ = ["exception_shows", "lower_program"]
 
 
 def _superseded_reserved(typedef: TypeDef, type_table: TypeTable) -> bool:
@@ -181,36 +182,48 @@ def _add_exception_field_encodes(
         encodes[nominal] = compiler.of(typedef.exception_handle())
 
 
-def _exception_shows(
+def exception_shows(
     nominals: Mapping[NominalId, NominalDescriptor],
     type_table: TypeTable,
-    symbols: Mapping[int, SymbolId],
+    symbol_of: Callable[[int], SymbolId],
+    function_of: Callable[[int], FunctionId],
 ) -> ExceptionShows | None:
-    """Plan the fields of every registered exception that render by a custom instance.
+    """How the exceptions of *nominals* that *type_table* declares use custom instances.
 
-    Instances declared by a later REPL entry change the plans, so every link builds anew.
+    Instances declared by a later REPL entry change this, so every link builds it anew.
     """
     if not type_table.has_instances(BuiltinTrait.SHOW):
         return None
     planned: dict[NominalId, dict[str, ShowPlan]] = {}
+    own: dict[NominalId, IrExpr] = {}
+    labels: dict[NominalId, dict[str, str]] = {}
     for nominal, descriptor in nominals.items():
-        if descriptor.kind is not NominalKind.EXCEPTION:
+        if descriptor.kind is not NominalKind.EXCEPTION or not type_table.has_typedef(
+            nominal.value
+        ):
             continue
         handle = type_table.typedef_of(nominal.value).exception_handle()
+        term = host_show_term(handle, type_table)
+        if isinstance(term, InstanceEv):
+            own[nominal] = lower_closed_show(term, type_table, symbol_of, function_of)
+        declared = type_table.exception_fields(handle)
+        labels[nominal] = {name: runtime_label(typ) for name, typ in declared.items()}
         fields = {
             name: plan
-            for name, typ in type_table.exception_fields(handle).items()
+            for name, typ in declared.items()
             if (plan := analyze_show(typ, type_table).plan) is not None
         }
         if fields:
             planned[nominal] = fields
-    if not planned:
+    if not planned and not own:
         return None
     return ExceptionShows(
         trait=NominalId(type_table.builtin_trait(BuiltinTrait.SHOW).decl_id),
         fields=planned,
+        own=own,
+        labels=labels,
         instances={
-            decl: symbols[decl]
+            decl: symbol_of(decl)
             for fields in planned.values()
             for plan in fields.values()
             for decl in plan.instances
@@ -371,13 +384,14 @@ def _lower_tests(
     lowered: dict[int, IrTest] = {}
     for item in cm.resolved.test_functions():
         cases = cm.resolved.attributes.tests[item.node_id]
+        if cases is None:
+            lowered[item.node_id] = IrTest(fn_node_to_id[item.node_id], None)
+            continue
+        param_type = cm.type_env.function_signature_of(item.node_id).params[0].type
         lowered[item.node_id] = IrTest(
             fn_node_to_id[item.node_id],
-            None
-            if cases is None
-            else lowerer.lower_array_items(
-                cases, cm.type_env.function_signature_of(item.node_id).params[0].type
-            ),
+            lowerer.lower_array_items(cases, param_type),
+            lowerer.case_show(param_type),
         )
     return lowered
 
@@ -796,7 +810,12 @@ def lower_program(
         builtin_nominals=link.builtin_nominals,
         builtin_var_declarations=builtin_var_declarations,
         exception_field_encodes=dict(link.exception_field_encodes),
-        exception_shows=_exception_shows(link.nominals, type_table, link.decl_to_sym),
+        exception_shows=exception_shows(
+            link.nominals,
+            type_table,
+            link.decl_to_sym.__getitem__,
+            link.fn_node_to_id.__getitem__,
+        ),
         builtin_setting_defaults=builtin_setting_defaults,
         program_configs=program_configs,
         tests=tests,

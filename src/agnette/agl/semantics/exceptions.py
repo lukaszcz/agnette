@@ -19,6 +19,7 @@ values.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from agnette.agl.ir.builtin_nominals import BuiltinNominals
 from agnette.agl.ir.ids import Location
@@ -57,6 +58,23 @@ def make_builtin_exception(
     return ExceptionValue(nominal=nominals.resolve(type_name), fields=all_fields)
 
 
+@dataclass(frozen=True, slots=True)
+class ShownException:
+    """What custom ``Show`` instances make of an uncaught exception's report.
+
+    ``text`` is the exception's own ``show`` result, ``None`` without an instance of its
+    own; ``fields`` the text of each field that runs one. ``termination`` is the
+    termination signal that arrived meanwhile, to be raised once the report is made.
+    """
+
+    text: str | None = None
+    fields: Mapping[str, str] = field(default_factory=dict)
+    termination: BaseException | None = None
+
+
+NOTHING_SHOWN = ShownException()
+
+
 class AglRaise(Exception):
     """Python carrier for a propagating AgL exception value.
 
@@ -74,3 +92,6 @@ class AglRaise(Exception):
         super().__init__(exception_message(exc))
         self.exc = exc
         self.span = span
+        self.shown = NOTHING_SHOWN
+        # The fields encoded for the report, if the run that raised it encoded them.
+        self.report_fields: dict[str, object] | None = None

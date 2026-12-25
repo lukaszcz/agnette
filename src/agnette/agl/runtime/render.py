@@ -116,14 +116,15 @@ def _render_child(
     )
 
 
-def _field_positions(
+def field_positions(
     value: RecordValue | ExceptionValue,
     declared_name: str,
     position: ShowPosition | None,
-    shows: Shows,
+    shows: Shows | None,
 ) -> Mapping[str, ShowPosition | None]:
     """Where each field of *value* renders from; absent ones render the derived way."""
     if isinstance(value, ExceptionValue):
+        assert shows is not None
         return shows.exception_fields(value.nominal)
     if position is None:
         return {}
@@ -315,7 +316,7 @@ def _render(
         fields = (
             None
             if shows is None
-            else _field_positions(value, descriptor.declared_name, position, shows)
+            else field_positions(value, descriptor.declared_name, position, shows)
         )
         active = enter_value(id(value), active)
         try:
@@ -376,6 +377,19 @@ def render_value(
         position=None if shows is None or shows.root is None else shows.root.resolve(),
         shows=shows,
     )
+
+
+def render_nested(
+    value: Value,
+    descriptors: ValueDescriptors,
+    position: ShowPosition | None,
+    shows: Shows,
+) -> str:
+    """Render *value* at *position* as :func:`render_value` renders one within a structure.
+
+    One line, text quoted; a custom instance at *position* shows it, quoted.
+    """
+    return _render_child(value, descriptors, position, shows, pretty=False, level=0, active=None)
 
 
 def render_key_value_syntax(value: Value, descriptors: ValueDescriptors) -> str:

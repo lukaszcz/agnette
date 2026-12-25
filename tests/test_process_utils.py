@@ -904,6 +904,16 @@ class TestTerminationSignalsReachCleanup:
             with terminating_signals_raise_interrupt():
                 os.kill(os.getpid(), signal.SIGHUP)
 
+    def test_a_cleanup_command_leaves_the_outer_exit_guard_its_status(self) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            with terminating_signals_exit():
+                run_subprocess(
+                    ["sh", "-c", f"kill -TERM {os.getpid()}; exec sleep 30"],
+                    interrupt_cleanup_cmd=["true"],
+                )
+
+        assert exc_info.value.code == 128 + signal.SIGTERM
+
     @pytest.mark.parametrize("signum", (signal.SIGTERM, signal.SIGHUP))
     def test_a_signal_inside_the_exit_guard_exits_with_its_conventional_status(
         self, signum: signal.Signals

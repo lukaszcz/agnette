@@ -208,9 +208,11 @@ from agnette.agl.semantics.evidence import (
     TermEv,
     evidence_entries,
     evidence_reads,
+    host_show_term,
     instance_decls,
     instance_terms,
     is_closed,
+    renders_custom,
     takes_evidence,
     term_operands,
     type_var_leaves,
@@ -363,6 +365,62 @@ def reserved_fallback_superseded(name: str, type_table: TypeTable) -> bool:
 _HOST_CONSTANT_LOCATION = Location(
     source_id=HOST_SOURCE_ID, start_offset=0, end_offset=0, start_line=1, start_col=0
 )
+
+
+def _derived_evidence(
+    term: DerivedEv,
+    args: tuple[IrExpr, ...],
+    table: TypeTable,
+    symbol_of: Callable[[int], SymbolId],
+    location: Location,
+) -> IrExpr:
+    """Build the derived trait value of *term*, from the evidence *args* of its parts."""
+    nominal = NominalId(table.builtin_trait(term.trait).decl_id)
+    if term.plan is not None:
+        return IrShowEvidence(
+            location=location,
+            nominal=nominal,
+            plan=term.plan,
+            instances=tuple(
+                IrLoad(location=location, symbol=symbol_of(decl)) for decl in term.plan.instances
+            ),
+            givens=args,
+        )
+    if term.trait is BuiltinTrait.COMPLETE:
+        return IrDerivedEvidence(
+            location=location,
+            nominal=nominal,
+            candidates=derived_completion(term.type, table).own,
+            payload=None if optional_value_type(term.type) is None else args[0],
+        )
+    value = IrDerivedEvidence(location=location, nominal=nominal)
+    if term.trait is not BuiltinTrait.PARSE:
+        return value
+    [target] = args
+    return IrCompleteParse(location=location, value=value, target=target)
+
+
+def lower_closed_show(
+    term: EvidenceTerm,
+    table: TypeTable,
+    symbol_of: Callable[[int], SymbolId],
+    function_of: Callable[[int], FunctionId],
+) -> IrExpr:
+    """Lower closed ``Show`` evidence where no module is being lowered: at linking, and for a
+    session's listings.
+
+    A contextual instance is built anew by its function.
+    """
+    location = _HOST_CONSTANT_LOCATION
+    assert isinstance(term, InstanceEv | DerivedEv)
+    args = tuple(lower_closed_show(arg, table, symbol_of, function_of) for arg in term.args)
+    if isinstance(term, DerivedEv):
+        return _derived_evidence(term, args, table, symbol_of, location)
+    instance = table.instance_declared_at(term.decl)
+    assert instance is not None
+    if not instance.context:
+        return IrLoad(location=location, symbol=symbol_of(term.decl))
+    return IrDirectCall(location=location, function_id=function_of(term.decl), arguments=args)
 
 
 def _signature_labels(sig: FunctionSignature) -> tuple[tuple[str, ...], str]:
@@ -1040,6 +1098,16 @@ class _Lowerer:
             deferred,
         )
 
+    def case_show(self, typ: Type) -> IrExpr | None:
+        """The evidence naming the cases of a test taking *typ*.
+
+        ``None`` where showing *typ* runs no instance.
+        """
+        term = host_show_term(typ, self._type_table)
+        if not renders_custom(term):
+            return None
+        return self._evidence_operand(term, _HOST_CONSTANT_LOCATION)
+
     def _show_operand(self, node_id: int, span: SourceSpan) -> IrExpr | None:
         """Lower the ``Show`` evidence recorded for the rendering at *node_id*, if any."""
         return next(iter(self._evidence_operands(node_id, span)), None)
@@ -1095,36 +1163,6 @@ class _Lowerer:
         return not instance.is_block or any(
             takes_evidence(base, self._type_table) for base in trait.supertraits
         )
-
-    def _build_derived_evidence(
-        self, term: DerivedEv, args: tuple[IrExpr, ...], location: Location
-    ) -> IrExpr:
-        """Build the derived trait value of *term*, from the evidence *args* of its parts."""
-        table = self._type_table
-        nominal = NominalId(table.builtin_trait(term.trait).decl_id)
-        if term.plan is not None:
-            return IrShowEvidence(
-                location=location,
-                nominal=nominal,
-                plan=term.plan,
-                instances=tuple(
-                    IrLoad(location=location, symbol=self._sym_for_decl(decl))
-                    for decl in term.plan.instances
-                ),
-                givens=args,
-            )
-        if term.trait is BuiltinTrait.COMPLETE:
-            return IrDerivedEvidence(
-                location=location,
-                nominal=nominal,
-                candidates=derived_completion(term.type, table).own,
-                payload=None if optional_value_type(term.type) is None else args[0],
-            )
-        value = IrDerivedEvidence(location=location, nominal=nominal)
-        if term.trait is not BuiltinTrait.PARSE:
-            return value
-        [target] = args
-        return IrCompleteParse(location=location, value=value, target=target)
 
     def _note_explicit_entries(self, entries: tuple[Expr | None, ...]) -> None:
         """Index the explicit ``::{…}`` *entries* of an occurrence about to be lowered."""
@@ -1204,7 +1242,7 @@ class _Lowerer:
                     location,
                 )
             case DerivedEv():
-                return self._build_derived_evidence(term, args, location)
+                return _derived_evidence(term, args, self._type_table, self._sym_for_decl, location)
             case ParseTargetEv():
                 [target] = args
                 # Its instance reads where the composed target has no derived reading.

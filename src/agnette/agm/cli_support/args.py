@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from agnette.core.parse import DEFAULT_TEST_TIMEOUT
+
 
 @dataclass(slots=True)
 class ConfigCopyArgs:
@@ -199,7 +201,7 @@ class TestArgs:
     module_paths: list[str] = field(default_factory=list)
     no_stdlib: bool = False
     jobs: int | None = None
-    timeout: float = 60.0
+    timeout: float = DEFAULT_TEST_TIMEOUT
     fail_fast: bool = False
     show_output: bool = False
     quiet: bool = False

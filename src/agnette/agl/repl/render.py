@@ -60,13 +60,27 @@ def _render_value_or_cyclic_message(
         ).to_message()
 
 
+def shown_or_derived(
+    value: "Value", descriptors: "ValueDescriptors", shown: str | None, *, quote_strings: bool
+) -> str:
+    """*shown*, else *value* rendered the derived way."""
+    if shown is not None:
+        return shown
+    return _render_value_or_cyclic_message(value, descriptors, quote_strings=quote_strings)
+
+
 def format_typed_value(
-    name: "str | None", type_text: str, value: "Value", descriptors: "ValueDescriptors"
+    name: "str | None",
+    type_text: str,
+    value: "Value",
+    descriptors: "ValueDescriptors",
+    shown: str | None = None,
 ) -> str:
     """Format a ``name : Type = value`` line, or ``: Type = value`` when unnamed.
 
     *type_text* is the static type as the session spells it (``EntryResult.value_type_display``);
-    the value renders as runtime data, never labelled.
+    the value renders as runtime data, never labelled, as *shown* if custom ``Show``
+    instances take part.
 
     This is the single source of truth for the binding/value display shared by
     the entry-echo path (:func:`_render_echo`) and the ``:bindings``
@@ -75,7 +89,7 @@ def format_typed_value(
     :func:`_render_value_or_cyclic_message`).
     """
     prefix = f"{name} :" if name is not None else ":"
-    rendered = _render_value_or_cyclic_message(value, descriptors, quote_strings=True)
+    rendered = shown_or_derived(value, descriptors, shown, quote_strings=True)
     return f"{prefix} {type_text} = {rendered}"
 
 
@@ -152,9 +166,10 @@ def _render_echo(result: "EntryResult") -> str | None:
         return format_type_echo_for_repl(cast("Type", result.value_type), result.type_table)
     if result.kind == "expression":
         # A successful expression carries a value and descriptor view.
-        return _render_value_or_cyclic_message(
+        return shown_or_derived(
             cast("Value", result.value),
             cast("ValueDescriptors", result.descriptors),
+            result.shown,
             quote_strings=result.quote_strings,
         )
     if result.kind == "binding":
@@ -165,6 +180,7 @@ def _render_echo(result: "EntryResult") -> str | None:
             cast("str", result.value_type_display),
             cast("Value", result.value),
             cast("ValueDescriptors", result.descriptors),
+            result.shown,
         )
     if result.kind == "declaration":
         return f"{result.name} declared"

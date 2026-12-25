@@ -50,7 +50,11 @@ from agnette.agm.parser import (
     print_help_for_command_path,
     print_overview,
 )
-from agnette.core.parse import InvalidTimeoutError, parse_positive_timeout
+from agnette.core.parse import (
+    DEFAULT_TEST_TIMEOUT,
+    InvalidTimeoutError,
+    parse_positive_timeout,
+)
 
 if TYPE_CHECKING:
     from agnette.agl.runtime.types import ProgramDeclInfo
@@ -924,7 +928,7 @@ def test_cmd(
         None, "--jobs", metavar="N", min=1, help="Run N tests at a time."
     ),
     timeout: str = typer.Option(
-        "60",
+        f"{DEFAULT_TEST_TIMEOUT:g}",
         "--timeout",
         metavar="DURATION",
         help="Limit each test's wall-clock time.",

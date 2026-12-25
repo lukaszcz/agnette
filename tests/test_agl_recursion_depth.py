@@ -436,3 +436,36 @@ class TestReplQueriesReportNestingAsDiagnostic:
         results = session.load_file(source)
 
         assert [type(r.failure) for r in results] == [NestingTooDeepError]
+
+
+@pytest.mark.parametrize("max_call_depth", [1000, 10])
+def test_an_uncaught_exception_holding_a_deeply_nested_value_is_reported(
+    max_call_depth: int,
+) -> None:
+    source = """\
+enum Chain
+  | Link(next: Chain)
+  | End
+
+exception Oops extends Exception
+  chain: Chain
+
+program def main() -> unit =
+  var chain: Chain = Chain::End
+  var i = 0
+  while i < 3000 do
+    chain := Chain::Link(chain)
+    i := i + 1
+  raise Oops(message = "deep", chain = chain)
+"""
+    driver = PipelineDriver(
+        resolve_agent_spec=None,
+        default_call_depth_limit=max_call_depth,
+        get_sandbox_context=None,
+    )
+
+    result = run_inline_code(driver, source)
+
+    assert result.error is not None, result.diagnostics
+    assert result.error.type_name == "Oops"
+    assert result.error.to_message().startswith("AgL exception: Oops(")

@@ -15,7 +15,7 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 ## Rendering and Serialization
 
 - **Values carry only identity and data.** Display names, field labels, and signatures come from a `ValueDescriptors` view of the compiled program, threaded to every render site (evaluator, FFI, REPL).
-- **One renderer** (`runtime/render.py`) serves interpolation, `print`, `as text`, and REPL echo. Custom `Show` instances reach it through its `Shows` callbacks (`eval/showing.py`). Fields are normalized to declaration order at construction, so rendering, JSON, and equality agree without type information.
+- **One renderer** (`runtime/render.py`) serves interpolation, `print`, `as text`, REPL echo, and host messages. Custom `Show` instances reach it through its `Shows` callbacks (`eval/showing.py`); host messages enter through `IrInterpreter.show_for_host`, which leaves `<Type>` where `show` fails. Fields are normalized to declaration order at construction, so rendering, JSON, and equality agree without type information.
 - **Plan-directed JSON** (`runtime/serialize.py`) follows encode plans from `type_derivation.py`; **decoding** (`runtime/convert.py`) builds values from the typeless decode schema.
 - **Descriptor composition** (`runtime/descriptors.py`) instantiates descriptor templates at run time with the derivation lowering uses ([lowering.md](lowering.md#the-ir)).
 - **Trait values** are opaque: they have no equality or JSON form and cross the extern boundary as handles.

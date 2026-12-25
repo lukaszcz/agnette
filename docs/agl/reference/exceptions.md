@@ -738,9 +738,10 @@ Library modules declare further exception types, often as a family under one
 base type; a `catch` of a base type handles every descendant.
 
 An exception that reaches the top of the program uncaught terminates the
-run; the host reports the exception's type, fields, and source location, and
-records it in the trace ([Results and
-termination](host-environment.md#results-and-termination)).
+run; the host reports the exception and its source location, and records it in the trace
+([Results and termination](host-environment.md#results-and-termination)). An exception with
+its own [`Show` instance](traits.md#show) is reported as that writes it; any other one by
+its type and fields, where a field reaching a value with an instance is written with it.
 
 ### Source locations
 

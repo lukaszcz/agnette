@@ -13,7 +13,7 @@ types).  This module is the top-of-stack host façade that depends on both
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -31,7 +31,7 @@ from agnette.agl.eval.ir_interpreter import (
     lazy_interpreter,
     resolver_over_interpreter,
 )
-from agnette.agl.ir.nodes import UseDefault
+from agnette.agl.ir.nodes import IrShowEvidence, UseDefault
 from agnette.agl.ir.static_keys import FunctionParamKey
 from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.runtime.agents import AgentFn
@@ -46,12 +46,14 @@ from agnette.agl.runtime.types import (
     ProgramParamInfo,
 )
 from agnette.agl.self_validation import self_validation_enabled
+from agnette.agl.semantics.exceptions import NOTHING_SHOWN, ShownException
 from agnette.agl.testing.discovery import DiscoveredTest
-from agnette.agl.testing.labels import case_labels
+from agnette.agl.testing.labels import case_labels, labelling_field
 from agnette.agl.warning_policy import WarningOutcome, WarningPolicy, apply_program_policy
 from agnette.core.cleanup import notes_of
+from agnette.core.parse import DEFAULT_TEST_TIMEOUT
 from agnette.util.graph import reachable_nodes
-from agnette.util.text import quoted_excerpt
+from agnette.util.text import bounded, quoted_excerpt
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -395,9 +397,13 @@ class RunError:
     innermost node it unwound through.
     ``col`` is the 1-based source column of the raise site; ``None`` in that
     same case.
+    ``shown`` is the text the exception's own ``Show`` instance gives, which the message
+    reports in place of the type, fields and message. ``shown_fields`` replaces the fields
+    that run a custom ``show``.
     ``notes`` are cleanup-failure notes attached to the raise (e.g. a companion
     state closer failing while this exception was already propagating).
     ``standard`` marks a standard-library exception, whose message words its fields.
+    ``termination`` is a termination signal that arrived while the report was made.
     """
 
     type_name: str
@@ -407,6 +413,19 @@ class RunError:
     col: int | None = None
     notes: tuple[str, ...] = ()
     standard: bool = False
+    shown: str | None = None
+    shown_fields: Mapping[str, str] = field(default_factory=dict)
+    termination: BaseException | None = None
+
+    def end_if_terminated(self) -> None:
+        """Raise ``termination``, if any; for a host that has delivered the report."""
+        if self.termination is not None:
+            raise self.termination
+
+    @property
+    def traced_message(self) -> str:
+        """The message the trace records: the exception's own ``show``, if it has one."""
+        return str(self.fields.get("message", "")) if self.shown is None else self.shown
 
     def to_message(self) -> str:
         """Render the ``AgL exception: Type[(fields)][: message][: at loc]`` report, then notes.
@@ -418,17 +437,17 @@ class RunError:
         form otherwise; with no message it follows the type, unseparated.
         """
         message = self.fields.get("message")
-        if not isinstance(message, str):
+        if not isinstance(message, str) or self.shown is not None:
             message = ""
-        head = f"AgL exception: {self.type_name}"
-        if not (self.standard and message):
-            shown = [
-                f"{name} = {_field_excerpt(value)}"
+        head = f"AgL exception: {self.type_name if self.shown is None else self.shown}"
+        if self.shown is None and not (self.standard and message):
+            excerpts = [
+                f"{name} = {self._excerpt(name, value)}"
                 for name, value in self.fields.items()
                 if name != "message"
             ]
-            if shown:
-                head += f"({', '.join(shown)})"
+            if excerpts:
+                head += f"({', '.join(excerpts)})"
         if message:
             head += f": {message}"
         if self.line is not None:
@@ -444,6 +463,11 @@ class RunError:
                 location = f"line {self.line}"
             head += f"{':' if message else ''} at {location}"
         return "\n".join([head, *self.notes])
+
+    def _excerpt(self, name: str, value: object) -> str:
+        """Render the field *name* on one bounded line."""
+        shown = self.shown_fields.get(name)
+        return _field_excerpt(value) if shown is None else bounded(shown)
 
 
 def _field_excerpt(value: object) -> str:
@@ -925,11 +949,13 @@ class PipelineDriver:
                 sources=executable.sources,
                 exception_field_encodes=executable.exception_field_encodes,
                 notes=notes_of(exc),
+                shown=exc.shown,
+                encoded=exc.report_fields,
             )
             # Record the uncaught exception in the trace.
             trace.exception(
                 type_name=error.type_name,
-                message=str(error.fields.get("message", "")),
+                message=error.traced_message,
                 span=exc.span,
             )
             trace.run_end(ok=False)
@@ -1268,11 +1294,16 @@ class PipelineDriver:
             host_params=declared_param_infos(checked, resolved.graph),
         )
 
-    def discover_tests(self, prepared: PreparedProgram) -> DiscoveredSuite:
+    def discover_tests(
+        self, prepared: PreparedProgram, *, label_timeout: float = DEFAULT_TEST_TIMEOUT
+    ) -> DiscoveredSuite:
         """Compile *prepared* and list the tests its entry module declares.
 
         The suite keeps what :meth:`run_test` runs, so no test compiles anything.
+        A ``show`` naming a case runs in a forked process, which needs this one to be
+        single-threaded, for at most *label_timeout* seconds.
         """
+
         static = self._discover_static(prepared)
         if static.compiled is None:
             return DiscoveredSuite(prepared, (), static.diagnostics, static.warnings)
@@ -1281,7 +1312,32 @@ class PipelineDriver:
         )
         if executable is None:
             return DiscoveredSuite(prepared, (), tuple(result.diagnostics), tuple(result.warnings))
-        tests, diagnostics = _declared_tests(static.compiled.checked, executable)
+        checked = static.compiled.checked
+
+        @contextmanager
+        def open_show(
+            cases: "Sequence[_ShownCase]",
+        ) -> "Iterator[tuple[list[Diagnostic], Callable[[int], str]]]":
+            """Show *cases*, with every companion loaded and agents and HTTP refused."""
+            try:
+                with self._open_host_interpreter(
+                    prepared,
+                    checked,
+                    executable,
+                    use="naming a test case",
+                    builtin_host_settings={},
+                    process_environment=None,
+                ) as host:
+
+                    def show(index: int) -> str:
+                        evidence, value, label, field = cases[index]
+                        return host.show(value, evidence, field, type_label=label)
+
+                    yield [], show
+            except _HostUnavailableError as unavailable:
+                yield unavailable.diagnostics, _nothing_shown
+
+        tests, diagnostics = _declared_tests(checked, executable, open_show, label_timeout)
         return DiscoveredSuite(
             prepared,
             () if diagnostics else tests,
@@ -1620,17 +1676,19 @@ class PipelineDriver:
         if executable.host_evidence:
             from agnette.agl.host_interpreter import HostReading
 
-            reading = HostReading(
-                executable.host_evidence,
-                partial(
-                    self._open_host_interpreter,
+            def open_reading(engine: EngineSettings) -> "AbstractContextManager[HostInterpreter]":
+                return self._open_host_interpreter(
                     prepared,
                     cast("CheckedProgram", checked),
                     executable,
-                    engine_seeds=engine_seeds,
+                    use="reading a parameter",
+                    builtin_host_settings=(
+                        engine.values if engine_seeds is None else engine_seeds(engine)
+                    ),
                     process_environment=process_environment,
-                ),
-            )
+                )
+
+            reading = HostReading(executable.host_evidence, open_reading)
         try:
             with reading as readers:
                 resolution = resolve_program_params(
@@ -1676,9 +1734,9 @@ class PipelineDriver:
         prepared: PreparedProgram,
         checked: "CheckedProgram",
         executable: "ExecutableProgram",
-        engine: EngineSettings,
         *,
-        engine_seeds: "Callable[[EngineSettings], Mapping[str, Value]] | None",
+        use: str,
+        builtin_host_settings: "Mapping[str, Value]",
         process_environment: "Mapping[str, str] | None",
     ) -> "Iterator[HostInterpreter]":
         """Wire *executable*'s companions and open a host-call interpreter over it.
@@ -1705,10 +1763,10 @@ class PipelineDriver:
             raise _HostUnavailableError([environment_diagnostic])
         with host_interpreter(
             executable,
-            use="reading a parameter",
+            use=use,
             extern_registry=host_env.extern_registry,
             get_sandbox_context=host_env.get_sandbox_context,
-            builtin_host_settings=engine.values if engine_seeds is None else engine_seeds(engine),
+            builtin_host_settings=builtin_host_settings,
             process_environment=process_environment,
             max_call_depth=self._default_call_depth_limit,
         ) as interpreter:
@@ -1923,6 +1981,11 @@ class PipelineDriver:
 # ---------------------------------------------------------------------------
 
 
+def _nothing_shown(index: int) -> str:
+    """Stand in for showing where the program cannot run."""
+    raise AssertionError(index)
+
+
 class _HostUnavailableError(Exception):
     """The program cannot run code for the host; ``diagnostics`` say why."""
 
@@ -1956,12 +2019,26 @@ def _case_values(test: "IrTest", get_interp: "Callable[[], IrInterpreter]") -> "
     return cast("ArrayValue", _evaluate_host_constant(get_interp(), test.cases)).elements
 
 
+# A case an instance shows: its ``Show`` evidence, its value, and its type's name.
+# The evidence, value and type label of a case to show, and the field to show of a record
+# whose evidence is derived.
+type _ShownCase = "tuple[IrExpr, Value, str, str | None]"
+
+# What preparing to show the cases gives, as :data:`~agnette.agl.testing.isolation.OpenShow` does.
+type _OpenedShow = "AbstractContextManager[tuple[list[Diagnostic], Callable[[int], str]]]"
+
+
 def _declared_tests(
-    checked: "CheckedProgram", executable: "ExecutableProgram"
+    checked: "CheckedProgram",
+    executable: "ExecutableProgram",
+    open_show: "Callable[[Sequence[_ShownCase]], _OpenedShow]",
+    label_timeout: float,
 ) -> tuple[tuple[DiscoveredTest, ...], tuple[Diagnostic, ...]]:
     """Return the entry module's tests, in source order, and the diagnostics of their cases.
 
-    A diagnostic reports each ``@cases`` that is empty or cannot be evaluated.
+    A diagnostic reports each ``@cases`` that is empty or cannot be evaluated, and each
+    companion that the ``show`` naming a case needs and cannot be loaded. Such a case is
+    labelled by *open_show* in forked processes, ``<Type>`` where that fails.
     """
     from agnette.agl.ir.program import ValueDescriptors
     from agnette.agl.syntax.nodes import scope_names
@@ -1969,11 +2046,12 @@ def _declared_tests(
     entry = checked.modules[checked.entry_id].resolved
     descriptors = ValueDescriptors.from_program(executable)
     get_interp = lazy_interpreter(executable)
-    tests: list[DiscoveredTest] = []
+    declared: "list[tuple[FuncDef, IrTest, list[Value] | None]]" = []
     diagnostics: list[Diagnostic] = []
     for item in entry.test_functions():
+        test = executable.tests[item.node_id]
         try:
-            values = _case_values(executable.tests[item.node_id], get_interp)
+            values = _case_values(test, get_interp)
         except HostConfigurationError as exc:
             diagnostics.append(host_failure_diagnostic(exc, executable.sources))
             continue
@@ -1982,16 +2060,47 @@ def _declared_tests(
             diagnostics.append(
                 diagnostic_from_span(f"test {item.name!r} has no cases", expression.span)
             )
-        tests.append(
-            DiscoveredTest(
-                path=(*scope_names(item.scope_path), item.name),
-                node_id=item.node_id,
-                span=item.span,
-                doc=entry.attributes.docs.get(item.node_id),
-                case_labels=None if values is None else case_labels(values, descriptors),
-            )
+        declared.append((item, test, values))
+
+    # Each test's shown texts, and where each case to show goes.
+    shown: "list[list[str | None] | None]" = []
+    cases: "list[_ShownCase]" = []
+    slots: "list[tuple[list[str | None], int]]" = []
+    for _, test, values in declared:
+        evidence = test.case_show
+        if evidence is None or values is None:
+            shown.append(None)
+            continue
+        texts: "list[str | None]" = [None] * len(values)
+        shown.append(texts)
+        [label] = executable.functions[test.function_id].param_labels
+        for index, value in enumerate(values):
+            field = None
+            if isinstance(evidence, IrShowEvidence):
+                field = labelling_field(value)
+                if field is None:
+                    continue
+            cases.append((evidence, value, label, field))
+            slots.append((texts, index))
+    if cases:
+        from agnette.agl.testing.isolation import show_isolated
+
+        found, unwired = show_isolated(partial(open_show, cases), len(cases), label_timeout)
+        diagnostics.extend(unwired)
+        for text, (_, _, label, _), (texts, index) in zip(found, cases, slots, strict=True):
+            texts[index] = f"<{label}>" if text is None else text
+
+    tests = tuple(
+        DiscoveredTest(
+            path=(*scope_names(item.scope_path), item.name),
+            node_id=item.node_id,
+            span=item.span,
+            doc=entry.attributes.docs.get(item.node_id),
+            case_labels=None if values is None else case_labels(values, descriptors, texts),
         )
-    return tuple(tests), tuple(diagnostics)
+        for (item, test, values), texts in zip(declared, shown, strict=True)
+    )
+    return tests, tuple(diagnostics)
 
 
 def _select_program_inventory(
@@ -2518,6 +2627,8 @@ def exception_value_to_run_error(
     sources: "Mapping[SourceId, SourceFile] | None" = None,
     exception_field_encodes: "Mapping[NominalId, tuple[ExceptionFieldEncode, ...]]",
     notes: tuple[str, ...] = (),
+    shown: ShownException = NOTHING_SHOWN,
+    encoded: "dict[str, object] | None" = None,
 ) -> RunError:
     """Convert an ``ExceptionValue`` to a ``RunError`` for ``RunResult``.
 
@@ -2541,11 +2652,14 @@ def exception_value_to_run_error(
 
     *notes* carries the caught ``AglRaise``'s ``__notes__`` (e.g. a companion
     state closer that failed while this exception was already propagating)
-    straight onto ``RunError.notes``.
+    straight onto ``RunError.notes``. *shown* is what the evaluator rendered by custom
+    ``Show`` instances, and *encoded* the fields it encoded, if it did.
     """
     from agnette.agl.runtime.serialize import report_exception_fields
 
-    fields = report_exception_fields(exc, exception_field_encodes, nominals)
+    fields = encoded
+    if fields is None:
+        fields = report_exception_fields(exc, exception_field_encodes, nominals)
     line: int | None = None
     col: int | None = None
     source: str | None = None
@@ -2562,4 +2676,11 @@ def exception_value_to_run_error(
         col=col,
         notes=notes,
         standard=descriptor.module_id.owns_standard_builtins,
+        shown=shown.text,
+        shown_fields={
+            encode.json_name: shown.fields[encode.field_name]
+            for encode in exception_field_encodes[exc.nominal]
+            if encode.field_name in shown.fields
+        },
+        termination=shown.termination,
     )

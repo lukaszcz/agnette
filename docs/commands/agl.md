@@ -1039,7 +1039,9 @@ cleanup. Detached processes are left alone. See
   stderr and set the exit code.
 - **Uncaught exceptions.** Reported as `AgL exception: Type(field = value, ...): message: at
   path:line:col`. A standard-library exception with a message omits its fields, which the
-  message already words.
+  message already words. [`Show` instances](../agl/reference/traits.md#show) apply: an
+  exception with its own is reported as `AgL exception: ` followed by what it writes, and a
+  field reaching a value with one is written with it. A `show` that raises leaves `<Type>`.
 - **Agent failures.** Agent transport failures include the captured stderr tail in the exception
   message, even when agent output echo and tracing are disabled.
 - **Warnings.** Advisory warnings go to stderr as `path:line:col: warning: message [NAME]`,
@@ -1201,10 +1203,15 @@ def splits-words() -> unit =
 - A directory search skips subdirectories that have a `package.toml` of their own, and files
   without `@test`. Naming a file without `@test` is an error.
 - A test selected by several targets runs once. A target that selects no test fails the run.
-- A case is labelled by its record's `name` field if that is `text`, else its first `text`
-  field; a `text`, `int`, `decimal`, `bool` or fieldless enum value is its own label; any other
-  case is `#N`, its position from 1. Cases sharing a label each get the suffix `#N`. A test
-  whose `@cases` array is empty is an error of its file.
+- A case of a type with a [`Show` instance](../agl/reference/traits.md#show) is labelled by
+  what `show` returns, or `<Type>` where it raises, exits, needs an agent or HTTP, or does not
+  return within the `--timeout`. It runs apart from the command, its output discarded, and sees
+  the declared defaults of parameters and settings.
+- Any other case is labelled by its record's `name` field if that is `text`, else its first
+  `text` field, which shows by the `Show` of its type as above; a `text`, `int`, `decimal`, `bool`
+  or fieldless enum value is its own label; any other case is `#N`, its position from 1. Cases
+  sharing a label each get the suffix `#N`. A test whose `@cases` array is empty is an error of
+  its file.
 
 `--list` prints the selected tests and cases, as targets, without running them.
 
@@ -1482,7 +1489,9 @@ then the declared default.
 
 - **Blank and comment-only entries** (`#` starts a comment) are no-ops: a fresh prompt, no error.
 - **Expression entries** echo the value (`3`, `"hello"`); the text result of a standalone `ask`
-  call is shown unquoted. **Binding entries** echo `name : Type = value`.
+  call is shown unquoted. **Binding entries** echo `name : Type = value`. Echo, `:bindings`
+  and `:info` write values with their [`Show` instances](../agl/reference/traits.md#show);
+  a `show` that raises leaves `<Type>`.
 - **`unit`-typed entries** echo nothing by default. This covers both an explicit `()` result and
   a statement-like expression (`print`, `:=`, an else-less `if`, a loop, a discarded binding), so
   every `unit`-typed entry is silent uniformly. `:set echo-unit on` echoes them too.

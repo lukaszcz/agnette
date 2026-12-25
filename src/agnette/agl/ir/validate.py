@@ -1624,6 +1624,10 @@ def _validate_program_tables(ctx: _Context) -> None:
     """Run deep cross-reference checks on the top-level program tables."""
     program = ctx.program
 
+    if program.exception_shows is not None:
+        for evidence in program.exception_shows.own.values():
+            _validate_expr(evidence, ctx)
+
     # 1. entry_module
     if program.entry_module not in program.modules:
         raise InvalidIrError(f"entry_module={program.entry_module!r} is not in program.modules")
@@ -1936,8 +1940,8 @@ def _validate_program_tables(ctx: _Context) -> None:
                 )
             _validate_expr(value, ctx)
 
-    for evidence in program.host_evidence.values():
-        for operand in evidence.entries():
+    for host_evidence in program.host_evidence.values():
+        for operand in host_evidence.entries():
             _validate_expr(operand.expr, ctx)
 
     # 13. tests — each names a body-backed function taking the parameter its cases fill.
@@ -1950,8 +1954,9 @@ def _validate_program_tables(ctx: _Context) -> None:
             raise InvalidIrError(
                 f"{entry} disagrees with its function's {len(function.params)} parameter(s)"
             )
-        if test.cases is not None:
-            _validate_expr(test.cases, ctx)
+        for expr in (test.cases, test.case_show):
+            if expr is not None:
+                _validate_expr(expr, ctx)
 
     # 6. type descriptor table — each entry must be consistent.
     for type_descriptor in program.type_descriptors.values():

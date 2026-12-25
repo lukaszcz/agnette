@@ -742,6 +742,7 @@ def run(
 
         # Uncaught AgL exception: print and exit 2.
         print(result.error.to_message(), file=sys.stderr)
+        result.error.end_if_terminated()
         raise SystemExit(2)
 
 

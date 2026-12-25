@@ -8,12 +8,14 @@ from typing import Protocol, cast
 
 import pytest
 
+from agnette.agl.ir.ids import NominalId
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.runtime.externs import (
     ExternRegistry,
     ExternRuntimeState,
+    _CompanionRuntime,
     active_call_location,
     active_call_site,
     close_detached_state,
@@ -397,6 +399,12 @@ class _DetachedCompanion(Protocol):
     closed: list[object]
 
     def register(self) -> None: ...
+
+
+def test_a_companion_has_no_show_outside_an_extern_call() -> None:
+    value = ExceptionValue(nominal=NominalId(1), fields={})
+
+    assert _CompanionRuntime().shown_exception(value) is None
 
 
 def _counting_state_companion(created_log: Path, closed_log: Path) -> str:

@@ -39,6 +39,7 @@ from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.show_plans import ShowPlan
 from agnette.agl.semantics.show_plans import analyze_show
 from agnette.agl.semantics.traits import (
+    NO_GIVENS,
     ConstraintSpec,
     Givens,
     InstanceUse,
@@ -71,6 +72,7 @@ __all__ = [
     "evidence_reads",
     "evidence_term",
     "given_entries",
+    "host_show_term",
     "implied_order",
     "instance_decls",
     "instance_terms",
@@ -459,6 +461,17 @@ def parse_target(typ: Type, table: TypeTable, givens: Givens) -> ParseTargetEv:
     if not isinstance(solved, Solved):
         return ParseTargetEv(typ)
     return ParseTargetEv(typ, (_decodable_evidence(goal, solved, table, givens),))
+
+
+def host_show_term(typ: Type, table: TypeTable) -> EvidenceTerm:
+    """The ``Show`` evidence of *typ* for a host's rendering, within no declaration."""
+    goal = table.builtin_trait(BuiltinTrait.SHOW, (typ,))
+    solved = solve_goal(goal, table, NO_GIVENS)
+    assert isinstance(solved, Solved)
+    # A closed type has no type variable to imply evidence for.
+    term = evidence_term(goal, solved, table, NO_GIVENS, lambda need: need)
+    assert term is not None
+    return term
 
 
 def _leaf_evidence(

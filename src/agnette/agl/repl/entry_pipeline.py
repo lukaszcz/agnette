@@ -786,6 +786,8 @@ class EntryPipeline:
                 sources=lowered.program.sources,
                 exception_field_encodes=lowered.program.exception_field_encodes,
                 notes=notes_of(exc),
+                shown=exc.shown,
+                encoded=exc.report_fields,
             )
 
         def raised(error: RunError) -> EntryResult:
@@ -883,19 +885,16 @@ class EntryPipeline:
                 # an earlier entry): a key genuinely absent here is exactly one
                 # this interpreter should learn its own ``std/config`` declared
                 # default for, rather than have imposed on it.
-                builtin_host_settings=self._builtin_host_settings(),
+                builtin_host_settings=self.builtin_host_settings(),
                 param_seeds=param_seeds,
                 function_param_seeds=function_param_seeds,
                 process_environment=self._ctx._process_environment,
                 host=self._ctx._host,
             )
+            self._ctx._evaluated_program = lowered.program
         except AglRaise as exc:
             error = run_error(exc)
-            trace.exception(
-                type_name=error.type_name,
-                message=str(error.fields.get("message", "")),
-                span=exc.span,
-            )
+            trace.exception(type_name=error.type_name, message=error.traced_message, span=exc.span)
             trace.run_end(ok=False)
             # A rejected declared setting default likewise promotes nothing, so
             # the same discard applies -- but this entry is reported as a run
@@ -1080,12 +1079,10 @@ class EntryPipeline:
                 sources=lowered.program.sources,
                 exception_field_encodes=lowered.program.exception_field_encodes,
                 notes=notes_of(exc),
+                shown=exc.shown,
+                encoded=exc.report_fields,
             )
-            trace.exception(
-                type_name=error.type_name,
-                message=str(error.fields.get("message", "")),
-                span=exc.span,
-            )
+            trace.exception(type_name=error.type_name, message=error.traced_message, span=exc.span)
             return partial_failure(diagnostics=[], error=error)
         except HostConfigurationError as exc:
             # A host-backed library value may be read after earlier entry work
@@ -1103,10 +1100,6 @@ class EntryPipeline:
             return partial_failure(
                 diagnostics=[Diagnostic(message=cancellation_message)], error=None
             )
-        trace.run_end(ok=True)
-        # Setting writes are ordinary non-transactional mutations: persist all
-        # effects that completed, on success or before a later runtime failure.
-        self._persist_interpreter_settings(interp, trace)
         completed_entry_indices = range(
             len(lowered.program.modules[lowered.program.entry_module].initializers)
         )
@@ -1142,6 +1135,20 @@ class EntryPipeline:
         value, value_type = self._ctx._echo_data_ir(orig_program, checked, captured)
         with self._ctx.spelling_superseded_apart():
             value_type_display = None if value_type is None else repr(value_type)
+        quote_strings = self._ctx._quote_strings_for_entry(orig_program)
+        shown = None
+        if value is not None and value_type is not None:
+            shown = self._ctx.shown_value(
+                value,
+                value_type,
+                type_table=checked.type_env.type_table,
+                quote_strings=quote_strings,
+                interp=interp,
+            )
+        trace.run_end(ok=True)
+        # Setting writes are ordinary non-transactional mutations: persist all
+        # effects that completed, on success or before a later runtime failure.
+        self._persist_interpreter_settings(interp, trace)
         return EntryResult(
             kind=kind,
             name=name,
@@ -1152,7 +1159,8 @@ class EntryPipeline:
             warnings=warnings,
             error=None,
             ok=True,
-            quote_strings=self._ctx._quote_strings_for_entry(orig_program),
+            quote_strings=quote_strings,
+            shown=shown,
             type_table=checked.type_env.type_table,
             descriptors=ValueDescriptors.from_program(lowered.program),
         )
@@ -1396,13 +1404,13 @@ class EntryPipeline:
             use="reading a parameter",
             extern_registry=host_env.extern_registry,
             get_sandbox_context=host_env.get_sandbox_context,
-            builtin_host_settings=self._builtin_host_settings(),
+            builtin_host_settings=self.builtin_host_settings(),
             process_environment=self._ctx._process_environment,
             max_call_depth=self._ctx._default_call_depth_limit,
             base_frame=self._ctx._ir_base_frame,
         )
 
-    def _builtin_host_settings(self) -> dict[str | BuiltinVarKey, Value]:
+    def builtin_host_settings(self) -> dict[str | BuiltinVarKey, Value]:
         """Combine persistent engine and standard-library binding state."""
         settings: dict[str | BuiltinVarKey, Value] = {}
         for engine_key, value in self._ctx._current.items():

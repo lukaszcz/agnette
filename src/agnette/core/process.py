@@ -239,12 +239,24 @@ def _terminating_signals_handled_by(
     return _signals_handled_by((signal.SIGTERM, signal.SIGHUP), handler)
 
 
+class TerminationInterrupt(KeyboardInterrupt):
+    """SIGTERM or SIGHUP delivered as an interrupt."""
+
+
+class TerminationExit(SystemExit):
+    """SIGTERM or SIGHUP delivered as an exit with the signal's status."""
+
+
+# A termination signal, which nothing may absorb; unlike Ctrl-C and a requested exit.
+TERMINATIONS = (TerminationInterrupt, TerminationExit)
+
+
 def _raise_interrupt(_signum: int, _frame: FrameType | None) -> NoReturn:
-    raise KeyboardInterrupt
+    raise TerminationInterrupt
 
 
 def _raise_exit(signum: int, _frame: FrameType | None) -> NoReturn:
-    raise SystemExit(128 + signum)
+    raise TerminationExit(128 + signum)
 
 
 def terminating_signals_raise_interrupt() -> AbstractContextManager[None]:
@@ -693,9 +705,10 @@ def run_subprocess(
 
     # A registered cleanup command releases something this process owns but
     # does not contain, so a termination signal must not be allowed to skip it.
+    # A handler already installed unwinds through the cleanup, and keeps its own status.
     guard: AbstractContextManager[None] = (
         contextlib.nullcontext()
-        if interrupt_cleanup_cmd is None
+        if interrupt_cleanup_cmd is None or callable(signal.getsignal(signal.SIGTERM))
         else terminating_signals_raise_interrupt()
     )
     with (

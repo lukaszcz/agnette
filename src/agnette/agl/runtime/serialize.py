@@ -117,6 +117,10 @@ class AglNonDataValue(Exception):
         self.kind = kind
 
 
+# Stands for a value nested too deeply to encode.
+DEEP_VALUE_MARKER = "<value nested too deeply>"
+
+
 def degraded_marker(exc: "AglCyclicValue | AglNonDataValue") -> str:
     """Return the placeholder text substituted for a value that cannot convert.
 
@@ -442,11 +446,12 @@ def report_exception_fields(
 
     Reporting-only: this runs while an error is already in flight, so a field
     that cannot convert degrades to a :func:`degraded_marker` rather than
-    raising. A field with no JSON form is reported through the untyped
-    :func:`value_to_json_obj` walk, which names an enum member's ``$case``
-    and a nested record/exception field's JSON key from *nominals* (via
-    :func:`_walk_tags`) since it has no compiled encode schema to read either
-    from. Casts go through :func:`encode_value`, which raises instead.
+    raising, as does one nested too deeply for the recursion limit. A field
+    with no JSON form is reported through the untyped :func:`value_to_json_obj`
+    walk, which names an enum member's ``$case`` and a nested record/exception
+    field's JSON key from *nominals* (via :func:`_walk_tags`) since it has no
+    compiled encode schema to read either from. Casts go through
+    :func:`encode_value`, which raises instead.
     """
     tags: WalkTags | None = None
     fields: dict[str, object] = {}
@@ -462,6 +467,8 @@ def report_exception_fields(
                 )
         except (AglCyclicValue, AglNonDataValue) as field_exc:
             fields[field_encode.json_name] = degraded_marker(field_exc)
+        except RecursionError:
+            fields[field_encode.json_name] = DEEP_VALUE_MARKER
     return fields
 
 

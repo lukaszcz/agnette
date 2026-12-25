@@ -830,6 +830,11 @@ called at ([omitted constraints](generics.md#omitted-show-and-complete-constrain
 a trait's default body or an instance member without such an entry, a value of
 type `T` is rendered the derived way.
 
+The host's own messages use instances too: the report and [trace](ffi.md#trace-hook) of an
+uncaught exception, [REPL](../../commands/agl.md#agm-repl) echo, `:bindings` and `:info`, and
+the case labels of [`agm test`](../../commands/agl.md#agm-test). Where `show` raises there,
+the value appears as `<Type>`, naming its type, and none of its content.
+
 ### Complete
 
 ```agl

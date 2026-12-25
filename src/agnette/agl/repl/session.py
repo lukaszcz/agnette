@@ -64,7 +64,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
     from agnette.agl.ir.contracts import ParamDecoder
     from agnette.agl.ir.ids import SymbolId
-    from agnette.agl.ir.program import ValueDescriptors
+    from agnette.agl.ir.program import ExecutableProgram, ValueDescriptors
     from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.lexer import LexedSource
     from agnette.agl.matchcompile import MatchCompiledProgram
@@ -565,6 +565,8 @@ class ReplSession:
         self._type_env.seal()
         self._link_image = LinkImage()
         self._ir_base_frame: Frame = {}
+        # The program of the latest evaluated entry, for renderings outside entries.
+        self._evaluated_program: ExecutableProgram | None = None
         self._next_node_id: int = 0
         self._open_failure: tuple[Diagnostic, ...] = ()
         # Source log of successfully-promoted entries (for dump_source / :save).
@@ -2120,6 +2122,84 @@ class ReplSession:
         """
         return self._link_image.descriptors()
 
+    def shown_value(
+        self,
+        value: "Value",
+        value_type: "Type",
+        *,
+        type_table: "TypeTable | None" = None,
+        quote_strings: bool = True,
+        interp: "IrInterpreter | None" = None,
+    ) -> str | None:
+        """The text of *value*, of static type *value_type*, under the ``Show`` instances.
+
+        ``None`` where no instance can take part, and for a cyclic value: both render the
+        derived way. The instances are those of *type_table*, by default the session's.
+        ``show`` runs in *interp*, by default in an interpreter of the latest program. A
+        ``show`` that fails leaves ``<type>``.
+        """
+        from agnette.agl.lower.lowerer import lower_closed_show
+        from agnette.agl.lower.program import exception_shows
+        from agnette.agl.semantics.cycles import AglCyclicValue
+        from agnette.agl.semantics.evidence import host_show_term, renders_custom
+
+        # A value exists only once an entry has been evaluated.
+        program = self._evaluated_program
+        assert program is not None
+        table = type_table or self._type_env.type_table
+        if interp is None:
+            # The latest entry's table holds its instances even if the entry failed.
+            program = replace(
+                program,
+                exception_shows=exception_shows(
+                    program.nominals,
+                    table,
+                    self._link_image.symbol_of,
+                    self._link_image.function_of,
+                ),
+            )
+        term = host_show_term(value_type, table)
+        evidence = (
+            lower_closed_show(term, table, self._link_image.symbol_of, self._link_image.function_of)
+            if renders_custom(term)
+            else None
+        )
+        if evidence is None and program.exception_shows is None:
+            return None
+        with self.spelling_superseded_apart():
+            label = repr(value_type)
+        try:
+            with self._host.processes.scope():
+                return (interp or self._rendering_interpreter(program)).show_for_host(
+                    value,
+                    evidence,
+                    type_label=label,
+                    pretty=True,
+                    quote_strings=quote_strings,
+                )
+        except AglCyclicValue:
+            return None
+
+    def _rendering_interpreter(self, program: "ExecutableProgram") -> "IrInterpreter":
+        """An interpreter over *program* and the session's values, to render outside entries."""
+        from agnette.agl.eval.ir_interpreter import IrInterpreter
+
+        host_env = self._runtime.host_environment()
+        return IrInterpreter(
+            program,
+            get_sandbox_context=host_env.get_sandbox_context,
+            resolve_agent_spec=host_env.resolve_agent_spec,
+            resolve_agent_sandbox=self._resolve_agent_sandbox,
+            strict_json=self._default_strict_json,
+            max_call_depth=self._default_call_depth_limit,
+            echo_agent_output=self._echo_agent_output,
+            base_frame=self._ir_base_frame,
+            extern_registry=host_env.extern_registry,
+            builtin_host_settings=self._entry_pipeline.builtin_host_settings(),
+            process_environment=self._process_environment,
+            host=self._host,
+        )
+
     def bindings(self) -> list[tuple[str, "Type", "Value"]]:
         """Return promoted user bindings as (name, declared type, current value)."""
         from agnette.agl.semantics.values import Cell
@@ -2198,7 +2278,7 @@ class ReplSession:
 
     def _describe_declaration(self, name: str, parsed: "_InfoName") -> str | None:
         """Describe the binding, function, instance, constructor, or type *name* selects."""
-        from agnette.agl.repl.render import _render_value_or_cyclic_message
+        from agnette.agl.repl.render import shown_or_derived
         from agnette.agl.semantics.values import Cell
 
         resolved_reference = self._resolve_info_reference(name, parsed)
@@ -2239,8 +2319,11 @@ class ReplSession:
             if slot is None:
                 return f"{name} is a value.\n{_format_info_section('Type', repr(binding_type))}"
             value = slot.value if isinstance(slot, Cell) else slot
-            rendered = _render_value_or_cyclic_message(
-                value, self.descriptors(), quote_strings=True
+            rendered = shown_or_derived(
+                value,
+                self.descriptors(),
+                self.shown_value(value, binding_type),
+                quote_strings=True,
             )
             keyword = "var" if ref.mutable else "let"
             return "\n".join(
@@ -2662,6 +2745,7 @@ class ReplSession:
         self._type_env.seal()
         self._link_image = LinkImage()
         self._ir_base_frame = {}
+        self._evaluated_program = None
         self._next_node_id = 0
         self._open_failure = ()
         self._entry_origins = {}

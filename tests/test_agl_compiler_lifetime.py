@@ -8,6 +8,7 @@ from weakref import ref
 
 import pytest
 
+from agnette.agl.artifact_cache import clear_retained_artifacts
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
 from agnette.agl.modules.ids import ENTRY_ID
@@ -139,12 +140,15 @@ def test_checks_waiting_for_holes_release_their_environments(body: str, failure:
     # The library's checked modules, environments included, are retained on their first check.
     check_program(_resolve(_SHOWN, stdlib=True))
     resolved = _resolve(_SHOWN + body, stdlib=True)
+    # Checked library modules are retained for later compilations: count without them.
+    clear_retained_artifacts()
     baseline = _live_environments()
     if failure:
         with pytest.raises(AglTypeError):
             check_program(resolved)
     else:
         check_program(resolved)
+    clear_retained_artifacts()
 
     assert _live_environments() == baseline
 

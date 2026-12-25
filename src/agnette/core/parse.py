@@ -35,6 +35,10 @@ def normalize_option_text(value: object) -> str | None:
     return None
 
 
+# How long a test run gives each test, in seconds.
+DEFAULT_TEST_TIMEOUT = 60.0
+
+
 class InvalidTimeoutError(ValueError):
     """Text that is no timeout; ``problem`` says why, for a caller naming the subject itself."""
 

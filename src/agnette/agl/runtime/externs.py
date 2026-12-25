@@ -62,6 +62,7 @@ from agnette.agl.semantics.values import (
     ArrayValue,
     DescriptorValue,
     DictValue,
+    ExceptionValue,
     FunctionValue,
     TextValue,
     Value,
@@ -236,6 +237,7 @@ class ActiveCall:
     interpreter and reused across every call, so activating a call never
     allocates a closure. Called only when a companion actually reads the
     span (a trace record is written). *effect_policy* restricts the call's effects.
+    *shown_exception* is the interpreter's account of an exception by its own ``Show``.
     """
 
     state: ExternRuntimeState
@@ -245,6 +247,7 @@ class ActiveCall:
     location: "Location | None"
     resolve_span: "Callable[[Location | None], tuple[Location | None, ModuleId | None]]"
     effect_policy: "EffectPolicy | None" = None
+    shown_exception: "Callable[[ExceptionValue], str | None] | None" = None
 
 
 class _CompanionRuntime:
@@ -308,6 +311,17 @@ class _CompanionRuntime:
         """The policy restricting effects; ``None`` if none does, or outside an extern call."""
         active = self._active_call.get()
         return None if active is None else active.effect_policy
+
+    def shown_exception(self, exception: "ExceptionValue") -> str | None:
+        """The text of *exception* by its own ``Show`` instance.
+
+        ``None`` if it has none, or outside an extern call. A ``show`` that fails gives
+        ``<Type>``.
+        """
+        active = self._active_call.get()
+        if active is None or active.shown_exception is None:
+            return None
+        return active.shown_exception(exception)
 
     def tracing(self) -> bool:
         """Whether :meth:`trace` would record: an active call whose store is writing.

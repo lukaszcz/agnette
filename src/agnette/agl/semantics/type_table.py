@@ -1470,6 +1470,10 @@ class TypeTable:
         """Return the ``TypeDef`` registered for a declaration a checked program declares."""
         return self._defs[decl_id]
 
+    def has_typedef(self, decl_id: DeclId) -> bool:
+        """Whether a ``TypeDef`` is registered for *decl_id*."""
+        return decl_id in self._defs
+
     def member_owner_id(
         self, module_id: ModuleId, name: str, scope_path: tuple[str, ...] = ()
     ) -> DeclId:

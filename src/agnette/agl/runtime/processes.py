@@ -70,7 +70,7 @@ from agnette.agl.runtime.process_records import (
 )
 from agnette.core.cleanup import cleanup_on_failure, run_cleanup_steps
 from agnette.core.fs import write_all
-from agnette.core.process import end_subprocesses_by, kill_group
+from agnette.core.process import TerminationInterrupt, end_subprocesses_by, kill_group
 from agnette.core.signals import (
     SignalMask,
     handled_signals,
@@ -668,7 +668,7 @@ class ProcessHost:
         if _termination is None:
             _termination = _Termination(time.monotonic(), self._grace / _CHILD_SHARE)
             _bound_subprocess_waits()
-        raise KeyboardInterrupt
+        raise KeyboardInterrupt if number == signal.SIGINT else TerminationInterrupt
 
     # -- waiting ------------------------------------------------------------
 

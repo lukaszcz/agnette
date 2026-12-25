@@ -29,11 +29,12 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
+    from agnette.agl.ir.nodes import IrExpr
     from agnette.agl.ir.program import ExecutableProgram, HostEvidence, HostOperand
     from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.runtime.engine_config import EngineSettings
     from agnette.agl.runtime.externs import ExternRegistry
-    from agnette.agl.semantics.values import Frame, TraitValue, Value
+    from agnette.agl.semantics.values import Frame, RecordValue, TraitValue, Value
     from agnette.core.origin import ValueOrigin
     from agnette.sandbox.prepare import SandboxContext
 
@@ -75,7 +76,7 @@ class HostInterpreter:
         if no reading accepts the text, a plain one for a refused effect.
         """
         self._describe(use)
-        interpreter, self._unused = self._unused or self._build(), None
+        interpreter = self._take()
         try:
             with interpreter.evaluating(own=False):
                 evidence = interpreter.evaluate_constant(parse.expr)
@@ -92,6 +93,25 @@ class HostInterpreter:
             raise Unparsed(exc.message) from exc
         except AglRaise as raised:
             raise ValueError(exception_message(raised.exc)) from raised
+
+    def show(
+        self, value: "Value", evidence: "IrExpr", field: str | None, *, type_label: str
+    ) -> str:
+        """The text of *value*, or of its field *field*, for a host message.
+
+        *evidence* is the ``Show`` of *value*; see :meth:`IrInterpreter.show_for_host`.
+        """
+        interpreter = self._take()
+        if field is None:
+            return interpreter.show_for_host(value, evidence, type_label=type_label)
+        return interpreter.show_field_for_host(
+            cast("RecordValue", value), field, evidence, type_label=type_label
+        )
+
+    def _take(self) -> IrInterpreter:
+        """The interpreter of the next call."""
+        interpreter, self._unused = self._unused or self._build(), None
+        return interpreter
 
 
 @contextmanager

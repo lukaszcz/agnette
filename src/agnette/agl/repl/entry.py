@@ -67,6 +67,9 @@ class EntryResult:
         display spellings, function labels). Set for every entry that reaches
         evaluation, regardless of ``kind``; ``None`` for type entries and
         failures, which never evaluate.
+    ``shown``
+        The text of ``value`` where custom ``Show`` instances may take part, rendered by
+        the entry's own interpreter; ``None`` where it renders the derived way.
     ``value_type``
         The static type of the echoed value; ``None`` when not applicable.
     ``value_type_display``
@@ -131,6 +134,7 @@ class EntryResult:
     descriptors: "ValueDescriptors | None" = None
     failure: "AglError | None" = None
     scope_failed: bool = False
+    shown: str | None = None
 
 
 #: A source label with a 1-based line and column.

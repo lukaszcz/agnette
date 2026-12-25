@@ -11,15 +11,11 @@ A test's files live in a directory of its own: ``work/`` (its working directory)
 
 from __future__ import annotations
 
-import io
 import os
-import signal
-import sys
-import tempfile
 import time
 import traceback
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum
 from functools import partial
@@ -39,6 +35,7 @@ from agnette.agl.runtime.fork_participants import StdioFlushParticipant
 from agnette.agl.runtime.process_records import Delivered, Ended, Failed, Outcome
 from agnette.agl.runtime.processes import TERMINATION_GRACE, Disposition, ProcessHost
 from agnette.agl.runtime.test_context import TestContext
+from agnette.agl.testing.isolation import isolate_process, temporary_tree
 from agnette.agl.testing.selection import (
     SelectedTest,
     Selection,
@@ -48,8 +45,8 @@ from agnette.agl.testing.selection import (
 )
 from agnette.core.cleanup import preserve_primary_error
 from agnette.core.heap import resume_collection
+from agnette.core.parse import DEFAULT_TEST_TIMEOUT
 from agnette.core.process import terminating_signals_exit
-from agnette.core.signals import held_signals
 
 __all__ = [
     "Compilation",
@@ -109,8 +106,13 @@ class Compilation:
     warnings: tuple[Diagnostic, ...]
 
 
-def compile_tests(targets: Sequence[Target], load: LoadFile) -> Compilation:
-    """Compile each file of *targets* once, and select among the tests of those that did."""
+def compile_tests(
+    targets: Sequence[Target], load: LoadFile, *, label_timeout: float = DEFAULT_TEST_TIMEOUT
+) -> Compilation:
+    """Compile each file of *targets* once, and select among the tests of those that did.
+
+    Showing a case label by a ``show`` instance may take *label_timeout* seconds.
+    """
     files: dict[Path, _CompiledFile] = {}
     failures: list[FileFailure] = []
     warnings: list[Diagnostic] = []
@@ -122,7 +124,7 @@ def compile_tests(targets: Sequence[Target], load: LoadFile) -> Compilation:
         if not isinstance(loaded, LoadedFile):
             failures.append(FileFailure(file, tuple(loaded)))
             continue
-        suite = loaded.driver.discover_tests(loaded.prepared)
+        suite = loaded.driver.discover_tests(loaded.prepared, label_timeout=label_timeout)
         warnings.extend(suite.warnings)
         if suite.diagnostics:
             failures.append(FileFailure(file, suite.diagnostics))
@@ -210,26 +212,13 @@ def run_tests(
     # Done once here, not in each child: freezing the heap there would copy all of it.
     engine_default_settings()
     resume_collection()
-    with terminating_signals_exit(), _temporary_tree() as tree:
+    with terminating_signals_exit(), temporary_tree() as tree:
         host = ProcessHost(grace=settings.grace)
         host.register(StdioFlushParticipant())
         with preserve_primary_error(
             partial(host.end, Disposition.TERMINATE), label="test process cleanup"
         ):
             return _Schedule(compilation, settings, emit, host, tree).run()
-
-
-@contextmanager
-def _temporary_tree() -> Iterator[Path]:
-    """A new directory, removed on exit as far as it can be; no signal parts either step."""
-    with held_signals() as unheld:
-        tree = tempfile.TemporaryDirectory(prefix="agm-test-", ignore_cleanup_errors=True)
-        try:
-            signal.pthread_sigmask(signal.SIG_SETMASK, unheld)
-            yield Path(tree.name).resolve()
-        finally:
-            with held_signals():
-                tree.cleanup()
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,12 +356,7 @@ def _run_in_child(
     compiled: _CompiledFile, run: SelectedTest, directory: Path, origin: Path
 ) -> bytes:
     """Run *run* in the forked process it has to itself; return its failure's report, or nothing."""
-    _redirect_output(directory / _OUTPUT)
-    # Python caches the temporary directory, so set its cache along with ``TMPDIR``.
-    tempfile.tempdir = str(directory / "tmp")
-    os.environ["TMPDIR"] = tempfile.tempdir
-    os.environ["PWD"] = str(directory / "work")
-    os.environ.pop("OLDPWD", None)
+    isolate_process(directory / _OUTPUT, tmp=directory / "tmp", cwd=directory / "work")
     try:
         result = compiled.driver.run_test(
             compiled.suite,
@@ -387,7 +371,10 @@ def _run_in_child(
         # The report names files as seen from the invocation directory, if it is still there.
         with suppress(OSError):
             os.chdir(origin)
-        return _failure_report(result).encode(errors="replace")
+        report = _failure_report(result)
+        if result.error is not None:
+            result.error.end_if_terminated()
+        return report.encode(errors="replace")
     except Exception:
         traceback.print_exc()
         raise
@@ -398,19 +385,3 @@ def _failure_report(result: RunResult) -> str:
     if result.error is not None:
         return result.error.to_message()
     return "\n".join(format_diagnostic(diagnostic) for diagnostic in result.diagnostics)
-
-
-def _redirect_output(path: Path) -> None:
-    """Send descriptors 1 and 2, and Python's streams over them, to the end of *path*."""
-    sink = os.open(path, os.O_WRONLY | os.O_APPEND)
-    os.dup2(sink, 1)
-    os.dup2(sink, 2)
-    os.close(sink)
-    sys.stdout = _write_through(1, "strict")
-    sys.stderr = _write_through(2, "backslashreplace")
-
-
-def _write_through(fd: int, errors: str) -> io.TextIOWrapper:
-    """A text stream that holds nothing back: it keeps order with subprocesses, and survives."""
-    raw = io.FileIO(fd, "w", closefd=False)
-    return io.TextIOWrapper(raw, encoding="utf-8", errors=errors, write_through=True)

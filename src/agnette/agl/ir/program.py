@@ -458,11 +458,13 @@ class IrTest:
     """Descriptor for one ``@test`` function.
 
     ``cases`` is the checked, constant array of the values its parameter takes,
-    one run each, or ``None`` for a test taking no parameter.
+    one run each, or ``None`` for a test taking no parameter. ``case_show`` is the
+    ``Show`` evidence of the parameter type, ``None`` where showing it runs no instance.
     """
 
     function_id: FunctionId
     cases: IrExpr | None
+    case_show: IrExpr | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -489,14 +491,18 @@ class DescriptorTables:
 
 @dataclass(frozen=True, slots=True)
 class ExceptionShows:
-    """How the fields of exceptions that hold custom ``Show`` instances render.
+    """How exceptions that hold, or have, custom ``Show`` instances render.
 
     ``trait`` is the ``Show`` trait, ``fields`` the plans of each exception's fields that
-    need one, and ``instances`` the binding of every instance those plans name.
+    need one, ``instances`` the binding of every instance those plans name, ``own`` the
+    ``Show`` evidence of each exception having an instance, and ``labels`` the declared
+    type of every field.
     """
 
     trait: NominalId
     fields: Mapping[NominalId, Mapping[str, ShowPlan]]
+    own: Mapping[NominalId, IrExpr]
+    labels: Mapping[NominalId, Mapping[str, str]]
     instances: Mapping[int, SymbolId]
 
 

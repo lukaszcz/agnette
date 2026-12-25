@@ -8,9 +8,10 @@ from typing import cast
 from agnette.agl.ir.ids import Location, NominalId, SymbolId
 from agnette.agl.ir.program import ExceptionShows, ValueDescriptors
 from agnette.agl.ir.show_plans import ShowCustom, ShowGiven, ShowPlan
-from agnette.agl.runtime.render import render_value
+from agnette.agl.runtime.render import field_positions, render_nested, render_value
 from agnette.agl.semantics.values import (
     FunctionValue,
+    RecordValue,
     ShowInstances,
     ShowPosition,
     TextValue,
@@ -31,7 +32,9 @@ def root_position(
 class ShowRenderer:
     """Renders a program's values, running custom ``show`` members through *invoke*.
 
-    *load* reads an instance's binding, for the fields of exceptions.
+    *load* reads an instance's binding, for the fields of exceptions. *location* of
+    :meth:`render` is that of the rendering, ``None`` for a host's. ``ran`` records whether
+    any custom ``show`` ran.
     """
 
     def __init__(
@@ -39,19 +42,20 @@ class ShowRenderer:
         descriptors: ValueDescriptors,
         exceptions: ExceptionShows | None,
         *,
-        load: Callable[[SymbolId, Location], Value],
-        invoke: Callable[[FunctionValue, tuple[Value, ...], Location], Value],
+        load: Callable[[SymbolId], Value],
+        invoke: Callable[[FunctionValue, tuple[Value, ...], Location | None], Value],
     ) -> None:
         self._descriptors = descriptors
         self._exceptions = exceptions
         self._load = load
         self._invoke = invoke
+        self.ran = False
 
     def render(
         self,
         value: Value,
         evidence: TraitValue | None,
-        location: Location,
+        location: Location | None,
         *,
         pretty: bool = False,
         quote_strings: bool = False,
@@ -78,28 +82,51 @@ class ShowRenderer:
             value, self._descriptors, pretty=pretty, quote_strings=quote_strings, shows=shows
         )
 
-    def _exception_fields(
-        self, nominal: NominalId, location: Location
-    ) -> Mapping[str, ShowPosition]:
+    def field_evidence(
+        self, evidence: TraitValue, record: RecordValue, name: str
+    ) -> TraitValue | None:
+        """The ``Show`` of field *name* of *record* shown by the derived *evidence*; ``None``
+        where the field renders the derived way.
+        """
+        assert evidence.position is not None
+        root = evidence.position.resolve()
+        declared_name = self._descriptors.nominals[record.nominal].declared_name
+        position = field_positions(record, declared_name, root, None).get(name)
+        if position is None:
+            return None
+        return self._evidence(position, position.shown, None)
+
+    def render_field(self, nominal: NominalId, name: str, value: Value) -> str:
+        """Render the field *name*, holding *value*, of an uncaught exception *nominal*."""
+        return render_nested(
+            value,
+            self._descriptors,
+            self._exception_fields(nominal).get(name),
+            _Rendering(self, None, None),
+        )
+
+    def _position(self, trait: NominalId, plan: ShowPlan) -> ShowPosition | None:
+        assert self._exceptions is not None
+        symbols = self._exceptions.instances
+        return root_position(trait, plan, tuple(self._load(symbols[d]) for d in plan.instances))
+
+    def _exception_fields(self, nominal: NominalId) -> Mapping[str, ShowPosition]:
         exceptions = self._exceptions
         if exceptions is None:
             return {}
         positions = {
-            name: root_position(
-                exceptions.trait,
-                plan,
-                tuple(self._load(exceptions.instances[d], location) for d in plan.instances),
-            )
+            name: self._position(exceptions.trait, plan)
             for name, plan in exceptions.fields.get(nominal, {}).items()
         }
         return {name: position for name, position in positions.items() if position is not None}
 
-    def _run(self, show: Value, value: Value, location: Location) -> str:
+    def _run(self, show: Value, value: Value, location: Location | None) -> str:
+        self.ran = True
         result = self._invoke(cast(FunctionValue, show), (value,), location)
         return cast(TextValue, result).value
 
     def _evidence(
-        self, position: ShowPosition | None, shown: ShowInstances, location: Location
+        self, position: ShowPosition | None, shown: ShowInstances, location: Location | None
     ) -> TraitValue:
         """The ``Show`` trait value of *position*, as a contextual instance takes it."""
         if position is not None:
@@ -108,7 +135,7 @@ class ShowRenderer:
             return self._instance(position, location)
         return TraitValue(nominal=shown.trait, position=position)
 
-    def _instance(self, position: ShowPosition, location: Location) -> TraitValue:
+    def _instance(self, position: ShowPosition, location: Location | None) -> TraitValue:
         """The trait value of the custom or given node at *position*."""
         node = position.node
         if isinstance(node, ShowGiven):
@@ -130,14 +157,14 @@ class _Rendering:
     """The custom instances of one rendering (see ``runtime.render.Shows``)."""
 
     def __init__(
-        self, renderer: ShowRenderer, root: ShowPosition | None, location: Location
+        self, renderer: ShowRenderer, root: ShowPosition | None, location: Location | None
     ) -> None:
         self.root = root
         self._renderer = renderer
         self._location = location
 
     def exception_fields(self, nominal: NominalId) -> Mapping[str, ShowPosition]:
-        return self._renderer._exception_fields(nominal, self._location)
+        return self._renderer._exception_fields(nominal)
 
     def custom_text(self, position: ShowPosition, value: Value) -> str:
         trait = self._renderer._instance(position, self._location)

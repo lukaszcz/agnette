@@ -908,7 +908,8 @@ A run ends in one of three ways:
 2. **Pre-execution failure** — a static error, program-argument validation error, or
    host configuration error; nothing was executed.
 3. **Uncaught exception** — the program started and an exception reached the
-   top. The host reports the exception's type name, its fields keyed by their
+   top. The host's message writes it with [`Show`](traits.md#show); the result it
+   observes carries the exception's type name, its fields keyed by their
    effective JSON name, and the exception's source location
    ([Exceptions](exceptions.md#where-exceptions-come-from)). A field
    holding a value with a reference cycle ([Types](types.md#cycles)), or a

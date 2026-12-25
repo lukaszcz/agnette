@@ -51,7 +51,9 @@ def _process_errors() -> Iterator[None]:
 
 
 def _summary(carrier: AglException) -> str:
-    """The exception a child raised, as ``Type: message``."""
+    """The exception a child raised: by its own ``Show``, else as ``Type: message``."""
+    if (shown := runtime.shown_exception(carrier.value)) is not None:
+        return shown
     descriptor = current_descriptors().nominals[carrier.value.nominal]
     return f"{descriptor.display_name}: {carrier}"
 

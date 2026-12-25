@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
-from agnette.agl.ir.ids import SymbolId
+from agnette.agl.ir.ids import FunctionId, SymbolId
 from agnette.agl.ir.program import ExecutableProgram, ValueDescriptors
 from agnette.agl.lower.lowerer import InitializerOrigin, _LinkState
 from agnette.agl.matchcompile import MatchCompiledProgram
@@ -76,6 +76,9 @@ class LinkImage:
             functions=self._state.functions,
             exception_field_encodes=self._state.exception_field_encodes,
         )
+
+    def function_of(self, decl_node_id: int) -> FunctionId:
+        return self._state.fn_node_to_id[decl_node_id]
 
     def mark_linked(self, module_ids: "Iterable[ModuleId]") -> None:
         """Record initialized library modules as persistently linked.
