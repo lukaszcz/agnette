@@ -10,6 +10,8 @@ from typing import NoReturn
 from agl import AglException, nominals
 
 from agnette.agl.runtime.boundary import raise_parse_error
+from agnette.core.parse import InvalidTimeoutError
+from agnette.core.parse import read_duration as _read_duration
 
 TimeParseError = nominals.std.time.TimeParseError
 RangeError = nominals.std.errors.RangeError
@@ -45,6 +47,14 @@ def _datetime_from_epoch(epoch: Decimal) -> datetime:
     except OverflowError:
         message = f"Epoch {epoch} is outside the representable date range"
         raise AglException(RangeError(message=message)) from None
+
+
+def read_duration(source: str) -> Decimal:
+    """Read a number of seconds, or a number with unit ``s``, ``m`` or ``h``."""
+    try:
+        return _read_duration(source)
+    except InvalidTimeoutError as exc:
+        raise_parse_error(TimeParseError, source, f"Could not read a duration: {exc.problem}")
 
 
 def now() -> Decimal:
@@ -98,4 +108,14 @@ def parse(raw: str, fmt: str) -> Decimal:
         _parse_error(raw, f"it does not match the format {fmt!r}")
 
 
-__all__ = ["format", "format_iso", "monotonic", "now", "now_iso", "parse", "parse_iso", "sleep"]
+__all__ = [
+    "format",
+    "format_iso",
+    "monotonic",
+    "now",
+    "now_iso",
+    "parse",
+    "parse_iso",
+    "read_duration",
+    "sleep",
+]

@@ -1,15 +1,35 @@
 import std/result::Result
 import std/option::Option
+import std/value::Parse
 
-@doc("Unix epoch seconds, including fractional seconds. A transparent alias of `decimal`.")
+@doc("Unix epoch seconds, including fractional seconds. An alias of `decimal`.")
 type time = decimal
 
-@doc("A length of time in seconds.")
+@doc("""
+  A length of time in seconds, shown as that number.
+
+  `parse` reads a number with unit `s`, `m` or `h`, such as `30s`, `10m` or `1.5h`, or a
+  number of seconds, as `30`, `-5` or `1e3`.
+""")
 builtin type duration = decimal
 
 let second: duration = 1
 let minute: duration = 60
 let hour: duration = 3600
+
+instance Parse[duration]
+  def parse(source, origin) = DurationInternals::raw-duration(source)
+
+scope DurationInternals
+  @extern-name("read_duration")
+  @doc("""
+    Read the notation `parse` adds to a `duration`: a number of seconds, or a number with
+    unit `s`, `m` or `h`.
+
+    Raises `TimeParseError` when `source` is no such text or its seconds are out of range.
+  """)
+  extern def raw-duration(source: text) -> duration
+end DurationInternals
 
 exception TimeParseError extends Exception
   raw: text

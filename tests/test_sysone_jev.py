@@ -631,6 +631,23 @@ def _cli_module_params(driver: PipelineDriver, source: str, tokens: list[str]) -
     return {paths[key]: item.value for key, item in command.parse(tokens).params.items()}
 
 
+def test_the_timeout_option_takes_a_duration_notation(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcomes = [{**_answered(_BILLING_ANSWER), "expect": {"timeout": 120.0}}]
+    mount = mount_jev(monkeypatch, outcomes)
+    source = _program(
+        _BILLING_CALL + 'let _ = jev::system-one("I was charged twice." as json, billing)\n'
+    )
+    module_params = _cli_module_params(mount.driver, source, ["--jev-timeout", "2m"])
+    monkeypatch.setenv("TYPESAFE_API_KEY", TEST_API_KEY)
+
+    result = run_inline_code(
+        mount.driver, source, roots=jev_roots(), module_params={**_NO_RETRIES, **module_params}
+    )
+
+    assert result.ok, result.error
+    mount.transport.assert_complete()
+
+
 @pytest.mark.parametrize(
     ("tokens", "key"),
     ((["--jev-max-retries", "0"], "env-key"), (["--jev-api-key", "cli-key"], "cli-key")),
