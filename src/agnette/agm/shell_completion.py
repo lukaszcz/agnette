@@ -22,6 +22,7 @@ from typer import _completion_shared
 from typer._click.shell_completion import (
     CompletionItem,
     ShellComplete,
+    _is_incomplete_argument,
     _is_incomplete_option,
     _resolve_context,
     _resolve_incomplete,
@@ -160,7 +161,13 @@ def _word_completions(
     if prefix and len(prefix) == 3 and not prefix.startswith("--"):
         return [], prefix
     # Resolve the option before its value, including values starting with '-'.
-    if pending:
+    if "--" in words and incomplete.startswith("-") and "=" in incomplete:
+        target = next(
+            (param for param in ctx.command.get_params(ctx) if _is_incomplete_argument(ctx, param)),
+            ctx.command,
+        )
+        value = incomplete
+    elif pending:
         target, value = pending, incomplete
     else:
         target, value = _resolve_incomplete(ctx, words, prefix if prefix else incomplete)

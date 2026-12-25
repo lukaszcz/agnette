@@ -57,7 +57,7 @@ def _option_main() -> None:
     @app.command()
     def run(
         mode: str = typer.Option("", "--mode", "-m", autocompletion=lambda: ["blue", "-xyz"]),
-        word: str = typer.Argument("", autocompletion=lambda: ["-x=on"]),
+        word: str = typer.Argument("", autocompletion=lambda: ["-x=on", "--foo=bar"]),
     ) -> None:
         pass
 
@@ -407,6 +407,18 @@ def test_dash_prefixed_values_are_completed(complete: Complete, line: str, expec
         for group in _zsh_arrays(complete("zsh", _zsh(line), _option_main))
         for spec in group
     ] == [expected]
+
+
+def test_double_dash_preserves_positional_value_with_equals(complete: Complete) -> None:
+    line = "agm run -- --foo=ba"
+    variables = {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"}
+    assert complete("fish", variables, _option_main) == "--foo=bar"
+    assert [
+        _described(spec)[0]
+        for group in _zsh_arrays(complete("zsh", _zsh(line), _option_main))
+        for spec in group
+    ] == ["--foo=bar"]
+    assert complete("bash", _bash("agm", "run", "--", "--foo", "=", "ba"), _option_main) == "bar"
 
 
 def test_fish_receives_one_line_per_candidate(complete: Complete) -> None:
