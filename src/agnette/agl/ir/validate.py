@@ -1689,8 +1689,23 @@ def _validate_program_tables(ctx: _Context) -> None:
     program = ctx.program
 
     if program.exception_shows is not None:
-        for evidence in program.exception_shows.own.values():
+        shows = program.exception_shows
+        for evidence in shows.own.values():
             _validate_expr(evidence, ctx)
+        for symbol in shows.instances.values():
+            if symbol not in program.symbols:
+                raise InvalidIrError(
+                    f"exception Show instance references unknown symbol {symbol!r}"
+                )
+        for fields in shows.fields.values():
+            for plan, operands in fields.values():
+                for instance in plan.instances:
+                    if instance not in shows.instances:
+                        raise InvalidIrError(
+                            f"exception field Show plan references unknown instance {instance!r}"
+                        )
+                for operand in operands:
+                    _validate_expr(operand, ctx)
 
     # 1. entry_module
     if program.entry_module not in program.modules:

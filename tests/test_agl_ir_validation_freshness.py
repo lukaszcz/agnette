@@ -4,14 +4,16 @@ from dataclasses import replace
 
 import pytest
 
-from agnette.agl.ir.ids import Location, SourceId, SymbolId
-from agnette.agl.ir.nodes import IrAssign, IrConstInt
+from agnette.agl.ir.ids import Location, NominalId, SourceId, SymbolId
+from agnette.agl.ir.nodes import IrAssign, IrConstInt, IrLoad
 from agnette.agl.ir.program import (
+    ExceptionShows,
     ExecutableModule,
     ExecutableProgram,
     SourceFile,
     SymbolDescriptor,
 )
+from agnette.agl.ir.show_plans import ShowPlan
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
 from agnette.agl.modules.ids import ModuleId
 
@@ -63,6 +65,29 @@ def test_shared_expression_rechecks_symbol_mutability() -> None:
 
     program.symbols[symbol] = descriptor
     validate_ir(program)
+
+
+@pytest.mark.parametrize("missing", [None, "operand", "instance", "binding"])
+def test_exception_field_show_references_are_validated(missing: str | None) -> None:
+    program = _program()
+    symbol = SymbolId(0)
+    plan = ShowPlan(None, (), (42,))
+    operand = IrLoad(Location(SourceId(0), 0, 4, 1, 0), symbol)
+    if missing == "operand":
+        operand = replace(operand, symbol=SymbolId(99))
+    instances = (
+        {} if missing == "instance" else {42: SymbolId(99) if missing == "binding" else symbol}
+    )
+    shows = ExceptionShows(
+        NominalId(0), {NominalId(1): {"field": (plan, (operand,))}}, {}, {}, instances
+    )
+    program = replace(program, exception_shows=shows)
+    if missing is None:
+        validate_ir(program)
+    else:
+        with pytest.raises(InvalidIrError):
+            validate_ir(program)
+        validate_ir(program, deep=False)
 
 
 def test_shared_expression_has_no_validity_in_another_program() -> None:
