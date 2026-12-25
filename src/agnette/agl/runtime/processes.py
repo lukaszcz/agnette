@@ -8,7 +8,7 @@ child, so it stays open only as long as the process that owns it.
 
 A child delivers one framed record on a private pipe (tag, length, body), so a truncated
 record is detectable; a complete record wins over the exit status. A child closes its pipe
-only by exiting, so EOF is followed by a reaping. A descendant forked without exec (by a
+usually on exit, but can close it early. A descendant forked without exec (by a
 companion) can hold the pipe past the child's exit, so waits also look for children that have
 exited, whose pipe then holds all they wrote. Waiting drains the pipes
 of all attached children, so a child blocked on a full pipe never stalls behind another wait.
@@ -51,7 +51,7 @@ import time
 import traceback
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from types import FrameType
 from typing import ClassVar, NamedTuple, NoReturn, TypeAlias, overload
@@ -932,16 +932,36 @@ class ProcessHost:
         """
         if done():
             return
-        with signal_wakeup() as wakeup:
+        with signal_wakeup() as wakeup, ExitStack() as exits:
             running = {entry.fd: entry for entry in self._unfinished.values() if entry.fd >= 0}
             poller = select.poll()
+            exit_fds: dict[int, tuple[_Entry, ExitStack]] = {}
+
+            def watch_exit(entry: _Entry) -> None:
+                # EOF can precede exit; pidfds wake the poll without spinning. Else recheck.
+                try:
+                    fd = os.pidfd_open(entry.pid)
+                except (AttributeError, OSError):
+                    return
+                owner = exits.enter_context(ExitStack())
+                owner.callback(os.close, fd)
+                exit_fds[fd] = (entry, owner)
+                poller.register(fd, select.POLLIN)
+
             for fd in running:
                 poller.register(fd, select.POLLIN)
+            for entry in self._unfinished.values():
+                if entry.fd < 0:
+                    watch_exit(entry)
             while True:
                 self._kill_overdue()
                 for fd in [fd for fd, entry in running.items() if entry.done]:
                     poller.unregister(fd)
                     del running[fd]
+                for fd in [fd for fd, (entry, _) in exit_fds.items() if entry.done]:
+                    poller.unregister(fd)
+                    _, owner = exit_fds.pop(fd)
+                    owner.close()
                 if done():
                     break
                 now = time.monotonic()
@@ -954,10 +974,13 @@ class ProcessHost:
                         or []
                     )
                 for fd in ready:
+                    if fd in exit_fds:
+                        continue
                     if not _read_chunk(running[fd]):
                         entry = running.pop(fd)
                         poller.unregister(fd)
                         _close_pipe(entry)
+                        watch_exit(entry)
                 finished = [entry for entry in self._unfinished.values() if _has_exited(entry.pid)]
                 for entry in finished:
                     if entry.fd >= 0:

@@ -1246,6 +1246,61 @@ def test_deadline_is_respected_after_pipe_eof(tmp_path: Path) -> None:
     assert result == [None, -1]
 
 
+def _exit_after_pipe_eof(workdir: Path, pidfd_available: bool) -> float:
+    gate = _Gate()
+
+    def child() -> bytes:
+        assert processes._outcome_fd is not None
+        os.close(processes._outcome_fd)
+        gate.pass_through()
+        return b""
+
+    with _host() as host:
+        info = host.fork(child, ())
+        fd = host._entries[info.id].fd
+        assert select.select([fd], [], [], DEADLOCK_TIMEOUT)[0]
+        clock = [time.monotonic()]
+        original_poll = SignalWakeup.poll
+
+        def poll(
+            wakeup: SignalWakeup, poller: Any, deadline: float | None = None
+        ) -> list[int] | None:
+            if host._entries[info.id].fd >= 0:
+                return original_poll(wakeup, poller, deadline)
+            gate.open()
+            _wait_for_exit(info)
+            ready = [fd for fd, _ in poller.poll(0)]
+            if not ready:
+                assert deadline is not None
+                clock[0] = deadline
+            return ready
+
+        start = clock[0]
+        with (
+            mock.patch.object(processes, "time", mock.Mock(monotonic=lambda: clock[0])),
+            mock.patch.object(SignalWakeup, "poll", poll),
+            mock.patch.object(
+                processes.os,
+                "pidfd_open",
+                wraps=os.pidfd_open if pidfd_available else mock.Mock(side_effect=OSError()),
+            ),
+        ):
+            host.settle(info.id)
+        return clock[0] - start
+
+
+@pytest.mark.parametrize("pidfd_available", [True, False])
+def test_exit_after_pipe_eof_wakes_wait_without_polling_delay(
+    tmp_path: Path, pidfd_available: bool
+) -> None:
+    if not hasattr(os, "pidfd_open"):
+        pytest.skip("pidfds are unavailable")
+    delay = run_callable(
+        _exit_after_pipe_eof, tmp_path, {"pidfd_available": pidfd_available}, timeout=RUN_TIMEOUT
+    ).value
+    assert delay == pytest.approx(0 if pidfd_available else processes._RECHECK_INTERVAL)
+
+
 def _settle_any_deadlines(workdir: Path) -> dict[str, Any]:
     gate = _Gate()
     with _host() as host:
