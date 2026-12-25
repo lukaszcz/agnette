@@ -22,6 +22,11 @@
 ;;   `catch', `finally', `until', or `done' continues the enclosing
 ;;   construct and aligns with the line that opened it, or with the `|'
 ;;   sibling that already stands at the branch column.
+;; - Operator continuation: a line whose first token is an operator taking a
+;;   left operand (`.name', `|>', `and', ...) continues the line above it when
+;;   indented under it.  At the block's own level it is an item of its own, so
+;;   the computed target carries over, a deeper line is left as written, and
+;;   TAB offers the continuation column.
 ;; - Symbolic continuation: a line whose first token is `->', `=>', or `='
 ;;   wraps the line above it — a signature's return type, a body's or a
 ;;   binder's `=', a branch's arrow — and indents one level under the line
@@ -136,6 +141,11 @@ No AgL construct begins with `->', `=>', or `=', so a line opening with
 one wraps the line before it (see the layout rules in
 docs/agl/reference/lexical-structure.md).  The two-character spellings
 lead the alternation so a maximal match wins.")
+
+(defconst agl--word-operator-re
+  (concat "\\(" (regexp-opt '("and" "or" "is" "in" "to" "downto" "step" "with" "as" "as?"))
+          "\\)")
+  "Regexp matching a word operator that takes a left operand.")
 
 (defconst agl--block-opener-symbol-re
   "\\(?:=>\\|->\\|[=:]\\)[ \t]*$"
@@ -483,6 +493,60 @@ case the two align."
             previous
           (+ previous agl-indent-offset))))))
 
+(defun agl--operator-continuation-line-p ()
+  "Return non-nil if this line begins with an operator taking a left operand.
+
+That is a `.\=' projection, a word operator, or an operator name followed by
+space: one written against its operand, as in `-n\=', is a prefix."
+  (save-excursion
+    (beginning-of-line)
+    (skip-chars-forward " \t")
+    (cond
+     ((looking-at "\\.[[:alpha:]_]"))
+     ((looking-at agl--word-operator-re)
+      (agl--ident-boundary-after-p (match-end 1)))
+     (t
+      (let ((start (point)))
+        (while (agl--operator-name-char-p (char-after))
+          (forward-char 1))
+        (and (> (point) start)
+             (memq (char-after) '(?\s ?\t ?\n nil))
+             (not (member (buffer-substring-no-properties start (point))
+                          '("$" "|" "=" "->" "=>")))))))))
+
+(defun agl--operator-continuation-base ()
+  "Return (COLUMN . CONTINUED-P) for the line this operator line may continue.
+
+COLUMN is that of the previous line at this line\='s bracket depth, and
+CONTINUED-P is non-nil when it is itself such a continuation.  Nil unless
+the current line begins with an operator and there is an operand above:
+the first line of a suite continues nothing."
+  (save-excursion
+    (beginning-of-line)
+    (let ((depth (car (syntax-ppss))))
+      (when (and (agl--operator-continuation-line-p)
+                 (agl--goto-previous-code-line)
+                 (not agl--crossed-verbatim-region))
+        (let (state)
+          (while (> (car (setq state (syntax-ppss (line-beginning-position))))
+                    depth)
+            (goto-char (nth 1 state))
+            (beginning-of-line))
+          (cond ((< (car state) depth)
+                 ;; The line opening the bracket: its content column.
+                 (goto-char (line-beginning-position 2))
+                 (let ((column (agl--enclosing-bracket-column)))
+                   (and column (cons column nil))))
+                ((not (agl--opens-block-p))
+                 (cons (current-indentation)
+                       (agl--operator-continuation-line-p)))))))))
+
+(defun agl--operator-continuation-column ()
+  "Return the column the current line would continue the one above at, or nil."
+  (let ((base (agl--operator-continuation-base)))
+    (when base
+      (if (cdr base) (car base) (+ (car base) agl-indent-offset)))))
+
 (defun agl--first-word-p (word)
   "Return non-nil when WORD is the current line\='s first whole token."
   (save-excursion
@@ -578,6 +642,47 @@ attribute prefixing it."
          (skip-chars-forward " \t")
          (current-column))))
 
+(defun agl--skip-attributes (end)
+  "Move point past the attributes at it, up to END."
+  (while (and (eq (char-after) ?@) (< (point) end))
+    (skip-chars-forward "^ \t\n(")
+    (when (eq (char-after) ?\()
+      (goto-char (or (ignore-errors (scan-lists (point) 1 0)) (point-max))))
+    (skip-chars-forward " \t\n")))
+
+(defun agl--attributes-only-p (end)
+  "Return non-nil if only attributes stand between point and END."
+  (save-excursion
+    (agl--skip-attributes end)
+    (>= (point) end)))
+
+(defun agl--pending-member-column ()
+  "Return the column of the enum member name the current line supplies, or nil.
+
+A member may write attributes after its `|\=' and its name on a later
+line, at the column of the first attribute."
+  (save-excursion
+    (beginning-of-line)
+    (when (agl--goto-previous-code-line)
+      (let ((end (agl--line-code-end))
+            (column nil)
+            (more t))
+        (while more
+          (goto-char (agl--logical-line-start))
+          (cond ((setq column (agl--enum-member-column))
+                 (move-to-column column)
+                 (unless (and (eq (char-after) ?@) (agl--attributes-only-p end))
+                   (setq column nil))
+                 (setq more nil))
+                (t (setq more (and (agl--attribute-line-p)
+                                   (progn (skip-chars-forward " \t")
+                                          (agl--attributes-only-p end))))
+                   (when more
+                     (beginning-of-line)
+                     (setq more (agl--goto-previous-code-line)
+                           end (agl--line-code-end)))))) 
+        column))))
+
 (defun agl--field-block-column ()
   "Return the column of the field block the current line may open, or nil.
 
@@ -586,18 +691,15 @@ block, which hangs one level under the member rather than under its
 `|\='.  A member whose payload is already written in parentheses takes no
 block, and neither does a qualified one (`::Entry\=', `mod::Box[T]\='),
 which references a record declared elsewhere."
-  (let ((column (agl--enum-member-column))
+  (let ((column (or (agl--enum-member-column)
+                    (and (agl--pending-member-column) (current-indentation))))
         (end (agl--line-code-end)))
     (when column
       (save-excursion
         (move-to-column column)
         ;; Step over the member\='s attributes; one whose arguments run past
         ;; this line leaves a bracket open, and the member is not bare.
-        (while (and (eq (char-after) ?@) (< (point) end))
-          (skip-chars-forward "^ \t\n(")
-          (when (eq (char-after) ?\()
-            (goto-char (or (ignore-errors (scan-lists (point) 1 0)) (point-max))))
-          (skip-chars-forward " \t"))
+        (agl--skip-attributes end)
         (and (< (point) end)
              (let ((member (buffer-substring-no-properties (point) end)))
                (and (string-match-p agl--bare-member-re member)
@@ -606,7 +708,9 @@ which references a record declared elsewhere."
 
 (defun agl--field-owner-line-p ()
   "Return non-nil if the current line declares something that takes fields."
-  (or (agl--type-declaration-line-p) (agl--enum-member-line-p)))
+  (or (agl--type-declaration-line-p)
+      (agl--enum-member-line-p)
+      (agl--pending-member-column)))
 
 (defun agl--field-attribute-p ()
   "Return non-nil when the current line\='s attribute prefixes a field.
@@ -973,32 +1077,35 @@ member that can still take a field block places that block itself.  A
 the opener\='s level rather than nesting under it."
   (save-excursion
     (beginning-of-line)
-    (if (not (agl--goto-previous-code-line))
-        0
+    (cond
+     ((agl--pending-member-column))
+     ((not (agl--goto-previous-code-line)) 0)
+     (t
       (let ((previous (agl--logical-line-indentation)))
         (cond (agl--crossed-verbatim-region previous)
               ((agl--field-block-column))
               ((agl--opens-block-p) (+ previous agl-indent-offset))
-              (t previous))))))
+              (t previous)))))))
 
 (defun agl-calculate-indent ()
   "Return the column `agl-indent-line' should indent the current line to."
-  (save-excursion
-    (beginning-of-line)
-    (cond
-     ;; Inside a bracket the logical line continues.
-     ((agl--enclosing-bracket-column))
-     ;; A scope closer aligns with the region header it closes.
-     ((agl--scope-closer-line-p) (agl--scope-closer-indent))
-     ;; A branch marker aligns with the construct it continues.
-     ((agl--branch-marker-line-p) (agl--branch-marker-indent))
-     ;; A symbolic continuation wraps the line above rather than opening a block.
-     ((agl--continuation-symbol-line-p) (agl--continuation-symbol-indent))
-     ;; A module-level declaration returns to the region that encloses it.
-     ((agl--declaration-line-p) (agl--declaration-indent))
-     ;; An attribute is placed as the line it prefixes will be.
-     ((agl--attribute-line-p) (agl--attribute-indent))
-     (t (agl--carried-over-indent)))))
+  (let ((case-fold-search nil))  ; AgL keywords are case-sensitive
+    (save-excursion
+      (beginning-of-line)
+      (cond
+       ;; Inside a bracket the logical line continues.
+       ((agl--enclosing-bracket-column))
+       ;; A scope closer aligns with the region header it closes.
+       ((agl--scope-closer-line-p) (agl--scope-closer-indent))
+       ;; A branch marker aligns with the construct it continues.
+       ((agl--branch-marker-line-p) (agl--branch-marker-indent))
+       ;; A symbolic continuation wraps the line above rather than opening a block.
+       ((agl--continuation-symbol-line-p) (agl--continuation-symbol-indent))
+       ;; A module-level declaration returns to the region that encloses it.
+       ((agl--declaration-line-p) (agl--declaration-indent))
+       ;; An attribute is placed as the line it prefixes will be.
+       ((agl--attribute-line-p) (agl--attribute-indent))
+       (t (agl--carried-over-indent))))))
 
 (defun agl--enclosing-levels ()
   "Return the columns of the blocks enclosing the current line, deepest first.
@@ -1024,13 +1131,16 @@ levels cannot be derived arithmetically from it."
   "Return the candidate indentation columns for the current line.
 
 The computed target comes first, then the body level under a trait
-member signature, which may carry a suite body, then each enclosing
+member signature, which may carry a suite body, then the column
+continuing the line above with a leading operator, then each enclosing
 level down to column zero: an indentation-sensitive language cannot know
 which level a line belongs to once a block has ended, so TAB offers them
 in turn."
   (let ((levels (list (agl-calculate-indent))))
-    (let ((body (agl--trait-signature-body-column)))
-      (when body (setq levels (append levels (list body)))))
+    (dolist (column (list (agl--trait-signature-body-column)
+                          (agl--operator-continuation-column)))
+      (when (and column (not (memq column levels)))
+        (setq levels (append levels (list column)))))
     (dolist (level (agl--enclosing-levels))
       (unless (memq level levels) (setq levels (append levels (list level)))))
     (unless (memq 0 levels) (setq levels (append levels (list 0))))
@@ -1050,6 +1160,8 @@ for a block body, for an enum member\='s field block, and equally for a
 rather than opening a body, so they stay subject to the levels above."
   (let ((column (current-indentation)))
     (or (memq column (agl--indent-levels))
+        (let ((base (agl--operator-continuation-base)))
+          (and base (> column (car base))))
         (save-excursion
           (beginning-of-line)
           (and (agl--goto-previous-code-line)
@@ -1079,15 +1191,16 @@ level instead of re-applying the computed one.  A line inside a `$'
 verbatim payload or a multi-line template is left untouched: its text is
 verbatim."
   (interactive)
-  (unless (agl--opaque-line-p)
-    (let* ((levels (agl--indent-levels))
-           (current (current-indentation))
-           (target (if (not previous)
-                       (car levels)
-                     (or (cadr (member current levels)) (car levels))))
-           (offset (- (current-column) current)))
-      (indent-line-to target)
-      (when (> offset 0) (forward-char (min offset (- (line-end-position) (point))))))))
+  (let ((case-fold-search nil))  ; AgL keywords are case-sensitive
+    (unless (agl--opaque-line-p)
+      (let* ((levels (agl--indent-levels))
+             (current (current-indentation))
+             (target (if (not previous)
+                         (car levels)
+                       (or (cadr (member current levels)) (car levels))))
+             (offset (- (current-column) current)))
+        (indent-line-to target)
+        (when (> offset 0) (forward-char (min offset (- (line-end-position) (point)))))))))
 
 (defun agl-indent-line-function ()
   "`indent-line-function' for `agl-mode', cycling on a repeated TAB."
@@ -1179,16 +1292,17 @@ it all decide which construct the line belongs to, so the line is
 re-indented immediately.  A newline settles the lone modifier line it
 ends, which no keystroke of its own ever will, and the line it opens
 then follows."
-  (when (and (eq major-mode 'agl-mode)
-             (not (agl--opaque-line-p)))
-    (cond ((eq last-command-event ?\n)
-           (when (agl--place-preceding-modifier-line)
-             (agl-indent-line)))
-          ((or (agl--marker-just-completed-p)
-               (agl--declaration-just-opened-p)
-               (agl--attribute-just-opened-p)
-               (agl--closer-just-typed-p))
-           (agl-indent-line)))))
+  (let ((case-fold-search nil))  ; AgL keywords are case-sensitive
+    (when (and (eq major-mode 'agl-mode)
+               (not (agl--opaque-line-p)))
+      (cond ((eq last-command-event ?\n)
+             (when (agl--place-preceding-modifier-line)
+               (agl-indent-line)))
+            ((or (agl--marker-just-completed-p)
+                 (agl--declaration-just-opened-p)
+                 (agl--attribute-just-opened-p)
+                 (agl--closer-just-typed-p))
+             (agl-indent-line))))))
 
 (defun agl-indent-region (start end)
   "Indent each line between START and END as AgL code.
@@ -1204,7 +1318,8 @@ END is tracked with a marker because re-indenting a line changes how
 long it is: shortening one moves every later position, and a fixed END
 would then sit past the end of the buffer, leaving the walk unable to
 reach it."
-  (let ((limit (copy-marker end))
+  (let ((case-fold-search nil)  ; AgL keywords are case-sensitive
+        (limit (copy-marker end))
         (agl--scan-cache (make-hash-table)))
     (save-excursion
       (goto-char start)

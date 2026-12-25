@@ -94,6 +94,8 @@ final prompt appear. REPL input is highlighted like source buffers.
   the columns of enclosing lines, not multiples of `agl-indent-offset` — and
   `indent-region` keeps a line already at a valid level. `RET` indents the new line but
   never re-indents the one it ends. `indent-region` scales linearly with the region.
+  A line continuing the one above with a leading operator is kept where indented under
+  it, and `TAB` offers that column.
 - Where the grammar fixes a line's level, that level wins: module items return to their
   enclosing root or scope region; `until`, `done`, `catch`, `finally`, and `else` align
   with their header; a closing bracket aligns with its opening line; enum member fields

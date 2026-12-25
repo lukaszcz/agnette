@@ -493,6 +493,80 @@ level under a deeper body."
               "def f() -> int =\n  if\n    | a =>\n        1\n    | else => 2\n" 5)
              4)))
 
+;; --- A member named below its attributes ---
+
+(ert-deftest agl-ind-member-name-stands-under-its-attributes ()
+  (should (= (agl-ind--indent-of "enum E\n  | @doc(\"x\")\nA\n" 3) 4))
+  (should (= (agl-ind--indent-of "enum E\n  | @doc(\"\"\"\n    y\n    \"\"\")\nA\n" 5) 4))
+  (should (= (agl-ind--indent-of "enum E\n  | @doc(\"x\")\n@arg-pos\n" 3) 4))
+  (should (= (agl-ind--indent-of "enum E\n  | @doc(\"x\")\n    @y\nA\n" 4) 4))
+  (should (= (agl-ind--indent-of "enum E\n  | @doc(\"x\")\n    A\nx: int\n" 4) 6))
+  (should (= (agl-ind--indent-of "enum E\n  | @doc(\"x\")\n    A\n@doc(\"y\")\n" 4) 6))
+  (should (= (agl-ind--indent-of "enum E\n  | @doc(\"x\")\n    A(x: int)\ny\n" 4) 4))
+  (let ((text (concat "enum E\n  | @doc(\"a\")\n    A\n      @doc(\"f\")\n"
+                      "      x: int\n  | @doc(\"b\")\n    B\n  | C\n")))
+    (should (equal (agl-ind--reindented text) text))))
+
+;; --- Keywords are case-sensitive ---
+
+(ert-deftest agl-ind-capitalized-names-are-not-keywords ()
+  (should (= (agl-ind--indent-of "enum E\n  | @doc(\"x\")\nProgram\n" 3) 4))
+  (dolist (name '("Program" "Def" "Else" "End" "Done" "Catch"))
+    (let ((text (format "def f() =\n  x\n  %s\n" name)))
+      (should (= (agl-ind--indent-of text 3) 2))
+      (should (equal (agl-ind--reindented text) text))
+      (should (= (length (agl-ind--typed (format "def f() =\n%s " name)))
+                 (length (format "def f() =\n  %s " name)))))))
+
+;; --- A line opening with an operator continues the one above ---
+
+(defun agl-ind--second-tab (text line)
+  "Return the column a repeated TAB puts LINE of TEXT at."
+  (with-temp-buffer
+    (agl-mode)
+    (insert text)
+    (goto-char (point-min))
+    (forward-line (1- line))
+    (agl-indent-line)
+    (agl-indent-line t)
+    (current-indentation)))
+
+(ert-deftest agl-ind-tab-offers-the-operator-continuation-column ()
+  (dolist (operator '(".map(f)" "|> show" "++ b" "== b" "- 1" "and b" "or b" "is A"
+                      "in xs" "to 9" "downto 1" "step 2" "with x = 1" "as text" "as? int"))
+    (should (= (agl-ind--second-tab
+                (concat "def f() =\n  let a = b\n" operator "\n") 3)
+               4))
+    ;; A further one aligns with the first.
+    (should (= (agl-ind--indent-of
+                (concat "def f() =\n  let a = b\n    " operator "\n" operator "\n") 4)
+               4))))
+
+(ert-deftest agl-ind-tab-offers-the-column-under-a-bracketed-operand ()
+  (should (= (agl-ind--second-tab "def f() =\n  g(a,\n    b)\n.h()\n" 4) 4))
+  (should (= (agl-ind--second-tab "def f() =\n  g(\n    a\n.h())\n" 4) 6))
+  (should (= (agl-ind--second-tab "def f() =\n  g(a\n.h())\n" 3) 6)))
+
+(ert-deftest agl-ind-leading-operator-that-continues-nothing ()
+  ;; The first line of a suite, a negation and a name merely spelled alike.
+  (should (= (agl-ind--second-tab "def f() =\n.g(1)\n" 2) 0))
+  (should (= (agl-ind--second-tab "def f() =\n  a\n-n\n" 3) 0))
+  (should (= (agl-ind--second-tab "def f() =\n  a\nnot b\n" 3) 0))
+  (should (= (agl-ind--second-tab "def f() =\n  a\nandes\n" 3) 0))
+  (should (= (agl-ind--second-tab "def f() =\n  a\n$ echo\n" 3) 0)))
+
+(ert-deftest agl-ind-region-keeps-operator-continuations ()
+  (let ((text (concat "def f() =\n"
+                      "  let args = pinned.concat(format)\n"
+                      "    .concat(sides)\n"
+                      "    |> show\n"
+                      "  g(\n"
+                      "    marked\n"
+                      "      .concat(c),\n"
+                      "  )\n"
+                      "  .scale(2)\n")))
+    (should (equal (agl-ind--reindented text) text))))
+
 ;; --- Attributes stand with what they prefix ---
 
 (ert-deftest agl-ind-attribute-returns-to-the-declaration-level ()
