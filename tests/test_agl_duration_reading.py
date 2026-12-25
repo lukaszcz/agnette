@@ -70,6 +70,15 @@ def test_reading_back_what_is_shown_gives_the_duration() -> None:
     assert eval_ok(session, "samples.map(reads-back).all(fn(x) => x)").value == BoolValue(True)
 
 
+def test_generic_code_reads_a_duration_by_its_notation() -> None:
+    session = repl_session()
+    eval_ok(session, "def load-any[T]{Parse[T]}(s: text) -> T = parse(s)")
+
+    value = eval_ok(session, 'load-any::[duration]("30m") + load-any::[duration]("30s")').value
+
+    assert value == DecimalValue(Decimal(1830))
+
+
 @pytest.fixture()
 def run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Run:
     """Execute a program file of the given source and return what it prints."""

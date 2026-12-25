@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 from agnette.agl.diagnostics import AglTypeError
-from agnette.agl.semantics.values import DecimalValue, TextValue
+from agnette.agl.semantics.values import BoolValue, DecimalValue, TextValue
 from tests._agl_helpers import eval_ok, repl_session
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
@@ -50,6 +50,14 @@ def test_a_duration_is_named_in_types_and_messages() -> None:
         _check("let d: duration = 1\nlet t: text = d\n()\n")
     with pytest.raises(AglTypeError, match=r"expected 'duration'"):
         _check('let d: duration = "soon"\n()\n')
+
+
+def test_an_int_converts_to_a_duration_that_equals_numbers() -> None:
+    session = repl_session()
+    eval_ok(session, "let n: int = 300")
+    eval_ok(session, "let d: duration = n")
+
+    assert eval_ok(session, "d == 300").value == BoolValue(True)
 
 
 def test_the_duration_constants_stay_in_std_time() -> None:
