@@ -137,8 +137,7 @@ def Agentic::apply-cleanups(self, scope: text, reviews: array[AspectFindings], f
   self.ask(apply-cleanups-prompt(scope, reviews, focus))
 
 @doc("""
-  Review `scope` for each of `aspects`, at most `jobs` at once, then have `revise-agent` apply the
-  findings in one go, uncommitted. `aspects` is read as a set: order and duplicates do not matter.
+  Review `scope` for each of `aspects`, at most `jobs` at once, then have `revise-agent` apply the findings in one go. `aspects` is read as a set: order and duplicates do not matter.
 
   Reviews run in forked processes and fail as `parallel::map` does, before anything is applied.
 """)
@@ -163,8 +162,7 @@ def simplify[V]{Agentic[V]}(
     revise-agent.apply-cleanups(scope, reviews, focus)
 
 @doc("""
-  Describe the changes most likely meant when no scope is given: the uncommitted changes, else the
-  commits not in the upstream branch, else the last commit.
+  Describe the changes most likely meant when no scope is given: the uncommitted changes, else the commits not in the upstream branch, else the last commit.
 """)
 def current-changes() -> text =
   let status = git::status()

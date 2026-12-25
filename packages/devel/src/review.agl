@@ -165,7 +165,7 @@ program def review-main(
 @doc("Revise based on a review - fix all valid review issues.")
 program def revise-main(
   review-file: path,
-  @doc("Revise issues individually in fresh agent sessions")
+  @doc("Revise issues individually in fresh agent sessions. Default: false.")
   fresh-sessions: bool = false,
   agent: Agent = config::agent
 ) -> unit =
@@ -204,7 +204,7 @@ program def refine-main(
   revise-agent: Agent = config::agent,
   max-steps: int = 8,
   @inherit("devel.revise.fresh-sessions")
-  @doc("Revise issues individually in fresh agent sessions")
+  @doc("Revise issues individually in fresh agent sessions. Default: false.")
   fresh-sessions: bool = false,
   save-reviews: bool = true
 ) -> unit =
