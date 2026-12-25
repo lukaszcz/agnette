@@ -10,12 +10,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import BinaryIO
 from unittest.mock import patch
-from types import SimpleNamespace
 
 import pytest
 
 from agnette.agl.diagnostics import Diagnostic, RelatedDiagnostic
-from agnette.agl.testing import isolation
 from agnette.agl.testing import isolation
 from agnette.agl.testing.isolation import show_isolated
 from tests.agl.isolated_runner import run_callable
