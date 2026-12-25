@@ -139,13 +139,14 @@ class ShapeBuilder:
         def of(part: Type) -> TypeTerm:
             return self._term(part, leaves, display=display)
 
-        if display and typ.aliases and typ.aliases[0].name:
-            alias = typ.aliases[0]
-            return AliasTerm(
-                self._display(alias).qualified_name,
-                tuple(of(arg) for arg in alias.type_args),
-                self._alias_target(alias),
-            )
+        if display:
+            alias = next((ref for ref in typ.aliases if ref.name), None)
+            if alias is not None:
+                return AliasTerm(
+                    self._display(alias).qualified_name,
+                    tuple(of(arg) for arg in alias.type_args),
+                    self._alias_target(alias),
+                )
         if isinstance(typ, ArrayType):
             return ArrayTerm(of(typ.elem))
         if isinstance(typ, DictType):

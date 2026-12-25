@@ -812,6 +812,18 @@ def test_nested_alias_applications_spell_their_outermost_names() -> None:
     assert builder.term(outer) == ArrayTerm(ArrayTerm(ScalarTerm(ScalarKind.TEXT)))
 
 
+def test_descriptor_display_skips_unnamed_alias_markers() -> None:
+    marker = AliasRef("", ENTRY_ID, (), next_decl_id())
+    marked = prepend_aliases(_A_ALIAS, (marker,))
+    tables = DescriptorTables()
+    registry = DescriptorRegistry(ShapeBuilder(_TABLE), DescriptorTables(), tables)
+
+    operand = registry.operand(ArrayType(marked), {}, _LOC)
+
+    assert _descriptor(tables, operand).label == "array[A]"
+    _validates(operand, tables)
+
+
 def test_a_nominal_only_an_alias_argument_names_is_published() -> None:
     link, tables = DescriptorTables(), DescriptorTables()
     registry = DescriptorRegistry(ShapeBuilder(_TABLE), link, tables)
