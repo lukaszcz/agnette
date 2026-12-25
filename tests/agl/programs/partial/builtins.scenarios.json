@@ -1,0 +1,101 @@
+{
+  "scenarios": [
+    {
+      "name": "value_builtins",
+      "params": {
+        "mode": "values"
+      },
+      "expect": {
+        "stdout": "1\n1\n2\nPoint(x = 1, y = 2)\nevaluated\n[1]\n[2]\n[1]\n[1, 2]\n[1, 2]\nPoint(x = 3, y = 4)\n[true, false]\n"
+      }
+    },
+    {
+      "name": "exec_decodes_into_the_function_result",
+      "params": {
+        "mode": "exec"
+      },
+      "shell": [
+        {
+          "command": "count",
+          "stdout": "4"
+        },
+        {
+          "command": "load",
+          "stdout": "[1, 2]"
+        },
+        {
+          "command": "status",
+          "cwd": "docs"
+        }
+      ],
+      "expect": {
+        "stdout": "5\n[1, 2]\n"
+      }
+    },
+    {
+      "name": "ask_and_ask_request",
+      "params": {
+        "mode": "ask"
+      },
+      "agents": {
+        "worker": [
+          "7",
+          "me"
+        ]
+      },
+      "expect": {
+        "stdout": "8\nme\nPrepare.\n",
+        "calls": {
+          "worker": 2
+        }
+      }
+    },
+    {
+      "name": "agent_methods_with_options_and_a_receiver_hole",
+      "params": {
+        "mode": "methods"
+      },
+      "agents": {
+        "worker": [
+          "1",
+          "2",
+          "3"
+        ]
+      },
+      "expect": {
+        "stdout": "2\n3\n4\n",
+        "calls": {
+          "worker": 3
+        }
+      }
+    },
+    {
+      "name": "session_static_and_methods",
+      "params": {
+        "mode": "session"
+      },
+      "agents": {
+        "ask": {
+          "responses": [
+            "1"
+          ]
+        }
+      },
+      "expect": {
+        "stdout": "2\n",
+        "calls": {
+          "ask": 1
+        },
+        "session_operations": [
+          {
+            "agent": "ask",
+            "session": "session-1",
+            "operation": "compact",
+            "arg": "keep decisions",
+            "outcome": "success"
+          }
+        ]
+      }
+    }
+  ]
+}

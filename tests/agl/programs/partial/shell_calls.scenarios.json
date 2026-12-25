@@ -1,0 +1,62 @@
+{
+  "scenarios": [
+    {
+      "name": "shell_is_partially_applied_like_a_declared_function",
+      "params": {
+        "name": "a b"
+      },
+      "shell": [
+        {
+          "command": "one",
+          "returncode": 3
+        },
+        {
+          "command": "two",
+          "cwd": "docs",
+          "idle_timeout": 3,
+          "stdout": "2"
+        },
+        {
+          "command": "echo 'a b'",
+          "env": {
+            "K": "v"
+          },
+          "stdout": "3"
+        },
+        {
+          "command": "four",
+          "cwd": null,
+          "idle_timeout": 4,
+          "stdout": "4"
+        },
+        {
+          "command": "five",
+          "idle_timeout": 5,
+          "stdout": "5"
+        },
+        {
+          "command": "echo a b",
+          "env": {},
+          "stdout": "6"
+        },
+        {
+          "command": "six",
+          "returncode": 6
+        },
+        {
+          "command": "seven",
+          "returncode": 7
+        }
+      ],
+      "expect": {
+        "stdout": "3\n2\n3\n4\n5\n6\n[6, 7]\n",
+        "warnings": [
+          {
+            "name": "unquoted-exec-hole",
+            "line": 23
+          }
+        ]
+      }
+    }
+  ]
+}

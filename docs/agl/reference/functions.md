@@ -950,7 +950,7 @@ A parenthesized call that contains one or more placeholder arguments evaluates
 to a new function value instead of calling the callee. A placeholder is the
 whole value of a positional argument (`?`, `?1`, `?2`, …) or of a named
 argument (`name = ?`). Placeholders work with declared functions,
-constructors, function values, methods, and trait members.
+built-in functions, constructors, function values, methods, and trait members.
 
 ```agl
 def add(a: int, b: int) -> int = a + b
@@ -1068,10 +1068,8 @@ program def main() -> unit =
 marker only in a parenthesized call:
 
 - A standalone `?`, `f(? + 1)`, and the sugar `f ?` do not parse.
-- Free built-in calls such as `print(?)` and `ask(?)` reject
-  placeholders — reference the built-in directly for its defaulted function
-  value instead — while a receiver method first produces a bound value, so
-  `reviewer.ask::[text](?)` works.
+- `resource(?)` and `resource-dir(?)` are errors: a resource path is resolved
+  before the program runs.
 - The ordinary argument-binding errors apply too: too many holes, unknown or
   duplicate names (`f(missing = ?)`), missing required arguments, positional
   arguments for named-only parameters, and named holes on a function value

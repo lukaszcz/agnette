@@ -1,0 +1,3 @@
+program def main() -> unit =
+  let read = resource(?)
+  print read("a.txt")

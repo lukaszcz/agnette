@@ -473,6 +473,10 @@ class ArgumentBindings(_Record):
     constructor_patterns: dict[int, tuple[tuple[str, Pattern], ...]]
 
 
+#: The lowering path of a partial call's underlying call.
+type PartialCalleeKind = Literal["builtin", "declared", "constructor", "value"]
+
+
 @_pickles_by_name
 @dataclass(frozen=True, slots=True)
 class PartialCallSpec(_Record):
@@ -480,13 +484,14 @@ class PartialCallSpec(_Record):
 
     ``callee_kind`` identifies which lowering path the underlying call uses.
     ``arguments`` is ordered like the checked call binding for that callee
-    (declaration order; field order for a constructor): each slot is the
+    (declaration order; field order for a constructor; as written for a
+    ``"builtin"``, whose omitted parameters have no slot): each slot is the
     supplied argument expression, the produced-function parameter index a
     placeholder fills, or ``None`` for a defaulted parameter.
     """
 
     arguments: tuple[Expr | int | None, ...]
-    callee_kind: Literal["declared", "constructor", "value"] = "declared"
+    callee_kind: PartialCalleeKind = "declared"
 
 
 # ---------------------------------------------------------------------------

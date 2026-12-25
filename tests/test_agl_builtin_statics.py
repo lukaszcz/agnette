@@ -206,8 +206,16 @@ def test_prelude_session_constructor_spelling_is_rejected_as_an_unknown_static(
     assert (diagnostic.line, diagnostic.column, diagnostic.end_column) == (3, 13, 29)
 
 
-def test_builtin_static_cannot_be_partially_applied() -> None:
-    assert _reject("Session::open(?)") == (1, "Session::open(?)")
+def test_builtin_static_can_be_partially_applied() -> None:
+    resolve_and_check_repl_entry(
+        "let start: Agent -> Session = Session::open(?, transport = None)\n"
+        'let session: Session = start(AgentCommand("worker"))\n'
+        "()\n"
+    )
+
+
+def test_placeholder_for_a_missing_parameter_is_rejected() -> None:
+    assert _reject("Session::default(?)") == (1, "?")
 
 
 def test_builtin_statics_can_be_called_through_values() -> None:

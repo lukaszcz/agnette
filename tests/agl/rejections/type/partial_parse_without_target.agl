@@ -1,0 +1,5 @@
+import std/value::parse
+
+program def main() -> unit =
+  let read = parse(?)
+  print read("1")

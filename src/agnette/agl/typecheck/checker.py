@@ -246,7 +246,6 @@ from agnette.agl.syntax.nodes import (
     VarRef,
     WildcardPattern,
     declares_source_entry,
-    is_complete_call,
     result_positions,
     scope_names,
     static_items,
@@ -287,6 +286,7 @@ from agnette.agl.typecheck.env import (
     FunctionSignature,
     MemberScheme,
     ParamSpec,
+    PartialCalleeKind,
     PartialCallSpec,
     TypeEnvironment,
     dereference_slot_binding,
@@ -348,7 +348,7 @@ class _BuiltinMethodChecker(Protocol):
 
     def __call__(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -4068,7 +4068,7 @@ class _Checker:
         binding: Sequence[CallArg | None],
         hole_indices: Mapping[int, int],
         *,
-        callee_kind: Literal["declared", "constructor", "value"] = "declared",
+        callee_kind: PartialCalleeKind = "declared",
     ) -> None:
         self._record_side_table_addition("partial_calls", self._partial_calls, node.node_id)
         self._partial_calls[node.node_id] = PartialCallSpec(
@@ -4378,45 +4378,16 @@ class _Checker:
         # Built-in?
         builtin_kind = self._resolved.builtin_calls.get(node.node_id)
         static_kind = self._resolved.builtin_static_calls.get(node.node_id)
-        if isinstance(node.callee, VarRef) and (kind := builtin_kind or static_kind) is not None:
-            if not is_complete_call(node):
-                builtin_name = BUILTIN_CALL_DISPLAY_NAMES[kind]
-                raise AglTypeError(
-                    f"Cannot use placeholder arguments with special builtin '{builtin_name}'; "
-                    "partial application is not supported.",
-                    span=node.span,
-                )
-            match kind:
-                case BuiltinKind.PRINT:
-                    return self._builtins.check_print(node)
-                case BuiltinKind.RENDER:
-                    return self._builtins.check_render(node)
-                case BuiltinKind.COPY:
-                    return self._builtins.check_copy(node)
-                case BuiltinKind.SHALLOW_COPY:
-                    return self._builtins.check_shallow_copy(node)
-                case BuiltinKind.ASK:
-                    return self._builtins.check_ask(node, expected=expected)
-                case BuiltinKind.ASK_REQUEST:
-                    return self._builtins.check_ask_request(node)
-                case BuiltinKind.RESOURCE:
-                    return self._builtins.check_resource(node)
-                case BuiltinKind.RESOURCE_DIR:
-                    return self._builtins.check_resource_dir(node)
-                case BuiltinStaticKind.SESSION_OPEN:
-                    return self._builtins.check_session_open(node)
-                case BuiltinStaticKind.SESSION_DEFAULT:
-                    return self._builtins.check_session_default(node)
-                case BuiltinKind.EXEC:
-                    return self._builtins.check_exec(node, expected=expected)
-                case BuiltinKind.SHELL:
-                    return self._builtins.check_shell(node)
-                case BuiltinKind.PARSE:
-                    return self._builtins.check_parse(node, expected=expected)
-                case BuiltinKind.TRY_PARSE:
-                    return self._builtins.check_try_parse(node, expected=expected)
-                case _ as unreachable:  # pragma: no cover
-                    assert_never(unreachable)
+        kind = builtin_kind or static_kind
+        if isinstance(node.callee, VarRef) and kind is not None:
+            call_kind: BuiltinKind | BuiltinStaticKind = kind
+            return self._check_builtin_call(
+                node,
+                BUILTIN_CALL_DISPLAY_NAMES[call_kind],
+                lambda target: self._check_free_builtin_call(call_kind, node, expected=target),
+                expected=expected,
+                hole_indices=hole_indices,
+            )
 
         # Constructor call?
         if (
@@ -4436,7 +4407,7 @@ class _Checker:
 
         # Qualified agent and Session method calls retain their declared named
         # and optional arguments. The receiver is their first positional operand.
-        if is_complete_call(node) and isinstance(node.callee, VarRef):
+        if isinstance(node.callee, VarRef):
             callee_ref = self._binding_for(node.callee.node_id)
             if callee_ref.is_builtin and callee_ref.is_method:
                 signature = self._env.function_signature_of(callee_ref.decl_node_id)
@@ -4451,20 +4422,25 @@ class _Checker:
                         checker = self._agent_builtin_method_checkers.get(callee_ref.name)
                 if checker is not None and node.args:
                     receiver_expr = node.args[0]
-                    receiver_type = self._check_expr(receiver_expr, expected=declared_receiver)
-                    self._assert_assignable_from(
-                        receiver_type, declared_receiver, receiver_expr.span, receiver_expr
-                    )
-                    forwarded = replace(node, args=node.args[1:])
-                    return checker(
-                        forwarded,
+                    receiver_type = self._check_call_arg(receiver_expr, expected=declared_receiver)
+                    if not isinstance(receiver_expr, Placeholder):
+                        self._assert_assignable_from(
+                            receiver_type, declared_receiver, receiver_expr.span, receiver_expr
+                        )
+                    return self._check_builtin_call(
+                        node,
+                        callee_ref.name,
+                        lambda target: checker(
+                            replace(node, args=node.args[1:]),
+                            expected=target,
+                            receiver_type=receiver_type,
+                            signature=signature,
+                        ),
                         expected=expected,
-                        receiver_type=receiver_type,
-                        signature=signature,
+                        hole_indices=hole_indices,
                     )
 
-        # Other qualified builtin methods are unbound positional function
-        # values. Partial calls use this path for every builtin method.
+        # Other qualified builtin methods are unbound positional function values.
         if isinstance(node.callee, VarRef):
             callee_ref = self._binding_for(node.callee.node_id)
             if callee_ref.is_builtin and callee_ref.is_method:
@@ -4537,6 +4513,90 @@ class _Checker:
 
         # Value call (lambda or higher-order).
         return self._check_value_call(node, expected=expected, hole_indices=hole_indices)
+
+    # --- built-in calls ---
+
+    def _check_builtin_call(
+        self,
+        node: Call,
+        name: str,
+        check: Callable[[Type | None], Type],
+        *,
+        expected: Type | None,
+        hole_indices: Mapping[int, int],
+    ) -> Type:
+        """Check a call of the built-in *name*, complete or partial.
+
+        *check* checks the call's arguments and returns its result, given that result's
+        expected type. A partial call is checked as the call its function makes, with each
+        placeholder of its parameter's type (:meth:`_check_call_arg`).
+        """
+        if not hole_indices:
+            return check(expected)
+        engine = self._active_inference_engine()
+        context = None if expected is None else engine.zonk(expected)
+        result = check(context.result if isinstance(context, FunctionType) else None)
+        written = (*node.args, *(argument.value for argument in node.named_args))
+        self._record_partial_call(node, written, hole_indices, callee_kind="builtin")
+        node_types = self._active_region().node_types
+        partial_type = FunctionType(
+            params=tuple(
+                node_types[hole] for hole in sorted(hole_indices, key=hole_indices.__getitem__)
+            ),
+            result=result,
+        )
+        origin = engine.origin(node.span, role=ConstraintRole.EXPECTED_RESULT, subject=name)
+        if context is not None:
+            engine.complete_from_context(partial_type, context, origin)
+        for param in partial_type.params:
+            if isinstance(param, InferenceVarType):
+                engine.require_solved(param, origin)
+        return partial_type
+
+    def _check_call_arg(self, argument: CallArg, *, expected: Type | None) -> Type:
+        """Check a built-in call's *argument*: a placeholder has the *expected* type, or a
+        fresh one that the partial call's context must solve."""
+        if not isinstance(argument, Placeholder):
+            return self._check_expr(argument, expected=expected)
+        typ = self._active_inference_engine().fresh() if expected is None else expected
+        self._record_node_type(argument.node_id, typ)
+        return typ
+
+    def _check_free_builtin_call(
+        self, kind: BuiltinKind | BuiltinStaticKind, node: Call, *, expected: Type | None
+    ) -> Type:
+        """Check a call of the free or static built-in *kind* as if it were complete."""
+        match kind:
+            case BuiltinKind.PRINT:
+                return self._builtins.check_print(node)
+            case BuiltinKind.RENDER:
+                return self._builtins.check_render(node)
+            case BuiltinKind.COPY:
+                return self._builtins.check_copy(node)
+            case BuiltinKind.SHALLOW_COPY:
+                return self._builtins.check_shallow_copy(node)
+            case BuiltinKind.ASK:
+                return self._builtins.check_ask(node, expected=expected)
+            case BuiltinKind.ASK_REQUEST:
+                return self._builtins.check_ask_request(node)
+            case BuiltinKind.RESOURCE:
+                return self._builtins.check_resource(node)
+            case BuiltinKind.RESOURCE_DIR:
+                return self._builtins.check_resource_dir(node)
+            case BuiltinStaticKind.SESSION_OPEN:
+                return self._builtins.check_session_open(node)
+            case BuiltinStaticKind.SESSION_DEFAULT:
+                return self._builtins.check_session_default(node)
+            case BuiltinKind.EXEC:
+                return self._builtins.check_exec(node, expected=expected)
+            case BuiltinKind.SHELL:
+                return self._builtins.check_shell(node)
+            case BuiltinKind.PARSE:
+                return self._builtins.check_parse(node, expected=expected)
+            case BuiltinKind.TRY_PARSE:
+                return self._builtins.check_try_parse(node, expected=expected)
+            case _ as unreachable:  # pragma: no cover
+                assert_never(unreachable)
 
     # --- shared call-argument checker ---
 
@@ -4820,7 +4880,7 @@ class _Checker:
 
     def _check_member_call(
         self,
-        node: Call | CompleteCall,
+        node: Call,
         field_access: FieldAccess,
         *,
         expected: Type | None,
@@ -4833,9 +4893,9 @@ class _Checker:
         freshens that method's own type variables as a side effect (``_bound_method_type``),
         and checking it a second time would leave the first set of variables permanently
         unsolved. When the callee did not select a method (a plain
-        field holding a function value) or a partial call selected a built-in
-        method, this falls back to the value-call finish, reusing the callee type
-        already computed here instead of re-checking it. A selected method always
+        field holding a function value), this falls back to the value-call
+        finish, reusing the callee type already computed here instead of
+        re-checking it. A selected method always
         has a registered signature: header registration publishes the signature
         before the method, so selection can never observe an unregistered one.
         """
@@ -4847,15 +4907,6 @@ class _Checker:
             callee_type = self._check_field_access(field_access, expected=None)
             if not isinstance(callee_type, _SelectedBuiltinMethod):
                 self._record_node_type(field_access.node_id, callee_type)
-        if isinstance(callee_type, _SelectedBuiltinMethod) and hole_indices:
-            return self._check_value_call(
-                node,
-                expected=expected,
-                hole_indices=hole_indices,
-                callee_type=self._require_field_access_type(
-                    field_access, callee_type, expected=expected, type_args=node.type_args or None
-                ),
-            )
         if isinstance(callee_type, _SelectedBuiltinMethod):
             checker: _BuiltinMethodChecker | None = None
             if isinstance(callee_type.receiver_type, (RecordType, EnumType)):
@@ -4864,12 +4915,18 @@ class _Checker:
                 if checker is None:
                     checker = self._agent_builtin_method_checkers.get(callee_type.name)
             if checker is not None:
-                # A partial call returned above.
-                return checker(
-                    cast(CompleteCall, node),
+                selected = callee_type
+                return self._check_builtin_call(
+                    node,
+                    selected.name,
+                    lambda target: checker(
+                        node,
+                        expected=target,
+                        receiver_type=selected.receiver_type,
+                        signature=self._env.function_signature_of(selected.method.decl_node_id),
+                    ),
                     expected=expected,
-                    receiver_type=callee_type.receiver_type,
-                    signature=self._env.function_signature_of(callee_type.method.decl_node_id),
+                    hole_indices=hole_indices,
                 )
             callee_type = self._bound_method_type(
                 callee_type.method,

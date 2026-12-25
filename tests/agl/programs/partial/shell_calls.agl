@@ -1,0 +1,25 @@
+# `shell` is partially applied like any declared function: holes for the command and
+# for named options, eager written arguments, and defaults read at each call.
+import std/config
+import std/env::Environ
+
+program def main(name: text) -> unit =
+  let run: text -> ShellResult = shell(?)
+  print(run("one").exit-code)
+
+  let in-docs = shell(?, cwd = Some("docs"), timeout = ?)
+  print in-docs("two", Some("3s")).stdout
+
+  let with-env: Environ -> ShellResult = shell("echo %!{name}", env = ?)
+  print with-env(Environ({"K": "v"})).stdout
+
+  let timeout = Some("4s")
+  let swapped = shell(?2, timeout, cwd = ?1)
+  print swapped(None, "four").stdout
+
+  std/config::timeout := Some("5s")
+  print run("five").stdout
+
+  let unquoted = shell("echo %{name}", env = ?)
+  print unquoted(Environ({})).stdout
+  print ["six", "seven"].map(shell(?, cwd = None)).map(.exit-code)

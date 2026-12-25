@@ -4991,12 +4991,28 @@ class TestPartialDeclaredCalls:
 
         assert checked.function_signatures["f"].result == IntType()
 
-    @pytest.mark.parametrize(
-        "name",
-        ["print", "render", "exec", "ask", "ask-request", "copy", "shallow-copy"],
-    )
-    def test_special_builtin_partial_call_rejected(self, name: str) -> None:
+    @pytest.mark.parametrize("name", ["resource", "resource-dir"])
+    def test_resource_partial_call_rejected(self, name: str) -> None:
         reject_at(f"let g = {name}(?)\ng", f"{name}(?)")
+
+    @pytest.mark.parametrize("name", ["print", "render", "copy", "shallow-copy"])
+    def test_generic_builtin_partial_call_needs_a_hole_type(self, name: str) -> None:
+        reject_at(f"let g = {name}(?)\ng", f"{name}(?)")
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("exec(?)", FunctionType((TextType(),), TextType())),
+            ("exec::[int](?, strict-json = ?)", FunctionType((TextType(), BoolType()), IntType())),
+            ("ask(?)", FunctionType((TextType(),), TextType())),
+            ("print::[int](?)", FunctionType((IntType(),), UnitType())),
+            ("copy::[int](?)", FunctionType((IntType(),), IntType())),
+            ("render(1, pretty = ?)", FunctionType((BoolType(),), TextType())),
+        ],
+    )
+    def test_builtin_partial_call_type(self, source: str, expected: FunctionType) -> None:
+        checked, call = self._checked_call_value(f"let g = {source}\ng")
+        assert checked.node_types[call.node_id] == expected
 
     @pytest.mark.parametrize(
         ("source", "offender"),

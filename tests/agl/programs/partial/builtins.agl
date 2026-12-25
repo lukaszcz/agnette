@@ -1,0 +1,65 @@
+# Built-ins are partially applied like declared functions: holes in any argument, eager
+# written arguments, and defaults read at each call. A hole has its parameter's type.
+import std/result
+import std/value::{parse, try-parse}
+
+record Point
+  x: int
+  y: int
+
+def ask-as[T]{Decodable[T]}(agent: Agent) -> text -> T = agent.ask(?)
+
+def noisy(value: bool) -> bool =
+  print "evaluated"
+  value
+
+program def main(mode: text) -> unit =
+  let agent = AgentCommand("worker")
+  case mode of
+    | "values" =>
+        let show: int -> unit = print(?)
+        show 1
+        [1, 2].each(print(?))
+        let pretty: (Point, bool) -> text = render(?, pretty = ?)
+        print pretty(Point(1, 2), false)
+        let eager: array[int] -> text = render(?, pretty = noisy(false))
+        print eager([1])
+        print eager([2])
+        let items = [1]
+        let copied = copy::[array[int]](?)(items)
+        items.push(2)
+        print copied
+        let shallow: array[int] -> array[int] = shallow-copy(?)
+        print shallow(items)
+        print ["1", "2"].map(parse::[int](?))
+        let point: text -> Point = parse(?)
+        print point("Point(3, 4)")
+        print ["5", "x"].map(try-parse::[int](?)).map(.is-ok())
+    | "exec" =>
+        let count: text -> int = exec(?)
+        print(count("count") + 1)
+        let load = exec::[array[int]](?, format = ?, strict-json = true)
+        print load("load", "json")
+        let status = exec::[unit]("status", cwd = ?)
+        status(Some("docs"))
+    | "ask" =>
+        let count: text -> int = ask(?, agent = agent)
+        print(count("How many?") + 1)
+        let by: Agent -> text = ask("Who?", agent = ?)
+        print by(agent)
+        let request: text -> AgentRequest = ask-request(?, agent = agent)
+        print request("Prepare.").prompt
+    | "methods" =>
+        let strict: text -> int = agent.ask(?, strict-json = true)
+        print(strict("How many?") + 1)
+        let qualified = Agent::ask::[int](?, "Which?", parse-error-retries = ?)
+        print(qualified(agent, 0) + 1)
+        print(ask-as::[int](agent)("Generic?") + 1)
+    | _ =>
+        let start: Agent -> Session = Session::open(?, sandbox = Disabled)
+        let session = start(AgentClaude())
+        let question: text -> int = session.ask(?, strict-json = true)
+        print(question("One?") + 1)
+        let compact: text -> unit = session.compact(instructions = ?)
+        compact "keep decisions"
+        session.close()
