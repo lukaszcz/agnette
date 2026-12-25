@@ -437,18 +437,18 @@ def _decode_data(
             obj = host_param_text_to_json(require_scalar_text(raw), schema, defs, cursor=cursor)
         else:
             obj = native_to_json(raw, schema, cursor)
-    wire = wire_value(obj)
-    if not trusted and not was_accepted(decoder.json_schema, wire):
-        validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(wire))
-        if validation_errors:
-            # On the failure path only: the codec's JSON-recovery dependency is costly to import.
-            from agnette.agl.runtime.codec import classify_violations, violations_summary
+        wire = wire_value(obj)
+        if not trusted and not was_accepted(decoder.json_schema, wire):
+            validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(wire))
+            if validation_errors:
+                # On the failure path only: the codec's JSON-recovery dependency is costly to import.
+                from agnette.agl.runtime.codec import classify_violations, violations_summary
 
-            raise ValueError(
-                violations_summary(classify_violations(validation_errors, schema, defs))
-            )
-        record_accepted(decoder.json_schema, wire)
-    return decode_value(schema, obj, defs, default_resolver=default_resolver)
+                raise ValueError(
+                    violations_summary(classify_violations(validation_errors, schema, defs))
+                )
+            record_accepted(decoder.json_schema, wire)
+        return decode_value(schema, obj, defs, default_resolver=default_resolver)
 
 
 def program_signature(

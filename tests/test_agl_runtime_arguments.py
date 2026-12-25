@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import datetime
 import json
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 from pathlib import Path
 from typing import NoReturn
@@ -177,6 +178,24 @@ def test_refused_json_slot_does_not_leak_marker() -> None:
     assert isinstance(item, JsonValue)
     assert type(item.raw) is str
     assert item.raw == "7"
+
+
+def test_native_validation_failure_reaches_reading_host() -> None:
+    failed = False
+
+    @contextmanager
+    def planned() -> Iterator[PlanCursor | None]:
+        nonlocal failed
+        try:
+            yield None
+        except ValueError:
+            failed = True
+            raise
+
+    reader = TextReader(read=lambda *_: JsonValue(None), planned=planned, wraps=False)
+    with pytest.raises(ValueError):
+        decode_param_value(_decoder(ArrayType(IntType())), [True], reader=reader)
+    assert failed
 
 
 def test_optional_envelope_rejects_non_string_tag() -> None:
