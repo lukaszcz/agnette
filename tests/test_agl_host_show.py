@@ -5,8 +5,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import select
 import signal
-import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -37,7 +38,7 @@ from tests._agl_helpers import (
     run_inline_code,
 )
 from tests._agl_testing_helpers import run_the_test
-from tests._timeouts import OUTLIVES_DEADLOCK
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
 from tests.test_agl_repl_session import open_session
 
@@ -471,17 +472,28 @@ def test_a_case_label_of_a_show_is_made_apart(
 
 def test_case_label_cleanup_stops_detached_descendants(tmp_path: Path) -> None:
     (tmp_path / "shown.agl").write_text(_SHOWN)
-    marker = tmp_path / "escaped"
-    child = f"import time; time.sleep(1); open({str(marker)!r}, 'w').close()"
+    fifo = tmp_path / "lifetime"
+    os.mkfifo(fifo)
+    child = (
+        f"import os, time; fd = os.open({str(fifo)!r}, os.O_WRONLY); "
+        f"print('ready', flush=True); time.sleep({OUTLIVES_DEADLOCK})"
+    )
     (tmp_path / "shown.py").write_text(
         "import subprocess, sys\n\ndef mask(value):\n"
-        f"    subprocess.Popen([sys.executable, '-c', {child!r}], start_new_session=True)\n"
+        f"    child = subprocess.Popen([sys.executable, '-c', {child!r}], "
+        "start_new_session=True, stdout=subprocess.PIPE)\n"
+        "    child.stdout.readline()\n"
         "    return value\n"
     )
 
-    assert _labels(tmp_path, _SHOWN_TEST) == ("a", "b", "c")
-    time.sleep(1.3)
-    assert not marker.exists()
+    fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        assert _labels(tmp_path, _SHOWN_TEST, timeout=DEADLOCK_TIMEOUT) == ("a", "b", "c")
+        readable, _, _ = select.select([fd], [], [], DEADLOCK_TIMEOUT)
+        assert readable == [fd]
+        assert os.read(fd, 1) == b""
+    finally:
+        os.close(fd)
 
 
 def test_a_hanging_label_is_not_retried_after_earlier_labels(tmp_path: Path) -> None:
