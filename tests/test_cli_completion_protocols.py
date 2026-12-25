@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections.abc import Callable
@@ -370,6 +371,19 @@ def test_bash_fallback_after_a_break(
     complete: Complete, words: tuple[str, ...], expected: str
 ) -> None:
     assert complete("bash", _bash("agm", "run", *words), _option_main) == expected
+
+
+def test_bash_replaces_at_word_break(complete: Complete, tmp_path: Path) -> None:
+    (tmp_path / "a@branch").touch()
+    assert complete("bash", _bash("agm", "config", "cp", "a", "@", "br")) == "@branch"
+
+
+def test_bash_multiple_escaped_matches_do_not_share_a_partial_escape(complete: Complete) -> None:
+    variables = {**_bash("agm", "go", "a"), **offering([("a*", ""), ("a?", "")])}
+    answers = complete("bash", variables, offering_main).splitlines()
+    assert len(answers) == 2
+    assert [_bash_value(answer) for answer in answers] == ["a*", "a?"]
+    assert os.path.commonprefix(answers) == "a"
 
 
 def test_bash_completion_with_cursor_inside_current_word(complete: Complete) -> None:

@@ -954,6 +954,17 @@ def test_tmux_completion_ignores_missing_tmux(
     assert complete("") == []
 
 
+def test_completion_propagates_termination(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agnette.core.process import TerminationExit
+
+    def terminate(*args: object, **kwargs: object) -> None:
+        raise TerminationExit
+
+    monkeypatch.setattr(completion.subprocess, "run", terminate)
+    with pytest.raises(TerminationExit):
+        completion.complete_tmux_session("")
+
+
 def test_completion_failure_surfaces_under_self_validation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
