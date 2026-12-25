@@ -56,11 +56,11 @@ instance[T]{Marker[T]} Parse[Wrapped[T]]
 
 def read[T]{Parse[T]}(s: text) -> T = s as T
 def tested[T]{Parse[T]}(s: text) -> Option[T] = s as? T
-def convert[A, T]{Decodable[T], Parse[T]}(x: A) -> T = x as T
-def converted[A, T]{Decodable[T], Parse[T]}(x: A) -> Option[T] = x as? T
+def convert[A, T]{Decodable[T]}(x: A) -> T = x as T
+def converted[A, T]{Decodable[T]}(x: A) -> Option[T] = x as? T
 def shown[T](s: T) -> text = s as text
 def twice[T]{Parse[T]}(s: text) -> T = read::[T](s)
-def read-array[T]{Decodable[T], Parse[T]}(s: text) -> Option[array[T]] = s as? array[T]
+def read-array[T]{Decodable[T]}(s: text) -> Option[array[T]] = s as? array[T]
 
 # Generic sources into closed targets.
 def span[S](x: S) -> Option[Span] = x as? Span

@@ -1,0 +1,26 @@
+# Reading a growing type may need what an instance only infers, for unboundedly many types:
+# a cast from a generic source into such a type then fails at run time on `text`, as the same
+# cast with the actual types would not compile.
+record Box[T]
+  items: array[T]
+
+instance[T] Parse[Box[T]]
+  def parse(source, origin) =
+    let items: array[T] = []
+    print(items)
+    Box(items = items)
+
+record Grow[T]
+  inner: array[Box[Grow[array[T]]]]
+
+def closed[S](x: S) -> Grow[int] = x as Grow[int]
+
+def attempt[T](f: () -> T) -> unit =
+  try
+    print(f())
+  catch CastError as e => print("%{e.source-type} to %{e.target-type}")
+
+program def main() -> unit =
+  let value = Grow::[int](inner = [])
+  attempt(fn() => closed("x"))
+  attempt(fn() => closed(value))

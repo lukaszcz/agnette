@@ -843,6 +843,8 @@ class _SlottedGoal:
     callee: _GoalCallee | None = None
     #: Whether the goal's evidence is recorded; else it is solved for diagnostics only.
     record: bool = True
+    #: Whether the evidence is left out where its reading is impossible.
+    optional: bool = False
 
     def zonked(self, engine: InferenceEngine) -> _SlottedGoal:
         """Return this goal with the arguments the engine has solved by now."""
@@ -3350,7 +3352,11 @@ class _Checker:
         if slotted.record and takes_evidence(goal, table):
             self._unreadable.setdefault(node_id, unmet)
             self._record_goal_site(
-                node_id, slotted.slot, Recorded(TraitRequest(goal, result), givens, self._need_node)
+                node_id,
+                slotted.slot,
+                Recorded(
+                    TraitRequest(goal, result), givens, self._need_node, optional=slotted.optional
+                ),
             )
 
     def _record_goal_site(self, node_id: int, slot: int, entry: Recorded | ExplicitEv) -> None:
@@ -4298,12 +4304,24 @@ class _Checker:
         if not isinstance(source, (TextType, TypeVarType)):
             return
         goal, solved, givens = self._solve_parse(target)
+        table = self._env.type_table
+        # A closed target without a reading fails the cast if the source is ``text`` when it
+        # runs. One mentioning type variables is reported here where the cast's requirement
+        # reports nothing, as it is ``Decodable``, or where the source is ``text`` and its
+        # ``Parse`` says why.
+        open_target = bool(free_type_vars(target))
+        has_data = open_target and isinstance(
+            solve_goal(table.builtin_trait(BuiltinTrait.DECODABLE, (target,)), table, givens),
+            Solved,
+        )
+        required = has_data or (open_target and isinstance(source, TextType))
         component: Unreadable | None = None
         if isinstance(solved, Solved):
             term = self._trial_evidence(TraitRequest(goal, solved), givens)
             if not isinstance(term, Unreadable):
+                # Building may still find it unreadable, by what instances infer.
                 self._solve_goal(
-                    _SlottedGoal(goal, 3, site=_GoalSite.CAST),
+                    _SlottedGoal(goal, 3, site=_GoalSite.CAST, optional=not required),
                     givens,
                     node.node_id,
                     node.span,
@@ -4312,21 +4330,9 @@ class _Checker:
                 )
                 return
             component = term
-        # A closed target without one fails the cast if the source is ``text`` when it runs.
-        if not free_type_vars(target):
-            return
-        # One mentioning type variables is reported here: for a ``text`` source, whatever an
-        # instance or the givens say of it. Otherwise the cast's requirement reports a target
-        # that is not ``Decodable``.
-        explained = component is not None or (
-            isinstance(solved, Unsolved)
-            and (bool(solved.via) or solved.failure is GoalFailure.AMBIGUOUS)
-        )
-        table = self._env.type_table
-        data = table.builtin_trait(BuiltinTrait.DECODABLE, (target,))
-        if not (isinstance(source, TextType) and explained) and isinstance(
-            solve_goal(data, table, givens), Unsolved
-        ):
+        elif not (solved.via or solved.failure is GoalFailure.AMBIGUOUS):
+            required = has_data
+        if not required:
             return
         if component is not None:
             raise self._unmet_error(

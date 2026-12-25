@@ -1,8 +1,8 @@
 # A generic cast into a type that has no JSON form at the actual types is no cast, as the cast
 # written with them is none.
-def convert[A, T]{Decodable[T], Parse[T]}(x: A) -> array[T] = x as array[T]
-def read[T]{Decodable[T], Parse[T]}(s: text) -> array[T] = s as array[T]
-def tested[T]{Decodable[T], Parse[T]}(s: text) -> Option[array[T]] = s as? array[T]
+def convert[A, T]{Decodable[T]}(x: A) -> array[T] = x as array[T]
+def read[T]{Decodable[T]}(s: text) -> array[T] = s as array[T]
+def tested[T]{Decodable[T]}(s: text) -> Option[array[T]] = s as? array[T]
 
 program def main() -> unit =
   try

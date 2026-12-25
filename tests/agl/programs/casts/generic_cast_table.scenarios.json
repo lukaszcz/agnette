@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "a_decodable_constraint_alone_gives_every_conversion",
+      "expect": {
+        "stdout": "a\na\ntrue\n1800\n42\nPoint(x = 1)\n1800\n#7\ntrue\n42\n10.5\n1800\ntrue\n2\nCannot cast 'decimal' to 'int': expected integer, got 2.5\n[1]\n[2]\n[3]\nPoint(x = 4)\n5\nColor::Green\nColor::Green\nCannot cast 'Color' to 'Color::Red': the value is a 'Color::Green'\nCannot cast 'Color' to 'Stop': the value is a 'Color::Green'\n()\nCannot cast 'int' to 'array[text]': there is no such cast\n42\n1800\n1800\n"
+      }
+    }
+  ]
+}

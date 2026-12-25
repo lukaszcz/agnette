@@ -1,0 +1,69 @@
+# `Decodable[T]` alone gives every conversion of a cast with the actual types, `text` read by
+# the actual type's own `parse` included.
+import std/time::{duration}
+
+type issue = text
+
+record Point
+  x: int
+
+enum Color
+  | Red
+  | Green
+
+enum Signal
+  | Color::Red
+  | Color::Green
+  | Off
+
+enum Stop
+  | Color::Red
+  | Halt
+
+def convert[A, T]{Decodable[T]}(x: A) -> T = x as T
+
+def load[T]{Decodable[T]}(s: text) -> T = parse(s)
+def load-cast[T]{Decodable[T]}(s: text) -> T = s as T
+
+def failing[T](f: () -> T) -> unit =
+  try
+    print(f())
+  catch CastError as e => print(e.message)
+
+program def main() -> unit =
+  let ticket: issue = "#7"
+  let green: Color = Color::Green
+  # `text`, and aliases of it.
+  print(convert::[text, text]("a"))
+  print(convert::[text, issue]("a"))
+  print(convert::[text, json]("42") == ("42" as json))
+  print(convert::[text, duration]("30m"))
+  print(convert::[text, int]("42"))
+  print(convert::[text, Point]("Point(x = 1)"))
+  print(convert::[issue, duration]("30m"))
+  print(convert::[issue, text](ticket))
+  # `int` and `decimal`.
+  print(convert::[int, text](42) == "42")
+  print(convert::[int, int](42))
+  print(convert::[int, decimal](42) / 4)
+  print(convert::[int, duration](1800))
+  print(convert::[int, json](42) == parse::[json]("42"))
+  print(convert::[decimal, int](2.0))
+  failing(fn() => convert::[decimal, int](2.5))
+  # `json`.
+  print(convert::[json, text](parse::[json]("[1]")))
+  print(convert::[json, issue](parse::[json]("[2]")))
+  print(convert::[json, json](parse::[json]("[3]")))
+  print(convert::[json, Point](parse::[json]("{\"x\": 4}")))
+  print(convert::[json, duration](parse::[json]("5")))
+  # Enums and `unit`.
+  print(convert::[Color, Signal](green))
+  print(convert::[Color, Color::Green](green))
+  failing(fn() => convert::[Color, Color::Red](green))
+  failing(fn() => convert::[Color, Stop](green))
+  print(convert::[unit, unit](()))
+  failing(fn() => convert::[int, array[text]](1))
+  # Reading under `Decodable` alone.
+  print(load::[int]("42"))
+  print(load::[duration]("30m"))
+  print(load-cast::[duration]("30m"))

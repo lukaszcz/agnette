@@ -28,6 +28,7 @@ from agnette.agl.semantics.evidence import (
     EvidenceTerm,
     ExplicitEv,
     GivenEv,
+    ImpliedEv,
     InstanceEv,
     ParseGroupEv,
     TermEv,
@@ -112,7 +113,16 @@ def test_the_fixture_exercises_every_trait_table(compiled: _Compiled) -> None:
     assert {instance.is_named for instance in interface.instances} == {True, False}
     assert any(instance.context for instance in interface.instances)
     terms = [term for found in module.evidence.values() for term in found]
-    kinds = {GivenEv, ExplicitEv, InstanceEv, DecodableEv, TermEv, DerivedEv, ParseGroupEv}
+    kinds = {
+        GivenEv,
+        ImpliedEv,
+        ExplicitEv,
+        InstanceEv,
+        DecodableEv,
+        TermEv,
+        DerivedEv,
+        ParseGroupEv,
+    }
     assert {type(term) for term in terms} == kinds
     assert any(isinstance(term, GivenEv) and term.path for term in terms)
     assert module.member_evidence_bases

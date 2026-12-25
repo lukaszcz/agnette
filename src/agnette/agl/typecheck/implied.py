@@ -81,13 +81,15 @@ class NeedNode:
 class Recorded:
     """A *request* made under *givens* in the node *caller*, if in one.
 
-    A *rendering*'s evidence is taken only where it runs user code.
+    A *rendering*'s evidence is taken only where it runs user code. An *optional* one is left
+    out where its reading is impossible.
     """
 
     request: Request
     givens: Givens
     caller: NeedNode | None
     rendering: bool = False
+    optional: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,7 +336,12 @@ def build_evidence(
                 built.append(entry)
                 continue
             with _at(node_id):
-                term = builder.build(entry.request, entry.givens)
+                try:
+                    term = builder.build(entry.request, entry.givens)
+                except UnreadableType:
+                    if entry.optional:
+                        continue
+                    raise
             if isinstance(entry.request, ReadingRequest):
                 readings[node_id] = term
             elif not entry.rendering or renders_custom(term):

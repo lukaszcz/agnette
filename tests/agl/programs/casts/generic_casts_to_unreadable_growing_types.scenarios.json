@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_casts_to_unreadable_growing_types_fail_at_run_time_on_text",
+      "expect": {
+        "stdout": "text to Grow[int]\nGrow(inner = [])\n"
+      }
+    }
+  ]
+}

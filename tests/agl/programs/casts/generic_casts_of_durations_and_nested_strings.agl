@@ -7,10 +7,10 @@ record P
 
 type wait = duration
 
-def convert[A, T]{Decodable[T], Parse[T]}(x: A) -> Option[T] = x as? T
+def convert[A, T]{Decodable[T]}(x: A) -> Option[T] = x as? T
 def read[T]{Parse[T]}(s: text) -> Option[T] = s as? T
-def elements[T]{Decodable[T], Parse[T]}(s: text) -> Option[array[T]] = s as? array[T]
-def elements-of[S, T]{Decodable[T], Parse[T]}(s: S) -> Option[array[T]] = s as? array[T]
+def elements[T]{Decodable[T]}(s: text) -> Option[array[T]] = s as? array[T]
+def elements-of[S, T]{Decodable[T]}(s: S) -> Option[array[T]] = s as? array[T]
 def whole[S](x: S) -> Option[duration] = x as? duration
 def shown[S](x: S) -> text = x as text
 
