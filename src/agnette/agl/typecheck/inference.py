@@ -68,7 +68,6 @@ class ConstraintRole(StrEnum):
     RECEIVER_WIDENING = "receiver widening"
     METHOD_RECEIVER = "method receiver"
     BUILTIN_DEFAULT = "default of"
-    INFERRED_RESULT = "inferred result"
 
 
 @dataclass(frozen=True, slots=True)

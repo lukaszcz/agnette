@@ -561,7 +561,7 @@ def _check_candidate_bodies(
                     result,
                     engine.origin(
                         node.span,
-                        role=ConstraintRole.INFERRED_RESULT,
+                        role=ConstraintRole.EXPECTED_RESULT,
                         subject=f"return type of function '{node.name}'",
                         named=False,
                     ),
@@ -737,7 +737,7 @@ def _close_generic_candidate_edges(
                 result,
                 engine.origin(
                     edge.span,
-                    role=ConstraintRole.INFERRED_RESULT,
+                    role=ConstraintRole.EXPECTED_RESULT,
                     subject=f"recursive call to '{callee.name}'",
                     named=False,
                 ),

@@ -56,9 +56,7 @@ class Structure(Protocol):
 
     def fresh(self) -> InferenceVarType: ...
 
-    def solution_of(
-        self, variable: InferenceVarType
-    ) -> tuple[InferenceVarType, Type | None]: ...
+    def solution_of(self, variable: InferenceVarType) -> tuple[InferenceVarType, Type | None]: ...
 
     def structure(self, typ: Type) -> Type: ...
 
@@ -422,6 +420,7 @@ class AliasFlow:
             and same_identity(left, right)
         ):
             return left
+        incoming: tuple[Type, ...]
         if isinstance(left, InferenceVarType) and left in self._joins:
             variable, incoming = left, (right,)
         else:
@@ -453,9 +452,7 @@ class AliasFlow:
         """*typ* with every variable replaced by its solution and alias chains."""
         return self._read_type(typ, ())
 
-    def expectation(
-        self, typ: Type, fresh: Callable[[], Type], *, keep_params: bool
-    ) -> Type:
+    def expectation(self, typ: Type, fresh: Callable[[], Type], *, keep_params: bool) -> Type:
         """:meth:`read`, hiding the chains the values of a region decide."""
         return self._read_type(typ, (), _Hidden(fresh, keep_params))
 
@@ -481,7 +478,7 @@ class AliasFlow:
             self._read_type(part, owners, None if hidden is None else hidden.below(typ, index))
             for index, part in enumerate(children)
         )
-        result = typ
+        result: Type = typ
         if any(a is not b for a, b in zip(parts, children)):
             result = replace_type_children(typ, parts)
         chain = self._read_chain(typ.aliases, owners)
@@ -518,7 +515,7 @@ class AliasFlow:
             )
             for index, part in enumerate(children)
         ]
-        result = node
+        result: Type = node
         if any(a is not b for a, b in zip(parts, children)):
             result = replace_type_children(node, tuple(parts))
         chain = () if place is None else self._filled(place, set())
@@ -583,4 +580,3 @@ class _Hidden:
         if self.keep_params and isinstance(node, FunctionType) and index < len(node.params):
             return None
         return self
-

@@ -5761,7 +5761,7 @@ class _Checker:
                         contextual_result,
                         engine.origin(
                             node.body.span,
-                            role=ConstraintRole.INFERRED_RESULT,
+                            role=ConstraintRole.EXPECTED_RESULT,
                             subject="the lambda's result",
                             named=False,
                         ),
@@ -6337,7 +6337,7 @@ class _Checker:
                         op_result,
                         engine.origin(
                             node.span,
-                            role=ConstraintRole.INFERRED_RESULT,
+                            role=ConstraintRole.EXPECTED_RESULT,
                             subject=f"({node.op.symbol})",
                         ),
                     )
