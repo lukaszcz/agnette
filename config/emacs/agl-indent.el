@@ -898,7 +898,7 @@ line, at the column of the first attribute."
                    (when more
                      (beginning-of-line)
                      (setq more (agl--goto-previous-code-line)
-                           end (agl--line-code-end)))))) 
+                           end (agl--line-code-end))))))
         column))))
 
 (defun agl--first-member-column ()
