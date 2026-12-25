@@ -10338,7 +10338,7 @@ class TestExecSandbox:
 
 
 # ---------------------------------------------------------------------------
-# Structured exec rejects parse-shaping options
+# exec targets and shell results
 # ---------------------------------------------------------------------------
 
 

@@ -2643,8 +2643,8 @@ class TestUserDefinedFunctions:
         assert result.error.fields["limit"] == 10
 
 
-class TestExecStructuredForm:
-    """Structured exec form: let x: T = exec ... raises on nonzero."""
+class TestExecTextTarget:
+    """``let x: text = exec ...`` captures stdout and raises on nonzero exit."""
 
     def test_exec_text_form_captures_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
