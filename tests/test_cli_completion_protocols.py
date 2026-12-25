@@ -8,9 +8,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import typer
+from typer.main import get_command
 
 from agnette.agm import cli
-from agnette.agm.shell_completion import powershell_quote, zsh_quote
+from agnette.agm.cli_dispatch import RegisteredCommandGroup
+from agnette.agm.shell_completion import powershell_quote, register, zsh_quote
 from tests._shell_completion_helpers import offering, offering_main
 
 _HOSTILE = ("a$(x)", "a\\$(x)", "a`x`", "a 'b\" \\", "a*?[x](y);&|<>", "a:b=c", "a\x1b[1m!")
@@ -41,6 +44,21 @@ def complete(
         return capsys.readouterr().out.removesuffix("\n")
 
     return run
+
+
+def _option_main() -> None:
+    register()
+    app = typer.Typer(cls=RegisteredCommandGroup)
+
+    @app.callback()
+    def root() -> None:
+        pass
+
+    @app.command()
+    def run(mode: str = typer.Option("", "--mode", "-m", autocompletion=lambda: ["blue"])) -> None:
+        pass
+
+    get_command(app).main(prog_name="agm")
 
 
 def _zsh(line: str) -> dict[str, str]:
@@ -354,6 +372,11 @@ def test_bash_offers_attached_directories_and_leaves_a_home_prefix_bare(
     # Bash replaces the whole word here, so its own completion would not apply.
     for word in ('"--trace-file=da', "--trace-file=da"):
         assert complete("bash", _bash("agm", "exec", word)).endswith("data/")
+
+
+def test_short_option_equals_does_not_offer_invalid_value(complete: Complete) -> None:
+    variables = {**_zsh("agm run -m=blu"), "_TYPER_COMPLETE_FISH_ACTION": "get-args"}
+    assert complete("fish", variables, _option_main) == ""
 
 
 def test_fish_receives_one_line_per_candidate(complete: Complete) -> None:

@@ -147,6 +147,9 @@ def _word_completions(
     words = list(args)
     ctx = _resolve_context(shell.cli, shell.ctx_args, shell.prog_name, words)
     prefix = _attached_prefix(incomplete)
+    # Short options consume the equals sign as part of their value.
+    if prefix and len(prefix) == 3 and prefix.startswith("-") and not prefix.startswith("--"):
+        return []
     # Resolve the option before its value: Click treats a value starting with '-' as
     # another option even when it is attached with '='.
     target, value = _resolve_incomplete(ctx, words, prefix if prefix else incomplete)
