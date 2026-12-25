@@ -965,3 +965,99 @@ def test_a_reading_that_raises_reports_its_message_alone(tmp_path: Path) -> None
     assert status != 0
     assert "no tag" in report
     assert "hidden" not in report
+
+
+# No constraint is written: ``Show`` is inferred for the instance members and the default body.
+_INFERRED = f"""\
+{_MARKED}
+record Box[T]
+  item: T
+
+instance[T] Show[Box[T]]
+  def show(self) = "<" ++ show(self.item) ++ ">"
+
+trait Named[T]
+  def name(self) -> text = show(self)
+
+instance Named[Marked]
+
+instance[T] Named[Box[T]]
+  def name(self) = "box of " ++ show(self.item)
+"""
+
+
+def test_an_uncaught_exception_shows_what_inferred_members_built() -> None:
+    declarations = f"""\
+{_INFERRED}
+exception Oops extends Exception
+  box: Box[Marked]
+  told: text
+
+def fail(mark: Marked) -> unit =
+  raise Oops(message = "m", box = Box(mark), told = mark.name() ++ ", " ++ Box(mark).name())
+"""
+
+    report = _report(f'{declarations}\nprogram def main() -> unit =\n  fail("a")\n')
+
+    assert report == 'AgL exception: Oops(box = "<#a>", told = "#a, box of #a"): m'
+
+
+def test_the_repl_echoes_what_inferred_members_built() -> None:
+    session = _session(_INFERRED, 'let mark: Marked = "a"')
+
+    assert _echo(session, "Box(mark)") == "<#a>"
+    assert _echo(session, "mark.name()") == '"#a"'
+    assert _echo(session, "Box(mark).name()") == '"box of #a"'
+    assert session.eval_entry("let box = Box(mark)").ok
+    assert "box : Box[Marked] = <#a>" in _meta(session, ":bindings")
+
+
+@pytest.mark.parametrize(
+    ("declaration", "type_name", "case", "label"),
+    [
+        ("", "Box[Marked]", 'Box("a")', "<#a>"),
+        (
+            "record Case\n  mark: Marked\n\n"
+            "instance Show[Case]\n  def show(self) = self.mark.name()",
+            "Case",
+            'Case("a")',
+            "#a",
+        ),
+    ],
+)
+def test_case_labels_use_inferred_members(
+    tmp_path: Path, declaration: str, type_name: str, case: str, label: str
+) -> None:
+    source = _table(f"{_INFERRED}\n{declaration}\n", type_name, case)
+
+    assert _labels(tmp_path, source) == (label,)
+
+
+def test_an_exception_field_with_no_finite_plan_is_reported_by_its_type() -> None:
+    # The growing field reaches an instance casting its parameter, at ever larger types.
+    declarations = """\
+record Tag[T]
+  item: T
+
+instance[T] Show[Tag[T]]
+  def show(self) = "tag %{[self.item] as json}"
+
+record Pair[A]
+  left: A
+  right: A
+
+record Sprouting[A]
+  value: Tag[A]
+  next: Option[Sprouting[Pair[A]]]
+
+exception Oops extends Exception
+  grown: Sprouting[bool]
+  code: int
+
+def fail() -> unit =
+  raise Oops(message = "m", grown = Sprouting(value = Tag(item = true), next = None), code = 1)
+"""
+
+    report = _report(f"{declarations}\nprogram def main() -> unit =\n  fail()\n")
+
+    assert report == "AgL exception: Oops(grown = <Sprouting[bool]>, code = 1): m"
