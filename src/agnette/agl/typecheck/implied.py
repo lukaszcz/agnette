@@ -82,7 +82,7 @@ class Recorded:
     """A *request* made under *givens* in the node *caller*, if in one.
 
     A *rendering*'s evidence is taken only where it runs user code. An *optional* one is left
-    out where its reading is impossible.
+    out where it cannot be built.
     """
 
     request: Request
@@ -338,7 +338,7 @@ def build_evidence(
             with _at(node_id):
                 try:
                     term = builder.build(entry.request, entry.givens)
-                except UnreadableType:
+                except (UnboundedShow, UnreadableType):
                     if entry.optional:
                         continue
                     raise

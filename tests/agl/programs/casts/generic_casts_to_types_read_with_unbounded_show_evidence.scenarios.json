@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_casts_read_with_unbounded_show_evidence_keep_their_values",
+      "expect": {
+        "stdout": "true\nfalse\n"
+      }
+    }
+  ]
+}

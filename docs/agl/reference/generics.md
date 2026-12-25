@@ -645,7 +645,7 @@ program def main() -> unit =
 
 - **Failure.** A cast that would be a static error with the actual types raises
   [`CastError`](exceptions.md#casterror) naming them, or yields `None` under
-  `as?`. A cast to `text` never fails for lack of a cast:
+  `as?`. A cast to `text`, or an alias of it, never fails for lack of a cast:
   `convert::[unit, text](())` is `"()"`.
 - **Reading `text`.** A cast from `text` reads the target as
   [that cast](types.md#casting-text) does at the actual types, and accepts what

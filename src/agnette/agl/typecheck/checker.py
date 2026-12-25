@@ -843,7 +843,7 @@ class _SlottedGoal:
     callee: _GoalCallee | None = None
     #: Whether the goal's evidence is recorded; else it is solved for diagnostics only.
     record: bool = True
-    #: Whether the evidence is left out where its reading is impossible.
+    #: Whether the evidence is left out where it cannot be built.
     optional: bool = False
 
     def zonked(self, engine: InferenceEngine) -> _SlottedGoal:
@@ -4319,9 +4319,9 @@ class _Checker:
         if isinstance(solved, Solved):
             term = self._trial_evidence(TraitRequest(goal, solved), givens)
             if not isinstance(term, Unreadable):
-                # Building may still find it unreadable, by what instances infer.
+                # Building may still fail, by what instances infer or render.
                 self._solve_goal(
-                    _SlottedGoal(goal, 3, site=_GoalSite.CAST, optional=not required),
+                    _SlottedGoal(goal, 3, site=_GoalSite.CAST, optional=not open_target),
                     givens,
                     node.node_id,
                     node.span,

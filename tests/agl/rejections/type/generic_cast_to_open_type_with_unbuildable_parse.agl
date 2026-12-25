@@ -1,0 +1,27 @@
+# A target mentioning a type parameter, cast to only by a `Parse` that can never be built.
+record Box[T]
+  items: array[T]
+
+instance[T] Parse[Box[T]]
+  def parse(source, origin) =
+    let items: array[T] = []
+    print(items)
+    Box(items = items)
+
+record Grow[T]
+  inner: array[Box[Grow[array[T]]]]
+record GF[T]
+  f: int -> T
+
+instance[T]{Parse[T]} Parse[GF[T]]
+  def parse(source, origin) = raise Abort(message = "own parse ran")
+
+record Wr[T]
+  n: Grow[T]
+def t(k: () -> unit) -> unit =
+  try k()
+  catch Exception as x => print("E %{x.message}")
+def c[S, T]{Decodable[T]}(s: S) -> GF[Grow[T]] = s as GF[Grow[T]]
+
+program def main() -> unit =
+  t(fn() => print(c::[text, int]("x").f))

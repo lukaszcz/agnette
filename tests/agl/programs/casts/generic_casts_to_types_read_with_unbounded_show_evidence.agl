@@ -1,0 +1,25 @@
+# The target's `Parse` takes a `Show` that no finite plan renders: a cast from a generic source
+# is valid for the target itself, and gives no value from `text`.
+record Oth[T]
+  item: T
+
+type same[T] = T
+
+record Grown[A]
+  t: Oth[A]
+  n: Option[Grown[same[A]]]
+
+instance[T]{Complete[T]} Show[Oth[T]]
+  def show(self) = "o"
+
+record Wrap[T]
+  n: int
+
+instance[T]{Show[T]} Parse[Wrap[T]]
+  def parse(source, origin) = Wrap(n = 1)
+
+def c[S](x: S) -> Option[Wrap[Grown[int]]] = x as? Wrap[Grown[int]]
+
+program def main() -> unit =
+  print(c(Wrap::[Grown[int]](n = 3)) is Some)
+  print(c("x") is Some)
