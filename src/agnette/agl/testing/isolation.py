@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-import io
+import json
 import os
-import pickle
 import signal
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import asdict
 from functools import partial
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import BinaryIO, Literal, TypedDict, cast
 
-from agnette.agl.diagnostics import Diagnostic
+from agnette.agl.diagnostics import Diagnostic, RelatedDiagnostic
 from agnette.agl.runtime.fork_participants import StdioFlushParticipant
 from agnette.agl.runtime.processes import Disposition, ProcessHost
 from agnette.core.cleanup import preserve_primary_error
@@ -23,6 +23,28 @@ from agnette.core.signals import held_signals
 from agnette.core.std_streams import redirect_output
 
 __all__ = ["OpenShow", "isolate_process", "show_isolated", "temporary_tree"]
+
+
+class _NoteFields(TypedDict):
+    message: str
+    line: int
+    column: int | None
+    end_line: int | None
+    end_column: int | None
+    source_label: str | None
+
+
+class _DiagnosticFields(TypedDict):
+    message: str
+    line: int | None
+    column: int | None
+    end_line: int | None
+    end_column: int | None
+    severity: Literal["error", "warning"]
+    source_label: str | None
+    related: tuple[RelatedDiagnostic, ...]
+    warning_name: str | None
+
 
 # How long a process showing case labels has to end after SIGTERM.
 _LABEL_GRACE = 1.0
@@ -85,14 +107,14 @@ def show_isolated(
                 info = host.fork(child, ())
                 host.settle_any([info.id], time.monotonic() + timeout)
                 # Read before terminating: what a terminated process still shows is no result.
-                records = _read_records(report)
+                diagnostics_record, shown = _read_records(report, count - len(texts))
                 host.terminate(info.id)
-                if not records:
+                if diagnostics_record is None:
                     break
-                diagnostics = cast("tuple[Diagnostic, ...]", records[0])
+                diagnostics = diagnostics_record
                 if diagnostics:
                     break
-                texts.extend(cast("list[str]", records[1:]))
+                texts.extend(shown)
                 if len(texts) < count:
                     texts.append(None)
     texts.extend([None] * (count - len(texts)))
@@ -104,7 +126,7 @@ def _show_from(open_show: OpenShow, start: int, count: int, tree: Path, report: 
     isolate_process(tree / "output", tmp=tree, cwd=tree)
     os.chdir(tree)
     with report.open("wb") as out, open_show() as (diagnostics, show):
-        _write_record(out, tuple(diagnostics))
+        _write_record(out, [cast("dict[str, object]", asdict(d)) for d in diagnostics])
         if not diagnostics:
             for index in range(start, count):
                 _write_record(out, show(index))
@@ -112,15 +134,83 @@ def _show_from(open_show: OpenShow, start: int, count: int, tree: Path, report: 
 
 
 def _write_record(out: BinaryIO, value: object) -> None:
-    pickle.dump(value, out)
+    out.write(json.dumps(value, ensure_ascii=True).encode("ascii") + b"\n")
     out.flush()
 
 
-def _read_records(report: Path) -> list[object]:
-    """The complete records written to *report* so far."""
-    stream = io.BytesIO(report.read_bytes())
-    records: list[object] = []
-    with suppress(EOFError, pickle.UnpicklingError):
-        while True:
-            records.append(cast(object, pickle.load(stream)))
-    return records
+def _diagnostic(value: object) -> Diagnostic:
+    if not isinstance(value, dict):
+        raise ValueError
+    fields = cast("dict[str, object]", value)
+    if set(fields) != {
+        "message",
+        "line",
+        "column",
+        "end_line",
+        "end_column",
+        "severity",
+        "source_label",
+        "related",
+        "warning_name",
+    }:
+        raise ValueError
+    if not isinstance(fields["message"], str) or fields["severity"] not in ("error", "warning"):
+        raise ValueError
+    for name in ("line", "column", "end_line", "end_column"):
+        if fields[name] is not None and type(fields[name]) is not int:
+            raise ValueError
+    for name in ("source_label", "warning_name"):
+        if fields[name] is not None and not isinstance(fields[name], str):
+            raise ValueError
+    related = fields["related"]
+    if not isinstance(related, list):
+        raise ValueError
+    notes = []
+    for item in cast("list[object]", related):
+        if not isinstance(item, dict):
+            raise ValueError
+        note = cast("dict[str, object]", item)
+        if set(note) != {
+            "message",
+            "line",
+            "column",
+            "end_line",
+            "end_column",
+            "source_label",
+        }:
+            raise ValueError
+        if not isinstance(note["message"], str) or type(note["line"]) is not int:
+            raise ValueError
+        if any(
+            note[n] is not None and type(note[n]) is not int
+            for n in ("column", "end_line", "end_column")
+        ):
+            raise ValueError
+        if note["source_label"] is not None and not isinstance(note["source_label"], str):
+            raise ValueError
+        notes.append(RelatedDiagnostic(**cast("_NoteFields", note)))
+    fields["related"] = tuple(notes)
+    return Diagnostic(**cast("_DiagnosticFields", fields))
+
+
+def _read_records(report: Path, limit: int) -> tuple[tuple[Diagnostic, ...] | None, list[str]]:
+    """Read complete, validated records; discard a malformed or partial suffix."""
+    lines = report.read_bytes().splitlines(keepends=True)
+    diagnostics: tuple[Diagnostic, ...] | None = None
+    shown: list[str] = []
+    for index, line in enumerate(lines[: limit + 1]):
+        if not line.endswith(b"\n"):
+            break
+        try:
+            value: object = json.loads(line)
+            if index == 0:
+                if not isinstance(value, list):
+                    break
+                diagnostics = tuple(_diagnostic(item) for item in value)
+            elif isinstance(value, str):
+                shown.append(value)
+            else:
+                break
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            break
+    return diagnostics, shown
