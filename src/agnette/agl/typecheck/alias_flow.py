@@ -24,6 +24,7 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     Type,
+    TypeVarType,
     alias_declaration,
     chains_convertible,
     chains_identical,
@@ -362,13 +363,18 @@ class AliasFlow:
         """Flow a widened member's arguments into those of the enum they instantiate."""
         place = self._place(slot)
         arguments = type_children(structure)
-        for index, (a, b) in enumerate(widened):
-            part = self._engine.structure(b)
-            if part not in arguments:
+        # Distinguish positions before substitution: equal resolved arguments are not
+        # necessarily the same enum parameter. NUL cannot occur in an AgL identifier.
+        markers = tuple(TypeVarType(f"\x00widen{index}") for index in range(len(arguments)))
+        marked = replace_type_children(structure, markers)
+        marked_pairs = self._engine.widened_args(value, marked)
+        assert marked_pairs is not None
+        for index, ((a, b), (_, marker)) in enumerate(zip(widened, marked_pairs, strict=True)):
+            if marker not in markers:
                 # An argument the member declares itself.
                 self._flow(a, b, constraint, pin=pin, exact=exact, fill=fill)
                 continue
-            child = self._child(place, arguments.index(part), exact, False)
+            child = self._child(place, markers.index(marker), exact, False)
             source = self._node(a, True, child.exact, constraint)
             add = a.aliases if isinstance(a, InferenceVarType) else ()
             self._link(source, child, add, (), child.exact, pin, constraint, fill)

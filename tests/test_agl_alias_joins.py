@@ -728,3 +728,19 @@ def test_aliases_of_unsolved_types_join_in_every_order(
 
 def test_a_solved_enum_widens_repeatedly(tmp_path: Path) -> None:
     assert _typed(tmp_path, "", ["pick(op, sr, sr)"]) == ["Opt[text]"]
+
+
+def test_widening_preserves_distinct_aliases_of_equal_argument_types(tmp_path: Path) -> None:
+    declarations = """
+record Both[A, B]
+  first: A
+  second: B
+enum Duo[A, B]
+  | ::Both[A, B]
+  | Neither
+"""
+    expression = (
+        "pick(Both(first = p, second = r) as Duo[P, R], "
+        "Both(first = p, second = r), Both(first = p, second = r))"
+    )
+    assert _typed(tmp_path, declarations, [expression]) == ["Duo[P, R]"]
