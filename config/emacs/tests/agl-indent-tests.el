@@ -59,6 +59,12 @@ level under a deeper body."
               "def f() =\n  for x in\n    [1, 2] do print(x) done\n  print(3)\n" 4)
              2)))
 
+(ert-deftest agl-ind-attributed-soft-keyword-fields ()
+  (dolist (field '("scope" "type" "import"))
+    (should (= (agl-ind--indent-of
+                (format "record R\n  @doc(\"field\") %s: text\n" field) 2)
+               2))))
+
 (ert-deftest agl-ind-prefix-not-before-word-operand ()
   (dolist (word '("to" "and" "or" "in" "with"))
     (let ((text (format "def f(%s: bool) =\n  let a = not %s\na\n" word word)))

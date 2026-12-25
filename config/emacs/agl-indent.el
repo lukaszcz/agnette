@@ -792,7 +792,11 @@ awaiting its operand or open with an operator while no block is open."
   (save-excursion
     (agl--goto-code-start)
     (and (looking-at agl--declaration-keyword-re)
-         (agl--ident-boundary-after-p (match-end 0)))))
+         (agl--ident-boundary-after-p (match-end 0))
+         (not (save-excursion
+                (goto-char (match-end 0))
+                (skip-chars-forward " \t")
+                (eq (char-after) ?:))))))
 
 (defun agl--attribute-line-p ()
   "Return non-nil if the current line\='s first token is an attribute."
