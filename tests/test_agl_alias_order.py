@@ -805,7 +805,7 @@ def test_a_generic_function_taking_what_it_returns_through_an_alias_is_checked(
     definitions = _CONSUMERS + (
         'def call[U](a: () -> U -> U, b: Id[U]) -> array[U] = raise Abort(message = "")\n'
     )
-    assert _types(tmp_path, definitions, "  let joined = call(fn() => res, p)\n") == "array[text]"
+    assert _types(tmp_path, definitions, "  let joined = call(fn() => res, p)\n") == "array[P]"
 
 
 def test_values_of_one_shape_that_cannot_be_one_type_are_rejected(tmp_path: Path) -> None:
@@ -823,3 +823,87 @@ def test_a_parameter_passed_to_functions_stating_different_alias_arguments(tmp_p
     assert _types(tmp_path, definitions, "  let joined = call(eat-int, eat-text)\n") == (
         "array[text -> unit]"
     )
+
+
+def test_parameter_order_does_not_type_a_nested_generic_function(tmp_path: Path) -> None:
+    signatures = (
+        ("k: U -> unit, v: V, f: Fun[V, U]", "eatt, p, gid(Fun(gid))"),
+        ("f: Fun[V, U], k: U -> unit, v: V", "gid(Fun(gid)), eatt, p"),
+    )
+    typed = {
+        _types(
+            tmp_path / str(index),
+            _CONSUMERS + f'def call[U, V]({parameters}) -> U = raise Abort(message = "")\n',
+            f"  let joined = call({arguments})\n",
+        )
+        for index, (parameters, arguments) in enumerate(signatures)
+    }
+    assert typed == {"text"}
+
+
+def test_a_generic_result_lets_a_composed_parameter_be_known(tmp_path: Path) -> None:
+    body = "  let f = compose(res, fp)\n  let joined = f(p)\n"
+    assert _types(tmp_path, _CONSUMERS, body) == "P"
+
+
+def test_the_order_of_constructed_arguments_does_not_decide_a_type(tmp_path: Path) -> None:
+    declarations = "type Q = text\ntype QQ = Q\nenum Fo[A]\n  | Fa(f: A -> A)\n  | Fb(v: A)\n"
+    parameters = (
+        ("a: Opt[U]", "Opt::One((res(q) as P))"),
+        ("b: Fo[U]", "Fo::Fa(res)"),
+        ("c: Box[U -> U]", "Box(gid)"),
+    )
+    typed = set()
+    for index, order in enumerate(permutations(parameters)):
+        signature = ", ".join(parameter for parameter, _ in order)
+        definitions = (
+            f"{_CONSUMERS}{declarations}"
+            f'def call[U]({signature}) -> array[U] = raise Abort(message = "")\n'
+        )
+        arguments = ", ".join(argument for _, argument in order)
+        body = f'  let q: QQ = "q"\n  let joined = call({arguments})\n'
+        typed.add(_types(tmp_path / str(index), definitions, body))
+    assert len(typed) == 1, typed
+    assert None not in typed
+
+
+_NAMED = """
+type Name = text
+type Ref = text
+def clean(x: Ref) -> Ref = x
+def title(x: Name) -> Name = x
+def same[T](x: T) -> T = x
+def compose[A, B, C](f: A -> B, g: B -> C) -> A -> C = fn(x) => g(f(x))
+def apply[A, B](x: A, f: A -> B) -> B = f(x)
+"""
+
+
+def test_a_composed_branch_joins_a_function_of_a_sibling_alias(tmp_path: Path) -> None:
+    body = "  let joined = if true => compose(clean, same) | else => title\n"
+    body += '  let used = joined("a")\n'
+    assert _types(tmp_path, _NAMED, body) is not None
+
+
+def test_a_call_inside_a_lambda_keeps_what_it_decides(tmp_path: Path) -> None:
+    body = '  let n: Name = "n"\n  let joined = fn(x: text) => apply(n, apply(clean, same))\n'
+    assert _types(tmp_path, _NAMED, body) is None
+
+
+def test_a_hinted_constructor_of_a_generic_function_in_every_order(tmp_path: Path) -> None:
+    parameters = (
+        ("v: V", "p"),
+        ("f: U -> V", "fpp"),
+        ("o: Opt[U -> U]", "Opt::One(gid)"),
+        ("k: U -> unit", "eatt"),
+    )
+    typed = set()
+    for index, order in enumerate(permutations(parameters)):
+        signature = ", ".join(parameter for parameter, _ in order)
+        definitions = (
+            f'{_CONSUMERS}def call[U, V]({signature}) -> U -> V = raise Abort(message = "")\n'
+        )
+        arguments = ", ".join(argument for _, argument in order)
+        body = f"  let fpp: P -> P = fp\n  let joined = call({arguments})\n"
+        typed.add(_types(tmp_path / str(index), definitions, body))
+    assert len(typed) == 1, typed
+    assert None not in typed
