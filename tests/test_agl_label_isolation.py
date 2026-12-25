@@ -118,6 +118,24 @@ def _scratch_report_name_and_deleted_directory(tmp_path: Path) -> None:
     assert not diagnostics
 
 
+def test_label_setup_uses_invocation_directory(tmp_path: Path) -> None:
+    run_callable(_label_setup_uses_invocation_directory, tmp_path)
+
+
+def _label_setup_uses_invocation_directory(tmp_path: Path) -> None:
+    os.chdir(tmp_path)
+    Path("fixture").write_text("loaded")
+
+    @contextmanager
+    def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
+        fixture = Path("fixture").read_text()
+        yield [], lambda index: fixture if Path.cwd() != tmp_path else "wrong cwd"
+
+    texts, diagnostics = show_isolated(open_show, 1, 1)
+    assert texts == ("loaded",)
+    assert not diagnostics
+
+
 def test_setup_diagnostics_round_trip(tmp_path: Path) -> None:
     run_callable(_setup_diagnostics_round_trip, tmp_path)
 
