@@ -1318,11 +1318,19 @@ class PipelineDriver:
                     use="naming a test case",
                     builtin_host_settings={},
                     process_environment=None,
-                ) as host:
+                ):
 
                     def show(index: int) -> str:
                         evidence, value, label, field = cases[index]
-                        return host.show(value, evidence, field, type_label=label)
+                        with self._open_host_interpreter(
+                            prepared,
+                            checked,
+                            executable,
+                            use="naming a test case",
+                            builtin_host_settings={},
+                            process_environment=None,
+                        ) as host:
+                            return host.show(value, evidence, field, type_label=label)
 
                     yield [], show
             except _HostUnavailableError as unavailable:

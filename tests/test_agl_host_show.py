@@ -531,6 +531,22 @@ def test_labels_are_type_names_when_loading_a_companion_does_not_end(tmp_path: P
     assert labels == tuple(f"<shown::Secret>#{position}" for position in (1, 2, 3))
 
 
+def test_case_labels_do_not_share_default_agent_session(tmp_path: Path) -> None:
+    declarations = '''\
+import std/config
+record Model
+  name: text
+
+instance Show[Model]
+  def show(self) =
+    std/config::agent := AgentPi("provider", self.name, "")
+    show(Session::default().agent)
+'''
+    labels = _labels(tmp_path, _table(declarations, "Model", 'Model("first"), Model("second")'))
+    assert 'model = "first"' in labels[0]
+    assert 'model = "second"' in labels[1]
+
+
 def test_a_case_label_sees_the_declared_defaults_of_settings(tmp_path: Path) -> None:
     declarations = """\
 import std/config
