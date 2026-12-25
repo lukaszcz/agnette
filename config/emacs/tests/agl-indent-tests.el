@@ -997,5 +997,101 @@ instead of failing it."
       (should (equal (agl-ind--reindented (buffer-string))
                      (agl-ind--reindented-line-by-line (buffer-string)))))))
 
+;; --- Statements written over several lines ---
+
+(defun agl-ind--kept (&rest sources)
+  "Assert that `indent-region' leaves each of SOURCES as written."
+  (dolist (source sources)
+    (should (equal (agl-ind--reindented source) source))))
+
+(ert-deftest agl-ind-region-keeps-every-deeper-leading-operator ()
+  (agl-ind--kept
+   "def f(a: int) -> int =\n  let x = a\n    -1\n  x\n"
+   "def f(a: int, b: int) -> int =\n  let x = a\n    +b\n  x\n"
+   "def f(a: int) -> int =\n  var x = a\n  x\n    := 3\n  x\n"
+   "def f(a: text) -> text =\n  let x = a\n    . trim()\n  x\n"
+   "def f(a: int, b: int) -> int =\n  let x = a\n    -b\n  let y = a\n      -b\n  x\n"
+   "def f() -> text =\n  let x = \"\"\"\n    a\n    \"\"\"\n    .trim()\n  x\n"
+   "def f() -> text =\n  let x = show(\"\"\"\n    a\n    \"\"\")\n    .trim()\n  x\n"
+   "def f() -> text =\n  let x = \"\"\"\n      a\n    \"\"\"\n    ++ \"b\"\n    .trim()\n  x\n"
+   "def f(a: int) -> int =\n  let x = a +\n          a\n      -1\n  x\n"))
+
+(ert-deftest agl-ind-region-keeps-blocks-below-split-headers ()
+  (agl-ind--kept
+   "def f(n: int) -> int =\n  var i = 0\n  while i < n\n      and i < 10 do\n    let y = i\n      .abs()\n    i := i\n      + y\n  i\n"
+   "def f(a: bool, b: bool) -> unit =\n  if\n    | a\n        and b =>\n      print a\n    | else => print b\n"
+   "def f(n: int) -> int =\n  while n > 0 and\n      n > 1 do\n    print n\n  3\n"))
+
+(ert-deftest agl-ind-line-after-a-split-statement-takes-its-first-column ()
+  (should (= (agl-ind--indent-of "  let x = a\n    + b\nx\n" 3) 2))
+  (should (= (agl-ind--indent-of "  let x = a +\n      b\nx\n" 3) 2))
+  (should (= (agl-ind--indent-of "  while i < n\n      and i < 10 do\nx\n" 3) 4)))
+
+(ert-deftest agl-ind-region-keeps-enums-whose-first-member-has-no-pipe ()
+  (agl-ind--kept
+   "enum E =\n  A\n  | B\n      x: int\n      y: int\n  | C\n"
+   "enum E =\n  A\n      x: int\n  | B\n"
+   "enum E\n  @doc(\"first\")\n  A\n  | @doc(\"second\")\n    B\n      x: int\n"
+   "enum E =\n  @doc(\"first\") A\n  | B\n      x: int\n"
+   "enum E | A\n  x: int\n| B\n  y: text\n"))
+
+(ert-deftest agl-ind-line-after-a-trailing-operator-continues-the-statement ()
+  (agl-ind--kept
+   "def f(a: int, end: int) -> int =\n  let x = a +\n    end\n  let y = a +\n        a *\n        end\n  y\n"
+   "def f(a: int, use: int) -> int =\n  let x = a +\n    use\n  x\n"
+   "def f(a: int, def: int) -> int =\n  let x = a and\n    def\n  x\n")
+  (dolist (operand '("use" "end" "done" "b"))
+    (should (= (agl-ind--indent-of (format "  let x = a +\n%s\n" operand) 2) 4)))
+  (should (= (agl-ind--indent-of "  let x = a +\n      b +\nc\n" 3) 4))
+  (agl-ind--kept
+   "def f(not: bool) -> bool =\n  not not\n\ndef g(x: bool) -> bool =\n  not x\n")
+  (should (= (agl-ind--indent-of "  let x = a and not\nb\n" 2) 4))
+  (should (= (agl-ind--indent-of "  print not\nb\n" 2) 2))
+  (should (= (agl-ind--indent-of "  let f = |>\nb\n" 2) 2))
+  (should (= (agl-ind--indent-of "  let ok = is-empty? ||\nb\n" 2) 4))
+  ;; Neither a module header nor a name spelled with operator characters
+  ;; leaves its line unfinished.
+  (should (= (agl-ind--indent-of "infixl +\nx\n" 2) 0))
+  (should (= (agl-ind--indent-of "let f = a->\nx\n" 2) 0))
+  (should (= (agl-ind--indent-of "import a::*\nx\n" 2) 0))
+  (should (= (agl-ind--indent-of "exec $ echo a +\nx\n" 2) 0)))
+
+(ert-deftest agl-ind-attributes-on-the-declaration-line-are-skipped ()
+  (agl-ind--kept
+   "@name(\"pt\") record Point\n  x: int\n"
+   "@doc(\"d\") enum E\n  | A\n  | B\n"
+   "@doc(\"d\") def f(a: int) -> int\n  a\n"
+   "record R\n  x: int\n\n@doc(\"d\") instance Show[R]\n  def show(self) -> text\n    \"r\"\n")
+  (should (= (agl-ind--indent-of "@name(\"pt\") record Point\nx: int\n" 2) 2))
+  (should (= (agl-ind--indent-of "  x\n@doc(\"d\") def f() -> int =\n" 2) 0)))
+
+(ert-deftest agl-ind-signature-over-several-lines-is-a-header ()
+  (agl-ind--kept
+   "program def main(\n  a: int,\n  b: int\n)\n  print a\n  print b\n"
+   "def f(\n  a: int,\n  b: int\n) -> int\n  a + b\n"
+   "def f(a: int,\n      b: int) -> int\n  a + b\n"
+   "def f(a: int = 1) -> int\n  a\n"
+   "instance Show[R]\n  def show(\n    self\n  ) -> text\n    \"r\"\n")
+  (should (equal (agl-ind--typed "program def main(\na: int\n)\nprint a")
+                 "program def main(\n  a: int\n)\n  print a"))
+  (dolist (modifier '("extern" "builtin"))
+    (should (= (agl-ind--indent-of (format "%s def f(\n  a: int\n) -> int\nx\n" modifier) 4) 0)))
+  (should (= (agl-ind--indent-of "trait T[A]\n  def m(\n    self\n  ) -> text\nx\n" 5) 2)))
+
+(defconst agl-ind--programs-directory
+  (expand-file-name "../../../tests/agl/programs/"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "Directory of the AgL test programs.")
+
+(ert-deftest agl-ind-region-keeps-programs-split-over-lines ()
+  (dolist (name '("casts/value_syntax_text_casts.agl"
+                  "exprs/header_words_as_names.agl"
+                  "params/value_syntax_program_parameters.agl"
+                  "types/enum_member_field_blocks.agl"
+                  "attributes/enum_member_doc_lines.agl"))
+    (agl-ind--kept (with-temp-buffer
+                     (insert-file-contents (expand-file-name name agl-ind--programs-directory))
+                     (buffer-string)))))
+
 (provide 'agl-indent-tests)
 ;;; agl-indent-tests.el ends here

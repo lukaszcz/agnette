@@ -22,11 +22,14 @@
 ;;   `catch', `finally', `until', or `done' continues the enclosing
 ;;   construct and aligns with the line that opened it, or with the `|'
 ;;   sibling that already stands at the branch column.
-;; - Operator continuation: a line whose first token is an operator taking a
-;;   left operand (`.name', `|>', `and', ...) continues the line above it when
-;;   indented under it.  At the block's own level it is an item of its own, so
-;;   the computed target carries over, a deeper line is left as written, and
-;;   TAB offers the continuation column.
+;; - Operator continuation: a line ending with an operator that awaits its
+;;   operand is unfinished, so the next line is computed one level under the
+;;   statement and left as written when deeper.  A line indented under its
+;;   statement and opening with an operator continues it as well and is left
+;;   as written; at the block's own level it is an item of its own, so the
+;;   computed target carries over and TAB offers the continuation column.
+;;   A statement written over several lines is measured from its first line,
+;;   and its header is read across all of them.
 ;; - Symbolic continuation: a line whose first token is `->', `=>', or `='
 ;;   wraps the line above it — a signature's return type, a body's or a
 ;;   binder's `=', a branch's arrow — and indents one level under the line
@@ -64,6 +67,7 @@
 (declare-function agl--ident-boundary-before-p "agl-mode" (pos))
 (declare-function agl--operator-name-char-p "agl-mode" (char))
 (declare-function agl--standalone-token-start-p "agl-mode" (pos))
+(defvar agl--ident-stop-char-list)
 
 (defcustom agl-indent-offset 2
   "Number of columns AgL indents a nested block, matching stdlib style."
@@ -147,6 +151,10 @@ lead the alternation so a maximal match wins.")
           "\\)")
   "Regexp matching a word operator that takes a left operand.")
 
+(defconst agl--module-header-re
+  "\\(?:infix[lr]\\|\\(?:import\\|use\\|export\\)\\)[ \t]+"
+  "Regexp matching the word opening a module header, and the space after it.")
+
 (defconst agl--block-opener-symbol-re
   "\\(?:=>\\|->\\|[=:]\\)[ \t]*$"
   "Regexp matching a symbolic suite introducer ending a line's code.
@@ -215,6 +223,12 @@ Python companion, so no block follows either.")
 (defconst agl--enum-declaration-re
   "\\`[ \t]*\\(?:builtin[ \t]+\\)?enum[ \t]"
   "Regexp matching an enum declaration line.")
+
+(defconst agl--inline-bare-member-re
+  (concat agl--enum-declaration-re ".*|[ \t]*" agl--declaration-head-re "[ \t]*\\'")
+  "Regexp matching an enum header whose last inline member is a bare name.
+
+Such a member may take its fields in the block below.")
 
 (defconst agl--bare-member-re
   (concat "\\`" agl--declaration-head-re "[ \t]*\\'")
@@ -287,6 +301,21 @@ end of line when the line carries no comment."
             (setq found (point))
           (forward-char 1)))
       (or found limit))))
+
+(defun agl--goto-code-start ()
+  "Move to the current line\='s first token past its attributes."
+  (let ((end (agl--line-code-end)))
+    (beginning-of-line)
+    (skip-chars-forward " \t")
+    (agl--skip-attributes end)
+    (when (> (point) end)
+      (goto-char end))))
+
+(defun agl--line-code ()
+  "Return the current line\='s code past its attributes."
+  (save-excursion
+    (agl--goto-code-start)
+    (buffer-substring-no-properties (point) (agl--line-code-end))))
 
 (defun agl--opaque-line-p ()
   "Return non-nil if the current line lies inside a verbatim region.
@@ -432,15 +461,166 @@ line the bracket was opened on."
                  agl-indent-offset)
             (current-column))))))))
 
-(defun agl--logical-line-start ()
-  "Return the start of the current logical line, following bracket continuations."
+(defun agl--leading-operator-line-p ()
+  "Return non-nil if the current line opens with an operator.
+
+A `.\=', a word operator, or an operator name, however it is spaced.  The
+symbolic continuations `=\=', `->\=' and `=>\=' are not counted."
   (save-excursion
     (beginning-of-line)
-    (let (open)
-      (while (setq open (car (nth 9 (syntax-ppss))))
-        (goto-char open)
-        (beginning-of-line)))
-    (point)))
+    (skip-chars-forward " \t")
+    (cond
+     ((memq (char-after) '(?. nil)) (not (eolp)))
+     ((looking-at ":="))
+     ((looking-at agl--word-operator-re)
+      (agl--ident-boundary-after-p (match-end 1)))
+     (t
+      (let ((start (point)))
+        (while (agl--operator-name-char-p (char-after))
+          (forward-char 1))
+        (and (> (point) start)
+             (not (member (buffer-substring-no-properties start (point))
+                          '("$" "|" "=" "->" "=>")))))))))
+
+(defun agl--line-dangles-p ()
+  "Return non-nil if the current line ends with an operator awaiting its operand.
+
+`=\=' and `=>\=' open a suite instead.  A word operator is one only after an
+operand, and a symbol only when spaced from what precedes it, since an
+operator character may end a name."
+  (save-excursion
+    (let ((bol (line-beginning-position))
+          (end (agl--line-code-end))
+          start token before)
+      (goto-char end)
+      (skip-chars-backward " \t" bol)
+      (setq end (point))
+      (skip-chars-backward "^ \t()[]{},\"'" bol)
+      (setq start (point)
+            token (buffer-substring-no-properties start end))
+      (skip-chars-backward " \t" bol)
+      (setq before (char-before))
+      (and
+       (< start end)
+       (not (nth 3 (save-excursion (syntax-ppss start))))
+       (cond
+        ((string-match-p (concat "\\`" agl--word-operator-re "\\'") token)
+         (and (> (point) bol)
+              (not (memq before '(?\( ?\[ ?\{ ?,)))
+              (not (agl--operator-name-char-p before))))
+        ;; The prefix `not\=' is a name after an operand or another `not\='.
+        ((string= token "not")
+         (or (= (point) bol)
+             (agl--operator-name-char-p before)
+             (memq before '(?\( ?\[ ?\{ ?,))
+             (looking-back "\\_<\\(?:and\\|or\\)" bol)))
+        ((string-suffix-p "." token) (> (length token) 1))
+        (t
+         (and (not (member token '("$" "|" "=" "=>")))
+              (seq-every-p (lambda (char)
+                             (or (agl--operator-name-char-p char) (eq char ?:)))
+                           token)
+              (not (string-suffix-p "::" token))
+              ;; Only a negating `-' needs no operand before it: after
+              ;; another operator or an open bracket, a symbol is a value.
+              (or (string= token "-")
+                  (not (or (memq before '(?\( ?\[ ?\{ ?,))
+                           (and before (agl--ends-in-operator-p (point) bol))))))))))))
+
+(defun agl--ends-in-operator-p (end bol)
+  "Return non-nil if the token ending at END, on the line at BOL, is an operator.
+
+That is a run of operator characters and `=' standing on its own."
+  (save-excursion
+    (goto-char end)
+    (skip-chars-backward "^ \t()[]{},\"'" bol)
+    (and (< (point) end)
+         (seq-every-p (lambda (char) (or (agl--operator-name-char-p char) (eq char ?=)))
+                      (buffer-substring-no-properties (point) end)))))
+
+(defun agl--code-above-dangles-p ()
+  "Return non-nil if the code just above the current line awaits an operand.
+
+The line read is the nearest above with anything on it, which may close a
+multi-line literal."
+  (save-excursion
+    (let (found)
+      (while (and (not found) (zerop (forward-line -1)))
+        (setq found (not (agl--line-skippable-p))))
+      (and found (agl--line-dangles-p)))))
+
+(defun agl--module-header-line-p ()
+  "Return non-nil if the current line opens a module header.
+
+`infixl\=' and `infixr\=' name an operator.  `import\=', `use\=' and
+`export\=' spell a path, and are ordinary names before anything else;
+`export\=' also prefixes a declaration, which is no header."
+  (save-excursion
+    (agl--goto-code-start)
+    (when (looking-at agl--module-header-re)
+      (or (agl--first-word-p "infixl")
+          (agl--first-word-p "infixr")
+          (progn (goto-char (match-end 0))
+                 (and (looking-at-p "[[:alpha:]_]")
+                      (not (looking-at-p agl--declaration-keyword-re))
+                      (not (looking-at-p agl--word-operator-re))))))))
+
+(defun agl--dangling-above-p ()
+  "Return non-nil if the statement above ends with an operator awaiting an operand."
+  (and (agl--code-above-dangles-p)
+       (not (or (agl--first-word-p "let") (agl--first-word-p "var")))
+       (save-excursion
+         (and (agl--goto-previous-code-line)
+              (progn (goto-char (agl--logical-line-start))
+                     (not (agl--module-header-line-p)))))))
+
+(defun agl--logical-line-start ()
+  "Return the start of the statement the current line belongs to.
+
+A line continues the one above inside brackets, after an operator awaiting
+its operand, when it opens with `=\=', `->\=' or `=>\=', and when it opens with
+another operator and is indented under a statement that opens no block."
+  (let ((agl--crossed-verbatim-region nil)
+        (links nil)
+        (start nil))
+    (save-excursion
+      (beginning-of-line)
+      (while (not start)
+        (let* ((line (point))
+               (hit (agl--cache-get 'statement line))
+               (open (and (not hit) (car (nth 9 (syntax-ppss line))))))
+          (cond
+           (hit (setq start (cdr hit)))
+           (open (goto-char open)
+                 (beginning-of-line)
+                 (push (list line 'joined) links))
+           (t (goto-char line)
+              (let ((kind (cond ((agl--continuation-symbol-line-p) 'joined)
+                                ((and (agl--code-above-dangles-p)
+                                      (not (or (agl--first-word-p "let")
+                                               (agl--first-word-p "var"))))
+                                 'dangling)
+                                ((agl--leading-operator-line-p) 'leading))))
+                (if (and kind (agl--goto-previous-code-line))
+                    (push (list line kind (point) agl--crossed-verbatim-region) links)
+                  (setq start line)
+                  (agl--cache-put 'statement line start)))))))
+      ;; Oldest first: each line joins the statement above or starts its own.
+      (dolist (link links)
+        (let ((line (nth 0 link)))
+          (unless (pcase (nth 1 link)
+                    ('joined t)
+                    ('dangling (progn (goto-char start)
+                                      (not (agl--module-header-line-p))))
+                    (_ (and (> (progn (goto-char line) (current-indentation))
+                               (progn (goto-char start) (current-indentation)))
+                            (or (nth 3 link)
+                                (progn (goto-char (nth 2 link))
+                                       (not (agl--opens-suite-p start)))))))
+            ;; A leading operator at block level starts an item of its own.
+            (setq start line))
+          (agl--cache-put 'statement line start))))
+    start))
 
 (defun agl--logical-line-indentation ()
   "Return the indentation of the line the current line\='s item began on."
@@ -517,17 +697,17 @@ space: one written against its operand, as in `-n\=', is a prefix."
 (defun agl--operator-continuation-base ()
   "Return (COLUMN . CONTINUED-P) for the line this operator line may continue.
 
-COLUMN is that of the previous line at this line\='s bracket depth, and
-CONTINUED-P is non-nil when it is itself such a continuation.  Nil unless
-the current line begins with an operator and there is an operand above:
-the first line of a suite continues nothing."
+COLUMN is that of the statement above, or of its last line when that line is
+itself such a continuation, as CONTINUED-P then says.  Nil unless the
+current line begins with an operator and there is an operand above: the
+first line of a suite continues nothing."
   (save-excursion
     (beginning-of-line)
     (let ((depth (car (syntax-ppss))))
       (when (and (agl--operator-continuation-line-p)
-                 (agl--goto-previous-code-line)
-                 (not agl--crossed-verbatim-region))
-        (let (state)
+                 (agl--goto-previous-code-line))
+        (let ((crossed agl--crossed-verbatim-region)
+              state)
           (while (> (car (setq state (syntax-ppss (line-beginning-position))))
                     depth)
             (goto-char (nth 1 state))
@@ -537,9 +717,15 @@ the first line of a suite continues nothing."
                  (goto-char (line-beginning-position 2))
                  (let ((column (agl--enclosing-bracket-column)))
                    (and column (cons column nil))))
-                ((not (agl--opens-block-p))
-                 (cons (current-indentation)
-                       (agl--operator-continuation-line-p)))))))))
+                ((or crossed (not (agl--opens-block-p)))
+                 (if (and (agl--operator-continuation-line-p)
+                          (/= (agl--logical-line-start) (line-beginning-position)))
+                     (cons (current-indentation) t)
+                   (cons (if (> depth 0)
+                             ;; Layout is ignored here: align by sight.
+                             (current-indentation)
+                           (agl--logical-line-indentation))
+                         nil)))))))))
 
 (defun agl--operator-continuation-column ()
   "Return the column the current line would continue the one above at, or nil."
@@ -547,11 +733,25 @@ the first line of a suite continues nothing."
     (when base
       (if (cdr base) (car base) (+ (car base) agl-indent-offset)))))
 
+(defun agl--continues-above-p ()
+  "Return non-nil if this line, where it stands, continues the statement above.
+
+It must be indented under that statement, and either follow an operator
+awaiting its operand or open with an operator while no block is open."
+  (let ((column (current-indentation)))
+    (save-excursion
+      (beginning-of-line)
+      (let ((dangling (agl--dangling-above-p)))
+        (and (or dangling (agl--leading-operator-line-p))
+             (agl--goto-previous-code-line)
+             (let ((crossed agl--crossed-verbatim-region))
+               (and (> column (agl--logical-line-indentation))
+                    (or dangling crossed (not (agl--opens-block-p))))))))))
+
 (defun agl--first-word-p (word)
   "Return non-nil when WORD is the current line\='s first whole token."
   (save-excursion
-    (beginning-of-line)
-    (skip-chars-forward " \t")
+    (agl--goto-code-start)
     (and (looking-at-p (regexp-quote word))
          (agl--ident-boundary-after-p (+ (point) (length word))))))
 
@@ -562,8 +762,7 @@ the first line of a suite continues nothing."
 (defun agl--declaration-line-p ()
   "Return non-nil if the current line\='s first token declares a module item."
   (save-excursion
-    (beginning-of-line)
-    (skip-chars-forward " \t")
+    (agl--goto-code-start)
     (and (looking-at agl--declaration-keyword-re)
          (agl--ident-boundary-after-p (match-end 0)))))
 
@@ -576,17 +775,11 @@ the first line of a suite continues nothing."
 
 (defun agl--type-declaration-line-p ()
   "Return non-nil if the current line declares a record, enum, or exception."
-  (and (string-match-p agl--type-declaration-re
-                       (buffer-substring-no-properties
-                        (line-beginning-position) (agl--line-code-end)))
-       t))
+  (and (string-match-p agl--type-declaration-re (agl--line-code)) t))
 
 (defun agl--enum-declaration-line-p ()
   "Return non-nil if the current line declares an enum."
-  (and (string-match-p agl--enum-declaration-re
-                       (buffer-substring-no-properties
-                        (line-beginning-position) (agl--line-code-end)))
-       t))
+  (and (string-match-p agl--enum-declaration-re (agl--line-code)) t))
 
 (defun agl--pipe-owner ()
   "Return `enum\=' or `other\=' for the construct the current `|\=' continues, or nil.
@@ -594,8 +787,10 @@ the first line of a suite continues nothing."
 The owner is the nearest line above that is no deeper than the marker and
 is neither a sibling `|\=' at its column nor the closer of a sibling\='s
 bracket.  Deeper lines are the siblings\=' own fields, and are jumped over
-through their parent.  Siblings share the same owner, so reuse or cache
-that answer for each sibling visited."
+through their parent.  A line at the marker\='s column that declares no enum
+may be an enum\='s first member written without `|\=', so its parent is
+asked too.  Siblings share the same owner, so reuse or cache that answer
+for each sibling visited."
   (agl--memoized
    'pipe-owner
    (lambda ()
@@ -616,7 +811,10 @@ that answer for each sibling visited."
                         (setq owner (cdr hit) more nil)
                       (when agl--scan-cache (push (point) siblings))
                       (setq more (agl--goto-previous-code-line)))))
-                 (t (setq owner (if (agl--enum-declaration-line-p) 'enum 'other))))))
+                 ((agl--enum-declaration-line-p) (setq owner 'enum))
+                 ((let ((parent (and (= indent column) (agl--parent-line))))
+                    (and parent (goto-char parent))))
+                 (t (setq owner 'other)))))
        (dolist (pos siblings)
          (agl--cache-put 'pipe-owner pos owner))
        owner))))
@@ -683,6 +881,15 @@ line, at the column of the first attribute."
                            end (agl--line-code-end)))))) 
         column))))
 
+(defun agl--first-member-column ()
+  "Return the column of this line\='s enum member written without `|\=', or nil."
+  (and (not (agl--pipe-marker-line-p))
+       (save-excursion
+         (let ((parent (agl--parent-line)))
+           (and parent
+                (progn (goto-char parent) (agl--enum-declaration-line-p)))))
+       (current-indentation)))
+
 (defun agl--field-block-column ()
   "Return the column of the field block the current line may open, or nil.
 
@@ -692,7 +899,8 @@ block, which hangs one level under the member rather than under its
 block, and neither does a qualified one (`::Entry\=', `mod::Box[T]\='),
 which references a record declared elsewhere."
   (let ((column (or (agl--enum-member-column)
-                    (and (agl--pending-member-column) (current-indentation))))
+                    (and (agl--pending-member-column) (current-indentation))
+                    (agl--first-member-column)))
         (end (agl--line-code-end)))
     (when column
       (save-excursion
@@ -815,7 +1023,7 @@ at that region header\='s own column."
 
 (defun agl--member-header-line-p ()
   "Return non-nil if this line opens a trait or instance member block."
-  (let ((code (buffer-substring-no-properties (line-beginning-position) (agl--line-code-end))))
+  (let ((code (agl--line-code)))
     (and (string-match-p agl--member-header-re code)
          (not (string-match-p agl--instance-value-re code))
          (agl--opens-block-p))))
@@ -974,7 +1182,7 @@ not."
     (when (agl--goto-previous-code-line)
       (cond
        ((and pipe (agl--pipe-marker-line-p)) (cons (current-indentation) nil))
-       ((agl--opens-block-p) (cons (current-indentation) t))
+       ((agl--opens-block-p) (cons (agl--logical-line-indentation) t))
        (t
         (let ((parent (agl--parent-line)))
           (if (null parent)
@@ -1033,39 +1241,104 @@ price $') is payload content, not a second opener."
   (and (string-match agl--verbatim-block-opener-re code)
        (agl--standalone-token-start-p (+ start (match-beginning 0)))))
 
-(defun agl--block-header-p (code start)
+(defun agl--header-code (start)
+  "Return the code from the statement at START through the current line.
+
+Attributes are left out and brackets are emptied, so only the header\='s own
+words and symbols remain."
+  (save-excursion
+    (let ((last (line-beginning-position))
+          (parts nil))
+      (goto-char start)
+      (agl--goto-code-start)
+      (while (let ((end (agl--line-code-end))
+                   (from (point)))
+               (while (< (point) end)
+                 (let ((close (and (memq (char-after) '(?\( ?\[ ?\{))
+                                   (not (nth 3 (save-excursion (syntax-ppss))))
+                                   (ignore-errors (scan-lists (point) 1 0)))))
+                   (if (not close)
+                       (forward-char 1)
+                     ;; Keep both brackets and drop what they hold.
+                     (push (buffer-substring-no-properties from (1+ (point))) parts)
+                     (goto-char close)
+                     (setq from (1- close)
+                           end (agl--line-code-end)))))
+               (push (buffer-substring-no-properties from (max from (point))) parts)
+               (and (< (line-beginning-position) last)
+                    (zerop (forward-line 1))))
+        (push " " parts)
+        (skip-chars-forward " \t"))
+      (string-trim-right (apply #'concat (nreverse parts))))))
+
+(defun agl--block-header-p (code)
   "Return non-nil when CODE is a declaration or compound-statement header.
 
-CODE and START are as in `agl--block-opener-symbol-p'.  A header owns a
-block only when its body is not written inline on the same line, and
-only when the declaration has a body at all: a bare modifier, a
-`builtin def', an `extern def', a trait's member signature, and a record
-or enum whose members are written inline all own nothing that follows
-them: a member with a body ends in `=' or carries it inline."
+CODE is a statement\='s `agl--header-code'.  A header owns a block only when
+its body is not written inline, and only when the declaration has a body at
+all: a bare modifier, a `builtin def', an `extern def', and a record or
+enum whose members are written inline own nothing that follows them."
   (and (string-match agl--block-header-re code)
-       (agl--ident-boundary-after-p (+ start (match-end 0)))
+       (let ((end (match-end 0)))
+         (or (= end (length code))
+             (memq (aref code end) agl--ident-stop-char-list)))
        (not (string-match-p "=[ \t]*[^ \t]" code))
        (not (string-match-p agl--modifier-only-re code))
        (not (string-match-p agl--body-less-declaration-re code))
-       (not (agl--trait-signature-line-p))
        (or (not (string-match-p agl--type-declaration-re code))
            (string-match-p agl--type-header-re code))))
+
+(defun agl--header-statement-code (start)
+  "Return the `agl--header-code' of the statement at START if it opens a header.
+
+Nil otherwise, without reading the lines of a statement that is none."
+  (and (save-excursion
+         (goto-char start)
+         (string-match-p agl--block-header-re (agl--line-code)))
+       (agl--header-code start)))
+
+(defun agl--introducer-line-p ()
+  "Return non-nil if the current line\='s code ends with a suite introducer."
+  (let* ((start (line-beginning-position))
+         (code (buffer-substring-no-properties start (agl--line-code-end))))
+    (or (agl--block-opener-symbol-p code start)
+        (agl--block-opener-keyword-p code start)
+        (agl--verbatim-opener-p code start))))
+
+(defun agl--opens-suite-p (start)
+  "Return non-nil if only a suite can follow the statement from START to this line.
+
+The line ends with a suite introducer, or the statement is a declaration
+header or a `do\=' with its bound.  An unfinished `if\=', `case\=', `for\=' or
+`while\=' header is not: its condition may go on."
+  (or (agl--introducer-line-p)
+      ;; A loop bound ends its line without being an introducer.
+      (string-match-p "\\_<do[ \t]*\\[.*\\][ \t]*\\'"
+                      (buffer-substring-no-properties
+                       (line-beginning-position) (agl--line-code-end)))
+      (let ((code (agl--header-statement-code start)))
+        (and code
+             (not (string-match-p
+                   (concat "\\`" (regexp-opt '("for" "while" "if" "case")) "\\_>") code))
+             (agl--block-header-p code)))))
 
 (defun agl--opens-block-p ()
   "Return non-nil if the current line opens a nested block.
 
 A line opens a block when its code ends with a suite introducer, or when
-it is a declaration or compound-statement header with no inline body.
-The code text is taken unshortened from the line\='s start, so each
-predicate can map a match back to its buffer position and settle there
-whether the spelling it found is a whole AgL token."
-  (let* ((start (line-beginning-position))
-         (code (buffer-substring-no-properties start (agl--line-code-end))))
-    (and (string-match-p "[^ \t]" code)
-         (or (agl--block-opener-symbol-p code start)
-             (agl--block-opener-keyword-p code start)
-             (agl--verbatim-opener-p code start)
-             (agl--block-header-p code start)))))
+the statement it ends is a declaration or compound-statement header with no
+inline body.  A trait\='s member signature owns nothing: a member with a body
+ends in `=\=' or carries it inline."
+  (and (string-match-p "[^ \t]" (buffer-substring-no-properties
+                                 (line-beginning-position) (agl--line-code-end)))
+       (or (agl--introducer-line-p)
+           (let* ((start (agl--logical-line-start))
+                  (code (agl--header-statement-code start)))
+             (and code
+                  (agl--block-header-p code)
+                  (not (save-excursion
+                         (goto-char start)
+                         (agl--trait-signature-line-p))))))))
 
 (defun agl--carried-over-indent ()
   "Return the column carried over from the line above the current one.
@@ -1079,9 +1352,17 @@ the opener\='s level rather than nesting under it."
     (beginning-of-line)
     (cond
      ((agl--pending-member-column))
-     ((not (agl--goto-previous-code-line)) 0)
+     ((not (save-excursion (agl--goto-previous-code-line))) 0)
      (t
-      (let ((previous (agl--logical-line-indentation)))
+      (let* ((operator (agl--leading-operator-line-p))
+             (previous (progn
+                         (agl--goto-previous-code-line)
+                         (if (and operator
+                                  (agl--leading-operator-line-p)
+                                  (/= (agl--logical-line-start) (line-beginning-position)))
+                             ;; Operator lines align under one another.
+                             (current-indentation)
+                           (agl--logical-line-indentation)))))
         (cond (agl--crossed-verbatim-region previous)
               ((agl--field-block-column))
               ((agl--opens-block-p) (+ previous agl-indent-offset))
@@ -1095,6 +1376,10 @@ the opener\='s level rather than nesting under it."
       (cond
        ;; Inside a bracket the logical line continues.
        ((agl--enclosing-bracket-column))
+       ;; An operand owed to the line above comes before what its spelling says.
+       ((agl--dangling-above-p)
+        (agl--goto-previous-code-line)
+        (+ (agl--logical-line-indentation) agl-indent-offset))
        ;; A scope closer aligns with the region header it closes.
        ((agl--scope-closer-line-p) (agl--scope-closer-indent))
        ;; A branch marker aligns with the construct it continues.
@@ -1124,7 +1409,9 @@ levels cannot be derived arithmetically from it."
   "Return the column a suite body would take under the trait member above, or nil."
   (save-excursion
     (beginning-of-line)
-    (when (and (agl--goto-previous-code-line) (agl--trait-signature-line-p))
+    (when (and (agl--goto-previous-code-line)
+               (progn (goto-char (agl--logical-line-start))
+                      (agl--trait-signature-line-p)))
       (+ (current-indentation) agl-indent-offset))))
 
 (defun agl--indent-levels ()
@@ -1153,21 +1440,23 @@ A line may sit at any enclosing level (`agl--indent-levels\='), and a line
 that starts a nested body may sit at any column deeper than that body\='s
 header: the first line is what chooses the level, so re-indenting it to
 the one computed target would rewrite well-formatted source.  That holds
-for a block body, for an enum member\='s field block, and equally for a
+for a block body, for an enum member\='s field block, for a line continuing
+the statement above (`agl--continues-above-p\='), and equally for a
 `|\=' branch, whose markers commonly align under an inline first marker
 \(`if | a => x\=').  The terminators `else\=', `catch\=', `finally\=',
 `until\=', `done\=' and `end\=' continue or close the construct itself
 rather than opening a body, so they stay subject to the levels above."
   (let ((column (current-indentation)))
     (or (memq column (agl--indent-levels))
-        (let ((base (agl--operator-continuation-base)))
-          (and base (> column (car base))))
+        (agl--continues-above-p)
         (save-excursion
           (beginning-of-line)
           (and (agl--goto-previous-code-line)
                (not agl--crossed-verbatim-region)
-               (or (and (> column (current-indentation))
-                        (or (agl--opens-block-p) (agl--field-block-column)))
+               (or (and (> column (agl--logical-line-indentation))
+                        (or (agl--opens-block-p) (agl--field-block-column)
+                            (string-match-p agl--inline-bare-member-re
+                                            (agl--line-code))))
                    (let ((start (agl--logical-line-start)))
                      (unless (= start (line-beginning-position))
                        (goto-char start)
