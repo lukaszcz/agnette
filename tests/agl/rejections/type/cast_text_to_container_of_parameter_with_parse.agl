@@ -1,0 +1,5 @@
+# `Parse[T]` reads `T` itself only, not types built from it.
+def read[T]{Parse[T]}(s: text) -> array[T] = s as array[T]
+
+program def main() -> unit =
+  let _ = read::[int]("[1]")

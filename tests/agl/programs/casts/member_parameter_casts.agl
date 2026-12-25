@@ -1,10 +1,15 @@
 # A trait member casts its own type parameter by the actual types.
 trait Reader[A]
   def read[B](self, value: B) -> Option[int]
+  def load[B]{Parse[B]}(self, source: text, like: B) -> Option[B]
 
 instance Reader[bool]
   def read[B](self, value: B) = value as? int
+  def load[B]{Parse[B]}(self, source: text, like: B) = source as? B
 
 program def main() -> unit =
   print(Reader::read(true, 1))
   print(Reader::read(true, "one"))
+  print(Reader::load(true, "7", 0))
+  print(Reader::load(true, "seven", 0))
+  print(Reader::load(true, "seven", "like"))

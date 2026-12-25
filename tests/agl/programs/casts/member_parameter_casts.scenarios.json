@@ -3,7 +3,7 @@
     {
       "name": "member_parameter_casts",
       "expect": {
-        "stdout": "Option::Some(value = 1)\nOption::None\n"
+        "stdout": "Option::Some(value = 1)\nOption::None\nOption::Some(value = 7)\nOption::None\nOption::Some(value = \"seven\")\n"
       }
     }
   ]
