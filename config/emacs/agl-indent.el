@@ -487,10 +487,6 @@ symbolic continuations `=\=', `->\=' and `=>\=' are not counted."
              (not (member (buffer-substring-no-properties start (point))
                           '("$" "|" "=" "->" "=>")))))))))
 
-(defun agl--after-and-or-p (limit)
-  "Return non-nil if `and\=' or `or\=' ends just before point, after LIMIT."
-  (looking-back "\\_<\\(?:and\\|or\\)[ \t]*" limit))
-
 (defun agl--line-dangles-p ()
   "Return non-nil if the current line ends with an operator awaiting its operand.
 
@@ -517,17 +513,18 @@ operator character may end a name."
          (and (> (point) bol)
               (not (memq before '(?\( ?\[ ?\{ ?,)))
               (not (agl--operator-name-char-p before))
-              (not (agl--after-and-or-p bol))
-              (not (and (looking-back "\\_<not[ \t]*" bol)
-                        (save-restriction
-                          (narrow-to-region bol (point))
-                          (agl--line-dangles-p))))))
+              (not (looking-back "\\_<print[ \t]+not" bol))
+              (not (save-restriction
+                     (narrow-to-region bol (point))
+                     (agl--line-dangles-p)))))
         ;; The prefix `not\=' is a name after an operand or another `not\='.
         ((string= token "not")
          (or (= (point) bol)
              (agl--operator-name-char-p before)
              (memq before '(?\( ?\[ ?\{ ?,))
-             (agl--after-and-or-p bol)))
+             (save-restriction
+               (narrow-to-region bol (point))
+               (agl--line-dangles-p))))
         ((string-suffix-p "." token) (> (length token) 1))
         (t
          (and (not (member token '("$" "|" "=" "=>" ":=")))

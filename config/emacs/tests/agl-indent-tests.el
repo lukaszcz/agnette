@@ -58,8 +58,8 @@ level under a deeper body."
   (dolist (word '("to" "and" "or" "in" "with"))
     (let ((text (format "def f(%s: bool) =\n  let a = not %s\na\n" word word)))
       (should (= (agl-ind--indent-of text 3) 2))))
-  (should (= (agl-ind--indent-of "  let a = not not to\na\n" 2) 4))
-  (should (= (agl-ind--indent-of "  print not to\na\n" 2) 4)))
+  (dolist (expr '("let a = not not to" "print not to" "let value = 1 as to"))
+    (should (= (agl-ind--indent-of (concat "  " expr "\na\n") 2) 2))))
 
 (ert-deftest agl-ind-unfinished-headers-do-not-rebuild-header ()
   (dolist (keyword '("while" "for" "if" "case"))
