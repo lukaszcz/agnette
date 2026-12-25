@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "known_alias_with_unknown_receiver_argument",
+      "expect": {
+        "stdout": "[]\n[]\n[]\n"
+      }
+    }
+  ]
+}

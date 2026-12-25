@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import (
     AliasRef,
+    InferenceVarType,
     TraitType,
     Type,
     TypeVarType,
@@ -252,5 +253,24 @@ def head_covers_receiver(
     """
     template = head.type_args[0]
     if unknowns:
-        return types_can_unify(template, receiver, left_params=parameters)
+        return types_can_unify(template, receiver, left_params=parameters) and _known_aliases_match(
+            template, receiver, parameters
+        )
     return _match((template,), (receiver,), parameters) is not None
+
+
+def _known_aliases_match(pattern: Type, actual: Type, parameters: Collection[str]) -> bool:
+    """Prune incompatible known aliases while leaving unknown subtrees open."""
+    if isinstance(actual, InferenceVarType) or (
+        isinstance(pattern, TypeVarType) and pattern.name in parameters
+    ):
+        return True
+    if len(pattern.aliases) > len(actual.aliases):
+        return False
+    for written, met in zip(reversed(pattern.aliases), reversed(actual.aliases)):
+        if alias_declaration(written) != alias_declaration(met) or not all(
+            _known_aliases_match(a, b, parameters) for a, b in zip(written.type_args, met.type_args)
+        ):
+            return False
+    pairs = child_pairs(pattern, actual)
+    return pairs is not None and all(_known_aliases_match(a, b, parameters) for a, b in pairs)

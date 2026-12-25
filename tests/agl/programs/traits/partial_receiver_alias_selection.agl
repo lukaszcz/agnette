@@ -1,0 +1,30 @@
+type Name = text
+type Ref = text
+type Child = Name
+
+record Box[A, B]
+  name: A
+  values: array[B]
+
+trait Named[A]
+  def choose(self) -> A
+
+trait Referenced[A]
+  def choose(self) -> A
+
+instance[T] Named[Box[Name, T]]
+  def choose(self) = self
+
+instance[T] Referenced[Box[Ref, T]]
+  def choose(self) = self
+
+program def main() -> unit =
+  let name: Name = "name"
+  let ref: Ref = "ref"
+  let child: Child = "child"
+  let first: Box[Name, int] = Box(name = name, values = []).choose()
+  let second: Box[Ref, int] = Box(name = ref, values = []).choose()
+  let third: Box[Child, int] = Box(name = child, values = []).choose()
+  print(first.values)
+  print(second.values)
+  print(third.values)
