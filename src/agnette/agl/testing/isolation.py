@@ -86,7 +86,7 @@ def show_isolated(
 ) -> tuple[tuple[str | None, ...], tuple[Diagnostic, ...]]:
     """Show *count* values in forked processes: their texts, and the set-up diagnostics.
 
-    One process shows the values in order within *timeout* seconds. If it ends or runs
+    One process shows the values in order, each within *timeout* seconds. If it ends or runs
     out of time, the current value gets ``None`` and a new process takes the values left.
     ``None`` also stands for every value left when setting up does not finish. The process
     must be single-threaded.
@@ -106,9 +106,20 @@ def show_isolated(
                 with report.open("rb") as records:
                     child = partial(_supervise_show, open_show, len(texts), count, tree, report)
                     info = host.fork(child, ())
-                    host.settle_any([info.id], time.monotonic() + timeout)
+                    deadline = time.monotonic() + timeout
+                    seen = -1
+                    while True:
+                        settled = host.settle_any([info.id], min(deadline, time.monotonic() + 0.02))
+                        records.seek(0)
+                        diagnostics_record, shown = _read_records(records, count - len(texts))
+                        now = time.monotonic()
+                        if settled is not None or now >= deadline:
+                            break
+                        progress = len(shown) if diagnostics_record is not None else -1
+                        if progress > seen:
+                            seen = progress
+                            deadline = now + timeout
                     # Read before terminating: what a terminated process still shows is no result.
-                    diagnostics_record, shown = _read_records(records, count - len(texts))
                     host.terminate(info.id)
                 if diagnostics_record is None:
                     break

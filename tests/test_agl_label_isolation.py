@@ -3,6 +3,7 @@
 import os
 import pickle
 import shutil
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -55,6 +56,24 @@ def _invalid_label_report_is_ignored(tmp_path: Path, report: str) -> None:
 
     texts, diagnostics = show_isolated(open_show, 1, 1)
     assert texts == (None,)
+    assert not diagnostics
+
+
+def test_each_label_gets_its_own_timeout(tmp_path: Path) -> None:
+    run_callable(_each_label_gets_its_own_timeout, tmp_path)
+
+
+def _each_label_gets_its_own_timeout(tmp_path: Path) -> None:
+    @contextmanager
+    def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
+        def show(index: int) -> str:
+            time.sleep(0.15)
+            return str(index)
+
+        yield [], show
+
+    texts, diagnostics = show_isolated(open_show, 4, 0.35)
+    assert texts == ("0", "1", "2", "3")
     assert not diagnostics
 
 
