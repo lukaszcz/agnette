@@ -1213,6 +1213,25 @@ def test_a_process_has_finished_though_a_descendant_holds_its_pipe(
     assert result == [0, ["E", None, signal.SIGKILL] if killed else ["D", "done"]]
 
 
+def _settle_after_early_eof(workdir: Path) -> list[object]:
+    def child() -> bytes:
+        os.closerange(3, 256)
+        time.sleep(2)
+        return b""
+
+    with _host() as host:
+        info = host.fork(child, ())
+        start = time.monotonic()
+        result = host.settle_any([info.id], start + 0.1)
+        elapsed = time.monotonic() - start
+        return [result, elapsed < 1]
+
+
+def test_deadline_is_respected_after_pipe_eof(tmp_path: Path) -> None:
+    result = run_callable(_settle_after_early_eof, tmp_path, timeout=RUN_TIMEOUT).value
+    assert result == [None, True]
+
+
 def _settle_any_deadlines(workdir: Path) -> dict[str, Any]:
     gate = _Gate()
     with _host() as host:

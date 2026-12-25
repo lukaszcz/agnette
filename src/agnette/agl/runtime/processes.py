@@ -933,11 +933,7 @@ class ProcessHost:
         if done():
             return
         with signal_wakeup() as wakeup:
-            for entry in list(self._unfinished.values()):
-                if entry.fd < 0:
-                    # At EOF, but an interrupt cut its reaping short.
-                    self._reap(entry, wakeup.unheld)
-            running = {entry.fd: entry for entry in self._unfinished.values()}
+            running = {entry.fd: entry for entry in self._unfinished.values() if entry.fd >= 0}
             poller = select.poll()
             for fd in running:
                 poller.register(fd, select.POLLIN)
@@ -957,17 +953,20 @@ class ProcessHost:
                         wakeup.poll(poller, recheck if deadline is None else min(deadline, recheck))
                         or []
                     )
-                finished = [fd for fd in ready if not _read_chunk(running[fd])]
-                if not ready:
-                    finished = [fd for fd, entry in running.items() if _has_exited(entry.pid)]
-                    if expired and not finished:
-                        break
-                    for fd in finished:
-                        _drain(running[fd])
-                for fd in finished:
-                    entry = running.pop(fd)
-                    poller.unregister(fd)
+                for fd in ready:
+                    if not _read_chunk(running[fd]):
+                        entry = running.pop(fd)
+                        poller.unregister(fd)
+                        _close_pipe(entry)
+                finished = [entry for entry in self._unfinished.values() if _has_exited(entry.pid)]
+                for entry in finished:
+                    if entry.fd >= 0:
+                        _drain(entry)
+                        poller.unregister(entry.fd)
+                        del running[entry.fd]
                     self._reap(entry, wakeup.unheld)
+                if expired and not finished:
+                    break
 
     def _reap(
         self, entry: _Entry, unheld: Callable[[Callable[[], None]], None] = lambda wait: wait()
