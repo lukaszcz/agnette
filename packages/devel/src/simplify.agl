@@ -153,7 +153,7 @@ def simplify[V]{Agentic[V]}(
   log::info-heading("Reviewing")
   let reviews = parallel::map(jobs, review-agent.find-cleanups(scope, ?, focus), all-aspects.select(aspects.contains))
   for review in reviews do
-    log::info("%{review.aspect}: %{review.findings.size()} findings")
+    log::info-heading("%{review.aspect}: %{review.findings.size()} findings")
     for finding in review.findings do
       log::info(finding as json)
   if reviews.all(.findings.is-empty()) =>
