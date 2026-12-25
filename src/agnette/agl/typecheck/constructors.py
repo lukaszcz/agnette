@@ -16,6 +16,7 @@ from weakref import proxy
 from agnette.agl.diagnostics import type_name_not_a_value, wrong_type_argument_count
 from agnette.agl.scope.symbols import ConstructorRef
 from agnette.agl.semantics.traits import ConstraintSpec
+from agnette.agl.semantics.type_table import has_widening_sources
 from agnette.agl.semantics.types import (
     EnumType,
     ExceptionType,
@@ -25,6 +26,7 @@ from agnette.agl.semantics.types import (
     Type,
     TypeTemplate,
     TypeVarType,
+    contains_inference_var,
     drop_aliases_mentioning,
     significant_type_vars,
     substitute,
@@ -300,6 +302,7 @@ class ConstructorCheckCtx(Protocol):
         role: ConstraintRole,
         subject: str,
         error_subject: str,
+        widens_to: Type | None = None,
     ) -> Type: ...
 
     def _constrain_polymorphic_argument(
@@ -603,6 +606,8 @@ class ConstructorChecker:
             context_desc=f"constructor '{owner_name}'",
         )
 
+        # The fields the context fixes to a type that other types widen to.
+        widened: Mapping[str, Type] = {}
         if node_type_args:
             subst = {
                 type_param: self._ctx._env.resolve_type_expr(
@@ -628,10 +633,11 @@ class ConstructorChecker:
                     expected,
                     engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject=owner_name),
                 )
-                instantiated = replace(
-                    instantiated,
-                    field_templates=tuple(map(engine.zonk, instantiated.field_templates)),
-                )
+                widened = {
+                    name: target
+                    for name, template in zip(sig.field_names, instantiated.field_templates)
+                    if (target := self._widening_target(template)) is not None
+                }
             for type_param in type_params:
                 engine.require_solved(
                     variables[type_param],
@@ -681,6 +687,7 @@ class ConstructorChecker:
                             role=ConstraintRole.CONSTRUCTOR_FIELD,
                             subject=field_name,
                             error_subject=f"constructor '{owner_name}'",
+                            widens_to=widened.get(field_name),
                         )
                 elif isinstance(bound_expr, Placeholder) or hole_indices:
                     raise AglTypeError(
@@ -731,6 +738,15 @@ class ConstructorChecker:
     def _inference_engine(self) -> InferenceEngine:
         """Return the active shared solver for a generic constructor occurrence."""
         return self._ctx._active_inference_engine()
+
+    def _widening_target(self, field_type: Type) -> Type | None:
+        """The type the context fixed *field_type* to, if other types widen to it."""
+        engine = self._inference_engine()
+        fixed = engine.zonk(engine.expectation(field_type, keep_params=False))
+        if contains_inference_var(field_type) and not contains_inference_var(fixed):
+            if has_widening_sources(self._ctx._env.type_table, fixed):
+                return fixed
+        return None
 
     # --- Constructor call helpers ---
 

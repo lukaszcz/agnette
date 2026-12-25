@@ -3795,6 +3795,7 @@ class _Checker:
         role: ConstraintRole,
         subject: str,
         error_subject: str,
+        widens_to: Type | None = None,
         named: bool = True,
     ) -> Type:
         """Check ``arg_expr`` against ``slot_type`` and register the right constraint.
@@ -3805,9 +3806,18 @@ class _Checker:
 
         A candidate pass leaves a flexible argument of a constructor field unconstrained
         when other types widen to the field's concrete type, as :meth:`_assert_assignable`
-        does.
+        does. A value widening to *widens_to*, the type the context fixes a flexible slot
+        to, flows into the slot as that type.
         """
         flexible = contains_inference_var(slot_type)
+        if widens_to is not None:
+            argument_type = self._check_expr(arg_expr, expected=widens_to)
+            if argument_type != widens_to:
+                self._assert_assignable_from(argument_type, widens_to, arg_expr.span, arg_expr)
+                engine = self._active_inference_engine()
+                origin = engine.origin(arg_expr.span, role=role, subject=subject, named=named)
+                engine.unify(widens_to, slot_type, origin)
+                return argument_type
         hint = (
             self._active_inference_engine().expectation(
                 slot_type, keep_params=self._reads_parameter_types(arg_expr)
@@ -3815,7 +3825,8 @@ class _Checker:
             if flexible
             else slot_type
         )
-        argument_type = self._check_expr(arg_expr, expected=hint)
+        if widens_to is None:
+            argument_type = self._check_expr(arg_expr, expected=hint)
         # The unsolved form links the slot to the variables of an inner call, so that raising
         # or restating its solution reaches the call.
         if flexible and self._inference_region is not None:
@@ -7924,7 +7935,6 @@ class _Checker:
                 right,
                 engine.origin(span, role=ConstraintRole.LITERAL_ELEMENT, subject=subject),
                 allow_widening=False,
-                joining=True,
             )
         except InferenceError as exc:
             raise self._common_type_error(
