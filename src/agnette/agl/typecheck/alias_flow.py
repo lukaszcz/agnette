@@ -456,9 +456,14 @@ class AliasFlow:
         """*typ* with every variable replaced by its solution and alias chains."""
         return self._read_type(typ, frozenset())
 
-    def expectation(self, typ: Type, fresh: Callable[[], Type], *, keep_params: bool) -> Type:
-        """:meth:`read`, hiding the chains the values of a region decide."""
-        return self._read_type(typ, frozenset(), _Hidden(fresh, keep_params))
+    def expectation(
+        self, typ: Type, fresh: Callable[[], Type], *, keep_params: bool, exact_only: bool
+    ) -> Type:
+        """:meth:`read`, hiding the chains the values of a region decide.
+
+        With *exact_only*, only those beneath type arguments that are exact.
+        """
+        return self._read_type(typ, frozenset(), _Hidden(fresh, keep_params, not exact_only))
 
     def forget(self) -> None:
         """Drop what was read before structural unification moved on."""
@@ -472,7 +477,7 @@ class AliasFlow:
         if isinstance(typ, InferenceVarType):
             variable = with_aliases(typ, ())
             read = self._read_place(variable, self._variables.get(variable), owners, hidden)
-            if hidden is not None:
+            if hidden is not None and hidden.hides:
                 # A value only has to convert to what the occurrence strips.
                 # An unsolved slot as hint would take what the value is built from.
                 return hidden.fresh() if read == variable else read
@@ -532,6 +537,7 @@ class AliasFlow:
             chain = self._read_chain(chain, inside)
         if (
             hidden is not None
+            and hidden.hides
             and place is not None
             and place.chain is not None
             and not place.written
@@ -581,9 +587,12 @@ class AliasFlow:
 class _Hidden:
     fresh: Callable[[], Type]
     keep_params: bool
+    hides: bool
 
     def below(self, node: Type, index: int) -> _Hidden | None:
         """The hiding for child *index* of *node*: a kept parameter of a function has none."""
         if self.keep_params and isinstance(node, FunctionType) and index < len(node.params):
             return None
+        if not self.hides and exact_arguments(node):
+            return replace(self, hides=True)
         return self

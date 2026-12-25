@@ -201,6 +201,8 @@ class InferenceEngine:
         # Until a constraint carries an alias, they are only logged.
         self._aliases: AliasFlow | None = None
         self._log: list[tuple[Constraint, bool]] = []
+        # Whether any constraint has carried an alias.
+        self._met_alias = False
 
     def origin(
         self,
@@ -278,12 +280,14 @@ class InferenceEngine:
         or loses its aliases where another type widens to it. With *keep_params*, a
         function's parameters stay, for a lambda to read them.
         """
-        # A trait argument states its type, so a value read from it must not take a collected one.
-        if self._aliases is None and not (
-            has_aliases(slot) or _has_exact_arguments(self.structure(slot))
-        ):
+        seen = self._met_alias or has_aliases(slot)
+        # A trait argument states its type, so a value read from it must not take a collected
+        # one, even before the region has met an alias.
+        if not seen and not _has_exact_arguments(self.structure(slot)):
             return slot
-        return self._activate().expectation(slot, self.fresh, keep_params=keep_params)
+        return self._activate().expectation(
+            slot, self.fresh, keep_params=keep_params, exact_only=not seen
+        )
 
     def _relate(
         self, value: Type, slot: Type, origin: ConstraintOrigin, *, fill: bool = False
@@ -291,7 +295,8 @@ class InferenceEngine:
         """Let the alias chains of *value* flow into *slot*."""
         constraint = Constraint(value, slot, origin, fill)
         pin = origin.role in _PINNING_ROLES
-        if self._aliases is None and not (has_aliases(value) or has_aliases(slot)):
+        self._met_alias = self._met_alias or has_aliases(value) or has_aliases(slot)
+        if self._aliases is None and not self._met_alias:
             self._log.append((constraint, pin))
         else:
             self._flow(self._activate(), constraint, pin=pin)
