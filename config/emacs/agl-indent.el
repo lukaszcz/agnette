@@ -744,7 +744,7 @@ first line of a suite continues nothing."
                  (goto-char (line-beginning-position 2))
                  (let ((column (agl--enclosing-bracket-column)))
                    (and column (cons column nil))))
-                ((or crossed (not (agl--opens-block-p)))
+                ((or crossed (not (agl--opens-suite-p (agl--logical-line-start))))
                  (if (and (agl--operator-continuation-line-p)
                           (/= (agl--logical-line-start) (line-beginning-position)))
                      (cons (current-indentation) t)
@@ -773,7 +773,8 @@ awaiting its operand or open with an operator while no block is open."
              (agl--goto-previous-code-line)
              (let ((crossed agl--crossed-verbatim-region))
                (and (> column (agl--logical-line-indentation))
-                    (or dangling crossed (not (agl--opens-block-p))))))))))
+                    (or dangling crossed
+                        (not (agl--opens-suite-p (agl--logical-line-start)))))))))))
 
 (defun agl--first-word-p (word)
   "Return non-nil when WORD is the current line\='s first whole token."
@@ -1398,7 +1399,10 @@ the opener\='s level rather than nesting under it."
                     (not (agl--attribute-line-p)))
                previous)
               ((agl--field-block-column))
-              ((agl--opens-block-p) (+ previous agl-indent-offset))
+              ((and (or (not operator)
+                        (agl--opens-suite-p (agl--logical-line-start)))
+                    (agl--opens-block-p))
+               (+ previous agl-indent-offset))
               (t previous)))))))
 
 (defun agl-calculate-indent ()
