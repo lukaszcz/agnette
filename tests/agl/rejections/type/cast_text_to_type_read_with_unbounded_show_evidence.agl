@@ -1,0 +1,21 @@
+# The `Parse` a cast reads with may take a `Show` that no finite plan renders.
+record Oth[T]
+  item: T
+
+type same[T] = T
+
+record Grown[A]
+  t: Oth[A]
+  n: Option[Grown[same[A]]]
+
+instance[T]{Complete[T]} Show[Oth[T]]
+  def show(self) = "o"
+
+record Wrap[T]
+  n: int
+
+instance[T]{Show[T]} Parse[Wrap[T]]
+  def parse(source, origin) = Wrap(n = 1)
+
+program def main() -> unit =
+  let v = "x" as Wrap[Grown[int]]

@@ -1666,6 +1666,7 @@
   "tests/agl/rejections/type/cast_text_to_container_with_unmet_instance.agl": "25fc74d4baf1fa82eaefd2f1a578e87925f4bb303eb9842100b7cbe019dc6550",
   "tests/agl/rejections/type/cast_text_to_growing_type_needing_unbounded_instances.agl": "44190e686dc306232a09eac68965d090e533bdc1abbcdc87403666eccea4a3b6",
   "tests/agl/rejections/type/cast_text_to_parameter_without_parse.agl": "6ff26e8368a1f1d9f3cfa0067965b9bcbac59c127b35c8db3f1ecbd09cbf7f32",
+  "tests/agl/rejections/type/cast_text_to_type_read_with_unbounded_show_evidence.agl": "54727fb8341c707d8e6e0689c8efaa0dcfeb0d521c13bb1e3681c9567446d48c",
   "tests/agl/rejections/type/cast_text_to_unit.agl": "957a6d5c41a389d74ffe7e95cec27fe016cfb1269a3b58b6cb4e68d8c80d1e24",
   "tests/agl/rejections/type/cast_text_to_unit_test.agl": "53dcb16c241c2ce95c7f7923e43490c2b78a382dccffcb974b63d19f6517f3d7",
   "tests/agl/rejections/type/cast_text_unmet_parse_context.agl": "1dae4a0b10e25ce9a514f9151c0aa313be7b0e79f6a7dd8eb45055e05be81b5a",
