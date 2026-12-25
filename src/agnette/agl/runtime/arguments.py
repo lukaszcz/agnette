@@ -441,7 +441,7 @@ def _decode_data(
         if not trusted and not was_accepted(decoder.json_schema, wire):
             validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(wire))
             if validation_errors:
-                # On the failure path only: the codec's JSON-recovery dependency is costly to import.
+                # The codec's JSON-recovery dependency is costly to import.
                 from agnette.agl.runtime.codec import classify_violations, violations_summary
 
                 raise ValueError(
