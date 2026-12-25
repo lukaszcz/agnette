@@ -2146,6 +2146,7 @@ class ReplSession:
         implied: "Mapping[int, tuple[ImpliedEv, ...]] | None" = None,
         quote_strings: bool = True,
         interp: "IrInterpreter | None" = None,
+        entry_trace: "TraceStore | None" = None,
     ) -> str | None:
         """The text of *value*, of static type *value_type*, under the ``Show`` instances.
 
@@ -2232,6 +2233,8 @@ class ReplSession:
             if trace is not None:
                 trace.run_end(ok=rendered)
                 self._entry_pipeline._persist_interpreter_settings(rendering_interp, trace)
+            elif entry_trace is not None:
+                self._entry_pipeline._persist_interpreter_settings(rendering_interp, entry_trace)
 
     def _rendering_interpreter(
         self,

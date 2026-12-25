@@ -1108,6 +1108,8 @@ class EntryPipeline:
         quote_strings = self._ctx._quote_strings_for_entry(orig_program)
         from agnette.agl.repl.render import should_echo
 
+        # Commit entry writes before echo, which may need a fresh interpreter.
+        self._persist_interpreter_settings(interp, trace)
         echo, echo_unit = self._ctx._entry_echo
         shown = None
         if (
@@ -1122,11 +1124,9 @@ class EntryPipeline:
                 implied=checked_program.implied_constraints,
                 quote_strings=quote_strings,
                 interp=interp,
+                entry_trace=trace,
             )
         trace.run_end(ok=True)
-        # Setting writes are ordinary non-transactional mutations: persist all
-        # effects that completed, on success or before a later runtime failure.
-        self._persist_interpreter_settings(interp, trace)
         return EntryResult(
             kind=kind,
             name=name,

@@ -1,6 +1,7 @@
 """REPL echo controls evaluation of custom Show instances."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -68,3 +69,29 @@ def test_show_persists_binding_and_engine_setting_writes(
 
     assert session.eval_entry("count").value == IntValue(1)
     assert session.eval_entry("std/config::strict-json").value == BoolValue(True)
+
+
+def test_echo_with_fresh_interpreter_preserves_entry_and_show_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = open_session(cwd=tmp_path)
+    for entry in (
+        "import std/config",
+        "record Tag\n  label: text",
+        "instance Show[Tag]\n  def show(self) =\n    std/config::debug := true\n"
+        "    self.label ++ show(std/config::strict-json)",
+    ):
+        assert session.eval_entry(entry).ok
+
+    original = session.shown_value
+
+    def fresh_show(*args: Any, **kwargs: Any) -> str | None:
+        kwargs["interp"] = None
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(session, "shown_value", fresh_show)
+    result = session.eval_entry('std/config::strict-json := true\nTag("value")')
+    assert result.ok
+    assert result.shown == "valuetrue"
+    assert session.eval_entry("std/config::strict-json").value == BoolValue(True)
+    assert session.eval_entry("std/config::debug").value == BoolValue(True)
