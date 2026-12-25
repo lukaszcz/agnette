@@ -1872,7 +1872,9 @@ class _Checker:
                         signature = self._env.member_signature(registered)
                         own = signature.type_params[len(declared.type_params) :]
                         if own:
-                            self.member_needs[registered.decl_node_id] = member_implied(own)
+                            self.member_needs[registered.decl_node_id] = member_implied(
+                                own, signature.constraints, self._env.type_table
+                            )
                         self._check_funcdef_body(node, signature)
             return UnitType()
         if isinstance(item, BuiltinVarDecl):

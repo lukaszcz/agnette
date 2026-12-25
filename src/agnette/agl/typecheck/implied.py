@@ -14,7 +14,7 @@ occurrence's evidence, once.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -201,7 +201,10 @@ class _Fixpoint:
 
     def _require(self, use: _Use, need: ImpliedEv) -> None:
         """Visit what the callee's *need* at *use* asks for."""
-        request = implied_request(need, use.type_args, use.module.type_table, use.givens)
+        try:
+            request = implied_request(need, use.type_args, use.module.type_table, use.givens)
+        except UnreadableType:
+            return  # Building the occurrence's evidence reports it.
         self.visit(use.module, Recorded(request, use.givens, use.caller))
 
     def run(self) -> None:
@@ -223,7 +226,8 @@ class _Fixpoint:
                     continue
                 self._visited.add(key)
             table = module.type_table
-            for need in leaf_needs(request, table, givens):
+            sites, reads = _component_uses(request, table, givens)
+            for need in (*leaf_needs(request, table, givens), *reads):
                 if need.type_var in caller.type_params and need not in caller.needs:
                     caller.needs[need] = None
                     for use in self._uses.get(caller.decl, ()):
@@ -232,7 +236,7 @@ class _Fixpoint:
             instance = None
             if isinstance(request, TraitRequest):
                 parts, instance = goal_parts(request.solved, table)
-            for site in _component_sites(request, table, givens):
+            for site in sites:
                 self.use(module, site.instance.decl_node_id, dict(site.type_args), caller, givens)
                 parts += tuple(part for part in site.context if takes_evidence(part[0], table))
             if isinstance(request, TraitRequest | ReadingRequest):
@@ -243,24 +247,27 @@ class _Fixpoint:
                     self.use(module, decl, dict(instance.type_args), caller, givens)
 
 
-def _component_sites(request: Request, table: TypeTable, givens: Givens) -> Sequence[InstanceUse]:
-    """The instance uses that the values within *request*'s type reach, whose evidence its
-    caller builds: those of a ``Parse`` value's reading or a derived ``Show``'s plan.
+def _component_uses(
+    request: Request, table: TypeTable, givens: Givens
+) -> tuple[Sequence[InstanceUse], Collection[ImpliedEv]]:
+    """What the values within *request*'s type ask of its caller: the instance uses they
+    reach, whose evidence it builds, and the hidden entries they read; those of a ``Parse``
+    value's reading or a derived ``Show``'s plan.
     """
     if isinstance(request, TermRequest):
-        return ()
+        return (), ()
     if isinstance(request, ReadingRequest):
         # Only type variables give the caller needs.
-        return reading_sites(request, table, givens) if type_var_leaves(request.type) else ()
+        return reading_sites(request, table, givens) if type_var_leaves(request.type) else ((), ())
     typ = request.goal.type_args[0]
     if request.solved.given is not None or not type_var_leaves(typ):
-        return ()
+        return (), ()
     kind = table.builtin_trait_kind(request.goal)
     if kind is BuiltinTrait.PARSE:
         return reading_sites(request, table, givens)
     if kind is not BuiltinTrait.SHOW or request.solved.instance is not None:
-        return ()
-    return show_sites(typ, table) if analyze_show(typ, table).custom else ()
+        return (), ()
+    return (show_sites(typ, table) if analyze_show(typ, table).custom else ()), ()
 
 
 def complete_implied(

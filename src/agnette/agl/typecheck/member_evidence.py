@@ -43,7 +43,9 @@ def deferred_member_evidence(checked: CheckedModule) -> dict[int, frozenset[int]
             own = frozenset(
                 (
                     *evidence_entries(scheme.constraints, checked.type_env.type_table, base=base),
-                    *member_implied(scheme.type_params),
+                    *member_implied(
+                        scheme.type_params, scheme.constraints, checked.type_env.type_table
+                    ),
                 )
             )
             core, explicit = peel_applications(arg)

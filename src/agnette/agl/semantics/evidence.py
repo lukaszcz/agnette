@@ -72,6 +72,9 @@ from agnette.agl.semantics.traits import (
     Solved,
     SuperStep,
     Unsolved,
+    given_oracle,
+    givens_of,
+    implied_for,
     matches_goal,
     solve_goal,
     type_var_leaves,
@@ -284,7 +287,7 @@ class ParseDefinitionEv:
     type: Type
     node: ParseNode | None = None
     refs: tuple[Type, ...] = ()
-    value: GivenEv | ParseEntryEv | None = None
+    value: GivenEv | ImpliedEv | ParseEntryEv | None = None
     decodable: GivenEv | DecodableEv | None = None
 
     def _key(self) -> tuple[object, ...]:
@@ -414,16 +417,19 @@ def term_operands(term: EvidenceTerm) -> tuple[EvidenceTerm, ...]:
             return ()
 
 
-def member_implied(own_type_params: Sequence[str]) -> tuple[ImpliedEv, ...]:
-    """The hidden entries of a trait member with *own_type_params*.
+def member_implied(
+    own_type_params: Sequence[str], constraints: Sequence[ConstraintSpec], table: TypeTable
+) -> tuple[ImpliedEv, ...]:
+    """The hidden entries of a trait member with *own_type_params* under *constraints*.
 
-    Instances written later may need them, so they are fixed: every implied kind of each.
+    Instances written later may need them, so they are fixed: every kind implied for each.
     """
+    oracle = given_oracle(givens_of(constraints, table), table)
     return tuple(
         ImpliedEv(kind, name)
         for name in own_type_params
         for kind in _NEED_KINDS
-        if isinstance(kind, TypeNeed) or kind.implied
+        if isinstance(kind, TypeNeed) or implied_for(kind, TypeVarType(name), oracle)
     )
 
 
@@ -604,13 +610,17 @@ type Request = PartRequest | ReadingRequest
 def implied_request(
     need: ImpliedEv, type_args: Mapping[str, Type], table: TypeTable, givens: Givens
 ) -> PartRequest:
-    """Return what the hidden entry *need* of a declaration used at *type_args* asks for."""
+    """Return what the hidden entry *need* of a declaration used at *type_args* asks for.
+
+    Raises :class:`UnreadableType` where it is a ``Parse`` that *type_args* have not.
+    """
     typ = type_args[need.type_var]
     if isinstance(need.kind, TypeNeed):
         return TermRequest(typ)
     goal = table.builtin_trait(need.kind, (typ,))
     solved = solve_goal(goal, table, givens)
-    assert isinstance(solved, Solved)  # every type has an implied trait
+    if not isinstance(solved, Solved):  # a ``Parse``: every type has the other kinds
+        raise UnreadableType(UnmetComponent(goal, solved, "", typ))
     return TraitRequest(goal, solved)
 
 
@@ -828,7 +838,7 @@ class _Definition:
     type: Type
     node: ParseNode | None = None
     refs: tuple[object, ...] = ()
-    value: GivenEv | ParseEntryEv | None = None
+    value: GivenEv | ImpliedEv | ParseEntryEv | None = None
     decodable: GivenEv | DecodableEv | None = None
     #: Whether the value and the structure have been asked for.
     valued: bool = False
@@ -852,6 +862,8 @@ class _Group:
         self._slots: dict[object, bool] = {}
         #: The instances the group's terms use.
         self.uses: list[InstanceUse] = []
+        #: The hidden ``Parse`` entries the group's readings read; an insertion-ordered set.
+        self.reads: dict[ImpliedEv, None] = {}
 
     def close(self, root: Callable[[], EvidenceTerm]) -> EvidenceTerm:
         """Return *root*'s term, grouped with the definitions it refers to."""
@@ -984,8 +996,13 @@ class _Group:
             key = self._pool.exact_key(component)
             if (found := self._slots.get(key)) is None:
                 parse = table.builtin_trait(BuiltinTrait.PARSE, (component,))
-                found = self._slots[key] = matches_goal(parse, table, givens) or self._is_shown(
-                    component
+                found = self._slots[key] = (
+                    matches_goal(parse, table, givens)
+                    or (
+                        isinstance(component, TypeVarType)
+                        and implied_for(BuiltinTrait.PARSE, component, given_oracle(givens, table))
+                    )
+                    or self._is_shown(component)
                 )
             return found
 
@@ -1010,17 +1027,23 @@ class _Group:
 
     def _value(
         self, goal: TraitType, solved: Solved, origin: _Origin, *, component: bool = False
-    ) -> GivenEv | ParseRefEv:
-        """Return the ``Parse`` value of *goal*, asking for that of its definition where not
-        given. A *component* of a type read is a slot, ``Decodable`` with it.
+    ) -> GivenEv | ImpliedEv | ParseRefEv:
+        """Return the ``Parse`` value of *goal*, asking for that of its definition where
+        neither given nor hidden evidence. A *component* of a type read is a slot,
+        ``Decodable`` with it.
         """
         typ = goal.type_args[0]
-        if solved.given is not None:
-            given = GivenEv(solved.given.entry, solved.given.path)
-            if component:
-                self._definition(typ).value = given
-            return given
         use = solved.instance
+        received: GivenEv | ImpliedEv | None = None
+        if solved.given is not None:
+            received = GivenEv(solved.given.entry, solved.given.path)
+        elif isinstance(typ, TypeVarType):  # implied, as no instance has such a head
+            received = ImpliedEv(BuiltinTrait.PARSE, typ.name)
+            self.reads[received] = None
+        if received is not None:
+            if component:
+                self._definition(typ).value = received
+            return received
         definition = self._definition(typ)
         if not definition.valued:
             definition.valued = True
@@ -1100,9 +1123,9 @@ class _Group:
 
 def reading_sites(
     request: TraitRequest | ReadingRequest, table: TypeTable, givens: Givens
-) -> Sequence[InstanceUse]:
+) -> tuple[Sequence[InstanceUse], Collection[ImpliedEv]]:
     """The instance uses that the evidence of the reading *request* asks for reaches, whose
-    hidden entries its caller builds.
+    hidden entries its caller builds, and the hidden ``Parse`` entries it reads.
 
     Building the evidence raises what makes the reading impossible.
     """
@@ -1117,7 +1140,7 @@ def reading_sites(
         group.close(root)
     except (UnreadableType, UnboundedShow):
         pass
-    return group.uses
+    return group.uses, group.reads
 
 
 def complete_instance(

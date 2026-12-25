@@ -102,7 +102,9 @@ __all__ = [
     "entailed_entries",
     "fixing_type_vars",
     "find_trait_member",
+    "given_oracle",
     "givens_of",
+    "implied_for",
     "goal_may_hold",
     "owning_enum_widenings",
     "solve_goal",
@@ -546,7 +548,8 @@ class Unsolved:
 DERIVED = Solved(None)
 
 
-def _given_oracle(givens: Givens, table: TypeTable) -> BuiltinGiven:
+def given_oracle(givens: Givens, table: TypeTable) -> BuiltinGiven:
+    """Return the oracle telling which builtin traits *givens* provide."""
     return lambda typ, kind: bool(_providing(table.builtin_trait(kind, (typ,)), givens, table))
 
 
@@ -571,7 +574,7 @@ def builtin_goal_obstacle(goal: TraitType, table: TypeTable, givens: Givens) -> 
     typ = goal.type_args[0]
     if kind in (BuiltinTrait.DECODABLE, BuiltinTrait.PARSE):
         return decoding_obstacle(typ, table, givens)
-    match table.trait_culprit(typ, kind, _given_oracle(givens, table)):
+    match table.trait_culprit(typ, kind, given_oracle(givens, table)):
         case MutableField(typedef=typedef, field_name=name, through=through):
             clause = f"field '{name}' of '{qualified_decl_name(typedef)}' is declared 'var'"
         case NonDataField(leaf=leaf, through=through) if not isinstance(leaf, TypeVarType):
@@ -598,7 +601,7 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> GoalObstac
     """
     if isinstance(typ, UnitType):
         return None
-    oracle = _given_oracle(givens, table)
+    oracle = given_oracle(givens, table)
     message = table.no_finite_schema_message(typ, use="a decoding target")
     if message is not None:
         return GoalObstacle(message.removesuffix("."))
@@ -632,11 +635,11 @@ def _derives(
     are not per-leaf. A bare type variable needs a given so its ``GivenEv`` is recorded.
     Even phantom arguments' variables must be ``Decodable``, and the schema must be finite.
     """
+    if kind is BuiltinTrait.PARSE and isinstance(argument, TypeVarType):
+        return implied_for(kind, argument, oracle)
     if kind.implied:
         return True
     if kind is BuiltinTrait.PARSE:
-        if isinstance(argument, TypeVarType):
-            return decodable_given_guarantees_parse(argument, oracle)
         kind = BuiltinTrait.DECODABLE
     if kind is BuiltinTrait.DECODABLE:
         if isinstance(argument, UnitType):
@@ -653,12 +656,13 @@ def _derives(
     )
 
 
-def decodable_given_guarantees_parse(variable: TypeVarType, oracle: BuiltinGiven) -> bool:
-    """Whether ``Parse`` is derived for the type variable *variable*.
+def implied_for(kind: BuiltinTrait, variable: TypeVarType, oracle: BuiltinGiven) -> bool:
+    """Whether *kind* is implied for the type variable *variable* under the oracle's givens.
 
-    It is where a ``Decodable`` given constrains it: every such type has a ``Parse``.
+    It is where every type has it, or where the givens entail what it needs: ``Parse``,
+    where they make the variable ``Decodable``. Code then has *kind* for it unwritten.
     """
-    return oracle(variable, BuiltinTrait.DECODABLE)
+    return kind.implied or (kind is BuiltinTrait.PARSE and oracle(variable, BuiltinTrait.DECODABLE))
 
 
 def _given_order(given: Given) -> tuple[int, tuple[SuperStep, ...]]:
@@ -728,7 +732,7 @@ def _solve_goal(
 
     def derives() -> bool:
         return kind is not None and _derives(
-            goal.type_args[0], kind, table, _given_oracle(givens, table)
+            goal.type_args[0], kind, table, given_oracle(givens, table)
         )
 
     if not instantiable:
@@ -955,7 +959,7 @@ def trait_applicability(
     if isinstance(result, Solved):
         return Applicability.DEFINITELY
     if result.failure is GoalFailure.UNKNOWN and (
-        _derives(receiver, kind, table, _given_oracle(givens, table), allow_inference=True)
+        _derives(receiver, kind, table, given_oracle(givens, table), allow_inference=True)
         or (
             not instantiable
             and _given_covers_receiver(trait, receiver, givens, table, unknowns=True)

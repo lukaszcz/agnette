@@ -670,9 +670,12 @@ A cast that needs no types, such as `as text` or an upcast, takes none.
 ### `Parse` and `Decodable` in generic code
 
 `Decodable[T]` says that `T` has a data form; [`Parse[T]`](traits.md#parse)
-says that `T` can be read from text. Every `Decodable` type has a `Parse`, so
-`{Decodable[T]}` also allows `parse` and `try-parse`. The converse does not
-hold: a type with its own `Parse` need not be `Decodable`.
+says that `T` can be read from text. Every `Decodable` type has a `Parse`: its
+own instance, or else the derived one. So where `Decodable[T]` is given,
+`Parse[T]` always exists and is passed along without being written:
+`{Decodable[T]}` also allows `parse` and `try-parse`, which read `T` by that
+`Parse`, also within types built from `T`. The converse does not hold: a type
+with its own `Parse` need not be `Decodable`.
 
 ```agl
 record Matcher
@@ -696,9 +699,6 @@ program def main() -> unit =
 | `{Decodable[T]}` | `parse`, `try-parse`, casts to `T` from any source, `ask`, `exec`; also for types built from `T`, such as `array[T]` | every `Decodable` type |
 | `{Parse[T]}` | `parse`, `try-parse`, casts from `text` to `T`, for `T` itself only | every `Decodable` type, and every type with its own `Parse` |
 | neither | none of these | every type |
-
-Under `{Decodable[T]}` alone, `parse` and a cast from `text` read a `T` the
-derived way.
 
 ## Invariance
 

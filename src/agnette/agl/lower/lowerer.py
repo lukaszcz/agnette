@@ -2334,7 +2334,7 @@ class _Lowerer:
         """
         entries: tuple[_EvidenceKey, ...] = (
             *evidence_entries(constraints, self._type_table, base=base),
-            *member_implied(type_params),
+            *member_implied(type_params, constraints, self._type_table),
         )
         return _OwnEvidence(entries) if entries else None
 
