@@ -4,7 +4,7 @@ A record/enum/exception is ordinarily identified by the declaration that
 introduced it (its AST node). Some nominal types the host recognizes have no
 such declaration in hand at the point a value needs one — a program run with
 ``--no-stdlib`` may load no standard library at all, and the host mints certain
-values (a raised built-in exception, a structured ``exec`` ``ExecResult``, an
+values (a raised built-in exception, a ``shell`` ``ShellResult``, an
 ``Option`` value, ...) directly. This module fixes a stable identity for
 every such name so a handle naming one is never left without an identity to
 carry.
@@ -93,7 +93,7 @@ RESERVED_NOMINAL_NAMES: tuple[str, ...] = (
     "RangeError",
     "CyclicValueError",
     # Built-in prelude types (mirrors semantics.types.BUILTIN_PRELUDE_TYPE_NAMES).
-    "ExecResult",
+    "ShellResult",
     "Agent",
     "OutputContract",
     "OutputContractOption",

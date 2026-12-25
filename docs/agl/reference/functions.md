@@ -294,21 +294,22 @@ parameters keep their defaults:
 program def main() -> unit =
   let emit: text -> unit = print
   let query: text -> int = ask
-  let run: text -> ExecResult = exec
+  let run: text -> text = exec
+  let inspect: text -> ShellResult = shell
   let open-session: Agent -> Session = Session::open
   let current-session: () -> Session = Session::default
   ()
 ```
 
 - **Type arguments.** A generic built-in value needs an expected function
-  type or explicit type arguments, except that an unconstrained `ask` value
-  defaults its result to `text`, like a direct `ask` call, and `ask-request`
-  its output contract to `text`; `exec` defaults to `ExecResult`.
+  type or explicit type arguments, except that unconstrained `ask` and `exec`
+  values default their result to `text`, like direct calls, and `ask-request`
+  its output contract to `text`.
 - **Unconstrained expectations.** For calls and values alike, an expectation
   that is a type parameter nothing else in the enclosing expression pins
-  counts as unconstrained: `print <| exec "date"` prints an `ExecResult`.
-- **Options.** To capture non-default options, wrap a direct call in a
-  lambda.
+  counts as unconstrained: `print <| exec "date"` prints the output text.
+- **Options.** To set options, use a [partial
+  application](#partial-application): `exec(?, cwd = Some("docs"))`.
 - **Methods.** Built-in methods produce receiver-capturing values, and
   qualified method or `Session` static references produce ordinary positional
   function values.
@@ -855,7 +856,7 @@ constructor, or built-in) evaluates, in this order:
    parameters they bind to: named arguments are evaluated where they are
    written;
 4. the defaults of omitted parameters, including the ambient settings a
-   built-in reads (such as `exec`'s environment), in parameter order.
+   built-in reads (such as `exec`'s and `shell`'s environment), in parameter order.
 
 A trait constructor builds the evidence of a polymorphic member where the
 member is written, except for [deferred entries](traits.md#polymorphic-members).
@@ -946,7 +947,7 @@ A parenthesized call that contains one or more placeholder arguments evaluates
 to a new function value instead of calling the callee. A placeholder is the
 whole value of a positional argument (`?`, `?1`, `?2`, …) or of a named
 argument (`name = ?`). Placeholders work with declared functions,
-constructors, function values, methods, and trait members.
+built-in functions, constructors, function values, methods, and trait members.
 
 ```agl
 def add(a: int, b: int) -> int = a + b
@@ -1064,10 +1065,7 @@ program def main() -> unit =
 marker only in a parenthesized call:
 
 - A standalone `?`, `f(? + 1)`, and the sugar `f ?` do not parse.
-- Free built-in calls such as `print(?)` and `ask(?)` reject
-  placeholders — reference the built-in directly for its defaulted function
-  value instead — while a receiver method first produces a bound value, so
-  `reviewer.ask::[text](?)` works.
+- `resource(?)` is an error: a resource path must be a source literal.
 - The ordinary argument-binding errors apply too: too many holes, unknown or
   duplicate names (`f(missing = ?)`), missing required arguments, positional
   arguments for named-only parameters, and named holes on a function value

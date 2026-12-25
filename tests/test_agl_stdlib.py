@@ -14,6 +14,7 @@ from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import (
     BUILTIN_CALL_NAMES,
     BUILTIN_TYPE_STATICS,
+    NON_RESERVED_BUILTIN_CALL_NAMES,
     AglScopeError,
 )
 from agnette.agl.semantics.types import (
@@ -161,8 +162,8 @@ def test_scoped_render_declaration_with_options_accepts_them() -> None:
 def test_scoped_exec_declaration_without_options_rejects_them() -> None:
     with pytest.raises(AglTypeError):
         _check(
-            "scope H\n  builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\nend H\n"
-            + _EXEC_WITH_OPTIONS
+            "scope H\n  builtin def exec[T]{Decodable[T]}("
+            "@arg-pos @shell-command command: text) -> T\nend H\n" + _EXEC_WITH_OPTIONS
         )
 
 
@@ -173,7 +174,7 @@ def test_scoped_exec_declaration_with_options_accepts_them() -> None:
         "\n"
         "scope H\n"
         "  builtin def exec[T]{Decodable[T]}(\n"
-        "    @arg-pos command: text,\n"
+        "    @arg-pos @shell-command command: text,\n"
         "    @arg-named env: Environ = std/env::environ,\n"
         "    @arg-named cwd: Option[path] = None,\n"
         "    @arg-named timeout: Option[decimal] = None,\n"
@@ -320,8 +321,8 @@ let parsed = count(worker, Some(false))
     [
         ("print", "builtin def print[T](@arg-pos value: T, extra: int) -> unit\n()\n"),
         ("print", "builtin def print[T](@arg-pos item: T) -> unit\n()\n"),
-        ("ask-request", "builtin def ask-request(@arg-pos prompt: text) -> ExecResult\n()\n"),
-        ("exec", "builtin def exec(@arg-pos command: int) -> ExecResult\n()\n"),
+        ("ask-request", "builtin def ask-request(@arg-pos prompt: text) -> ShellResult\n()\n"),
+        ("exec", "builtin def exec(@arg-pos command: int) -> ShellResult\n()\n"),
         ("copy", "builtin def copy(@arg-pos value: int) -> int\n()\n"),
         ("shallow-copy", "builtin def shallow-copy[T](@arg-pos value: T) -> unit\n()\n"),
     ],
@@ -393,7 +394,7 @@ def test_standard_library_declares_every_public_builtin() -> None:
         | {OPTION_TEXT_TYPE.name, "Optional", "ParseOrigin"}
     )
     assert exceptions == set(BUILTIN_EXCEPTIONS) | {"SessionError"}
-    assert functions == set(BUILTIN_CALL_NAMES)
+    assert functions == set(BUILTIN_CALL_NAMES) | set(NON_RESERVED_BUILTIN_CALL_NAMES)
     assert statics == {
         ("::".join(owner_path), static_name)
         for owner_path, names in BUILTIN_TYPE_STATICS.items()
@@ -479,8 +480,8 @@ def test_url_record_type_is_reachable_only_through_a_qualified_route() -> None:
 
 
 def test_builtin_type_shape_must_match() -> None:
-    with pytest.raises(AglTypeError, match=r"\bExecResult\b"):
-        _check("builtin record ExecResult\n  stdout: text\n()\n")
+    with pytest.raises(AglTypeError, match=r"\bShellResult\b"):
+        _check("builtin record ShellResult\n  stdout: text\n()\n")
 
 
 def test_builtin_record_shape_must_match_field_default_presence() -> None:
@@ -757,7 +758,7 @@ def test_builtin_free_function_instantiation_checks_declared_bound(
 ) -> None:
     declarations = (
         "builtin trait Decodable[A]\n"
-        "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+        "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
     )
     _check(declarations + use.format(target="int"), default_stdlib=False)
 

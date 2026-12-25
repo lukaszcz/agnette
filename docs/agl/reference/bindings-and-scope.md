@@ -80,8 +80,8 @@ discard a non-`unit` value intentionally.
 
 - `_` introduces no name: it is never readable, even when an outer scope binds
   that spelling, and it may be repeated in a scope.
-- An annotation on `_` is ignored, so the initializer is checked without an
-  expected type.
+- An annotation on `_` types the initializer as it does for a named binder.
+  Without one, the initializer is checked without an expected type.
 
 ### REPL persistence and echo
 
@@ -293,8 +293,7 @@ to one another regardless of order, so they may be mutually recursive. See
 - With an annotation, the initializer is checked against the annotated type
   (`int → decimal` widening applies; see [Types](types.md)).
 - Without an annotation, the type is inferred from the initializer. **An
-  untyped `ask` defaults to `text`; an untyped `exec` defaults to
-  `ExecResult`**:
+  untyped `ask` or `exec` defaults to `text`**:
 
   ```agl
   program def main() -> unit =
@@ -645,7 +644,7 @@ constructor's own scope** depends on whether the constructor stays reachable:
 - A constructor **declared in another module** may be claimed, since module
   qualification still reaches it. This covers the **prelude** names —
   exception types (`Abort`, `AgentParseError`, …), enum members (`Some`,
-  `AgentCommand`, …), and records (`ExecResult`, `AgentRequest`). They are
+  `AgentCommand`, …), and records (`ShellResult`, `AgentRequest`). They are
   conveniences, not reserved words.
 - A **record**, **exception**, or **type alias** declared in the *same* module
   may **not** be claimed. Its constructor name is the declaration itself, with
@@ -659,7 +658,7 @@ enum Color
   | Blue
 
 let Red = 5                 # allowed — 'Color::Red' still names the member
-let ExecResult = 0          # allowed — declared in another module
+let ShellResult = 0         # allowed — declared in another module
 def AgentCommand(n: int) -> int = n + 1
 
 scope Collision

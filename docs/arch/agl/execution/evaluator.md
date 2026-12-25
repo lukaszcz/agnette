@@ -24,10 +24,10 @@ Direct, indirect, extern, and program-entry calls share one parameter-order argu
 Effects dispatch through `eval/effects.py`, which derives each call's output contract from its descriptor operands, composes prompts, and records requests and responses for tracing.
 
 - **Agents.** An explicit-agent `ask` opens an ephemeral session spanning its parse-retry loop; a free `ask` uses the default session; session nodes drive persistent handles ([runtime.md](runtime.md)).
-- **Shell.** `exec` returns `ExecResult` for any exit code, or decodes stdout per its descriptor's contract; failures raise `ExecError`. A `sandbox` operand routes through the shared sandbox library ([../../sandbox.md](../../sandbox.md)).
+- **Shell.** `shell` returns `ShellResult` for any exit code; `exec` requires exit 0 and decodes stdout per its descriptor's contract; failures raise `ExecError`. Both run commands the same way. A `sandbox` operand routes through the shared sandbox library ([../../sandbox.md](../../sandbox.md)).
 - **Conversions.** Casts decode strictly through the target descriptor's recipe, a generic cast once `cast_plan` over the actual terms has chosen it; failures raise `CastError`/`ValueParseError`; agent and `exec` output use the configurable strict/lenient codec. Casts and `is` share one nominal conformance check.
 - **`parse`.** Every call of a `Parse` member (`IrParse`, its trait values, the host) goes through `IrInterpreter.run_parse`: the instance's function, then the derived reading of `eval/conversions.py` by the descriptor the trait value holds. Casts from `text` use it too where a type has its own notation, as does a generic cast reading `text`; the failure mode picks the exception. A purely derived one lowers to `IrDecode`.
-- **Host-minted values** (built-in exceptions, `ExecResult`, `AgentRequest`, `Option` members) take identity from the program's builtin nominal table, so they behave like source-constructed values.
+- **Host-minted values** (built-in exceptions, `ShellResult`, `AgentRequest`, `Option` members) take identity from the program's builtin nominal table, so they behave like source-constructed values.
 - **Externs** delegate to the FFI registry ([ffi.md](ffi.md)).
 
 ## Code Entry Points

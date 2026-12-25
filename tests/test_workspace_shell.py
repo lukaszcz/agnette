@@ -19,6 +19,7 @@ from agnette.agm.project.workspace_shell import (
     workspace_shell_dir,
     workspace_shell_root,
 )
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 
 class TestWorkspaceShellRoot:
@@ -59,17 +60,56 @@ def _bash() -> str:
     return bash
 
 
-def _wrapped_shell(wrapper: Path, tmp_path: Path) -> str:
-    """The real shell *wrapper* runs when its caller's environment names none."""
-    result = subprocess.run(
-        [str(wrapper), "-c", 'printf %s "$AGM_REAL_SHELL"'],
-        cwd=tmp_path,
-        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+def _run(
+    wrapper: Path, cwd: Path, *args: str, env: dict[str, str], input: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """Run *wrapper* in *cwd* under exactly *env*, feeding it *input*."""
+    return subprocess.run(
+        [str(wrapper), *args],
+        input=input,
+        cwd=cwd,
+        env=env,
         capture_output=True,
         text=True,
-        timeout=10,
-        check=True,
+        timeout=DEADLOCK_TIMEOUT,
+        check=False,
     )
+
+
+def _user_env(home: Path, bin_dir: Path, shell: str | Path, **extra: str) -> dict[str, str]:
+    """The environment of a user of *shell* with the given *home* and *bin_dir* on ``PATH``."""
+    path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    return {**os.environ, "HOME": str(home), "PATH": path, "SHELL": str(shell), **extra}
+
+
+def _fake_agm(bin_dir: Path, *config_env: str) -> None:
+    """Write a fake ``agm`` whose ``config env`` runs the shell commands *config_env*."""
+    agm = bin_dir / "agm"
+    agm.write_text(
+        "\n".join(
+            [
+                "#!/bin/sh",
+                'if [ "$1" = config ] && [ "$2" = env ]; then',
+                *(f"  {command}" for command in config_env),
+                "  exit 0",
+                "fi",
+                "exit 64",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    agm.chmod(0o755)
+
+
+_EXPORT_HOLDIR = 'printf "export HOLDIR=%s/hold\\n" "$PWD"'
+
+
+def _wrapped_shell(wrapper: Path, tmp_path: Path) -> str:
+    """The real shell *wrapper* runs when its caller's environment names none."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+    result = _run(wrapper, tmp_path, "-c", 'printf %s "$AGM_REAL_SHELL"', env=env)
+    assert result.returncode == 0
     return result.stdout
 
 
@@ -168,25 +208,6 @@ class TestWorkspaceShellSessions:
         bin_dir.mkdir()
         return cache, home, bin_dir, workspace_shell_dir(session_name)
 
-    def _fake_agm(self, bin_dir: Path) -> Path:
-        agm = bin_dir / "agm"
-        agm.write_text(
-            "\n".join(
-                [
-                    "#!/bin/sh",
-                    'if [ "$1" = config ] && [ "$2" = env ]; then',
-                    '  printf "export HOLDIR=%s/hold\\n" "$PWD"',
-                    "  exit 0",
-                    "fi",
-                    "exit 64",
-                    "",
-                ]
-            ),
-            encoding="utf-8",
-        )
-        agm.chmod(0o755)
-        return agm
-
     def test_writes_wrapper_under_cache_dir_not_agent_files(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -219,12 +240,14 @@ class TestWorkspaceShellSessions:
             pytest.skip("bash is required")
 
         _cache, home, bin_dir, _shell_dir = self._setup(tmp_path, monkeypatch)
-        self._fake_agm(bin_dir)
+        _fake_agm(bin_dir, _EXPORT_HOLDIR)
         (home / ".bashrc").write_text("export USERRC_RAN=1\nexport HOLDIR=user\n", encoding="utf-8")
         wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
 
-        result = subprocess.run(
-            [str(wrapper)],
+        result = _run(
+            wrapper,
+            tmp_path,
+            env=_user_env(home, bin_dir, bash),
             input="\n".join(
                 [
                     'printf "userrc:%s holdir:%s\n" "$USERRC_RAN" "$HOLDIR"',
@@ -232,17 +255,6 @@ class TestWorkspaceShellSessions:
                     "",
                 ]
             ),
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": bash,
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
         )
 
         assert result.returncode == 0
@@ -258,12 +270,14 @@ class TestWorkspaceShellSessions:
             pytest.skip("bash is required")
 
         _cache, home, bin_dir, _shell_dir = self._setup(tmp_path, monkeypatch)
-        self._fake_agm(bin_dir)
+        _fake_agm(bin_dir, _EXPORT_HOLDIR)
         (home / ".bashrc").write_text("export USERRC_RAN=1\n", encoding="utf-8")
         wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
 
-        result = subprocess.run(
-            [str(wrapper)],
+        result = _run(
+            wrapper,
+            tmp_path,
+            env=_user_env(home, bin_dir, bash),
             input="\n".join(
                 [
                     'printf "first:%s\n" "$HOLDIR"',
@@ -278,17 +292,6 @@ class TestWorkspaceShellSessions:
                     "",
                 ]
             ),
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": bash,
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
         )
 
         assert result.returncode == 0
@@ -304,15 +307,17 @@ class TestWorkspaceShellSessions:
             pytest.skip("bash is required")
 
         _cache, home, bin_dir, shell_dir = self._setup(tmp_path, monkeypatch)
-        self._fake_agm(bin_dir)
+        _fake_agm(bin_dir, _EXPORT_HOLDIR)
         (home / ".bashrc").write_text("export USERRC_RAN=1\n", encoding="utf-8")
         wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
 
         # Simulate partial deletion from inside a running pane: the rc
         # subdirectories are removed, then `exec $SHELL` re-runs the wrapper.
         # The wrapper self-heals via `agm workspace shell-regen` before exec'ing.
-        result = subprocess.run(
-            [str(wrapper)],
+        result = _run(
+            wrapper,
+            tmp_path,
+            env=_user_env(home, bin_dir, bash),
             input="\n".join(
                 [
                     # Delete only the rc subdirs, leaving the wrapper intact.
@@ -326,17 +331,6 @@ class TestWorkspaceShellSessions:
                     "",
                 ]
             ),
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": bash,
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
         )
 
         assert result.returncode == 0
@@ -452,65 +446,21 @@ class TestShPathDoesNotRecurse:
         # The user's original $ENV startup file — must be sourced exactly once.
         user_env = home / ".userenv"
         user_env.write_text("export USERENV_RAN=1\n", encoding="utf-8")
-        agm = bin_dir / "agm"
-        agm.write_text(
-            "\n".join(
-                [
-                    "#!/bin/sh",
-                    'if [ "$1" = config ] && [ "$2" = env ]; then',
-                    "  exit 0",
-                    "fi",
-                    "exit 64",
-                    "",
-                ]
-            ),
-            encoding="utf-8",
-        )
-        agm.chmod(0o755)
+        _fake_agm(bin_dir)
 
         wrapper = ensure_workspace_shell("s", env={"SHELL": sh})
 
-        result = subprocess.run(
-            [str(wrapper)],
+        result = _run(
+            wrapper,
+            tmp_path,
+            env=_user_env(home, bin_dir, sh, ENV=str(user_env)),
             input='printf "ran:%s\\n" "${USERENV_RAN:-0}"\nexit\n',
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": sh,
-                "ENV": str(user_env),
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
         )
 
         assert "Too many open files" not in result.stderr
         assert result.returncode == 0
         # The user's original $ENV file was replayed exactly once.
         assert "ran:1" in result.stdout
-
-
-def _fake_agm(bin_dir: Path) -> None:
-    """Write a fake ``agm`` whose ``config env`` is a no-op."""
-
-    agm = bin_dir / "agm"
-    agm.write_text(
-        "\n".join(
-            [
-                "#!/bin/sh",
-                'if [ "$1" = config ] && [ "$2" = env ]; then',
-                "  exit 0",
-                "fi",
-                "exit 64",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    agm.chmod(0o755)
 
 
 class TestNestedOpen:
@@ -559,21 +509,11 @@ class TestNestedOpen:
         inner_env = {"SHELL": str(outer), "AGM_REAL_SHELL": bash}
         inner = ensure_workspace_shell("inner", env=inner_env)
 
-        result = subprocess.run(
-            [str(inner)],
+        result = _run(
+            inner,
+            tmp_path,
+            env=_user_env(home, bin_dir, outer, AGM_REAL_SHELL=bash),
             input='printf "ran:%s\\n" "${USERRC_RAN:-0}"\nexit\n',
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": str(outer),
-                "AGM_REAL_SHELL": bash,
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
         )
 
         assert result.returncode == 0
@@ -611,23 +551,18 @@ class TestNestedOpen:
         }
         inner = ensure_workspace_shell("inner", env=inner_env)
 
-        result = subprocess.run(
-            [str(inner)],
+        result = _run(
+            inner,
+            tmp_path,
+            env=_user_env(
+                home,
+                bin_dir,
+                outer,
+                AGM_REAL_SHELL=sh,
+                ENV=str(outer_shrc),
+                AGM_USER_ENV=str(user_env),
+            ),
             input='printf "ran:%s\\n" "${USERENV_RAN:-0}"\nexit\n',
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": str(outer),
-                "AGM_REAL_SHELL": sh,
-                "ENV": str(outer_shrc),
-                "AGM_USER_ENV": str(user_env),
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
         )
 
         assert "Too many open files" not in result.stderr
@@ -701,21 +636,8 @@ class TestZshCustomZdotdir:
 
         wrapper = ensure_workspace_shell("s", env={"SHELL": shell})
 
-        result = subprocess.run(
-            [str(wrapper)],
-            input=input_cmd,
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": shell,
-                **extra_run_env,
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
+        result = _run(
+            wrapper, tmp_path, env=_user_env(home, bin_dir, shell, **extra_run_env), input=input_cmd
         )
 
         assert result.returncode == 0
@@ -737,22 +659,7 @@ class TestSelfHealE2E:
         home.mkdir()
         bin_dir.mkdir()
         (home / ".bashrc").write_text("export USERRC_RAN=1\n", encoding="utf-8")
-        agm = bin_dir / "agm"
-        agm.write_text(
-            "\n".join(
-                [
-                    "#!/bin/sh",
-                    'if [ "$1" = config ] && [ "$2" = env ]; then',
-                    '  printf "export HOLDIR=%s/hold\\n" "$PWD"',
-                    "  exit 0",
-                    "fi",
-                    "exit 64",
-                    "",
-                ]
-            ),
-            encoding="utf-8",
-        )
-        agm.chmod(0o755)
+        _fake_agm(bin_dir, _EXPORT_HOLDIR)
 
         shell_dir = workspace_shell_dir("s")
         wrapper = ensure_workspace_shell("s", env={"SHELL": bash})
@@ -763,20 +670,11 @@ class TestSelfHealE2E:
         shutil.rmtree(shell_dir / "sh")
         assert not (shell_dir / "bash" / "bashrc").exists()
 
-        result = subprocess.run(
-            [str(wrapper)],
-            input='printf "healed:%s\\n" "$HOLDIR"\\nexit\\n',
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "HOME": str(home),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "SHELL": bash,
-            },
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
+        result = _run(
+            wrapper,
+            tmp_path,
+            env=_user_env(home, bin_dir, bash),
+            input='printf "healed:%s\\n" "$HOLDIR"\nexit\n',
         )
 
         assert result.returncode == 0
@@ -811,15 +709,11 @@ class TestSelfHealE2E:
         home = tmp_path / "home"
         home.mkdir()
 
-        subprocess.run(
-            [str(wrapper)],
-            input="exit\n",
-            cwd=tmp_path,
+        _run(
+            wrapper,
+            tmp_path,
             env={**os.environ, "HOME": str(home), "SHELL": sh, "ENV": ""},
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
+            input="exit\n",
         )
 
         assert [path.read_text(encoding="utf-8").rstrip("\n") for path in rc_paths] == written
@@ -843,15 +737,7 @@ class TestCommandArguments:
     def _run(
         self, wrapper: Path, args: list[str], tmp_path: Path
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [str(wrapper), *args],
-            input="",
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
+        return _run(wrapper, tmp_path, *args, env=dict(os.environ))
 
     @pytest.mark.parametrize("shell_name", ["sh", "bash", "zsh"])
     def test_dash_c_runs_the_command(
@@ -890,15 +776,12 @@ class TestCommandArguments:
             pytest.skip("sh is required")
 
         wrapper = self._wrapper_for(sh, tmp_path, monkeypatch)
-        result = subprocess.run(
-            [str(wrapper), "-c", 'printf "proj:%s\\n" "$PROJ_DIR"'],
-            input="",
-            cwd=tmp_path,
+        result = _run(
+            wrapper,
+            tmp_path,
+            "-c",
+            'printf "proj:%s\\n" "$PROJ_DIR"',
             env={**os.environ, "PROJ_DIR": str(tmp_path / "proj")},
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
         )
 
         assert result.returncode == 0
@@ -914,15 +797,12 @@ class TestCommandArguments:
             pytest.skip("sh is required")
 
         wrapper = self._wrapper_for(sh, tmp_path, monkeypatch)
-        result = subprocess.run(
-            [str(wrapper), "-c", "printf 'ran:%s\\n' ok"],
-            input="",
-            cwd=tmp_path,
+        result = _run(
+            wrapper,
+            tmp_path,
+            "-c",
+            "printf 'ran:%s\\n' ok",
             env={**os.environ, "PATH": str(tmp_path / "empty-bin")},
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
         )
 
         assert result.returncode == 0

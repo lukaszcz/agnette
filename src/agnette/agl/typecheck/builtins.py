@@ -14,11 +14,11 @@ from enum import StrEnum
 from typing import Protocol, cast
 from weakref import proxy
 
-from agnette.agl.diagnostics import warning_diagnostic
+from agnette.agl.diagnostics import Diagnostic, warning_diagnostic
 from agnette.agl.ir.codecs import CODEC_KINDS, select_codec
 from agnette.agl.ir.reserved_nominals import reserved_nominal_id
 from agnette.agl.modules.ids import STD_ENV_ID, spell_declaration
-from agnette.agl.scope.symbols import BuiltinKind
+from agnette.agl.scope.symbols import BindingRef, BuiltinKind
 from agnette.agl.semantics.analyses import nominal_references
 from agnette.agl.semantics.traits import ConstraintSpec
 from agnette.agl.semantics.type_table import DeclId, TypeDef
@@ -38,9 +38,11 @@ from agnette.agl.semantics.types import (
 )
 from agnette.agl.syntax.nodes import (
     BoolLit,
-    CompleteCall,
+    Call,
+    CallArg,
     Expr,
     NamedArg,
+    Placeholder,
     StringLit,
 )
 from agnette.agl.syntax.resources import ResourceError, resource_path
@@ -50,9 +52,9 @@ from agnette.agl.typecheck.env import (
     AglTypeError,
     FunctionSignature,
     ParamSpec,
+    TypeEnvironment,
 )
 from agnette.agl.typecheck.inference import InferenceEngine
-from agnette.agl.typecheck.shell_holes import HoleCheckCtx
 from agnette.agl.warnings import NOOP_PARSE_RETRIES
 from agnette.agl.zones import ParamZone
 
@@ -92,8 +94,6 @@ class PendingBuiltinObligation:
     # Retained so region-close diagnostics point at the offending argument rather
     # than the whole call span.
     parse_option_spans: tuple[tuple[str, SourceSpan], ...]
-    # A direct ``exec`` call's command argument, whose holes are analysed at region close.
-    command: Expr | None = None
 
     @property
     def has_parse_shaping_option(self) -> bool:
@@ -126,14 +126,24 @@ class PendingBuiltinObligation:
 # ---------------------------------------------------------------------------
 
 
-class BuiltinCheckCtx(HoleCheckCtx, Protocol):
+class BuiltinCheckCtx(Protocol):
     """The minimal _Checker surface the built-in call checker needs."""
+
+    _env: TypeEnvironment
+
+    def _binding_for(self, node_id: int) -> BindingRef: ...
+
+    def _check_command_args(
+        self, params: tuple[ParamSpec, ...], binding: tuple[CallArg | None, ...]
+    ) -> None: ...
+
+    def _append_warning(self, warning: Diagnostic) -> None: ...
 
     def _record_explicit_builtin_target(self, node_id: int, target_type: Type) -> None: ...
 
     _current_type_vars: frozenset[str]
 
-    def _check_expr(self, expr: Expr, *, expected: Type | None) -> Type: ...
+    def _check_call_arg(self, argument: CallArg, *, expected: Type | None) -> Type: ...
 
     def _assert_assignable_from(
         self, value_type: Type, target_type: Type, span: SourceSpan, expr: Expr
@@ -156,7 +166,7 @@ class BuiltinCheckCtx(HoleCheckCtx, Protocol):
     def _active_inference_engine(self) -> InferenceEngine: ...
 
     def _defer_builtin_default(
-        self, variable: InferenceVarType, default: Type, span: SourceSpan, subject: str
+        self, variable: InferenceVarType, span: SourceSpan, subject: str
     ) -> None: ...
 
     def _require_show(self, typ: Type, node_id: int, span: SourceSpan) -> None: ...
@@ -242,7 +252,7 @@ class BuiltinCallChecker:
 
     # --- print ---
 
-    def check_print(self, node: CompleteCall) -> Type:
+    def check_print(self, node: Call) -> Type:
         value, _options = self._bind_declared(node, "print", self._declared_signature(node))
         target = self._check_arg_with_optional_explicit_target(node, value, "print")
         self._ctx._require_show(target, node.node_id, value.span)
@@ -250,31 +260,28 @@ class BuiltinCallChecker:
 
     # --- render ---
 
-    def check_render(self, node: CompleteCall) -> Type:
+    def check_render(self, node: Call) -> Type:
         value, options = self._bind_declared(node, "render", self._declared_signature(node))
         for named in options.values():
-            option_type = self._ctx._check_expr(named.value, expected=BoolType())
-            self._ctx._assert_assignable_from(
-                option_type, BoolType(), named.value.span, named.value
-            )
+            self._check_argument(named.value, BoolType())
         target = self._check_arg_with_optional_explicit_target(node, value, "render")
         self._ctx._require_show(target, node.node_id, value.span)
         return TextType()
 
     # --- copy / shallow_copy ---
 
-    def check_copy(self, node: CompleteCall) -> Type:
+    def check_copy(self, node: Call) -> Type:
         return self._check_copy_like(node, "copy")
 
-    def check_shallow_copy(self, node: CompleteCall) -> Type:
+    def check_shallow_copy(self, node: Call) -> Type:
         return self._check_copy_like(node, "shallow-copy")
 
-    def _check_copy_like(self, node: CompleteCall, name: str) -> Type:
+    def _check_copy_like(self, node: Call, name: str) -> Type:
         value, _options = self._bind_declared(node, name, self._declared_signature(node))
         return self._check_arg_with_optional_explicit_target(node, value, name)
 
     def _check_arg_with_optional_explicit_target(
-        self, node: CompleteCall, arg_expr: Expr, name: str
+        self, node: Call, arg_expr: CallArg, name: str
     ) -> Type:
         """Check *arg_expr*, honoring an optional explicit ``::[T]`` type argument.
 
@@ -287,23 +294,21 @@ class BuiltinCallChecker:
         """
         explicit = self._resolve_explicit_target(node, name)
         if explicit is None:
-            result = self._ctx._check_expr(arg_expr, expected=None)
+            result = self._ctx._check_call_arg(arg_expr, expected=None)
         else:
-            arg_type = self._ctx._check_expr(arg_expr, expected=explicit)
-            self._ctx._assert_assignable_from(arg_type, explicit, arg_expr.span, arg_expr)
+            self._check_argument(arg_expr, explicit)
             result = explicit
         self._register_declared_bound(node, name, result)
         return result
 
-    def _declared_signature(self, node: CompleteCall) -> FunctionSignature:
+    def _declared_signature(self, node: Call) -> FunctionSignature:
         """Return the resolved declaration's signature of *node*'s directly named callee."""
         ref = self._ctx._binding_for(node.callee.node_id)
         return self._ctx._env.function_signature_of(ref.decl_node_id)
 
-    @staticmethod
     def _bind_declared(
-        node: CompleteCall, callee: str, signature: FunctionSignature, *, method: bool = False
-    ) -> tuple[Expr, dict[str, NamedArg[Expr]]]:
+        self, node: Call, callee: str, signature: FunctionSignature, *, method: bool = False
+    ) -> tuple[CallArg, dict[str, NamedArg[CallArg]]]:
         """Bind *node*'s arguments by the zones *signature* declares, like any ``def`` call.
 
         Returns the subject, the first parameter after a *method*'s receiver (which the call
@@ -318,6 +323,7 @@ class BuiltinCallChecker:
             call_span=node.span,
             context_desc=f"call to '{callee}'",
         )
+        self._ctx._check_command_args(params, (subject, *options))
         written = {argument.name: argument for argument in node.named_args}
         named = {
             param.name: written.get(param.name)
@@ -325,11 +331,26 @@ class BuiltinCallChecker:
             for param, argument in zip(params[1:], options, strict=True)
             if argument is not None
         }
-        return cast(Expr, subject), named
+        return cast(CallArg, subject), named
+
+    def _check_argument(
+        self, argument: CallArg, expected: Type, span: SourceSpan | None = None
+    ) -> None:
+        """Check *argument* against its parameter type *expected*, which a placeholder takes.
+
+        A mismatch is reported at *span*, by default the argument's.
+        """
+        actual = self._ctx._check_call_arg(argument, expected=expected)
+        if not isinstance(argument, Placeholder):
+            self._ctx._assert_assignable_from(actual, expected, span or argument.span, argument)
+
+    def _check_option(self, option: NamedArg[CallArg], expected: Type) -> None:
+        """Check a named *option*, reporting a mismatch at its whole ``name = value``."""
+        self._check_argument(option.value, expected, option.span)
 
     def _register_declared_bound(
         self,
-        node: CompleteCall,
+        node: Call,
         name: str,
         target: Type,
         signature: FunctionSignature | None = None,
@@ -351,7 +372,7 @@ class BuiltinCallChecker:
 
     # --- Session statics ---
 
-    def check_session_open(self, node: CompleteCall) -> Type:
+    def check_session_open(self, node: Call) -> Type:
         """Type-check ``Session::open(agent, transport?, name?, sandbox?, env?)``."""
         session_transport = self.contract_enum("SessionTransport")
         transport = self._ctx._env.type_table.option_handle(session_transport)
@@ -399,7 +420,7 @@ class BuiltinCallChecker:
             self.contract_type("Session"),
         )
 
-    def check_session_default(self, node: CompleteCall) -> Type:
+    def check_session_default(self, node: Call) -> Type:
         """Type-check the nullary ``Session::default()`` static."""
         return self._check_static_call(
             node,
@@ -412,7 +433,7 @@ class BuiltinCallChecker:
 
     def check_session_ask(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -427,7 +448,7 @@ class BuiltinCallChecker:
 
     def check_session_chat(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -437,7 +458,7 @@ class BuiltinCallChecker:
 
     def check_session_compact(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -445,7 +466,7 @@ class BuiltinCallChecker:
     ) -> Type:
         return self._check_session_text_option(node, "Session::compact", "instructions")
 
-    def _check_session_text_option(self, node: CompleteCall, name: str, option: str) -> Type:
+    def _check_session_text_option(self, node: Call, name: str, option: str) -> Type:
         """Check a unit session operation whose one text argument is optional."""
         return self._check_static_call(
             node,
@@ -456,7 +477,7 @@ class BuiltinCallChecker:
 
     def check_session_reset(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -466,7 +487,7 @@ class BuiltinCallChecker:
 
     def check_session_fork(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -476,7 +497,7 @@ class BuiltinCallChecker:
 
     def check_session_stats(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -486,7 +507,7 @@ class BuiltinCallChecker:
 
     def check_session_set_name(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -501,7 +522,7 @@ class BuiltinCallChecker:
 
     def check_session_close(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -509,9 +530,7 @@ class BuiltinCallChecker:
     ) -> Type:
         return self._check_session_nullary(node, "Session::close")
 
-    def _check_session_nullary(
-        self, node: CompleteCall, name: str, *, result: str | None = None
-    ) -> Type:
+    def _check_session_nullary(self, node: Call, name: str, *, result: str | None = None) -> Type:
         return self._check_static_call(
             node,
             name,
@@ -521,7 +540,7 @@ class BuiltinCallChecker:
 
     def _check_static_call(
         self,
-        node: CompleteCall,
+        node: Call,
         name: str,
         params: tuple[ParamSpec, ...],
         result: Type,
@@ -542,8 +561,8 @@ class BuiltinCallChecker:
         for param, argument in zip(params, binding, strict=True):
             if argument is None:
                 continue
-            argument_type = self._ctx._check_expr(argument, expected=param.type)
-            if not (
+            argument_type = self._ctx._check_call_arg(argument, expected=param.type)
+            if not isinstance(argument, Placeholder) and not (
                 name == "Session::open"
                 and param.name == "transport"
                 and isinstance(argument_type, RecordType)
@@ -565,7 +584,7 @@ class BuiltinCallChecker:
 
     # --- resources ---
 
-    def check_resource(self, node: CompleteCall) -> Type:
+    def check_resource(self, node: Call) -> Type:
         self._bind_declared(node, "resource", self._declared_signature(node))
         try:
             resource_path(node, is_directory=False)
@@ -573,7 +592,7 @@ class BuiltinCallChecker:
             raise AglTypeError(str(exc), span=node.span) from exc
         return TextType()
 
-    def check_resource_dir(self, node: CompleteCall) -> Type:
+    def check_resource_dir(self, node: Call) -> Type:
         try:
             resource_path(node, is_directory=True)
         except ResourceError as exc:
@@ -584,7 +603,7 @@ class BuiltinCallChecker:
 
     def check_ask(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type | None = None,
@@ -619,7 +638,7 @@ class BuiltinCallChecker:
         )
 
     def _reject_session_fixed_args(
-        self, node: CompleteCall, options: Iterable[str], form: str, session: str
+        self, node: Call, options: Iterable[str], form: str, session: str
     ) -> None:
         """Reject an option of *node*, a call of *form*, that *session* fixed at open."""
         for option in options:
@@ -632,9 +651,9 @@ class BuiltinCallChecker:
 
     def _check_ask_call(
         self,
-        node: CompleteCall,
-        prompt: Expr,
-        named: dict[str, NamedArg[Expr]],
+        node: Call,
+        prompt: CallArg,
+        named: dict[str, NamedArg[CallArg]],
         *,
         expected: Type | None,
         signature: FunctionSignature,
@@ -646,9 +665,7 @@ class BuiltinCallChecker:
         target_type: Type = (
             explicit
             if explicit is not None
-            else self._defaulted_contextual_target(
-                expected, self.default_target(BuiltinKind.ASK), node.span, "ask"
-            )
+            else self._defaulted_contextual_target(expected, node.span, "ask")
         )
         self._register_declared_bound(node, "ask", target_type, signature)
         self._register_ask_like_obligation(
@@ -666,7 +683,7 @@ class BuiltinCallChecker:
 
     def check_agent_ask_request(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -677,7 +694,7 @@ class BuiltinCallChecker:
 
     def check_ask_request(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         receiver_type: Type | None = None,
         signature: FunctionSignature | None = None,
@@ -715,9 +732,9 @@ class BuiltinCallChecker:
 
     def _register_ask_like_obligation(
         self,
-        node: CompleteCall,
-        prompt: Expr,
-        named: dict[str, NamedArg[Expr]],
+        node: Call,
+        prompt: CallArg,
+        named: dict[str, NamedArg[CallArg]],
         *,
         target_type: Type,
         result_type: Type,
@@ -750,10 +767,10 @@ class BuiltinCallChecker:
 
     def _validate_ask_like_arguments(
         self,
-        node: CompleteCall,
+        node: Call,
         callee: str,
-        prompt: Expr,
-        named: dict[str, NamedArg[Expr]],
+        prompt: CallArg,
+        named: dict[str, NamedArg[CallArg]],
         *,
         receiver_type: Type | None = None,
         agent_request_type: RecordType | None = None,
@@ -780,39 +797,21 @@ class BuiltinCallChecker:
         named argument, and *receiver_type* for a receiver call
         (``x.ask(...)``), whose receiver IS the agent.
         """
-        prompt_type = self._ctx._check_expr(prompt, expected=TextType())
-        self._ctx._assert_assignable_from(prompt_type, TextType(), prompt.span, prompt)
+        self._check_argument(prompt, TextType())
         if agent_request_type is None:
             agent_request_type = self._resolve_host_record_contract(span=node.span)
         expected_agent_type = self._ctx._env.type_table.record_fields(agent_request_type)["agent"]
         if receiver_type is not None and callee == "ask-request":
             self._ctx._assert_assignable(receiver_type, expected_agent_type, node.span)
         if "agent" in named:
-            agent_na = named["agent"]
-            agent_type = self._ctx._check_expr(agent_na.value, expected=expected_agent_type)
-            self._ctx._assert_assignable_from(
-                agent_type,
-                expected_agent_type,
-                agent_na.value.span,
-                agent_na.value,
-            )
+            self._check_argument(named["agent"].value, expected_agent_type)
         if "sandbox" in named:
-            sandbox_na = named["sandbox"]
             expected_sandbox_type = self._ctx._env.type_table.record_fields(agent_request_type)[
                 "sandbox"
             ]
-            sandbox_type = self._ctx._check_expr(sandbox_na.value, expected=expected_sandbox_type)
-            self._ctx._assert_assignable_from(
-                sandbox_type,
-                expected_sandbox_type,
-                sandbox_na.value.span,
-                sandbox_na.value,
-            )
+            self._check_argument(named["sandbox"].value, expected_sandbox_type)
         if "env" in named:
-            env_na = named["env"]
-            env_type = self._resolve_environ_type()
-            env_type_actual = self._ctx._check_expr(env_na.value, expected=env_type)
-            self._ctx._assert_assignable_from(env_type_actual, env_type, env_na.span, env_na.value)
+            self._check_option(named["env"], self._resolve_environ_type())
         self._check_parse_option_values(named)
 
     def finalize(self, obligation: PendingBuiltinObligation) -> None:
@@ -821,12 +820,6 @@ class BuiltinCallChecker:
         A builtin target carries a builtin default, so no inference variable survives to here.
         """
         self._check_codec_name(obligation)
-        if obligation.kind is BuiltinObligationKind.EXEC:
-            self._finalize_exec(obligation)
-        else:
-            self._finalize_ask_like(obligation)
-
-    def _finalize_ask_like(self, obligation: PendingBuiltinObligation) -> None:
         target_type = obligation.target_type
         if contains_type_var(target_type):
             return  # codec, schema and unit form are the forwarded descriptor's
@@ -835,8 +828,8 @@ class BuiltinCallChecker:
             if obligation.has_parse_shaping_option:
                 option_name, offending_span = obligation.first_parse_option()
                 raise AglTypeError(
-                    f"'{callee}' returning unit does not accept '{option_name}'; unit responses "
-                    "are ignored and have no output contract.",
+                    f"'{callee}' returning unit does not accept '{option_name}'; unit output is "
+                    "discarded and has no output contract.",
                     span=offending_span,
                 )
             return
@@ -860,21 +853,18 @@ class BuiltinCallChecker:
 
     # --- exec ---
 
-    def check_exec(self, node: CompleteCall, *, expected: Type | None) -> Type:
+    def check_exec(self, node: Call, *, expected: Type | None) -> Type:
         signature = self._declared_signature(node)
         # Explicit type argument overrides context.
         explicit = self._resolve_explicit_target(node, "exec")
         target_type: Type = (
             explicit
             if explicit is not None
-            else self._defaulted_contextual_target(
-                expected, self.default_target(BuiltinKind.EXEC), node.span, "exec"
-            )
+            else self._defaulted_contextual_target(expected, node.span, "exec")
         )
         self._register_declared_bound(node, "exec", target_type, signature)
         command, named = self._bind_declared(node, "exec", signature)
-        cmd_type = self._ctx._check_expr(command, expected=TextType())
-        self._ctx._assert_assignable_from(cmd_type, TextType(), command.span, command)
+        self._check_argument(command, TextType())
         self._check_exec_spawn_options(named)
         self._check_parse_option_values(named)
         format_name, strict_json, parse_option_spans = self._parse_options(named)
@@ -888,10 +878,18 @@ class BuiltinCallChecker:
                 format_name=format_name,
                 strict_json=strict_json,
                 parse_option_spans=parse_option_spans,
-                command=command,
             )
         )
         return target_type
+
+    def check_shell(self, node: Call) -> Type:
+        signature = self._declared_signature(node)
+        if node.type_args:
+            raise AglTypeError("'shell' takes no type arguments.", span=node.span)
+        command, named = self._bind_declared(node, "shell", signature)
+        self._check_argument(command, TextType())
+        self._check_exec_spawn_options(named)
+        return self.contract_record("ShellResult")
 
     def _resolve_environ_type(self) -> Type:
         """Return ``std/env::Environ`` for an ``exec``/``ask`` ``env`` argument.
@@ -900,33 +898,24 @@ class BuiltinCallChecker:
         """
         return self._ctx._env.type_table.named(STD_ENV_ID, "Environ").handle()
 
-    def _check_exec_spawn_options(self, named: dict[str, NamedArg[Expr]]) -> None:
+    def _check_exec_spawn_options(self, named: dict[str, NamedArg[CallArg]]) -> None:
         """Check the non-codec ``exec`` options against their stdlib types."""
         if "env" in named:
-            env_type = self._resolve_environ_type()
-            actual = self._ctx._check_expr(named["env"].value, expected=env_type)
-            self._ctx._assert_assignable_from(
-                actual, env_type, named["env"].span, named["env"].value
-            )
+            self._check_option(named["env"], self._resolve_environ_type())
         for name, inner in (
             ("cwd", TextType()),
             ("timeout", BUILTIN_ALIAS_TYPES[DURATION_TYPE_NAME]),
         ):
-            if name not in named:
-                continue
-            expected = self._ctx._env.type_table.option_handle(inner, standard=True)
-            actual = self._ctx._check_expr(named[name].value, expected=expected)
-            self._ctx._assert_assignable_from(actual, expected, named[name].span, named[name].value)
+            if name in named:
+                expected = self._ctx._env.type_table.option_handle(inner, standard=True)
+                self._check_option(named[name], expected)
         if "sandbox" in named:
             sandbox_type = self._ctx._env.type_table.option_handle(
                 self.contract_type("Sandbox"), standard=True
             )
-            actual = self._ctx._check_expr(named["sandbox"].value, expected=sandbox_type)
-            self._ctx._assert_assignable_from(
-                actual, sandbox_type, named["sandbox"].span, named["sandbox"].value
-            )
+            self._check_option(named["sandbox"], sandbox_type)
 
-    def _check_parse_option_values(self, named: dict[str, NamedArg[Expr]]) -> None:
+    def _check_parse_option_values(self, named: dict[str, NamedArg[CallArg]]) -> None:
         """Check the ``format``, ``strict-json`` and ``parse-error-retries`` values.
 
         Each is an ordinary expression of its declared type (``text``, ``bool``, ``int``).
@@ -937,16 +926,14 @@ class BuiltinCallChecker:
             ("parse-error-retries", IntType()),
         ):
             if name in named:
-                option = named[name]
-                actual = self._ctx._check_expr(option.value, expected=expected)
-                self._ctx._assert_assignable_from(actual, expected, option.span, option.value)
+                self._check_option(named[name], expected)
 
     def contract_type(self, name: str) -> RecordType | EnumType | ExceptionType:
         """Return the type this program's own ``builtin`` declaration of *name* names.
 
         See :meth:`~agnette.agl.semantics.type_table.TypeTable.contract_type`,
         the single resolution every checker-side use of a host-contract
-        built-in nominal (``ExecResult``, ``AgentRequest``, ``Agent``) goes
+        built-in nominal (``ShellResult``, ``AgentRequest``, ``Agent``) goes
         through.
         """
         return self._ctx._env.type_table.contract_type(name)
@@ -1060,7 +1047,7 @@ class BuiltinCallChecker:
 
     # --- shared explicit-target resolver for --
 
-    def _resolve_explicit_target(self, node: CompleteCall, builtin_name: str) -> Type | None:
+    def _resolve_explicit_target(self, node: Call, builtin_name: str) -> Type | None:
         """Resolve a built-in call with an explicit ``::[T]`` argument.
 
         Returns the resolved ``Type`` when ``node.type_args`` is non-empty, or
@@ -1099,33 +1086,24 @@ class BuiltinCallChecker:
         self._ctx._record_explicit_builtin_target(node.node_id, resolved)
         return resolved
 
-    def default_target(self, kind: BuiltinKind) -> Type:
-        """The context-free default target for *kind*: ``text`` for ``ask``/``ask-request``,
-        ``ExecResult`` for ``exec``.
-
-        The single source of truth every direct-call and eta-expanded-value
-        default goes through, so the two forms can never drift apart.
-        """
-        return self.contract_type("ExecResult") if kind is BuiltinKind.EXEC else TextType()
-
     def _defaulted_contextual_target(
-        self, expected: Type | None, default: Type, span: SourceSpan, subject: str
+        self, expected: Type | None, span: SourceSpan, subject: str
     ) -> Type:
-        """Contextual ``ask``/``exec`` target: *default* without context; a bare unsolved
-        variable gets *default* registered as its region-close fallback; otherwise the
+        """Contextual ``ask``/``exec`` target: ``text`` without context; a bare unsolved
+        variable gets ``text`` registered as its region-close fallback; otherwise the
         zonked expected type.
         """
         if expected is None:
-            return default
+            return TextType()
         zonked = self._ctx._active_inference_engine().zonk(expected)
         if isinstance(zonked, InferenceVarType):
-            self._ctx._defer_builtin_default(zonked, default, span, subject)
+            self._ctx._defer_builtin_default(zonked, span, subject)
         return zonked
 
     # --- shared parse-option handling (ask / exec) ---
 
     def _parse_options(
-        self, named: dict[str, NamedArg[Expr]]
+        self, named: dict[str, NamedArg[CallArg]]
     ) -> tuple[str | None, bool | None, tuple[tuple[str, SourceSpan], ...]]:
         """Collect the static view of the parse-shaping options.
 
@@ -1188,42 +1166,6 @@ class BuiltinCallChecker:
         """
         self._check_codec(obligation)
         self._warn_noop_parse_error_retries_on_text(obligation)
-
-    def _finalize_exec(self, obligation: PendingBuiltinObligation) -> None:
-        if obligation.command is not None:
-            self._ctx._check_exec_holes_later(obligation.command)
-        target_type = obligation.target_type
-        if contains_type_var(target_type):
-            return
-        if isinstance(target_type, UnitType):
-            if obligation.has_parse_shaping_option:
-                option_name, offending_span = obligation.first_parse_option()
-                raise AglTypeError(
-                    f"'exec' returning unit does not accept '{option_name}'; unit output is "
-                    "discarded and has no output contract.",
-                    span=offending_span,
-                )
-        else:
-            # ``ExecResult`` is identified as the type the program's own
-            # `builtin record ExecResult` declaration names (see
-            # `contract_type`), so a scoped declaration is
-            # recognized at its own path rather than the root canonical one.
-            exec_result = self.contract_record("ExecResult")
-            if target_type != exec_result:
-                self._check_parsed_contract(obligation)
-                return
-            # ``exec`` will mint an ``ExecResult`` record directly: apply the
-            # same host-coherence check as ``ask``/``ask-request`` (currently
-            # vacuous, since none of ``ExecResult``'s own fields are nominal,
-            # but applied uniformly so a future field cannot regress silently).
-            self._check_host_contract_coherent(exec_result, span=obligation.span)
-            if obligation.has_parse_shaping_option:
-                option_name, offending_span = obligation.first_parse_option()
-                raise AglTypeError(
-                    f"'exec' returning 'ExecResult' does not accept '{option_name}'; those "
-                    "options apply only when parsing stdout into a typed value.",
-                    span=offending_span,
-                )
 
     # --- codec helpers ---
 

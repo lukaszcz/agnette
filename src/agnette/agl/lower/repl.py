@@ -218,9 +218,9 @@ def _item_declaration_ids(item: Item) -> frozenset[int]:
     region's own declaration ids come from its members individually, never
     from the region node itself.
     """
-    if isinstance(item, LetDecl):
+    if isinstance(item, (LetDecl, VarDecl)):
         return frozenset() if item.name == "_" else frozenset({item.node_id})
-    if isinstance(item, (ScopedDeclaration, InfixDecl, VarDecl)):
+    if isinstance(item, (ScopedDeclaration, InfixDecl)):
         return frozenset({item.node_id})
     return frozenset()
 

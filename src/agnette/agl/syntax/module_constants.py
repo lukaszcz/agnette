@@ -402,7 +402,7 @@ class ModuleConstants:
                 continue
             path = scope_names(item.scope_path)
             self._item_scopes[item.node_id] = path
-            if isinstance(item, (LetDecl, VarDecl, BuiltinVarDecl)):
+            if isinstance(item, (LetDecl, VarDecl, BuiltinVarDecl)) and item.name != "_":
                 self._bindings[(path, item.name)] = item
 
     def static_scope_path_of(self, node_id: int) -> tuple[str, ...] | None:

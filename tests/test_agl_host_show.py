@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import signal
+import time
 from pathlib import Path
 
 import pytest
@@ -16,11 +17,13 @@ from agnette.agl.repl import ReplSession
 from agnette.agl.repl.loop import run_repl_loop
 from agnette.agl.repl.meta import MetaContext, dispatch_meta
 from agnette.agl.repl.render import render_entry_result
+from agnette.agl.runtime.processes import ProcessHost
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.commands import exec as exec_command
 from agnette.core.process import terminating_signals_exit
 from tests._agl_helpers import agl_roots, prepare_inline_code, run_inline_code
 from tests._agl_testing_helpers import run_the_test
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
 from tests.test_agl_repl_session import open_session
 
@@ -252,7 +255,22 @@ def check() -> unit =
 
 
 def _discover(workdir: Path, source: str, timeout: float) -> dict[str, list[str]]:
-    """The case labels and diagnostics of *source*, importing modules of *workdir*."""
+    """The case labels and diagnostics of *source*, importing modules of *workdir*.
+
+    The time of a process showing values is up once it creates the file ``hanging``.
+    """
+    hanging = workdir / "hanging"
+    settle_any = ProcessHost.settle_any
+
+    def settle_unless_hanging(host: ProcessHost, ids: list[str], deadline: float) -> int | None:
+        while time.monotonic() < deadline and not hanging.exists():
+            settled = settle_any(host, ids, time.monotonic() + 0.01)
+            if settled is not None:
+                return settled
+        hanging.unlink(missing_ok=True)
+        return None
+
+    ProcessHost.settle_any = settle_unless_hanging
     driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     prepared = prepare_inline_code(source, roots=agl_roots(workdir))
     suite = driver.discover_tests(prepared, label_timeout=timeout)
@@ -265,7 +283,7 @@ def _discover(workdir: Path, source: str, timeout: float) -> dict[str, list[str]
 class _Discovered:
     """:func:`_discover` in a process that can fork, with what it printed."""
 
-    def __init__(self, workdir: Path, source: str, timeout: float = 30.0) -> None:
+    def __init__(self, workdir: Path, source: str, timeout: float = DEADLOCK_TIMEOUT) -> None:
         args = {"source": source, "timeout": timeout}
         run = run_callable(_discover, workdir, args)
         self.labels: tuple[str, ...] = tuple(run.value["labels"])
@@ -273,7 +291,7 @@ class _Discovered:
         self.stdout = run.stdout
 
 
-def _labels(workdir: Path, source: str, timeout: float = 30.0) -> tuple[str, ...]:
+def _labels(workdir: Path, source: str, timeout: float = DEADLOCK_TIMEOUT) -> tuple[str, ...]:
     found = _Discovered(workdir, source, timeout)
     assert found.diagnostics == []
     return found.labels
@@ -361,7 +379,10 @@ _SHOWN_TEST = (
         ("return value.upper()", ("A", "B", "C")),
         ("print(value)\n    return value", ("a", "b", "c")),
         (
-            "while value == 'b':\n        pass\n    return value",
+            "if value == 'b':\n"
+            "        pathlib.Path(__file__).with_name('hanging').touch()\n"
+            f"        time.sleep({OUTLIVES_DEADLOCK})\n"
+            "    return value",
             ("a", "<shown::Secret>", "c"),
         ),
         (
@@ -375,9 +396,11 @@ def test_a_case_label_of_a_show_is_made_apart(
     tmp_path: Path, companion: str, expected: tuple[str, ...]
 ) -> None:
     (tmp_path / "shown.agl").write_text(_SHOWN)
-    (tmp_path / "shown.py").write_text(f"def mask(value: str) -> str:\n    {companion}\n")
+    (tmp_path / "shown.py").write_text(
+        f"import pathlib, time\n\ndef mask(value: str) -> str:\n    {companion}\n"
+    )
 
-    found = _Discovered(tmp_path, _SHOWN_TEST, timeout=5.0)
+    found = _Discovered(tmp_path, _SHOWN_TEST)
 
     assert found.labels == expected
     assert found.diagnostics == []

@@ -2,7 +2,7 @@
 
 `agm run` runs a command inside an Anthropic Sandbox Runtime (`srt`) sandbox with an
 explicit filesystem and network policy and, by default, a memory limit. AgL agent calls and
-sandboxed `exec` use the same sandbox, settings and limits.
+sandboxed `exec` and `shell` commands use the same sandbox, settings and limits.
 
 ```text
 agm run [--no-sandbox] [-f|--file SETTINGS] [--no-patch] [--pty|--no-pty]
@@ -99,18 +99,18 @@ resolved as follows:
 
 ## AgL calls
 
-An AgL agent call's `sandbox = Sandbox(...)`, or `exec`'s `sandbox = Some(Sandbox(...))`
+An AgL agent call's `sandbox = Sandbox(...)`, or `sandbox = Some(Sandbox(...))` on `exec` or `shell`
 (see [`sandbox`](../agl/reference/agent-calls.md#sandbox) and
 [Spawn parameters](../agl/reference/shell-execution.md)), shares this machinery:
 
 - **Limits.** It resolves memory and swap from the same `[run.<name>]` → `[run]` →
-  built-in chain, keyed by the real command name (the agent's executable, or `exec`'s first
-  shell word) — never a spec-name table, never `sh`.
+  built-in chain, keyed by the real command name (the agent's executable, or a shell
+  command's first word) — never a spec-name table, never `sh`.
 - **Settings.** It resolves settings through the same discovery and merge chain. It never
   has an alias to fall back to, so an unmatched name goes straight to `default.json`.
 - **Aliases and `pty`.** `[run.<command>].alias` and `.pty` are read only by `agm run`
   itself; AgL calls never remap commands through aliases.
-- **Terminal.** Sandboxed `ask` and `exec` capture output without a pseudo-terminal. `chat`
+- **Terminal.** Sandboxed `ask`, `exec` and `shell` capture output without a pseudo-terminal. `chat`
   inherits the terminal and allocates a controlling pseudo-terminal inside its sandbox; it
   uses the same resource-limit and settings resolution as `ask`.
 

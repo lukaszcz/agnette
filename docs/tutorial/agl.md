@@ -13,7 +13,7 @@ Save this as `check.agl`:
 ```agl
 program def main() -> unit =
   let project: text = exec $ uv version
-  let tests = exec $ uv run pytest -q
+  let tests = shell $ uv run pytest -q
   if tests.exit-code == 0 =>
     print "%{project}: tests pass"
   else =>
@@ -51,14 +51,16 @@ agl> :quit
 
 ## Run shell commands
 
-The two `exec` calls above behave differently because their results have different types:
+`exec` gives the command's output, and fails when the command fails. `shell` gives the whole
+outcome: a record with `stdout`, `stderr`, and `exit-code`, so a nonzero exit is data to check.
+What `exec` returns depends on the expected type:
 
-| Expected type | `exec` returns | A nonzero exit |
-|---|---|---|
-| none, or `ExecResult` | a record with `stdout`, `stderr`, and `exit-code` | is data: check `exit-code` |
-| `text` | stdout, without its trailing newline | raises `ExecError` |
-| any other type | stdout parsed as JSON and validated against the type | raises `ExecError` |
-| `unit`: the result is not used | nothing | raises `ExecError` |
+| Call | Expected type | Result | A nonzero exit |
+|---|---|---|---|
+| `shell` | | the record | is data: check `exit-code` |
+| `exec` | `text`, also when nothing says otherwise | stdout, without its trailing newline | raises `ExecError` |
+| `exec` | `unit`: the result is not used | nothing | raises `ExecError` |
+| `exec` | any other type | stdout parsed as JSON and validated against the type | raises `ExecError` |
 
 So `exec $ make build` on a line of its own stops the program when the build fails, and a
 typed binding parses what a command prints:
@@ -78,7 +80,7 @@ needs quoting. `%!{expr}` inserts it as one quoted shell word, whatever it conta
 
 ```agl
 program def main(file: path) -> unit =
-  let report = exec $ uv run linkcheck %!{file}
+  let report = shell $ uv run linkcheck %!{file}
   print report.stdout
 ```
 
@@ -91,7 +93,7 @@ command would break on the space in this file name, and `agm exec` would warn be
 it:
 
 ```text
-report.agl:2:40-46: warning: This hole inserts its value into the shell command verbatim.
+report.agl:2:41-47: warning: This hole inserts its value into the shell command verbatim.
 Quote it with '%!{…}' ('%!${NAME}' for an environment variable), or mark a deliberate splice
 with 'shell-raw'. [unquoted-exec-hole]
 ```
@@ -111,7 +113,7 @@ import std/git
 
 program def main() -> unit =
   let pages = git::files().select(.ends-with(".md"))
-  let report = exec $ uv run linkcheck %{shell-join(pages)}
+  let report = shell $ uv run linkcheck %{shell-join(pages)}
   if report.exit-code == 0 =>
     print "No broken links in %{pages.size()} files."
   else =>

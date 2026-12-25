@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
 
-from agnette.agl.syntax.nodes import Call, CompleteCall, StringLit
+from agnette.agl.syntax.nodes import CallArg, CallFields, StringLit
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.core.path import display_path, is_portable_relative_path
 from agnette.util.unicode import surrogate_index, visible_text
@@ -18,7 +18,7 @@ class ResourceError(ValueError):
         self.span = span
 
 
-def resource_path(call: Call | CompleteCall, *, is_directory: bool) -> str | None:
+def resource_path[A: CallArg](call: CallFields[A], *, is_directory: bool) -> str | None:
     """Validate *call* syntax and return its relative path, if it has one."""
     if is_directory:
         if call.type_args or call.evidence or call.args or call.named_args:

@@ -28,6 +28,14 @@ def task-file(n: int) -> path = paths::absolute("tasks/TASK_%{n}.md")
 def unexpected(call: AgentCall) -> text =
   raise AssertionError(message = "Unexpected call of %{call.agent}: %{call.prompt}")
 
+@doc("Create `PROGRESS.md` in `tasks-dir` if asked to make the tasks; reply `reply` to the rest.")
+def create-tasks(tasks-dir: path, reply: text, call: AgentCall) -> text =
+  if
+    | call.prompt.contains("TASK_INDEX.md") =>
+      fs::write("%{tasks-dir}/PROGRESS.md", "")
+      ""
+    | else => reply
+
 scope task-creation
   @test
   @cases([true, false])
@@ -64,13 +72,20 @@ scope single-session-implementation
   @test
   @cases([true, false])
   def implement-plan-main-creates-the-tasks-first(interactive: bool) -> unit =
-    let calls = script-agent(["", ""])
+    let calls = fake-agent(create-tasks("work/tasks", "", ?))
     implement-plan-main(agent = executor, plan-file = "PLAN.md", tasks-dir = "work/tasks",
       impl-model = "small-model", review-model = "large-model", jobs = 7, interactive = interactive,
       instructions = "Keep tasks small")
     assert-eq(calls.all().map(.interactive), [false, interactive])
     assert-sent(calls.all()[0], ["PLAN.md", "work/tasks", "Keep tasks small"])
     assert-sent(calls.all()[1], ["PLAN.md", "work/tasks", "small-model", "large-model", "7"])
+
+  @test
+  def implement-plan-main-stops-without-task-files() -> unit =
+    let calls = script-agent([""])
+    assert(raised(fn() =>
+      implement-plan-main(agent = executor, plan-file = "PLAN.md", tasks-dir = "tasks")) is Abort)
+    assert-eq(calls.size(), 1)
 
   @test
   @doc("Only a positive number of jobs asks for parallel subagents.")
@@ -498,11 +513,17 @@ scope delivery-program
   def creates-missing-task-files(has-directory: bool) -> unit =
     if has-directory =>
       fs::mkdir("tasks")
-    let calls = script-agent(["", next-reply(None)])
+    let calls = fake-agent(create-tasks("tasks", next-reply(None), ?))
     deliver()
     assert-eq(calls.all().map(.agent), [orchestrator, orchestrator])
     assert-sent(calls.all()[0], ["PLAN.md", "tasks"])
     assert(calls.all()[0].session != calls.all()[1].session)
+
+  @test
+  def stops-without-task-files() -> unit =
+    let calls = script-agent([""])
+    assert(raised(fn() => deliver()) is Abort)
+    assert-eq(calls.size(), 1)
 
   @test
   def keeps-existing-task-files() -> unit =

@@ -132,7 +132,7 @@ ENGINE_KEYS: tuple[EngineKeySpec, ...] = (
         EngineKeyKind.OPTION_DURATION,
         EngineKeyConsumer.RUNTIME_LIVE,
         default=None,
-        doc="Shell-exec/agent idle timeout, or none.",
+        doc="Shell-command/agent idle timeout, or none.",
         metavar="DURATION",
     ),
     EngineKeySpec(

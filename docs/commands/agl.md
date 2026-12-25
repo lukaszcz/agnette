@@ -144,7 +144,7 @@ anchor at the declaring module's directory or owning package root, so calling th
 | `--agent AGENT` | `agent` | `AgentPi()` | The agent of `ask` and `chat` calls without `agent` |
 | `--sandbox SANDBOX` | `sandbox` | `Sandbox` | The sandbox mode of agent calls without `sandbox` |
 | `--strict-json` / `--no-strict-json` | `strict-json` | lenient | How agent JSON output is parsed |
-| `--timeout DURATION` / `--no-timeout` | `timeout` | none | Initial shell-exec and agent idle timeouts |
+| `--timeout DURATION` / `--no-timeout` | `timeout` | none | Initial shell-command and agent idle timeouts |
 | `--trace` / `--trace-file PATH` / `--no-trace` | `trace`, `trace-file` | off | Trace logging |
 | `--debug` / `--no-debug` | `debug` | off | Debug mode |
 | `--parse-error-retries N` | `parse-error-retries` | `4` | Default `parse-error-retries` for `ask` |
@@ -169,7 +169,7 @@ anchor at the declaring module's directory or owning package root, so calling th
   (stripping fences/prose, repairing trivially malformed JSON), then validate it strictly
   against the schema. `ask`'s [`strict-json`](../agl/reference/agent-calls.md#strict-json)
   argument overrides either per call.
-- **`--timeout DURATION`** overrides the initial shell-exec and agent idle timeouts, seeding
+- **`--timeout DURATION`** overrides the initial shell-command and agent idle timeouts, seeding
   `std/config::timeout` with `Some(DURATION)`. `DURATION` is a positive number of seconds with
   an optional `s`, `m`, or `h` suffix; zero is rejected. Completion offers the units after a
   number. **`--no-timeout`** removes configured ones, seeding `None`.
@@ -608,8 +608,10 @@ test that [allows real ones](#effects-in-a-test), which reads it when first need
 
 | Table | Keys |
 | --- | --- |
-| `[agent.claude]`, `[agent.codex]` | `effort`, `sandbox`, `model`, model tables |
-| `[agent.claude.MODEL]`, `[agent.codex.MODEL]` | `effort`, `sandbox` |
+| `[agent.claude]` | `effort`, `sandbox`, `background-wait`, `model`, model tables |
+| `[agent.claude.MODEL]` | `effort`, `sandbox`, `background-wait` |
+| `[agent.codex]` | `effort`, `sandbox`, `model`, model tables |
+| `[agent.codex.MODEL]` | `effort`, `sandbox` |
 | `[agent.pi]` | `effort`, `sandbox`, `provider`, `model`, provider tables |
 | `[agent.pi.PROVIDER]` | `effort`, `sandbox`, `model`, model tables |
 | `[agent.pi.PROVIDER.MODEL]` | `effort`, `sandbox` |
@@ -620,8 +622,8 @@ resolved:
 1. the Pi provider from `[agent.pi]`;
 2. the model: Pi from `[agent.pi.PROVIDER]`, then `[agent.pi]`; Claude and Codex from
    `[agent.claude]` or `[agent.codex]`;
-3. the effort, then the sandbox, from the most specific table on the resolved provider and model
-   that sets it.
+3. the effort, the sandbox, and the background wait, each from the most specific table on the
+   resolved provider and model that sets it.
 
 ```toml
 [agent.claude]                            # every Claude model
@@ -664,11 +666,22 @@ Every Claude call omitting `sandbox` runs `Native`.
   write from that program point on.
 - `std/agent::default-sandbox(agent)` returns the sandbox mode such a call uses.
 
+**Background wait.** `background-wait` limits how long a non-interactive Claude call waits, after
+Claude's last turn, for its background subagents and commands: a positive number of seconds, or a
+number with unit `s`, `m`, or `h`.
+
+- When the limit passes, Claude Code stops the unfinished work and still reports success.
+- By default there is no limit: AgM turns off Claude Code's own (10 minutes). The agent
+  [idle timeout](#configuration), if set, still applies.
+- AgM passes the limit in `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`; a value the call's environment
+  already has overrides the setting.
+
 **Set, empty, and absent keys.**
 
 - A table that sets a key, even to `""`, ends that key's lookup: `effort = ""` restores the agent
   CLI's own default for that model or provider instead of falling through to a broader table, and
-  `model = ""` or `provider = ""` passes no flag. `sandbox = ""` uses `std/config::sandbox`.
+  `model = ""` or `provider = ""` passes no flag. `sandbox = ""` uses `std/config::sandbox`, and
+  `background-wait = ""` sets no limit.
 - Only an absent key falls through; with nothing set, no flag is passed.
 - A non-empty field is never overridden, and `AgentCommand` is unaffected.
 
@@ -687,7 +700,7 @@ invalid section is a fatal config error (exit 1) before anything runs:
 - every key of `[agent]` must be a `claude`, `codex`, or `pi` table (a bare `[agent] effort` is
   an error);
 - each table allows only the text settings listed above plus its name sub-tables, and every
-  `sandbox` must decode;
+  `sandbox` and `background-wait` must decode;
 - tables nest no deeper than `[agent.claude.MODEL]`, `[agent.codex.MODEL]`, or
   `[agent.pi.PROVIDER.MODEL]`.
 
@@ -786,7 +799,7 @@ max-call-depth = 256            # recursion call-depth limit
 agent = "claude/sonnet@medium"  # native shorthand or custom command
 sandbox = "Native"              # bare member name or a Sandbox(...) constructor call
 strict-json = false             # lenient JSON recovery is the default
-timeout = "30m"                 # initial shell-exec and agent idle timeout
+timeout = "30m"                 # initial shell-command and agent idle timeout
 trace = false                   # trace logging off by default; set true to enable
 # trace-file = "trace.jsonl"    # explicit trace path (omit for auto timestamped path)
 debug = false                   # keep std/fs temporary paths after exit; trace unless configured
@@ -968,7 +981,7 @@ bare `KEY := …`.
 | `agent` | `std/config::agent := AgentClaude("sonnet", "medium")` | The agent of later calls without `agent` |
 | `sandbox` | `std/config::sandbox := AgentSandbox::Native` | The sandbox mode of later calls without `sandbox` |
 | `strict-json` | `std/config::strict-json := true` | Require bare JSON from agents |
-| `timeout` | `std/config::timeout := Some(30)` | Shell-exec idle timeout |
+| `timeout` | `std/config::timeout := Some(30)` | Shell-command idle timeout |
 | `trace` | `std/config::trace := true` | Enable trace logging for this program |
 | `trace-file` | `std/config::trace-file := Some("trace.jsonl")` | Explicit trace path |
 | `debug` | `std/config::debug := true` | Keep `std/fs` temporary paths after the run |
@@ -999,7 +1012,8 @@ source write > CLI > program table > @config > manifest [config] > [exec] > engi
 - `trace`/`trace-file` writes reconfigure the trace destination for subsequent calls;
   `trace-file := Some(path)` enables tracing, and a later `trace := false` disables it without
   clearing the path.
-- `strict-json` and `timeout` writes affect subsequent agent-output parsing and `exec` calls.
+- `strict-json` and `timeout` writes affect subsequent agent-output parsing and `exec` and `shell`
+  calls.
 - `debug` matters only when the run ends: its final value decides whether `std/fs` temporary
   paths are kept.
 
@@ -1014,8 +1028,8 @@ source write > CLI > program table > @config > manifest [config] > [exec] > engi
 
 **Timeouts.**
 
-- A CLI, program-table, or `[exec]` timeout seeds both the shell-exec and agent idle timeouts; a
-  source `timeout` write changes only the **shell-exec** timeout. The agent idle timeout cannot
+- A CLI, program-table, or `[exec]` timeout seeds both the shell-command and agent idle timeouts; a
+  source `timeout` write changes only the **shell-command** timeout. The agent idle timeout cannot
   change mid-program.
 - A bad duration in a source write — zero or less, or too long to wait for — is a runtime AgL
   error (exit 2, as the write is evaluated at runtime); a
@@ -1254,8 +1268,8 @@ but not the other files. Tests then run in parallel, in forked processes.
 - **Hermetic configuration.** Configuration only locates modules and packages. Engine settings
   and `@param` parameters have their declared defaults: no config file, manifest `[config]` or
   environment option applies, nor does the `[warnings]` table. The two exceptions are the
-  sandbox settings files, for a sandboxed `exec`, and the agent configuration, for the agents a
-  test allows.
+  sandbox settings files, for a sandboxed shell command, and the agent configuration, for the
+  agents a test allows.
 - **Effects.** See [effects in a test](#effects-in-a-test).
 - **Failure.** A test fails on an uncaught exception, a blocked effect, its timeout, or if its
   process ends before the function returns (a signal, or `std/os::exit`, even with status 0).
@@ -1264,7 +1278,7 @@ but not the other files. Tests then run in parallel, in forked processes.
 
 | Effect | By default | Replaced or allowed with |
 |---|---|---|
-| Shell commands (`exec`, `std/git`) | real | `std/test`: `fake-exec`, `script-exec` |
+| Shell commands (`exec`, `shell`, `std/git`) | real | `std/test`: `fake-exec`, `script-exec` |
 | Agent prompts and chats | blocked | `std/test`: `fake-agent`, `script-agent`, `allow-real-agents` |
 | `std/http` requests | blocked | `std/test-http`: `fake-http`, `allow-real-http` |
 | `sysone/jev` requests | blocked | `std/test-http`: `allow-real-http`; they cannot be faked |
@@ -1281,7 +1295,7 @@ the test ends.
   but closing it is refused.
 - After `allow-real-agents`, agent calls use the host's [agent](#agent-defaults) and agent
   sandbox configuration.
-- A sandboxed `exec` of the test is confined by the [sandbox settings files](run.md), without
+- A sandboxed shell command of the test is confined by the [sandbox settings files](run.md), without
   the `[run]` configuration, whether or not real agents are allowed.
 - Nothing else is intercepted: the filesystem, `std/os` and other companions are real.
 
@@ -1612,7 +1626,7 @@ Import `std/config` and write a qualified target (`std/config::strict-json := tr
 - The write takes effect positionally, so subsequent entries see it even if a later expression in
   the same entry fails; `trace`/`trace-file` writes reconfigure the trace destination.
 - The initial timeout (`--timeout` or `[exec] timeout`) is also the idle timeout for CLI and Pi
-  RPC agent sessions; a source `timeout` write changes only shell `exec`.
+  RPC agent sessions; a source `timeout` write changes only `exec` and `shell`.
 - `:reset` restores the pre-loop CLI/`[exec]` defaults.
 
 ### Exit codes

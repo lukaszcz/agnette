@@ -24,6 +24,8 @@ from agnette.agl.self_validation import self_validation_enabled
 from agnette.core import http as core_http
 from agnette.util.text import format_description_column
 from tests import _durations, _zygote
+from tests._proc_helpers import wait_until, wait_until_dead
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.agl import isolated_runner
 from tests.agl.isolated_runner import run_callable, run_scenario
 
@@ -71,14 +73,14 @@ def _kill_the_zygote(workdir: Path, worker: int) -> None:
     assert zygote != worker, "this run was not served by a zygote"
     (workdir / "pid").write_text(str(os.getpid()))
     os.kill(zygote, signal.SIGKILL)
-    time.sleep(60)
+    time.sleep(OUTLIVES_DEADLOCK)
 
 
 def _note_and_sleep(workdir: Path) -> None:
     """Record one execution, then wait to be killed."""
     with (workdir / "ran").open("a") as ran:
         ran.write("x\n")
-    time.sleep(60)
+    time.sleep(OUTLIVES_DEADLOCK)
 
 
 def _fail(workdir: Path) -> None:
@@ -124,7 +126,7 @@ def _fork_and_return_in_child(workdir: Path) -> str:
 def _leave_a_grandchild(workdir: Path, own_group: bool = False) -> int:
     """Return the pid of a long-lived child, in the same process group or in one of its own."""
     sleeper = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(60)"],
+        [sys.executable, "-c", f"import time; time.sleep({OUTLIVES_DEADLOCK})"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -161,30 +163,13 @@ def _try_real_externals(workdir: Path) -> dict[str, str]:
 
 
 def _sleep_forever(workdir: Path) -> None:
-    time.sleep(60)
+    time.sleep(OUTLIVES_DEADLOCK)
 
 
 def _body_lines(function: Any) -> set[int]:
     """Executable lines of *function*'s own body, excluding its `def` line."""
     code = function.__code__
     return {line for _, _, line in code.co_lines() if line and line != code.co_firstlineno}
-
-
-def _is_gone(pid: int) -> bool:
-    """Whether *pid* no longer runs (a zombie awaiting its reaper counts as gone)."""
-    try:
-        os.kill(pid, 0)
-        stat = Path(f"/proc/{pid}/stat")
-        return stat.exists() and stat.read_text().rpartition(")")[2].split()[0] == "Z"
-    except (FileNotFoundError, ProcessLookupError):
-        return True
-
-
-def _wait_until_gone(pid: int) -> bool:
-    deadline = time.monotonic() + 10
-    while not _is_gone(pid) and time.monotonic() < deadline:
-        time.sleep(0.01)
-    return _is_gone(pid)
 
 
 @pytest.fixture(params=["zygote", "cold"])
@@ -380,7 +365,7 @@ def test_children_left_in_the_session_are_killed_when_the_run_ends(
     tmp_path: Path, own_group: bool, launch: str
 ) -> None:
     pid = run_callable(_leave_a_grandchild, tmp_path, {"own_group": own_group}).value
-    assert _wait_until_gone(pid)
+    wait_until_dead(pid)
 
 
 def test_a_run_is_served_by_the_zygote_when_it_may_be(tmp_path: Path, launch: str) -> None:
@@ -403,7 +388,7 @@ def test_a_zygote_runs_cpu_is_charged_to_the_calling_test(tmp_path: Path, zygote
 def test_a_zygote_that_died_between_runs_is_replaced(tmp_path: Path, zygote: None) -> None:
     first = run_callable(_parent_pid, tmp_path).value
     os.kill(first, signal.SIGKILL)
-    assert _wait_until_gone(first)
+    wait_until_dead(first)
 
     second = run_callable(_parent_pid, tmp_path).value
     assert second not in (first, os.getpid())
@@ -415,8 +400,8 @@ def test_a_zygote_that_dies_during_a_run_fails_it_and_is_replaced(
     first = run_callable(_parent_pid, tmp_path).value
     with pytest.raises(pytest.fail.Exception):
         run_callable(_kill_the_zygote, tmp_path, {"worker": os.getpid()})
-    assert _wait_until_gone(first)
-    assert _wait_until_gone(int((tmp_path / "pid").read_text()))
+    wait_until_dead(first)
+    wait_until_dead(int((tmp_path / "pid").read_text()))
 
     second = run_callable(_parent_pid, tmp_path).value
     assert second not in (first, os.getpid())
@@ -807,11 +792,12 @@ def test_a_zygote_that_fails_to_start_ends_zygote_use_with_a_warning(
 
 def test_killing_a_child_that_has_not_yet_started_its_session_kills_it() -> None:
     process = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL
+        [sys.executable, "-c", f"import time; time.sleep({OUTLIVES_DEADLOCK})"],
+        stdin=subprocess.DEVNULL,
     )
     try:
         isolated_runner._kill_child(process.pid)
-        assert process.wait(timeout=10) == -signal.SIGKILL
+        assert process.wait(timeout=DEADLOCK_TIMEOUT) == -signal.SIGKILL
     finally:
         process.kill()
         process.wait()
@@ -838,11 +824,7 @@ def _fail_the_client(
         reply = receive(self, *args, **kwargs)
         pids.append(reply)
         if lose_pid is not None:
-            deadline = time.monotonic() + 30
-            while (
-                not lose_pid.exists() or lose_pid.stat().st_size == 0
-            ) and time.monotonic() < deadline:
-                time.sleep(0.01)
+            wait_until(lambda: lose_pid.exists() and lose_pid.stat().st_size > 0, "the child ran")
             raise error
         return reply
 
@@ -858,7 +840,7 @@ def test_a_run_interrupted_while_its_child_runs_kills_the_child_and_frees_the_zy
         pids = _fail_the_client(patch, _Interrupted())
         with pytest.raises(_Interrupted):
             run_callable(_sleep_forever, tmp_path)
-    assert _wait_until_gone(pids[0])
+    wait_until_dead(pids[0])
 
     assert run_callable(_parent_pid, tmp_path).value == zygote_pid
 
@@ -873,7 +855,7 @@ def test_a_zygote_lost_after_the_request_was_sent_does_not_run_it_again(
         with pytest.raises(pytest.fail.Exception):
             run_callable(_note_and_sleep, tmp_path)
     assert ran.read_text() == "x\n"
-    assert _wait_until_gone(pids[0])
+    wait_until_dead(pids[0])
 
 
 def test_a_request_that_never_reached_the_zygote_runs_cold(

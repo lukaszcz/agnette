@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
 from agnette.core.process import CapturedOutput, ProcessCaptureResult
 from tests._agl_helpers import (
     agl_roots,
@@ -104,7 +105,6 @@ def test_text_exec_strips_trailing_newline(source: str) -> None:
     """exec() with text output strips a trailing newline, in call and verbatim-literal form."""
     commands = {"echo hello": _ok("hello\n")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hello")
 
@@ -119,39 +119,174 @@ def test_typed_exec_decodes_json_output() -> None:
     source = 'let n: int = exec("echo 42")\nn'
     commands = {"echo 42": _ok("42\n")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import IntValue
 
     assert ir["n"] == IntValue(42)
 
 
 # ---------------------------------------------------------------------------
-# Structured exec (ExecResult record — non-zero exit doesn't raise)
+# shell — a non-zero exit is data
 # ---------------------------------------------------------------------------
 
 
-def test_structured_exec_returns_an_exec_result() -> None:
-    """exec() returning ExecResult: non-zero exit is data, not an error."""
-    source = 'let r: ExecResult = exec("exit 1")\nr'
-    commands = {"exit 1": _fail(1, stdout="", stderr="error msg")}
-    ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import IntValue, RecordValue
+@pytest.mark.parametrize(
+    "source",
+    (
+        pytest.param('let r = shell("exit 1")\nr', id="call"),
+        pytest.param("let r = shell $ exit 1\nr", id="verbatim_literal"),
+        pytest.param('let run = shell\nlet r = run("exit 1")\nr', id="function_value"),
+        pytest.param(
+            'def keep[T](value: T) -> T = value\nlet r = keep(shell("exit 1"))\nr',
+            id="generic_argument",
+        ),
+    ),
+)
+def test_shell_returns_a_nonzero_exit_as_a_shell_result(source: str) -> None:
+    ir = evaluate_ir_with_shell(source, {"exit 1": _fail(1, stderr="error msg")})
 
-    assert isinstance(ir["r"], RecordValue)
-    assert ir["r"].fields["exit-code"] == IntValue(1)
-    program = lower_inline_ir(source)
-    assert ir["r"].nominal == program.builtin_nominals.resolve("ExecResult")
+    result = ir["r"]
+    assert isinstance(result, RecordValue)
+    assert result.nominal == lower_inline_ir(source).builtin_nominals.resolve("ShellResult")
+    assert dict(result.fields) == {
+        "stdout": TextValue(""),
+        "exit-code": IntValue(1),
+        "stderr": TextValue("error msg"),
+    }
 
 
-def test_structured_exec_returns_streams_as_is() -> None:
-    """The structured form keeps trailing newlines in stdout and stderr."""
-    source = 'let r: ExecResult = exec("cmd")\nr'
-    commands = {"cmd": _fail(2, stdout="a\n\n", stderr="e\n")}
-    ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import RecordValue, TextValue
+def test_shell_returns_streams_as_is() -> None:
+    """A ``ShellResult`` keeps trailing newlines, unlike a text ``exec``."""
+    commands = {"cmd": _ok("out\n", returncode=2, stderr="err\n")}
+    ir = evaluate_ir_with_shell('let r: ShellResult = shell("cmd")\nr', commands)
 
-    assert isinstance(ir["r"], RecordValue)
-    assert ir["r"].fields["stdout"] == TextValue("a\n\n")
-    assert ir["r"].fields["stderr"] == TextValue("e\n")
+    result = ir["r"]
+    assert isinstance(result, RecordValue)
+    assert result.fields["stdout"] == TextValue("out\n")
+    assert result.fields["stderr"] == TextValue("err\n")
+    assert result.fields["exit-code"] == IntValue(2)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "timed_out"),
+    (
+        pytest.param(_timed_out(), True, id="timeout"),
+        pytest.param(_spawn_failed(), False, id="spawn_failure"),
+        pytest.param(
+            ProcessCaptureResult(
+                returncode=0,
+                stdout=CapturedOutput(data=b"\xff", truncated=False),
+                stderr=CapturedOutput(data=b"", truncated=False),
+                elapsed=0.01,
+                timed_out=False,
+                spawn_error=None,
+            ),
+            False,
+            id="undecodable_output",
+        ),
+    ),
+)
+def test_shell_still_raises_exec_error_when_the_command_does_not_complete(
+    outcome: ProcessCaptureResult, timed_out: bool
+) -> None:
+    error = evaluate_ir_raises_with_shell('let r = shell("cmd")\nr', {"cmd": outcome})
+
+    assert error.type_name == "ExecError"
+    assert error.fields["timed-out"] is timed_out
+
+
+def test_shell_rejects_an_invalid_timeout() -> None:
+    error = evaluate_ir_raises_with_shell('let r = shell("cmd", timeout = Some(0))\nr', {})
+
+    assert error.type_name == "TypeError"
+
+
+def test_shell_passes_its_spawn_options_to_the_process() -> None:
+    calls: list[ScriptedShellCall] = []
+    source = (
+        "import std/env\n"
+        'let r = shell("cmd", cwd = Some("/tmp"), timeout = Some(5), '
+        'env = std/env::Environ({"A": "1"}))\nr'
+    )
+
+    evaluate_ir_with_shell(source, {"cmd": _ok("")}, call_log=calls)
+
+    (call,) = calls
+    assert call.cwd == Path("/tmp")
+    assert call.env is not None and call.env["A"] == "1"
+
+
+def test_a_binding_may_take_the_name_shell() -> None:
+    ir = evaluate_ir_with_shell('let shell = "bash"\nshell', {})
+
+    assert ir["shell"] == TextValue("bash")
+
+
+def test_a_declaration_may_take_the_name_shell() -> None:
+    source = "def shell(command: text) -> text = command\nlet r = shell $ true\nr"
+
+    assert evaluate_ir_with_shell(source, {})["r"] == TextValue("true")
+
+
+# ---------------------------------------------------------------------------
+# An exec with no type from context is a text exec
+# ---------------------------------------------------------------------------
+
+_UNANNOTATED_EXECS = (
+    pytest.param('let result = exec("cmd")\nresult', id="let"),
+    pytest.param('var result = exec("cmd")\nresult', id="var"),
+    pytest.param('let run = exec\nlet result = run("cmd")\nresult', id="function_value"),
+    pytest.param('let result = "%{exec("cmd")}"\nresult', id="interpolation_hole"),
+    pytest.param('let result = exec("cmd").trim()\nresult', id="member_receiver"),
+)
+
+
+@pytest.mark.parametrize("source", _UNANNOTATED_EXECS)
+def test_unannotated_exec_returns_stdout_as_text(source: str) -> None:
+    ir = evaluate_ir_with_shell(source, {"cmd": _ok("out\n")})
+
+    assert ir["result"] == TextValue("out")
+
+
+@pytest.mark.parametrize(
+    "source",
+    (*_UNANNOTATED_EXECS, pytest.param('let _ = exec("cmd")\n()', id="wildcard_let")),
+)
+def test_unannotated_exec_raises_exec_error_on_nonzero_exit(source: str) -> None:
+    ir_exc = evaluate_ir_raises_with_shell(source, {"cmd": _fail(3)})
+
+    assert ir_exc.type_name == "ExecError"
+
+
+def test_unannotated_exec_failure_is_catchable() -> None:
+    source = """\
+let result = try
+  exec("cmd")
+catch ExecError as e =>
+  "exit %{e.exit-code}"
+result
+"""
+    ir = evaluate_ir_with_shell(source, {"cmd": _fail(3)})
+
+    assert ir["result"] == TextValue("exit 3")
+
+
+def test_exec_of_a_generic_target_always_raises_on_nonzero_exit() -> None:
+    source = (
+        "def run[T]{Decodable[T]}(@shell-command command: text) -> T = exec command\n"
+        'let r = run::[ShellResult]("cmd")\nr'
+    )
+
+    error = evaluate_ir_raises_with_shell(source, {"cmd": _fail(3)})
+
+    assert error.type_name == "ExecError"
+
+
+def test_exec_parses_a_shell_result_from_stdout_like_any_record() -> None:
+    printed = '{"stdout": "a", "exit-code": 7, "stderr": "b"}'
+    ir = evaluate_ir_with_shell('let r: ShellResult = exec("cmd")\nr', {"cmd": _ok(printed)})
+
+    result = ir["r"]
+    assert isinstance(result, RecordValue)
+    assert result.fields["exit-code"] == IntValue(7)
 
 
 # ---------------------------------------------------------------------------
@@ -217,14 +352,6 @@ def test_text_exec_timeout_raises_exec_error() -> None:
     assert ir_exc.fields["timed-out"] is True
 
 
-def test_structured_exec_timeout_raises_exec_error() -> None:
-    """Structured exec raises ExecError, rather than returning a timed-out record."""
-    source = 'let result: ExecResult = exec("sleep 999")\nresult'
-    ir_exc = evaluate_ir_raises_with_shell(source, {"sleep 999": _timed_out()})
-    assert ir_exc.type_name == "ExecError"
-    assert ir_exc.fields["timed-out"] is True
-
-
 # ---------------------------------------------------------------------------
 # Spawn error raises ExecError with timed_out=False
 # ---------------------------------------------------------------------------
@@ -268,8 +395,6 @@ def test_retry_succeeds_after_unparseable_output() -> None:
     call_count[0] = 0
     ir_snap = completed_bindings(run_inline_ir_with_shell(source, fake_shell))
 
-    from agnette.agl.semantics.values import IntValue
-
     assert ir_snap["n"] == IntValue(99)
 
 
@@ -300,8 +425,6 @@ def test_retry_forwards_spawn_settings_on_every_attempt() -> None:
         "n"
     )
     snapshot = completed_bindings(run_inline_ir_with_shell(source, fake_shell))
-
-    from agnette.agl.semantics.values import IntValue
 
     assert snapshot["n"] == IntValue(9)
     assert calls == [
@@ -367,7 +490,6 @@ def test_exec_inside_function() -> None:
     source = 'def get-output() -> text = exec("echo from_fn")\nlet result: text = get-output()\n()'
     commands = {"echo from_fn": _ok("from_fn\n")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("from_fn")
 
@@ -575,9 +697,9 @@ def test_invalid_exec_timeout_raises_type_error_before_shell_execution(
 # ---------------------------------------------------------------------------
 
 
-def test_structured_exec_with_undecodable_stdout_raises_exec_error() -> None:
-    """A structured exec() with undecodable stdout raises ExecError naming the offset."""
-    source = 'let r: ExecResult = exec("cmd")\nr'
+def test_shell_with_undecodable_stdout_raises_exec_error() -> None:
+    """A ``shell`` with undecodable stdout raises ExecError naming the offset."""
+    source = 'let r = shell("cmd")\nr'
     commands = {
         "cmd": ProcessCaptureResult(
             returncode=0,
@@ -687,22 +809,19 @@ def test_timeout_with_invalid_bytes_elsewhere_still_raises_a_decode_note() -> No
 # default target end to end.
 
 
-def test_exec_in_a_generic_argument_slot_defaults_to_exec_result() -> None:
-    """``id(exec "…")`` infers ``ExecResult`` and executes it."""
+def test_exec_in_a_generic_argument_slot_defaults_to_text() -> None:
+    """``id(exec "…")`` infers ``text`` and executes it."""
     source = 'def id[A](x: A) -> A = x\nlet result = id(exec "echo hi")\nresult'
     commands = {"echo hi": _ok("hi\n")}
     ir = evaluate_ir_with_shell(source, commands)
-    from agnette.agl.semantics.values import IntValue, RecordValue
 
-    assert isinstance(ir["result"], RecordValue)
-    assert ir["result"].fields["exit-code"] == IntValue(0)
+    assert ir["result"] == TextValue("hi")
 
 
 def test_ask_in_a_generic_argument_slot_defaults_to_text() -> None:
     """``id(ask "…")`` infers ``text`` and executes it."""
     source = 'def id[A](x: A) -> A = x\nlet result = id(ask "hi")\nresult'
     ir = evaluate_ir_with_agents(source, {}, default_responses=["hello"])
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hello")
 
@@ -732,7 +851,6 @@ def test_sandboxed_exec_wraps_argv_and_selects_profile_from_first_shell_word(
         argv_log=argv_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hi")
     assert len(argv_log) == 1
@@ -766,7 +884,6 @@ def test_sandboxed_exec_honours_run_config_memory_for_the_selected_profile(
         argv_log=argv_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("ok")
     argv = argv_log[0]
@@ -781,7 +898,6 @@ def test_unsandboxed_exec_never_requests_a_sandbox_context() -> None:
     source = 'let result: text = exec("echo hi")\nresult'
     commands = {"echo hi": _ok("hi\n")}
     ir = evaluate_ir_with_shell(source, commands, get_sandbox_context=unavailable_sandbox_context)
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hi")
 
@@ -880,7 +996,6 @@ def test_sandboxed_exec_retry_reprepares_the_sandbox_on_every_attempt(
             source, fake_shell, get_sandbox_context=session_sandbox_context(home)
         )
     )
-    from agnette.agl.semantics.values import IntValue
 
     assert ir["n"] == IntValue(99)
     assert len(argv_log) == 2
@@ -894,17 +1009,16 @@ def test_sandboxed_exec_retry_reprepares_the_sandbox_on_every_attempt(
     assert unit_names[0] != unit_names[1]
 
 
-def test_sandboxed_exec_structured_form_also_honours_sandbox(
+def test_sandboxed_shell_also_honours_sandbox(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The structured (``ExecResult``) form wraps the shell child exactly like
-    the parsed form -- ``sandbox`` is not a parsed-form-only operand."""
+    """``shell`` wraps the shell child exactly like ``exec``."""
     monkeypatch.chdir(tmp_path)
     home = tmp_path / "home"
     write_sandbox_home(home, extra_settings_files=("echo",))
     monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
 
-    source = 'let r: ExecResult = exec("echo hi", sandbox = Some(Sandbox()))\nr'
+    source = 'let r = shell("echo hi", sandbox = Some(Sandbox()))\nr'
     commands = {"echo hi": _ok("hi\n")}
     argv_log: list[list[str]] = []
     ir = evaluate_ir_with_shell(
@@ -913,7 +1027,6 @@ def test_sandboxed_exec_structured_form_also_honours_sandbox(
         argv_log=argv_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import IntValue, RecordValue
 
     assert isinstance(ir["r"], RecordValue)
     assert ir["r"].fields["exit-code"] == IntValue(0)
@@ -953,7 +1066,6 @@ def test_sandboxed_exec_forwards_prepared_env_cwd_and_interrupt_cleanup_cmd(
         call_log=call_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hi")
     assert len(call_log) == 1
@@ -999,7 +1111,6 @@ def test_sandboxed_exec_cwd_never_selects_sandbox_settings(
         call_log=call_log,
         get_sandbox_context=session_sandbox_context(home),
     )
-    from agnette.agl.semantics.values import TextValue
 
     assert ir["result"] == TextValue("hi")
     argv = argv_log[0]

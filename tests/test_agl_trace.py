@@ -194,11 +194,18 @@ class TestExecCommandRecord:
 
     def test_a_failing_exec_records_its_exit_code(self, tmp_path: Path) -> None:
         shell = FakeShell(responses=[{"command": "false", "returncode": 3, "stderr": "nope"}])
-        rec = self._exec_record(tmp_path, 'let r = exec "false"\nr.exit-code', shell)
+        rec = self._exec_record(tmp_path, 'let r = shell "false"\nr.exit-code', shell)
 
         assert rec["exit_code"] == 3
         assert "nope" in cast(str, rec["stderr"])
         assert rec["timed_out"] is False
+
+    def test_shell_is_recorded_like_exec(self, tmp_path: Path) -> None:
+        shell = FakeShell(responses=[{"command": "echo hi", "stdout": "hi"}])
+        rec = self._exec_record(tmp_path, 'let r = shell "echo hi"\nr.stdout', shell)
+
+        assert rec["command"] == "echo hi"
+        assert rec["exit_code"] == 0
 
     def test_a_timed_out_exec_is_recorded_as_timed_out(self, tmp_path: Path) -> None:
         shell = FakeShell(

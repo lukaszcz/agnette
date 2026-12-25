@@ -1,0 +1,3 @@
+program def main() -> unit =
+  let dir = resource-dir(?)
+  print dir("a")

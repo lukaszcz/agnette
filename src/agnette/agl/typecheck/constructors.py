@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Literal, Protocol, TypeGuard, cast
+from typing import Protocol, TypeGuard, cast
 from weakref import proxy
 
 from agnette.agl.diagnostics import type_name_not_a_value, wrong_type_argument_count
@@ -47,6 +47,7 @@ from agnette.agl.typecheck.env import (
     AglTypeError,
     ConstructorSignature,
     MemberScheme,
+    PartialCalleeKind,
     TypeEnvironment,
 )
 from agnette.agl.typecheck.inference import ConstraintRole, InferenceEngine
@@ -283,7 +284,7 @@ class ConstructorCheckCtx(Protocol):
         binding: Sequence[CallArg | None],
         hole_indices: Mapping[int, int],
         *,
-        callee_kind: Literal["declared", "constructor", "value"] = "declared",
+        callee_kind: PartialCalleeKind = "declared",
     ) -> None: ...
 
     def _check_expr(self, expr: Expr, *, expected: Type | None) -> Type: ...

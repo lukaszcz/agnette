@@ -14,4 +14,4 @@ program def main() -> unit =
     printf '%s' "${f}"
   print local
 
-  print <| exec $ date
+  print <| shell $ date

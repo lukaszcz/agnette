@@ -38,6 +38,7 @@ from agnette.agent.session.protocol import (
     unsupported_operation,
 )
 from agnette.agent.spec import AgentClaude, AgentCodex, AgentCommand, AgentPi
+from agnette.agent.spec_defaults import AgentConfig, prompt_env
 from agnette.agent.stream import (
     ClaudeOutputStream,
     CodexOutputStream,
@@ -100,6 +101,7 @@ def open_cli_session(
     *,
     idle_timeout: float | None,
     get_sandbox_context: Callable[[], SandboxContext],
+    agent_config: AgentConfig | None = None,
 ) -> SessionBackend:
     """Open the CLI session backend for *request*'s agent variant."""
     settings = BackendSettings(
@@ -107,7 +109,7 @@ def open_cli_session(
         get_sandbox_context=get_sandbox_context,
         permission_mode=request.permission_mode,
         sandbox=request.sandbox,
-        env=request.env,
+        env=prompt_env(request.agent, request.env, agent_config),
     )
     name = request.name
     single_prompt = request.single_prompt

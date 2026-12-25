@@ -1,0 +1,25 @@
+{
+  "scenarios": [
+    {
+      "name": "annotation_selects_the_decoded_target",
+      "agents": {
+        "worker": ["free text", "more text", "7", "not a number"]
+      },
+      "shell": [
+        {"command": "exit 5", "returncode": 5},
+        {"command": "echo abc", "stdout": "abc\n"}
+      ],
+      "expect": {
+        "stdout": "exit code 5\nexit code 0\nint after 1\n",
+        "warnings": [],
+        "calls": {"worker": 4},
+        "prompts": [
+          {"agent": "worker", "call": 0, "equals": "untyped let"},
+          {"agent": "worker", "call": 1, "equals": "untyped var"},
+          {"agent": "worker", "call": 2, "contains": ["typed let"], "schema_contains": ["integer"]},
+          {"agent": "worker", "call": 3, "contains": ["typed var"], "schema_contains": ["integer"]}
+        ]
+      }
+    }
+  ]
+}

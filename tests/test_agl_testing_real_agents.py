@@ -452,6 +452,30 @@ let _ = session.ask("c")
     assert all("configured" in argv for argv, _ in cli.calls)
 
 
+@pytest.mark.parametrize(
+    ("setting", "milliseconds"),
+    [("", "0"), ('background-wait = "30m"\n', "1800000")],
+    ids=["unlimited", "configured"],
+)
+def test_real_claude_agents_get_the_configured_background_wait(
+    setting: str, milliseconds: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    variable = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
+    monkeypatch.delenv(variable, raising=False)
+    cli = _cli(monkeypatch, "one", "two")
+
+    _passes(
+        tmp_path,
+        """allow-real-agents()
+let _ = AgentClaude().ask("a")
+let _ = Session::open(AgentClaude()).ask("b")
+""",
+        config=f'[agent.claude]\nsandbox = "Disabled"\n{setting}',
+    )
+
+    assert [env and env[variable] for env in cli.envs] == [milliseconds] * 2
+
+
 def test_a_program_setting_outranks_the_configured_sandbox(tmp_path: Path) -> None:
     _passes(
         tmp_path,

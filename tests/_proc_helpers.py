@@ -6,7 +6,10 @@ import os
 import select
 import signal
 import time
+from collections.abc import Callable
 from pathlib import Path
+
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 SIGNAL_POLL_SECONDS = 0.05
 """Longest blocking call a process waiting for a Python-level signal handler makes."""
@@ -59,21 +62,28 @@ def process_alive(pid: int) -> bool:
     return stat.rpartition(")")[2].split()[0] != "Z"
 
 
-def wait_for_path(path: Path, *, timeout: float = 30.0) -> None:
-    """Block until *path* exists, or raise ``AssertionError`` after *timeout*."""
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if path.exists():
-            return
-        time.sleep(0.02)
-    raise AssertionError(f"timed out waiting for {path}")
+def wait_until(condition: Callable[[], bool], expected: str) -> None:
+    """Block until *condition* holds; *expected* says what never happened if it does not."""
+    deadline = time.monotonic() + DEADLOCK_TIMEOUT
+    while not condition():
+        assert time.monotonic() < deadline, f"timed out waiting: {expected}"
+        time.sleep(0.01)
 
 
-def wait_for_signal_ignored_script(pid: int | str, signum: int, *, timeout: int = 30) -> str:
+def wait_for_path(path: Path) -> None:
+    """Block until *path* exists."""
+    wait_until(path.exists, f"{path} exists")
+
+
+def wait_until_dead(pid: int) -> None:
+    """Block until *pid* has died; its own exit must come later than `DEADLOCK_TIMEOUT`."""
+    wait_until(lambda: not process_alive(pid), f"process {pid} is dead")
+
+
+def wait_for_signal_ignored_script(pid: int | str, signum: int) -> str:
     """Shell snippet: block until *pid* has *signum* set in its `/proc` `SigIgn` mask.
 
-    Exits 1 after *timeout* seconds if the ignore never appears.
+    Exits 1 if the ignore never appears.
 
     *pid* is a literal pid or a shell expression (e.g. ``'"$TARGET"'``) that
     evaluates to one. For a test child that signals *pid* right after
@@ -87,34 +97,32 @@ def wait_for_signal_ignored_script(pid: int | str, signum: int, *, timeout: int 
         pid,
         '  m=$(sed -n "s/^SigIgn:[[:space:]]*//p" /proc/$t/status)\n'
         f"  [ $(( 0x$m & {bit} )) -ne 0 ] && break\n",
-        timeout,
     )
 
 
-def signal_when_sleeping_script(pid: int | str, signum: int, *, timeout: int = 30) -> str:
+def signal_when_sleeping_script(pid: int | str, signum: int) -> str:
     """Shell snippet: wait until *pid* is blocked (`/proc` state ``S``), then send it *signum*.
 
-    Exits 1 after *timeout* seconds if *pid* never blocks. *pid* is a literal pid or a shell
+    Exits 1 if *pid* never blocks. *pid* is a literal pid or a shell
     expression. For delivering an interrupt from outside, while the target waits in a call.
     """
     return (
         _poll_proc_script(
             pid,
             '  [ "$(sed -n "s/^.*) \\(.\\).*/\\1/p" /proc/$t/stat)" = S ] && break\n',
-            timeout,
         )
         + f'kill -{signum} "$t"\n'
     )
 
 
-def _poll_proc_script(pid: int | str, check: str, timeout: int) -> str:
+def _poll_proc_script(pid: int | str, check: str) -> str:
     """Shell snippet: bind ``t`` to *pid*, then run *check* (which breaks when met) until met.
 
-    Exits 1 after *timeout* seconds.
+    Exits 1 after `DEADLOCK_TIMEOUT`.
     """
     return (
         f"t={pid}\n"
-        f"d=$(( $(date +%s) + {timeout} ))\n"
+        f"d=$(( $(date +%s) + {round(DEADLOCK_TIMEOUT)} ))\n"
         "while :; do\n"
         '  [ "$(date +%s)" -lt "$d" ] || exit 1\n'
         f"{check}"
@@ -123,9 +131,9 @@ def _poll_proc_script(pid: int | str, check: str, timeout: int) -> str:
     )
 
 
-def reap_child(pid: int, *, timeout: float = 10.0) -> int:
-    """Reap child *pid* and return its wait status, killing it if it outlives *timeout*."""
-    deadline = time.monotonic() + timeout
+def reap_child(pid: int) -> int:
+    """Reap child *pid* and return its wait status, killing it if it never ends."""
+    deadline = time.monotonic() + DEADLOCK_TIMEOUT
     while True:
         reaped, status = os.waitpid(pid, os.WNOHANG)
         if reaped:

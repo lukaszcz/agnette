@@ -1,10 +1,14 @@
-# Shell Execution: `exec`
+# Shell Execution: `exec` and `shell`
 
 [← Index](index.md)
 
-`exec` runs a shell command and yields its output. It is a built-in
-**function** called with the uniform call syntax; its result depends on the
-[target type](#the-three-forms-of-exec):
+Two built-in **functions** run a shell command, called with the uniform call
+syntax:
+
+| Function | Result | Nonzero exit |
+| -------- | ------ | ------------ |
+| [`exec`](#exec-the-commands-output) | stdout, decoded into the [target type](agent-calls.md#target-types-types-as-contracts); `text` by default | raises `ExecError` |
+| [`shell`](#shell-the-whole-outcome) | a [`ShellResult`](types.md#shellresult) | data: branch on `exit-code` |
 
 ```agl
 record PullRequest
@@ -12,8 +16,8 @@ record PullRequest
   title: text
 
 program def main() -> unit =
-  let diff = exec "git diff --quiet"                           # ExecResult; nonzero exit is data
-  let branch: text = exec "git branch --show-current"          # stdout; raises on nonzero exit
+  let diff = shell "git diff --quiet"                          # ShellResult; nonzero exit is data
+  let branch = exec "git branch --show-current"                # stdout; raises on nonzero exit
   let pr: PullRequest = exec "gh pr view --json number,title"  # stdout parsed as JSON
   exec "make build"                                            # unit; raises on nonzero exit
   let state = if diff.exit-code == 0 => "clean" else => "uncommitted changes"
@@ -21,11 +25,13 @@ program def main() -> unit =
 ```
 
 `exec` is a built-in call name ([Keywords](lexical-structure.md#keywords));
-it remains legal as a field or method name. Referenced without a call, it is
-a `text -> T` function value with default options, `T` defaulting to
-`ExecResult` ([Built-in functions](functions.md#built-in-functions)). A host
-may statically disallow shell execution, in which case every `exec` call or
-value is a static error.
+it remains legal as a field or method name. `shell` is an ordinary standard
+library function: a program may declare that name for itself. Referenced
+without a call, `exec` is a `text -> T` function value and `shell` a
+`text -> ShellResult` one, both with default options
+([Built-in functions](functions.md#built-in-functions)); a [partial
+application](functions.md#partial-application) sets others, as in
+`shell(?, cwd = Some("docs"))`.
 
 ## Spawn parameters
 
@@ -41,11 +47,20 @@ exec[T]{Decodable[T]}(
   strict-json: bool = false,
   parse-error-retries: int = 0,
 ) -> T
+
+@arg-named
+shell(
+  @arg-pos command: text,
+  env: Environ = std/env::environ,
+  cwd: Option[path] = None,
+  timeout: Option[duration] = std/config::timeout,
+  sandbox: Option[Sandbox] = None,
+) -> ShellResult
 ```
 
-`command` is positional-only and every option named-only. `T` defaults to
-`ExecResult`.
-See [Named parameters](#named-parameters) for the parsing options.
+`command` is positional-only and every option named-only. Both functions run
+the command the same way; `exec` also takes [parsing
+options](#named-parameters). `T` defaults to `text`.
 
 - **`env`** is the complete environment of the shell; it replaces rather than
   merges with the host process environment. The default is the current
@@ -92,17 +107,17 @@ program def main() -> unit =
 
 ## Single-argument sugar and `$` commands
 
-With no named arguments, the command may follow `exec` without parentheses,
-as a quoted template or a [`$` literal](strings-and-interpolation.md#the-literal),
-whose payload reaches the shell verbatim apart from `%{…}`, `%!{…}`, `%${…}`,
-and `%!${…}` holes.
+With no named arguments, the command may follow `exec` or `shell` without
+parentheses, as a quoted template or a [`$`
+literal](strings-and-interpolation.md#the-literal), whose payload reaches the
+shell verbatim apart from `%{…}`, `%!{…}`, `%${…}`, and `%!${…}` holes.
 
 Two expansions meet in such a command, and they read different environments:
 
 - **AgL holes** are rendered before the command is spawned. `%${NAME}` and
   `getenv` read the program's own environment snapshot.
 - **Shell dollar forms** (`$HOME`, `${name}`, `$(date)`) are expanded by the
-  shell at run time, using `exec`'s `env`.
+  shell at run time, using the call's `env`.
 
 So `%!${HOME}` and the shell's `"${HOME}"` agree only while `env` leaves `HOME`
 as the program sees it:
@@ -115,7 +130,7 @@ program def main(directory: text) -> unit =
       printf '%s\n' "$file"
     done
   print "Sources:\n%{sources}\nScripts:\n%{scripts}"
-  print <| exec::[text] $ date
+  print <| exec $ date
 ```
 
 ## Interpolation in shell templates
@@ -151,7 +166,9 @@ program def main() -> unit =
 
 ### Hole warnings
 
-Two [static warnings](warnings.md) check the holes of an `exec` command;
+Two [static warnings](warnings.md) check the holes of a shell command: the
+argument of `exec` or `shell`, or of any parameter marked
+[`@shell-command`](attributes.md#shell-command);
 [`@allow`](attributes.md#allow-and-exempts) hides either within a declaration.
 
 **`unquoted-exec-hole`** reports a hole that inserts runtime text verbatim,
@@ -195,66 +212,27 @@ for the rest of the command at:
 - a `\`, `$` or `<` directly before a hole (which, if empty, could join the
   next text).
 
-**Checked commands.** Only the template literal given as the command is
-checked: directly, through parentheses, as the result of an `if` or `case`
+**Checked commands.** A direct call is checked, not one through a function
+value. Only the template literal given as the command is checked: directly, through parentheses, as the result of an `if` or `case`
 arm, of a block's final item, or of a `try` body or `catch` arm. A command
 reached through a binding, a pipe, or an operator is not checked.
 
-## The three forms of `exec`
+## `exec`: the command's output
 
-`exec`'s behavior depends on its **target type**, determined from context as
-for `ask` ([Target types](agent-calls.md#target-types-types-as-contracts)),
-except that the default is `ExecResult` instead of `text`.
-
-| Form | Target | Result | Nonzero exit | [Parsing options](#named-parameters) |
-| ---- | ------ | ------ | ------------ | ------------------------------------ |
-| [Structured](#structured-form-target-is-execresult) | `ExecResult` (the default) | the `ExecResult` record | data: branch on `exit-code` | rejected |
-| [Parsed](#parsed-form-any-other-non-unit-target) | any other non-`unit` type | stdout parsed into the target | raises `ExecError` | apply |
-| [Unit](#unit-form-target-is-unit) | `unit` | `()`; stdout is discarded | raises `ExecError` | rejected |
-
-In every form, a spawn failure, a sandbox preparation failure, and a timeout
-raise `ExecError` ([Exceptions](#exceptions)).
-
-A target that is a `Decodable`-constrained type parameter
-([Decodable agent targets](generics.md#decodable-agent-targets)) takes the form
-of its instantiation: a call whose parameter is instantiated at `ExecResult` is
-structured, at `unit` it is the unit form, and at any other type it is
-parsed. [Parsing options](#named-parameters) are checked against the instantiated
-type at runtime.
-
-### Structured form — target is `ExecResult`
+`exec` decodes stdout into its **target type**, determined from context as for
+`ask` ([Target types](agent-calls.md#target-types-types-as-contracts)). A
+nonzero exit always raises `ExecError`, whatever the target; so do a spawn
+failure, a sandbox preparation failure, a timeout, and unparseable output
+([Exceptions](#exceptions)).
 
 Without an expected type (also as in `print <| exec "…"`; see [Built-in
-functions](functions.md#built-in-functions)) or with the annotation
-`ExecResult`, `exec` returns the
-[`ExecResult`](types.md#execresult) record (`stdout`, `exit-code`, `stderr`,
-`timed-out`). A **nonzero exit does not raise**; branch on `exit-code`:
-
-```agl
-program def main() -> unit =
-  let res = exec "ls -la"
-  print(res.stdout)
-  if res.exit-code != 0 =>
-    print("command failed: %{res.stderr}")
-```
-
-A spawn failure or timeout raises `ExecError` in this form; a timeout never
-produces an `ExecResult`.
-
-The structured form applies when the target is the program's `ExecResult` at the time of
-the call (its own `builtin record ExecResult` when it declares one), so in the REPL a
-function compiled before such a declaration takes the parsed form afterwards.
-
-### Parsed form — any other non-`unit` target
-
-`exec` parses stdout into the target type (honouring `format`,
-`strict-json`, and `parse-error-retries`). A nonzero exit and unparseable
-output both raise `ExecError`:
+functions](functions.md#built-in-functions)) the target is `text`. Any other
+type parses stdout, honouring the [parsing options](#named-parameters):
 
 ```agl
 program def main() -> unit =
   let file = "README.md"
-  let out: text = exec "cat %!{file}"         # stdout verbatim
+  let out = exec "cat %!{file}"               # text: stdout verbatim
   let counts: dict[text, int] = exec(         # JSON parsed
     "compute-stats --json",
     parse-error-retries = 1,
@@ -262,13 +240,10 @@ program def main() -> unit =
   print(counts)
 ```
 
-### Unit form — target is `unit`
-
-When context requires `unit` — a non-final bare expression in a block, the
-result of a `unit` function, or a binding annotated `unit` — a nonzero exit
-raises `ExecError`, successful stdout is discarded, and the call returns `()`.
-For a concrete `unit` target, the only accepted [parsing
-options](#named-parameters) are the literal defaults `format = ""` and
+Where context requires `unit` — a non-final bare expression in a block, the
+result of a `unit` function, or a binding annotated `unit` — successful stdout
+is discarded and the call returns `()`. For a concrete `unit` target, the only
+accepted parsing options are the literal defaults `format = ""` and
 `strict-json = false`.
 
 ```agl
@@ -277,15 +252,37 @@ program def main() -> unit =
   let completed: unit = exec "make lint"
 ```
 
+A target that is a `Decodable`-constrained type parameter
+([Decodable agent targets](generics.md#decodable-agent-targets)) behaves as its
+instantiation does, with [parsing options](#named-parameters) checked against
+the instantiated type at runtime.
+
+## `shell`: the whole outcome
+
+`shell` returns a [`ShellResult`](types.md#shellresult) (`stdout`,
+`exit-code`, `stderr`). A **nonzero exit does not raise**; branch on
+`exit-code`. Both streams are returned as the command wrote them.
+
+```agl
+program def main() -> unit =
+  let res = shell "ls -la"
+  print(res.stdout)
+  if res.exit-code != 0 =>
+    print("command failed: %{res.stderr}")
+```
+
+A spawn failure, a sandbox preparation failure, a timeout, and undecodable
+output raise `ExecError`; a timeout never produces a `ShellResult`.
+
 ## Execution semantics
 
 1. The rendered command runs via the host shell (`sh -c` semantics) with the
    user's privileges, using its `env`, `cwd`, `timeout`, and `sandbox`
    arguments.
 2. Standard output and standard error are captured.
-3. In the parsed form, on exit status 0, trailing newlines are stripped from
-   stdout — as in `$(…)` command substitution — before parsing. The
-   structured form returns stdout and stderr as-is.
+3. On exit status 0, `exec` strips trailing newlines from stdout — as in
+   `$(…)` command substitution — before parsing. `shell` returns stdout and
+   stderr as-is.
 4. The exit code is the shell's exit status; a command terminated by a signal
    reports the negated signal number (`-9` for `SIGKILL`).
 5. While tracing is active, every execution, each retry included, is
@@ -293,18 +290,17 @@ program def main() -> unit =
 
 ## Output decoding
 
-Output is decoded as strict UTF-8, and only the streams a form and outcome
+Output is decoded as strict UTF-8, and only the streams a call and outcome
 turn into an AgL value are decoded. There is no decoding parameter and no
 `bytes` type; convert on the shell side (`cmd | iconv -f latin1 -t utf-8`,
 `cmd | base64`).
 
-| Form / outcome | Streams decoded | On undecodable bytes |
-|-----------------|------------------|-----------------------|
-| Structured, any exit | stdout and stderr | raises `ExecError` |
-| Parsed, exit 0 | stdout | raises `ExecError` immediately, never a parse retry |
-| Parsed or unit, nonzero exit | stdout and stderr | the nonzero-exit `ExecError` is raised as usual |
-| Unit, exit 0 | none — stdout is discarded | no error |
-| Timeout (any form) | stdout and stderr, truncated | the timeout `ExecError` is raised; an incomplete **trailing** UTF-8 sequence is dropped, an invalid byte elsewhere still fails |
+| Call / outcome | Streams decoded | On undecodable bytes |
+|----------------|-----------------|----------------------|
+| `shell`, any exit | stdout and stderr | raises `ExecError` |
+| `exec`, exit 0 | stdout; none for a `unit` target | raises `ExecError` immediately, never a parse retry |
+| `exec`, nonzero exit | stdout and stderr | the nonzero-exit `ExecError` is raised as usual |
+| Timeout | stdout and stderr, truncated | the timeout `ExecError` is raised; an incomplete **trailing** UTF-8 sequence is dropped, an invalid byte elsewhere still fails |
 | Spawn failure | none | unchanged |
 
 In every case an undecodable stream's `ExecError` field is `""`, and the
@@ -314,8 +310,7 @@ message names the stream and the byte offset of the first invalid byte
 ## Named parameters
 
 `exec` accepts the same parsing options as `ask`
-([Named parameters](agent-calls.md#named-parameters)). They act only in the
-parsed form:
+([Named parameters](agent-calls.md#named-parameters)):
 
 - **`format`** — `text` codec name, `"text"` or `"json"`, matching the target.
   An unknown literal codec name is a static error; a mismatching computed
@@ -329,17 +324,16 @@ parsed form:
   `std/config::parse-error-retries`. A negative count raises `RangeError`
   before the command is spawned.
 
-The structured and unit forms have nothing to parse, so there the options are
-rejected:
+A `unit` target has nothing to parse, so there the options are rejected:
 
-- **Concrete `ExecResult` or `unit` target.** Specifying any parsing option is
-  a static error except for the literal defaults `format = ""` and
-  `strict-json = false`, which are equivalent to omitting them.
+- **Concrete `unit` target.** Specifying any parsing option is a static error
+  except for the literal defaults `format = ""` and `strict-json = false`,
+  which are equivalent to omitting them.
 - **`Decodable`-constrained type parameter.** Compatibility with the
   instantiated target is checked at runtime after the arguments are
-  evaluated. At `ExecResult` or `unit`, a non-empty `format` or a true
-  `strict-json` raises `RangeError`. Nonnegative retry counts are ignored;
-  negative counts still raise `RangeError`.
+  evaluated. At `unit`, a non-empty `format` or a true `strict-json` raises
+  `RangeError`. Nonnegative retry counts are ignored; negative counts still
+  raise `RangeError`.
 
 ## Retries
 
@@ -350,14 +344,14 @@ attempt fails to parse, `ExecError` is raised.
 
 ## Exceptions
 
-| Failure | Forms | Raised |
+| Failure | Calls | Raised |
 | ------- | ----- | ------ |
-| Spawn failure, sandbox preparation failure, timeout | every form | `ExecError` |
-| Nonzero exit | parsed, unit | `ExecError` |
+| Spawn failure, sandbox preparation failure, timeout | `exec`, `shell` | `ExecError` |
+| Nonzero exit | `exec` | `ExecError` |
 | Output that is not valid UTF-8 | per [Output decoding](#output-decoding) | `ExecError` |
-| Output that fails to parse on every attempt | parsed | `ExecError`, with `exit-code` `0`, the last output in `stdout`, and the parse errors in `stderr` |
-| `timeout` of zero or less, or too long for the host to wait | every form | `TypeError`, before the command is spawned |
-| Negative `parse-error-retries`; computed `format` or `strict-json` conflicting with the target | every form | `RangeError`, before the command is spawned |
+| Output that fails to parse on every attempt | `exec` | `ExecError`, with `exit-code` `0`, the last output in `stdout`, and the parse errors in `stderr` |
+| `timeout` of zero or less, or too long for the host to wait | `exec`, `shell` | `TypeError`, before the command is spawned |
+| Negative `parse-error-retries`; computed `format` or `strict-json` conflicting with the target | `exec` | `RangeError`, before the command is spawned |
 
 Catch `ExecError` like any exception ([`ExecError`](exceptions.md#execerror)):
 

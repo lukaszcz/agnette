@@ -1,7 +1,7 @@
 # Built-in record and enum payload fields follow the standard default.
 
 program def main(exit-code: int, command: text) -> unit =
-  let result = ExecResult("out", exit-code, "err", false)
+  let result = ShellResult("out", exit-code, "err")
   let agent: Agent = AgentCommand(command)
 
   print result.stdout

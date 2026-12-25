@@ -70,7 +70,7 @@ def _closed_streams(workdir: Path) -> list[object]:
 
 
 def test_closed_standard_descriptors_are_opened_on_the_null_device(tmp_path: Path) -> None:
-    result = run_callable(_closed_streams, tmp_path, timeout=30.0)
+    result = run_callable(_closed_streams, tmp_path)
 
     assert result.value == ["", True, True, True]
 

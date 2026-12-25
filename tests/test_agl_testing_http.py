@@ -378,7 +378,7 @@ def answer(call: HttpCall) -> http::Response =
   assert(prompted is BlockedEffectError and fetched is BlockedEffectError)
   http::Response(200, http::headers({}), real, call.url, call.method, {}, 0)
 """
-    body = """let shell = fake-exec(fn(_) => ExecResult("faked", 0, "", false))
+    body = """let shell = fake-exec(fn(_) => ShellResult("faked", 0, ""))
 let agents = fake-agent(fn(_) => "faked")
 let calls = fake-http(answer)
 assert-eq(http::get("https://example.invalid/").body, "real")

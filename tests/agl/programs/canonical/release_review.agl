@@ -61,7 +61,7 @@ program def main(
   print(listing(changes))
   let spent = total(changes)
   if spent > budget => raise OverBudget(message = "too large", spent = spent, limit = budget)
-  let checked = exec("just check", timeout = Some(2 * minute))
+  let checked = shell("just check", timeout = Some(2 * minute))
   print(checked.stdout.trim())
   for change in changes do
     if change.id in skip =>

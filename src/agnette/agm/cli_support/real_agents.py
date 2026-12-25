@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agnette.agent.session.service import create_agl_session_host
+from agnette.agent.spec_defaults import AgentConfig
 from agnette.agl.runtime.engine_config import EngineSettings
 from agnette.agl.runtime.test_sessions import RealAgents
 from agnette.agm.cli_support.agl_errors import general_config_or_exit
@@ -30,7 +31,10 @@ def host_real_agents(context: ConfigContext) -> RealAgents:
 
     return RealAgents(
         session_host=lambda: create_agl_session_host(
-            idle_timeout=None, get_sandbox_context=sandbox
+            idle_timeout=None,
+            get_sandbox_context=sandbox,
+            # Resolving the spec of the session to open has already reported an invalid section.
+            agent_config=AgentConfig.from_merged(general_config_or_exit(context).merged),
         ),
         sandbox_context=sandbox,
         agent_spec_resolver=lambda: host_agent_spec_resolver(general_config_or_exit(context)),

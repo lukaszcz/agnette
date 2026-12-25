@@ -850,7 +850,7 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
             source = _replaced(
                 source,
                 "builtin def exec[T]{Decodable[T]}(\n"
-                "  @arg-pos command: text,\n"
+                "  @arg-pos @shell-command command: text,\n"
                 "  @arg-named env: Environ = std/env::environ,\n"
                 "  @arg-named cwd: Option[path] = None,\n"
                 "  @arg-named timeout: Option[duration] = std/config::timeout,\n"
@@ -859,7 +859,18 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
                 "  @arg-named strict-json: bool = false,\n"
                 "  @arg-named parse-error-retries: int = 0,\n"
                 ") -> T\n",
-                "builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n",
+                "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n",
+            )
+            source = _replaced(
+                source,
+                "builtin def shell(\n"
+                "  @arg-pos @shell-command command: text,\n"
+                "  @arg-named env: Environ = std/env::environ,\n"
+                "  @arg-named cwd: Option[path] = None,\n"
+                "  @arg-named timeout: Option[duration] = std/config::timeout,\n"
+                "  @arg-named sandbox: Option[Sandbox] = None,\n"
+                ") -> ShellResult\n",
+                "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n",
             )
         scoped_sources.append(source)
     (std_dir / "prelude.agl").write_text(
@@ -902,7 +913,7 @@ def test_scoped_stdlib_arrangement_runs_end_to_end(
 
     This runs the runtime-lowerable expanded prelude through parsing, scope
     resolution, typechecking, lowering, and evaluation. It exercises scoped
-    ``exec`` dispatching to scoped ``ExecResult`` at a real host boundary,
+    ``shell`` dispatching to scoped ``ShellResult`` at a real host boundary,
     plus a scoped ``Exception`` / ``RangeError`` hierarchy raised and left
     uncaught. The throwaway root avoids colliding with the repository stdlib.
     """
@@ -913,7 +924,7 @@ def test_scoped_stdlib_arrangement_runs_end_to_end(
 
     program = (
         "program def main() -> unit =\n"
-        '  let r = Std::exec("echo hi")\n  Std::print(r.stdout)\n'
+        '  let r = Std::shell("echo hi")\n  Std::print(r.stdout)\n'
         '  raise Std::RangeError(message = "boom")\n'
     )
 
@@ -935,14 +946,14 @@ def test_scoped_stdlib_arrangement_runs_end_to_end(
     assert result.error.fields["message"] == "boom"
 
 
-def test_scoped_stdlib_arrangement_structured_exec_result_is_the_scoped_nominal(
+def test_scoped_stdlib_arrangement_shell_result_is_the_scoped_nominal(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A structured ``exec`` result is tagged with its own scoped nominal.
+    """A ``shell`` result is tagged with its own scoped nominal.
 
-    The result is annotated ``Std::ExecResult`` explicitly, so the static
+    The result is annotated ``Std::ShellResult`` explicitly, so the static
     target type is the scoped nominal by the annotation rather than by
-    ``exec``'s own default. The field access below then only succeeds if the
+    ``shell``'s own result. The field access below then only succeeds if the
     host-minted value carries that very same scoped nominal — an exact
     nominal projection rejects any other identity.
     """
@@ -953,7 +964,7 @@ def test_scoped_stdlib_arrangement_structured_exec_result_is_the_scoped_nominal(
 
     program = (
         "program def main() -> unit =\n"
-        '  let r: Std::ExecResult = Std::exec("echo hi")\n  Std::print(r.stdout)\n'
+        '  let r: Std::ShellResult = Std::shell("echo hi")\n  Std::print(r.stdout)\n'
     )
 
     shell = FakeShell([{"command": "echo hi", "stdout": "hi"}])
@@ -978,7 +989,7 @@ def test_scoped_stdlib_arrangement_uncaught_host_raised_exec_error_reports_scope
 ) -> None:
     """An uncaught host-raised exception reports its declared, scoped spelling.
 
-    A failed (non-structured, ``text``-typed) ``Std::exec`` call raises
+    A failed (``text``-typed) ``Std::exec`` call raises
     ``ExecError`` at the host boundary; left uncaught, it now reports
     ``Std::ExecError`` — the outside-the-region half of the catchability fix
     observable without a qualified ``catch`` (the grammar admits none)."""
@@ -1075,13 +1086,12 @@ def test_scoped_builtin_hierarchy_declared_in_the_entry_module_catches_a_host_ra
         "    stdout: text\n"
         "    stderr: text\n"
         "    timed-out: bool\n"
-        "  builtin record ExecResult\n"
+        "  builtin record ShellResult\n"
         "    stdout: text\n"
         "    exit-code: int\n"
         "    stderr: text\n"
-        "    timed-out: bool\n"
         "  builtin trait Decodable[A]\n"
-        "  builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T\n"
+        "  builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
         "  def run(cmd: text) -> text =\n"
         "    try\n"
         "      let out: text = exec(cmd)\n"
@@ -1197,7 +1207,7 @@ def test_builtin_exec_value_uses_ambient_defaults(
 
     source = (
         "program def main() -> unit =\n"
-        "  let run: text -> ExecResult = exec\n"
+        "  let run: text -> ShellResult = shell\n"
         '  print(run("answer").stdout)\n'
     )
     shell = FakeShell([{"command": "answer", "stdout": "42"}])

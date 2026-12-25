@@ -4082,7 +4082,7 @@ class TestFullPrograms:
         assert isinstance(let, LetDecl)
         assert isinstance(let.type_ann, FuncT)
 
-    def test_exec_result_program(self) -> None:
+    def test_shell_result_program(self) -> None:
         src = 'let res = exec "ls -la"\nprint(res.stdout)\nif res.exit-code != 0 => print(x)'
         prog = parse(src)
         assert len(items(prog)) == 3

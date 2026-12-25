@@ -265,7 +265,7 @@ What a value has depends on its type:
 
 | Static type of the value | Fields | Methods |
 | ------------------------ | ------ | ------- |
-| record (member records and `ExecResult` included) | its fields | its own, and those of every enum that declares or references it |
+| record (member records and `ShellResult` included) | its fields | its own, and those of every enum that declares or references it |
 | exception | its fields, inherited ones included | its own and its ancestors' |
 | enum | none | the enum's own |
 | built-in receiver type, such as an array, a dictionary, or `text` | none | that type's |
@@ -732,8 +732,8 @@ before an agent call's output contract is fixed.
 **Without an expectation**, inference is bottom-up, and a type that nothing
 determines falls back to a default or is an error:
 
-- **The `text` default.** An untyped `ask` defaults to `text`; so does a
-  generic type parameter that nothing else in the enclosing expression pins
+- **The `text` default.** An untyped `ask` or `exec` defaults to `text`; so
+  does a generic type parameter that nothing else in the enclosing expression pins
   (as in `print <| exec "…"`), once sibling constraints have settled.
 - **An early default.** A default applies earlier only to a value whose own
   type is still unknown where that type is needed: a receiver, an indexed

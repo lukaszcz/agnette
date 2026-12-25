@@ -1,8 +1,7 @@
-builtin record ExecResult
+builtin record ShellResult
   stdout: text
   exit-code: int
   stderr: text
-  timed-out: bool
 
 program def main() -> unit =
   ()

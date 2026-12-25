@@ -61,6 +61,7 @@ __all__ = [
     "IrSessionOpen",
     "IrAssign",
     "IrExec",
+    "IrShell",
     "IrBind",
     "IrBlock",
     "IrBreak",
@@ -1455,6 +1456,21 @@ class IrExec:
     sandbox: "IrExpr"
 
 
+@dataclass(frozen=True, slots=True)
+class IrShell:
+    """IR host-op: shell(command, env:, cwd:, timeout:, sandbox:) builtin call.
+
+    Its operands are those of the same name on ``IrExec``.
+    """
+
+    location: Location
+    command: "IrExpr"
+    env: "IrExpr"
+    cwd: "IrExpr"
+    timeout: "IrExpr"
+    sandbox: "IrExpr"
+
+
 # ---------------------------------------------------------------------------
 # Builtin-var register access nodes
 # ---------------------------------------------------------------------------
@@ -1568,6 +1584,7 @@ IrExpr = (
     | IrSessionAsk
     | IrSessionOp
     | IrExec
+    | IrShell
     | IrBuiltinLoad
     | IrBuiltinStore
 )

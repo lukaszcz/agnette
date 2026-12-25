@@ -1,2 +1,2 @@
-record ExecResult
+record ShellResult
   output: text

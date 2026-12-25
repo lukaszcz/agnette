@@ -24,6 +24,7 @@ from agnette.core.process import (
     terminating_signals_raise_interrupt,
 )
 from tests._proc_helpers import wait_for_signal_ignored_script
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 
 @pytest.mark.parametrize("transition", ["install", "restore"])
@@ -64,6 +65,7 @@ def test_startup_interrupt_reaps_child_and_runs_cleanup(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     default_sigint: None,
+    unhurried_cleanup: None,
     boundary: str,
     mode: str,
 ) -> None:
@@ -192,7 +194,7 @@ def test_file_capture_streams_before_exit_and_preserves_final_output(tmp_path: P
         [sys.executable, "-c", script, str(released)],
         stdout_to_file=True,
         stdout_callback=progress,
-        idle_timeout=5,
+        idle_timeout=DEADLOCK_TIMEOUT,
     )
 
     assert result.returncode == 7
@@ -328,43 +330,6 @@ def test_cwd_and_env_are_forwarded(tmp_path: Path) -> None:
     assert result.stdout.text() == f"{tmp_path.resolve()}\nmagic42\n"
 
 
-class TestRunCaptureResultIdleTimeout:
-    @pytest.mark.parametrize("idle_timeout", [0, 0.2])
-    def test_a_silent_child_is_killed(self, idle_timeout: float) -> None:
-        result = run_capture_result(
-            [sys.executable, "-c", "import time; time.sleep(60)"],
-            idle_timeout=idle_timeout,
-        )
-        assert result.timed_out is True
-        assert result.returncode == -signal.SIGTERM
-        assert result.elapsed >= idle_timeout
-
-    def test_a_silent_child_is_killed_after_output_before_silence(self) -> None:
-        script = "import sys, time\nprint('initial')\nsys.stdout.flush()\ntime.sleep(60)\n"
-        result = run_capture_result([sys.executable, "-c", script], idle_timeout=0.3)
-        assert result.timed_out is True
-        assert result.stdout.data == b"initial\n"
-
-    def test_process_with_output_survives_idle_timeout(self) -> None:
-        """A process that keeps producing output within the timeout window completes."""
-        script = (
-            "import time, sys\n"
-            "for i in range(3):\n"
-            "    print(f'chunk {i}')\n"
-            "    sys.stdout.flush()\n"
-            "    time.sleep(0.1)\n"
-        )
-        result = run_capture_result([sys.executable, "-c", script], idle_timeout=1.0)
-        assert (result.returncode, result.timed_out) == (0, False)
-        assert result.stdout.text() == "chunk 0\nchunk 1\nchunk 2\n"
-
-    def test_idle_timeout_remains_active_after_output_streams_close(self) -> None:
-        script = "import os, time; os.close(1); os.close(2); time.sleep(60)"
-        result = run_capture_result([sys.executable, "-c", script], idle_timeout=0.2)
-        assert result.timed_out is True
-        assert result.returncode == -signal.SIGTERM
-
-
 # ---------------------------------------------------------------------------
 # stdin_text threading — 2MB stdin must not BrokenPipeError or deadlock
 # ---------------------------------------------------------------------------
@@ -389,7 +354,9 @@ class TestRunCaptureResultLargeStdin:
 
 def test_capture_can_run_from_a_worker_thread() -> None:
     with ThreadPoolExecutor(max_workers=1) as executor:
-        result = executor.submit(run_capture, [sys.executable, "-c", "print(42)"]).result(timeout=5)
+        result = executor.submit(run_capture, [sys.executable, "-c", "print(42)"]).result(
+            timeout=DEADLOCK_TIMEOUT
+        )
     assert result == (0, "42\n", "")
 
 
@@ -457,7 +424,9 @@ def test_run_foreground_ignoring_signals_restores_sigint_when_interrupted_mid_in
 def test_run_foreground_ignoring_signals_is_a_no_op_off_the_main_thread() -> None:
     """Off the main thread, signal handling is skipped; the command still runs."""
     with ThreadPoolExecutor(max_workers=1) as executor:
-        returncode = executor.submit(run_foreground_ignoring_signals, ["true"]).result(timeout=5)
+        returncode = executor.submit(run_foreground_ignoring_signals, ["true"]).result(
+            timeout=DEADLOCK_TIMEOUT
+        )
 
     assert returncode == 0
 

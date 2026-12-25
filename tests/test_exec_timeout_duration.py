@@ -153,7 +153,7 @@ class TestProgramDuration:
         write_file_program(
             agl_file,
             "import std/time::minute\n"
-            'let r = exec("printf ok", timeout = Some(30 * minute))\nprint r.stdout\n',
+            'let r = shell("printf ok", timeout = Some(30 * minute))\nprint r.stdout\n',
         )
 
         exec_command.run(exec_args_no_trace(agl_file))

@@ -1,7 +1,7 @@
 """Host-effect handler collaborator for the AgL IR evaluator.
 
 ``EffectHandlers`` implements agent dispatch (``ask``, ``ask-request``) and
-``exec`` (shell execution + output parsing/retry).  It is driven by
+shell execution (``exec``, with output parsing/retry, and ``shell``).  It is driven by
 ``IrInterpreter`` via the narrow ``EffectCtx`` Protocol and must NOT import
 ``ir_interpreter`` (no cycle).
 """
@@ -32,7 +32,7 @@ from agnette.agl.ir.contracts import (
     TypeDescriptor,
     UnitContractRequest,
 )
-from agnette.agl.ir.ids import Location, NominalId
+from agnette.agl.ir.ids import Location
 from agnette.agl.ir.nodes import (
     IrAsk,
     IrAskRequest,
@@ -43,6 +43,7 @@ from agnette.agl.ir.nodes import (
     IrSessionOp,
     IrSessionOpen,
     IrSessionOpKind,
+    IrShell,
 )
 from agnette.agl.ir.program import ExecutableProgram, ExternFunctionBody, ValueDescriptors
 from agnette.agl.ir.type_terms import UnknownTerm, substitute_params
@@ -207,6 +208,31 @@ def _decode_exec_streams(stdout: CapturedOutput, stderr: CapturedOutput) -> tupl
 
 
 @dataclass(frozen=True, slots=True)
+class _ShellOperands:
+    """A shell call's evaluated operands, before their call-time checks."""
+
+    command: str
+    env: dict[str, str]
+    cwd: str | None
+    timeout: RecordValue
+    sandbox: RecordValue
+
+
+@dataclass(frozen=True, slots=True)
+class _ShellInvocation:
+    """One command to run, as ``exec`` and ``shell`` spawn or fake it."""
+
+    command: str
+    env: dict[str, str]
+    cwd: Path | None
+    timeout: float | None
+    timeout_value: RecordValue
+    sandbox: RecordValue
+    spec: SandboxSpec | None
+    location: Location
+
+
+@dataclass(frozen=True, slots=True)
 class _OutputOperands:
     """An ask/exec call's evaluated output operands, before any call-time check."""
 
@@ -265,9 +291,7 @@ class EffectHandlers:
         self._ctx = ctx
         self._output_lock = threading.Lock()
         # Derived output contracts, each pinning the descriptor its key's id names.
-        self._output_contracts: dict[
-            tuple[int, str, NominalId | None], tuple[TypeDescriptor, ContractRequest]
-        ] = {}
+        self._output_contracts: dict[tuple[int, str], tuple[TypeDescriptor, ContractRequest]] = {}
 
     def _descriptors(self) -> ValueDescriptors:
         return self._ctx._descriptors
@@ -584,16 +608,15 @@ class EffectHandlers:
         format_name = operands.format_name
         requested = operands.strict_json
         nominals = self._ctx._program.builtin_nominals
-        exec_result = nominals.resolve("ExecResult") if isinstance(node, IrExec) else None
-        conflict = descriptor.option_conflict(format_name, requested, exec_result=exec_result)
+        conflict = descriptor.option_conflict(format_name, requested)
         if conflict is not None:
             raise AglRaise(_make_exc_value("RangeError", conflict, nominals=nominals))
-        cache_key = (id(descriptor), format_name, exec_result)
+        cache_key = (id(descriptor), format_name)
         cached = self._output_contracts.get(cache_key)
         if cached is None:
             cached = (
                 descriptor,
-                descriptor.output_contract(format_name, exec_result=exec_result),
+                descriptor.output_contract(format_name),
             )
             self._output_contracts[cache_key] = cached
         contract = cached[1]
@@ -1179,7 +1202,6 @@ class EffectHandlers:
                     {
                         "codec_name": contract.codec_name,
                         "strict_json": output.strict_json,
-                        "structured_exec": contract.structured_exec,
                         "max_attempts": max_attempts,
                     }
                 ),
@@ -1306,25 +1328,18 @@ class EffectHandlers:
         )
         self._raise_exec_error(prefixed, command=cmd, exit_code=-1, stdout="", stderr=prefixed)
 
-    def _spawn_exec_shell(
-        self,
-        cmd: str,
-        env: dict[str, str],
-        cwd: Path | None,
-        timeout: float | None,
-        spec: SandboxSpec | None,
-        location: Location,
-    ) -> ProcessCaptureResult:
-        """Run *cmd* in a shell process and return what it did.
+    def _spawn_exec_shell(self, invocation: _ShellInvocation) -> ProcessCaptureResult:
+        """Run *invocation* in a shell process and return what it did.
 
-        When *spec* is given, the command runs under the sandbox library: its
-        prepared argv/env/cwd replace the plain ``sh -c`` invocation, and the
-        prepared command is closed in ``finally``. A preparation failure raises
-        ``ExecError`` exactly like a spawn failure — exit code -1, no process
-        ever started.
+        Under a sandbox the prepared argv/env/cwd replace the plain ``sh -c``
+        invocation, and the prepared command is closed in ``finally``. A
+        preparation failure raises ``ExecError`` exactly like a spawn failure —
+        exit code -1, no process ever started.
         """
         from agnette.core.process import run_capture_result
 
+        cmd, env, cwd = invocation.command, invocation.env, invocation.cwd
+        spec, location = invocation.spec, invocation.location
         argv = ["sh", "-c", cmd]
         run_env = env
         run_cwd = cwd
@@ -1349,7 +1364,7 @@ class EffectHandlers:
         try:
             return run_capture_result(
                 argv,
-                idle_timeout=timeout,
+                idle_timeout=invocation.timeout,
                 cwd=run_cwd,
                 env=run_env,
                 interrupt_cleanup_cmd=interrupt_cleanup_cmd,
@@ -1359,27 +1374,20 @@ class EffectHandlers:
                 prepared.close()
 
     def _fake_exec_shell(
-        self,
-        policy: EffectPolicy,
-        handler: FunctionValue,
-        cmd: str,
-        env: dict[str, str],
-        cwd: Path | None,
-        timeout: RecordValue,
-        sandbox: RecordValue,
-        location: Location,
+        self, policy: EffectPolicy, handler: FunctionValue, invocation: _ShellInvocation
     ) -> ProcessCaptureResult:
-        """Return what *handler* answers for *cmd* as the outcome of a process."""
+        """Return what *handler* answers for *invocation* as the outcome of a process."""
         nominals = self._ctx._program.builtin_nominals
+        cwd = invocation.cwd
         args = (
-            TextValue(cmd),
+            TextValue(invocation.command),
             optional_value(None if cwd is None else TextValue(str(cwd)), nominals=nominals),
-            DictValue({name: TextValue(value) for name, value in env.items()}),
-            timeout,
-            sandbox,
+            DictValue({name: TextValue(value) for name, value in invocation.env.items()}),
+            invocation.timeout_value,
+            invocation.sandbox,
         )
         started = time.monotonic()
-        answer = cast(RecordValue, policy.call_handler(handler, args, location)).fields
+        answer = cast(RecordValue, policy.call_handler(handler, args, invocation.location)).fields
         stdout, stderr = (
             CapturedOutput(
                 cast(TextValue, answer[name]).value.encode(),
@@ -1392,37 +1400,28 @@ class EffectHandlers:
             stdout=stdout,
             stderr=stderr,
             elapsed=time.monotonic() - started,
-            timed_out=cast(BoolValue, answer["timed-out"]).value,
+            timed_out=False,
             spawn_error=None,
         )
 
     def _run_exec_shell(
-        self,
-        cmd: str,
-        env: dict[str, str],
-        cwd: Path | None,
-        timeout: float | None,
-        timeout_value: RecordValue,
-        sandbox: RecordValue,
-        spec: SandboxSpec | None,
-        location: Location,
+        self, invocation: _ShellInvocation
     ) -> tuple[CapturedOutput, CapturedOutput, int | None]:
-        """Run *cmd*, or have the policy's shell fake answer for it; raise
+        """Run *invocation*, or have the policy's shell fake answer for it; raise
         ``ExecError`` on spawn failure, sandbox preparation failure, or timeout.
 
         Returns ``(stdout, stderr, returncode)`` — a non-zero exit code is NOT
-        raised here so that the structured-exec path can treat it as data.
+        raised here, since ``shell`` treats it as data.
         Streams are returned undecoded: each caller decodes exactly the streams
         it turns into an AgL value.
         """
+        cmd, location = invocation.command, invocation.location
         policy = self._ctx._host.policy
         handler = None if policy is None else policy.handler(EffectKind.SHELL, location)
         if policy is None or handler is None:
-            result = self._spawn_exec_shell(cmd, env, cwd, timeout, spec, location)
+            result = self._spawn_exec_shell(invocation)
         else:
-            result = self._fake_exec_shell(
-                policy, handler, cmd, env, cwd, timeout_value, sandbox, location
-            )
+            result = self._fake_exec_shell(policy, handler, invocation)
         if result.spawn_error is not None:
             spawn_error = str(result.spawn_error)
             self._ctx._trace.exec_command(
@@ -1473,77 +1472,93 @@ class EffectHandlers:
         )
         return result.stdout, result.stderr, result.returncode
 
-    def eval_ir_exec(self, node: IrExec) -> Value:
-        """Handle IrExec: run shell command and parse output."""
-        # Evaluate every call operand once. Retried parsing reruns the shell,
-        # not the argument expressions, just as an ordinary call would.
-        cmd = self._text_of(self._ctx._eval(node.command))
+    def _eval_shell_operands(self, node: IrExec | IrShell) -> _ShellOperands:
+        """Evaluate the operands saying what command to run and how."""
+        command = self._text_of(self._ctx._eval(node.command))
         env = self._decode_environ(self._ctx._eval(node.env))
+        cwd = cast(RecordValue, self._ctx._eval(node.cwd))
+        cwd_text = option_text(cwd, nominals=self._ctx._program.builtin_nominals)
+        timeout = self._ctx._eval(node.timeout)
+        assert isinstance(timeout, RecordValue)
+        sandbox = self._ctx._eval(node.sandbox)
+        assert isinstance(sandbox, RecordValue)
+        return _ShellOperands(command, env, cwd_text, timeout, sandbox)
+
+    def _shell_invocation(self, operands: _ShellOperands, location: Location) -> _ShellInvocation:
+        """Check evaluated operands; raise ``TypeError`` for an invalid timeout."""
         nominals = self._ctx._program.builtin_nominals
-        cwd_value = cast(RecordValue, self._ctx._eval(node.cwd))
-        cwd_text = option_text(cwd_value, nominals=nominals)
-        timeout_value = self._ctx._eval(node.timeout)
-        assert isinstance(timeout_value, RecordValue)
-        sandbox_value = self._ctx._eval(node.sandbox)
-        assert isinstance(sandbox_value, RecordValue)
-        operands = self._eval_output_operands(node)
-        # Every operand is evaluated; then the call-time checks.
         try:
-            timeout = timeout_seconds(timeout_value, nominals=nominals)
+            timeout = timeout_seconds(operands.timeout, nominals=nominals)
         except ValueError as exc:
             raise AglRaise(
                 _make_exc_value("TypeError", sentence_case(str(exc)), nominals=nominals)
             ) from exc
-        cwd = None if cwd_text is None else Path(cwd_text)
-        limits = decode_exec_sandbox(sandbox_value, nominals)
-        output, max_attempts = self._call_output(node, operands)
-        spec = None if limits is None else limits.for_command(profile_name_for_shell(cmd))
+        limits = decode_exec_sandbox(operands.sandbox, nominals)
+        command = operands.command
+        return _ShellInvocation(
+            command=command,
+            env=operands.env,
+            cwd=None if operands.cwd is None else Path(operands.cwd),
+            timeout=timeout,
+            timeout_value=operands.timeout,
+            sandbox=operands.sandbox,
+            spec=None if limits is None else limits.for_command(profile_name_for_shell(command)),
+            location=location,
+        )
 
+    def eval_ir_shell(self, node: IrShell) -> Value:
+        """Handle IrShell: run a shell command and return its ``ShellResult``."""
+        operands = self._eval_shell_operands(node)
+        invocation = self._shell_invocation(operands, node.location)
+        stdout, stderr, returncode = self._run_exec_shell(invocation)
+        exit_code = returncode if returncode is not None else 0
+        stdout_text, stderr_text, note = _decode_exec_streams(stdout, stderr)
+        if note:
+            self._raise_exec_error(
+                _undecodable_message(invocation.command, note),
+                command=invocation.command,
+                exit_code=exit_code,
+                stdout=stdout_text,
+                stderr=stderr_text,
+            )
+        return RecordValue(
+            nominal=self._ctx._program.builtin_nominals.resolve("ShellResult"),
+            fields={
+                "stdout": TextValue(stdout_text),
+                "exit-code": IntValue(exit_code),
+                "stderr": TextValue(stderr_text),
+            },
+        )
+
+    def eval_ir_exec(self, node: IrExec) -> Value:
+        """Handle IrExec: run shell command and parse output."""
+        # Evaluate every call operand once. Retried parsing reruns the shell,
+        # not the argument expressions, just as an ordinary call would.
+        shell_operands = self._eval_shell_operands(node)
+        operands = self._eval_output_operands(node)
+        # Every operand is evaluated; then the call-time checks.
+        invocation = self._shell_invocation(shell_operands, node.location)
+        output, max_attempts = self._call_output(node, operands)
+        cmd = invocation.command
         contract = output.contract
 
         # Run shell once (raises on spawn error or timeout).
-        stdout, stderr, returncode = self._run_exec_shell(
-            cmd, env, cwd, timeout, timeout_value, sandbox_value, spec, node.location
-        )
+        stdout, stderr, returncode = self._run_exec_shell(invocation)
 
-        # 3. Structured exec: return ExecResult regardless of exit code
-        if contract.structured_exec:
-            actual_exit_code = returncode if returncode is not None else 0
-            stdout_text, stderr_text, note = _decode_exec_streams(stdout, stderr)
-            if note:
-                self._raise_exec_error(
-                    _undecodable_message(cmd, note),
-                    command=cmd,
-                    exit_code=actual_exit_code,
-                    stdout=stdout_text,
-                    stderr=stderr_text,
-                )
-            exec_result = nominals.resolve("ExecResult")
-            return RecordValue(
-                nominal=exec_result,
-                fields={
-                    "stdout": TextValue(stdout_text),
-                    "exit-code": IntValue(actual_exit_code),
-                    "stderr": TextValue(stderr_text),
-                    "timed-out": BoolValue(False),
-                },
-            )
-
-        # 4. Non-zero exit raises ExecError (for text/typed execs)
         if returncode is not None and returncode != 0:
             self._raise_nonzero_exit_error(cmd, returncode, stdout, stderr)
 
-        # 5. Unit contract: successful output is deliberately discarded.
+        # Unit contract: successful output is deliberately discarded.
         if isinstance(contract, UnitContractRequest):
             return UNIT_VALUE
 
-        # 6. Text codec: return stdout directly
+        # Text codec: return stdout directly
         exit_code = returncode if returncode is not None else 0
         captured = self._decode_exec_stdout(cmd, exit_code, stdout)
         if isinstance(contract, TextContractRequest):
             return TextValue(captured)
 
-        # 7. Parse/retry loop for typed exec
+        # Parse/retry loop for typed exec
         effective_strict = self._effective_strict(output)
 
         last_raw: str | None = captured
@@ -1555,9 +1570,7 @@ class EffectHandlers:
                 # A sandboxed command re-prepares per attempt: a fresh
                 # ``PreparedSandboxCommand`` (temp settings, scope name) for
                 # each spawn, never reused across attempts.
-                stdout2, stderr2, rc2 = self._run_exec_shell(
-                    cmd, env, cwd, timeout, timeout_value, sandbox_value, spec, node.location
-                )
+                stdout2, stderr2, rc2 = self._run_exec_shell(invocation)
                 if rc2 is not None and rc2 != 0:
                     self._raise_nonzero_exit_error(cmd, rc2, stdout2, stderr2)
                 last_raw = self._decode_exec_stdout(cmd, rc2 if rc2 is not None else 0, stdout2)

@@ -685,7 +685,7 @@ value.
 | `strict-json` | `bool` | `false` (lenient recovery) | JSON-codec calls without a `strict-json` option |
 | `agent` | `Agent` | `AgentPi()` | `ask` without an `agent` option |
 | `sandbox` | `AgentSandbox` | `Sandbox` (every field defaulted) | agent calls without a `sandbox` option |
-| `timeout` | `Option[duration]` | `None` | `exec` without a `timeout` option; its initial value also sets the agent idle timeout |
+| `timeout` | `Option[duration]` | `None` | `exec` and `shell` without a `timeout` option; its initial value also sets the agent idle timeout |
 | `parse-error-retries` | `int` | `4` | `ask` without a `parse-error-retries` option (`exec` defaults to `0`) |
 | `debug` | `bool` | `false` | whether `std/fs` temporary paths are kept |
 
@@ -752,8 +752,8 @@ expression fails.
   `trace := false` disables it while retaining the path. Trace output is
   best-effort: a filesystem failure disables tracing for the rest of the run
   without rolling back the assigned values.
-- **`timeout`.** A write changes only the `exec` timeout; the agent idle
-  timeout cannot change mid-program. Reading `timeout` returns seconds,
+- **`timeout`.** A write changes only the `exec` and `shell` timeout; the agent
+  idle timeout cannot change mid-program. Reading `timeout` returns seconds,
   whatever text supplied it.
 - **`debug`** is read once, when the host session (the run, or the REPL
   session) ends.
@@ -765,7 +765,7 @@ exception and leaves the setting unchanged:
 is too long to wait for, or a blank `trace-file`. Zero is no valid duration of
 a timeout: `None`, which a config file also spells as a blank string or a
 non-positive number, is how to have none. The same invalid values supplied by
-the host are pre-execution errors. An `exec` call's
+the host are pre-execution errors. An `exec` or `shell` call's
 own `timeout` option raises the same `TypeError`
 ([Shell execution](shell-execution.md#spawn-parameters)).
 
@@ -925,7 +925,7 @@ Tracing records only observable boundaries:
   member name it is driven through (`transport`), attempt information, and output
   contract; a response records its full content or transport/cancellation
   outcome;
-- every `exec` invocation (command, exit code, duration, stdout, stderr, and
+- every `exec` and `shell` invocation (command, exit code, duration, stdout, stderr, and
   timeout flag);
 - an exception only when it escapes the program uncaught;
 - records a companion emits through `runtime.trace` ([FFI](ffi.md#trace-hook)).

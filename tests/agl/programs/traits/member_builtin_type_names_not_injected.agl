@@ -3,19 +3,19 @@
 # dot notation.
 trait Cast[A]
   def Abort(self) -> int
-  def ExecResult(self) -> text
+  def ShellResult(self) -> text
 
 instance Cast[int]
   def Abort(self) = self
-  def ExecResult(self) = "r%{self}"
+  def ShellResult(self) = "r%{self}"
 
 program def main() -> unit =
   try
     raise Abort(message = "boom")
   catch Abort as e =>
     print(e.message)
-  let r = ExecResult(stdout = "out", exit-code = 3, stderr = "", timed-out = false)
+  let r = ShellResult(stdout = "out", exit-code = 3, stderr = "")
   print(r.exit-code)
   print(Cast::Abort(5))
   print(6.Abort())
-  print(7.ExecResult())
+  print(7.ShellResult())

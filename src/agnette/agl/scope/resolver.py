@@ -144,6 +144,7 @@ from agnette.agl.scope.symbols import (
     TypeSelection,
     UnknownMemberError,
     UnknownQualifierError,
+    builtin_call_kind,
     builtin_type_static_kind,
     duplicate_binder_message,
     host_params_of,
@@ -1942,7 +1943,7 @@ class _Resolver(ModuleSources):
         """Seed constructor candidates for built-in types (exceptions and prelude types).
 
         Built-in exception types (Abort, AgentParseError, …) and prelude record
-        types (ExecResult, AgentRequest) are available without a source-level
+        types (ShellResult, AgentRequest) are available without a source-level
         declaration.  We register each as a constructor candidate so that
         VarRef nodes that refer to them (e.g. ``Abort(message: …)``) resolve
         correctly and are placed in ``constructor_refs``.
@@ -2115,7 +2116,7 @@ class _Resolver(ModuleSources):
         - Constructor-vs-constructor at the same scope: allowed (overload set).
         - A constructor declared in *another* module never collides: the two
           spellings stay separable by qualification, so declaring over a
-          prelude name such as ``ExecResult`` is always legal.
+          prelude name such as ``ShellResult`` is always legal.
         - A same-module constructor that declares the bare name (record,
           exception, alias) colliding with an ordinary value binding is a
           duplicate declaration, because no qualified spelling could tell the
@@ -2331,7 +2332,7 @@ class _Resolver(ModuleSources):
 
         At the true root, a declaration may claim the bare spelling of a
         constructor declared in another module (e.g. the prelude
-        ``AgentCommand``/``ExecResult`` names) or of a same-module enum variant,
+        ``AgentCommand``/``ShellResult`` names) or of a same-module enum variant,
         since ``Owner::variant`` and a qualified module path still reach
         those.  A same-module record, exception, or alias constructor
         declares the bare name itself, so it collides.
@@ -3676,7 +3677,7 @@ class _Resolver(ModuleSources):
         if static_kind is not None:
             self._builtin_static_calls[call_node_id] = static_kind
         elif ref is not None and self._is_builtin_function_ref(ref) and not ref.is_method:
-            kind = BUILTIN_CALL_NAMES.get(ref.name)
+            kind = builtin_call_kind(ref.name)
             if kind is not None:
                 self._builtin_calls[call_node_id] = kind
 

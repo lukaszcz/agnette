@@ -186,7 +186,8 @@ def _def_source(
     params = ", ".join(
         param.name
         if param.name == "self"
-        else f"{_ZONE_ATTRIBUTES[param.kind]}{param.name}: {param.type!r}"
+        else f"{_ZONE_ATTRIBUTES[param.kind]}"
+        f"{'@shell-command ' if param.shell_command else ''}{param.name}: {param.type!r}"
         for param in signature.params
     )
     return _with_defaults(
@@ -270,7 +271,12 @@ def signature_matches(
     if len(actual.params) != len(expected.params):
         return False
     for ap, ep in zip(actual.params, expected.params):
-        if ap.name != ep.name or ap.kind != ep.kind or ap.has_default != ep.has_default:
+        if (ap.name, ap.kind, ap.has_default, ap.shell_command) != (
+            ep.name,
+            ep.kind,
+            ep.has_default,
+            ep.shell_command,
+        ):
             return False
         if not _builtin_nominal_matches(ap.type, ep.type, type_table):
             return False

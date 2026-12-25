@@ -897,9 +897,9 @@ converted **to** `json` (a finite runtime value always converts).
 [`Decodable`-constrained](#decodable-type-parameters) type parameters. The entry's
 descriptor is the call's output contract, so a call has the schema, format
 instructions, `format`, `strict-json` and `parse-error-retries` semantics, and
-the `unit` and `ExecResult` forms of its instantiation of `T` (see
+the `unit` form of its instantiation of `T` (see
 [`ask`](agent-calls.md#target-types-types-as-contracts) and
-[`exec`](shell-execution.md#the-three-forms-of-exec)):
+[`exec`](shell-execution.md#exec-the-commands-output)):
 
 ```agl
 def ask-all[T]{Decodable[T]}(prompt: text) -> array[T] = ask(prompt)
@@ -910,9 +910,8 @@ def request[T]{Decodable[T]}(agent: Agent, prompt: text) -> AgentRequest =
 
 - **The constraint is required.** Without it the target is an unsolved
   `Decodable[…]` goal, a static error.
-- **No default.** A constrained parameter is never defaulted: `ask` defaults
-  to `text` and `exec` to `ExecResult` only for an otherwise unconstrained
-  call-site target.
+- **No default.** A constrained parameter is never defaulted: `ask` and `exec`
+  default to `text` only for an otherwise unconstrained call-site target.
 - **Options.** Options that depend on the target are checked statically when
   it is concrete. For a target built from a constrained parameter, an option
   the instantiation does not accept raises `RangeError` at the call instead,

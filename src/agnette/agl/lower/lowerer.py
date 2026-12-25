@@ -123,6 +123,7 @@ from agnette.agl.ir.nodes import (
     IrSessionOp,
     IrSessionOpen,
     IrSessionOpKind,
+    IrShell,
     IrShowEvidence,
     IrTemplateText,
     IrTemplateValue,
@@ -277,6 +278,8 @@ from agnette.agl.syntax.nodes import (
     Break,
     BuiltinVarDecl,
     Call,
+    CallArg,
+    CallFields,
     Case,
     CaseBranch,
     Cast,
@@ -524,7 +527,7 @@ def builtin_nominals_from_declarations(type_table: TypeTable) -> BuiltinNominals
     -- the SAME resolution (same forward-scan, last-match-wins tie-break,
     same orphan skip) the checker itself queries
     (:meth:`~agnette.agl.semantics.type_table.TypeTable.builtin_declaration`) to
-    type a host call (e.g. ``exec``'s default result type) against a
+    type a host call (e.g. ``shell``'s result type) against a
     program's selected declaration, rather than an independent walk of the
     modules' ASTs. Enum members are derived from those same definitions, with
     the loaded standard-library members retained separately for nested standard
@@ -730,11 +733,11 @@ class _Operand:
 #: lifecycle operation.
 _BuiltinOp = BuiltinKind | BuiltinStaticKind | IrSessionOpKind
 
-#: Every spelling a reserved ``builtin def`` may carry -- free function or
-#: method -- mapped to the operation it dispatches. The checker admits no
-#: other spelling.
+#: Every spelling of a ``builtin def`` -- free function or method -- that
+#: dispatches a host operation, mapped to it.
 _BUILTIN_OPS: dict[str, _BuiltinOp] = {
     **BUILTIN_CALL_NAMES,
+    "shell": BuiltinKind.SHELL,
     **{op.value: op for op in IrSessionOpKind},
 }
 
@@ -833,6 +836,21 @@ class _BuiltinOperands[T]:
                 session=receiver if is_session else None,
             )
         return replace(self, value=receiver)
+
+
+@dataclass(frozen=True, slots=True)
+class _BuiltinCall:
+    """A call of a built-in: its operation, its arguments, and a method's receiver.
+
+    *call* holds the arguments other than the receiver; *dotted* tells ``x.f(...)`` from
+    the qualified ``T::f(x, ...)``.
+    """
+
+    op: _BuiltinOp
+    call: Call
+    receiver: CallArg | None = None
+    is_session: bool = False
+    dotted: bool = False
 
 
 # Literals: expressions whose evaluation has no effect and does not depend on any.
@@ -3590,7 +3608,7 @@ class _Lowerer:
             captures=(),
         )
 
-    def _explicit_builtin_target_type(self, call_node: CompleteCall) -> Type | None:
+    def _explicit_builtin_target_type(self, call_node: Call | CompleteCall) -> Type | None:
         """Look up ``print``/``render``'s optional explicit ``::[T]`` type argument.
 
         Unlike ``copy``/``shallow_copy`` (whose checked result *is* ``T``, so the
@@ -3855,7 +3873,14 @@ class _Lowerer:
             return _BuiltinOperands[IrExpr](argument=rest[0] if rest else None)
         return _BuiltinOperands[IrExpr](value=rest[0] if rest else None)
 
-    def _builtin_subject_type(self, op: _BuiltinOp, call_node: CompleteCall) -> Type | None:
+    def _builtin_result_type(self, node_id: int) -> Type:
+        """The checked result of the built-in called, now or by a partial call, at *node_id*."""
+        call_type = self._node_type(node_id)
+        if node_id in self._checked.partial_calls:
+            return cast(FunctionType, call_type).result
+        return call_type
+
+    def _builtin_subject_type(self, op: _BuiltinOp, call_node: Call | CompleteCall) -> Type | None:
         """The checked coercion target for a built-in's leading argument, if any.
 
         ``copy``/``shallow-copy`` carry it in the result type; ``print``/``render``
@@ -3863,15 +3888,15 @@ class _Lowerer:
         the output contract rather than the argument.
         """
         if op is BuiltinKind.COPY or op is BuiltinKind.SHALLOW_COPY:
-            return self._node_type(call_node.node_id)
+            return self._builtin_result_type(call_node.node_id)
         if op is BuiltinKind.PRINT or op is BuiltinKind.RENDER:
             return self._explicit_builtin_target_type(call_node)
         return None
 
     @staticmethod
-    def _call_operands(
-        op: _BuiltinOp, call_node: CompleteCall, *, receiver: Expr | None, is_session: bool
-    ) -> _BuiltinOperands[Expr]:
+    def _call_operands[A: CallArg](
+        op: _BuiltinOp, call_node: CallFields[A], *, receiver: A | None, is_session: bool
+    ) -> _BuiltinOperands[A]:
         """Place one built-in call's argument expressions into its operation's operands.
 
         Each family resolves its own positional and named spellings: a session
@@ -3880,7 +3905,7 @@ class _Lowerer:
         plus options addressed by name.
         """
         named = {argument.name: argument.value for argument in call_node.named_args}
-        operands: _BuiltinOperands[Expr]
+        operands: _BuiltinOperands[A]
         if isinstance(op, IrSessionOpKind):
             spelling = _SESSION_OP_ARGUMENTS.get(op)
             argument = (
@@ -4149,6 +4174,17 @@ class _Lowerer:
                     strict_json=operands.strict_json,
                 )
 
+            case BuiltinKind.SHELL:
+                env, cwd, timeout, sandbox = self._default_exec_operands(loc)
+                return IrShell(
+                    location=loc,
+                    command=operands.subject,
+                    env=env if operands.env is None else operands.env,
+                    cwd=cwd if operands.cwd is None else operands.cwd,
+                    timeout=timeout if operands.timeout is None else operands.timeout,
+                    sandbox=sandbox if operands.sandbox is None else operands.sandbox,
+                )
+
             case BuiltinKind.EXEC:
                 # The host-backed defaults are ordinary IR operands, so each
                 # call reads the current module binding.
@@ -4266,6 +4302,57 @@ class _Lowerer:
             return False
         return method.module_id.is_standard_library and method.scope_path == ("Session",)
 
+    def _builtin_call_of(self, call_node: Call) -> _BuiltinCall | None:
+        """The built-in *call_node* calls by name or as a method, or ``None`` for any other call.
+
+        A receiver method spelled as a plain call has its receiver as its first argument.
+        """
+        nid = call_node.node_id
+        callee = call_node.callee
+        static_kind = self._checked.resolved.builtin_static_calls.get(nid)
+        if static_kind is not None:
+            return _BuiltinCall(static_kind, call_node)
+        builtin_kind = self._checked.resolved.builtin_calls.get(nid)
+        if isinstance(callee, FieldAccess):
+            method = self._checked.method_selection_for(callee.node_id)
+            if method is None:
+                return None
+            is_session = self._is_session_builtin_method(method)
+            if not is_session and (builtin_kind is None or not method.is_builtin):
+                return None
+            return _BuiltinCall(
+                _BUILTIN_OPS[method.name],
+                call_node,
+                receiver=callee.obj,
+                is_session=is_session,
+                dotted=True,
+            )
+        if builtin_kind is not None:
+            return _BuiltinCall(builtin_kind, call_node)
+        if not isinstance(callee, VarRef) or not call_node.args:
+            return None
+        callee_ref = self._checked.binding_for(callee.node_id)
+        if callee_ref is None or not (callee_ref.is_builtin and callee_ref.is_method):
+            return None
+        receiver_type = self._function_signature(callee_ref.decl_node_id).params[0].type
+        session = self._checked.type_env.type_table.standard_builtin_declaration("Session")
+        is_session = (
+            session is not None
+            and isinstance(receiver_type, RecordType)
+            and receiver_type.decl_id == session.decl_node_id
+        )
+        if not is_session and BUILTIN_CALL_NAMES.get(callee_ref.name) not in {
+            BuiltinKind.ASK,
+            BuiltinKind.ASK_REQUEST,
+        }:
+            return None
+        return _BuiltinCall(
+            _BUILTIN_OPS[callee_ref.name],
+            replace(call_node, args=call_node.args[1:]),
+            receiver=call_node.args[0],
+            is_session=is_session,
+        )
+
     def _lower_call(self, call_node: "Call", nid: int, span: "SourceSpan") -> IrExpr:
         """Lower a Call node.
 
@@ -4276,40 +4363,20 @@ class _Lowerer:
         builtins to their dedicated nodes (IrPrint, IrAsk, IrExec, ...).
         """
         callee = call_node.callee
+        builtin = self._builtin_call_of(call_node)
 
         if not is_complete_call(call_node):
             return self._lower_partial_call(call_node, self._checked.partial_calls[nid], span)
 
-        static_kind = self._checked.resolved.builtin_static_calls.get(nid)
-        if static_kind is not None:
-            return self._lower_builtin_call(static_kind, call_node, span)
-        if isinstance(callee, FieldAccess):
-            method = self._checked.method_selection_for(callee.node_id)
-            if method is not None and self._is_session_builtin_method(method):
-                return self._lower_builtin_call(
-                    _BUILTIN_OPS[method.name],
-                    call_node,
-                    span,
-                    receiver=callee.obj,
-                    is_session=True,
-                    dotted=True,
-                )
-
-        builtin_kind = self._checked.resolved.builtin_calls.get(nid)
-        if builtin_kind is not None:
-            if isinstance(callee, FieldAccess):
-                method = self._checked.method_selection_for(callee.node_id)
-                if method is not None and method.is_builtin:
-                    # A session method has already returned above.
-                    return self._lower_builtin_call(
-                        _BUILTIN_OPS[method.name],
-                        call_node,
-                        span,
-                        receiver=callee.obj,
-                        dotted=True,
-                    )
-            else:
-                return self._lower_builtin_call(builtin_kind, call_node, span)
+        if builtin is not None:
+            return self._lower_builtin_call(
+                builtin.op,
+                cast(CompleteCall, builtin.call),
+                span,
+                receiver=cast(Expr | None, builtin.receiver),
+                is_session=builtin.is_session,
+                dotted=builtin.dotted,
+            )
 
         # A call whose callee selected a method: call the method directly with a
         # receiver-first argument list instead of allocating the bound closure
@@ -4327,31 +4394,6 @@ class _Lowerer:
             callee_ref = self._checked.binding_for(callee.node_id)
             if callee_ref is not None and callee_ref.kind is BinderKind.function_binding:
                 if callee_ref.is_builtin and callee_ref.is_method:
-                    receiver_type = self._function_signature(callee_ref.decl_node_id).params[0].type
-                    session = self._checked.type_env.type_table.standard_builtin_declaration(
-                        "Session"
-                    )
-                    is_session = (
-                        session is not None
-                        and isinstance(receiver_type, RecordType)
-                        and receiver_type.decl_id == session.decl_node_id
-                    )
-                    kind = BUILTIN_CALL_NAMES.get(callee_ref.name)
-                    receiver_call = is_session or kind in {
-                        BuiltinKind.ASK,
-                        BuiltinKind.ASK_REQUEST,
-                    }
-                    if receiver_call and call_node.args:
-                        # A receiver method spelled as a plain call: its first
-                        # argument is the receiver, the rest its arguments.
-                        forwarded = replace(call_node, args=call_node.args[1:])
-                        return self._lower_builtin_call(
-                            _BUILTIN_OPS[callee_ref.name],
-                            forwarded,
-                            span,
-                            receiver=call_node.args[0],
-                            is_session=is_session,
-                        )
                     return self._lower_indirect_call(call_node, span)
                 return self._lower_direct_call(callee_ref, call_node, span)
 
@@ -5009,6 +5051,45 @@ class _Lowerer:
             evidence_node=call_node.node_id,
         )
 
+    def _partial_builtin_body(
+        self,
+        call_node: Call,
+        span: SourceSpan,
+        spec: PartialCallSpec,
+        builtin: _BuiltinCall,
+        receiver_symbol: SymbolId | None,
+        capture_symbols: dict[int, SymbolId],
+        param_symbols: tuple[SymbolId, ...],
+    ) -> IrExpr:
+        """Build the host operation a partial application of a built-in performs.
+
+        A dotted call's receiver is captured in *receiver_symbol*.
+        """
+        loc = self._loc(span)
+        written = (*call_node.args, *(named.value for named in call_node.named_args))
+        symbols = {
+            argument.node_id: param_symbols[slot]
+            if isinstance(slot, int)
+            else capture_symbols[argument.node_id]
+            for argument, slot in zip(written, spec.arguments, strict=True)
+        }
+        if receiver_symbol is not None:
+            symbols[cast(Expr, builtin.receiver).node_id] = receiver_symbol
+        operands = self._call_operands(
+            builtin.op, builtin.call, receiver=builtin.receiver, is_session=builtin.is_session
+        )
+        target = self._builtin_subject_type(builtin.op, call_node)
+
+        def load(argument: CallArg) -> IrExpr:
+            loaded = IrLoad(location=loc, symbol=symbols[argument.node_id])
+            if target is None or argument is not operands.value:
+                return loaded
+            return self._coerce_ir(loaded, self._node_type(argument.node_id), target, loc)
+
+        return self._lower_builtin_operands(
+            builtin.op, operands.map(load), node_id=call_node.node_id, span=span
+        )
+
     def _partial_value_body(
         self,
         call_node: Call,
@@ -5147,7 +5228,7 @@ class _Lowerer:
     ) -> IrExpr:
         """Lower a partial application to a closure over its evaluated callee and arguments.
 
-        The callee is a function value, or the receiver of a selected *method*; evaluation
+        The callee is a function value, or the receiver of a selected method; evaluation
         order is that callee, its evidence, then the written arguments.
         """
         partial_type = cast(FunctionType, self._node_type(call_node.node_id))
@@ -5164,8 +5245,11 @@ class _Lowerer:
         callee_symbol: SymbolId | None = None
 
         callee_expr: Expr | None = None
+        builtin = self._builtin_call_of(call_node) if spec.callee_kind == "builtin" else None
         if spec.callee_kind == "value":
             callee_expr = call_node.callee
+        elif builtin is not None:
+            callee_expr = cast(Expr, builtin.receiver) if builtin.dotted else None
         elif method is not None:
             callee_expr = cast(FieldAccess, call_node.callee).obj
         if callee_expr is not None:
@@ -5182,6 +5266,10 @@ class _Lowerer:
             captures.append(IrCapture(symbol=sym, by_cell=False))
 
         def build_body(param_symbols: tuple[SymbolId, ...]) -> IrExpr:
+            if builtin is not None:
+                return self._partial_builtin_body(
+                    call_node, span, spec, builtin, callee_symbol, capture_symbols, param_symbols
+                )
             if spec.callee_kind == "declared":
                 return self._partial_declared_body(
                     call_node, span, spec, capture_symbols, param_symbols, method, callee_symbol
@@ -5584,7 +5672,7 @@ class _Lowerer:
         sandbox when it opens.
         """
         match op:
-            case BuiltinKind.EXEC:
+            case BuiltinKind.EXEC | BuiltinKind.SHELL:
                 return operands.env is None or operands.timeout is None
             case BuiltinKind.ASK if operands.session is not None:
                 return operands.parse_error_retries is None
@@ -5686,7 +5774,7 @@ class _Lowerer:
     # ------------------------------------------------------------------
 
     def _default_exec_operands(self, loc: Location) -> tuple[IrExpr, IrExpr, IrExpr, IrExpr]:
-        """Build exec's ambient environment, cwd, timeout, and sandbox defaults."""
+        """Build the ambient ``exec``/``shell`` environment, cwd, timeout, and sandbox defaults."""
         env = self._default_environ_operand(loc)
         option_none = self._link.builtin_nominals.resolve_standard_member("Option", "None")
         cwd = IrMakeRecord(location=loc, nominal=option_none, fields=())
@@ -5796,17 +5884,21 @@ class _Lowerer:
             # ----------------------------------------------------------
             # Binders
             # ----------------------------------------------------------
-            case VarDecl(name="_", value=rhs):
-                return self.lower_expr(rhs)
-
-            case LetDecl(name="_", value=rhs, span=span):
+            case (
+                LetDecl(name="_", value=rhs, span=span, node_id=nid)
+                | VarDecl(name="_", value=rhs, span=span, node_id=nid)
+            ):
                 # Nothing is bound, so avoid allocating a symbol while still
-                # evaluating the initializer for its effects.
+                # evaluating the initializer, and its coercion to an annotated
+                # type, for their effects.
                 location = self._loc(span)
-                return IrSequence(
-                    location=location,
-                    items=(self.lower_expr(rhs), IrConstUnit(location)),
+                annotated = self._checked.type_env.get_binding_type(nid)
+                value = (
+                    self.lower_expr(rhs)
+                    if annotated is None
+                    else self.lower_coerced(rhs, annotated)
                 )
+                return IrSequence(location=location, items=(value, IrConstUnit(location)))
 
             case LetDecl(
                 name=name,

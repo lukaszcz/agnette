@@ -28,7 +28,7 @@
         }
       ],
       "expect": {
-        "stdout": "hi\nhi\nshell-local\nExecResult(stdout = \"Wed Jan 01 00:00:00 UTC 2026\", exit-code = 0, stderr = \"\", timed-out = false)\n"
+        "stdout": "hi\nhi\nshell-local\nShellResult(stdout = \"Wed Jan 01 00:00:00 UTC 2026\", exit-code = 0, stderr = \"\")\n"
       }
     },
     {
@@ -56,7 +56,7 @@
         }
       ],
       "expect": {
-        "stdout": "unset\n\nshell-local\nExecResult(stdout = \"Thu Jan 02 00:00:00 UTC 2026\", exit-code = 0, stderr = \"\", timed-out = false)\n"
+        "stdout": "unset\n\nshell-local\nShellResult(stdout = \"Thu Jan 02 00:00:00 UTC 2026\", exit-code = 0, stderr = \"\")\n"
       }
     }
   ]

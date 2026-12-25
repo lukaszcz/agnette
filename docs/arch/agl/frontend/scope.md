@@ -58,7 +58,7 @@ The parser keeps attributes verbatim; scope gives them meaning. One walk checks 
 | `@test`, `@cases` (`tests`) | typecheck and lowering ([execution/lowering.md](../execution/lowering.md)); package validation ([packages.md](../../packages.md)) |
 | `@!doc` | REPL `:info` ([repl.md](../repl.md)) |
 | `@allow`, `@!allow` | the warning policy ([hosting.md](../hosting.md)) |
-| `@exempts`, `@shell-quoted` | `exec` hole analysis ([types.md](types.md)) |
+| `@exempts`, `@shell-command`, `@shell-quoted` | shell command hole analysis ([types.md](types.md)) |
 
 `@command` writes no fact: scope only validates its path, and the package command scan reuses the recognizer without a scope pass ([packages.md](../../packages.md)).
 

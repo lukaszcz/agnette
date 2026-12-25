@@ -13,6 +13,7 @@ from agnette.agent.spec_defaults import (
     AgentConfigError,
     configured_defaults_resolver,
     configured_sandbox,
+    prompt_env,
     with_configured_defaults,
 )
 from agnette.agent.values import parse_agent_shorthand
@@ -201,6 +202,10 @@ def test_a_provider_table_without_a_model_falls_through_to_the_pi_model() -> Non
         {"pi": {"anthropic": {"m": {"sandbox": True}}}},
         {"opencode": {"effort": "high"}},
         {"claude": {"thinking": "high"}},
+        {"claude": {"background-wait": 30}},
+        {"claude": {"background-wait": "0"}},
+        {"claude": {"opus": {"background-wait": "soon"}}},
+        {"codex": {"background-wait": "30m"}},
         {"pi": {"anthropic": {"m": {"deeper": {}}}}},
     ],
 )
@@ -278,3 +283,41 @@ def test_the_sandbox_settings_are_listed_by_key() -> None:
         ("agent", "claude", "opus", "sandbox"): "Disabled",
         ("agent", "pi", "anthropic", "sandbox"): 'Sandbox(memory = Some("8G"))',
     }
+
+
+_BACKGROUND_WAIT = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
+
+
+@pytest.mark.parametrize(
+    ("spec", "milliseconds"),
+    [
+        (AgentClaude("", ""), "1800000"),
+        (AgentClaude("sonnet", "high"), "1800000"),
+        (AgentClaude("opus", ""), "500"),
+        (AgentClaude("haiku", ""), "0"),
+    ],
+)
+def test_the_most_specific_configured_table_bounds_the_background_wait(
+    spec: AgentSpec, milliseconds: str
+) -> None:
+    table: TomlDict = {
+        "claude": {
+            "background-wait": "30m",
+            "opus": {"background-wait": "0.5s"},
+            "haiku": {"background-wait": ""},
+        }
+    }
+    config = AgentConfig.from_merged({"agent": table})
+
+    assert prompt_env(spec, {"ONLY": "this"}, config) == {
+        "ONLY": "this",
+        _BACKGROUND_WAIT: milliseconds,
+    }
+    assert prompt_env(spec, {_BACKGROUND_WAIT: "7"}, config) == {_BACKGROUND_WAIT: "7"}
+
+
+@pytest.mark.parametrize(
+    "spec", [AgentCodex("o3", ""), AgentPi("openai", "m", ""), AgentCommand("claude -p")]
+)
+def test_only_claude_agents_get_a_background_wait(spec: AgentSpec) -> None:
+    assert prompt_env(spec, {"ONLY": "this"}, None) == {"ONLY": "this"}

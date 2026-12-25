@@ -13,6 +13,7 @@ from agnette.agl.highlight.grammar import Capture, Grammar, Pop, Push, Rule, Sta
 from agnette.agl.highlight.grammar_eval import evaluate
 from agnette.agl.highlight.targets.textmate import TEXTMATE_SCOPES, generate
 from tests._highlight_helpers import FRAME_CASES
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 _HARNESS = Path(__file__).resolve().parents[1] / "config/textmate/tests"
 
@@ -45,7 +46,7 @@ def test_native_textmate_source_offsets_and_roundtrip(tmp_path: Path) -> None:
         text=True,
         capture_output=True,
         check=True,
-        timeout=20,
+        timeout=DEADLOCK_TIMEOUT,
     )
     reverse = {scope: category for category, scope in TEXTMATE_SCOPES.items()}
     for source, tokens in zip(sources, json.loads(result.stdout), strict=True):
@@ -115,7 +116,7 @@ def test_native_textmate_frames_captures_and_recovery_batch() -> None:
         text=True,
         capture_output=True,
         check=True,
-        timeout=20,
+        timeout=DEADLOCK_TIMEOUT,
     )
     outputs = json.loads(result.stdout)
     reverse = {scope: category for category, scope in TEXTMATE_SCOPES.items()}

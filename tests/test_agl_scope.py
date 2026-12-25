@@ -1297,18 +1297,18 @@ class TestScopedBuiltinDeclarations:
             (
                 "scope A\n"
                 "  builtin\n"
-                "  record ExecResult\n"
+                "  record ShellResult\n"
                 "    x: int\n"
-                "  let ExecResult = 1\n"
+                "  let ShellResult = 1\n"
                 "end A\n"
                 "\n"
                 "()",
-                "ExecResult",
+                "ShellResult",
             ),
             (
-                "scope A\n  builtin\n  record ExecResult\n    x: int\n"
-                "  builtin\n  record ExecResult\n    y: int\nend A\n\n()",
-                "ExecResult",
+                "scope A\n  builtin\n  record ShellResult\n    x: int\n"
+                "  builtin\n  record ShellResult\n    y: int\nend A\n\n()",
+                "ShellResult",
             ),
             (
                 "scope A\n  builtin\n  enum SessionTransport =\n    | Cli\n"
@@ -2231,9 +2231,9 @@ class TestParentScopeSeam:
             pytest.param(
                 "prelude",
                 "",
-                "ExecResult",
-                "ExecResult",
-                "ExecResult",
+                "ShellResult",
+                "ShellResult",
+                "ShellResult",
                 id="prelude-record",
             ),
             pytest.param(

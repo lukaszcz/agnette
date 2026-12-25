@@ -28,6 +28,7 @@ from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
 from agnette.core.process import terminating_signals_exit
 from tests._agl_helpers import agl_roots, repl_session_with_root, run_inline_code
 from tests._signal_helpers import before_each_poll
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.isolated_runner import run_callable
 
 _LIBRARY_AGL = """\
@@ -258,7 +259,7 @@ def _begin_case(name: str) -> None:
 
 
 def _wait_for(path: Path) -> bool:
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + DEADLOCK_TIMEOUT
     while not path.exists() and time.monotonic() < deadline:
         time.sleep(0.01)
     return path.exists()

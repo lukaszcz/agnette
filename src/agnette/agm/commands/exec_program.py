@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, assert_never
 
 from agnette.agent.session.service import create_agl_session_host
+from agnette.agent.spec_defaults import AgentConfig
 from agnette.agl import ArgumentPreflightFailure, PipelineDriver
 from agnette.agl.diagnostics import diagnostic_from_span, format_diagnostic
 from agnette.agl.ir.static_keys import HostParamKey
@@ -669,11 +670,16 @@ def run(
     # file opened below.
     decision = trace_decision(argument_preflight.engine)
 
+    agent_config = AgentConfig.from_merged(config_view.merged)
     factory = value_driven_agent_factory(
-        idle_timeout=resolved_timeout, get_sandbox_context=get_sandbox_context
+        idle_timeout=resolved_timeout,
+        get_sandbox_context=get_sandbox_context,
+        agent_config=agent_config,
     )
     session_host = create_agl_session_host(
-        idle_timeout=resolved_timeout, get_sandbox_context=get_sandbox_context
+        idle_timeout=resolved_timeout,
+        get_sandbox_context=get_sandbox_context,
+        agent_config=agent_config,
     )
     runtime.configure_execution_services(
         default_strict_json=resolved_strict_json,

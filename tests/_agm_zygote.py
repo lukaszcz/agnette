@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 from tests import _command_coverage, _zygote
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -42,10 +43,7 @@ type Invocation = tuple[list[str], dict[str, str], str]
 DISABLE_ENV = _zygote.DISABLE_ENV
 
 # How long a client waits for a newly spawned zygote to start listening.
-_STARTUP_TIMEOUT = 60.0
-
-# A deadlock must fail the test, but a loaded parallel suite needs ample headroom.
-COMMAND_TIMEOUT = 300.0
+_STARTUP_TIMEOUT = DEADLOCK_TIMEOUT
 
 # Standard descriptors, in the order the client hands them over.
 _STREAM_COUNT = 3
@@ -138,7 +136,7 @@ class Zygote(_zygote.Launcher):
         stdin_text: str | None,
         *,
         dispatch_fd: int | None = None,
-        timeout: float = COMMAND_TIMEOUT,
+        timeout: float = DEADLOCK_TIMEOUT,
     ) -> subprocess.CompletedProcess[str]:
         """Run *argv* in a forked child and collect it like ``subprocess.run`` would.
 

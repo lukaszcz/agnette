@@ -25,6 +25,7 @@ from agnette.config.home import agm_home_dir
 from agnette.packages.activation import load_activation_index
 from agnette.packages.store import global_store
 from tests._git_helpers import git_output, init_repo
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.conftest import (
     GIT_IDENTITY,
     LAUNCH_ENVIRONMENT,
@@ -123,7 +124,7 @@ def test_workspace_shell_does_not_source_inherited_startup_files(
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=DEADLOCK_TIMEOUT,
     )
 
     assert result.returncode == 0

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal, TypeVar, cast
 
 from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.type_terms import NominalTerm, ScalarKind, TypeTerm
+from agnette.agl.ir.type_terms import ScalarKind, TypeTerm
 from agnette.agl.zones import ParamZone
 
 __all__ = [
@@ -621,7 +621,6 @@ class UnitContractRequest:
 
     codec_name: ClassVar[Literal["none"]] = "none"
     target_type_label: ClassVar[str] = "unit"
-    structured_exec: ClassVar[bool] = False
     format_instructions: ClassVar[str] = ""
 
 
@@ -636,7 +635,6 @@ class TextContractRequest:
     codec_name: ClassVar[Literal["text"]] = "text"
     format_instructions: ClassVar[str] = ""
     target_type_label: str
-    structured_exec: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -653,7 +651,6 @@ class JsonContractRequest:
     ``decode``              — typeless ``DecodeSchema`` walk for the target type.
     ``target_type_label``   — ``repr(target_type)`` stored for ``AgentParseError``
                               field text and failure-message formatting.
-    ``structured_exec``     — ``True`` for structured exec; ``False`` for ``ask``.
     ``format_instructions`` — format instructions embedding the schema.
     ``defs``                — ``$defs`` table for a recursive target type (empty
                               for a non-recursive one, see ``DecodePlan``).
@@ -662,7 +659,6 @@ class JsonContractRequest:
     json_schema: str
     decode: "DecodeSchema"
     target_type_label: str
-    structured_exec: bool
     format_instructions: str
     codec_name: ClassVar[Literal["json"]] = "json"
     defs: "tuple[tuple[str, DecodeSchema], ...]" = ()
@@ -751,23 +747,14 @@ class TypeDescriptor:
             (self.label, self.codec, self.decode, self.target, self.term, self.display),
         )
 
-    def is_structured_exec(self, exec_result: NominalId | None) -> bool:
-        """Whether an ``exec`` of this target returns the raw result record, not parsed output.
-
-        *exec_result* is the host's ``ExecResult`` nominal when the call is an ``exec``.
-        """
-        return exec_result is not None and self.term == NominalTerm(exec_result)
-
-    def option_conflict(
-        self, format_name: str, strict_json: bool | None, *, exec_result: NominalId | None
-    ) -> str | None:
+    def option_conflict(self, format_name: str, strict_json: bool | None) -> str | None:
         """Describe how a call's ``format``/``strict-json`` conflict with this type, else ``None``.
 
         A ``format`` must be ``""`` or the type's own codec, and ``strict-json = true`` needs
-        the ``json`` codec. ``unit`` and a structured ``exec`` (:meth:`is_structured_exec`) have
-        no user-selectable codec, so they accept neither a ``format`` nor ``strict-json = true``.
+        the ``json`` codec. ``unit`` has no user-selectable codec, so it accepts neither a
+        ``format`` nor ``strict-json = true``.
         """
-        if self.decode is None or self.is_structured_exec(exec_result):
+        if self.decode is None:
             if format_name:
                 return f"Format {format_name!r} is not accepted by a {self.label} target"
             if strict_json:
@@ -782,26 +769,20 @@ class TypeDescriptor:
             )
         return None
 
-    def output_contract(
-        self, format_name: str, *, exec_result: NominalId | None
-    ) -> ContractRequest:
+    def output_contract(self, format_name: str) -> ContractRequest:
         """Derive the output contract of an ``ask`` (or ``exec``) targeting this type.
 
-        *format_name* is the call's codec, where ``""`` selects the type's own;
-        *exec_result* is the host's ``ExecResult`` nominal for an ``exec``, ``None`` for an ``ask``.
+        *format_name* is the call's codec, where ``""`` selects the type's own.
         """
         if self.decode is None:
             return UnitContractRequest()
-        if self.is_structured_exec(exec_result):
-            return TextContractRequest(target_type_label=self.label, structured_exec=True)
         if (format_name or self.codec) == "text":
-            return TextContractRequest(target_type_label=self.label, structured_exec=False)
+            return TextContractRequest(target_type_label=self.label)
         schema = cast("dict[str, object]", json.loads(self.target.json_schema))
         return JsonContractRequest(
             json_schema=self.target.json_schema,
             decode=self.decode.decode,
             target_type_label=self.label,
-            structured_exec=False,
             format_instructions=build_format_instructions(schema),
             defs=self.decode.defs,
         )

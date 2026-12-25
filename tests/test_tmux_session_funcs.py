@@ -27,6 +27,7 @@ from agnette.agm.tmux.session import (
 )
 from agnette.core import dry_run
 from tests._dry_run_helpers import unplanned_lines
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests._tmux_helpers import install_fake_tmux, logged_tmux_commands
 
 # ---------------------------------------------------------------------------
@@ -348,7 +349,7 @@ class TestQueueCommandInSession:
             cwd=tmp_path,
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=DEADLOCK_TIMEOUT,
         )
         assert result.returncode == 0
         assert json.loads(result.stdout) == arguments

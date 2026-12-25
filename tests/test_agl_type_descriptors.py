@@ -19,7 +19,7 @@ from agnette.agl.ir.contracts import (
     TypeNodeKind,
     UnitContractRequest,
 )
-from agnette.agl.ir.ids import DescriptorId, Location, NominalId, SourceId
+from agnette.agl.ir.ids import DescriptorId, Location, SourceId
 from agnette.agl.ir.nodes import (
     IrAsk,
     IrAskRequest,
@@ -42,7 +42,6 @@ from agnette.agl.type_derivation import derive_type_tree
 from tests.agl.ir_harness import lower_inline_ir, lower_modules, program_nodes
 
 _LOC = Location(source_id=SourceId(0), start_offset=0, end_offset=1, start_line=1, start_col=0)
-_OTHER = NominalId(-1)
 _AGENT = 'let impl = AgentCommand("impl")\n'
 
 
@@ -115,23 +114,12 @@ def _lowered_descriptor(source: str, label: str) -> TypeDescriptor:
 def test_output_contracts_follow_the_target_type() -> None:
     program = _AGENT + 'let a: int = ask("p", agent = impl)\nlet t: text = ask("t", agent = impl)\n'
     int_descriptor = _lowered_descriptor(program, "int")
-    assert isinstance(int_descriptor.output_contract("", exec_result=None), JsonContractRequest)
-    assert int_descriptor.output_contract(
-        "json", exec_result=None
-    ) == int_descriptor.output_contract("", exec_result=None)
+    assert isinstance(int_descriptor.output_contract(""), JsonContractRequest)
+    assert int_descriptor.output_contract("json") == int_descriptor.output_contract("")
     text_descriptor = _lowered_descriptor(program, "text")
-    assert isinstance(text_descriptor.output_contract("", exec_result=None), TextContractRequest)
+    assert isinstance(text_descriptor.output_contract(""), TextContractRequest)
     unit_descriptor = _lowered_descriptor(_AGENT + 'ask("fire", agent = impl)\n()', "unit")
-    assert unit_descriptor.output_contract("", exec_result=_OTHER) == UnitContractRequest()
-
-
-def test_exec_of_exec_result_is_structured_and_ask_is_not() -> None:
-    program = lower_inline_ir('let r = exec("echo")\n()')
-    descriptor = _lowered_descriptor_of(program, "ExecResult")
-    exec_result = program.builtin_nominals.resolve("ExecResult")
-    structured = descriptor.output_contract("", exec_result=exec_result)
-    assert isinstance(structured, TextContractRequest) and structured.structured_exec
-    assert isinstance(descriptor.output_contract("", exec_result=None), JsonContractRequest)
+    assert unit_descriptor.output_contract("") == UnitContractRequest()
 
 
 def test_unit_and_value_descriptors_hold_each_piece_once() -> None:
@@ -316,8 +304,7 @@ def test_validation_requires_a_registered_descriptor_on_decode() -> None:
         validate_ir(_program(decode(DescriptorId("missing")), {key: descriptor}), deep=True)
 
 
-@pytest.mark.parametrize("exec_result", [None, _OTHER])
-def test_descriptor_codec_is_the_types_default_codec(exec_result: NominalId | None) -> None:
+def test_descriptor_codec_is_the_types_default_codec() -> None:
     program = _AGENT + (
         'let t: text = ask("t", agent = impl)\n'
         'let a: array[int] = ask("a", agent = impl)\n'
@@ -326,12 +313,10 @@ def test_descriptor_codec_is_the_types_default_codec(exec_result: NominalId | No
     assert {
         label: _lowered_descriptor(program, label).codec for label in ("text", "array[int]", "unit")
     } == {"text": "text", "array[int]": "json", "unit": "none"}
-    text_contract = _lowered_descriptor(program, "text").output_contract(
-        "", exec_result=exec_result
-    )
-    assert isinstance(text_contract, TextContractRequest) and not text_contract.structured_exec
+    text_contract = _lowered_descriptor(program, "text").output_contract("")
+    assert isinstance(text_contract, TextContractRequest)
     assert isinstance(
-        _lowered_descriptor(program, "array[int]").output_contract("", exec_result=exec_result),
+        _lowered_descriptor(program, "array[int]").output_contract(""),
         JsonContractRequest,
     )
 
@@ -409,32 +394,6 @@ def test_validation_rejects_a_constant_format_on_a_unit_descriptor() -> None:
         )
 
 
-def test_validation_judges_a_structured_exec_format_by_the_descriptor() -> None:
-    real = lower_inline_ir('let r = exec("echo")\n()')
-    key, descriptor = next(
-        (key, value) for key, value in real.type_descriptors.items() if value.label == "ExecResult"
-    )
-    operand = IrTypeDescriptor(location=_LOC, descriptor_id=key)
-
-    def program(node: IrExpr) -> ExecutableProgram:
-        module = ExecutableModule(module_id=real.entry_module, initializers=(node,))
-        sources = {**real.sources, SourceId(0): SourceFile("<test>", "test")}
-        return replace(real, modules={**real.modules, real.entry_module: module}, sources=sources)
-
-    validate_ir(program(_askprogram_nodes(operand, format=_text(""))[3]), deep=True)
-    for node in (
-        _askprogram_nodes(operand, format=_text("text"))[3],
-        _askprogram_nodes(
-            operand, format=_text(""), strict_json=IrConstBool(location=_LOC, value=True)
-        )[3],
-    ):
-        with pytest.raises(InvalidIrError):
-            validate_ir(program(node), deep=True)
-    ask = _askprogram_nodes(operand, format=_text("text"))[0]
-    with pytest.raises(InvalidIrError):
-        validate_ir(program(ask), deep=True)
-
-
 def test_validation_judges_a_constant_strict_json_by_the_descriptor() -> None:
     key, json_descriptor = _real_descriptor()
     descriptor = replace(json_descriptor, codec="text")
@@ -490,30 +449,20 @@ def test_option_conflicts_follow_the_descriptors_codec() -> None:
     number = _lowered_descriptor(source, "int")
     text = _lowered_descriptor(source, "text")
     for fmt, strict in (("", None), ("json", None), ("", False), ("json", True)):
-        assert number.option_conflict(fmt, strict, exec_result=None) is None
-    assert number.option_conflict("text", None, exec_result=None) is not None
-    assert number.option_conflict("yaml", None, exec_result=None) is not None
-    assert text.option_conflict("text", False, exec_result=_OTHER) is None
-    assert text.option_conflict("json", None, exec_result=_OTHER) is not None
-    assert text.option_conflict("", True, exec_result=_OTHER) is not None
+        assert number.option_conflict(fmt, strict) is None
+    assert number.option_conflict("text", None) is not None
+    assert number.option_conflict("yaml", None) is not None
+    assert text.option_conflict("text", False) is None
+    assert text.option_conflict("json", None) is not None
+    assert text.option_conflict("", True) is not None
 
 
 def test_option_conflicts_of_unit_reject_any_option() -> None:
     unit = _lowered_descriptor(_AGENT + 'ask("fire", agent = impl)\n()', "unit")
-    assert unit.option_conflict("", None, exec_result=None) is None
-    assert unit.option_conflict("", False, exec_result=_OTHER) is None
-    assert unit.option_conflict("json", None, exec_result=None) is not None
-    assert unit.option_conflict("", True, exec_result=_OTHER) is not None
-
-
-def test_option_conflicts_of_a_structured_exec_reject_any_option() -> None:
-    program = lower_inline_ir('let r = exec("echo")\n()')
-    descriptor = _lowered_descriptor_of(program, "ExecResult")
-    exec_result = program.builtin_nominals.resolve("ExecResult")
-    assert descriptor.option_conflict("", False, exec_result=exec_result) is None
-    assert descriptor.option_conflict("text", None, exec_result=exec_result) is not None
-    assert descriptor.option_conflict("", True, exec_result=exec_result) is not None
-    assert descriptor.option_conflict("json", None, exec_result=None) is None
+    assert unit.option_conflict("", None) is None
+    assert unit.option_conflict("", False) is None
+    assert unit.option_conflict("json", None) is not None
+    assert unit.option_conflict("", True) is not None
 
 
 @pytest.mark.usefixtures("self_validation_disabled")

@@ -37,6 +37,7 @@ from agnette.agl.runtime.sessions import SessionHostError as AglSessionHostError
 from agnette.sandbox.request import SandboxLimits
 from tests._agl_helpers import hermetic_get_sandbox_context
 from tests._rpc_helpers import RpcStub, assert_exited
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 ALL_OPERATIONS = frozenset(SessionOperation)
 
@@ -209,7 +210,7 @@ def test_production_session_host_selects_and_rejects_transports(
 ) -> None:
     stub = RpcStub(tmp_path, monkeypatch)
     host = create_agl_session_host(
-        idle_timeout=5.0, get_sandbox_context=hermetic_get_sandbox_context()
+        idle_timeout=DEADLOCK_TIMEOUT, get_sandbox_context=hermetic_get_sandbox_context()
     )
     pi = AgentPi(provider="provider", model="model", thinking="think")
     handle = host.open(pi, "Rpc", env=dict(os.environ))

@@ -375,10 +375,10 @@ both enums' methods. Where both have a method of one name, `Option`'s wins as
 the declaring enum's: `Some(1).map(f)` is `Option::map`. Annotate the value
 `Optional[int]` to select `Optional::map`.
 
-### `ExecResult`
+### `ShellResult`
 
-The record an unannotated `exec` returns, with the command's output, exit
-code, and timeout status ([Shell execution](shell-execution.md)).
+The record `shell` returns, with the command's `stdout`, `exit-code`, and
+`stderr` ([Shell execution](shell-execution.md#shell-the-whole-outcome)).
 
 ### `Agent`
 
@@ -1125,7 +1125,7 @@ The following are static errors:
    module root, also a type or [trait](traits.md) named like a built-in type
    (`text`, `int`, `array`, …), a built-in exception
    ([Exceptions](exceptions.md)), or a library type the host produces, such
-   as `ExecResult` or `Agent` — except as a
+   as `ShellResult` or `Agent` — except as a
    [builtin declaration](#builtin-type-declarations).
 2. Duplicate record fields, duplicate enum member declarations or terminal
    names, or duplicate fields within one inline member.
@@ -1561,8 +1561,8 @@ default standard library cannot redeclare one at the same path ([Builtin
 declarations](scopes.md#builtin-declarations)).
 
 A builtin type declaration also names the type of the values the host
-produces under that name: an unannotated `exec` returns the program's
-`ExecResult`, `ask-request` builds its `AgentRequest`, and a built-in
+produces under that name: `shell` returns the program's
+`ShellResult`, `ask-request` builds its `AgentRequest`, and a built-in
 exception the host raises is its `builtin exception` of that name. Such a
 value carries that declaration's path, so it renders under it and a `catch`
 naming the declaration matches it. Consequently:

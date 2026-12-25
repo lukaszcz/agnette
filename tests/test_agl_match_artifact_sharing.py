@@ -83,19 +83,18 @@ def test_a_later_host_reuses_the_persisted_library_match_sites(
 
 _LIBRARY = """def wrap[T](x: T) -> Option[T] = Some(x)
 def run() -> text =
-  case wrap(exec("echo hi")) of
+  case wrap(shell("echo hi")) of
     | None => ""
     | Some(value) => value.stdout
 """
 _OWN_BUILTIN = """scope Custom
-  builtin record ExecResult
+  builtin record ShellResult
     stdout: text
     exit-code: int
     stderr: text
-    timed-out: bool
 end Custom"""
 _REPLACED_BUILTIN = """scope Custom
-  record ExecResult
+  record ShellResult
     other: int
 end Custom"""
 

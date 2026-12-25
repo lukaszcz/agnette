@@ -54,13 +54,14 @@ class _TracedPoll:
         return self._real.poll(timeout)
 
 
-@contextmanager
-def before_each_poll(before: Callable[[int], None]) -> Iterator[None]:
-    """Run *before(call_index)* ahead of every ``poll`` of every ``select.poll`` object."""
+def before_each_poll(before: Callable[[int], None]) -> mock._patch[Callable[[], _TracedPoll]]:
+    """Run *before(call_index)* ahead of every ``poll`` of every ``select.poll`` object.
+
+    The patch returned is a context manager; its ``start`` lasts for the rest of the process.
+    """
     calls: list[None] = []
     real_poll = select.poll
-    with mock.patch.object(select, "poll", lambda: _TracedPoll(real_poll(), before, calls)):
-        yield
+    return mock.patch.object(select, "poll", lambda: _TracedPoll(real_poll(), before, calls))
 
 
 @contextmanager

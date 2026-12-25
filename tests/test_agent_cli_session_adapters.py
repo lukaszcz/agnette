@@ -44,6 +44,8 @@ from tests._agl_helpers import (
     write_sandbox_home,
 )
 
+_CLAUDE_BACKGROUND_WAIT = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
+
 
 def _codex_reply(text: str, thread_id: str = "first") -> str:
     return (
@@ -281,6 +283,29 @@ def test_claude_forks_immediately_after_open_with_independent_child_continuation
             "t",
         ],
     )
+
+
+@pytest.mark.parametrize(
+    ("env", "ceiling"),
+    [
+        ({"ONLY": "this"}, "0"),
+        ({"ONLY": "this", _CLAUDE_BACKGROUND_WAIT: "5000"}, "5000"),
+    ],
+)
+def test_claude_waits_for_background_subagents_unless_the_environment_limits_it(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], ceiling: str
+) -> None:
+    """Claude's own print-mode limit would stop unfinished subagents and report success."""
+    transport = CaptureTransport([CaptureOutcome("answer"), CaptureOutcome("answer")])
+    transport.install(monkeypatch)
+    backend = open_cli_backend(
+        AgentClaude("", ""), get_sandbox_context=unavailable_sandbox_context, env=env
+    )
+
+    backend.ask(SessionAskRequest("question"))
+    backend.ask(SessionAskRequest("follow-up"))
+
+    assert transport.envs == [{"ONLY": "this", _CLAUDE_BACKGROUND_WAIT: ceiling}] * 2
 
 
 def test_claude_compact_before_first_ask_is_deferred(monkeypatch: pytest.MonkeyPatch) -> None:

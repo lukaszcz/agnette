@@ -103,9 +103,9 @@ decides both what to fix and whether to stop; a fifth failed round raises
 | [Traits](traits.md) | `trait` declarations, members and `self`, instances, `extends`, the builtin traits (`Eq`, `Hashable`, `Decodable`, `Show`, `Complete`, `Parse`), constraint-entry resolution |
 | [Generics](generics.md) | Type parameters on `def`/`record`/`enum`/`type`, type application, inference and `::[…]` override, generic constructor values, strict parametricity, constraint blocks (`Eq`/`Hashable`), invariance, erasure |
 | [Agent calls](agent-calls.md) | `ask`, agents as values, call options, output contracts, the JSON wire format, parse retries |
-| [Shell execution](shell-execution.md) | `exec`, the `ExecResult` structured form vs the parsed form, shell-quoted holes and their warnings, `ExecError` |
+| [Shell execution](shell-execution.md) | `exec` for a command's output vs `shell` for its whole outcome, shell-quoted holes and their warnings, `ExecError` |
 | [Exceptions](exceptions.md) | The exception model, `try`/`catch`/`finally`/`raise`, the built-in exception catalog |
-| [Attributes](attributes.md) | `@name` declaration attributes: placement, catalog, zones, `@doc`, `@allow`, `@exempts`, `@shell-quoted`, `@opaque`, `@extern-name`, command registration, program parameter options |
+| [Attributes](attributes.md) | `@name` declaration attributes: placement, catalog, zones, `@doc`, `@allow`, `@exempts`, `@shell-command`, `@shell-quoted`, `@opaque`, `@extern-name`, command registration, program parameter options |
 | [Static warnings](warnings.md) | The warning catalog, levels, `@allow` regions, `@exempts`, host control |
 | [Modules](modules.md) | File-based module system: module identity, import forms, `use`, qualified access, re-exports and visibility, the prelude, cyclic imports, REPL imports |
 | [Named scopes](scopes.md) | Nestable declaration namespaces, qualifier paths, visibility, and `use` |
@@ -139,9 +139,9 @@ AgL distinguishes three failure layers:
    case-redundancy errors. A program with a static error never executes any
    expression and never calls any agent.
 2. **Static warnings** — named advisory diagnostics such as `parse-error-retries`
-   on a `text` target or an unquoted `exec` hole. A warning does not prevent
-   execution unless a host denies it, which makes it a static error. See
-   [Static warnings](warnings.md).
+   on a `text` target or an unquoted hole in a shell command. A warning does
+   not prevent execution unless a host denies it, which makes it a static
+   error. See [Static warnings](warnings.md).
 3. **Runtime exceptions** — typed, catchable in-language values such as
    `AgentParseError`, `MaxIterationsExceeded`, or `RecursionError`. Uncaught
    exceptions terminate the program. See [Exceptions](exceptions.md).

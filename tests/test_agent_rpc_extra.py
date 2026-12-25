@@ -35,7 +35,7 @@ from tests._agl_helpers import (
 from tests._proc_helpers import open_fd_count
 from tests._rpc_helpers import RpcStub, assert_alive, assert_exited, open_backend
 from tests._signal_helpers import before_each_poll, signal_handler, trip_signal_off_thread
-from tests._timeouts import fail_if_slow
+from tests._timeouts import DEADLOCK_TIMEOUT, fail_if_slow
 
 _PI = AgentPi(provider="provider", model="model", thinking="think")
 
@@ -104,7 +104,7 @@ def _reap_child_after_send(monkeypatch: pytest.MonkeyPatch) -> None:
         )
         child = self._child
         assert child is not None
-        child.process.wait(timeout=5)
+        child.process.wait(timeout=DEADLOCK_TIMEOUT)
         return result
 
     monkeypatch.setattr(rpc.PiRpcSessionBackend, "_send", send_then_await_exit)
@@ -435,7 +435,7 @@ def test_large_valid_events_preserve_the_reply_and_session(
         events.append({"type": "message_end", "message": message})
     events.append({"type": "agent_settled"})
     RpcStub(tmp_path, monkeypatch, {"prompt": events})
-    backend = open_backend(timeout=10)
+    backend = open_backend(timeout=DEADLOCK_TIMEOUT)
     output: list[tuple[str, str]] = []
 
     def callback(phase: AgentOutputPhase, text: str, **_metadata: object) -> None:
@@ -1030,11 +1030,11 @@ def test_pipes_on_descriptors_beyond_fd_setsize_work_in_both_directions(
 
     child = _child(Process())
     child.stdout_stream = os.fdopen(out_read, "rb", buffering=0)
-    backend = rpc.PiRpcSessionBackend(child, _settings(idle_timeout=5))
+    backend = rpc.PiRpcSessionBackend(child, _settings(idle_timeout=DEADLOCK_TIMEOUT))
     try:
         os.write(out_write, b"{}\n")
         assert backend._next_line(child) == "{}"
-        rpc._write_command(child, {"a": 1}, 5)
+        rpc._write_command(child, {"a": 1}, DEADLOCK_TIMEOUT)
         assert os.read(in_read, 100) == b'{"a":1}\n'
     finally:
         child.stdout_stream.close()
@@ -1065,7 +1065,7 @@ def test_write_retries_after_a_spurious_writable_wakeup(monkeypatch: pytest.Monk
     monkeypatch.setattr(os, "write", refuse_once)
     child = _child(Process())
     try:
-        rpc._write_command(child, {"a": 1}, 5)
+        rpc._write_command(child, {"a": 1}, DEADLOCK_TIMEOUT)
         assert os.read(in_read, 100) == b'{"a":1}\n'
     finally:
         child.stdin.close()

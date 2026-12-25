@@ -67,8 +67,8 @@ parameters of `ask` except `agent`. Every form accepts a contextual or explicit
 
 Referenced without a call, `ask`, `reviewer.ask`, and `session.ask` are
 `text -> T` function values with default options, `T` defaulting to `text`
-([Built-in functions](functions.md#built-in-functions)). To capture other
-options, wrap a direct call in a lambda:
+([Built-in functions](functions.md#built-in-functions)). To set other
+options, use a [partial application](functions.md#partial-application):
 
 ```agl
 record Review
@@ -78,7 +78,7 @@ program def main() -> unit =
   let reviewer = AgentCodex("o3", "high")
   let count: text -> int = ask
   let review = reviewer.ask::[Review]
-  let careful: text -> Review = fn(prompt: text) => reviewer.ask(prompt, parse-error-retries = 3)
+  let careful: text -> Review = reviewer.ask(?, parse-error-retries = 3)
   ()
 ```
 

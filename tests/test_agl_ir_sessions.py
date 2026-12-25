@@ -54,7 +54,7 @@ _LOC = Location(source_id=_SRC_ID, start_offset=0, end_offset=1, start_line=1, s
 
 
 def _descriptor() -> TypeDescriptor:
-    return contract_descriptor(TextContractRequest(target_type_label="text", structured_exec=False))
+    return contract_descriptor(TextContractRequest(target_type_label="text"))
 
 
 def _program(
@@ -185,13 +185,12 @@ def test_session_ask_lowers_a_formatted_strict_json_contract_with_retries() -> N
     assert isinstance(retries, IrConstInt)
     assert retries.value == 2
     descriptor = program.type_descriptors[answer.descriptor.descriptor_id]
-    contract = descriptor.output_contract("json", exec_result=None)
+    contract = descriptor.output_contract("json")
     assert isinstance(contract, JsonContractRequest)
     assert replace(contract, format_instructions="") == JsonContractRequest(
         json_schema='{"type": "integer"}',
         decode=ScalarDecode(kind=ScalarKind.INT),
         target_type_label="int",
-        structured_exec=False,
         format_instructions="",
     )
     assert '"type": "integer"' in contract.format_instructions

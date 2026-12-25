@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 1, "message_contains": ["ExecResult"]}}
+{"diagnostic": {"line": 1, "message_contains": ["ShellResult"]}}

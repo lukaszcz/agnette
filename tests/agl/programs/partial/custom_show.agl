@@ -1,0 +1,21 @@
+# A partially applied `print` or `render` shows a value by its own `Show`, also where the
+# type is known only to the caller.
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = "%{self.degrees}°C"
+
+def printer[T]{Show[T]}() -> T -> unit = print(?)
+
+def renderer[T]{Show[T]}(pretty: bool) -> T -> text = render(?, pretty = pretty)
+
+program def main() -> unit =
+  let direct: Celsius -> unit = print(?)
+  direct(Celsius(1))
+  [[Celsius(2)], []].each(print(?))
+  print([Celsius(3)].map(render(?, pretty = false)))
+
+  printer::[Celsius]()(Celsius(4))
+  printer::[int]()(5)
+  print(renderer::[Option[Celsius]](false)(Some(Celsius(6))))

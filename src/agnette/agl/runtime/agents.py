@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -16,6 +17,7 @@ from agnette.sandbox.request import PreparedSandboxCommand
 if TYPE_CHECKING:
     from agnette.agent.runner import PromptDelivery
     from agnette.agent.spec import AgentSpec
+    from agnette.agent.spec_defaults import AgentConfig
     from agnette.sandbox.prepare import SandboxContext, SandboxRun
 
 AgentFn = Callable[[AgentRequest], AgentResponse | str]
@@ -214,7 +216,10 @@ def _text_field(value: RecordValue, name: str) -> str:
 
 
 def value_driven_agent_factory(
-    *, idle_timeout: float | None, get_sandbox_context: "Callable[[], SandboxContext]"
+    *,
+    idle_timeout: float | None,
+    get_sandbox_context: "Callable[[], SandboxContext]",
+    agent_config: "AgentConfig | None" = None,
 ) -> AgentFn:
     """Return a dispatcher which builds an invocation from ``request.agent``.
 
@@ -223,11 +228,12 @@ def value_driven_agent_factory(
     callable so this factory, `create_agl_session_host`, and the execution
     services all resolve sandbox configuration from the same context, and an
     agent-free program, or one whose every call runs unsandboxed, never pays
-    for that config I/O.
+    for that config I/O. *agent_config* supplies the settings that shape an agent's environment.
     """
 
     def dispatch(request: AgentRequest) -> AgentResponse:
         from agnette.agent.spec import AgentClaude
+        from agnette.agent.spec_defaults import prompt_env
         from agnette.sandbox.prepare import sandbox_run_for
 
         spec = request.agent
@@ -252,7 +258,7 @@ def value_driven_agent_factory(
             ) from exc
         sandbox = sandbox_run_for(request.sandbox, get_sandbox_context)
         return _run_request(
-            request,
+            replace(request, env=prompt_env(spec, request.env, agent_config)),
             command,
             idle_timeout,
             delivery=_spec_delivery(spec),

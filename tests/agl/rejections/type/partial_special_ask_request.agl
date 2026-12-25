@@ -1,3 +1,0 @@
-program def main() -> unit =
-  let request = ask-request(?)
-  request

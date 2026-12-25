@@ -22,7 +22,7 @@ dependencies = [
     "requests>=2.34.2",
     "semver>=3.0",
     "tomlkit>=0.13.0",
-    "typer>=0.26.0",
+    "typer>=0.26.0,<0.29",  # from 0.29 on, loads pydantic in every command
     "urllib3>=2.2",
 ]
 

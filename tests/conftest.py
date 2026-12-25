@@ -9,13 +9,16 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
+from typing import Any
 
 import pytest
 from xdist.workermanage import WorkerController
@@ -415,6 +418,31 @@ def default_sigint() -> Generator[None, None, None]:
         signal.signal(signal.SIGINT, previous)
 
 
+@pytest.fixture()
+def pass_time(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Let seconds pass at once for the timeouts of `agnette.core.process`."""
+    passed = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal passed
+        passed += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + passed, sleep=time.sleep)
+    monkeypatch.setattr(process, "time", clock)
+    return advance
+
+
+@pytest.fixture()
+def unhurried_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stretch the time a cleanup command is given, if any, past any load of the machine."""
+    run = subprocess.run
+
+    def unhurried(cmd: list[str], *, timeout: float, **kwargs: Any) -> object:
+        return run(cmd, timeout=timeout * 1000, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", unhurried)
+
+
 @pytest.fixture(autouse=True)
 def refuse_real_external_agent_clis(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
@@ -643,7 +671,8 @@ def env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, s
 class FakeAgentTransport:
     """Records dispatched agent runs and stubs their transport result.
 
-    Every dispatched ``(prompt, runner argv)`` pair is recorded on ``calls``.
+    Every dispatched ``(prompt, runner argv)`` pair is recorded on ``calls``, and its
+    environment on ``envs``.
     Queue responses built with :meth:`success` / :meth:`failure` via
     :meth:`queue` to script what consecutive dispatches return, in order.  A
     queued callable is called when its dispatch happens and returns that
@@ -654,6 +683,7 @@ class FakeAgentTransport:
     """
 
     calls: list[tuple[str, list[str]]] = field(default_factory=list)
+    envs: list[dict[str, str]] = field(default_factory=list)
     _responses: list[object] = field(default_factory=list)
     _scripted: bool = False
 
@@ -731,8 +761,11 @@ def fake_agent_transport(monkeypatch: pytest.MonkeyPatch) -> FakeAgentTransport:
 
     transport = FakeAgentTransport()
 
-    def prepare(prompt: str, *, runner: list[str], **_: object) -> PreparedPromptRun:
+    def prepare(
+        prompt: str, *, runner: list[str], env: dict[str, str], **_: object
+    ) -> PreparedPromptRun:
         transport.calls.append((prompt, runner))
+        transport.envs.append(env)
         return PreparedPromptRun(env={}, argv=runner)
 
     monkeypatch.setattr("agnette.agent.runner.prepare_rendered_prompt_run", prepare)

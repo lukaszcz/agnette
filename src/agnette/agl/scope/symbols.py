@@ -190,8 +190,9 @@ class BuiltinKind(enum.Enum):
     ``RENDER``
         ``render(expr)`` — renders a value to ``text``.
     ``EXEC``
-        ``exec(command, ...)`` — shell execution; yields ``ExecResult`` or
-        a context-typed value.
+        ``exec(command, ...)`` — shell execution; yields a context-typed value.
+    ``SHELL``
+        ``shell(command, ...)`` — shell execution; yields a ``ShellResult`` record.
     ``ASK``
         ``ask(prompt, ...)`` — invokes an agent; yields a context-typed value.
     ``ASK_REQUEST``
@@ -204,11 +205,16 @@ class BuiltinKind(enum.Enum):
     ``SHALLOW_COPY``
         ``shallow-copy(value)`` — one-level copy; yields the same type as its
         argument.
+
+    ``SHELL`` is classified only via :data:`NON_RESERVED_BUILTIN_CALL_NAMES`
+    (see :func:`builtin_call_kind`): unlike every other member here, its bare
+    spelling is an ordinary, shadowable name.
     """
 
     PRINT = "PRINT"
     RENDER = "RENDER"
     EXEC = "EXEC"
+    SHELL = "SHELL"
     ASK = "ASK"
     ASK_REQUEST = "ASK_REQUEST"
     COPY = "COPY"
@@ -245,6 +251,27 @@ BUILTIN_CALL_NAMES: dict[str, BuiltinKind] = {
     "resource-dir": BuiltinKind.RESOURCE_DIR,
 }
 
+# Built-in call names classified only once their reference is already known to
+# be a ``builtin def`` (see ``BuiltinKind.SHELL``'s docstring) — NOT part of
+# ``_RESERVED_NAMES`` in ``scope/resolver.py``, so a plain function of the
+# same bare name resolves normally instead of being hijacked. Use
+# :func:`builtin_call_kind` to look up either map once a name's ``builtin def``
+# status is already established.
+NON_RESERVED_BUILTIN_CALL_NAMES: dict[str, BuiltinKind] = {"shell": BuiltinKind.SHELL}
+
+
+def builtin_call_kind(name: str) -> BuiltinKind | None:
+    """Return *name*'s ``BuiltinKind``, reserved or not, or ``None``.
+
+    For a caller that already knows its reference is a ``builtin def`` (a
+    resolved binding, or a declaration being validated) and only needs the
+    kind that spelling denotes — never for deciding whether a bare name is
+    reserved, which stays ``BUILTIN_CALL_NAMES``-only (see
+    ``scope/resolver.py::_RESERVED_NAMES``).
+    """
+    return BUILTIN_CALL_NAMES.get(name, NON_RESERVED_BUILTIN_CALL_NAMES.get(name))
+
+
 # Built-in statics are registered by their owning nominal's declaration path,
 # so similarly named user types and enum variants remain ordinary
 # declarations. Their final segments therefore remain ordinary names. The
@@ -275,6 +302,7 @@ def is_builtin_type_static_owner(owner_module_id: ModuleId, owner_path: ScopePat
 
 BUILTIN_CALL_DISPLAY_NAMES: dict[BuiltinKind | BuiltinStaticKind, str] = {
     **{kind: name for name, kind in BUILTIN_CALL_NAMES.items()},
+    **{kind: name for name, kind in NON_RESERVED_BUILTIN_CALL_NAMES.items()},
     BuiltinStaticKind.SESSION_OPEN: "Session::open",
     BuiltinStaticKind.SESSION_DEFAULT: "Session::default",
 }
@@ -1046,6 +1074,9 @@ class AttributeFacts:
         validated, distinct, and all exemptable.
     ``shell_quoted``
         The ``FuncDef.node_id`` of every ``def`` carrying ``@shell-quoted``.
+    ``shell_commands``
+        The ``@shell-command`` attribute span of every parameter carrying it,
+        keyed by ``Param.node_id``.
     ``opaque``
         The ``RecordDef.node_id`` of every record carrying ``@opaque``.
     ``module_doc``
@@ -1071,6 +1102,7 @@ class AttributeFacts:
     warning_allows: list[AllowRegion] = field(default_factory=list)
     warning_exemptions: dict[int, frozenset[str]] = field(default_factory=dict)
     shell_quoted: set[int] = field(default_factory=set)
+    shell_commands: dict[int, SourceSpan] = field(default_factory=dict)
     opaque: set[int] = field(default_factory=set)
     module_doc: str | None = None
     region_docs: dict[tuple[str, ...], str] = field(default_factory=dict)

@@ -2578,7 +2578,7 @@ class TypeTable:
     def contract_type(self, name: str) -> RecordType | EnumType | ExceptionType:
         """Return the type this program's own ``builtin`` declaration of *name* names.
 
-        The single resolution of a host-contract built-in nominal (``ExecResult``,
+        The single resolution of a host-contract built-in nominal (``ShellResult``,
         ``AgentRequest``, ``Agent``) shared by the checker and the lowerer: a
         program's own ``builtin record``/``builtin enum`` declaration of *name*
         -- at whatever scope path it is written -- when one is registered, else
@@ -4335,16 +4335,15 @@ def _with_reserved_ids(defs: Mapping[str, TypeDef]) -> Mapping[str, TypeDef]:
 _fields: tuple[tuple[str, Type], ...]
 
 _PRELUDE_SHAPES: Mapping[str, TypeDef] = {
-    "ExecResult": TypeDef(
+    "ShellResult": TypeDef(
         kind="record",
-        name="ExecResult",
+        name="ShellResult",
         module_id=RESERVED_ID,
         fields=(
             _fields := (
                 ("stdout", TextType()),
                 ("exit-code", IntType()),
                 ("stderr", TextType()),
-                ("timed-out", BoolType()),
             )
         ),
         field_kinds=_standard(_fields),
@@ -4361,7 +4360,6 @@ _PRELUDE_SHAPES: Mapping[str, TypeDef] = {
                 ("strict-json", JsonType()),
                 ("format-instructions", TextType()),
                 ("json-schema", JsonType()),
-                ("structured-exec", BoolType()),
             )
         ),
         field_kinds=_standard(_fields),
@@ -4843,7 +4841,7 @@ def create_seeded_type_table(
 ) -> TypeTable:
     """Return a fresh ``TypeTable`` pre-populated with built-in defs.
 
-    Registers ``BUILTIN_PRELUDE_TYPE_DEFS`` (``ExecResult``,
+    Registers ``BUILTIN_PRELUDE_TYPE_DEFS`` (``ShellResult``,
     ``Agent``, ``OutputContract``, ``OutputContractOption``, ``AgentRequest``), the
     generic ``OPTION_TYPE_DEF`` and ``OPTIONAL_TYPE_DEF``, ``PARSE_ORIGIN_TYPE_DEF``,
     ``BUILTIN_EXCEPTION_TYPE_DEFS`` (every

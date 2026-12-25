@@ -43,7 +43,7 @@ The runtime package is the eval-free services layer: agent dispatch and session 
 
 A `HostSession` given an `EffectPolicy` (`runtime/effect_policy.py`) restricts the effects of the AgL code it runs. Each effect kind is blocked, real or faked by an AgL handler; a running handler sees the unfaked states. A blocked effect raises `BlockedEffectError`, and is logged if the policy has a log. `blocked_policy(use)` blocks agents and HTTP and leaves the shell real. The seams:
 
-- **Shell** — the evaluator's `exec` (`eval/effects.py`).
+- **Shell** — the evaluator's `exec` and `shell` (`eval/effects.py`).
 - **Agents** — the session host: `PolicySessionHost` holds sessions in memory and refuses or fakes their agent, `std/agent::chat` included.
 - **HTTP** — the companions sending requests: `std/http`, which a fake can answer, and `sysone/jev`, which is refused unless HTTP is real.
 

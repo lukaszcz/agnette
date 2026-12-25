@@ -3,15 +3,14 @@
 # scope region, exercised end to end through parsing, scope resolution,
 # typechecking, lowering, and IR evaluation. Runs without the default
 # standard library, so it declares its own `Exception` root alongside every
-# other builtin name it uses. Includes a scoped `builtin def` (`exec`)
-# dispatching to a scoped `builtin record` (`ExecResult`) at a real host
+# other builtin name it uses. Includes a scoped `builtin def` (`shell`)
+# dispatching to a scoped `builtin record` (`ShellResult`) at a real host
 # boundary, and a scoped `builtin enum` (`SessionTransport`) matched by case.
 scope Stdlib
-  builtin record ExecResult
+  builtin record ShellResult
     stdout: text
     exit-code: int
     stderr: text
-    timed-out: bool
 
   builtin
   enum SessionTransport
@@ -28,7 +27,9 @@ scope Stdlib
 
   builtin trait Decodable[A]
 
-  builtin def exec[T]{Decodable[T]}(@arg-pos command: text) -> T
+  builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T
+
+  builtin def shell(@arg-pos @shell-command command: text) -> ShellResult
 
   def report(code: int) -> text =
     try
@@ -45,8 +46,8 @@ scope Stdlib
 end Stdlib
 
 program def main(code: int) -> unit =
-  let r = Stdlib::ExecResult(stdout = "hi", exit-code = code, stderr = "", timed-out = false)
+  let r = Stdlib::ShellResult(stdout = "hi", exit-code = code, stderr = "")
   Stdlib::print(r.stdout)
   Stdlib::print(Stdlib::report(r.exit-code))
   Stdlib::print(Stdlib::classify(Stdlib::SessionTransport::Rpc))
-  Stdlib::print(Stdlib::exec("echo host").stdout)
+  Stdlib::print(Stdlib::shell("echo host").stdout)

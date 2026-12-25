@@ -1515,13 +1515,12 @@ BUILTIN_EXCEPTION_NAMES: frozenset[str] = frozenset(BUILTIN_EXCEPTIONS)
 # in the eval/runtime stages.
 # ---------------------------------------------------------------------------
 
-# ``ExecResult`` — the structured result of an ``exec`` call when the target
-# type is ``ExecResult``.  Mirrors the field shape of ``ExecError``.
+# ``ShellResult`` — the result of a ``shell`` call.
 # These prelude constants are pure handles — their field/variant shapes are
 # defined once as explicit ``TypeDef`` literals in
 # ``semantics.type_table.BUILTIN_PRELUDE_TYPE_DEFS``.
-_EXEC_RESULT_TYPE = RecordType(
-    name="ExecResult", module_id=RESERVED_ID, decl_id=_reserved_id("ExecResult")
+_SHELL_RESULT_TYPE = RecordType(
+    name="ShellResult", module_id=RESERVED_ID, decl_id=_reserved_id("ShellResult")
 )
 
 # ``Agent`` — a plain enum data value that specifies an agent backend.
@@ -1688,7 +1687,7 @@ _AGENT_SANDBOX_TYPE = EnumType(
 )
 
 BUILTIN_PRELUDE_TYPES: dict[str, RecordType | EnumType | ExceptionType] = {
-    "ExecResult": _EXEC_RESULT_TYPE,
+    "ShellResult": _SHELL_RESULT_TYPE,
     "Agent": _AGENT_TYPE,
     "OutputContract": _OUTPUT_CONTRACT_TYPE,
     "OutputContractOption": _OUTPUT_CONTRACT_OPTION_TYPE,

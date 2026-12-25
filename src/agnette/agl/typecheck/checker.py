@@ -17,7 +17,7 @@ Rules implemented
 5.  ``print(expr)`` — accepts any value and yields ``unit``.
 6.  ``render(expr, pretty:, quote-strings:)`` — accepts any value and yields ``text``.
 7.  ``ask(prompt, ...)`` — default-session call with codec; ``Agent::ask`` selects a receiver.
-8.  ``exec(cmd, ...)`` — shell call.
+8.  ``exec(cmd, ...)`` — shell call with codec; ``shell(cmd, ...)`` yields ``ShellResult``.
 9.  Declared-name calls — checked against the full ``FunctionSignature``.
 10. Value calls — checked against the ``FunctionType``; named args disallowed.
 11. Lambdas — inferred or annotated return type.
@@ -88,6 +88,7 @@ from agnette.agl.scope.symbols import (
     DeclarationKey,
     ModuleResolution,
     PatternSlot,
+    builtin_call_kind,
     builtin_type_static_kind,
     duplicate_binder_message,
     immutable_assignment_message,
@@ -271,7 +272,6 @@ from agnette.agl.syntax.nodes import (
     VarRef,
     WildcardPattern,
     declares_source_entry,
-    is_complete_call,
     result_positions,
     scope_names,
     static_items,
@@ -315,6 +315,7 @@ from agnette.agl.typecheck.env import (
     FunctionSignature,
     MemberScheme,
     ParamSpec,
+    PartialCalleeKind,
     PartialCallSpec,
     TypeEnvironment,
     dereference_slot_binding,
@@ -353,7 +354,7 @@ from agnette.agl.typecheck.instance_members import instance_member_signatures
 from agnette.agl.typecheck.instances import prepare_module_instances
 from agnette.agl.typecheck.member_evidence import initialization_bindings
 from agnette.agl.typecheck.references import compute_references
-from agnette.agl.typecheck.shell_holes import check_exec_holes
+from agnette.agl.typecheck.shell_holes import check_command_holes
 from agnette.agl.typecheck.trait_members import (
     method_call_signature,
     prepare_module_trait_members,
@@ -384,7 +385,7 @@ class _BuiltinMethodChecker(Protocol):
 
     def __call__(
         self,
-        node: CompleteCall,
+        node: Call,
         *,
         expected: Type | None,
         receiver_type: Type,
@@ -929,7 +930,16 @@ class _PendingCaseSubject:
     span: SourceSpan
 
 
-_PendingFinalization = PendingBuiltinObligation | PendingTraitObligation | _PendingCaseSubject
+@dataclass(frozen=True, slots=True)
+class _PendingCommand:
+    """A shell command whose holes are checked once their types are final."""
+
+    command: Expr
+
+
+_PendingFinalization = (
+    PendingBuiltinObligation | PendingTraitObligation | _PendingCaseSubject | _PendingCommand
+)
 
 
 @dataclass(slots=True)
@@ -942,9 +952,7 @@ class _InferenceRegion:
     finalization_obligations: list[_PendingFinalization]
     added_side_table_keys: dict[str, set[int]] = field(default_factory=dict)
     warnings_start: int = 0
-    builtin_defaults: list[tuple[InferenceVarType, Type, SourceSpan, str]] = field(
-        default_factory=list
-    )
+    builtin_defaults: list[tuple[InferenceVarType, SourceSpan, str]] = field(default_factory=list)
     operator_values: list[tuple[OperatorRef, FunctionType]] = field(default_factory=list)
     generic_uses: list[GenericUse] = field(default_factory=list)
     binding_types: dict[int, Type] = field(default_factory=dict)
@@ -1002,6 +1010,11 @@ def _std_param(name: str, typ: Type, has_default: bool = False) -> ParamSpec:
 def _subject_param(name: str, typ: Type) -> ParamSpec:
     """Create the required positional-only subject of a special built-in."""
     return ParamSpec(name=name, type=typ, kind=ParamZone.POSITIONAL_ONLY, has_default=False)
+
+
+def _command_param(name: str) -> ParamSpec:
+    """Create the positional-only shell command of a special built-in."""
+    return replace(_subject_param(name, TextType()), shell_command=True)
 
 
 def _option_param(name: str, typ: Type) -> ParamSpec:
@@ -1103,6 +1116,17 @@ def _ask_signature(name: str) -> FunctionSignature:
     )
 
 
+def _shell_command_params() -> tuple[ParamSpec, ...]:
+    """The parameters ``shell`` declares and ``exec`` leads with: the command and how to run it."""
+    return (
+        _command_param("command"),
+        _option_param("env", RecordType(name="Environ")),
+        _option_param("cwd", OPTION_TEXT_TYPE),
+        _option_param("timeout", standard_option_type(BUILTIN_ALIAS_TYPES[DURATION_TYPE_NAME])),
+        _option_param("sandbox", standard_option_type(BUILTIN_PRELUDE_TYPES["Sandbox"])),
+    )
+
+
 def _builtin_function_signature(
     name: str,
     *,
@@ -1182,19 +1206,16 @@ def _builtin_function_signature(
             return FunctionSignature(params=(), result=TextType())
         case "ask" | "ask-request":
             return _ask_signature(name)
+        case "shell":
+            return FunctionSignature(
+                params=_shell_command_params(),
+                result=BUILTIN_PRELUDE_TYPES["ShellResult"],
+            )
         case _:
             # ``exec``: declaration checking admits only builtin call names.
             return FunctionSignature(
                 params=(
-                    _subject_param("command", TextType()),
-                    _option_param("env", RecordType(name="Environ")),
-                    _option_param("cwd", OPTION_TEXT_TYPE),
-                    _option_param(
-                        "timeout", standard_option_type(BUILTIN_ALIAS_TYPES[DURATION_TYPE_NAME])
-                    ),
-                    _option_param(
-                        "sandbox", standard_option_type(BUILTIN_PRELUDE_TYPES["Sandbox"])
-                    ),
+                    *_shell_command_params(),
                     _option_param("format", TextType()),
                     _option_param("strict-json", BoolType()),
                     _option_param("parse-error-retries", IntType()),
@@ -1254,16 +1275,9 @@ def _builtin_function_signature_alternates(
                 constraints=_DECODABLE_T,
             ),
         )
-    if name == "exec":
-        return (
-            expected,
-            FunctionSignature(
-                params=(_subject_param("command", TextType()),),
-                result=TypeVarType("T"),
-                type_params=("T",),
-                constraints=_DECODABLE_T,
-            ),
-        )
+    if name in ("exec", "shell"):
+        # Some scoped fixtures declare the command alone.
+        return (expected, replace(expected, params=expected.params[:1]))
     if name == "render":
         return (
             expected,
@@ -1611,7 +1625,7 @@ class _Checker:
         )
         reject_builtin_type_name(node)
         if not is_method and node.is_builtin and node.name not in _BUILTIN_FUNC_NAMES:
-            if static_kind is None and BUILTIN_CALL_NAMES.get(node.name) is None:
+            if static_kind is None and builtin_call_kind(node.name) is None:
                 raise AglTypeError(
                     f"Unknown builtin function '{node.name}'.",
                     span=node.span,
@@ -2379,9 +2393,9 @@ class _Checker:
         """
         self._deferred_checks.append(check)
 
-    def _check_exec_holes_later(self, command: Expr) -> None:
+    def _check_command_holes_later(self, command: Expr) -> None:
         """Warn about the holes of the shell *command* once it is known what renders them."""
-        self._once_holes_are_known(lambda ctx: check_exec_holes(command, ctx))
+        self._once_holes_are_known(lambda ctx: check_command_holes(command, ctx))
 
     def _check_constancy(self, expr: Expr, check: Callable[[_Checker], None]) -> None:
         """Run a check that *expr* is constant, and again if holes decide that."""
@@ -2430,11 +2444,11 @@ class _Checker:
         Used by the program-level static-binding pre-pass
         (``typecheck/program.py``) to learn an unannotated exported binding's
         type before any module body is checked. Shares
-        :meth:`_binding_declared_type` with :meth:`_check_named_binding`, so
-        the type it returns is identical to what the authoritative check later
+        :meth:`_binding_declared_type` with :meth:`_check_binding`, so the
+        type it returns is identical to what the authoritative check later
         installs -- but it installs no binding, runs no parameter validation,
-        and writes nothing into the env beyond the initializer expression's own
-        ordinary node types.
+        and writes nothing into the env beyond the initializer expression's
+        own ordinary node types.
 
         This is the only site that runs the narrow-var check: a static-root
         ``var``'s type is always established here, before the authoritative
@@ -2448,7 +2462,16 @@ class _Checker:
         return declared_type
 
     def _check_binding(self, stmt: LetDecl | VarDecl) -> Type:
-        return self._check_named_binding(stmt)
+        """Check a ``let``/``var``, installing its binding type.
+
+        An unannotated ``_`` has none, so its initializer may be of any type, bottom included.
+        """
+        ann_type = self._resolve_annotation(stmt.type_ann)
+        value_type = self._check_boundary_expr(stmt.value, expected=ann_type)
+        if stmt.name != "_" or ann_type is not None:
+            declared_type = self._binding_declared_type(stmt, value_type, ann_type)
+            self._install_binding_metadata(stmt.node_id, stmt.value, declared_type, ann_type)
+        return self._binder_result(value_type)
 
     def _validate_parameter_binding(self, stmt: LetDecl | VarDecl) -> None:
         """Require a static host parameter to have a closed, decodable type."""
@@ -2586,16 +2609,6 @@ class _Checker:
         # Every type has ``Complete``, and only one of a goal's aliases can head its match.
         result = cast(Solved, solve_goal(goal, table, NO_GIVENS))
         return HostRequest(TraitRequest(goal, result), wraps=False)
-
-    def _check_named_binding(self, stmt: LetDecl | VarDecl) -> Type:
-        """Check an intentionally single-name binding form."""
-        if stmt.name == "_":
-            return self._binder_result(self._check_boundary_expr(stmt.value, expected=None))
-        ann_type = self._resolve_annotation(stmt.type_ann)
-        value_type = self._check_boundary_expr(stmt.value, expected=ann_type)
-        declared_type = self._binding_declared_type(stmt, value_type, ann_type)
-        self._install_binding_metadata(stmt.node_id, stmt.value, declared_type, ann_type)
-        return self._binder_result(value_type)
 
     def _binding_declared_type(
         self, stmt: LetDecl | VarDecl, value_type: Type, ann_type: Type | None
@@ -2782,7 +2795,7 @@ class _Checker:
     def _apply_builtin_defaults(
         self, region: _InferenceRegion, only: frozenset[InferenceVarType] | None = None
     ) -> None:
-        """Apply builtin defaults to variables no constraint has pinned.
+        """Apply the ``text`` default of ``ask``/``exec`` to variables no constraint has pinned.
 
         With *only*, restricted to those variables. A variable already bound to a partially
         resolved type keeps it; the region-close requirements report what remains unresolved.
@@ -2793,10 +2806,10 @@ class _Checker:
             if isinstance(variable := region.engine.zonk(item[0]), InferenceVarType)
             and (only is None or variable in only)
         )
-        for variable, default, span, subject in pending:
+        for variable, span, subject in pending:
             region.engine.unify(
                 variable,
-                default,
+                TextType(),
                 region.engine.origin(span, role=ConstraintRole.BUILTIN_DEFAULT, subject=subject),
             )
 
@@ -2851,11 +2864,11 @@ class _Checker:
         return repr(typ)
 
     def _defer_builtin_default(
-        self, variable: InferenceVarType, default: Type, span: SourceSpan, subject: str
+        self, variable: InferenceVarType, span: SourceSpan, subject: str
     ) -> None:
-        """Register *default* as *variable*'s fallback, applied only if unsolved at region close."""
+        """Default *variable* to ``text`` if still unsolved at region close."""
         region = self._active_region()
-        region.builtin_defaults.append((variable, default, span, subject))
+        region.builtin_defaults.append((variable, span, subject))
 
     def _check_flowing(self, expr: Expr, expected: Type | None) -> Type:
         """Check *expr* within the open region: its type, linked to what its parts gave."""
@@ -2927,6 +2940,8 @@ class _Checker:
                             result_type=region.engine.zonk(obligation.result_type),
                         )
                     )
+                elif isinstance(obligation, _PendingCommand):
+                    self._check_command_holes_later(obligation.command)
                 elif isinstance(obligation, _PendingCaseSubject):
                     self._check_case_subject(
                         region.engine.zonk(obligation.subject_type), obligation.span
@@ -3590,9 +3605,7 @@ class _Checker:
 
         if isinstance(target, InferenceVarType):
             # Only an ask/exec result target is an inference variable.
-            self._defer_builtin_default(
-                target, self._builtins.default_target(cast(BuiltinKind, kind)), span, ref.name
-            )
+            self._defer_builtin_default(target, span, ref.name)
 
         concrete: FunctionType
         if signature.type_params:
@@ -3606,9 +3619,7 @@ class _Checker:
                 for type_param in signature.type_params:
                     variable = instantiation.variables[type_param]
                     if kind is BuiltinKind.ASK or kind is BuiltinKind.EXEC:
-                        self._defer_builtin_default(
-                            variable, self._builtins.default_target(kind), span, ref.name
-                        )
+                        self._defer_builtin_default(variable, span, ref.name)
                     engine.require_solved(
                         variable,
                         engine.origin(
@@ -4682,7 +4693,7 @@ class _Checker:
         binding: Sequence[CallArg | None],
         hole_indices: Mapping[int, int],
         *,
-        callee_kind: Literal["declared", "constructor", "value"] = "declared",
+        callee_kind: PartialCalleeKind = "declared",
     ) -> None:
         self._record_side_table_addition("partial_calls", self._partial_calls, node.node_id)
         self._partial_calls[node.node_id] = PartialCallSpec(
@@ -4994,39 +5005,16 @@ class _Checker:
         # Built-in?
         builtin_kind = self._resolved.builtin_calls.get(node.node_id)
         static_kind = self._resolved.builtin_static_calls.get(node.node_id)
-        if isinstance(node.callee, VarRef) and (kind := builtin_kind or static_kind) is not None:
-            if not is_complete_call(node):
-                builtin_name = BUILTIN_CALL_DISPLAY_NAMES[kind]
-                raise AglTypeError(
-                    f"Cannot use placeholder arguments with special builtin '{builtin_name}'; "
-                    "partial application is not supported.",
-                    span=node.span,
-                )
-            match kind:
-                case BuiltinKind.PRINT:
-                    return self._builtins.check_print(node)
-                case BuiltinKind.RENDER:
-                    return self._builtins.check_render(node)
-                case BuiltinKind.COPY:
-                    return self._builtins.check_copy(node)
-                case BuiltinKind.SHALLOW_COPY:
-                    return self._builtins.check_shallow_copy(node)
-                case BuiltinKind.ASK:
-                    return self._builtins.check_ask(node, expected=expected)
-                case BuiltinKind.ASK_REQUEST:
-                    return self._builtins.check_ask_request(node)
-                case BuiltinKind.RESOURCE:
-                    return self._builtins.check_resource(node)
-                case BuiltinKind.RESOURCE_DIR:
-                    return self._builtins.check_resource_dir(node)
-                case BuiltinStaticKind.SESSION_OPEN:
-                    return self._builtins.check_session_open(node)
-                case BuiltinStaticKind.SESSION_DEFAULT:
-                    return self._builtins.check_session_default(node)
-                case BuiltinKind.EXEC:
-                    return self._builtins.check_exec(node, expected=expected)
-                case _ as unreachable:  # pragma: no cover
-                    assert_never(unreachable)
+        kind = builtin_kind or static_kind
+        if isinstance(node.callee, VarRef) and kind is not None:
+            call_kind: BuiltinKind | BuiltinStaticKind = kind
+            return self._check_builtin_call(
+                node,
+                BUILTIN_CALL_DISPLAY_NAMES[call_kind],
+                lambda target: self._check_free_builtin_call(call_kind, node, expected=target),
+                expected=expected,
+                hole_indices=hole_indices,
+            )
 
         # Constructor call?
         if (
@@ -5048,7 +5036,7 @@ class _Checker:
 
         # Qualified agent and Session method calls retain their declared named
         # and optional arguments. The receiver is their first positional operand.
-        if is_complete_call(node) and isinstance(node.callee, VarRef):
+        if isinstance(node.callee, VarRef):
             callee_ref = self._binding_for(node.callee.node_id)
             if callee_ref.is_builtin and callee_ref.is_method:
                 signature = self._env.function_signature_of(callee_ref.decl_node_id)
@@ -5063,20 +5051,25 @@ class _Checker:
                         checker = self._agent_builtin_method_checkers.get(callee_ref.name)
                 if checker is not None and node.args:
                     receiver_expr = node.args[0]
-                    receiver_type = self._check_expr(receiver_expr, expected=declared_receiver)
-                    self._assert_assignable_from(
-                        receiver_type, declared_receiver, receiver_expr.span, receiver_expr
-                    )
-                    forwarded = replace(node, args=node.args[1:])
-                    return checker(
-                        forwarded,
+                    receiver_type = self._check_call_arg(receiver_expr, expected=declared_receiver)
+                    if not isinstance(receiver_expr, Placeholder):
+                        self._assert_assignable_from(
+                            receiver_type, declared_receiver, receiver_expr.span, receiver_expr
+                        )
+                    return self._check_builtin_call(
+                        node,
+                        callee_ref.name,
+                        lambda target: checker(
+                            replace(node, args=node.args[1:]),
+                            expected=target,
+                            receiver_type=receiver_type,
+                            signature=signature,
+                        ),
                         expected=expected,
-                        receiver_type=receiver_type,
-                        signature=signature,
+                        hole_indices=hole_indices,
                     )
 
-        # Other qualified builtin methods are unbound positional function
-        # values. Partial calls use this path for every builtin method.
+        # Other qualified builtin methods are unbound positional function values.
         if isinstance(node.callee, VarRef):
             callee_ref = self._binding_for(node.callee.node_id)
             if callee_ref.is_builtin and callee_ref.is_method:
@@ -5149,6 +5142,86 @@ class _Checker:
 
         # Value call (lambda or higher-order).
         return self._check_value_call(node, expected=expected, hole_indices=hole_indices)
+
+    # --- built-in calls ---
+
+    def _check_builtin_call(
+        self,
+        node: Call,
+        name: str,
+        check: Callable[[Type | None], Type],
+        *,
+        expected: Type | None,
+        hole_indices: Mapping[int, int],
+    ) -> Type:
+        """Check a call of the built-in *name*, complete or partial.
+
+        *check* checks the call's arguments and returns its result, given that result's
+        expected type. A partial call is checked as the call its function makes, with each
+        placeholder of its parameter's type (:meth:`_check_call_arg`).
+        """
+        if not hole_indices:
+            return check(expected)
+        engine = self._active_inference_engine()
+        context = None if expected is None else engine.zonk(expected)
+        result = check(context.result if isinstance(context, FunctionType) else None)
+        written = (*node.args, *(argument.value for argument in node.named_args))
+        self._record_partial_call(node, written, hole_indices, callee_kind="builtin")
+        node_types = self._active_region().node_types
+        partial_type = FunctionType(
+            params=tuple(
+                node_types[hole] for hole in sorted(hole_indices, key=hole_indices.__getitem__)
+            ),
+            result=result,
+        )
+        origin = engine.origin(node.span, role=ConstraintRole.EXPECTED_RESULT, subject=name)
+        if context is not None:
+            engine.complete_from_context(partial_type, context, origin)
+        for param in partial_type.params:
+            if isinstance(param, InferenceVarType):
+                engine.require_solved(param, origin)
+        return partial_type
+
+    def _check_call_arg(self, argument: CallArg, *, expected: Type | None) -> Type:
+        """Check a built-in call's *argument*: a placeholder has the *expected* type, or a
+        fresh one that the partial call's context must solve."""
+        if not isinstance(argument, Placeholder):
+            return self._check_expr(argument, expected=expected)
+        typ = self._active_inference_engine().fresh() if expected is None else expected
+        self._record_node_type(argument.node_id, typ)
+        return typ
+
+    def _check_free_builtin_call(
+        self, kind: BuiltinKind | BuiltinStaticKind, node: Call, *, expected: Type | None
+    ) -> Type:
+        """Check a call of the free or static built-in *kind* as if it were complete."""
+        match kind:
+            case BuiltinKind.PRINT:
+                return self._builtins.check_print(node)
+            case BuiltinKind.RENDER:
+                return self._builtins.check_render(node)
+            case BuiltinKind.COPY:
+                return self._builtins.check_copy(node)
+            case BuiltinKind.SHALLOW_COPY:
+                return self._builtins.check_shallow_copy(node)
+            case BuiltinKind.ASK:
+                return self._builtins.check_ask(node, expected=expected)
+            case BuiltinKind.ASK_REQUEST:
+                return self._builtins.check_ask_request(node)
+            case BuiltinKind.RESOURCE:
+                return self._builtins.check_resource(node)
+            case BuiltinKind.RESOURCE_DIR:
+                return self._builtins.check_resource_dir(node)
+            case BuiltinStaticKind.SESSION_OPEN:
+                return self._builtins.check_session_open(node)
+            case BuiltinStaticKind.SESSION_DEFAULT:
+                return self._builtins.check_session_default(node)
+            case BuiltinKind.EXEC:
+                return self._builtins.check_exec(node, expected=expected)
+            case BuiltinKind.SHELL:
+                return self._builtins.check_shell(node)
+            case _ as unreachable:  # pragma: no cover
+                assert_never(unreachable)
 
     # --- shared call-argument checker ---
 
@@ -5270,6 +5343,16 @@ class _Checker:
             at = self._check_expr(bound_expr, expected=spec.type)
             self._assert_assignable_from(at, spec.type, bound_expr.span, bound_expr)
 
+    def _check_command_args(
+        self,
+        params: tuple[ParamSpec, ...],
+        binding: tuple[CallArg | None, ...],
+    ) -> None:
+        """Queue a hole check of each argument *binding* a ``@shell-command`` parameter."""
+        for spec, bound_expr in zip(params, binding, strict=True):
+            if spec.shell_command and not isinstance(bound_expr, Placeholder | None):
+                self._active_region().finalization_obligations.append(_PendingCommand(bound_expr))
+
     def _finish_declared_call(
         self,
         node: Call | CompleteCall,
@@ -5281,6 +5364,7 @@ class _Checker:
         check_args: bool = True,
     ) -> Type:
         """Record direct-call side tables and build the result type."""
+        self._check_command_args(params, binding)
         supplied = tuple(arg for arg in binding if not isinstance(arg, Placeholder))
         if len(supplied) == len(binding):
             self._record_function_call_binding(node.node_id, supplied)
@@ -5322,13 +5406,7 @@ class _Checker:
                 for type_param, type_arg in zip(sig.type_params, node.type_args, strict=True)
             }
             params = tuple(
-                ParamSpec(
-                    name=param.name,
-                    type=substitute(param.type, subst),
-                    kind=param.kind,
-                    has_default=param.has_default,
-                )
-                for param in sig.params
+                replace(param, type=substitute(param.type, subst)) for param in sig.params
             )
             result = self._candidate_generic_result(
                 callee_declaration_id=callee_declaration_id,
@@ -5351,12 +5429,7 @@ class _Checker:
         templates = (*tuple(param.type for param in sig.params), sig.result)
         instantiation = engine.instantiate(sig.type_params, templates)
         params = tuple(
-            ParamSpec(
-                name=param.name,
-                type=instantiation.templates[index],
-                kind=param.kind,
-                has_default=param.has_default,
-            )
+            replace(param, type=instantiation.templates[index])
             for index, param in enumerate(sig.params)
         )
         result = self._candidate_generic_result(
@@ -5477,7 +5550,7 @@ class _Checker:
 
     def _check_member_call(
         self,
-        node: Call | CompleteCall,
+        node: Call,
         field_access: FieldAccess,
         *,
         expected: Type | None,
@@ -5490,9 +5563,9 @@ class _Checker:
         freshens that method's own type variables as a side effect (``_bound_method_type``),
         and checking it a second time would leave the first set of variables permanently
         unsolved. When the callee did not select a method (a plain
-        field holding a function value) or a partial call selected a built-in
-        method, this falls back to the value-call finish, reusing the callee type
-        already computed here instead of re-checking it. A selected method always
+        field holding a function value), this falls back to the value-call
+        finish, reusing the callee type already computed here instead of
+        re-checking it. A selected method always
         has a registered signature: header registration publishes the signature
         before the method, so selection can never observe an unregistered one.
         """
@@ -5504,15 +5577,6 @@ class _Checker:
             callee_type = self._check_field_access(field_access, expected=None)
             if not isinstance(callee_type, _SelectedBuiltinMethod):
                 self._record_node_type(field_access.node_id, callee_type)
-        if isinstance(callee_type, _SelectedBuiltinMethod) and hole_indices:
-            return self._check_value_call(
-                node,
-                expected=expected,
-                hole_indices=hole_indices,
-                callee_type=self._require_field_access_type(
-                    field_access, callee_type, expected=expected, type_args=node.type_args or None
-                ),
-            )
         if isinstance(callee_type, _SelectedBuiltinMethod):
             checker: _BuiltinMethodChecker | None = None
             if isinstance(callee_type.receiver_type, (RecordType, EnumType)):
@@ -5521,12 +5585,18 @@ class _Checker:
                 if checker is None:
                     checker = self._agent_builtin_method_checkers.get(callee_type.name)
             if checker is not None:
-                # A partial call returned above.
-                return checker(
-                    cast(CompleteCall, node),
+                selected = callee_type
+                return self._check_builtin_call(
+                    node,
+                    selected.name,
+                    lambda target: checker(
+                        node,
+                        expected=target,
+                        receiver_type=selected.receiver_type,
+                        signature=self._env.function_signature_of(selected.method.decl_node_id),
+                    ),
                     expected=expected,
-                    receiver_type=callee_type.receiver_type,
-                    signature=self._env.function_signature_of(callee_type.method.decl_node_id),
+                    hole_indices=hole_indices,
                 )
             callee_type = self._bound_method_type(
                 callee_type.method,
@@ -5544,14 +5614,11 @@ class _Checker:
         sig = method_call_signature(self._env, method)
         # A selected method's callee type is its bound function type.
         callee_type = cast(FunctionType, callee_type)
+        # The receiver is bound apart from the written arguments.
+        self._check_command_args(sig.params[:1], (field_access.obj,))
         params = tuple(
-            ParamSpec(
-                name=sig.params[i + 1].name,
-                type=callee_type.params[i],
-                kind=sig.params[i + 1].kind,
-                has_default=sig.params[i + 1].has_default,
-            )
-            for i in range(len(callee_type.params))
+            replace(param, type=param_type)
+            for param, param_type in zip(sig.params[1:], callee_type.params, strict=True)
         )
         binding = self._bind_call_args(params, node, method.name)
         # ``bound.params``/``bound.result`` may still carry unsolved inference
@@ -6851,9 +6918,8 @@ class _Checker:
             return bound
 
         if required_only and method.is_builtin and method.name in {"ask", "ask-request"}:
-            default = self._builtins.default_target(BuiltinKind.ASK)
             for name in own_type_params:
-                self._defer_builtin_default(own_fresh[name], default, span, method.name)
+                self._defer_builtin_default(own_fresh[name], span, method.name)
         for name in own_type_params:
             engine.require_solved(
                 own_fresh[name],

@@ -387,7 +387,7 @@ name.
 **Built-in type names** — `text`, `json`, `bool`, `int`, `decimal`, `array`,
 `dict`, and `unit` — denote the built-in types in type positions. A function
 declared at the module root may not be named after one of them, nor after a
-built-in exception or built-in record or enum type (`Abort`, `ExecResult`, …),
+built-in exception or built-in record or enum type (`Abort`, `ShellResult`, …),
 and neither may a type or trait declared there ([Declaration
 validity](types.md#declaration-validity)). A declaration beneath a
 [scope](scopes.md) may, since its path reaches it; a function so named is also

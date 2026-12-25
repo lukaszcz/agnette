@@ -71,15 +71,15 @@ class TestBuiltinNominals:
         assert table.reverse(wanted) == ("Result", "Ok")
 
     def test_reverse_falls_back_to_a_reserved_nominal_id(self) -> None:
-        nominal = NominalId(require_reserved_nominal_id("ExecResult"))
-        assert NO_BUILTIN_DECLARATIONS.reverse(nominal) == ("ExecResult", None)
+        nominal = NominalId(require_reserved_nominal_id("ShellResult"))
+        assert NO_BUILTIN_DECLARATIONS.reverse(nominal) == ("ShellResult", None)
 
     def test_reverse_returns_none_for_an_unrecognized_identity(self) -> None:
         assert NO_BUILTIN_DECLARATIONS.reverse(NominalId(999999999)) is None
 
     def test_no_builtin_declarations_answers_every_name_with_the_shipped_identity(self) -> None:
-        assert NO_BUILTIN_DECLARATIONS.resolve("ExecResult") == NominalId(
-            require_reserved_nominal_id("ExecResult")
+        assert NO_BUILTIN_DECLARATIONS.resolve("ShellResult") == NominalId(
+            require_reserved_nominal_id("ShellResult")
         )
 
     @pytest.mark.parametrize(

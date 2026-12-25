@@ -276,7 +276,7 @@ def answer(call: AgentCall) -> text =
   let real: text = exec "printf real"
   "%{real} %{call.prompt}"
 """
-    body = """let shell = fake-exec(fn(_) => ExecResult("faked", 0, "", false))
+    body = """let shell = fake-exec(fn(_) => ShellResult("faked", 0, ""))
 let requests = fake-http(fn(call) =>
   http::Response(200, http::headers({}), "faked", call.url, call.method, {}, 0))
 let calls = fake-agent(answer)

@@ -56,6 +56,7 @@ from agnette.agl.attributes import (
     OPTION_SHORT_ATTRIBUTE,
     PARAM_ATTRIBUTE,
     PARAM_RETARGETS,
+    SHELL_COMMAND_ATTRIBUTE,
     SHELL_QUOTED_ATTRIBUTE,
     TEST_ATTRIBUTE,
     ZONE_ATTRIBUTES,
@@ -313,6 +314,7 @@ def recognize_attributes(
         warning_allows=recognizer.warning_allows,
         warning_exemptions=recognizer.warning_exemptions,
         shell_quoted=recognizer.shell_quoted,
+        shell_commands=recognizer.shell_commands,
         opaque=recognizer.opaque,
     )
 
@@ -412,6 +414,7 @@ class _Recognizer:
         self.warning_allows: list[AllowRegion] = []
         self.warning_exemptions: dict[int, frozenset[str]] = {}
         self.shell_quoted: set[int] = set()
+        self.shell_commands: dict[int, SourceSpan] = {}
         self.opaque: set[int] = set()
         self.module_doc: str | None = None
         self.region_docs: dict[tuple[str, ...], str] = {}
@@ -639,13 +642,15 @@ class _Recognizer:
     # ------------------------------------------------------------------
 
     def _warning_names(self, node_id: int, span: SourceSpan, recognized: _Recognized) -> None:
-        """Record the warning facts ``@allow``, ``@exempts`` and ``@shell-quoted`` state.
+        """Record the warning facts ``@allow``, ``@exempts``, ``@shell-quoted`` and
+        ``@shell-command`` state.
 
         The names were validated against the catalog with the rest of the
         prefix. ``@allow`` files a region (the declaration's *span*, reaching back
         to its line's start when only whitespace precedes it there, and the
         names) in walk order; ``@exempts`` files the names by the ``def`` it
-        sits on, and ``@shell-quoted`` that ``def``. A declaration without these
+        sits on, ``@shell-quoted`` that ``def``, and ``@shell-command`` the
+        parameter, by the attribute's span. A declaration without these
         attributes files nothing.
         """
         allowed = recognized.lists.get(ALLOW_ATTRIBUTE)
@@ -657,6 +662,8 @@ class _Recognizer:
             self.warning_exemptions[node_id] = frozenset(exempted)
         if SHELL_QUOTED_ATTRIBUTE in recognized.nodes:
             self.shell_quoted.add(node_id)
+        if (command := recognized.nodes.get(SHELL_COMMAND_ATTRIBUTE)) is not None:
+            self.shell_commands[node_id] = command.span
 
     # ------------------------------------------------------------------
     # Fact builder: extern companion names

@@ -11,7 +11,7 @@
 
   Errors: every failed git invocation raises `GitError`; failures are never classified by message
   text. An operation that can stop on conflicts returns an outcome with a `Conflicted` member and
-  leaves the repository mid-operation. `exec` failures (timeout, undecodable output) propagate as
+  leaves the repository mid-operation. `shell` failures (timeout, undecodable output) propagate as
   `ExecError`.
 
   Git runs with the ambient `std/env::environ` and `std/config::timeout`, plus fixed
@@ -250,11 +250,11 @@ scope GitInternals
     })
 
   @doc("Run `git argv` and return its result, whatever the exit code.")
-  def invoke(argv: array[text]) -> ExecResult =
-    exec("git %{shell-join(argv)}", env = environment())
+  def invoke(argv: array[text]) -> ShellResult =
+    shell("git %{shell-join(argv)}", env = environment())
 
   @doc("Raise `GitError` for the failed `res` of `argv`.")
-  def fail[T](argv: array[text], res: ExecResult) -> T =
+  def fail[T](argv: array[text], res: ShellResult) -> T =
     let command = shell-join(argv)
     let stderr = res.stderr.trim()
     let detail = if stderr == "" => "" else => ": %{stderr}"
@@ -267,7 +267,7 @@ scope GitInternals
     )
 
   @doc("Return `res` when it succeeded; otherwise raise `GitError` for `argv`.")
-  def check(argv: array[text], res: ExecResult) -> ExecResult =
+  def check(argv: array[text], res: ShellResult) -> ShellResult =
     if res.exit-code == 0 =>
       res
     else =>
@@ -277,26 +277,26 @@ scope GitInternals
   def scoped(repo: path, args: array[text]) -> array[text] = ["-C", repo].concat(args)
 
   @doc("Raise `GitError` for the failed `res` of `args` run in `repo`.")
-  def fail-in[T](repo: path, args: array[text], res: ExecResult) -> T =
+  def fail-in[T](repo: path, args: array[text], res: ShellResult) -> T =
     fail(scoped(repo, args), res)
 
   @doc("Run git in `repo`, returning the result whatever the exit code.")
-  def attempt(repo: path, args: array[text]) -> ExecResult = invoke(scoped(repo, args))
+  def attempt(repo: path, args: array[text]) -> ShellResult = invoke(scoped(repo, args))
 
   @doc("Run git in `repo`; a nonzero exit raises `GitError`.")
-  def run(repo: path, args: array[text]) -> ExecResult =
+  def run(repo: path, args: array[text]) -> ShellResult =
     let argv = scoped(repo, args)
     check(argv, invoke(argv))
 
   @doc("Run git without `-C`, for commands that create their own repository.")
-  def run-unscoped(args: array[text]) -> ExecResult = check(args, invoke(args))
+  def run-unscoped(args: array[text]) -> ShellResult = check(args, invoke(args))
 
   @doc("""
     Run git in `repo`, mapping the documented negative exit code `absent` to `None`.
 
     Any other nonzero exit raises `GitError`.
   """)
-  def optional(repo: path, args: array[text], absent: int = 1) -> Option[ExecResult] =
+  def optional(repo: path, args: array[text], absent: int = 1) -> Option[ShellResult] =
     let argv = scoped(repo, args)
     let res = invoke(argv)
     if res.exit-code == absent =>
@@ -605,7 +605,7 @@ scope GitInternals
       let file = shell-join([message])
       let argv = scoped(repo, ["stripspace", "--strip-comments"])
       let command = "text=$(git %{shell-join(argv)} < %{file}) && printf '%s\\n' \"$text\" > %{file}"
-      let _ = check(argv, exec(command, env = environment()))
+      let _ = check(argv, shell(command, env = environment()))
 
   @doc("""
     Run git with `args` for the operation `op` and classify the result.
@@ -854,7 +854,7 @@ scope GitInternals
   """)
   def fetch-url?(repo: path, name: text) -> Option[text] =
     optional(repo, remote-args("get-url", false, [name]), 2)
-      .map(fn(res: ExecResult) => res.stdout.chomp())
+      .map(fn(res: ShellResult) => res.stdout.chomp())
 
   @doc("Return the push URL of the remote `name` as git reads it, after `pushInsteadOf`.")
   def push-url(repo: path, name: text) -> text =
@@ -869,7 +869,7 @@ scope GitInternals
     ["config"].concat(flags).concat(["--get", "--end-of-options", key])
 
   @doc("Return the value in the `-z` result of a successful `config --get`.")
-  def config-value(res: ExecResult) -> text = res.stdout.split-nul()[0]
+  def config-value(res: ShellResult) -> text = res.stdout.split-nul()[0]
 
   @doc("The `config` option that selects the file of `level`.")
   def config-level(level: ConfigScope) -> text =
@@ -977,7 +977,7 @@ def resolve(rev: ref, repo: path = ".") -> ref =
 def resolve?(rev: ref, repo: path = ".") -> Option[ref] =
   let args = ["rev-parse", "-q", "--verify", "--end-of-options", rev ++ "^{commit}"]
   GitInternals::optional(repo, args)
-    .map(fn(res: ExecResult) => res.stdout.trim())
+    .map(fn(res: ShellResult) => res.stdout.trim())
     .select(fn(hash: ref) => not hash.starts-with("^"))
 
 @doc("""
@@ -1034,7 +1034,7 @@ def read-file(path: path, rev: ref = "HEAD", repo: path = ".") -> text =
 """)
 def merge-base(a: ref, b: ref, repo: path = ".") -> Option[ref] =
   let args = ["merge-base", "--end-of-options", a, b]
-  GitInternals::optional(repo, args).map(fn(res: ExecResult) => res.stdout.trim())
+  GitInternals::optional(repo, args).map(fn(res: ShellResult) => res.stdout.trim())
 
 @doc("""
   Check if `ancestor` is reachable from `descendant`; a commit is its own ancestor.
@@ -1544,7 +1544,7 @@ scope branch
   """)
   def current(repo: path = ".") -> Option[ref] =
     GitInternals::optional(repo, ["symbolic-ref", "-q", "HEAD"])
-      .map(fn(res: ExecResult) => res.stdout.chomp().without-prefix("refs/heads/"))
+      .map(fn(res: ShellResult) => res.stdout.chomp().without-prefix("refs/heads/"))
 
   @doc("""
     Create the branch `name` at `start`, without tracking anything.
