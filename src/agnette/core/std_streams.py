@@ -36,9 +36,12 @@ def open_closed_standard_streams() -> None:
 def redirect_output(path: str | Path) -> None:
     """Send descriptors 1 and 2, and Python's streams over them, to the end of *path*."""
     sink = os.open(path, os.O_WRONLY | os.O_APPEND)
-    os.dup2(sink, 1)
-    os.dup2(sink, 2)
-    os.close(sink)
+    for fd in (1, 2):
+        os.dup2(sink, fd, inheritable=True)
+    if sink in (1, 2):
+        os.set_inheritable(sink, True)
+    else:
+        os.close(sink)
     sys.stdout = _write_through(1, "strict")
     sys.stderr = _write_through(2, "backslashreplace")
 

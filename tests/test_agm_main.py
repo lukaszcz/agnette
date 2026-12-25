@@ -13,7 +13,7 @@ import pytest
 import agnette.agm.cli
 import agnette.core.dataclass_code as dataclass_code
 from agnette.agm.main import main
-from agnette.core.std_streams import open_closed_standard_streams
+from agnette.core.std_streams import open_closed_standard_streams, redirect_output
 from tests.agl.isolated_runner import run_callable
 
 
@@ -73,6 +73,23 @@ def test_closed_standard_descriptors_are_opened_on_the_null_device(tmp_path: Pat
     result = run_callable(_closed_streams, tmp_path)
 
     assert result.value == ["", True, True, True]
+
+
+def _redirect_closed_output(workdir: Path, descriptor: int) -> str:
+    path = workdir / "output"
+    path.touch()
+    os.close(descriptor)
+    redirect_output(path)
+    os.write(1, b"out")
+    os.write(2, b"err")
+    assert os.get_inheritable(1) and os.get_inheritable(2)
+    return path.read_text()
+
+
+@pytest.mark.parametrize("descriptor", [1, 2])
+def test_redirect_with_closed_output_descriptor(tmp_path: Path, descriptor: int) -> None:
+    result = run_callable(_redirect_closed_output, tmp_path, {"descriptor": descriptor})
+    assert result.value == "outerr"
 
 
 @pytest.mark.parametrize(
