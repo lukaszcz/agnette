@@ -346,9 +346,11 @@ class InferenceEngine:
         root = self._find(variable)
         return root, self._solution.get(root)
 
-    def occurs(self, variable: InferenceVarType, typ: Type) -> bool:
-        """Whether *variable* occurs in the structure of *typ*."""
-        return self._occurs(variable, typ)
+    def mentions(self, roots: frozenset[InferenceVarType], typ: Type) -> bool:
+        """Whether the structure of *typ* has a variable represented by one of *roots*."""
+        if isinstance(typ, InferenceVarType):
+            return self._find(typ) in roots
+        return any(self.mentions(roots, child) for child in type_children(typ))
 
     def solve(self, left: Type, right: Type, constraint: Constraint) -> None:
         """Unify the structures of two alias arguments *constraint* relates."""

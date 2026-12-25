@@ -60,7 +60,7 @@ class Structure(Protocol):
 
     def structure(self, typ: Type) -> Type: ...
 
-    def occurs(self, variable: InferenceVarType, typ: Type) -> bool: ...
+    def mentions(self, roots: frozenset[InferenceVarType], typ: Type) -> bool: ...
 
     def solve(self, left: Type, right: Type, constraint: Constraint) -> None: ...
 
@@ -118,7 +118,7 @@ class AliasFlow:
         self._filling = False
         # Chain entries left out of a reading to end a cycle.
         self._dropped = 0
-        self._read: dict[tuple[int, int], tuple[object, Type]] = {}
+        self._read: dict[tuple[InferenceVarType | int, int], tuple[object, Type]] = {}
 
     # -- constraints ------------------------------------------------------
 
@@ -390,7 +390,7 @@ class AliasFlow:
         """*chain* read, with one spelling for each unsolved variable."""
         return tuple(
             replace(ref, type_args=tuple(map(self._engine.structure, ref.type_args)))
-            for ref in self._read_chain(chain, ())
+            for ref in self._read_chain(chain, frozenset())
         )
 
     def _join(self, left: Chain, right: Chain, constraint: Constraint) -> Chain:
@@ -451,18 +451,18 @@ class AliasFlow:
 
     def read(self, typ: Type) -> Type:
         """*typ* with every variable replaced by its solution and alias chains."""
-        return self._read_type(typ, ())
+        return self._read_type(typ, frozenset())
 
     def expectation(self, typ: Type, fresh: Callable[[], Type], *, keep_params: bool) -> Type:
         """:meth:`read`, hiding the chains the values of a region decide."""
-        return self._read_type(typ, (), _Hidden(fresh, keep_params))
+        return self._read_type(typ, frozenset(), _Hidden(fresh, keep_params))
 
     def forget(self) -> None:
         """Drop what was read before structural unification moved on."""
         self._read.clear()
 
     def _read_type(
-        self, typ: Type, owners: tuple[InferenceVarType, ...], hidden: _Hidden | None = None
+        self, typ: Type, owners: frozenset[InferenceVarType], hidden: _Hidden | None = None
     ) -> Type:
         if not contains_inference_var(typ):
             return typ
@@ -489,7 +489,7 @@ class AliasFlow:
         self,
         structure: Type,
         place: _Place | None,
-        owners: tuple[InferenceVarType, ...],
+        owners: frozenset[InferenceVarType],
         hidden: _Hidden | None,
     ) -> Type:
         """*structure* with the chains of *place* and those below it."""
@@ -510,7 +510,7 @@ class AliasFlow:
             if solution is None:
                 # The variable itself, not its representative: its position is its own.
                 return variable
-            node, inside = solution, (*inside, root)
+            node, inside = solution, inside | {root}
         children = type_children(node)
         parts = [
             self._read_place(
@@ -559,18 +559,14 @@ class AliasFlow:
                 found = chain if found is None else self._join(found, chain, edge.constraint)
         return found or ()
 
-    def _read_chain(self, chain: Chain, owners: tuple[InferenceVarType, ...]) -> Chain:
+    def _read_chain(self, chain: Chain, owners: frozenset[InferenceVarType]) -> Chain:
         """*chain* with its arguments read, without entries mentioning an owner."""
         read: list[AliasRef] = []
         for ref in chain:
             if not ref.type_args:
                 read.append(ref)
                 continue
-            if any(
-                self._engine.occurs(owner, argument)
-                for owner in owners
-                for argument in ref.type_args
-            ):
+            if owners and any(self._engine.mentions(owners, arg) for arg in ref.type_args):
                 self._dropped += 1
                 continue
             args = tuple(self._read_type(argument, owners) for argument in ref.type_args)
