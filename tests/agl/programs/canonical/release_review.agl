@@ -1,0 +1,74 @@
+# A release review using alias types, their own `Show`, `Parse` and `Complete`, durations,
+# generic code, a user trait and structured host parameters together.
+import std/time::{duration, minute}
+
+type ticket = text
+
+instance Show[ticket]
+  def show(self) = (self as text).replace("PROJ-", "#")
+
+instance Parse[ticket]
+  def parse(source, origin) =
+    if source.starts-with("#") => source.replace("#", "PROJ-") as ticket else => source as ticket
+
+instance Complete[ticket]
+  def completions(prefix) = ["#12", "#14"]
+
+type estimate = duration
+
+instance Show[estimate]
+  def show(self) =
+    let seconds = self as decimal
+    "%{seconds / 60}m"
+
+instance Parse[estimate]
+  def parse(source, origin) = parse::[duration](source) as estimate
+
+record Change
+  id: ticket
+  cost: estimate
+
+enum Verdict
+  | Approve
+  | Reject(reason: text)
+
+trait Summary[A]
+  def summary(self) -> text
+
+instance Summary[Change]
+  def summary(self) = "%{self.id} (%{self.cost})"
+
+exception OverBudget extends Exception
+  spent: estimate
+  limit: duration
+
+def total(changes: array[Change]) -> estimate =
+  var sum: estimate = 0
+  for change in changes do
+    sum := (sum + change.cost) as estimate
+  sum
+
+def listing[T](items: array[T]) -> text = items as text
+
+def review[T]{Summary[T]}(item: T, limit: duration) -> Verdict =
+  ask("Review %{item.summary()} against %{limit} seconds.")
+
+program def main(
+    changes: array[Change],
+    budget: duration = 30 * minute,
+    skip: array[ticket] = [],
+) -> unit =
+  print(listing(changes))
+  let spent = total(changes)
+  if spent > budget => raise OverBudget(message = "too large", spent = spent, limit = budget)
+  let checked = exec("check %!{listing([spent])}", timeout = Some(2 * minute))
+  print(checked.stdout.trim())
+  for change in changes do
+    if change.id in skip =>
+      print("%{change.id}: skipped")
+    else =>
+      case review(change, budget) of
+        | Approve => print("%{change.id}: approved")
+        | Reject(reason) => print("%{change.id}: %{reason}")
+  print(parse::[array[Change]](show(changes)) == changes)
+  print("%{spent} of %{budget}")

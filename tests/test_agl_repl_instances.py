@@ -835,3 +835,31 @@ def test_a_redeclared_parse_instance_reads_in_place_of_the_earlier_one() -> None
     second = s.eval_entry(read)
 
     assert (first.value, second.value) == (IntValue(1), IntValue(2))
+
+
+def test_an_alias_gets_its_notation_and_rendering_entry_by_entry() -> None:
+    session = open_session()
+    for entry in (
+        "import std/time::duration",
+        "type estimate = duration",
+        "record Change\n  cost: estimate",
+        "def listed[T](items: array[T]) -> text = items as text",
+        "def read[T]{Decodable[T]}(source: text) -> T = source as T",
+        'instance Show[estimate]\n  def show(self) = "%{(self as decimal) / 60}m"',
+    ):
+        declared = session.eval_entry(entry)
+        assert declared.ok, declared.diagnostics
+
+    shown = session.eval_entry('listed([read::[Change]("Change(cost = 90)")])')
+    inherited = session.eval_entry('show(read::[estimate]("2m"))')
+    refused = session.eval_entry('read::[estimate]("~150s")')
+    assert session.eval_entry(
+        "instance Parse[estimate]\n"
+        '  def parse(source, origin) = parse::[duration](source.replace("~", "")) as estimate'
+    ).ok
+    read = session.eval_entry('show(read::[estimate]("~150s"))')
+
+    assert shown.value == TextValue('[Change(cost = "1.5m")]')
+    assert inherited.value == TextValue("2m")  # ``duration``'s own notation
+    assert not refused.ok
+    assert read.value == TextValue("2.5m")

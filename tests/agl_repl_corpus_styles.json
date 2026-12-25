@@ -404,6 +404,7 @@
   "tests/agl/programs/canonical/field_syntax.agl": "840125378d2014d876082b11eb49696a283aaa50d6c72dc41f46a1e30e1887e9",
   "tests/agl/programs/canonical/multi_agent.agl": "ad2e5c6636a96ac84e9d652859b14abdb876de667d53e443c1e666ab7d025d3c",
   "tests/agl/programs/canonical/one_liner.agl": "00b0b9df869ad3efa7b9311e590e2050ff3517f28306d628099cc4f78eb384ce",
+  "tests/agl/programs/canonical/release_review.agl": "8e6949f9ad0717bdc8647ece8ab4da720944e7ee4cb845d6a324e3e791a075dd",
   "tests/agl/programs/canonical/review_fix.agl": "f9c0e7e5cca4100e5138b2fb7ae3635577b4810008680d5f2b0425b0a73ff4df",
   "tests/agl/programs/casts/alias_casts_by_parse.agl": "47ffcf6dba039b1ee1336e4c3977e35f11d00e24ca8603262af2328406cbedc6",
   "tests/agl/programs/casts/as_test_across_shapes.agl": "057e8b79828139e786334aa5e7a7abbcfe64a30688ae87419b867e20a06eadaf",
