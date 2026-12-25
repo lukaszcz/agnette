@@ -12,7 +12,7 @@ messages and :meth:`HostInterpreter.complete` completes them the same way.
 
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Self, cast
 
 from agnette.agl.eval.conversions import AglCastConversion
@@ -193,7 +193,7 @@ class HostReading:
 
     Calling it returns the reading of one parameter's text, ``None`` for a parameter without
     ``Parse`` evidence. The host, given by *open* for the decoded engine settings, is opened
-    on the first text or data read and shared by every later one.
+    separately for each text or data reading.
     """
 
     def __init__(
@@ -203,8 +203,6 @@ class HostReading:
     ) -> None:
         self._evidence = evidence
         self._open = open
-        self._exit = ExitStack()
-        self._interpreter: HostInterpreter | None = None
 
     def __enter__(self) -> Self:
         return self
@@ -215,7 +213,7 @@ class HostReading:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        self._exit.__exit__(exc_type, exc, traceback)
+        pass
 
     def __call__(
         self, key: "HostParamKey", subject: str, origin: "ValueOrigin", engine: "EngineSettings"
@@ -227,22 +225,26 @@ class HostReading:
         parse = evidence.parse
         payload_parse = evidence.payload_parse
 
-        def opened() -> HostInterpreter:
-            if self._interpreter is None:
-                self._interpreter = self._exit.enter_context(self._open(engine))
-            return self._interpreter
-
         use = f"reading {subject}"
+
+        def read(operand: HostOperand, text: str, derived_text: str | None, derive: bool) -> Value:
+            with self._open(engine) as interpreter:
+                return interpreter.read(operand, text, origin, use, derived_text, derive)
+
+        @contextmanager
+        def planned() -> Iterator[PlanCursor | None]:
+            with (
+                self._open(engine) as interpreter,
+                interpreter.planned(parse, origin, use) as cursor,
+            ):
+                yield cursor
+
         return TextReader(
-            read=lambda text, derived_text, derive: opened().read(
-                parse, text, origin, use, derived_text, derive
-            ),
-            planned=lambda: opened().planned(parse, origin, use),
+            read=lambda text, derived_text, derive: read(parse, text, derived_text, derive),
+            planned=planned,
             wraps=parse.wraps,
             read_payload=(
-                lambda text, derived_text, derive: opened().read(
-                    payload_parse, text, origin, use, derived_text, derive
-                )
+                lambda text, derived_text, derive: read(payload_parse, text, derived_text, derive)
             )
             if payload_parse is not None
             else None,

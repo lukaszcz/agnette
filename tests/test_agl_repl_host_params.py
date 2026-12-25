@@ -91,6 +91,26 @@ def test_reading_sees_the_session_and_changes_nothing_in_it(tmp_path: Path) -> N
     assert _value(session, "state::seen") == ArrayValue([])
 
 
+def test_parameter_readings_do_not_share_working_directory(tmp_path: Path) -> None:
+    original = Path.cwd()
+    _write(
+        tmp_path,
+        settings="import std/os\n"
+        "record Tag\n  text: text\n"
+        "instance Parse[Tag]\n"
+        "  def parse(source, origin) =\n"
+        '    if source != "" => os::chdir(source) else => ()\n'
+        "    Tag(os::cwd())\n"
+        '@param let first: Tag = Tag("")\n'
+        '@param let second: Tag = Tag("")\n',
+    )
+    session = _session(tmp_path, {"first": str(tmp_path), "second": ""})
+
+    assert session.eval_entry("import settings").ok
+    assert _value(session, "settings::second.text") == TextValue(str(original))
+    assert Path.cwd() == original
+
+
 def test_a_companion_type_is_wired_before_its_seed_is_read(tmp_path: Path) -> None:
     _write(
         tmp_path,
