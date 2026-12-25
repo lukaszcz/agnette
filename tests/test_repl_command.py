@@ -38,7 +38,7 @@ import agnette.agm.commands.repl as repl_command
 from agnette.agent.spec import AgentPi, AgentSpec, PermissionMode
 from agnette.agl.repl import ReplSession
 from agnette.agl.runtime.sessions import SessionSnapshot
-from agnette.agl.semantics.values import DecimalValue, TextValue
+from agnette.agl.semantics.values import ArrayValue, DecimalValue, TextValue
 from agnette.agm.cli_support.args import ReplArgs
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.stdlib import StdlibSelection
@@ -1527,6 +1527,56 @@ class TestReplModuleParameterConfig:
         assert result.ok, result.diagnostics
         assert isinstance(result.value, TextValue)
         assert result.value.value == f"w in {tmp_path / 'project' / 'config'}"
+
+    @pytest.mark.parametrize("loaded", [False, True], ids=["imported", "loaded"])
+    def test_a_module_parameter_path_is_read_and_a_written_path_stays_as_written(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_plain_console: list[dict[str, object]],
+        loaded: bool,
+    ) -> None:
+        names = ["home", "beside", "missing", "optional", "unset"]
+        session = self._open_session(
+            monkeypatch,
+            tmp_path,
+            fake_plain_console,
+            config='[A.logging]\nhome = "~/x"\nbeside = "config.toml"\n'
+            'missing = "absent.txt"\noptional = "~/y"\n',
+            module_source='@param let home: path = ""\n'
+            '@param let beside: path = ""\n'
+            '@param let missing: path = ""\n'
+            "@param let optional: Option[path] = None\n"
+            '@param let unset: path = "~/default"\n',
+            no_stdlib=False,
+        )
+        entry = "import A/logging"
+        if loaded:
+            script = tmp_path / "entry.agl"
+            script.write_text(entry + "\n", encoding="utf-8")
+            assert all(result.ok for result in session.load_file(script))
+        else:
+            assert session.eval_entry(entry).ok
+
+        values = ", ".join(
+            f"A/logging::{name}" + (".unwrap()" if name == "optional" else "") for name in names
+        )
+        result = session.eval_entry(
+            f'let written: path = "~/z"\n[{values}, written, parse::[path]("~/w")]\n'
+        )
+
+        assert result.ok, result.diagnostics
+        assert isinstance(result.value, ArrayValue)
+        home, project = tmp_path / "home", tmp_path / "project"
+        assert result.value.elements == [
+            TextValue(str(home / "x")),
+            TextValue(str(project / "config" / "config.toml")),
+            TextValue(str(project / "absent.txt")),
+            TextValue(str(home / "y")),
+            TextValue("~/default"),
+            TextValue("~/z"),
+            TextValue("~/w"),
+        ]
 
     def test_scope_region_table_seeds_an_imported_parameter(
         self,
