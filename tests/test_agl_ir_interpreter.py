@@ -2035,9 +2035,7 @@ class TestIrAsk:
 
         prompt_location = _loc_at_line(4)
         ask_location = _loc_at_line(8)
-        ops = output_operands(
-            TextContractRequest(target_type_label="text", structured_exec=False), ask_location
-        )
+        ops = output_operands(TextContractRequest(target_type_label="text"), ask_location)
         program = _make_program(
             (
                 IrAsk(
@@ -2087,7 +2085,6 @@ class TestIrExec:
         self,
         command: "IrExpr",
         *,
-        structured_exec: bool = False,
         max_attempts: int = 1,
         location: Location = _LOC,
     ) -> ExecutableProgram:
@@ -2097,7 +2094,6 @@ class TestIrExec:
 
         contract = TextContractRequest(
             target_type_label="text",
-            structured_exec=structured_exec,
         )
         ops = output_operands(contract, location)
         node = IrExec(

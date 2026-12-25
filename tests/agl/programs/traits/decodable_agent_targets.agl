@@ -99,7 +99,7 @@ program def main(mode: text) -> unit =
     | mode == "exec-dict" => print(run-dict::[int]("dict"))
     | mode == "exec-text" => print(run::[text]("echo hi"))
     | mode == "exec-result" =>
-        let result = run::[ExecResult]("make")
+        let result = run::[ShellResult]("make")
         print(result.exit-code)
         print(result.stdout)
         print(result.stderr)
@@ -109,7 +109,7 @@ program def main(mode: text) -> unit =
     | mode == "exec-unit-retries" => run-retrying::[unit]("true", 3)
     | mode == "exec-unit-negative" => run-retrying::[unit]("true", -1)
     | mode == "exec-result-format" =>
-        print(run-with-format::[ExecResult]("make", "json").exit-code)
+        print(run-with-format::[ShellResult]("make", "text").exit-code)
     | mode == "exec-unit-format" => run-with-format::[unit]("true", "json")
     | mode == "retry" => print(retrying::[int]("n", reviewer, 2))
     | mode == "retry-record" => print(retrying::[Item]("n", reviewer, 1).name)

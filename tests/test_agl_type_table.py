@@ -1930,7 +1930,7 @@ class TestRecordMutableFields:
 
     def test_seeded_builtin_records_are_immutable(self) -> None:
         table = create_seeded_type_table()
-        handle = BUILTIN_PRELUDE_TYPES["ExecResult"]
+        handle = BUILTIN_PRELUDE_TYPES["ShellResult"]
 
         assert isinstance(handle, RecordType)
         assert table.record_mutable_fields(handle) == frozenset()
@@ -1967,11 +1967,10 @@ class TestRecordMutableFields:
     def test_mutability_participates_in_builtin_shape_validation(self) -> None:
         with pytest.raises(AglTypeError):
             resolve_and_check_inline_entry(
-                "builtin record ExecResult\n"
+                "builtin record ShellResult\n"
                 "  var stdout: text\n"
                 "  exit-code: int\n"
                 "  stderr: text\n"
-                "  timed-out: bool\n"
                 "()",
                 default_stdlib=False,
             )

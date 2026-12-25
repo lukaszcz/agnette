@@ -948,12 +948,6 @@ class BuiltinCallChecker:
         A builtin target carries a builtin default, so no inference variable survives to here.
         """
         self._check_codec_name(obligation)
-        if obligation.kind is BuiltinObligationKind.EXEC:
-            self._finalize_exec(obligation)
-        else:
-            self._finalize_ask_like(obligation)
-
-    def _finalize_ask_like(self, obligation: PendingBuiltinObligation) -> None:
         target_type = obligation.target_type
         if contains_type_var(target_type):
             return  # codec, schema and unit form are the forwarded descriptor's
@@ -962,8 +956,8 @@ class BuiltinCallChecker:
             if obligation.has_parse_shaping_option:
                 option_name, offending_span = obligation.first_parse_option()
                 raise AglTypeError(
-                    f"'{callee}' returning unit does not accept '{option_name}'; unit responses "
-                    "are ignored and have no output contract.",
+                    f"'{callee}' returning unit does not accept '{option_name}'; unit output is "
+                    "discarded and has no output contract.",
                     span=offending_span,
                 )
             return
@@ -1016,6 +1010,16 @@ class BuiltinCallChecker:
             )
         )
         return target_type
+
+    def check_shell(self, node: CompleteCall) -> Type:
+        signature = self._declared_signature(node)
+        if node.type_args:
+            raise AglTypeError("'shell' takes no type arguments.", span=node.span)
+        command, named = self._bind_declared(node, "shell", signature)
+        cmd_type = self._ctx._check_expr(command, expected=TextType())
+        self._ctx._assert_assignable_from(cmd_type, TextType(), command.span, command)
+        self._check_exec_spawn_options(named)
+        return self.contract_record("ShellResult")
 
     def _resolve_environ_type(self) -> Type:
         """Return ``std/env::Environ`` for an ``exec``/``ask`` ``env`` argument.
@@ -1073,7 +1077,7 @@ class BuiltinCallChecker:
 
         See :meth:`~agnette.agl.semantics.type_table.TypeTable.contract_type`,
         the single resolution every checker-side use of a host-contract
-        built-in nominal (``ExecResult``, ``AgentRequest``, ``Agent``) goes
+        built-in nominal (``ShellResult``, ``AgentRequest``, ``Agent``) goes
         through.
         """
         return self._ctx._env.type_table.contract_type(name)
@@ -1306,40 +1310,6 @@ class BuiltinCallChecker:
         """
         self._check_codec(obligation)
         self._warn_noop_parse_error_retries_on_text(obligation)
-
-    def _finalize_exec(self, obligation: PendingBuiltinObligation) -> None:
-        target_type = obligation.target_type
-        if contains_type_var(target_type):
-            return
-        if isinstance(target_type, UnitType):
-            if obligation.has_parse_shaping_option:
-                option_name, offending_span = obligation.first_parse_option()
-                raise AglTypeError(
-                    f"'exec' returning unit does not accept '{option_name}'; unit output is "
-                    "discarded and has no output contract.",
-                    span=offending_span,
-                )
-        else:
-            # ``ExecResult`` is identified as the type the program's own
-            # `builtin record ExecResult` declaration names (see
-            # `contract_type`), so a scoped declaration is
-            # recognized at its own path rather than the root canonical one.
-            exec_result = self.contract_record("ExecResult")
-            if target_type != exec_result:
-                self._check_parsed_contract(obligation)
-                return
-            # ``exec`` will mint an ``ExecResult`` record directly: apply the
-            # same host-coherence check as ``ask``/``ask-request`` (currently
-            # vacuous, since none of ``ExecResult``'s own fields are nominal,
-            # but applied uniformly so a future field cannot regress silently).
-            self._check_host_contract_coherent(exec_result, span=obligation.span)
-            if obligation.has_parse_shaping_option:
-                option_name, offending_span = obligation.first_parse_option()
-                raise AglTypeError(
-                    f"'exec' returning 'ExecResult' does not accept '{option_name}'; those "
-                    "options apply only when parsing stdout into a typed value.",
-                    span=offending_span,
-                )
 
     # --- codec helpers ---
 

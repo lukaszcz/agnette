@@ -24,7 +24,7 @@ def report-schedule-failure(schedule: path) -> unit =
 program def main(workflow: int, root: path) -> unit =
   case workflow of
     | 1 =>
-        let names = (exec "inventory").stdout |> json::parse |> (fn(value: json) => value.get("items") as array[json]) |> (fn(items: array[json]) => items.map(fn(item: json) => item.get("name") as text))
+        let names = (shell "inventory").stdout |> json::parse |> (fn(value: json) => value.get("items") as array[json]) |> (fn(items: array[json]) => items.map(fn(item: json) => item.get("name") as text))
         let metadata = json::parse('{"source": "mock"}') as dict[text, json]
         print(text::join(names, ","))
         print(metadata.get("source"))
@@ -42,4 +42,4 @@ program def main(workflow: int, root: path) -> unit =
         let workdir = path::normalize("project/../workspace")
         let child = environ.extended({"REPORT_DIR": workdir})
         let cwd: Option[path] = Option::Some(value = workdir)
-        print((exec("with-env", env = child, cwd = cwd)).stdout.trim())
+        print(shell("with-env", env = child, cwd = cwd).stdout.trim())

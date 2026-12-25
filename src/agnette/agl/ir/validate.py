@@ -184,6 +184,7 @@ from agnette.agl.ir.nodes import (
     IrSessionOp,
     IrSessionOpen,
     IrSessionOpKind,
+    IrShell,
     IrTemplateText,
     IrTemplateValue,
     IrTry,
@@ -1520,6 +1521,20 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
             _validate_expr(retries_expr, ctx)
             _validate_expr(sandbox_expr, ctx)
 
+        case IrShell(
+            command=command_expr,
+            env=env_expr,
+            cwd=cwd_expr,
+            timeout=timeout_expr,
+            sandbox=sandbox_expr,
+        ):
+            _validate_location(node.location, ctx)
+            _validate_expr(command_expr, ctx)
+            _validate_expr(env_expr, ctx)
+            _validate_expr(cwd_expr, ctx)
+            _validate_expr(timeout_expr, ctx)
+            _validate_expr(sandbox_expr, ctx)
+
         case IrBuiltinLoad(key=key):
             _validate_location(node.location, ctx)
             _validate_builtin_key(key, ctx)
@@ -1933,10 +1948,7 @@ def _validate_output_operands(
         and (node.strict_json is None or isinstance(node.strict_json, IrConstBool))
     ):
         strict = None if node.strict_json is None else node.strict_json.value
-        exec_result = (
-            ctx.program.builtin_nominals.resolve("ExecResult") if isinstance(node, IrExec) else None
-        )
-        conflict = referenced.option_conflict(node.format.value, strict, exec_result=exec_result)
+        conflict = referenced.option_conflict(node.format.value, strict)
         if conflict is not None:
             raise InvalidIrError(f"output operands conflict with the descriptor: {conflict}")
 

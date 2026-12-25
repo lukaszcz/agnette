@@ -874,7 +874,6 @@ def test_enum_bad_case_raises_agent_parse_error() -> None:
         json_schema=json.dumps(schema, sort_keys=True),
         decode=decode,
         target_type_label="Status",
-        structured_exec=False,
         format_instructions="",
     )
     # Unknown $case.
@@ -1013,7 +1012,6 @@ def test_validate_contract_request_json_decode_check_nominals() -> None:
         json_schema=_json.dumps({"type": "integer"}),
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
-        structured_exec=False,
         format_instructions="",
     )
     prog = ExecutableProgram(
@@ -1096,7 +1094,6 @@ def test_validate_contract_request_recursive_decode_defs() -> None:
         json_schema=_json.dumps({"$ref": "#/$defs/Tree"}),
         decode=RefDecode("Tree"),
         target_type_label="Tree",
-        structured_exec=False,
         format_instructions="",
         defs=(("Tree", tree_body),),
     )
@@ -1162,7 +1159,6 @@ def test_validate_contract_request_recursive_decode_unknown_defs_key() -> None:
         json_schema=_json.dumps({"$ref": "#/$defs/Tree"}),
         decode=RefDecode("Tree"),
         target_type_label="Tree",
-        structured_exec=False,
         format_instructions="",
         defs=(),  # missing the "Tree" entry
     )
@@ -1235,7 +1231,6 @@ def test_validate_ir_ask_deep_valid_contract() -> None:
     cid = DescriptorId("0")
     req = TextContractRequest(
         target_type_label="text",
-        structured_exec=False,
     )
     node = IrAsk(
         location=dummy_loc,
@@ -1288,11 +1283,7 @@ def test_validate_ir_ask_request_deep_valid_contract() -> None:
         symbols={},
         nominals={},
         sources={src_id: SourceFile(display_name="<test>", normalized_text="test")},
-        type_descriptors={
-            cid: contract_descriptor(
-                TextContractRequest(target_type_label="text", structured_exec=False)
-            )
-        },
+        type_descriptors={cid: contract_descriptor(TextContractRequest(target_type_label="text"))},
     )
     validate_ir(prog, deep=True)
 
@@ -1372,7 +1363,6 @@ def test_parse_lenient_extracted_json_fails_strict_parsing(raw: str) -> None:
         json_schema=_json.dumps({"type": "integer"}),
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
-        structured_exec=False,
         format_instructions="",
     )
     result = parse_contract_output(raw, contract, effective_strict=False, source=OutputSource.AGENT)

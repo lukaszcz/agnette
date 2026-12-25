@@ -321,8 +321,8 @@ let parsed = count(worker, Some(false))
     [
         ("print", "builtin def print[T](@arg-pos value: T, extra: int) -> unit\n()\n"),
         ("print", "builtin def print[T](@arg-pos item: T) -> unit\n()\n"),
-        ("ask-request", "builtin def ask-request(@arg-pos prompt: text) -> ExecResult\n()\n"),
-        ("exec", "builtin def exec(@arg-pos command: int) -> ExecResult\n()\n"),
+        ("ask-request", "builtin def ask-request(@arg-pos prompt: text) -> ShellResult\n()\n"),
+        ("exec", "builtin def exec(@arg-pos command: int) -> ShellResult\n()\n"),
         ("copy", "builtin def copy(@arg-pos value: int) -> int\n()\n"),
         ("shallow-copy", "builtin def shallow-copy[T](@arg-pos value: T) -> unit\n()\n"),
     ],
@@ -480,8 +480,8 @@ def test_url_record_type_is_reachable_only_through_a_qualified_route() -> None:
 
 
 def test_builtin_type_shape_must_match() -> None:
-    with pytest.raises(AglTypeError, match=r"\bExecResult\b"):
-        _check("builtin record ExecResult\n  stdout: text\n()\n")
+    with pytest.raises(AglTypeError, match=r"\bShellResult\b"):
+        _check("builtin record ShellResult\n  stdout: text\n()\n")
 
 
 def test_builtin_record_shape_must_match_field_default_presence() -> None:

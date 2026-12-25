@@ -1322,7 +1322,7 @@ class TypeEnvironment:
         # Built-in exception types are always available.
         for exc_name, exc_type in BUILTIN_EXCEPTIONS.items():
             self._types[exc_name] = exc_type
-        # Built-in prelude types (AgL: ExecResult, Agent) are always available.
+        # Built-in prelude types (AgL: ShellResult, Agent) are always available.
         self._types.update(BUILTIN_PRELUDE_TYPES)
 
     def module_interface(self) -> ModuleTypeInterface:

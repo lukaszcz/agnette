@@ -3373,25 +3373,23 @@ class TestStdlib:
     def test_prelude_record_name_echoes_as_constructor(self) -> None:
         s = open_session()
 
-        result = s.eval_entry("ExecResult")
+        result = s.eval_entry("ShellResult")
 
         assert result.ok, result.diagnostics
         assert result.kind == "expression"
         assert result.value is not None
         assert result.value_type is not None
-        assert "ExecResult" in repr(result.value_type)
+        assert "ShellResult" in repr(result.value_type)
 
     def test_prelude_record_constructor_is_available(self) -> None:
         s = open_session()
 
-        result = s.eval_entry(
-            'ExecResult(stdout = "ok", exit-code = 0, stderr = "", timed-out = false)'
-        )
+        result = s.eval_entry('ShellResult(stdout = "ok", exit-code = 0, stderr = "")')
 
         assert result.ok, result.diagnostics
         assert result.value is not None
         assert result.value_type is not None
-        assert result.value_type.name == "ExecResult"
+        assert result.value_type.name == "ShellResult"
 
     @pytest.mark.parametrize("name", _CONSTRUCTIBLE_PRELUDE_TYPE_NAMES)
     def test_public_builtin_prelude_constructors_are_available(self, name: str) -> None:
@@ -3448,7 +3446,7 @@ class TestStdlib:
 # Builtin identity across REPL entries
 # ---------------------------------------------------------------------------
 
-_EXEC_RESULT_FIELDS = "  stdout: text\n  exit-code: int\n  stderr: text\n  timed-out: bool\n"
+_EXEC_RESULT_FIELDS = "  stdout: text\n  exit-code: int\n  stderr: text\n"
 
 _AGENT_VARIANTS = (
     "  | AgentCommand(command: text)\n"
@@ -3935,7 +3933,7 @@ class TestBuiltinIdentityAcrossEntries:
     """A REPL session's shared ``TypeTable`` accumulates ``builtin`` declarations
     across entries even though each entry re-checks only its own text. Both the
     link image that mints host values and the bare-name scan that types an
-    unannotated ``exec()`` must track that accumulation instead of seeing only
+    ``shell()`` call must track that accumulation instead of seeing only
     the current entry (which loses an earlier entry's declaration) or the
     first-ever entry (which keeps a stale one alive over a later redeclaration).
     """
@@ -3951,48 +3949,48 @@ class TestBuiltinIdentityAcrossEntries:
         s = open_session(default_stdlib=False)
         declare = s.eval_entry(
             "scope Stdlib\n"
-            f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
             "builtin def print[T](@arg-pos value: T) -> unit\n"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
+            "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
             "end Stdlib\n"
         )
         assert declare.ok, declare.diagnostics
 
         shell = FakeShell([{"command": "echo hey", "stdout": "hey"}])
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            call = s.eval_entry('Stdlib::print(Stdlib::exec("echo hey"))')
+            call = s.eval_entry('Stdlib::print(Stdlib::shell("echo hey"))')
         shell.assert_complete()
 
         assert call.ok, call.diagnostics
         assert capsys.readouterr().out.strip() == (
-            'Stdlib::ExecResult(stdout = "hey", exit-code = 0, stderr = "", timed-out = false)'
+            'Stdlib::ShellResult(stdout = "hey", exit-code = 0, stderr = "")'
         )
 
-    def test_unannotated_exec_types_as_the_most_recently_declared_builtin(self) -> None:
-        """The bare-name scan behind a program's own ``ExecResult`` identity must
+    def test_shell_types_as_the_most_recently_declared_builtin(self) -> None:
+        """The bare-name scan behind a program's own ``ShellResult`` identity must
         resolve to the LIVE (most recently registered) declaration, not the
         oldest surviving one, when two entries each declare their own scoped
-        ``builtin record ExecResult``."""
+        ``builtin record ShellResult``."""
         s = open_session(default_stdlib=False)
         first = s.eval_entry(
             "scope A\n"
-            f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
+            "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
             "end A\n"
         )
         second = s.eval_entry(
             "scope B\n"
-            f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
+            "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
             "end B\n"
         )
         assert first.ok, first.diagnostics
         assert second.ok, second.diagnostics
 
-        result = s.eval_entry('B::exec("echo hi")')
+        result = s.eval_entry('B::shell("echo hi")')
 
         assert result.ok, result.diagnostics
         assert isinstance(result.value_type, RecordType)
@@ -4072,12 +4070,12 @@ class TestBuiltinIdentityAcrossEntries:
         entry's own module graph for the whole-program check to find there, so
         this rejection must not depend on how the two are grouped into entries.
         """
-        declaration = f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+        declaration = f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
         (tmp_path / "lib.agl").write_text(declaration, encoding="utf-8")
         session = ReplSession(cwd=tmp_path, default_stdlib=False)
         assert not session.open()
 
-        decls = (declaration, "import lib::{ExecResult}")
+        decls = (declaration, "import lib::{ShellResult}")
         sizes = (2,) if grouping == "single-entry" else (1, 1)
         result = eval_grouped_final(session, decls, sizes)
 
@@ -4096,26 +4094,24 @@ class TestBuiltinIdentityAcrossEntries:
         This is the rollback direction ``rewind_from`` owns.
         Skipping a reserved bare name there instead leaves the unpromoted
         redeclaration holding the name, and the session then reports two
-        identically-spelled ``ExecResult`` types as incomparable.
+        identically-spelled ``ShellResult`` types as incomparable.
         """
         s = open_session(default_stdlib=False)
         declare = s.eval_entry(
-            f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
+            "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
             "builtin\nexception Exception\n  @arg-named message: text\n"
             "builtin exception Abort extends Exception\n"
         )
         assert declare.ok, declare.diagnostics
-        original = s.eval_entry(
-            'let a = ExecResult(stdout = "hi", exit-code = 0, stderr = "", timed-out = false)'
-        )
+        original = s.eval_entry('let a = ShellResult(stdout = "hi", exit-code = 0, stderr = "")')
         assert original.ok, original.diagnostics
         assert isinstance(original.value_type, RecordType)
 
         failed = s.eval_entry(
             'let stop: int = raise Abort(message = "stop")\n'
-            f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
         )
         assert not failed.ok
         # A RUNTIME (partial-promotion) failure, so the redeclaration was
@@ -4124,7 +4120,7 @@ class TestBuiltinIdentityAcrossEntries:
 
         shell = FakeShell(stdout="hi")
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            minted = s.eval_entry('let b = exec("echo hi")')
+            minted = s.eval_entry('let b = shell("echo hi")')
         assert minted.ok, minted.diagnostics
         same_type = s.eval_entry("a == b")
         assert same_type.ok, same_type.diagnostics
@@ -4231,15 +4227,15 @@ class TestBuiltinDeclarationSupersessionAcrossEntries:
         importing a module that declares the SAME scoped builtin afterward is
         accepted rather than rejected as a clash with a name the session no
         longer holds."""
-        fields = "  stdout: text\n  exit-code: int\n  stderr: text\n  timed-out: bool\n"
+        fields = "  stdout: text\n  exit-code: int\n  stderr: text\n"
         (tmp_path / "lib.agl").write_text(
-            f"builtin record Color::Old::ExecResult\n{fields}", encoding="utf-8"
+            f"builtin record Color::Old::ShellResult\n{fields}", encoding="utf-8"
         )
         session = ReplSession(cwd=tmp_path, default_stdlib=False)
         assert not session.open()
 
         assert session.eval_entry("enum Color | Old").ok
-        assert session.eval_entry(f"builtin record Color::Old::ExecResult\n{fields}").ok
+        assert session.eval_entry(f"builtin record Color::Old::ShellResult\n{fields}").ok
         assert session.eval_entry("enum Color | New").ok
 
         result = session.eval_entry("import lib")
@@ -4285,10 +4281,10 @@ class TestBuiltinIdentityWithStandardLibrary:
         success, for every ``builtin`` kind (record/enum/exception share one
         uniqueness namespace)."""
         s = open_session()
-        declare = s.eval_entry(f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}")
+        declare = s.eval_entry(f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}")
         assert not declare.ok
         assert any(
-            "ExecResult" in d.message and "declared" in d.message for d in declare.diagnostics
+            "ShellResult" in d.message and "declared" in d.message for d in declare.diagnostics
         )
 
     def test_scoped_builtin_record_declared_with_stdlib_types_and_mints_consistently(
@@ -4299,19 +4295,17 @@ class TestBuiltinIdentityWithStandardLibrary:
         and ``a == b`` was wrongly ``False`` even though ``a`` and ``b`` name
         the identical declaration."""
         s = open_session()
-        declare = s.eval_entry(f"scope A\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end A\n")
+        declare = s.eval_entry(f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n")
         assert declare.ok, declare.diagnostics
 
         shell = FakeShell(stdout="hi")
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            result = s.eval_entry('let a = exec("echo hi")')
+            result = s.eval_entry('let a = shell("echo hi")')
         assert result.ok, result.diagnostics
         assert isinstance(result.value_type, RecordType)
         assert result.value_type.scope_path == ("A",)
 
-        ctor = s.eval_entry(
-            'let b = A::ExecResult(stdout = "hi", exit-code = 0, stderr = "", timed-out = false)'
-        )
+        ctor = s.eval_entry('let b = A::ShellResult(stdout = "hi", exit-code = 0, stderr = "")')
         assert ctor.ok, ctor.diagnostics
         equal = s.eval_entry("let c = a == b")
         assert equal.ok, equal.diagnostics
@@ -4326,22 +4320,20 @@ class TestBuiltinIdentityWithStandardLibrary:
     ) -> None:
         s = open_session(default_stdlib=False)
         declare = s.eval_entry(
-            f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
+            "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
         )
         assert declare.ok, declare.diagnostics
 
         shell = FakeShell(stdout="hi")
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            result = s.eval_entry('let a = exec("echo hi")')
+            result = s.eval_entry('let a = shell("echo hi")')
         assert result.ok, result.diagnostics
         assert isinstance(result.value_type, RecordType)
         assert result.value_type.scope_path == ()
 
-        ctor = s.eval_entry(
-            'let b = ExecResult(stdout = "hi", exit-code = 0, stderr = "", timed-out = false)'
-        )
+        ctor = s.eval_entry('let b = ShellResult(stdout = "hi", exit-code = 0, stderr = "")')
         assert ctor.ok, ctor.diagnostics
         equal = s.eval_entry("a == b")
         assert equal.ok, equal.diagnostics
@@ -4388,15 +4380,15 @@ class TestBuiltinIdentityWithStandardLibrary:
         s = open_session()
         shell = FakeShell(stdout="hi")
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            before = s.eval_entry('let a = exec("echo hi")')
+            before = s.eval_entry('let a = shell("echo hi")')
         assert before.ok, before.diagnostics
         assert isinstance(before.value_type, RecordType)
 
-        declare = s.eval_entry(f"scope A\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end A\n")
+        declare = s.eval_entry(f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n")
         assert declare.ok, declare.diagnostics
 
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            after = s.eval_entry('let b = exec("echo hi")')
+            after = s.eval_entry('let b = shell("echo hi")')
         assert after.ok, after.diagnostics
         assert isinstance(after.value_type, RecordType)
         assert after.value_type.scope_path == ("A",)
@@ -4432,7 +4424,7 @@ class TestBuiltinIdentityAcrossModules:
         self, tmp_path: Path
     ) -> None:
         (tmp_path / "lib.agl").write_text(
-            f"scope Lib\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end Lib\n"
+            f"scope Lib\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end Lib\n"
         )
         s = repl_session_with_root(tmp_path)
         declare = s.eval_entry("import lib")
@@ -4440,12 +4432,11 @@ class TestBuiltinIdentityAcrossModules:
 
         shell = FakeShell(stdout="hi")
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            result = s.eval_entry('let a = exec("echo hi")')
+            result = s.eval_entry('let a = shell("echo hi")')
         assert result.ok, result.diagnostics
 
         ctor = s.eval_entry(
-            'let b = lib::Lib::ExecResult(stdout = "hi", exit-code = 0, stderr = "", '
-            "timed-out = false)"
+            'let b = lib::Lib::ShellResult(stdout = "hi", exit-code = 0, stderr = "")'
         )
         assert ctor.ok, ctor.diagnostics
         equal = s.eval_entry("a == b")
@@ -4456,17 +4447,17 @@ class TestBuiltinIdentityAcrossModules:
         self, tmp_path: Path
     ) -> None:
         """Two imported modules, each with their own scoped ``builtin record
-        ExecResult`` (at different scope paths, so neither collides with the
+        ShellResult`` (at different scope paths, so neither collides with the
         other), leave the shared ``TypeTable``'s bare-name tie-break to pick
         a winner (last-registered, unaffected by this fix -- see
         ``TypeTable.builtin_declaration``); what this fix guarantees is that
         the checker and the host agree on whichever declaration that is, not
         which declaration wins."""
         (tmp_path / "lib_a.agl").write_text(
-            f"scope X\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end X\n"
+            f"scope X\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end X\n"
         )
         (tmp_path / "lib_b.agl").write_text(
-            f"scope Y\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end Y\n"
+            f"scope Y\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end Y\n"
         )
         s = repl_session_with_root(tmp_path)
         declare = s.eval_entry("import lib_a\nimport lib_b")
@@ -4474,14 +4465,13 @@ class TestBuiltinIdentityAcrossModules:
 
         shell = FakeShell(stdout="hi")
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            result = s.eval_entry('let a = exec("echo hi")')
+            result = s.eval_entry('let a = shell("echo hi")')
         assert result.ok, result.diagnostics
         assert isinstance(result.value_type, RecordType)
         # The host's mint equals a program-built value of the checker's type.
         owner = {("X",): "lib_a::X", ("Y",): "lib_b::Y"}[result.value_type.scope_path]
         equal = s.eval_entry(
-            f'a == {owner}::ExecResult(stdout = "hi", exit-code = 0, stderr = "", '
-            "timed-out = false)"
+            f'a == {owner}::ShellResult(stdout = "hi", exit-code = 0, stderr = "")'
         )
         assert equal.ok, equal.diagnostics
         assert equal.value == BoolValue(True)
@@ -5762,26 +5752,26 @@ enum Agent
     def test_unpromoted_builtin_declaration_does_not_type_a_later_host_call(self) -> None:
         """A never-promoted ``builtin`` declaration must not steer a later entry.
 
-        The bare-name scan that types an unannotated ``exec()`` reads the
-        newest registered ``builtin ExecResult`` declaration; a declaration
+        The bare-name scan that types an ``shell()`` call reads the
+        newest registered ``builtin ShellResult`` declaration; a declaration
         the entry never promoted is not one, so the call keeps the type the
         surviving declaration gives it — the same one the host actually mints.
         """
         session = open_session(default_stdlib=False)
         declared = session.eval_entry(
-            f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
             "builtin trait Decodable[A]\n"
-            "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
+            "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
         )
         assert declared.ok, declared.diagnostics
 
         failed = session.eval_entry(
             'let stop: int = raise Abort(message = "stop")\n'
-            f"scope Ghost\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end Ghost"
+            f"scope Ghost\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end Ghost"
         )
         assert not failed.ok
 
-        call = session.eval_entry('exec("echo hi")')
+        call = session.eval_entry('shell("echo hi")')
 
         assert call.ok, call.diagnostics
         assert isinstance(call.value_type, RecordType)

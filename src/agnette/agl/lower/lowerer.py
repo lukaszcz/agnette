@@ -111,6 +111,7 @@ from agnette.agl.ir.nodes import (
     IrSessionOp,
     IrSessionOpen,
     IrSessionOpKind,
+    IrShell,
     IrTemplateText,
     IrTemplateValue,
     IrTry,
@@ -627,6 +628,7 @@ _BuiltinOp = BuiltinKind | BuiltinStaticKind | IrSessionOpKind
 #: identifies (see ``NON_RESERVED_BUILTIN_CALL_NAMES``).
 _BUILTIN_OPS: dict[str, _BuiltinOp] = {
     **BUILTIN_CALL_NAMES,
+    "shell": BuiltinKind.SHELL,
     **{op.value: op for op in IrSessionOpKind},
 }
 
@@ -3591,6 +3593,17 @@ class _Lowerer:
                     strict_json=operands.strict_json,
                 )
 
+            case BuiltinKind.SHELL:
+                env, cwd, timeout, sandbox = self._default_exec_operands(loc)
+                return IrShell(
+                    location=loc,
+                    command=operands.subject,
+                    env=env if operands.env is None else operands.env,
+                    cwd=cwd if operands.cwd is None else operands.cwd,
+                    timeout=timeout if operands.timeout is None else operands.timeout,
+                    sandbox=sandbox if operands.sandbox is None else operands.sandbox,
+                )
+
             case BuiltinKind.EXEC:
                 # The host-backed defaults are ordinary IR operands, so each
                 # call reads the current module binding.
@@ -4995,7 +5008,7 @@ class _Lowerer:
         sandbox when it opens.
         """
         match op:
-            case BuiltinKind.EXEC:
+            case BuiltinKind.EXEC | BuiltinKind.SHELL:
                 return operands.env is None or operands.timeout is None
             case BuiltinKind.ASK if operands.session is not None:
                 return operands.parse_error_retries is None
@@ -5097,7 +5110,7 @@ class _Lowerer:
     # ------------------------------------------------------------------
 
     def _default_exec_operands(self, loc: Location) -> tuple[IrExpr, IrExpr, IrExpr, IrExpr]:
-        """Build exec's ambient environment, cwd, timeout, and sandbox defaults."""
+        """Build the ambient ``exec``/``shell`` environment, cwd, timeout, and sandbox defaults."""
         env = self._default_environ_operand(loc)
         option_none = self._link.builtin_nominals.resolve_standard_member("Option", "None")
         cwd = IrMakeRecord(location=loc, nominal=option_none, fields=())

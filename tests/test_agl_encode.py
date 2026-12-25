@@ -440,7 +440,7 @@ def test_encode_bytes_are_preserved_across_agent_request_and_parameter_boundarie
         '"target-type": {"$case": "Some", "value": "text"}, '
         '"format-instructions": {"$case": "None"}, "json-schema": {"$case": "None"}, '
         '"attempt": 0, "previous-error": {"$case": "None"}, '
-        '"metadata": {"codec_name": "text", "strict_json": null, "structured_exec": false, '
+        '"metadata": {"codec_name": "text", "strict_json": null, '
         '"max_attempts": 1}, '
         '"sandbox": {"$case": "Sandbox", "memory": {"$case": "Default"}, '
         '"swap": {"$case": "Default"}, "settings": {"$case": "None"}, "patch": true}}'

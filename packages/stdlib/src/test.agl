@@ -2,7 +2,7 @@ import std/agent::Agent
 import std/array
 import std/env::Environ
 import std/errors::Exception
-import std/exec::{ExecResult, exec}
+import std/exec::{ShellResult, shell}
 import std/fun::ignore
 import std/option::Option
 import std/os
@@ -58,15 +58,15 @@ record ShellCall
 @doc("""
   Run the command in a real shell, faked or not, in its sandbox, and return its result.
 
-  A non-zero exit is part of the result; other failures raise `ExecError`, as those of `exec`
+  A non-zero exit is part of the result; other failures raise `ExecError`, as those of `shell`
   do. Raises `OutsideTestError` outside `agm test`.
 """)
-def ShellCall::run(self) -> ExecResult =
+def ShellCall::run(self) -> ShellResult =
   let timeout = self.timeout.map(fn(seconds) => "%{seconds}s")
   TestInternals::suspended(
     "shell",
     fn() =>
-      exec::[ExecResult](self.command, env = Environ(self.env), cwd = Some(self.cwd), timeout = timeout,
+      shell(self.command, env = Environ(self.env), cwd = Some(self.cwd), timeout = timeout,
         sandbox = self.sandbox))
 
 @doc("Raise `AssertionError` with `message` unless `condition` holds.")
@@ -110,9 +110,9 @@ scope TestInternals
     reply(call, append(log, call))
 
   @doc("Record a shell command and answer it with `reply`, given the command and its index.")
-  def call-shell(log: text, reply: (ShellCall, int) -> ExecResult, command: text,
+  def call-shell(log: text, reply: (ShellCall, int) -> ShellResult, command: text,
       cwd: Option[path], env: dict[text, text], timeout: Option[decimal],
-      sandbox: Option[Sandbox]) -> ExecResult =
+      sandbox: Option[Sandbox]) -> ShellResult =
     let directory = case cwd of
       | Some(value) =>
         if std/path::is-absolute(value) => value
@@ -128,7 +128,7 @@ scope TestInternals
     calls
 
   @doc("Fake the shell with `reply` and return the calls.")
-  def fake-shell(reply: (ShellCall, int) -> ExecResult) -> Calls[ShellCall] =
+  def fake-shell(reply: (ShellCall, int) -> ShellResult) -> Calls[ShellCall] =
     let calls = new-log::[ShellCall]()
     install("shell", call-shell(calls.log, reply, ?, ?, ?, ?, ?))
     calls
@@ -220,12 +220,12 @@ def script-agent(replies: array[text]) -> Calls[AgentCall] =
 @doc("""
   Answer every shell command with `handler` for the rest of the test, and return the calls.
 
-  Replaces any earlier shell fake. A result is treated as a real command's: its exit status,
-  output and timeout included. An exception `handler` raises is that of the command. While
-  `handler` runs, commands are real, and agents and HTTP are blocked. Raises
-  `OutsideTestError` outside `agm test`.
+  Replaces any earlier shell fake. A result is treated as a real command's, exit status and
+  output included. An exception `handler` raises is that of the command; raise `ExecError` with
+  `timed-out = true` to fake a timeout. While `handler` runs, commands are real, and agents and
+  HTTP are blocked. Raises `OutsideTestError` outside `agm test`.
 """)
-def fake-exec(handler: ShellCall -> ExecResult) -> Calls[ShellCall] =
+def fake-exec(handler: ShellCall -> ShellResult) -> Calls[ShellCall] =
   TestInternals::fake-shell(fn(call, _) => handler(call))
 
 @doc("""
@@ -235,7 +235,7 @@ def fake-exec(handler: ShellCall -> ExecResult) -> Calls[ShellCall] =
   Replaces any earlier shell fake. A command beyond the last result raises `AssertionError`.
   Raises `OutsideTestError` outside `agm test`.
 """)
-def script-exec(results: array[ExecResult]) -> Calls[ShellCall] =
+def script-exec(results: array[ShellResult]) -> Calls[ShellCall] =
   TestInternals::fake-shell(fn(_, index) => TestInternals::scripted(results, index))
 
 @doc("""

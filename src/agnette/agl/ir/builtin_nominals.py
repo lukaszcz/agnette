@@ -1,7 +1,7 @@
 """The host's source-selected built-in nominal and enum-member table.
 
-Every host-minted value (a raised built-in exception, a structured ``exec``
-``ExecResult``, an ``ask-request`` ``AgentRequest``, a nested ``Option`` member, ...) needs a
+Every host-minted value (a raised built-in exception, a ``shell``
+``ShellResult``, an ``ask-request`` ``AgentRequest``, a nested ``Option`` member, ...) needs a
 ``NominalId`` to stamp on the value it constructs. Rather than each minting
 site hardcoding ``NominalId(require_reserved_nominal_id("SomeType"))``, it
 reads the identity from this table, keyed by the type's bare declared name.

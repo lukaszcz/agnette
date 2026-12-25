@@ -1487,7 +1487,7 @@ class TestScopedBindingTypes:
         assert cast_type.scope_path == ("A",)
         assert r.node_types[r.resolved.program.body.items[1].node_id] == IntType()
 
-    def test_region_form_exec_result_type_resolves_a_bare_sibling_record(self) -> None:
+    def test_region_form_shell_result_type_resolves_a_bare_sibling_record(self) -> None:
         r = resolve_and_check_repl_entry(
             "scope A\n"
             "  record Out\n"
@@ -1586,7 +1586,7 @@ class TestQualifiedGenericFunctionBuiltinCollisions:
         )
 
 
-_EXEC_RESULT_FIELDS = "  stdout: text\n  exit-code: int\n  stderr: text\n  timed-out: bool\n"
+_EXEC_RESULT_FIELDS = "  stdout: text\n  exit-code: int\n  stderr: text\n"
 
 
 class TestScopedBuiltinTypes:
@@ -1600,13 +1600,13 @@ class TestScopedBuiltinTypes:
         as part of its nominal identity, the same path-keyed identity every
         other scoped type already has."""
         r = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end A\n"
-            "def use(value: A::ExecResult) -> int = value.exit-code\n"
-            'use(A::ExecResult(stdout = "a", exit-code = 1, stderr = "", timed-out = false))\n',
+            f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n"
+            "def use(value: A::ShellResult) -> int = value.exit-code\n"
+            'use(A::ShellResult(stdout = "a", exit-code = 1, stderr = ""))\n',
             default_stdlib=False,
         )
         assert r.resolved.program is not None
-        handle = r.type_env.get_type("A::ExecResult")
+        handle = r.type_env.get_type("A::ShellResult")
         assert isinstance(handle, RecordType)
         assert handle.scope_path == ("A",)
 
@@ -1726,9 +1726,9 @@ class TestScopedBuiltinTypes:
         receiver resolves to the canonical nominal regardless of where the
         method itself is spelled."""
         checked = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end A\n"
-            "def A::ExecResult::describe(self) -> text = self.stdout\n"
-            'A::ExecResult(stdout = "a", exit-code = 1, stderr = "", timed-out = false)'
+            f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n"
+            "def A::ShellResult::describe(self) -> text = self.stdout\n"
+            'A::ShellResult(stdout = "a", exit-code = 1, stderr = "")'
             ".describe()",
             default_stdlib=False,
         )
@@ -1742,10 +1742,10 @@ class TestScopedBuiltinTypes:
         that declares its ``builtin`` receiver."""
         checked = resolve_and_check_repl_entry(
             "scope A\n"
-            f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
-            "def ExecResult::describe(self) -> text = self.stdout\n"
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
+            "def ShellResult::describe(self) -> text = self.stdout\n"
             "end A\n"
-            'A::ExecResult(stdout = "a", exit-code = 1, stderr = "", timed-out = false)'
+            'A::ShellResult(stdout = "a", exit-code = 1, stderr = "")'
             ".describe()",
             default_stdlib=False,
         )
@@ -1782,8 +1782,8 @@ class TestScopedBuiltinTypes:
     def test_scoped_builtin_record_shape_mismatch_rejected(self) -> None:
         """A scoped ``builtin`` declaration must still match the canonical shape."""
         reject_at(
-            "scope A\n  builtin\n  record ExecResult\n    x: int\nend A\n\n()",
-            "builtin\n  record ExecResult\n    x: int",
+            "scope A\n  builtin\n  record ShellResult\n    x: int\nend A\n\n()",
+            "builtin\n  record ShellResult\n    x: int",
             default_stdlib=False,
         )
 
@@ -1794,8 +1794,8 @@ class TestScopedBuiltinTypes:
         crashing — a bug independent of scope regions, fixed alongside the
         scoped case."""
         reject_at(
-            "builtin record ExecResult[T]\n  x: T\n\n()",
-            "builtin record ExecResult[T]\n  x: T",
+            "builtin record ShellResult[T]\n  x: T\n\n()",
+            "builtin record ShellResult[T]\n  x: T",
             default_stdlib=False,
         )
 
@@ -1804,8 +1804,8 @@ class TestScopedBuiltinTypes:
         invalid shape, not crash re-homing a handle to a bare ``TypeDef`` that
         never gets registered under its scoped key."""
         reject_at(
-            "scope A\n  builtin record ExecResult[T]\n    x: T\nend A\n\n()",
-            "builtin record ExecResult[T]\n    x: T",
+            "scope A\n  builtin record ShellResult[T]\n    x: T\nend A\n\n()",
+            "builtin record ShellResult[T]\n    x: T",
             default_stdlib=False,
         )
 
@@ -1929,7 +1929,8 @@ class TestScopedBuiltinTypes:
         carries that region's scope path and must validate against the
         canonical (path-``()``) signature once re-rooted."""
         r = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin trait Decodable[A]\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+            "scope A\nbuiltin trait Decodable[A]\n"
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
             "builtin def exec[T]{Decodable[T]}("
             "@arg-pos @shell-command command: text) -> T\nend A\n()\n",
             default_stdlib=False,
@@ -1938,12 +1939,12 @@ class TestScopedBuiltinTypes:
 
     def test_exec_value_uses_the_scoped_live_contract(self) -> None:
         result = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end A\n"
-            "let run: text -> A::ExecResult = exec\n"
+            f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n"
+            "let run: text -> A::ShellResult = exec\n"
             "run\n"
         )
         value = result.resolved.program.body.items[-1]
-        contract = result.type_env.type_table.builtin_declaration("ExecResult")
+        contract = result.type_env.type_table.builtin_declaration("ShellResult")
         assert contract is not None
         assert result.node_types[value.node_id] == FunctionType((TextType(),), contract.handle())
 
@@ -2041,8 +2042,8 @@ class TestBuiltinDeclarationUniqueness:
 
     def test_same_builtin_type_at_distinct_scoped_names_is_accepted(self) -> None:
         r = resolve_and_check_repl_entry(
-            f"scope A\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end A\n"
-            f"scope B\nbuiltin record ExecResult\n{_EXEC_RESULT_FIELDS}end B\n"
+            f"scope A\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end A\n"
+            f"scope B\nbuiltin record ShellResult\n{_EXEC_RESULT_FIELDS}end B\n"
             "()\n",
             default_stdlib=False,
         )
@@ -2060,7 +2061,7 @@ class TestBuiltinDeclarationUniqueness:
         assert r.resolved.program is not None
 
     def test_same_scoped_builtin_declaration_is_rejected(self) -> None:
-        declaration = f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}"
+        declaration = f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}"
         reject_at(
             f"scope A\n{declaration}end A\nscope A\n{declaration}end A\n()\n",
             declaration.rstrip("\n"),
@@ -2081,18 +2082,18 @@ class TestBuiltinTypeModuleIdentity:
     """
 
     def test_root_builtin_record_carries_the_entry_modules_own_identity(self) -> None:
-        """An entry-module ``builtin record ExecResult`` is not std/prelude's.
+        """An entry-module ``builtin record ShellResult`` is not std/prelude's.
 
         Written with no standard library loaded because ``std/prelude`` already
         declares this root name. The entry module's declaration is therefore
-        the only root ``ExecResult`` in scope here.
+        the only root ``ShellResult`` in scope here.
         """
         from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID
 
         checked = resolve_and_check_repl_entry(
-            f"builtin record ExecResult\n{_EXEC_RESULT_FIELDS}()", default_stdlib=False
+            f"builtin record ShellResult\n{_EXEC_RESULT_FIELDS}()", default_stdlib=False
         )
-        handle = checked.type_env.get_type("ExecResult")
+        handle = checked.type_env.get_type("ShellResult")
         assert isinstance(handle, RecordType)
         assert handle.module_id == ENTRY_ID
         assert handle.module_id != STD_PRELUDE_ID
@@ -2122,12 +2123,12 @@ class TestBuiltinTypeModuleIdentity:
     def test_shipped_stdlib_builtin_record_type_spells_bare_in_diagnostics(self) -> None:
         """A type-mismatch diagnostic spells a built-in record type bare.
 
-        ``ExecResult``'s canonical (seeded) identity carries the shipped
+        ``ShellResult``'s canonical (seeded) identity carries the shipped
         standard library's own module (``std/prelude``); the message must still
         read the bare name a program never declared anything of its own for,
-        not ``std/prelude::ExecResult``.
+        not ``std/prelude::ShellResult``.
         """
-        reject_at('let r: ExecResult = exec("ls")\nlet n: int = r\nn', "let n: int = r")
+        reject_at('let r: ShellResult = exec("ls")\nlet n: int = r\nn', "let n: int = r")
 
     def test_shipped_stdlib_builtin_exception_type_spells_bare_in_diagnostics(self) -> None:
         """A type-mismatch diagnostic spells a built-in exception type bare."""
@@ -2306,9 +2307,9 @@ class TestBuiltinPreludeTypes:
         assert "Abort" in BUILTIN_EXCEPTION_NAMES
         assert "AgentParseError" in BUILTIN_EXCEPTION_NAMES
 
-    def test_prelude_types_exec_result(self) -> None:
-        assert "ExecResult" in BUILTIN_PRELUDE_TYPES
-        er = BUILTIN_PRELUDE_TYPES["ExecResult"]
+    def test_prelude_types_shell_result(self) -> None:
+        assert "ShellResult" in BUILTIN_PRELUDE_TYPES
+        er = BUILTIN_PRELUDE_TYPES["ShellResult"]
         assert isinstance(er, RecordType)
 
     def test_prelude_types_agent(self) -> None:
@@ -3241,16 +3242,6 @@ class TestExec:
 
     def test_exec_strict_json_without_json_raises(self) -> None:
         reject_at('let x: text = exec("ls", strict-json = true)\nx', "strict-json = true")
-
-    def test_exec_structured_parse_option_diagnostic_targets_the_argument(self) -> None:
-        # A structured exec rejects parse-shaping options, underlining the
-        # offending argument rather than the whole call.
-        src = 'let r: ExecResult = exec("ls", format = "text")\nr'
-        err = reject_type(src)
-        assert err.span is not None
-        fragment = src[err.span.start_offset : err.span.end_offset]
-        assert "format" in fragment
-        assert "exec" not in fragment
 
     def test_exec_format_non_string_raises(self) -> None:
         reject_at('let n: int = exec("ls", format = 42)\nn', "format = 42")
@@ -9052,7 +9043,9 @@ class TestTypeDeclarations:
 
     def test_builtin_type_name_shadow_raises(self) -> None:
         # A non-builtin record may not shadow a builtin prelude type name.
-        reject_at("record ExecResult\n  x: int\nExecResult(x = 1)", "record ExecResult\n  x: int")
+        reject_at(
+            "record ShellResult\n  x: int\nShellResult(x = 1)", "record ShellResult\n  x: int"
+        )
 
     def test_enum_variant_field_duplicate_raises(self) -> None:
         reject_at("enum E\n  | A(x: int, x: text)\nA(x = 1)", "x: text")
@@ -9116,13 +9109,13 @@ class TestFieldAnnotationTypes:
 
     def test_record_field_of_builtin_record_type(self) -> None:
         r = resolve_and_check_repl_entry(
-            "record Wrapper\n  result: ExecResult\n"
-            'let x = exec::[ExecResult]("ls")\nWrapper(result = x)'
+            "record Wrapper\n  result: ShellResult\n"
+            'let x = exec::[ShellResult]("ls")\nWrapper(result = x)'
         )
         fields = _constructed_record_fields(r, r.resolved.program.body.items[2].node_id)
         result_field = fields["result"]
         assert isinstance(result_field, RecordType)
-        assert result_field.name == "ExecResult"
+        assert result_field.name == "ShellResult"
 
 
 # ---------------------------------------------------------------------------
@@ -9191,7 +9184,7 @@ class TestParseErrorRetries:
 
 
 # ---------------------------------------------------------------------------
-# Builtin identity for the host-contract nominals other than ``ExecResult``:
+# Builtin identity for the host-contract nominals other than ``ShellResult``:
 # ``Agent`` (the agent an ``ask``/``ask-request`` dispatches to, supplied as
 # the ``agent`` argument or as the receiver), ``AgentRequest``
 # (``ask-request``'s result), the host-raised built-in exceptions carrying an
@@ -10349,23 +10342,25 @@ class TestExecSandbox:
 # ---------------------------------------------------------------------------
 
 
-class TestExecStructured:
+class TestExecAndShellTargets:
     def test_exec_no_annotation_targets_text(self) -> None:
         r = resolve_and_check_repl_entry('exec("ls")')
         assert decodable_targets(r)[_sole_evidence_node_id(r)] == TextType()
 
-    def test_exec_exec_result_annotation_targets_exec_result(self) -> None:
-        r = resolve_and_check_repl_entry('let x: ExecResult = exec("ls")\nx')
-        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ExecResult")
+    def test_exec_shell_result_annotation_targets_shell_result(self) -> None:
+        r = resolve_and_check_repl_entry('let x: ShellResult = exec("ls")\nx')
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == _expected_type(r, "ShellResult")
 
-    def test_exec_structured_format_rejected(self) -> None:
-        reject_at('exec::[ExecResult]("ls", format = "json")', 'format = "json"')
+    def test_shell_returns_a_shell_result(self) -> None:
+        r = resolve_and_check_repl_entry('shell("ls")')
+        body = r.resolved.program.body.items[-1]
+        assert r.node_types[body.node_id] == _expected_type(r, "ShellResult")
 
-    def test_exec_structured_strict_json_rejected(self) -> None:
-        reject_at('exec::[ExecResult]("ls", strict-json = true)', "strict-json = true")
+    def test_shell_takes_no_type_argument(self) -> None:
+        reject_at('shell::[int]("ls")', 'shell::[int]("ls")')
 
-    def test_exec_structured_parse_error_retries_rejected(self) -> None:
-        reject_at('exec::[ExecResult]("ls", parse-error-retries = 0)', "parse-error-retries = 0")
+    def test_exec_result_is_not_a_type(self) -> None:
+        reject_at('let r: ExecResult = exec("ls")\nr', "ExecResult")
 
 
 # ---------------------------------------------------------------------------

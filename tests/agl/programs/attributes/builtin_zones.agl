@@ -20,5 +20,5 @@ program def main(pretty: bool) -> unit =
   print(count + 1)
 
   let timeout = Some("5s")
-  let listing = exec("echo hi", timeout)
+  let listing = shell("echo hi", timeout = timeout)
   print listing.stdout

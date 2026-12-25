@@ -2711,7 +2711,6 @@ class TestIrExecValidation:
 
         contract = TextContractRequest(
             target_type_label="text",
-            structured_exec=False,
         )
         ops = output_operands(contract, LOC)
         node = IrExec(
@@ -2761,7 +2760,6 @@ class TestIrExecValidation:
             json_schema="{}",
             decode=RefDecode("A"),
             target_type_label="A",
-            structured_exec=False,
             format_instructions="",
             defs=(("A", RefDecode("A")),),
         )
@@ -2793,7 +2791,6 @@ class TestIrExecValidation:
             json_schema="{}",
             decode=RefDecode("A"),
             target_type_label="A",
-            structured_exec=False,
             format_instructions="",
             defs=(
                 ("A", ScalarDecode(ScalarKind.INT)),

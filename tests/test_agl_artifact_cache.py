@@ -155,18 +155,17 @@ def test_imported_exec_inference_follows_the_current_builtin_override(
     restart: bool,
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    (tmp_path / "lib.agl").write_text('def greet() = exec("printf hello")\n')
+    (tmp_path / "lib.agl").write_text('def greet() = shell("printf hello")\n')
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     roots = agl_roots(tmp_path)
     entry_import = "import lib::*\n"
     body = "print(greet().stdout)\n"
     override = (
         "scope Custom\n"
-        "  builtin record ExecResult\n"
+        "  builtin record ShellResult\n"
         "    stdout: text\n"
         "    exit-code: int\n"
         "    stderr: text\n"
-        "    timed-out: bool\n"
         "end Custom\n"
     )
     artifact_cache.clear_retained_artifacts()
@@ -1238,7 +1237,7 @@ def test_an_entry_declaring_a_builtin_type_is_among_its_libraries_sources(
         shared_libraries,
         "import util::*\n"
         "\n"
-        "scope Custom\n  builtin record ExecResult\n    stdout: text\nend Custom\n\n()",
+        "scope Custom\n  builtin record ShellResult\n    stdout: text\nend Custom\n\n()",
     )
 
     entry = overriding.modules[overriding.entry_id]

@@ -463,7 +463,7 @@ level under a deeper body."
   (should (= (agl-ind--indent-of "record Point\nx: int\n" 2) 2))
   (should (= (agl-ind--indent-of "record Box[T]\nvalue: T\n" 2) 2))
   (should (= (agl-ind--indent-of "exception Boom extends Exception\nreason: text\n" 2) 2))
-  (should (= (agl-ind--indent-of "builtin record ExecResult\ncode: int\n" 2) 2))
+  (should (= (agl-ind--indent-of "builtin record ShellResult\ncode: int\n" 2) 2))
   (should (= (agl-ind--indent-of "enum Option[T] =\n| None\n" 2) 2)))
 
 ;; --- Bracket continuation ---

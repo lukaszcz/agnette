@@ -593,19 +593,19 @@ def test_builtin_header_has_standalone_program_signature_parity(tmp_path: Path) 
 # ---------------------------------------------------------------------------
 
 
-def test_std_exec_execresult_reports_std_exec_as_its_owning_module(tmp_path: Path) -> None:
-    """In a normal program, the standard library's own ``ExecResult`` is owned by ``std/exec``.
+def test_std_exec_shell_result_reports_std_exec_as_its_owning_module(tmp_path: Path) -> None:
+    """In a normal program, the standard library's own ``ShellResult`` is owned by ``std/exec``.
 
     A ``builtin`` declaration belongs to the module that declares it, like
     any other declaration — no re-homing onto a shared sentinel. Loading the
     real standard library (the default) and reading its own checked module
-    directly shows ``ExecResult`` resolves to a handle owned by
+    directly shows ``ShellResult`` resolves to a handle owned by
     ``std/exec`` itself, not the entry module or any placeholder.
     """
     std_exec_id = ModuleId.from_path("std/exec")
     cg = check_agl_program(tmp_path, {"entry": "()"})
     std_exec = cg.modules[std_exec_id]
-    handle = std_exec.type_env.get_type("ExecResult")
+    handle = std_exec.type_env.get_type("ShellResult")
     assert isinstance(handle, RecordType)
     assert handle.module_id == std_exec_id
 
@@ -2393,7 +2393,7 @@ def test_open_imported_enum_variant_unqualified_bare(tmp_path: Path) -> None:
     "mylib",
     [
         'def boom() -> ::Abort = raise Abort(message = "oops")',
-        'record Wrapper\n  c: ::ExecResult\ndef mk() -> Wrapper = Wrapper(c = exec("echo hi"))',
+        'record Wrapper\n  c: ::ShellResult\ndef mk() -> Wrapper = Wrapper(c = exec("echo hi"))',
     ],
 )
 def test_anchored_builtin_type_is_not_a_member_of_the_module(tmp_path: Path, mylib: str) -> None:
@@ -2979,8 +2979,8 @@ def test_builtin_shadowing_type_raises_type_error(tmp_path: Path) -> None:
     modules = {
         "entry": ("import mylib\n()"),
         "mylib": (
-            # ExecResult shadows a built-in prelude type name.
-            "record ExecResult\n  x: int"
+            # ShellResult shadows a built-in prelude type name.
+            "record ShellResult\n  x: int"
         ),
     }
     with pytest.raises(_AglTypeError) as raised:

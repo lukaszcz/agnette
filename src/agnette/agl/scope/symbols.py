@@ -191,6 +191,8 @@ class BuiltinKind(enum.Enum):
         ``render(expr)`` — renders a value to ``text``.
     ``EXEC``
         ``exec(command, ...)`` — shell execution; yields a context-typed value.
+    ``SHELL``
+        ``shell(command, ...)`` — shell execution; yields a ``ShellResult`` record.
     ``ASK``
         ``ask(prompt, ...)`` — invokes an agent; yields a context-typed value.
     ``ASK_REQUEST``
@@ -212,7 +214,7 @@ class BuiltinKind(enum.Enum):
         ``std/value::try-parse[T](value)`` — ``parse`` wrapped in a
         ``Result[T, ValueParseError]``.
 
-    ``PARSE``/``TRY_PARSE`` are classified only via
+    ``SHELL``/``PARSE``/``TRY_PARSE`` are classified only via
     :data:`NON_RESERVED_BUILTIN_CALL_NAMES` (see :func:`builtin_call_kind`):
     unlike every other member here, their bare spelling is an ordinary,
     shadowable name, so a standard-library module (``std/json``, ``std/toml``)
@@ -222,6 +224,7 @@ class BuiltinKind(enum.Enum):
     PRINT = "PRINT"
     RENDER = "RENDER"
     EXEC = "EXEC"
+    SHELL = "SHELL"
     ASK = "ASK"
     ASK_REQUEST = "ASK_REQUEST"
     COPY = "COPY"
@@ -267,6 +270,7 @@ BUILTIN_CALL_NAMES: dict[str, BuiltinKind] = {
 # normally instead of being hijacked. Use :func:`builtin_call_kind` to look up
 # either map once a name's ``builtin def`` status is already established.
 NON_RESERVED_BUILTIN_CALL_NAMES: dict[str, BuiltinKind] = {
+    "shell": BuiltinKind.SHELL,
     "parse": BuiltinKind.PARSE,
     "try-parse": BuiltinKind.TRY_PARSE,
 }

@@ -1006,6 +1006,17 @@ def _ask_signature(name: str) -> FunctionSignature:
     )
 
 
+def _shell_command_params() -> tuple[ParamSpec, ...]:
+    """The parameters ``shell`` declares and ``exec`` leads with: the command and how to run it."""
+    return (
+        _command_param("command"),
+        _option_param("env", RecordType(name="Environ")),
+        _option_param("cwd", OPTION_TEXT_TYPE),
+        _option_param("timeout", OPTION_TEXT_TYPE),
+        _option_param("sandbox", standard_option_type(BUILTIN_PRELUDE_TYPES["Sandbox"])),
+    )
+
+
 def _builtin_function_signature(
     name: str,
     *,
@@ -1101,17 +1112,16 @@ def _builtin_function_signature(
             return FunctionSignature(params=(), result=TextType())
         case "ask" | "ask-request":
             return _ask_signature(name)
+        case "shell":
+            return FunctionSignature(
+                params=_shell_command_params(),
+                result=BUILTIN_PRELUDE_TYPES["ShellResult"],
+            )
         case _:
             # ``exec``: declaration checking admits only builtin call names.
             return FunctionSignature(
                 params=(
-                    _command_param("command"),
-                    _option_param("env", RecordType(name="Environ")),
-                    _option_param("cwd", OPTION_TEXT_TYPE),
-                    _option_param("timeout", OPTION_TEXT_TYPE),
-                    _option_param(
-                        "sandbox", standard_option_type(BUILTIN_PRELUDE_TYPES["Sandbox"])
-                    ),
+                    *_shell_command_params(),
                     _option_param("format", TextType()),
                     _option_param("strict-json", BoolType()),
                     _option_param("parse-error-retries", IntType()),
@@ -1171,16 +1181,9 @@ def _builtin_function_signature_alternates(
                 constraints=_DECODABLE_T,
             ),
         )
-    if name == "exec":
-        return (
-            expected,
-            FunctionSignature(
-                params=(_command_param("command"),),
-                result=TypeVarType("T"),
-                type_params=("T",),
-                constraints=_DECODABLE_T,
-            ),
-        )
+    if name in ("exec", "shell"):
+        # Some scoped fixtures declare the command alone.
+        return (expected, replace(expected, params=expected.params[:1]))
     if name == "render":
         return (
             expected,
@@ -4406,6 +4409,8 @@ class _Checker:
                     return self._builtins.check_session_default(node)
                 case BuiltinKind.EXEC:
                     return self._builtins.check_exec(node, expected=expected)
+                case BuiltinKind.SHELL:
+                    return self._builtins.check_shell(node)
                 case BuiltinKind.PARSE:
                     return self._builtins.check_parse(node, expected=expected)
                 case BuiltinKind.TRY_PARSE:

@@ -530,7 +530,7 @@ def writes() -> unit =
   os::edit("note")
   env::environ.vars["VISUAL"] := "echo to-stderr >&2; printf 'bad:\\\\377\\\\n'; : "
   os::edit("note")
-  print exec("echo from-exec").stdout
+  print shell("echo from-exec").stdout
   ps::wait(ps::fork(shout))
 """
 
@@ -577,7 +577,7 @@ def forgets() -> unit =
 def test_each_test_starts_from_fresh_state(tmp_path: Path) -> None:
     body = """  count := count + 1
   assert-eq(count, 1)
-  assert-eq(exec("ls -A . \\"$TMPDIR\\" | grep -v : | grep . || true").stdout, "")
+  assert-eq(shell("ls -A . \\"$TMPDIR\\" | grep -v : | grep . || true").stdout, "")
   assert-eq(env::environ.vars["TMPDIR"], "%{os::temp-dir()}")
   let _ = exec("touch mine \\"$TMPDIR/mine\\"")
   print os::cwd()
@@ -707,7 +707,7 @@ def {name}() -> unit =
 """
     check = """@test
 def check() -> unit =
-  print exec("cat \\"$ORDER\\"").stdout
+  print shell("cat \\"$ORDER\\"").stdout
 """
     source = "\n".join([case.format(name=name) for name in ("c", "a", "b")] + [check])
 

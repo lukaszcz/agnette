@@ -26,7 +26,7 @@ program def main(mode: text) -> unit =
   print(render(copied.value))
   if
     | mode == "exec" =>
-        let result: ExecResult = exec("echo hi")
+        let result: ShellResult = shell("echo hi")
         print(result.stdout)
     | mode == "ask" =>
         let reviewer: Agent = AgentCommand("reviewer")

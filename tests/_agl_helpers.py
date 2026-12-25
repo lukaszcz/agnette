@@ -229,7 +229,6 @@ def json_contract_request(format_instructions: str) -> JsonContractRequest:
         json_schema="{}",
         decode=ScalarDecode(ScalarKind.INT),
         target_type_label="int",
-        structured_exec=False,
         format_instructions=format_instructions,
     )
 

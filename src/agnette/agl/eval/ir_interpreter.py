@@ -109,6 +109,7 @@ from agnette.agl.ir.nodes import (
     IrSessionDefault,
     IrSessionOp,
     IrSessionOpen,
+    IrShell,
     IrTemplateText,
     IrTemplateValue,
     IrTry,
@@ -2060,6 +2061,9 @@ class IrInterpreter:
 
                 case IrExec():
                     return self._effects.eval_ir_exec(node)
+
+                case IrShell():
+                    return self._effects.eval_ir_shell(node)
 
                 case IrBuiltinLoad(key=key):
                     try:

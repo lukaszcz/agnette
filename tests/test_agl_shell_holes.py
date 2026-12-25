@@ -190,3 +190,16 @@ def test_shell_command_accepts_an_alias_of_text() -> None:
     source = "def f(@shell-command command: path) -> unit = ()\n"
 
     assert _hole_warnings(source) == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'shell("echo %{value}")',
+        "shell $ echo %{value}",
+    ],
+)
+def test_shell_commands_are_checked(call: str) -> None:
+    source = f'program def main(value: text = "v") -> unit =\n  let r = {call}\n  ()\n'
+
+    assert _hole_warnings(source) == [(2, "unquoted-exec-hole")]

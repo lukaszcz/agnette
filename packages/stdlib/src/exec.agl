@@ -8,14 +8,14 @@ import std/sandbox::Sandbox
 import std/text::{join, ++}
 import std/value::Decodable
 
+@doc("The captured streams and exit status of a command run by `shell`.")
 builtin
-record ExecResult
+record ShellResult
   stdout: text
   exit-code: int
   stderr: text
-  timed-out: bool
 
-# `stdout`/`stderr` have trailing newlines stripped (unlike `ExecResult`) and
+# `stdout`/`stderr` have trailing newlines stripped (unlike `ShellResult`) and
 # are "" for a stream that was captured but is not valid UTF-8; the message
 # names the stream and the offending byte offset.
 builtin
@@ -27,15 +27,14 @@ exception ExecError extends Exception
   timed-out: bool
 
 @doc("""
-  Run a shell command and return its output.
+  Run a shell command and return its output as a `T`.
 
-  `T` defaults to `text`. At `ExecResult` the call returns the captured output and exit status,
-  and at `unit` nothing. For any other `T`, stdout is parsed into it, shaped by `format`,
-  `strict-json` and `parse-error-retries`; those options apply only to a parsed target.
+  `T` defaults to `text`; at `unit` the output is discarded. For any other `T`, stdout is parsed
+  into it, shaped by `format`, `strict-json` and `parse-error-retries`.
 
-  A non-zero exit status raises `ExecError`, except at `ExecResult`. Also raises `ExecError` on
-  spawn or sandbox preparation failure, timeout, or invalid UTF-8 output; raises `TypeError` for
-  an invalid timeout.
+  A non-zero exit status raises `ExecError`; use `shell` to receive it as data. Also raises
+  `ExecError` on spawn or sandbox preparation failure, timeout, or invalid UTF-8 output; raises
+  `TypeError` for an invalid timeout.
 """)
 builtin def exec[T]{Decodable[T]}(
   @arg-pos @shell-command command: text,
@@ -47,6 +46,21 @@ builtin def exec[T]{Decodable[T]}(
   @arg-named strict-json: bool = false,
   @arg-named parse-error-retries: int = 0,
 ) -> T
+
+@doc("""
+  Run a shell command and return its captured output and exit status, as they are.
+
+  A non-zero exit status is part of the result. Raises `ExecError` on spawn or sandbox
+  preparation failure, timeout, or invalid UTF-8 output; raises `TypeError` for an invalid
+  timeout.
+""")
+builtin def shell(
+  @arg-pos @shell-command command: text,
+  @arg-named env: Environ = std/env::environ,
+  @arg-named cwd: Option[path] = None,
+  @arg-named timeout: Option[text] = std/config::timeout,
+  @arg-named sandbox: Option[Sandbox] = None,
+) -> ShellResult
 
 @shell-quoted
 @doc("Quote text as one literal POSIX shell word: single-quoted, each `'` written as `'\\''`.")

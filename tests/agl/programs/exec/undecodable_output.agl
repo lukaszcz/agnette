@@ -6,7 +6,7 @@ program def main(mode: int) -> unit =
   case mode of
     | 1 =>
         try
-          let res: ExecResult = exec "cat output"
+          let res = shell "cat output"
           print res.stdout
         catch ExecError as e =>
           print "caught structured"

@@ -420,11 +420,10 @@ def test_entry_builtin_declarations_separate_library_cache_contexts(
             assert session.open() == ()
         declared = sessions[0].eval_entry(
             "scope Custom\n"
-            "  builtin record ExecResult\n"
+            "  builtin record ShellResult\n"
             "    stdout: text\n"
             "    exit-code: int\n"
             "    stderr: text\n"
-            "    timed-out: bool\n"
             "end Custom\n"
         )
         assert declared.ok, declared.diagnostics
@@ -464,48 +463,28 @@ def _descriptors_named(program: ExecutableProgram, label: str) -> list[TypeDescr
     return [d for d in program.type_descriptors.values() if d.label == label]
 
 
-_STD_EXEC_RESULT_JSON = (
-    '"{\\"stdout\\": \\"o\\", \\"exit-code\\": 0, \\"stderr\\": \\"\\", \\"timed-out\\": false}"'
-)
+_STD_EXEC_RESULT_JSON = '"{\\"stdout\\": \\"o\\", \\"exit-code\\": 0, \\"stderr\\": \\"\\"}"'
 _CUSTOM_EXEC_RESULT = (
-    "scope Custom\n  builtin record ExecResult\n    stdout: text\n    exit-code: int\n"
-    "    stderr: text\n    timed-out: bool\nend Custom\n"
+    "scope Custom\n  builtin record ShellResult\n    stdout: text\n    exit-code: int\n"
+    "    stderr: text\nend Custom\n"
 )
 
 
 @pytest.mark.parametrize("override_first", [False, True])
-def test_structured_exec_follows_the_current_contract_exec_result(
+def test_shell_follows_the_current_contract_shell_result(
     tmp_path: Path, override_first: bool
 ) -> None:
-    """A descriptor of the standard ``ExecResult`` is reused across an override of the program's
-    contract ``ExecResult``; ``exec`` is structured only where its target is the contract type."""
+    """A descriptor of the standard ``ShellResult`` is reused across an override of the program's
+    contract ``ShellResult``."""
     session = ReplSession(cwd=tmp_path)
     assert session.open() == ()
     try:
-        entries = [f"let a = {_STD_EXEC_RESULT_JSON} as ExecResult", _CUSTOM_EXEC_RESULT]
+        entries = [f"let a = {_STD_EXEC_RESULT_JSON} as ShellResult", _CUSTOM_EXEC_RESULT]
         for entry in reversed(entries) if override_first else entries:
             assert session.eval_entry(entry).ok
-        assert session.eval_entry(f"let b = {_STD_EXEC_RESULT_JSON} as ExecResult").ok
-        structured = session.eval_entry('let c = exec("echo hi")')
-        assert structured.ok and isinstance(structured.value, RecordValue)
-        assert structured.value.fields["stdout"] == TextValue("hi\n")
-        parsed = session.eval_entry('let d: ExecResult = exec("echo hi")')
-        assert not parsed.ok and parsed.error is not None
-        assert parsed.error.type_name == "ExecError"
-    finally:
-        session.close()
-
-
-def test_a_function_compiled_before_an_exec_result_override_takes_the_parsed_form(
-    tmp_path: Path,
-) -> None:
-    session = ReplSession(cwd=tmp_path)
-    assert session.open() == ()
-    try:
-        assert session.eval_entry('def f() -> ExecResult = exec("echo hi")').ok
-        assert session.eval_entry(_CUSTOM_EXEC_RESULT).ok
-        result = session.eval_entry("let r = f()")
-        assert not result.ok and result.error is not None
-        assert result.error.type_name == "ExecError"
+        assert session.eval_entry(f"let b = {_STD_EXEC_RESULT_JSON} as ShellResult").ok
+        result = session.eval_entry('let c = shell("echo hi")')
+        assert result.ok and isinstance(result.value, RecordValue)
+        assert result.value.fields["stdout"] == TextValue("hi\n")
     finally:
         session.close()

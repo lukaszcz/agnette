@@ -298,7 +298,7 @@ def test_typecheck_diagnoses_duplicate_binders_that_could_have_been_variants(
         ("enum Flag\n  | value(data: int)\n", "value"),
         ("record Token\n  value: int\n", "Token"),
         ("", "Retry"),
-        ("", "ExecResult"),
+        ("", "ShellResult"),
     ),
 )
 @pytest.mark.parametrize("order", ("{n}, _ as {n}", "_ as {n}, {n}"))

@@ -233,7 +233,6 @@ def _parse_typed(
         ),
         decode=decode_plan.root,
         target_type_label=repr(typ),
-        structured_exec=False,
         format_instructions="",
         defs=decode_plan.defs,
     )
@@ -3435,7 +3434,7 @@ class TestTextParse:
     def test_text_parse_returns_the_raw_text(self) -> None:
         result = parse_contract_output(
             "raw output",
-            TextContractRequest(target_type_label="text", structured_exec=False),
+            TextContractRequest(target_type_label="text"),
             effective_strict=False,
             source=OutputSource.COMMAND,
         )

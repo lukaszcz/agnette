@@ -8,7 +8,7 @@ Coverage:
 - repr / kind: how every type spells itself and the kind tag it carries.
 - is_assignable: exact-only for both types (positive + negative).
 - eq_comparable: False for unit/function; unchanged for scalars.
-- TypeEnvironment: prelude types (ExecResult, Agent) and RecursionError
+- TypeEnvironment: prelude types (ShellResult, Agent) and RecursionError
   exception registered in every fresh env.
 - seed_from: does not duplicate/clobber prelude types, but carries a
   program's own ``builtin`` declaration of one forward across entries.
@@ -631,21 +631,20 @@ class TestComparableTypes:
 
 
 class TestTypeEnvironmentPrelude:
-    def test_exec_result_resolves(self) -> None:
+    def test_shell_result_resolves(self) -> None:
         env = TypeEnvironment()
-        t = env.get_type("ExecResult")
+        t = env.get_type("ShellResult")
         assert isinstance(t, RecordType)
-        assert t.name == "ExecResult"
+        assert t.name == "ShellResult"
 
-    def test_exec_result_fields(self) -> None:
+    def test_shell_result_fields(self) -> None:
         env = TypeEnvironment()
-        t = env.get_type("ExecResult")
+        t = env.get_type("ShellResult")
         assert isinstance(t, RecordType)
         fields = env.type_table.record_fields(t)
         assert fields["stdout"] == TextType()
         assert fields["exit-code"] == IntType()
         assert fields["stderr"] == TextType()
-        assert fields["timed-out"] == BoolType()
 
     def test_agent_resolves(self) -> None:
         env = TypeEnvironment()
@@ -680,7 +679,7 @@ class TestSeedFrom:
         target = TypeEnvironment()
         target.seed_from(source)
         # Prelude types are still available.
-        assert isinstance(target.get_type("ExecResult"), RecordType)
+        assert isinstance(target.get_type("ShellResult"), RecordType)
         assert isinstance(target.get_type("Agent"), EnumType)
 
     def test_seed_carries_forward_a_programs_own_prelude_declaration(self) -> None:
@@ -690,20 +689,17 @@ class TestSeedFrom:
         session.open()
         try:
             declared = session.eval_entry(
-                "builtin record ExecResult\n  stdout: text\n  exit-code: int\n"
-                "  stderr: text\n  timed-out: bool\n"
+                "builtin record ShellResult\n  stdout: text\n  exit-code: int\n  stderr: text\n"
             )
             assert declared.ok, declared.diagnostics
-            built = session.eval_entry(
-                'ExecResult(stdout = "o", exit-code = 0, stderr = "", timed-out = false)'
-            )
+            built = session.eval_entry('ShellResult(stdout = "o", exit-code = 0, stderr = "")')
         finally:
             session.close()
         assert built.ok, built.diagnostics
-        canonical = TypeEnvironment().get_type("ExecResult")
+        canonical = TypeEnvironment().get_type("ShellResult")
         assert isinstance(built.value_type, RecordType)
         assert isinstance(canonical, RecordType)
-        assert built.value_type.name == "ExecResult"
+        assert built.value_type.name == "ShellResult"
         assert built.value_type.decl_id != canonical.decl_id
 
     def test_seed_copies_user_types(self) -> None:
@@ -733,11 +729,11 @@ class TestSeedFrom:
 
 
 class TestUnregisterName:
-    def test_cannot_unregister_exec_result(self) -> None:
+    def test_cannot_unregister_shell_result(self) -> None:
         env = TypeEnvironment()
-        env.unregister_name("ExecResult")
+        env.unregister_name("ShellResult")
         # Still present.
-        assert env.get_type("ExecResult") is not None
+        assert env.get_type("ShellResult") is not None
 
     def test_cannot_unregister_agent(self) -> None:
         env = TypeEnvironment()

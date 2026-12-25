@@ -79,11 +79,10 @@ _MODULES: dict[str, str] = {
         "import std/value::Decodable\n"
         "\n"
         "builtin\n"
-        "record ExecResult\n"
+        "record ShellResult\n"
         "  stdout: text\n"
         "  exit-code: int\n"
         "  stderr: text\n"
-        "  timed-out: bool\n"
         "\n"
         "builtin\n"
         "exception ExecError extends Exception\n"
@@ -94,6 +93,7 @@ _MODULES: dict[str, str] = {
         "  timed-out: bool\n"
         "\n"
         "builtin def exec[T]{Decodable[T]}(@arg-pos @shell-command command: text) -> T\n"
+        "builtin def shell(@arg-pos @shell-command command: text) -> ShellResult\n"
     ),
     "agent.agl": (
         "import std/errors::{Exception}\n"
@@ -253,13 +253,13 @@ def test_an_uncaught_standard_exception_still_spells_its_bare_name(
     assert result.error.type_name == "IndexError"
 
 
-def test_exec_dispatches_to_the_declaration_in_its_own_standard_module(
+def test_shell_dispatches_to_the_declaration_in_its_own_standard_module(
     split_stdlib: RootSet, capsys: pytest.CaptureFixture[str]
 ) -> None:
     shell = FakeShell([{"command": "echo hi", "stdout": "hi"}])
     with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=shell):
         result = _run(
-            'let r = exec("echo hi")\nprint(r.stdout)\nprint(r.exit-code)\n', split_stdlib
+            'let r = shell("echo hi")\nprint(r.stdout)\nprint(r.exit-code)\n', split_stdlib
         )
     assert list(result.diagnostics) == []
     assert result.error is None

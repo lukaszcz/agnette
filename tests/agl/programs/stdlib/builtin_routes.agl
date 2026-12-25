@@ -23,7 +23,7 @@ program def main(route: text) -> unit =
       let answer: text = Agent::ask(writer, "agent prompt")
       print(answer)
       print(Agent::ask-request(writer, "request prompt").prompt)
-      let outcome = exec("echo direct", cwd = None, timeout = Some("30s"))
+      let outcome = shell("echo direct", cwd = None, timeout = Some("30s"))
       print(outcome.stdout)
       Session::reset(session)
       session.close()
@@ -34,7 +34,7 @@ program def main(route: text) -> unit =
       let shallow = shallow-copy::[array[int]]
       let ask-with = Agent::ask
       let request-with = Agent::ask-request
-      let run = exec
+      let run = shell
       let open-session = Session::open
       let ask-session = Session::ask
       let compact-session = Session::compact

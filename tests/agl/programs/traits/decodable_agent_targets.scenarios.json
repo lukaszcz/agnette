@@ -237,16 +237,14 @@
       }
     },
     {
-      "name": "exec_result_is_structured",
+      "name": "exec_parses_a_shell_result_like_any_record",
       "params": {
         "mode": "exec-result"
       },
       "shell": [
         {
           "command": "make",
-          "stdout": "out",
-          "stderr": "err",
-          "returncode": 2
+          "stdout": "{\"stdout\": \"out\", \"exit-code\": 2, \"stderr\": \"err\"}"
         }
       ],
       "expect": {
@@ -656,7 +654,7 @@
       }
     },
     {
-      "name": "exec_result_rejects_a_format",
+      "name": "exec_record_rejects_a_text_format",
       "params": {
         "mode": "exec-result-format"
       },

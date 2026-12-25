@@ -1163,7 +1163,7 @@ class TestNominalsEmpty:
                 f"Built-in exception {builtin_name!r} missing from program.nominals"
             )
 
-        assert prog.nominals[nominal_id_for(prog, "ExecResult")].kind is NominalKind.RECORD
+        assert prog.nominals[nominal_id_for(prog, "ShellResult")].kind is NominalKind.RECORD
         assert prog.nominals[nominal_id_for(prog, "Agent")].kind is NominalKind.ENUM
         assert prog.nominals[nominal_id_for(prog, "Abort")].kind is NominalKind.EXCEPTION
 
@@ -1266,7 +1266,7 @@ class TestBuiltinNominalsTable:
         from tests.agl.ir_harness import nominal_id_for
 
         prog = _lower("()")
-        for name in ("ExecResult", "AgentRequest", "RangeError", "MaxIterationsExceeded"):
+        for name in ("ShellResult", "AgentRequest", "RangeError", "MaxIterationsExceeded"):
             assert prog.builtin_nominals.resolve(name) == nominal_id_for(prog, name)
 
     def test_declared_builtin_type_resolves_to_the_declaration_identity(self) -> None:
@@ -1371,11 +1371,10 @@ class TestBuiltinNominalsTable:
             ("scope A\n  builtin exception RangeError extends Exception\nend A\n\n()\n", False),
             (
                 "scope A\n"
-                "  builtin record ExecResult\n"
+                "  builtin record ShellResult\n"
                 "    stdout: text\n"
                 "    exit-code: int\n"
                 "    stderr: text\n"
-                "    timed-out: bool\n"
                 "end A\n"
                 "\n"
                 "()\n",
@@ -2833,7 +2832,7 @@ class TestHostOpLowering:
             for initializer in prog.modules[prog.entry_module].initializers
             if isinstance(initializer, IrExec)
         ]
-        contract = _descriptor_of(prog, node).output_contract("", exec_result=None)
+        contract = _descriptor_of(prog, node).output_contract("")
 
         assert isinstance(contract, UnitContractRequest)
 
