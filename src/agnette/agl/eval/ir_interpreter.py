@@ -1535,7 +1535,9 @@ class IrInterpreter:
             return self._render(value, evidence, location)
         except AglCyclicValue:
             return "<cyclic value>"
-        except AglRaise:
+        except TERMINATIONS:
+            raise
+        except (AglRaise, SystemExit):
             return f"<{source_label}>"
 
     def _get_closure_for(self, fn_id: FunctionId) -> IrClosureValue:

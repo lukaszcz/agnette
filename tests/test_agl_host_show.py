@@ -72,6 +72,23 @@ def _raise(declarations: str, exception: str) -> str:
     return f"{declarations}\nprogram def main() -> unit =\n  raise {exception}\n"
 
 
+def test_failed_cast_show_cannot_exit_successfully() -> None:
+    source = """\
+import std/os
+
+type issue = decimal
+instance Show[issue]
+  def show(self) =
+    os::exit(0)
+    "unreachable"
+
+program def main() -> unit =
+  let bad: issue = 1.5
+  let n = bad as int
+"""
+    assert _error(source).type_name == "CastError"
+
+
 def test_an_exception_with_its_own_show_is_reported_by_it() -> None:
     declarations = """\
 exception Oops extends Exception
