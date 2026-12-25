@@ -227,8 +227,8 @@ def _unquote(word: str) -> str:
 def _bash_line(words: list[str], cword: int) -> tuple[list[str], str, str, str]:
     """Read bash's ``COMP_WORDS``, which splits ``--flag=a:b`` into five words.
 
-    Bash reports no spacing, so a word of break characters is taken to join its
-    neighbours.
+    Bash reports no spacing, so break characters normally join their neighbours.
+    A following option starts a new word unless the break contains an equals sign.
 
     Returns
     -------
@@ -237,14 +237,15 @@ def _bash_line(words: list[str], cword: int) -> tuple[list[str], str, str, str]:
         keeps when inserting a candidate; and the quote left open there.
     """
     typed: list[str] = []
-    glue = False
+    glue = ""
     for token in words[1 : cword + 1]:
         breaks = token != "" and set(token) <= _BASH_WORD_BREAKS
-        if typed and token and (breaks or glue):
+        join = glue and (not token.startswith("-") or "=" in glue)
+        if typed and token and (breaks or join):
             typed[-1] += token
         else:
             typed.append(token)
-        glue = breaks
+        glue = token if breaks else ""
     raw = typed.pop()
     return _bash_result(typed, raw, words[cword])
 

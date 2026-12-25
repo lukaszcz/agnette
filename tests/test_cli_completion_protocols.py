@@ -347,6 +347,19 @@ def test_bash_uses_command_line_word_boundaries(
     assert complete("bash", variables) == expected
 
 
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        (("--mode", "x", ":", "--mode", "blu"), "blue"),
+        (("--mode", "=", "-x"), "-xyz"),
+    ],
+)
+def test_bash_fallback_after_a_break(
+    complete: Complete, words: tuple[str, ...], expected: str
+) -> None:
+    assert complete("bash", _bash("agm", "run", *words), _option_main) == expected
+
+
 def test_bash_completion_uses_byte_cursor_before_later_arguments(
     complete: Complete, tmp_path: Path
 ) -> None:
