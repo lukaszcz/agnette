@@ -77,6 +77,10 @@ level under a deeper body."
   (should (= (agl-ind--indent-of "def f()\nx\n" 2) 2))
   (should (= (agl-ind--indent-of "while condition do\nx\n" 2) 2)))
 
+(ert-deftest agl-ind-assignment-suite-keeps-body-indentation ()
+  (should (= (agl-ind--indent-of
+              "def f() =\n  x :=\n    print x\nvalue\n" 4) 4)))
+
 ;; --- Block opening ---
 
 (ert-deftest agl-ind-body-after-def-is-indented ()

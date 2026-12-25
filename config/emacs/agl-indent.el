@@ -530,7 +530,7 @@ operator character may end a name."
              (agl--after-and-or-p bol)))
         ((string-suffix-p "." token) (> (length token) 1))
         (t
-         (and (not (member token '("$" "|" "=" "=>")))
+         (and (not (member token '("$" "|" "=" "=>" ":=")))
               (seq-every-p (lambda (char)
                              (or (agl--operator-name-char-p char) (eq char ?:)))
                            token)
