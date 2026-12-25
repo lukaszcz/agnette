@@ -324,6 +324,8 @@ class PolicySessionHost(AgentDispatcherSessionHost):
 
     def enter_forked_child(self, portables: PortableSet) -> None:
         self._inherited = set(self._sessions) - self._carried
+        if self._default_handle not in self._carried:
+            self._default_handle = None
 
     def _continues(
         self,

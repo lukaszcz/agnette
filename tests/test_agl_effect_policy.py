@@ -71,6 +71,19 @@ def test_sessions_refuse_the_agent() -> None:
     sessions.close(handle)
 
 
+@pytest.mark.parametrize("carried", [False, True])
+def test_forked_policy_host_keeps_only_a_carried_default_session(carried: bool) -> None:
+    sessions = PolicySessionHost(_bound_policy())
+    agent = AgentClaude("", "")
+    original = sessions.default(agent, "cli", env={})
+    portable = sessions.portable([original] if carried else [])
+    sessions.enter_forked_child(portable)
+
+    current = sessions.default(agent, "cli", env={})
+    assert (current == original) is carried
+    sessions.snapshot(current)
+
+
 def test_a_program_reaches_the_shell_and_no_agent(capsys: pytest.CaptureFixture[str]) -> None:
     source = textwrap.dedent("""\
         @test
