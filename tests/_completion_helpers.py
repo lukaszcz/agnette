@@ -141,10 +141,13 @@ def _terminate_in_cleanup() -> None:
     from agnette.core import process
 
     listing = process._own_children
+    caller = os.getpid()
 
     def terminated_once() -> list[int]:
-        process._own_children = listing
-        os.kill(os.getpid(), signal.SIGTERM)
+        # The patch is inherited by the supervisor but also remains in its caller.
+        if os.getpid() != caller:
+            process._own_children = listing
+            os.kill(os.getpid(), signal.SIGTERM)
         return listing()
 
     process._own_children = terminated_once
