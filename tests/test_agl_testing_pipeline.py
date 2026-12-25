@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -22,6 +23,7 @@ from agnette.agl.typecheck import program as checking
 from tests import _zygote
 from tests._agl_helpers import agl_roots
 from tests._package_helpers import package_info
+from tests._signal_helpers import before_each_poll
 from tests.agl.ir_harness import write_companion_file
 from tests.agl.isolated_runner import run_callable
 
@@ -442,7 +444,6 @@ def test_running_a_discovered_test_compiles_nothing(
 
 # A forked process that ignores SIGTERM, reports that it does, and never ends by itself.
 _LINGERER = """import signal
-import time
 
 def linger(ready):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -451,7 +452,7 @@ def linger(ready):
 
 def mark(pid, path):
     with open(path, "w") as f:
-        f.write(f"{pid} {time.monotonic_ns()}")
+        f.write(str(pid))
 """
 
 _LINGERING = """import std/ps
@@ -482,20 +483,28 @@ def _end_with_a_lingering_child(workdir: Path, *, ending: str) -> dict[str, obje
 
     def run() -> bytes:
         exit_code, error = None, None
-        try:
-            result = driver.run_test(
-                suite,
-                _test(suite, "ends"),
-                context=test_context.TestContext(workdir / "blocked"),
-            )
-        except SystemExit as exited:
-            exit_code = exited.code
-        else:
-            assert result.error is not None
-            error = result.error.type_name
-        # Measure from the end of the test body, excluding load-dependent setup.
-        _, started = pid.read_text().split()
-        elapsed = (time.monotonic_ns() - int(started)) / 1e9
+        # The FIFO confirms the child installed SIG_IGN before the test writes pid.
+        # Advance only after that handshake, so setup and scheduler delays do not count.
+        now = time.monotonic()
+        elapsed = 0.0
+
+        def advance(_call: int) -> None:
+            nonlocal elapsed
+            if pid.exists():
+                elapsed += 0.1
+
+        with mock.patch.object(time, "monotonic", lambda: now + elapsed), before_each_poll(advance):
+            try:
+                result = driver.run_test(
+                    suite,
+                    _test(suite, "ends"),
+                    context=test_context.TestContext(workdir / "blocked"),
+                )
+            except SystemExit as exited:
+                exit_code = exited.code
+            else:
+                assert result.error is not None
+                error = result.error.type_name
         return json.dumps(
             {
                 "exit": exit_code,
@@ -509,7 +518,7 @@ def _end_with_a_lingering_child(workdir: Path, *, ending: str) -> dict[str, obje
     host.settle(process.id)
     outcome = host.outcome(process.id)
     assert isinstance(outcome, Delivered), outcome
-    child_pid = int(pid.read_text().split()[0])
+    child_pid = int(pid.read_text())
     return {
         **json.loads(outcome.payload),
         "child_runs": child_pid in {live for live, _, _ in _zygote.live_processes()},
