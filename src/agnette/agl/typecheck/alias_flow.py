@@ -212,12 +212,8 @@ class AliasFlow:
         self._busy: set[_Place] = set()
         # Places whose value only wraps what is unknown: ``Id[A]`` while ``A`` is.
         self._wrapping: set[_Place] = set()
-        # What parameter places are asked, and the places known values reach.
+        # What parameter places are asked.
         self._asks: dict[_Place, Chain | None] = {}
-        self._feds: dict[frozenset[_Place], set[_Place]] = {}
-        # Whether a value may depend on more than what flows into its place: a parameter or
-        # an offer depends on what lies downstream, joined alias arguments on what is solved.
-        self._coupled = False
         # Chain entries left out of a reading to end a cycle.
         self._dropped = 0
         self._read: dict[tuple[InferenceVarType | int, int], tuple[object, Type]] = {}
@@ -278,7 +274,6 @@ class AliasFlow:
         if isinstance(value, InferenceVarType):
             target = self._node(slot, False, exact or exact_arguments(slot), constraint)
             target.param = takes
-            self._coupled = self._coupled or takes
             self._link(
                 self._place(value),
                 target,
@@ -391,7 +386,6 @@ class AliasFlow:
             else:
                 child = self._node(part, out_of_variable, inner, constraint)
             child.param = param
-            self._coupled = self._coupled or param
             place.children[index] = child
         if not as_value and any(child.param for child in place.children.values()):
             for child in place.children.values():
@@ -401,7 +395,6 @@ class AliasFlow:
     # -- the graph --------------------------------------------------------
 
     def _new_place(self, exact: bool = False, param: bool = False) -> _Place:
-        self._coupled = self._coupled or param
         place = _Place(exact, param)
         self._places.append(place)
         return place
@@ -416,7 +409,6 @@ class AliasFlow:
     def _take(self, variable: InferenceVarType) -> None:
         """Mark the place of *variable* as what a function value takes."""
         self._place(variable).param = True
-        self._coupled = True
         self._forget_values()
 
     def _child(self, place: _Place, index: int, exact: bool, param: bool) -> _Place:
@@ -504,8 +496,7 @@ class AliasFlow:
         self._edges[key] = edge
         source.out.append(edge)
         target.into.append(edge)
-        self._coupled = self._coupled or offer is not None
-        self._changed(target)
+        self._forget_values()
         if source.stated is not None:
             if pin or (exact and not source.known):
                 self._state(target, edge.carry(source.stated), pin, constraint, source.written)
@@ -532,7 +523,7 @@ class AliasFlow:
         else:
             place.stated = chain
         place.written, place.known = place.written or written, False
-        self._changed(place)
+        self._forget_values()
         for edge in [edge for edge in place.out if edge.pin or edge.exact]:
             self._state(
                 edge.target, edge.carry(place.stated), edge.pin, edge.constraint, place.written
@@ -550,29 +541,9 @@ class AliasFlow:
 
     # -- values -----------------------------------------------------------
 
-    def _changed(self, place: _Place) -> None:
-        """Drop what depends on the inflows or the stated chain of *place*.
-
-        While nothing couples them, a value depends only on what flows into its place, so
-        those the change cannot reach keep theirs.
-        """
-        if self._coupled:
-            self._forget_values()
-            return
-        self._read.clear()
-        self._values.pop(place, None)
-        pending = [place]
-        while pending:
-            for edge in pending.pop().out:
-                # A place is valued after those flowing into it: none depends on an unvalued one.
-                if edge.target in self._values:
-                    del self._values[edge.target]
-                    pending.append(edge.target)
-
     def _forget_values(self) -> None:
         self._values.clear()
         self._asks.clear()
-        self._feds.clear()
         self._wrapping.clear()
         self._read.clear()
 
@@ -654,19 +625,15 @@ class AliasFlow:
         however many edges it arrives: in ``compose(res, fp)`` the result of ``res`` holds
         nothing else.
         """
-        fed = self._feds.get(blocked)
-        if fed is None:
-            fed = self._feds[blocked] = {
-                place for place in self._places if place.stated is not None
-            } - blocked
-            reached = list(fed)
-            while reached:
-                for edge in reached.pop().out:
-                    target = edge.target
-                    if edge.carries and edge.offer is None:
-                        if target not in blocked and target not in fed:
-                            fed.add(target)
-                            reached.append(target)
+        fed = {place for place in self._places if place.stated is not None} - blocked
+        reached = list(fed)
+        while reached:
+            for edge in reached.pop().out:
+                target = edge.target
+                if edge.carries and edge.offer is None:
+                    if target not in blocked and target not in fed:
+                        fed.add(target)
+                        reached.append(target)
         return fed
 
     def _counts(self, edge: _Edge) -> bool:
@@ -771,7 +738,6 @@ class AliasFlow:
 
     def _join_arguments(self, args: Sequence[Type], constraint: Constraint) -> Type | None:
         """The join of the alias arguments *args*; unknown ones take it once settled."""
-        self._coupled = True
         structures = [self._engine.structure(arg) for arg in args]
         known = [
             self.read(arg)
@@ -1039,8 +1005,7 @@ class AliasFlow:
                 self._dropped += 1
                 continue
             args = tuple(self._read_type(arg, reading, hidden) for arg in ref.type_args)
-            same = all(x is y for x, y in zip(args, ref.type_args))
-            read.append(ref if same else replace(ref, type_args=args))
+            read.append(replace(ref, type_args=args))
         return tuple(read)
 
     def _mentions(self, places: frozenset[_Place], typ: Type) -> bool:
