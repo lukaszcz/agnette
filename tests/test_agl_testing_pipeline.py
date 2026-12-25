@@ -442,17 +442,23 @@ def test_running_a_discovered_test_compiles_nothing(
 
 # A forked process that ignores SIGTERM, reports that it does, and never ends by itself.
 _LINGERER = """import signal
+import time
 
 def linger(ready):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     open(ready, "w").close()
     signal.pause()
+
+def mark(pid, path):
+    with open(path, "w") as f:
+        f.write(f"{pid} {time.monotonic_ns()}")
 """
 
 _LINGERING = """import std/ps
 import std/os
 
 extern def linger(ready: text) -> unit
+extern def mark(pid: int, path: text) -> unit
 
 def lingers() -> unit = linger("%ready%")
 
@@ -460,7 +466,7 @@ def lingers() -> unit = linger("%ready%")
 def ends() -> unit =
   let child = ps::fork(lingers)
   let _: text = exec "cat %ready%"
-  let _: unit = exec "echo %{child.pid} > %pid%"
+  mark(child.pid, "%pid%")
   %ending%
 """
 
@@ -487,8 +493,9 @@ def _end_with_a_lingering_child(workdir: Path, *, ending: str) -> dict[str, obje
         else:
             assert result.error is not None
             error = result.error.type_name
-        # Since the test wrote the pid, just before ending: set-up time is load-dependent.
-        elapsed = time.time() - pid.stat().st_mtime
+        # Measure from the end of the test body, excluding load-dependent setup.
+        _, started = pid.read_text().split()
+        elapsed = (time.monotonic_ns() - int(started)) / 1e9
         return json.dumps(
             {
                 "exit": exit_code,
@@ -502,9 +509,10 @@ def _end_with_a_lingering_child(workdir: Path, *, ending: str) -> dict[str, obje
     host.settle(process.id)
     outcome = host.outcome(process.id)
     assert isinstance(outcome, Delivered), outcome
+    child_pid = int(pid.read_text().split()[0])
     return {
         **json.loads(outcome.payload),
-        "child_runs": int(pid.read_text()) in {live for live, _, _ in _zygote.live_processes()},
+        "child_runs": child_pid in {live for live, _, _ in _zygote.live_processes()},
     }
 
 
