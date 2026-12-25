@@ -709,6 +709,24 @@ def _value_candidates(
             return path_candidates(incomplete)
         if is_duration_type(param.type):
             return duration_candidates(incomplete)
+        if param.name == "sandbox":
+            # Derive spellings from the selected stdlib, not the cached engine catalog.
+            from agnette.agm.cli_support.program_discovery import (
+                discover_program_artifacts_for_target,
+            )
+
+            artifacts = discover_program_artifacts_for_target(
+                file=None,
+                code=(
+                    "import std/agent\n"
+                    "program def main(value: std/agent::AgentSandbox) -> unit = ()\n"
+                ),
+                module_paths=None,
+                no_stdlib=False,
+            )
+            programs = () if artifacts is None else artifacts.discovery.programs
+            candidates = programs[0].parameters[0].candidates if programs else ()
+            return list(matching_candidates(candidates, incomplete))
     return list(matching_candidates(param.candidates, incomplete))
 
 

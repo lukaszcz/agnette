@@ -1475,5 +1475,25 @@ class TestDerivedValueCompletion:
         assert declared
         assert _completion_values(["exec", flag], "") == declared
 
+    @pytest.mark.parametrize("command", [["exec"], ["repl"]])
+    def test_engine_sandbox_uses_selected_library_names(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]
+    ) -> None:
+        library = tmp_path / "stdlib"
+        shutil.copytree(Path(os.environ["AGM_STDLIB"]), library)
+        agent = library / "src" / "agent.agl"
+        agent.write_text(
+            agent.read_text(encoding="utf-8").replace('@name("native", "auto")', '@name("local")'),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("AGM_STDLIB", str(library))
+        assert _completion_values([*command, "--sandbox"], "") == ["none", "local", "Sandbox"]
+        assert _completion_values([*command, "--sandbox"], "n") == ["none"]
+        assert _completion_values([*command, "--sandbox"], "l") == ["local"]
+        if command == ["exec"]:
+            program = tmp_path / "program.agl"
+            program.write_text("program def main() -> unit = ()\n", encoding="utf-8")
+            assert _completion_values([*command, str(program), "--sandbox"], "l") == ["local"]
+
     def test_an_engine_setting_beside_a_program(self, program: str) -> None:
         assert _completion_values(["exec", program, "--sandbox"], "n") == ["none", "native"]
