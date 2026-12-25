@@ -2202,24 +2202,11 @@ class ReplSession:
             return None
 
     def _rendering_interpreter(self, program: "ExecutableProgram") -> "IrInterpreter":
-        """An interpreter over *program* and the session's values, to render outside entries."""
-        from agnette.agl.eval.ir_interpreter import IrInterpreter
+        """An interpreter over *program* and the session's values, to render outside entries.
 
-        host_env = self._runtime.host_environment()
-        return IrInterpreter(
-            program,
-            get_sandbox_context=host_env.get_sandbox_context,
-            resolve_agent_spec=host_env.resolve_agent_spec,
-            resolve_agent_sandbox=self._resolve_agent_sandbox,
-            strict_json=self._default_strict_json,
-            max_call_depth=self._default_call_depth_limit,
-            echo_agent_output=self._echo_agent_output,
-            base_frame=self._ir_base_frame,
-            extern_registry=host_env.extern_registry,
-            builtin_host_settings=self._entry_pipeline.builtin_host_settings(),
-            process_environment=self._process_environment,
-            host=self._host,
-        )
+        It uses the session's real host: rendering here is like the echo of an entry.
+        """
+        return self._entry_pipeline.interpreter(program, self._runtime.host_environment())
 
     def bindings(self) -> list[tuple[str, "Type", "Value"]]:
         """Return promoted user bindings as (name, declared type, current value).
@@ -2246,10 +2233,11 @@ class ReplSession:
     def info_of(self, name: str) -> str | None:
         """Return a compact AgL-shaped description of one known identifier.
 
-        This never evaluates anything or promotes an entry. It resolves names through
-        the same entry pipeline as the REPL, so bare and imported qualified names
-        select their actual visible declaration, and a name scope rejects raises
-        scope's rejection. ``None`` when *name* is no identifier.
+        This promotes no entry, and evaluates only what showing a value through its
+        ``Show`` runs. It resolves names through the same entry pipeline as the REPL,
+        so bare and imported qualified names select their actual visible declaration,
+        and a name scope rejects raises scope's rejection. ``None`` when *name* is no
+        identifier.
 
         Library declarations are described from a checked library image, so a session
         that has promoted nothing is :meth:`open`-ed first, as a host does; a rejected

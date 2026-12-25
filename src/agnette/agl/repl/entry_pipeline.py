@@ -29,13 +29,14 @@ if TYPE_CHECKING:
     from agnette.agl.host_interpreter import HostInterpreter
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
     from agnette.agl.ir.program import ExecutableProgram
-    from agnette.agl.ir.static_keys import HostParamKey
+    from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
     from agnette.agl.matchcompile import MatchCompiledProgram
     from agnette.agl.modules.loader import LoadedModule, ModuleGraph
     from agnette.agl.modules.roots import RootSet
     from agnette.agl.pipeline import RunError
     from agnette.agl.repl.session import ReplSession
     from agnette.agl.runtime.engine_config import EngineSettings
+    from agnette.agl.runtime.host_settings import HostSettingsReconfigurer
     from agnette.agl.runtime.param_resolution import HostReaders
     from agnette.agl.runtime.trace import TraceStore
     from agnette.agl.runtime.types import HostEnvironment
@@ -686,7 +687,6 @@ class EntryPipeline:
         """Lower and execute one program entry in the persistent IR image."""
         from agnette.agl.eval.ir_interpreter import (
             HostConfigurationError,
-            IrInterpreter,
             default_field_resolver,
         )
         from agnette.agl.ir.program import ValueDescriptors
@@ -868,28 +868,13 @@ class EntryPipeline:
             {**self._ctx._param_seed_values, **decoded_param_seeds}
         )
         try:
-            interp = IrInterpreter(
+            interp = self.interpreter(
                 lowered.program,
-                get_sandbox_context=host_env.get_sandbox_context,
-                resolve_agent_spec=host_env.resolve_agent_spec,
-                resolve_agent_sandbox=self._ctx._resolve_agent_sandbox,
-                strict_json=self._ctx._default_strict_json,
-                max_call_depth=self._ctx._default_call_depth_limit,
+                host_env,
                 trace=trace,
-                echo_agent_output=self._ctx._echo_agent_output,
-                base_frame=self._ctx._ir_base_frame,
-                extern_registry=host_env.extern_registry,
                 host_reconfigurer=reconfigurer,
-                # The current-value register already carries every key that is
-                # meaningful yet (a host seed, or a declared default learned by
-                # an earlier entry): a key genuinely absent here is exactly one
-                # this interpreter should learn its own ``std/config`` declared
-                # default for, rather than have imposed on it.
-                builtin_host_settings=self.builtin_host_settings(),
                 param_seeds=param_seeds,
                 function_param_seeds=function_param_seeds,
-                process_environment=self._ctx._process_environment,
-                host=self._ctx._host,
             )
             self._ctx._evaluated_program = lowered.program
             self._ctx._evaluated_implied = checked_program.implied_constraints
@@ -1420,6 +1405,42 @@ class EntryPipeline:
         for builtin_key, value in self._ctx._builtin_var_values.items():
             settings[builtin_key] = value
         return settings
+
+    def interpreter(
+        self,
+        program: "ExecutableProgram",
+        host_env: "HostEnvironment",
+        *,
+        trace: "TraceStore | None" = None,
+        host_reconfigurer: "HostSettingsReconfigurer | None" = None,
+        param_seeds: "Mapping[StaticBindingKey, Value] | None" = None,
+        function_param_seeds: "Mapping[FunctionParamKey, Value] | None" = None,
+    ) -> "IrInterpreter":
+        """An interpreter over *program*, the session's values and its real host."""
+        from agnette.agl.eval.ir_interpreter import IrInterpreter
+
+        # The current-value register already carries every key that is meaningful
+        # yet (a host seed, or a declared default learned by an earlier entry): a
+        # key genuinely absent here is exactly one this interpreter should learn
+        # its own ``std/config`` declared default for, rather than have imposed on it.
+        return IrInterpreter(
+            program,
+            get_sandbox_context=host_env.get_sandbox_context,
+            resolve_agent_spec=host_env.resolve_agent_spec,
+            resolve_agent_sandbox=self._ctx._resolve_agent_sandbox,
+            strict_json=self._ctx._default_strict_json,
+            max_call_depth=self._ctx._default_call_depth_limit,
+            trace=trace,
+            echo_agent_output=self._ctx._echo_agent_output,
+            base_frame=self._ctx._ir_base_frame,
+            extern_registry=host_env.extern_registry,
+            host_reconfigurer=host_reconfigurer,
+            builtin_host_settings=self.builtin_host_settings(),
+            param_seeds=param_seeds,
+            function_param_seeds=function_param_seeds,
+            process_environment=self._ctx._process_environment,
+            host=self._ctx._host,
+        )
 
     def _persist_interpreter_settings(self, interp: "IrInterpreter", trace: "TraceStore") -> None:
         """Persist completed setting writes and the live trace destination."""

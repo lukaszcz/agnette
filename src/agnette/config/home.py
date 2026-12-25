@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from agnette.core.env import agm_installation_prefix, resolve_env
+from agnette.core.path import expand_home
 from agnette.packages.layout import activation_index_path
 
 
@@ -18,7 +19,7 @@ def expand_env_root(override: str) -> Path:
     rather than silently re-resolving against wherever ``agm`` happens to be
     invoked from.  A leading ``~`` / ``~user`` is expanded first.
     """
-    return Path(os.path.abspath(os.path.expanduser(override)))
+    return Path(os.path.abspath(expand_home(override)))
 
 
 def installation_agm_home() -> Path | None:

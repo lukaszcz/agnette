@@ -148,8 +148,8 @@ def resolve_lib_root(
 ) -> Path:
     """Resolve the ``lib_root`` from config into an absolute ``Path``.
 
-    Expands ``~`` via :func:`os.path.expanduser` before checking whether the
-    path is absolute, so a configured value like ``"~/mylib"`` is treated as
+    Expands ``~`` (:func:`~agnette.core.path.expand_home`) before checking
+    whether the path is absolute, so a configured value like ``"~/mylib"`` is treated as
     absolute (rooted at the user's home directory) rather than relative to the
     config file's directory.
 
@@ -162,7 +162,7 @@ def resolve_lib_root(
     -------
     Path
         Resolved ``lib_root`` path (not yet canonicalized; ``assemble_roots``
-        applies ``expanduser`` + ``resolve`` on its own paths).  When no
+        expands ``~`` in and resolves its own paths).  When no
         ``lib_root`` is configured, returns the default AgM home ``lib``
         directory, honouring ``AGM_HOME`` when *home* is supplied (or when the
         process environment is consulted with the implicit ``Path.home()``).
