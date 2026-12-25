@@ -74,8 +74,9 @@ if TYPE_CHECKING:
     from agnette.agl.parser import ProgramTree
     from agnette.agl.runtime.agents import AgentFn
     from agnette.agl.runtime.engine_config import AgentSandboxResolver
-    from agnette.agl.runtime.host_settings import HostSettingsPolicy
+    from agnette.agl.runtime.host_settings import HostSettingsPolicy, HostSettingsReconfigurer
     from agnette.agl.runtime.sessions import SessionHost
+    from agnette.agl.runtime.trace import TraceStore
     from agnette.agl.runtime.types import HostParamInfo
     from agnette.agl.scope.program import ResolvedModule, ResolvedProgram
     from agnette.agl.scope.symbols import (
@@ -2200,7 +2201,19 @@ class ReplSession:
             return None
         with self.spelling_superseded_apart():
             label = repr(value_type)
-        rendering_interp = interp or self._rendering_interpreter(program)
+        trace = None
+        if interp is None:
+            from agnette.agl.runtime.host_settings import HostSettingsReconfigurer
+            from agnette.agl.runtime.trace import TraceStore
+
+            trace = TraceStore(self._trace_path, sources=program.sources, place=self.user_place)
+            policy = self._host_settings_policy
+            reconfigurer = (
+                HostSettingsReconfigurer(trace=trace, policy=policy) if policy is not None else None
+            )
+            rendering_interp = self._rendering_interpreter(program, trace, reconfigurer)
+        else:
+            rendering_interp = interp
         try:
             with self._host.processes.scope():
                 return rendering_interp.show_for_host(
@@ -2213,10 +2226,16 @@ class ReplSession:
         except AglCyclicValue:
             return None
         finally:
-            if interp is None:
-                self._update_engine_settings(rendering_interp)
+            if trace is not None:
+                trace.run_end(ok=True)
+                self._entry_pipeline._persist_interpreter_settings(rendering_interp, trace)
 
-    def _rendering_interpreter(self, program: "ExecutableProgram") -> "IrInterpreter":
+    def _rendering_interpreter(
+        self,
+        program: "ExecutableProgram",
+        trace: "TraceStore",
+        reconfigurer: "HostSettingsReconfigurer | None",
+    ) -> "IrInterpreter":
         """An interpreter over *program* and the session's values, to render outside entries.
 
         It uses the session's real host: rendering here is like the echo of an entry.
@@ -2227,6 +2246,8 @@ class ReplSession:
         return self._entry_pipeline.interpreter(
             program,
             self._runtime.host_environment(),
+            trace=trace,
+            host_reconfigurer=reconfigurer,
             param_seeds=param_seeds,
             function_param_seeds=function_param_seeds,
         )

@@ -630,6 +630,26 @@ class TestPartialFailureDiscipline:
 
 
 class TestLiveHostReconfiguration:
+    def test_info_show_reconfigures_trace_immediately(self, tmp_path: Path) -> None:
+        trace_path = tmp_path / "trace.jsonl"
+        policy = HostSettingsPolicy(
+            resolve_trace_path=lambda enabled, trace_file: (
+                Path(trace_file) if enabled or trace_file is not None else None
+            ),
+        )
+        s = _session(host_settings_policy=policy)
+        _ok(s, "import std/config")
+        _ok(s, "record Thing\n  n: int\nlet item = Thing(n = 1)")
+        _ok(
+            s,
+            f'''instance Show[Thing]
+  def show(self) =
+    std/config::trace-file := Some("{trace_path}")
+    "shown"''',
+        )
+        assert s.info_of("item") is not None
+        assert trace_path.exists()
+
     def test_trace_file_write_repoints_later_repl_entries(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
         policy = HostSettingsPolicy(
