@@ -218,8 +218,9 @@ parameter whose `T` has one, giving `Some` of the result. An `Option` or
 `--no-x` still gives `None`; if its `parse` raises, the text is read as a `T`,
 giving `Some`, as without the instance. A parameter typed by an alias uses the
 [alias's instances](traits.md#aliases-in-goals). The flag of a `bool` alias stays
-a flag and its `@opt-env` value is read as for `bool`, so its `parse` reads only
-config strings.
+a flag and its `@opt-env` value is read as for `bool`; its `parse` reads the
+texts given for it elsewhere: config strings, positional-only tokens, optional
+values and nested strings.
 
 ```agl
 import std/value::ParseOrigin

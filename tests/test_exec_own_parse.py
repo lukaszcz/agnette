@@ -937,3 +937,39 @@ def test_nested_durations_are_read_by_parse_and_a_parse_bound(run: Run) -> None:
     )
 
     assert run(source) == "[300, 3600]\n[300, 3600]\nJob(waits = [300], by = {3600: 1})\n"
+
+
+# The derived reading of ``Flag`` takes no "yes", so only its own ``Parse`` reads it.
+_FLAG = """\
+type Flag = bool
+
+instance Parse[Flag]
+  def parse(source: text, origin) = source == "yes"
+
+record Box
+  flag: Flag
+
+"""
+
+
+@pytest.mark.parametrize(
+    ("signature", "config", "tokens"),
+    [
+        ("@arg-named p: Flag", 'p = "yes"', []),
+        ("@arg-named p: Box", 'p = { flag = "yes" }', []),
+        ("@arg-pos p: Flag", "", ["yes"]),
+    ],
+    ids=["config string", "nested config string", "positional-only token"],
+)
+def test_a_bool_alias_s_own_parse_reads_where_no_flag_is_given(
+    run: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    signature: str,
+    config: str,
+    tokens: list[str],
+) -> None:
+    write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
+    source = _FLAG + f"program def main({signature}) = print(p)\n"
+
+    assert "true" in run(source, *tokens)

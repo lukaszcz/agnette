@@ -459,7 +459,8 @@ def twice[A]{Display[A]}(x: A) -> text = describe(x) ++ describe(x)
 **Named entries.** A user-trait entry may be named, `{shower: Display[T]}`: the
 name is a value of `Display[T]` in the declaration's body and parameter defaults,
 and it cannot repeat a parameter's or another entry's name. A
-[`Show`](traits.md#show) or [`Complete`](traits.md#complete) entry may be named too; one of `Eq`, `Hashable` or
+[`Show`](traits.md#show), [`Complete`](traits.md#complete) or
+[`Parse`](traits.md#parse) entry may be named too; one of `Eq`, `Hashable` or
 `Decodable` cannot.
 
 #### Givens and goals
@@ -470,7 +471,8 @@ Inside a declaration with a constraint block, a goal is solved in this order:
    to it (`xs.map(display)`) resolves through the givens, and a call of a generic
    function whose own entries a given spells passes the given on (`describe(x)`
    in `twice` above). A given also provides its trait's supertraits.
-2. **By an instance**, for a user-trait, `Show` or `Complete` goal no given provides
+2. **By an instance**, for a user-trait, `Show`, `Complete` or `Parse` goal no
+   given provides
    ([instance resolution](traits.md#instance-resolution)).
 3. **By derivation**, for a builtin trait: from the type, using the givens for
    the type parameters it mentions. A [`Show`](traits.md#show) or
