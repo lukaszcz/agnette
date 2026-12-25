@@ -915,8 +915,7 @@ where there is one, as it returns it, and otherwise the derived candidates:
 
 An instance may be for a [type alias](types.md#type-aliases), as `Branch` above: it
 gives candidates to values typed with the alias, not to every `text`
-([aliases in goals](#aliases-in-goals)). The standard library writes instances for `path`,
-`git::ref` and `duration` ([standard candidates](host-environment.md#completion)).
+([aliases in goals](#aliases-in-goals)).
 
 Derived candidates are those starting with `prefix` that hold no line break. On
 the [command line](host-environment.md#completion), no candidate holding a
