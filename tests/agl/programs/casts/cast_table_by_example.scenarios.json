@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "each_cast_converts_shows_or_parses",
+     "expect": {"stdout": "#1\n~/x\nlib\n1800\ntrue\n1800\ntext duration soon\nOption::None\n1800\n42\n[\"a\"]\na\nlib\n()\n<function: int -> int>\nfalse\n"}}
+  ]
+}

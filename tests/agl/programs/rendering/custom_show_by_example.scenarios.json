@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "a_custom_show_applies_everywhere",
+     "expect": {"stdout": "21°C\n21°C\nReading(room = \"kitchen\", value = \"21°C\")\nReading(\n  room = \"kitchen\",\n  value = \"21°C\"\n)\n21°C\n21°C\ntrue\n"}}
+  ]
+}

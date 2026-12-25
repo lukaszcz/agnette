@@ -1,0 +1,43 @@
+# An alias type converts to and from what it is defined from; operators and methods of the
+# underlying type return their usual types, and joins take the closest common ancestor.
+import std/git::ref
+import std/time::{duration, minute}
+
+type issue = text
+
+record Point
+  x: int
+
+type P = Point
+
+def waited(limit: duration) -> unit = print(limit)
+
+program def main() -> unit =
+  let p: P = P(x = 1)
+  print(p == Point(x = 1))
+  let limit: duration = 30 * minute
+  waited(30 * minute)
+  print(limit == 1800)
+  let whole: int = 5
+  waited(whole)
+  let source: path = "  src "
+  let head: ref = "main"
+  let longer: text = source ++ "x"
+  print(longer)
+  print(source.trim())
+  let both: array[text] = [source.trim() as path, head]
+  print(both)
+  var refs: array[ref] = [head]
+  print(refs.concat(both))
+  print([source] as array[ref])
+  # A known limit: a text bound at `text` converts to any alias of it.
+  let plain: text = source
+  let as-ref: ref = plain
+  print(as-ref.trim())
+  # Text that its own `parse` would rewrite is kept as it is.
+  let ticket: issue = "#12"
+  print(ticket)
+  print(parse::[issue]("#12"))
+
+instance Parse[issue]
+  def parse(source, origin) = source.replace("#", "PROJ-") as issue

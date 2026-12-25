@@ -1,0 +1,23 @@
+# `show`, `print`, holes and `render` use a custom `Show`, nested values included.
+type temperature = decimal
+
+instance Show[temperature]
+  def show(self) = "%{self as decimal}°C"
+
+instance Parse[temperature]
+  def parse(source, origin) = source.replace("°C", "") as decimal
+
+record Reading
+  room: text
+  value: temperature
+
+program def main() -> unit =
+  let t: temperature = 21
+  let r = Reading("kitchen", t)
+  print(show(t))
+  print(render(t))
+  print(show(r))
+  print(render(r))
+  print(t)
+  print("%{t}")
+  print(parse::[Reading](show(r)) == r)

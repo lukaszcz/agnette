@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "each_constraint_reads_its_types",
+     "expect": {"stdout": "42\n1800\n1800\na+\n"}}
+  ]
+}

@@ -1,0 +1,12 @@
+# A type with its own `Parse` but no data form is not `Decodable`.
+@opaque
+record Regex
+  source: text
+
+instance Parse[Regex]
+  def parse(source, origin) = raise Abort(message = "unused")
+
+def load[T]{Decodable[T]}(s: text) -> T = parse(s)
+
+program def main() -> unit =
+  print(load::[Regex]("a+").source)

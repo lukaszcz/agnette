@@ -1,0 +1,30 @@
+# A value that converts to the target by itself is converted; otherwise `as` to `text` shows
+# and `as` from `text` parses. Generic code shows every source.
+import std/time::{duration}
+
+type issue = text
+
+def shown[T](s: T) -> text = s as text
+
+def increment(x: int) -> int = x + 1
+
+program def main() -> unit =
+  let p: path = "lib"
+  print("#1" as issue)
+  print("~/x" as path)
+  print(p as text)
+  print(1800 as duration)
+  print(("42" as json) == parse::[json]("\"42\""))
+  print("30m" as duration)
+  try print("soon" as duration)
+  catch CastError as e => print("%{e.source-type} %{e.target-type} %{e.raw}")
+  print("soon" as? duration)
+  let d: duration = 1800
+  print(d as text)
+  print(shown(42))
+  print(shown(["a"]))
+  print(shown("a"))
+  print(shown(p))
+  print(shown(()))
+  print(shown(increment))
+  print(parse::[json]("42") == ("42" as json))

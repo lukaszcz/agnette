@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "conversion_needs_no_cast",
+     "expect": {"stdout": "true\n1800\ntrue\n5\n  src x\nsrc\n[\"src\", \"main\"]\n[\"main\", \"src\", \"main\"]\n[\"  src \"]\nsrc\n#12\nPROJ-12\n"}}
+  ]
+}
