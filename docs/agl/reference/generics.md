@@ -687,14 +687,36 @@ own instance or else the derived one, with one exception: a type whose own
 instance has a context that does not hold has none. So where `Decodable[T]` is
 given, `Parse[T]` is passed along without being written: `{Decodable[T]}` also
 allows `parse` and `try-parse`, which read `T` by that `Parse`, also within
-types built from `T`. The converse does not hold: a type with its own `Parse`
-need not be `Decodable`.
+types built from `T`.
 
-A function takes the `Parse[T]` only where it reads with it, in its body or in
-a parameter's default, even when that argument is passed; a type of the
-exception can be given to one which does not. Instances of a trait may be
-written later, so a member with `{Decodable[U]}` always takes the `Parse[U]`:
-calling it at a type of the exception is a static error.
+Here `Box[int]` has a data form but no `Parse`, as no instance gives
+`Labelled[int]`:
+
+```agl
+trait Labelled[T]
+  def label(self: T) -> text
+
+record Box[T]
+  item: T
+
+instance box-parse[T]{Labelled[T]}: Parse[Box[T]]
+  def parse(source: text, origin) = raise Abort(message = "unread")
+
+def head-of[T]{Decodable[T]}(items: array[T]) -> T = items[0]
+
+def load[T]{Decodable[T]}(s: text) -> T = parse(s)
+
+program def main() -> unit =
+  print(head-of([Box(item = 1)]))   # `load::[Box[int]]` is a static error
+```
+
+`head-of` accepts `Box[int]` because it reads nothing: a function takes the
+`Parse[T]` only where it reads with it, in its body or in a parameter's default,
+even when that argument is passed. `load` does read. Instances of a trait may be
+written later, so a member with `{Decodable[U]}` always takes the `Parse[U]`,
+and calling it at `Box[int]` is a static error.
+
+A type with its own `Parse` need not be `Decodable`:
 
 ```agl
 record Matcher
@@ -856,7 +878,8 @@ shown or read. Arguments that grow only as written, through a type alias
 (`Node[Same[T]]` within `Node[T]`, for `type Same[T] = T`), count too. It is
 also rejected where an instance that could apply within the type is written through
 an alias that grows, or through an alias of a part within which something grows.
-A given reads the components such a type names in its own fields; one for a component nested two or more levels down
+A given reads the components such a type names in its own fields; one for a
+component nested two or more levels down
 (`Parse[Grow[array[array[T]]]]`, for a `Grow[T]` holding `Grow[array[T]]`) is
 ignored. The error is at the rendering or reading, or at the call that supplies
 the type argument. A field of an exception, which renders by the exception's

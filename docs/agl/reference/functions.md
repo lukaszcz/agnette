@@ -583,9 +583,9 @@ its level are ambiguous, for a read and for `receiver.name := value` alike.
 
 **The trait level.** It holds the self-members and derived methods of the
 traits that apply to the receiver's type: by a constraint of the enclosing
-declaration, an instance or, for a builtin trait (`Eq`, `Hashable`,
-`Decodable`) that holds for the receiver's type by derivation, the type
-itself. Own-level methods always win. [Dot
+declaration, an instance or, for a builtin trait that holds for the receiver's
+type by derivation (`Eq`, `Hashable`, `Decodable`, `Show`, `Complete`, and
+`Parse` for a `Decodable` type), the type itself. Own-level methods always win. [Dot
 selection](traits.md#dot-selection) specifies this level.
 
 ### Enum member receivers

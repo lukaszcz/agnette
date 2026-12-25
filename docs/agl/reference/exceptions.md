@@ -593,8 +593,9 @@ A missing key in dictionary indexing or indexed dictionary assignment.
 key: text
 ```
 
-`key` is the missing key rendered in AgL value syntax, exactly as it renders
-inside a dict ([Rendering](strings-and-interpolation.md#uniform-rendering-rules)):
+`key` is the missing key in the derived form of AgL value syntax, as it renders
+inside a dict ([Rendering](strings-and-interpolation.md#uniform-rendering-rules)),
+whatever [`Show`](traits.md#show) instance its type has:
 a missing `"a"` gives `"\"a\""`, `42` gives `"42"`, `Color::Red` gives
 `"Color::Red"`, and `Point(x = 1, y = 2)` gives `"Point(x = 1, y = 2)"`. The
 rendering parses back to an equal key with `parse::[K](e.key)` (see
@@ -730,7 +731,7 @@ an HTTP request in a test. The effect does not take place. Carries only
 | Non-positive range `step`; negative `parse-error-retries` write or call option; computed `format`/`strict-json` conflicting with the target; library function argument outside its accepted values | `RangeError` |
 | Call-depth limit exceeded | `RecursionError` |
 | Division by zero; decimal result or `int`-to-`decimal` conversion outside the decimal range | `ArithmeticError` |
-| Engine-setting write the host rejects (non-positive or too long `timeout`, blank `trace-file`); such an `exec` `timeout` option; a `Decodable` instantiation whose composed target has no wire form | `TypeError` |
+| Engine-setting write the host rejects (non-positive or too long `timeout`, blank `trace-file`); such an `exec` `timeout` option; a `Decodable` instantiation of `ask` or `exec` whose composed target has no wire form | `TypeError` |
 | Fallible `as` cast — source does not conform to the target type | `CastError` |
 | `parse` — input is not JSON or AgL value syntax, or does not conform to the target type; a composed target with no JSON form | `ValueParseError` |
 | `std/json` parsing — input is not well-formed JSON | `JsonParseError` |

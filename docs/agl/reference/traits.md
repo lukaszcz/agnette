@@ -147,7 +147,8 @@ Whichever spelling is used, the call needs evidence of the member's trait: a cal
 `display(1)` needs a `Display[int]` that a [given](generics.md#constraint-blocks) of
 the enclosing declaration, an instance ([instance resolution](#instance-resolution))
 or [explicit evidence](generics.md#explicit-evidence) provides, and is a type error
-while none does; [`Show`](#show) and [`Complete`](#complete) are also derived. On a trait value, the value itself
+while none does; [`Show`](#show), [`Complete`](#complete) and, for a `Decodable`
+type, [`Parse`](#parse) are also derived. On a trait value, the value itself
 is the evidence.
 
 The bare name is injected by the same rules as
@@ -899,7 +900,9 @@ gives candidates to values typed with the alias, not to every `text`
 ([aliases in goals](#aliases-in-goals)). The standard library writes instances for `path`,
 `git::ref` and `duration` ([standard candidates](host-environment.md#completion)).
 
-Derived candidates are those starting with `prefix` that hold no line break. An
+Derived candidates are those starting with `prefix` that hold no line break. On
+the [command line](host-environment.md#completion), no candidate holding a
+control character is offered, an instance's included. An
 `Option[T]` or `Optional[T]` uses `T`'s instance where there is one. Generic
 functions, trait members, default bodies and contextual instances need no
 `{Complete[T]}` entry: they use the instance of the type each use picks for `T`

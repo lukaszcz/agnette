@@ -403,7 +403,8 @@ and of what it imports:
 - `exec` runs; agent calls and HTTP requests are refused. Output is discarded.
 - A completion that fails, or takes longer than 2 seconds, offers nothing. No process it
   started outlives it on Linux; elsewhere one that started a session of its own may.
-- The candidates offered are those starting with the typed text that hold no line break.
+- The candidates offered are those starting with the typed text that hold no control
+  character, such as a line break.
 
 ### Presentation attributes
 
@@ -716,7 +717,8 @@ at the last level: its bare flag (`--timeout 30s`) and its qualified flag
 #### Host text for `timeout`
 
 Host text for `timeout` is a number of seconds, or a number with unit `s`, `m`
-or `h` (`90`, `10m`, `2h`); any other decimal number is read as seconds too.
+or `h` (`90`, `10m`, `2h`). Other text of a `decimal`, such as `1e3`, is read
+as seconds too.
 
 #### Host text for `agent` and `sandbox`
 

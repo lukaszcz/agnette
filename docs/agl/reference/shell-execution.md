@@ -53,7 +53,7 @@ See [Named parameters](#named-parameters) for the parsing options.
 - **`cwd`** is the working directory the command runs in; `None` means the
   process working directory.
 - **`timeout`** is an idle timeout: the command is terminated once it has
-  written no output for that long. It is a [`duration`](types.md), a number of
+  written no output for that long. It is a [`duration`](types.md#builtin-aliases), a number of
   seconds (`Some(90)`, or `Some(10 * minute)` with `std/time::minute`
   imported). A duration of zero or less, or one too long for the host to wait,
   raises `TypeError` at the call, before the command is spawned. `None` means

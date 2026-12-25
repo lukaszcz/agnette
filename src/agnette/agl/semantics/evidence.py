@@ -22,7 +22,8 @@ turns the terms into operands.
 - :class:`DerivedEv` is the derived behaviour of a builtin trait with members, on a type
   no instance matches, composed from the evidence of its parts (a ``Show``'s: that of each
   type variable; a ``Parse``'s: the type's descriptor); a ``Show``'s *plan* names the
-  instances and arguments the values within it use.
+  instances and arguments the values within it use. A rendering at a closed type takes
+  ``Show`` evidence only where custom instances apply.
 - A ``Parse`` value reads its type in the derived way where its own ``parse`` fails or is
   absent: what it reads is a :class:`ParseReadingEv`. That reading uses the ``Parse`` of the
   types within, found by solving their goals, so a flat :class:`ParseGroupEv` holds one

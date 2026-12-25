@@ -4,7 +4,8 @@ A generic function, a contextual instance and a trait (for its default bodies an
 arguments) are *nodes*. Checking a body records, per occurrence, what its evidence entries
 ask for (:class:`Recorded`) and the declaration it uses that may take hidden evidence, with the
 type arguments (:class:`GenericUse`): a call or function value, a construction of a trait
-value. A trait member's hidden entries are fixed
+value. The needs are those of ``Show``, ``Complete``, type terms and, where ``Decodable`` is
+given, ``Parse``. A trait member's hidden entries are fixed
 (:func:`~agnette.agl.semantics.evidence.member_implied`), so its needs are never recorded.
 
 Once an import SCC's bodies are checked, :func:`complete_implied` takes the least fixpoint of

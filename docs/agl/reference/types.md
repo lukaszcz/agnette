@@ -1244,9 +1244,12 @@ Each combination of source and target type has one of three outcomes:
 - A **fallible** conversion may raise `CastError`.
 - A **static cast error** rejects the combination before the program runs.
 
-A cast to the source's own type is an accepted no-op; for an array or dict it
-yields the *same* value, not a copy, unlike `as json`, which builds an
-independent snapshot.
+A cast to the source's own type is an accepted no-op, except for `unit`,
+function and trait types, where it is a static cast error. For an array or dict
+it yields the *same* value, not a copy, unlike `as json`, which builds an
+independent snapshot. Aliases are expanded before the table applies: with `Name`
+and `Ref` aliases of `text`, `array[Name] as array[Ref]` casts `array[text]` to
+itself.
 
 | Target type | Permitted source types | Outcome |
 | ----------- | ---------------------- | ------- |
