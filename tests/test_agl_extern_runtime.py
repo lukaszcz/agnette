@@ -42,6 +42,33 @@ def _roots(*paths: Path) -> RootSet:
     return RootSet(roots=frozenset(paths))
 
 
+def test_companion_accesses_active_runtime_services(tmp_path: Path) -> None:
+    source = "extern def probe() -> bool\nlet result = probe()\n()\n"
+    companion = (
+        "from agl import runtime\n"
+        "from agnette.agl.runtime.externs import active_call_site\n"
+        "from agnette.agl.ir.ids import NominalId\n"
+        "from agnette.agl.semantics.values import ExceptionValue\n"
+        "def probe():\n"
+        "    value = ExceptionValue(nominal=NominalId(999999), fields={})\n"
+        "    return runtime.processes is not None and active_call_site() is not None "
+        "and runtime.shown_exception(value) is None\n"
+    )
+    result, _ = evaluate_ir_with_externs(source, companion, tmp_path)
+    assert result["result"] == BoolValue(True)
+
+
+def test_session_host_error_crosses_extern_boundary(tmp_path: Path) -> None:
+    source = "extern def fail() -> unit\nfail()\n"
+    companion = (
+        "from agnette.agl.runtime.sessions import SessionHostError\n"
+        "def fail(): raise SessionHostError('unavailable', 'snapshot')\n"
+    )
+    exc = evaluate_ir_raises_with_externs(source, companion, tmp_path)
+    assert exc.fields["message"] == "unavailable"
+    assert exc.fields["operation"] == "snapshot"
+
+
 def test_native_scalars_round_trip_without_a_declared_schema(tmp_path: Path) -> None:
     source = (
         "extern def echo_text(value: text) -> text\n"

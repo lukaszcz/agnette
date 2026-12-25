@@ -11,12 +11,14 @@ from agnette.agl.ir import cast_plans, type_terms
 from agnette.agl.ir.cast_plans import CastAction, CastPlan, cast_plan, is_decodable
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.type_terms import (
+    AliasTerm,
     DictTerm,
     ExceptionShape,
     FunctionTerm,
     NominalFacts,
     NominalTerm,
     ParamTerm,
+    TraitTerm,
     TypeTerm,
     shape_nominals,
 )
@@ -169,6 +171,25 @@ def matrix() -> _Matrix:
         {name: signatures[f"p{i}"].params[0].type for i, name in enumerate(_TYPES)},
         {name: param.type for name, param in zip(_OPEN_TYPES, signatures["q"].params)},
     )
+
+
+def test_cast_identity_compares_display_terms_and_arities(matrix: _Matrix) -> None:
+    world = matrix.builder().world
+    integer = matrix.term("int")
+    decimal = matrix.term("decimal")
+    trait = TraitTerm(NominalId(100), "Tr", (integer,))
+    alias = AliasTerm("Alias", (integer,), ParamTerm(0))
+    pairs = [
+        (trait, TraitTerm(NominalId(100), "Tr", (integer,)), CastAction.KEEP),
+        (trait, TraitTerm(NominalId(101), "Tr", (integer,)), CastAction.NONE),
+        (trait, TraitTerm(NominalId(100), "Other", (integer,)), CastAction.NONE),
+        (trait, TraitTerm(NominalId(100), "Tr", ()), CastAction.NONE),
+        (alias, AliasTerm("Alias", (integer,), ParamTerm(0)), CastAction.KEEP),
+        (alias, AliasTerm("Other", (integer,), ParamTerm(0)), CastAction.NONE),
+        (alias, AliasTerm("Alias", (integer,), decimal), CastAction.NONE),
+    ]
+    for source, target, action in pairs:
+        assert cast_plan(source, target, world).action is action
 
 
 def test_identity_cast_checks_shared_type_terms_once(
