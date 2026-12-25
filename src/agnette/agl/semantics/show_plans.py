@@ -31,6 +31,7 @@ from agnette.agl.ir.show_plans import (
     ShowRef,
     ShowVariants,
 )
+from agnette.agl.semantics.parse_plans import pruned_fields
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     InstanceUse,
@@ -371,13 +372,7 @@ class _Pruner:
         return ShowEvidence(self.extras.setdefault(node.index - self._type_vars, next_index))
 
     def _prune_fields(self, node: ShowFields) -> ShowFields:
-        return ShowFields(
-            tuple(
-                (name, pruned)
-                for name, child in node.fields
-                if (pruned := self.prune(child)) is not None
-            )
-        )
+        return ShowFields(pruned_fields(node.fields, self.prune))
 
     def _definition(self, index: int) -> int:
         if (pruned := self._indices.get(index)) is None:

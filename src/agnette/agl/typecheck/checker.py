@@ -2400,11 +2400,11 @@ class _Checker:
         Used by the program-level static-binding pre-pass
         (``typecheck/program.py``) to learn an unannotated exported binding's
         type before any module body is checked. Shares
-        :meth:`_binding_declared_type` with ``_check_var_binding``/
-        ``_check_let_binding``, so the type it returns is identical to what
-        the authoritative check later installs -- but it installs no
-        binding, runs no parameter validation, and writes nothing into the
-        env beyond the initializer expression's own ordinary node types.
+        :meth:`_binding_declared_type` with :meth:`_check_named_binding`, so
+        the type it returns is identical to what the authoritative check later
+        installs -- but it installs no binding, runs no parameter validation,
+        and writes nothing into the env beyond the initializer expression's own
+        ordinary node types.
 
         This is the only site that runs the narrow-var check: a static-root
         ``var``'s type is always established here, before the authoritative
@@ -3929,14 +3929,12 @@ class _Checker:
         expected: Type | None,
         subject: str,
         all_defaulted: bool = False,
-        reads: bool = True,
         decl: int | None = None,
     ) -> tuple[Type, Mapping[str, Type]]:
         """Freshen a generic constructor value in the active expression region.
 
         *constraints* (a trait's supertraits) are queued as obligations at *node_id*, as is
-        the reading of a ``Parse`` value unless *reads* is false. A value that is no *instance*'s
-        is constructed.
+        the reading of a ``Parse`` value.
 
         *all_defaulted* extends the nullary-constructor rule: a
         field-bearing constructor whose fields all have declared defaults
@@ -3964,7 +3962,7 @@ class _Checker:
             span=span,
             subject=subject,
             decl=decl,
-            reading=self._parse_reading(result) if reads else None,
+            reading=self._parse_reading(result),
         )
         concrete: Type = (
             FunctionType(params=instantiation.templates[:-1], result=result)

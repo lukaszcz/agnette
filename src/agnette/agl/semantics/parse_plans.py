@@ -185,13 +185,14 @@ class _Pruner[K]:
         return self.kept.setdefault(self._refs[index], len(self.kept))
 
     def _fields(self, node: ParseFields) -> ParseFields:
-        return ParseFields(
-            tuple(
-                (name, pruned)
-                for name, child in node.fields
-                if (pruned := self.prune(child)) is not None
-            )
-        )
+        return ParseFields(pruned_fields(node.fields, self.prune))
+
+
+def pruned_fields[N](
+    fields: tuple[tuple[str, N], ...], prune: Callable[[N], N | None]
+) -> tuple[tuple[str, N], ...]:
+    """Return *fields* with each node passed through *prune*, leaving out those it drops."""
+    return tuple((name, pruned) for name, node in fields if (pruned := prune(node)) is not None)
 
 
 def prune_structures[K: Hashable](
