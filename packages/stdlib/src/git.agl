@@ -893,9 +893,11 @@ scope GitInternals
   """)
   def ref-names(repo: path) -> array[ref] =
     # The symbolic `origin/HEAD`, which git shortens to `origin`, gives an empty line.
+    # Git parses the short name `@` as HEAD, not as the tag of that name.
+    let short = "%(if:equals=@)%(refname:short)%(then)%(refname)%(else)%(refname:short)%(end)"
     let format = "%(if:equals=refs/remotes)%(refname:rstrip=-2)" ++
-      "%(then)%(if)%(symref)%(then)%(else)%(refname:short)%(end)" ++
-      "%(else)%(refname:short)%(end)"
+      "%(then)%(if)%(symref)%(then)%(else)" ++ short ++ "%(end)" ++
+      "%(else)" ++ short ++ "%(end)"
     let args = ["-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--format=%{format}",
                 "refs/heads", "refs/remotes", "refs/tags"]
     let argv = scoped(repo, args)

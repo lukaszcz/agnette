@@ -118,6 +118,20 @@ def test_a_ref_completes_head_branches_and_tags(tmp_path: Path) -> None:
     assert complete_branch(repo, _REF) == _REFS
 
 
+def test_ref_completion_preserves_tag_named_at(tmp_path: Path) -> None:
+    repo = _repository_with_every_ref(tmp_path)
+    env = dict(os.environ)
+    git_run(repo, ["tag", "@"], env)
+    git_run(repo, ["commit", "--allow-empty", "-qm", "new head"], env)
+
+    candidates = complete_branch(repo, _REF)
+    assert "refs/tags/@" in candidates
+    assert "@" not in candidates
+    tag = subprocess.check_output(["git", "rev-parse", "refs/tags/@"], cwd=repo, env=env)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=env)
+    assert tag != head
+
+
 @pytest.mark.skipif(os.name == "nt", reason="non-UTF-8 ref names require POSIX byte arguments")
 def test_ref_completion_omits_invalid_utf8_without_losing_valid_refs(tmp_path: Path) -> None:
     repo = _repository_with_every_ref(tmp_path)
