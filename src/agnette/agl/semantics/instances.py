@@ -145,6 +145,12 @@ def _match(
     one occurring several times, for the closest common ancestor of the types it meets.
     """
 
+    # No alias choice can reconcile incompatible structural uses of a parameter.
+    if not types_can_unify(
+        TraitType("", tuple(patterns)), TraitType("", tuple(actuals)), left_params=parameters
+    ):
+        return None
+
     # Fixed arguments cannot be changed by any choice of alias run.
     if any(
         not set(parameters).intersection(free_type_vars(pattern, alias_args=True))

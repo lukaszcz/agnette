@@ -401,6 +401,28 @@ class TestAliasHeads:
         monkeypatch.setattr(instances, "_runs", counted_runs)
         assert match_head(head, parameters, goal) is None
 
+    def test_repeated_variable_mismatch_precedes_distinct_alias_run_choices(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        parameters = tuple(f"T{i}" for i in range(12))
+        patterns = tuple(_id(TypeVarType(name)) for name in parameters)
+        actuals = tuple(_id(_id(IntType())) for _ in parameters)
+        head = TraitType("Tr", (*patterns, TypeVarType(parameters[0])))
+        goal = TraitType("Tr", (*actuals, TextType()))
+        runs = instances._runs
+        calls = 0
+
+        def counted_runs(
+            chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]
+        ) -> Iterator[tuple[int, list[tuple[Type, Type]]]]:
+            nonlocal calls
+            calls += 1
+            assert calls < 200
+            return runs(chain, aliases)
+
+        monkeypatch.setattr(instances, "_runs", counted_runs)
+        assert match_head(head, parameters, goal) is None
+
     def test_shared_repeated_variables_are_matched_once(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
