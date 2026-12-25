@@ -98,6 +98,17 @@ level under a deeper body."
         (indent-region (point-min) (point-max))
         (should (< calls 10000))))))
 
+(ert-deftest agl-ind-region-scans-wrapped-inline-bodies-linearly ()
+  (dolist (header '("def f() -> int = 1\n" "def f(\n  x: int\n) -> int = 1\n"))
+    (with-temp-buffer
+      (agl-mode)
+      (insert header (apply #'concat (make-list 300 "  + 1\n")))
+      (let ((calls 0) (original (symbol-function 'agl--line-code-end)))
+        (cl-letf (((symbol-function 'agl--line-code-end)
+                   (lambda () (setq calls (1+ calls)) (funcall original))))
+          (indent-region (point-min) (point-max))
+          (should (< calls 10000)))))))
+
 (ert-deftest agl-ind-region-scans-comment-runs-linearly ()
   (with-temp-buffer
     (agl-mode)
