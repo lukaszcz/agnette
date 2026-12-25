@@ -540,7 +540,7 @@ def complete_dep_target(incomplete: str) -> list[str]:
 def complete_run_command(ctx: click.Context, incomplete: str) -> list[str]:
     params = cast(dict[str, object], ctx.params)
     raw_cmd = params.get("run_command_args")
-    cmd_args = cast(list[str], raw_cmd) if isinstance(raw_cmd, list) else []
+    cmd_args = raw_cmd if isinstance(raw_cmd, (list, tuple)) else ()
     if cmd_args:
         return path_candidates(incomplete)
 
