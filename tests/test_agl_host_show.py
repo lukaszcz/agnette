@@ -23,7 +23,6 @@ from agnette.agl.repl import ReplSession
 from agnette.agl.repl.loop import run_repl_loop
 from agnette.agl.repl.meta import MetaContext, dispatch_meta
 from agnette.agl.repl.render import render_entry_result
-from agnette.agl.runtime.processes import ProcessHost
 from agnette.agl.runtime.types import HostParamInfo
 from agnette.agl.semantics.values import ShowPosition
 from agnette.agm.cli_support.args import ExecArgs
@@ -38,7 +37,7 @@ from tests._agl_helpers import (
     run_inline_code,
 )
 from tests._agl_testing_helpers import run_the_test
-from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
+from tests._timeouts import OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
 from tests.test_agl_repl_session import open_session
 
@@ -333,22 +332,7 @@ def check() -> unit =
 
 
 def _discover(workdir: Path, source: str, timeout: float) -> dict[str, list[str]]:
-    """The case labels and diagnostics of *source*, importing modules of *workdir*.
-
-    The time of a process showing values is up once it creates the file ``hanging``.
-    """
-    hanging = workdir / "hanging"
-    settle_any = ProcessHost.settle_any
-
-    def settle_unless_hanging(host: ProcessHost, ids: list[str], deadline: float) -> int | None:
-        while time.monotonic() < deadline and not hanging.exists():
-            settled = settle_any(host, ids, time.monotonic() + 0.01)
-            if settled is not None:
-                return settled
-        hanging.unlink(missing_ok=True)
-        return None
-
-    ProcessHost.settle_any = settle_unless_hanging
+    """The case labels and diagnostics of *source*, importing modules of *workdir*."""
     driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     prepared = prepare_inline_code(source, roots=agl_roots(workdir))
     suite = driver.discover_tests(prepared, label_timeout=timeout)
@@ -361,7 +345,7 @@ def _discover(workdir: Path, source: str, timeout: float) -> dict[str, list[str]
 class _Discovered:
     """:func:`_discover` in a process that can fork, with what it printed."""
 
-    def __init__(self, workdir: Path, source: str, timeout: float = DEADLOCK_TIMEOUT) -> None:
+    def __init__(self, workdir: Path, source: str, timeout: float = 1.0) -> None:
         args = {"source": source, "timeout": timeout}
         run = run_callable(_discover, workdir, args)
         self.labels: tuple[str, ...] = tuple(run.value["labels"])
@@ -369,7 +353,7 @@ class _Discovered:
         self.stdout = run.stdout
 
 
-def _labels(workdir: Path, source: str, timeout: float = DEADLOCK_TIMEOUT) -> tuple[str, ...]:
+def _labels(workdir: Path, source: str, timeout: float = 1.0) -> tuple[str, ...]:
     found = _Discovered(workdir, source, timeout)
     assert found.diagnostics == []
     return found.labels
