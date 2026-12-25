@@ -2214,20 +2214,23 @@ class ReplSession:
             rendering_interp = self._rendering_interpreter(program, trace, reconfigurer)
         else:
             rendering_interp = interp
+        rendered = False
         try:
             with self._host.processes.scope():
-                return rendering_interp.show_for_host(
+                result = rendering_interp.show_for_host(
                     value,
                     evidence,
                     type_label=label,
                     pretty=True,
                     quote_strings=quote_strings,
                 )
+                rendered = True
+                return result
         except AglCyclicValue:
             return None
         finally:
             if trace is not None:
-                trace.run_end(ok=True)
+                trace.run_end(ok=rendered)
                 self._entry_pipeline._persist_interpreter_settings(rendering_interp, trace)
 
     def _rendering_interpreter(
