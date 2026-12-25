@@ -116,6 +116,8 @@ class AliasFlow:
         self._joins: set[InferenceVarType] = set()
         self._phantoms: list[tuple[Type, InferenceVarType, Constraint]] = []
         self._filling = False
+        # Join variables of alias entries that some meeting chain does not share.
+        self._abandoned: set[Type] = set()
         # Chain entries left out of a reading to end a cycle.
         self._dropped = 0
         self._read: dict[tuple[InferenceVarType | int, int], tuple[object, Type]] = {}
@@ -411,6 +413,14 @@ class AliasFlow:
                 common.append(x)
             else:
                 common.append(replace(x, type_args=args))
+        # An unknown argument takes nothing from an entry the chains turn out not to share.
+        kept = len(common)
+        for ref in (*left[: len(left) - kept], *right[: len(right) - kept]):
+            self._abandoned.update(
+                arg
+                for arg in ref.type_args
+                if isinstance(arg, InferenceVarType) and arg in self._joins
+            )
         common.reverse()
         return tuple(common)
 
@@ -440,7 +450,8 @@ class AliasFlow:
         self._read.clear()
         phantoms, self._phantoms = self._phantoms, []
         for argument, variable, constraint in phantoms:
-            self._engine.solve(argument, variable, constraint)
+            if variable not in self._abandoned:
+                self._engine.solve(argument, variable, constraint)
         self._read.clear()
         for place in self._places:
             if place.stated:
