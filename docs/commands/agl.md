@@ -144,7 +144,7 @@ anchor at the declaring module's directory or owning package root, so calling th
 | `--agent AGENT` | `agent` | `AgentPi()` | The agent of `ask` and `chat` calls without `agent` |
 | `--sandbox SANDBOX` | `sandbox` | `Sandbox` | The sandbox mode of agent calls without `sandbox` |
 | `--strict-json` / `--no-strict-json` | `strict-json` | lenient | How agent JSON output is parsed |
-| `--timeout DURATION` / `--no-timeout` | `timeout` | none | Initial shell-exec and agent idle timeouts |
+| `--timeout DURATION` / `--no-timeout` | `timeout` | none | Initial shell-command and agent idle timeouts |
 | `--trace` / `--trace-file PATH` / `--no-trace` | `trace`, `trace-file` | off | Trace logging |
 | `--debug` / `--no-debug` | `debug` | off | Debug mode |
 | `--parse-error-retries N` | `parse-error-retries` | `4` | Default `parse-error-retries` for `ask` |
@@ -169,7 +169,7 @@ anchor at the declaring module's directory or owning package root, so calling th
   (stripping fences/prose, repairing trivially malformed JSON), then validate it strictly
   against the schema. `ask`'s [`strict-json`](../agl/reference/agent-calls.md#strict-json)
   argument overrides either per call.
-- **`--timeout DURATION`** overrides the initial shell-exec and agent idle timeouts, seeding
+- **`--timeout DURATION`** overrides the initial shell-command and agent idle timeouts, seeding
   `std/config::timeout` with `Some(DURATION)`. `DURATION` is a positive number of seconds with
   an optional `s`, `m`, or `h` suffix; zero is rejected. **`--no-timeout`** removes configured
   ones, seeding `None`.
@@ -773,7 +773,7 @@ max-call-depth = 256            # recursion call-depth limit
 agent = "claude/sonnet@medium"  # native shorthand or custom command
 sandbox = "Native"              # bare member name or a Sandbox(...) constructor call
 strict-json = false             # lenient JSON recovery is the default
-timeout = "30m"                 # initial shell-exec and agent idle timeout
+timeout = "30m"                 # initial shell-command and agent idle timeout
 trace = false                   # trace logging off by default; set true to enable
 # trace-file = "trace.jsonl"    # explicit trace path (omit for auto timestamped path)
 debug = false                   # keep std/fs temporary paths after exit; trace unless configured
@@ -952,7 +952,7 @@ bare `KEY := …`.
 | `agent` | `std/config::agent := AgentClaude("sonnet", "medium")` | The agent of later calls without `agent` |
 | `sandbox` | `std/config::sandbox := AgentSandbox::Native` | The sandbox mode of later calls without `sandbox` |
 | `strict-json` | `std/config::strict-json := true` | Require bare JSON from agents |
-| `timeout` | `std/config::timeout := Some("30s")` | Shell-exec idle timeout |
+| `timeout` | `std/config::timeout := Some("30s")` | Shell-command idle timeout |
 | `trace` | `std/config::trace := true` | Enable trace logging for this program |
 | `trace-file` | `std/config::trace-file := Some("trace.jsonl")` | Explicit trace path |
 | `debug` | `std/config::debug := true` | Keep `std/fs` temporary paths after the run |
@@ -998,8 +998,8 @@ source write > CLI > program table > @config > manifest [config] > [exec] > engi
 
 **Timeouts.**
 
-- A CLI, program-table, or `[exec]` timeout seeds both the shell-exec and agent idle timeouts; a
-  source `timeout` write changes only the **shell-exec** timeout. The agent idle timeout cannot
+- A CLI, program-table, or `[exec]` timeout seeds both the shell-command and agent idle timeouts; a
+  source `timeout` write changes only the **shell-command** timeout. The agent idle timeout cannot
   change mid-program.
 - A bad duration in a source write — text that is no duration, a duration of zero, or one too
   long to wait for — is a runtime AgL error (exit 2, as the write is evaluated at runtime); a

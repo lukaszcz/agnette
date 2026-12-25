@@ -1,6 +1,6 @@
 # Sandboxed Execution
 
-Commands run inside a sandbox with an explicit filesystem/network policy and optional memory limits, giving agent-driven and untrusted commands least privilege by default. `agm run` is the CLI entry point; the preparation library is an in-process API shared by every sandboxing caller (agent runs, sessions, AgL `exec`).
+Commands run inside a sandbox with an explicit filesystem/network policy and optional memory limits, giving agent-driven and untrusted commands least privilege by default. `agm run` is the CLI entry point; the preparation library is an in-process API shared by every sandboxing caller (agent runs, sessions, AgL `exec` and `shell`).
 
 ## Preparation Library
 

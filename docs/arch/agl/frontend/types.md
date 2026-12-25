@@ -47,5 +47,5 @@ Checked artifacts hold concrete types and no solver state. Each checked module o
 ## Code Entry Points
 
 - `src/agnette/agl/semantics/` — values, semantic types, `TypeTable`, traits, evidence terms and instance heads, whole-table analyses, exceptions, the pure argument binder, arithmetic signals.
-- `src/agnette/agl/typecheck/` — `program.py` (whole-program driver, binding pre-pass), `env.py` (type environment, checked-module artifacts and journal), `checker.py`, `builder.py` (type building), builtin rules and contracts, `exec` hole warnings, the inference solver, function-header inference, declaration validation, trait and instance members, reference summaries and reachability.
+- `src/agnette/agl/typecheck/` — `program.py` (whole-program driver, binding pre-pass), `env.py` (type environment, checked-module artifacts and journal), `checker.py`, `builder.py` (type building), builtin rules and contracts, shell command hole warnings, the inference solver, function-header inference, declaration validation, trait and instance members, reference summaries and reachability.
 - `src/agnette/agl/type_schema.py` — compile-time adapter from checker types to terms and nominal shapes; `src/agnette/agl/type_derivation.py` — the checker-free JSON schema, decode, encode-plan, and descriptor derivation over them.

@@ -308,15 +308,15 @@ program def main() -> unit =
 - **Unconstrained expectations.** For calls and values alike, an expectation
   that is a type parameter nothing else in the enclosing expression pins
   counts as unconstrained: `print <| exec "date"` prints the output text.
-- **Options.** To capture non-default options, wrap a direct call in a
-  lambda.
+- **Options.** To set options, use a [partial
+  application](#partial-application): `exec(?, cwd = Some("docs"))`.
 - **Methods.** Built-in methods produce receiver-capturing values, and
   qualified method or `Session` static references produce ordinary positional
   function values.
 - **Call-only built-ins.** `resource` is call-only because its path must be a
   source literal; the nullary `resource-dir` is a function value. `parse` and
-  `try-parse` are call-only because their target type comes from the call's
-  explicit type argument or expected type ([Parsing
+  `try-parse` cannot be named without a call either, but a partial application
+  such as `parse::[int](?)` gives a function value ([Parsing
   values](types.md#parsing-values)).
 
 ### Externally implemented functions
@@ -1068,8 +1068,7 @@ program def main() -> unit =
 marker only in a parenthesized call:
 
 - A standalone `?`, `f(? + 1)`, and the sugar `f ?` do not parse.
-- `resource(?)` and `resource-dir(?)` are errors: a resource path is resolved
-  before the program runs.
+- `resource(?)` is an error: a resource path must be a source literal.
 - The ordinary argument-binding errors apply too: too many holes, unknown or
   duplicate names (`f(missing = ?)`), missing required arguments, positional
   arguments for named-only parameters, and named holes on a function value

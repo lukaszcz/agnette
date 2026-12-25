@@ -29,7 +29,9 @@ it remains legal as a field or method name. `shell` is an ordinary standard
 library function: a program may declare that name for itself. Referenced
 without a call, `exec` is a `text -> T` function value and `shell` a
 `text -> ShellResult` one, both with default options
-([Built-in functions](functions.md#built-in-functions)).
+([Built-in functions](functions.md#built-in-functions)); a [partial
+application](functions.md#partial-application) sets others, as in
+`shell(?, cwd = Some("docs"))`.
 
 ## Spawn parameters
 

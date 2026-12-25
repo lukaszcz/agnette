@@ -1145,7 +1145,8 @@ For both functions:
   `Decodable` constraint ([Decodable type
   parameters](generics.md#decodable-type-parameters)); one without it is a
   static error.
-- **Call-only.** Both are call-only, never function values.
+- **As a function value.** Neither can be named without a call; use a [partial
+  application](functions.md#partial-application), such as `parse::[int](?)`.
 
 #### `text as json` — embedding, not parsing
 

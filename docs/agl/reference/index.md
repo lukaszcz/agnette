@@ -139,9 +139,9 @@ AgL distinguishes three failure layers:
    case-redundancy errors. A program with a static error never executes any
    expression and never calls any agent.
 2. **Static warnings** — named advisory diagnostics such as `parse-error-retries`
-   on a `text` target or an unquoted `exec` hole. A warning does not prevent
-   execution unless a host denies it, which makes it a static error. See
-   [Static warnings](warnings.md).
+   on a `text` target or an unquoted hole in a shell command. A warning does
+   not prevent execution unless a host denies it, which makes it a static
+   error. See [Static warnings](warnings.md).
 3. **Runtime exceptions** — typed, catchable in-language values such as
    `AgentParseError`, `MaxIterationsExceeded`, or `RecursionError`. Uncaught
    exceptions terminate the program. See [Exceptions](exceptions.md).
