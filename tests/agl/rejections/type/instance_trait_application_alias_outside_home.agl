@@ -1,0 +1,7 @@
+type TextShow = Show[text]
+
+instance TextShow
+  def show(self) = "t"
+
+program def main() -> unit =
+  print("unreachable")

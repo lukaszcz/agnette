@@ -2009,6 +2009,7 @@
   "tests/agl/rejections/type/instance_show_repeated_head_variable.agl": "65594b519fced15267b974dd8dff8baa5f784daf653fcad0fa6ca100154a3566",
   "tests/agl/rejections/type/instance_supertrait_not_given_by_context.agl": "bf9215e64cbbe43bac096550bb76f1a1345ef7491c389a8f3e55757d463a65f6",
   "tests/agl/rejections/type/instance_supertrait_unresolvable.agl": "945ad5feb0bdc957c2d1e3b1468eb46a2cf2816157cad3fd382fa87060c120c5",
+  "tests/agl/rejections/type/instance_trait_application_alias_outside_home.agl": "38cf500dca0817e82f5756a11870230e0af17404e538a8927915d9c7eb522740",
   "tests/agl/rejections/type/instance_value_call.agl": "9941510821ba72e637ea851fdfbf8a90d723aaa6b439eadcfa92db1d97983fcb",
   "tests/agl/rejections/type/instance_value_cycle.agl": "b9231a476cbd2952efd94e82bd2f33b9593213d4d7b24fc118a0fad4814e3e38",
   "tests/agl/rejections/type/instance_value_effect.agl": "dc65b7bcada0aeef419d6e7def50f77603fe0f4c177ac17967f6a227d6f85ead",

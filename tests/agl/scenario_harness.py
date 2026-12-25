@@ -1214,12 +1214,19 @@ def _run_prepared_entry(
         **{param.key: param for param in discovery.params_for(entry_program)},
         **{entry_program.param_key(item.name): item for item in entry_program.parameters},
     }
+    positional = positional or []
     argument_preflight = runtime.preflight_arguments(
         prepared,
         entry_program,
         positional=tuple(
-            argument_value(projected_raw(param, value))
-            for param, value in zip(entry_program.parameters, positional or ())
+            map(
+                argument_value,
+                (
+                    *map(projected_raw, entry_program.parameters, positional),
+                    # Surplus values go on as written, for preflight to reject.
+                    *positional[len(entry_program.parameters) :],
+                ),
+            )
         ),
         compiled=discovery.compiled,
         param_values={

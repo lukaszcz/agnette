@@ -138,7 +138,8 @@ runs a program under a scenario and asserts its expectations.
 Inputs:
 
 - `params` — the entry's named value-parameter arguments; `positional` — its positional
-  ones, in order. JSON decimals load as `decimal.Decimal`.
+  ones, in order. JSON decimals load as `decimal.Decimal`. An `Option`'s value is written
+  plainly; a `{"$case": "None"}` or `{"$case": "Default"}` object supplies no value.
 - `module_params` — `@param` seeds keyed by declaration path (`<entry>::name` or
   `module/path::name`); they outrank every other tier, `@config` included.
 - `function_params` — `@param` `def` parameter seeds keyed by `scope::function::param` in the

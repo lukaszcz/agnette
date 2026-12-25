@@ -1,0 +1,1 @@
+{"diagnostic": {"line": 3, "message_contains": ["must be declared in the module of its trait or of a type in its head"]}}
