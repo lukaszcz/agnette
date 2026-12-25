@@ -1224,12 +1224,26 @@ def _settle_after_early_eof(workdir: Path) -> list[object]:
         fd = host._entries[info.id].fd
         readable, _, _ = select.select([fd], [], [], DEADLOCK_TIMEOUT)
         assert readable == [fd]
-        return [host.settle_any([info.id], time.monotonic())]
+        clock = [time.monotonic()]
+        read_chunk = processes._read_chunk
+
+        def read_and_advance(entry: processes._Entry) -> bool:
+            result = read_chunk(entry)
+            if not result:
+                clock[0] += DEADLOCK_TIMEOUT + 1
+            return result
+
+        with (
+            mock.patch.object(processes, "time", mock.Mock(monotonic=lambda: clock[0])),
+            mock.patch.object(processes, "_read_chunk", read_and_advance),
+        ):
+            result = host.settle_any([info.id], clock[0] + DEADLOCK_TIMEOUT)
+        return [result, host._entries[info.id].fd]
 
 
 def test_deadline_is_respected_after_pipe_eof(tmp_path: Path) -> None:
     result = run_callable(_settle_after_early_eof, tmp_path, timeout=RUN_TIMEOUT).value
-    assert result == [None]
+    assert result == [None, -1]
 
 
 def _settle_any_deadlines(workdir: Path) -> dict[str, Any]:
