@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import asdict
-from pathlib import Path
+from io import BytesIO
 
 import pytest
 
@@ -78,36 +78,28 @@ from agnette.agl.testing.isolation import _read_records
         ),
     ],
 )
-def test_invalid_diagnostic_report_is_discarded(tmp_path: Path, field: str, value: object) -> None:
+def test_invalid_diagnostic_report_is_discarded(field: str, value: object) -> None:
     record = asdict(Diagnostic("failure"))
     record[field] = value
-    report = tmp_path / "report"
-    report.write_text(json.dumps([record]) + '\n"untrusted"\n')
-    assert _read_records(report, 1) == (None, [])
+    report = (json.dumps([record]) + '\n"untrusted"\n').encode()
+    assert _read_records(BytesIO(report), 1) == (None, [])
 
 
 @pytest.mark.parametrize(
     "payload", [b"[null]\n", b'[{"message": "missing fields"}]\n', b"{ }\n", b"[[[[\n"]
 )
-def test_invalid_setup_records_are_discarded(tmp_path: Path, payload: bytes) -> None:
-    report = tmp_path / "report"
-    report.write_bytes(payload)
-    assert _read_records(report, 1) == (None, [])
+def test_invalid_setup_records_are_discarded(payload: bytes) -> None:
+    assert _read_records(BytesIO(payload), 1) == (None, [])
 
 
-def test_report_retains_only_complete_valid_prefix(tmp_path: Path) -> None:
-    report = tmp_path / "report"
-    report.write_bytes(b'[]\n"first"\n42\n"later"\n')
-    assert _read_records(report, 3) == ((), ["first"])
-    report.write_bytes(b'[]\n"first"\n"partial"')
-    assert _read_records(report, 3) == ((), ["first"])
-    report.write_bytes(b'[]\n"first"\n\xff\n')
-    assert _read_records(report, 3) == ((), ["first"])
-    report.write_bytes(b'[]\n"first"\n"second"\n')
-    assert _read_records(report, 1) == ((), ["first"])
+def test_report_retains_only_complete_valid_prefix() -> None:
+    assert _read_records(BytesIO(b'[]\n"first"\n42\n"later"\n'), 3) == ((), ["first"])
+    assert _read_records(BytesIO(b'[]\n"first"\n"partial"'), 3) == ((), ["first"])
+    assert _read_records(BytesIO(b'[]\n"first"\n\xff\n'), 3) == ((), ["first"])
+    assert _read_records(BytesIO(b'[]\n"first"\n"second"\n'), 1) == ((), ["first"])
 
 
-def test_report_round_trips_full_diagnostic(tmp_path: Path) -> None:
+def test_report_round_trips_full_diagnostic() -> None:
     diagnostic = Diagnostic(
         "warning",
         line=1,
@@ -121,6 +113,5 @@ def test_report_round_trips_full_diagnostic(tmp_path: Path) -> None:
             RelatedDiagnostic("note", 5, column=6, end_line=7, end_column=8, source_label="other"),
         ),
     )
-    report = tmp_path / "report"
-    report.write_text(json.dumps([asdict(diagnostic)]) + "\n")
-    assert _read_records(report, 1) == ((diagnostic,), [])
+    report = (json.dumps([asdict(diagnostic)]) + "\n").encode()
+    assert _read_records(BytesIO(report), 1) == ((diagnostic,), [])
