@@ -8,7 +8,7 @@ the entry completing the pair). Beneath an imported alias's name an own
 declaration stands at its written path: ``Geo::x`` then reads it beside what
 the alias reaches beneath its target, the own one winning, and the target's
 spelling never reads it. A method receiver selected through any alias is an
-error. Reading through an alias stays transparent.
+error. Reading through an alias is not affected.
 
 Every probe runs inline; verdict representatives also cover file and REPL
 entry boundaries through :mod:`tests.agl.qualifier_support`.

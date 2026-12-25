@@ -1,4 +1,4 @@
-"""An alias is another name for its target declaration.
+"""An alias spelling means what its target's spelling means.
 
 A type alias, ``import m as lib``, ``use … as`` and a one-segment ``use L as
 M`` add spellings, never declarations: a spelling through an alias means what
@@ -2049,7 +2049,7 @@ def _representative_boundaries(params: list[object]) -> list[object]:
     return kept
 
 
-class TestTransparentAliases:
+class TestAliasSpellings:
     """Alias spellings in every position, with cross-mode entry-boundary coverage."""
 
     @pytest.mark.parametrize("scenario", _representative_boundaries(scenario_params(_SCENARIOS)))
