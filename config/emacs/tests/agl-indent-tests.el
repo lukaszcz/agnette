@@ -54,6 +54,13 @@ level under a deeper body."
               (t (call-interactively #'self-insert-command)))))
     (buffer-substring-no-properties (point-min) (point-max))))
 
+(ert-deftest agl-ind-prefix-not-before-word-operand ()
+  (dolist (word '("to" "and" "or" "in" "with"))
+    (let ((text (format "def f(%s: bool) =\n  let a = not %s\na\n" word word)))
+      (should (= (agl-ind--indent-of text 3) 2))))
+  (should (= (agl-ind--indent-of "  let a = not not to\na\n" 2) 4))
+  (should (= (agl-ind--indent-of "  print not to\na\n" 2) 4)))
+
 ;; --- Block opening ---
 
 (ert-deftest agl-ind-body-after-def-is-indented ()

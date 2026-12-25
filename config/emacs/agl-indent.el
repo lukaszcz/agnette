@@ -517,7 +517,11 @@ operator character may end a name."
          (and (> (point) bol)
               (not (memq before '(?\( ?\[ ?\{ ?,)))
               (not (agl--operator-name-char-p before))
-              (not (agl--after-and-or-p bol))))
+              (not (agl--after-and-or-p bol))
+              (not (and (looking-back "\\_<not[ \t]*" bol)
+                        (save-restriction
+                          (narrow-to-region bol (point))
+                          (agl--line-dangles-p))))))
         ;; The prefix `not\=' is a name after an operand or another `not\='.
         ((string= token "not")
          (or (= (point) bol)
