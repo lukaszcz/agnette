@@ -465,13 +465,13 @@ enum Keyword
         ('completions::[Box[int]]("R")', ["box", "R"]),
         ('completions::[Box[Color]]("R")', ["box", "R", "Red"]),
         ('completions::[Box[Option[bool]]]("t")', ["box", "t", "true"]),
-        ('completions::[Option[Box[bool]]]("t")', ["box", "t", "true"]),
-        ('completions::[Optional[Box[int]]]("d")', ["box", "d", "default"]),
+        ('completions::[Option[Box[bool]]]("t")', ["t", "true"]),
+        ('completions::[Optional[Box[int]]]("d")', ["d", "default"]),
         ('completions::[Option[Option[Box[int]]]]("")', []),
         ('given::[Box[bool]]("t")', ["box", "t", "true"]),
         ('given::[Color]("R")', ["Red"]),
         ('bare::[Color]("R")', ["Red"]),
-        ('optional::[Box[int]]("d")', ["box", "d", "default"]),
+        ('optional::[Box[int]]("d")', ["d", "default"]),
         ('optional::[Color]("R")', ["Red"]),
         ('optional::[Option[Color]]("")', []),
         ('unconstrained::[Color]("R")', ["Red"]),
@@ -485,6 +485,21 @@ def test_completions_of_instances_and_in_generic_code(
     run: _Run, call: str, expected: list[str]
 ) -> None:
     assert json.loads(run(_COMPLETE + f"print({call})\n")) == expected
+
+
+def test_optional_filters_custom_payload_candidates(run: _Run) -> None:
+    source = (
+        "record Label\ninstance Complete[Label]\n"
+        '  def completions(prefix) = ["alpha", "beta", "al\\npha", "default"]\n'
+        'print(completions::[Label]("al"))\n'
+        'print(completions::[Option[Label]]("al"))\n'
+        'print(completions::[Optional[Label]]("d"))\n'
+    )
+
+    lines = run(source).splitlines()
+    assert json.loads(lines[0]) == ["alpha", "beta", "al\npha", "default"]
+    assert json.loads(lines[1]) == ["alpha"]
+    assert json.loads(lines[2]) == ["default"]
 
 
 def test_completions_is_a_function_value_and_builds_trait_values(run: _Run) -> None:
@@ -590,14 +605,14 @@ def optional[T]{Complete[T]}(prefix: text) -> array[text] = completions::[Option
         ('completions::[Shade]("")', ["shade"]),
         ('completions::[Option[Branch]]("m")', ["main", "m"]),
         ('completions::[MaybeBranch]("m")', ["main", "m"]),
-        ('completions::[Optional[Feature]]("d")', ["main", "d", "default"]),
+        ('completions::[Optional[Feature]]("d")', ["d", "default"]),
         ('completions::[Option[IntBox]]("")', ["int box"]),
         ('completions::[Option[Box[int]]]("")', []),
         ('completions::[Option[Shade]]("")', ["shade"]),
         ('bare::[Branch]("m")', ["main", "m"]),
         ('bare::[Option[Shade]]("")', ["shade"]),
         ('bare::[Color]("")', ["color"]),
-        ('optional::[Feature]("d")', ["main", "d", "default"]),
+        ('optional::[Feature]("d")', ["d", "default"]),
         ('optional::[text]("d")', ["default"]),
     ],
 )

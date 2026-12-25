@@ -81,8 +81,8 @@ def optional_candidates(
     Parameters
     ----------
     value:
-        The candidates of the value type, already matching *prefix*; ``None`` when that is an
-        optional too, so that the whole offers nothing.
+        The candidates of the value type, filtered here; ``None`` when that is an optional
+        too, so that the whole offers nothing.
     own:
         The optional's own candidates, filtered here. A word among them always means the
         optional's member, so an equal value candidate is dropped.
@@ -91,4 +91,7 @@ def optional_candidates(
     """
     if value is None:
         return ()
-    return (*(v for v in value if v not in own), *matching_candidates(own, prefix))
+    return (
+        *(v for v in matching_candidates(value, prefix) if v not in own),
+        *matching_candidates(own, prefix),
+    )
