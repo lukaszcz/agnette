@@ -518,9 +518,9 @@ class _TypeBuilder:
     def reconcile_inline_member_arities(self, *, strict: bool) -> _ArityPass:
         """Narrow each inline-member shell to the parameters its fields keep free.
 
-        Aliases can erase owner parameters mentioned in source
-        syntax, and a field naming another inline member sees that member's
-        current arity. Resolve only the member field types here, then replace
+        Resolved aliases retain their arguments, and a field naming another
+        inline member sees that member's current arity. Resolve only the member
+        field types here, then replace
         each shell with the parameters that remain genuinely free (never more
         than it has now, so repeated passes converge). Full enum bodies and
         constructor metadata are still built in phase 2.
@@ -549,7 +549,10 @@ class _TypeBuilder:
                 captured_params = tuple(
                     param
                     for param in current
-                    if any(param in free_type_vars(field_type) for field_type in field_types)
+                    if any(
+                        param in free_type_vars(field_type, alias_args=True)
+                        for field_type in field_types
+                    )
                 )
                 if captured_params != current:
                     self._replace_inline_member_handle(stmt, member, captured_params)
@@ -919,7 +922,10 @@ class _TypeBuilder:
             captured_params = tuple(
                 param
                 for param in stmt.type_params
-                if any(param in free_type_vars(field_type) for field_type in fields.values())
+                if any(
+                    param in free_type_vars(field_type, alias_args=True)
+                    for field_type in fields.values()
+                )
             )
             decl_id = vd.node_id
             member_def = TypeDef(

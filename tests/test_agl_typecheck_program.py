@@ -1169,6 +1169,16 @@ def test_std_core_generic_member_type_resolves_to_an_inhabited_record() -> None:
     )
 
 
+def test_inline_member_preserves_phantom_alias_arguments() -> None:
+    resolve_and_check_inline_entry(
+        "type Tag[T] = text\n"
+        "enum E[T] | One(value: Tag[T])\n"
+        "def get(e: E[int]) -> Tag[int] = case e of | One(value) => value\n"
+        "def make(x: Tag[int]) -> E[int] = E[int]::One(value = x)\n"
+        "()"
+    )
+
+
 def test_owner_applied_inline_member_aliases_substitute_captured_parameters() -> None:
     """Aliases retain the inline member type specialized by its enum owner."""
     checked = resolve_and_check_inline_entry(

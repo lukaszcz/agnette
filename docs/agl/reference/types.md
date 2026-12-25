@@ -611,8 +611,9 @@ enum VerifyResult
 ```
 
 **Type parameters.** An inline member captures exactly the enum type parameters
-its fields use, in enum declaration order: `Tree[T]::Leaf` is fieldless and
-non-generic, while `Tree[T]::Node(value: T)` captures `T`. A member type may be
+its fields use, including in alias arguments, in enum declaration order:
+`Tree[T]::Leaf` is fieldless and non-generic, while
+`Tree[T]::Node(value: T)` captures `T`. A member type may be
 selected from an applied owner, `Reply[text]::Answer`, which is already
 concrete and takes no further type arguments; `Reply::Answer[text]` applies the
 member directly.
