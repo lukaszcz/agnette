@@ -52,6 +52,7 @@ __all__ = [
     "UnknownTerm",
     "canonicalize_data_term",
     "free_nominals",
+    "has_params",
     "member_display",
     "member_term",
     "param_indices",
@@ -428,6 +429,21 @@ def param_indices(term: TypeTerm) -> Iterator[int]:
         yield term.index
     for child in term_children(term):
         yield from param_indices(child)
+
+
+def has_params(term: TypeTerm) -> bool:
+    """Whether *term* mentions a parameter, visiting shared subterms only once."""
+    pending = [term]
+    seen: set[int] = set()
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, ParamTerm):
+            return True
+        pending.extend(term_children(node))
+    return False
 
 
 def free_nominals(term: TypeTerm) -> Iterator[NominalId]:

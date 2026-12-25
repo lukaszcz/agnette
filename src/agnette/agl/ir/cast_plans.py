@@ -30,8 +30,8 @@ from agnette.agl.ir.type_terms import (
     TraitTerm,
     TypeTerm,
     UnitTerm,
+    has_params,
     member_term,
-    param_indices,
 )
 
 __all__ = ["CastAction", "CastPlan", "cast_plan", "is_decodable"]
@@ -80,9 +80,7 @@ def cast_plan(source: TypeTerm, target: TypeTerm, world: NominalWorld) -> CastPl
         return CastPlan(CastAction.SHOW)
     if target == _JSON:
         # A type mentioning a parameter has no JSON form: casts are compiled once.
-        convertible = next(param_indices(source), None) is None and _has(
-            source, world, lambda facts: facts.json_ok
-        )
+        convertible = not has_params(source) and _has(source, world, lambda facts: facts.json_ok)
         return CastPlan(CastAction.ENCODE if convertible else CastAction.NONE)
     if isinstance(target, (UnitTerm, FunctionTerm, TraitTerm, OpaqueTerm)):
         return CastPlan(CastAction.NONE)

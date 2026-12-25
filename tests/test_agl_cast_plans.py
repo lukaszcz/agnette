@@ -7,10 +7,12 @@ from dataclasses import dataclass
 import pytest
 
 from agnette.agl import artifact_serialization
+from agnette.agl.ir import type_terms
 from agnette.agl.ir.cast_plans import CastAction, CastPlan, cast_plan, is_decodable
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.type_terms import (
     ExceptionShape,
+    FunctionTerm,
     NominalFacts,
     NominalTerm,
     ParamTerm,
@@ -162,6 +164,25 @@ def matrix() -> _Matrix:
         {name: signatures[f"p{i}"].params[0].type for i, name in enumerate(_TYPES)},
         {name: param.type for name, param in zip(_OPEN_TYPES, signatures["q"].params)},
     )
+
+
+def test_json_cast_checks_shared_type_terms_once(
+    matrix: _Matrix, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    term = matrix.term("int")
+    for _ in range(12):
+        term = FunctionTerm((term,), term)
+    visits = 0
+    children = type_terms.term_children
+
+    def counted(node: TypeTerm) -> tuple[TypeTerm, ...]:
+        nonlocal visits
+        visits += 1
+        return children(node)
+
+    monkeypatch.setattr(type_terms, "term_children", counted)
+    assert cast_plan(term, matrix.term("json"), matrix.builder().world).action is CastAction.NONE
+    assert visits < 100
 
 
 _NOOP = CastKind.TOTAL_NOOP
