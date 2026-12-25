@@ -5,7 +5,9 @@ from __future__ import annotations
 import ctypes
 import errno
 import os
+import signal
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,12 +31,35 @@ def test_every_child_is_killed(tmp_path: Path) -> None:
 
 
 def _every_child_is_killed(tmp_path: Path) -> None:
-    before = subprocess.Popen(_SLEEPER)
-    with killing_descendants():
-        inside = subprocess.Popen(_SLEEPER, start_new_session=True)
+    def start(*, new_session: bool = False) -> subprocess.Popen[str]:
+        child = subprocess.Popen(
+            [sys.executable, "-u", "-c", "import signal; print('ready'); signal.pause()"],
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=new_session,
+        )
+        assert child.stdout is not None
+        assert child.stdout.readline() == "ready\n"
+        child.stdout.close()
+        return child
 
-    # Wait only for our children: their PIDs may already have been reused.
+    statuses: dict[int, int] = {}
+    waitpid = os.waitpid
+
+    def record_wait(pid: int, options: int) -> tuple[int, int]:
+        waited, status = waitpid(pid, options)
+        if waited:
+            statuses[waited] = status
+        return waited, status
+
+    before = start()
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(os, "waitpid", record_wait)
+        with killing_descendants():
+            inside = start(new_session=True)
+
     for child in (before, inside):
+        assert os.waitstatus_to_exitcode(statuses[child.pid]) == -signal.SIGKILL
         with pytest.raises(ChildProcessError):
             os.waitpid(child.pid, os.WNOHANG)
         child.wait()

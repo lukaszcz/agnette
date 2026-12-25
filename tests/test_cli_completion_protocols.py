@@ -64,10 +64,16 @@ def _option_main() -> None:
     get_command(app).main(prog_name="agm")
 
 
-def test_options_after_separator_are_positional(complete: Complete, tmp_path: Path) -> None:
+@pytest.mark.parametrize("argument", ["--memory", "--memory=1"])
+def test_options_after_separator_are_positional(
+    complete: Complete, tmp_path: Path, argument: str
+) -> None:
     (tmp_path / "positional-file").touch()
-    output = complete("zsh", _zsh("agm run -- --memory pos"))
-    assert "positional-file" in output
+    line = f"agm run -- {argument} pos"
+    assert "positional-file" in complete("zsh", _zsh(line))
+    variables = {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"}
+    assert complete("fish", variables) == "positional-file"
+    assert complete("bash", _bash("agm", "run", "--", argument, "pos")) == "positional-file"
 
 
 def _zsh(line: str) -> dict[str, str]:
