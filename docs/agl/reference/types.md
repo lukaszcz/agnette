@@ -883,10 +883,16 @@ arguments: `array[Branch]` converts to `array[text]`, not to `array[Ref]`.
   around it, never back: a generic call used as an argument keeps the type, and
   the instances, that its own arguments give it, as if bound by `let`. The
   exception is [trait type](traits.md#trait-types) arguments, which a generic
-  call's result does not state.
+  call's result does not state. Where a `let` binding is accepted only through a
+  common ancestor of two sibling aliases, the inline form may be rejected.
+- **Lambdas** whose parameters are not annotated are checked from left to right,
+  so their order may matter: for `def both[A](f: unit -> A, g: unit -> A)`,
+  `both(fn(u) => 2.5, fn(u) => 1)` is accepted and the swapped call is not.
 - **Functions as values.** A function passed as a value takes what the call
   passes in: with `apply(x, f)` calling `f(x)`, `apply(ref, id)` is a `Ref`,
-  and `apply(ref, f)` is an error for `f: Name -> Name`.
+  and `apply(ref, f)` is an error for `f: Name -> Name`. A generic function
+  given where `Ref -> Name` is expected converts through their common ancestor,
+  as `id::[text]` does.
 - **Fixed types.** Type arguments stated by an annotation, an explicit
   `::[…]`, or a method receiver are not raised: `names.push(ref)` is an error
   for `names: array[Name]`, while `refs.concat(texts)` is an `array[Ref]`. An

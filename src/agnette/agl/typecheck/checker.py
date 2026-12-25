@@ -175,6 +175,7 @@ from agnette.agl.semantics.types import (
     TypeTemplate,
     TypeVarType,
     UnitType,
+    child_pairs,
     contains_inference_var,
     convertible,
     expand_aliases,
@@ -182,6 +183,7 @@ from agnette.agl.semantics.types import (
     fresh_type_var,
     is_standard_option_enum,
     is_standard_optional_enum,
+    iter_distinct_types,
     iter_type,
     join_aliases,
     match_nominal_owner_template,
@@ -589,6 +591,22 @@ def _constraint_hint(entries: Iterable[str]) -> str:
 
 type _SiteTypeSpeller = Callable[[Iterable[Type]], dict[int, str] | None]
 """Spells the nominals and traits of types as the site of a diagnostic writes them, if it can."""
+
+
+def _same_shape(types: Sequence[Type]) -> bool:
+    """Whether *types* differ only in unsolved parts, so that no widening joins them."""
+    pending = [types]
+    while pending:
+        solid = [typ for typ in pending.pop() if not isinstance(typ, InferenceVarType)]
+        children: list[tuple[Type, ...]] = []
+        for typ in solid:
+            pairs = child_pairs(solid[0], typ)
+            if pairs is None:
+                return False
+            children.append(tuple(child for _, child in pairs))
+        arity = len(children[0]) if children else 0
+        pending.extend([parts[index] for parts in children] for index in range(arity))
+    return True
 
 
 def _written_at_site(
@@ -2836,7 +2854,7 @@ class _Checker:
         if self._inference_region is not None:
             typ = self._infer_expr(expr, expected=expected)
             self._record_node_type(expr.node_id, typ)
-            return self._inference_region.engine.zonk(typ)
+            return self._inference_region.engine.positions(typ)
 
         region = _InferenceRegion(
             self._candidate.session.engine
@@ -3826,14 +3844,21 @@ class _Checker:
             engine = self._active_inference_engine()
             hint = engine.expectation(slot_type, keep_params=self._reads_parameter_types(arg_expr))
             if solved_context and hint is slot_type:
-                hint = engine.zonk(slot_type)
+                # Only a widening needs the solved type: a hint without one stays flexible,
+                # so that the value keeps its own aliases.
+                solved = engine.zonk(slot_type)
+                if any(
+                    has_widening_sources(self._env.type_table, node)
+                    for node in iter_distinct_types(solved)
+                ):
+                    hint = solved
         if widens_to is None:
             argument_type = self._check_expr(arg_expr, expected=hint)
         if flexible:
             argument_type = self._flowing(arg_expr, argument_type)
         if flexible or contains_inference_var(argument_type):
             engine = self._active_inference_engine()
-            expected, got = engine.zonk(slot_type), engine.zonk(argument_type)
+            expected, got = engine.positions(slot_type), engine.positions(argument_type)
             if (
                 role is ConstraintRole.CONSTRUCTOR_FIELD
                 and engine.candidate
@@ -7549,17 +7574,19 @@ class _Checker:
         solved by sibling arguments or the enclosing result context.
         """
         engine = self._active_inference_engine()
-        if expected is not None:
-            expected = engine.zonk(expected)
         if isinstance(expected, InferenceVarType):
-            shape = make_type(engine.fresh)
-            engine.unify(
-                expected,
-                shape,
-                engine.origin(span, role=ConstraintRole.LITERAL_ELEMENT, subject=literal_name),
-            )
-            return engine.zonk(expected)
+            _, solution = engine.solution_of(expected)
+            if solution is None:
+                shape = make_type(engine.fresh)
+                engine.unify(
+                    expected,
+                    shape,
+                    engine.origin(span, role=ConstraintRole.LITERAL_ELEMENT, subject=literal_name),
+                )
+                return engine.zonk(expected)
+            expected = engine.zonk(expected) if isinstance(solution, JsonType) else solution
         if expected is not None:
+            # Still flexible where the slot is: an empty literal takes no chain from it.
             return expected
         elements: list[InferenceVarType] = []
 
@@ -7893,26 +7920,21 @@ class _Checker:
             if not evidence:
                 return BottomType()
             concrete = [typ for typ in evidence if not contains_inference_var(typ)]
-            provisional = [typ for typ in evidence if contains_inference_var(typ)]
-            pending: Sequence[Type] = provisional
+            # As they flow, not as read: a representative stands for other positions.
+            flowing = [
+                typ for typ, known in zip(types, resolved) if not isinstance(known, BottomType)
+            ]
+            if any(map(contains_inference_var, flowing)) and _same_shape(
+                [engine.structure(typ) for typ in flowing]
+            ):
+                # Values of one shape all flow into one variable, whichever comes first: the
+                # aliases the solver still decides are joined there.
+                return self._join_flows(flowing, span, subject, engine=engine, branches=branches)
+            pending: Sequence[Type] = [typ for typ in evidence if contains_inference_var(typ)]
             if concrete:
-                # Values whose aliases the solver still decides are joined by flowing them.
-                flowing = [
-                    typ
-                    for typ, known in zip(types, resolved, strict=True)
-                    if not contains_inference_var(known) and not isinstance(known, BottomType)
-                ]
-                if (
-                    any(map(contains_inference_var, flowing))
-                    and len(set(map(expand_aliases, concrete))) == 1
-                ):
-                    result = self._join_flows(
-                        flowing, span, subject, engine=engine, branches=branches
-                    )
-                else:
-                    result = self._common_concrete_types(concrete, span, subject, branches=branches)
+                result = self._common_concrete_types(concrete, span, subject, branches=branches)
             else:
-                result, pending = provisional[0], provisional[1:]
+                result, pending = pending[0], pending[1:]
             for typ in pending:
                 self._unify_provisional_common_types(
                     result, typ, span=span, subject=subject, engine=engine, branches=branches
@@ -7926,19 +7948,6 @@ class _Checker:
                     )
                 else:
                     result = self._common_concrete_types(pair, span, subject, branches=branches)
-            if pending and isinstance(result, FunctionType):
-                # A function takes what the common type passes in: every one of them does.
-                result = self._join_flows(
-                    [
-                        typ
-                        for typ, known in zip(types, resolved)
-                        if not isinstance(known, BottomType)
-                    ],
-                    span,
-                    subject,
-                    engine=engine,
-                    branches=branches,
-                )
             return result
         except AglTypeError as exc:
             if self._candidate is None:
@@ -8800,6 +8809,10 @@ class _Checker:
                     lambda: None,
                 )
             return solved
+        # Where the slot is flexible and the structure agrees, the branch keeps its own type,
+        # whatever the slot has collected.
+        if contains_inference_var(expected) and expand_aliases(actual) == expand_aliases(solved):
+            return actual
         self._assert_assignable_from(actual, solved, body.span, body)
         return solved
 
@@ -8813,7 +8826,7 @@ class _Checker:
         region = self._inference_region
         raw = typ if region is None else region.node_types.get(expr.node_id, typ)
         # A value widened into its context no longer has the type its own parts give.
-        return raw if self._active_inference_engine().zonk(raw) == typ else typ
+        return raw if self._active_inference_engine().positions(raw) == typ else typ
 
     def _unify_branch_types(
         self,

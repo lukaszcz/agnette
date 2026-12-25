@@ -140,13 +140,16 @@ class _Zonk:
     An object rather than a recursive closure, which would be left to the garbage collector.
     """
 
-    __slots__ = ("_done", "_find", "_solutions")
+    __slots__ = ("_done", "_find", "_representatives", "_solutions")
 
     def __init__(
         self,
         find: Callable[[InferenceVarType], InferenceVarType],
         solutions: dict[InferenceVarType, Type],
+        *,
+        representatives: bool = True,
     ) -> None:
+        self._representatives = representatives
         self._find = find
         self._solutions = solutions
         # Retains each node, so that the id of a replaced solution is not reused.
@@ -163,7 +166,7 @@ class _Zonk:
             if solution is not None:
                 solved = self._solutions[root] = self(solution)
                 result = prepend_aliases(solved, result.aliases)
-            elif result != root:
+            elif self._representatives and result != root:
                 result = prepend_aliases(root, result.aliases)
         self._done[id(node)] = node, result
         return result
@@ -340,6 +343,18 @@ class InferenceEngine:
         if self._aliases is not None:
             return self._aliases.read(typ)
         return self.structure(typ)
+
+    def positions(self, typ: Type) -> Type:
+        """:meth:`zonk`, leaving every unsolved variable itself, not its representative.
+
+        For a type that flows on: the alias layer tells positions apart by their variables,
+        also in what is recorded before the region meets an alias.
+        """
+        if not contains_inference_var(typ):
+            return typ
+        if self._aliases is not None:
+            return self._aliases.read(typ)
+        return _Zonk(self._find, self._solution, representatives=False)(typ)
 
     def structure(self, typ: Type) -> Type:
         """:meth:`zonk` as structural unification left it, without settled aliases."""
@@ -859,6 +874,6 @@ class InferenceEngine:
     def _unresolved_variables(self, typ: Type) -> frozenset[InferenceVarType]:
         return frozenset(
             node
-            for node in iter_distinct_types(self.zonk(typ), alias_args=True)
+            for node in iter_distinct_types(self.structure(typ), alias_args=True)
             if isinstance(node, InferenceVarType)
         )

@@ -495,3 +495,305 @@ def test_a_result_that_does_not_fit_its_context_is_an_ordinary_mismatch(
 def test_a_value_of_unknown_alias_arguments_takes_the_others(tmp_path: Path) -> None:
     body = "  let joined = pk(pk(mktag(), tag-n), tag-n)\n"
     assert _types(tmp_path, "", body) == "Tag[int]"
+
+
+_CONSUMERS = """
+type Name = text
+type PP2 = P
+def eat-name(x: Name) -> unit = ()
+def eatp(x: P) -> unit = ()
+def eatr(x: R) -> unit = ()
+def eatt(x: text) -> unit = ()
+def eat[V](x: V) -> unit = ()
+def res[V](x: V) -> Id[V] = x
+record Fun[A, B]
+  run: A -> B
+record Eat[A]
+  eat: A -> unit
+def fr(x: R) -> R = x
+def fp(x: P) -> P = x
+def pk2[T](a: T, b: T) -> T = a
+def compose[A, B, C](f: A -> B, g: B -> C) -> A -> C = fn(x) => g(f(x))
+def apply[A, B](x: A, f: A -> B) -> B = f(x)
+"""
+
+
+@pytest.mark.parametrize(
+    ("result", "arguments", "expected"),
+    [
+        pytest.param("U", (("U", "r"), ("U", "t"), ("U -> unit", "eatp")), "text", id="sibling"),
+        pytest.param("U", (("U", "r"), ("U", "p"), ("U -> unit", "eatp")), "text", id="siblings"),
+        pytest.param("U", (("U", "p"), ("U", "p"), ("U -> unit", "eatr")), None, id="rejected"),
+        pytest.param("U", (("U", "pp"), ("Eat[U]", "Eat(eatt)")), "PP", id="consumer-record"),
+        pytest.param(
+            "U",
+            (("U", "(if true => pp | else => ip)"), ("Eat[U]", "Eat(eatt)")),
+            "P",
+            id="branches-consumer-record",
+        ),
+        pytest.param(
+            "U",
+            (("U", "(if true => pp | else => ip)"), ("U -> unit", "eatt")),
+            "P",
+            id="branches-consumer",
+        ),
+        pytest.param(
+            "U", (("array[U]", "[pp, p]"), ("U -> unit", "eatp")), "P", id="literal-consumer"
+        ),
+        pytest.param(
+            "array[U]",
+            (("array[U]", "[]"), ("U -> unit", "eatt"), ("array[U]", "gid([p])")),
+            "array[P]",
+            id="empty-literal",
+        ),
+        pytest.param("U", (("U", "r"), ("U -> P", "fp"), ("P -> U", "fp")), "text", id="both-ways"),
+        pytest.param(
+            "U",
+            (("array[U]", "[r]"), ("U", "p"), ("U -> P", "fp")),
+            "text",
+            id="array-and-function",
+        ),
+        pytest.param("U", (("U", "r"), ("U -> U", "compose(res, fp)")), "text", id="composed"),
+        pytest.param(
+            "U",
+            (("U", "t"), ("U -> U", "pk2(fp, compose(res, fp))")),
+            "text",
+            id="composed-sibling",
+        ),
+        pytest.param(
+            "V", (("U", "p"), ("U", "r"), ("U -> V", "Fun(res).run")), "Id[text]", id="field"
+        ),
+        pytest.param(
+            "V", (("U", "p"), ("U", "t"), ("Fun[U, V]", "Fun(res)")), "Id[text]", id="record"
+        ),
+        pytest.param(
+            "V", (("U", "p"), ("U", "t"), ("U -> V", "apply(res, gid)")), "Id[text]", id="applied"
+        ),
+        pytest.param(
+            "V",
+            (("U", "p"), ("U", "r"), ("U -> V", "(if true => res | else => res)")),
+            "Id[text]",
+            id="branches-of-functions",
+        ),
+    ],
+)
+def test_every_argument_order_types_a_call_with_function_arguments_alike(
+    tmp_path: Path,
+    result: str,
+    arguments: tuple[tuple[str, str], ...],
+    expected: str | None,
+) -> None:
+    for index, order in enumerate(sorted(set(permutations(arguments)))):
+        params = ", ".join(f"x{i}: {typ}" for i, (typ, _) in enumerate(order))
+        generics = "U, V" if result == "V" else "U"
+        definition = f'def call[{generics}]({params}) -> {result} = raise Abort(message = "")\n'
+        body = f"  let joined = call({', '.join(argument for _, argument in order)})\n"
+        typed = _types(tmp_path / str(index), _CONSUMERS + definition, body)
+        assert typed == expected, order
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        pytest.param((("U", "p"), ("U", "r"), ("U -> unit", "say")), "p\nr\n", id="generic"),
+        pytest.param((("U", "r"), ("U -> P", "gid"), ("U -> unit", "say")), "R<r>\n", id="one"),
+        pytest.param((("U", "p"), ("U", "r"), ("U -> V", "say")), "p\nr\n", id="result"),
+        pytest.param((("U", "r"), ("Fun[U, V]", "Fun(say)")), "R<r>\n", id="record"),
+        pytest.param((("U", "r"), ("U -> V", "[say, say][0]")), "R<r>\n", id="array-of-functions"),
+    ],
+)
+def test_every_argument_order_runs_the_same_instance(
+    arguments: tuple[tuple[str, str], ...], expected: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ran = set()
+    for order in sorted(set(permutations(arguments))):
+        params = ", ".join(f"x{i}: {typ}" for i, (typ, _) in enumerate(order))
+        names = [f"x{i}" for i in range(len(order))]
+        values = [name for name, (typ, _) in zip(names, order) if typ == "U"]
+        last = next(name for name, (_, argument) in zip(names, order) if "say" in argument)
+        applied = f"({last}.run)" if order[names.index(last)][0].startswith("Fun") else last
+        applications = "".join(f"  let _ = {applied}({value})\n" for value in values)
+        generics = "U, V" if any("V" in typ for typ, _ in order) else "U"
+        program = f"""
+record Fun[A, B]
+  run: A -> B
+def gid[V](v: V) -> V = v
+def say[V](v: V) -> unit = print "%{{v}}"
+def call[{generics}]({params}) -> unit =
+{applications}  ()
+call({", ".join(argument for _, argument in order)})
+"""
+        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        result = run_inline_code(runtime, _PROGRAM + program)
+        assert result.ok, result.diagnostics
+        ran.add("".join(sorted(capsys.readouterr().out.splitlines(keepends=True))))
+    assert ran == {expected}
+
+
+_TAGGED = """
+def tagged[A](x: A, f: A -> Tag[A]) -> Tag[A] = f(x)
+def fixed(v: P) -> P = v
+def ref(v: R) -> R = v
+"""
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        pytest.param("first(p, Fun(check), r)", "Checked[text]", id="record-first"),
+        pytest.param("last(p, r, Fun(check))", "Checked[text]", id="record-last"),
+        pytest.param("first(p, Fun(pk2(check, check)), r)", "Checked[text]", id="joined"),
+        pytest.param("apply(r, compose(check, fixed))", None, id="composed-rejected"),
+        pytest.param("tagged(p, gid)", "Tag[P]", id="tagged-function"),
+        pytest.param("boxed(p, Fun(gid))", "Tag[P]", id="tagged-record"),
+        pytest.param("apply(p, pk2(fixed, ref))", "text", id="joined-parameters"),
+        pytest.param("f", "text -> text", id="joined-parameters-bound"),
+    ],
+)
+def test_function_values_in_records_and_joins_type_like_the_functions(
+    tmp_path: Path, expression: str, expected: str | None
+) -> None:
+    definitions = """
+def first[A, B](x: A, f: Fun[A, B], y: A) -> B = raise Abort(message = "")
+def last[A, B](x: A, y: A, f: Fun[A, B]) -> B = raise Abort(message = "")
+def boxed[A](x: A, f: Fun[A, Tag[A]]) -> Tag[A] = raise Abort(message = "")
+"""
+    body = f"  let f = pk2(fixed, ref)\n  let joined = {expression}\n"
+    assert _types(tmp_path, _CONSUMERS + _TAGGED + definitions, body) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "let out = first(t, Fun(check), r)",
+        "let out = last(t, r, Fun(check))",
+        "let out = first(t, Fun(pick(check, check)), r)",
+        "let out = first(t, Fun(if true => check | else => check), r)",
+        "let out = first(t, Fun(apply(check, gid)), r)",
+    ],
+)
+def test_a_function_value_in_a_record_runs_alike(
+    body: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    program = """
+type Checked[T] = T
+record Fun[A, B]
+  run: A -> B
+def check[V](v: V) -> Checked[V] =
+  print "checked"
+  v
+def gid[V](v: V) -> V = v
+def apply[A, B](x: A, f: A -> B) -> B = f(x)
+def first[A, B](x: A, f: Fun[A, B], y: A) -> B = (f.run)(x)
+def last[A, B](x: A, y: A, f: Fun[A, B]) -> B = (f.run)(x)
+"""
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    result = run_inline_code(runtime, _PROGRAM + program + body + "\n")
+    assert result.ok, result.diagnostics
+    assert capsys.readouterr().out == "checked\n"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("compose(fr, res)", id="generic-after"),
+        pytest.param("compose(fr, id2)", id="generic-both-ends"),
+        pytest.param("compose(if true => id2 | else => fr, id2)", id="branches"),
+        pytest.param("compose(res, fp)", id="generic-before"),
+    ],
+)
+@pytest.mark.parametrize("argument", ["[{}, fp]", "[fp, {}]", "[{}, fr]"])
+def test_a_composed_function_joins_like_the_bound_one(
+    tmp_path: Path, value: str, argument: str
+) -> None:
+    definitions = _CONSUMERS + (
+        "def id2[V](v: V) -> V = v\n"
+        'def call[U](a: array[U -> U], k: U -> unit) -> array[U] = raise Abort(message = "")\n'
+    )
+    literal = argument.format("x")
+    bound = _types(
+        tmp_path / "bound",
+        definitions,
+        f"  let x = {value}\n  let joined = call({literal}, eatt)\n",
+    )
+    for index, body in enumerate(
+        (
+            f"call({argument.format(value)}, eatt)",
+            f"call(k = eatt, a = {argument.format(value)})",
+        )
+    ):
+        inline = _types(tmp_path / str(index), definitions, f"  let joined = {body}\n")
+        assert inline == bound, body
+        assert bound is not None
+
+
+_SIBLINGS = """
+type Q = text
+def res[V](x: V) -> Id[V] = x
+def par[T](x: Id[T]) -> T = x
+def fpt(x: P) -> Tag[P] = "x"
+def ptf(x: P) -> R = "x"
+def rr(x: R) -> R = x
+def fpp(x: P) -> P = x
+record Fun[A, B]
+  run: A -> B
+def mkf[A, B](f: A -> B) -> Fun[A, B] = Fun(f)
+def two[T](a: T, b: T) -> T = a
+def compose[A, B, C](f: A -> B, g: B -> C) -> A -> C = fn(x) => g(f(x))
+def apply[A, B](x: A, f: A -> B) -> B = f(x)
+"""
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param("two(mktag(), tag-r)", "Tag[R]", id="unknown-argument"),
+        pytest.param("two(tag-r, mktag())", "Tag[R]", id="unknown-argument-after"),
+        pytest.param("apply(r, gid(par))", "R", id="argument-of-a-generic-value"),
+        pytest.param("apply(p, [res, res][0])", "Id[P]", id="indexed-generic"),
+        pytest.param("if true => compose(rr, gid) | else => fpp", "text -> text", id="composed"),
+        pytest.param("apply(r, apply(rr, gid))", "R", id="function-through-a-generic-one-accepted"),
+        pytest.param("apply(p, apply(rr, gid))", None, id="function-through-a-generic-one"),
+    ],
+)
+def test_functions_keep_their_parameters_and_arguments(
+    tmp_path: Path, body: str, expected: str | None
+) -> None:
+    assert _types(tmp_path, _SIBLINGS, f"  let joined = {body}\n") == expected
+
+
+@pytest.mark.parametrize(
+    "branches",
+    [
+        pytest.param(("ptf", "gid"), id="function-and-generic"),
+        pytest.param(("ptf", "par"), id="function-and-parameter-generic"),
+        pytest.param(("Fun(tagof)", "mkf(fpt)"), id="records"),
+        pytest.param(("Fun(tagof)", "Fun(fpt)", "mkf(gid)"), id="three-records"),
+    ],
+)
+def test_branch_and_element_order_do_not_decide_a_common_type(
+    tmp_path: Path, branches: tuple[str, ...]
+) -> None:
+    typed = set()
+    for index, order in enumerate(permutations(branches)):
+        cases = "".join(f" | n == {i} => {value}" for i, value in enumerate(order[:-1]))
+        for form, body in enumerate(
+            (f"(if{cases} | else => {order[-1]})", f"[{', '.join(order)}]")
+        ):
+            typed.add(
+                (form, _types(tmp_path / f"{index}{form}", _SIBLINGS, f"  let joined = {body}\n"))
+            )
+    assert len(typed) == 2, typed
+
+
+def test_unannotated_lambdas_are_checked_from_left_to_right(tmp_path: Path) -> None:
+    definitions = "def both[A](f: unit -> A, g: unit -> A) -> A = f(())\n"
+    assert _types(tmp_path / "l", definitions, "  let joined = both(fn(u) => 2.5, fn(u) => 1)\n")
+    assert not _types(
+        tmp_path / "r", definitions, "  let joined = both(fn(u) => 1, fn(u) => 2.5)\n"
+    )
+
+
+def test_a_generic_function_converts_to_a_function_type_between_siblings(tmp_path: Path) -> None:
+    definitions = _CONSUMERS + "def take(f: R -> Name) -> unit = ()\n"
+    assert _types(tmp_path, definitions, "  take(gid)\n  let joined = p\n") == "P"
