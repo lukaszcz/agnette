@@ -157,6 +157,11 @@ def test_optional_payload_refusal_uses_derived_reading() -> None:
     assert value.fields["value"] == IntValue(7)
 
 
+def test_optional_envelope_rejects_non_string_tag() -> None:
+    with pytest.raises(ValueError):
+        decode_param_value(_decoder(_option_type(IntType())), {"$case": []})
+
+
 class TestProgramSignatureFuse:
     """``ProgramSignature.fuse`` pairs parameters by name, not by position."""
 
