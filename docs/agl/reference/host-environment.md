@@ -380,18 +380,9 @@ accepts.
 
 A command line completes the value of a parameter or engine setting with the
 [derived candidates](traits.md#complete) of its type, after `--x`, `--x=` and a short
-spelling, and in a positional slot; an instance's candidates replace the derived ones. The
-standard library writes three:
-
-| Type | Candidates |
-|---|---|
-| `path` | the entries of the typed directory whose names start with the typed part, spelled as typed; directories end in `/`, `~/` lists the home directory, and names starting with `.` appear only once a `.` is typed |
-| `git::ref` | `HEAD` and the local branches, remote-tracking branches (not the symbolic `origin/HEAD`) and tags of the repository of the working directory, each in its short unambiguous form; other revisions, such as `HEAD~2`, are not offered |
-| `duration` | a number with each of `s`, `m` and `h`, and a number with a unit itself |
-
-A directory that is missing or unreadable, a place outside a repository, a missing `git`, and
-any other text for a `duration` offer nothing. A `path` or `duration` engine setting completes
-alike.
+spelling, and in a positional slot; an instance's candidates replace the derived ones. Standard
+library instances are documented in their source modules; see also the
+[command reference](../../commands/agl.md#completion).
 
 Where the candidates of a parameter's type come from an instance, its `completions` function
 runs while the command line is completed, loading only the companions of the instance's module
