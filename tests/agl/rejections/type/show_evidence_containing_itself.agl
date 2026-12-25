@@ -1,0 +1,18 @@
+# Showing Node needs Complete of a wrapper of Node, which needs showing Node.
+record Box[T]
+  item: T
+
+record Wrapper[T]
+  item: T
+
+instance[T]{Complete[T]} Show[Box[T]]
+  def show(self) = "box %{completions::[T]("")}"
+
+instance[T]{Show[T]} Complete[Wrapper[T]]
+  def completions(prefix) = []
+
+record Node
+  next: Option[Box[Wrapper[Node]]]
+
+program def main() -> unit =
+  print(Node(next = None))

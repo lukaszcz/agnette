@@ -495,13 +495,14 @@ class ExceptionShows:
     """How exceptions that hold, or have, custom ``Show`` instances render.
 
     ``trait`` is the ``Show`` trait, ``fields`` the plans of each exception's fields that
-    need one, ``instances`` the binding of every instance those plans name, ``own`` the
-    ``Show`` evidence of each exception having an instance, and ``labels`` the declared
-    type of every field.
+    need one, each with the operands of the evidence its :class:`ShowEvidence` nodes read,
+    ``instances`` the binding of every instance those plans name, ``own`` the ``Show``
+    evidence of each exception having an instance, and ``labels`` the declared type of
+    every field.
     """
 
     trait: NominalId
-    fields: Mapping[NominalId, Mapping[str, ShowPlan]]
+    fields: Mapping[NominalId, Mapping[str, tuple[ShowPlan, tuple[IrExpr, ...]]]]
     own: Mapping[NominalId, IrExpr]
     labels: Mapping[NominalId, Mapping[str, str]]
     instances: Mapping[int, SymbolId]

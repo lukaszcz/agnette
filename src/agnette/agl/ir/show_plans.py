@@ -14,8 +14,10 @@ __all__ = [
     "ShowArray",
     "ShowCustom",
     "ShowDict",
+    "ShowEvidence",
     "ShowFields",
     "ShowGiven",
+    "ShowMarker",
     "ShowNode",
     "ShowParam",
     "ShowPlan",
@@ -28,8 +30,8 @@ __all__ = [
 class ShowCustom:
     """Render by ``instances[instance]`` of the plan.
 
-    A contextual instance (*is_function*) is first applied to the ``Show`` values of
-    *context*.
+    A contextual instance (*is_function*) is first applied to the evidence *context*
+    stands for: ``Show`` values, and for other constraints :class:`ShowEvidence`.
     """
 
     instance: int
@@ -94,8 +96,34 @@ class ShowGiven:
     index: int
 
 
+@dataclass(frozen=True, slots=True)
+class ShowEvidence:
+    """The evidence value *index* of the plan's givens, other than a ``Show``.
+
+    Occurs only in a :class:`ShowCustom` context.
+    """
+
+    index: int
+
+
+@dataclass(frozen=True, slots=True)
+class ShowMarker:
+    """Render as *text*: the type has no finite plan."""
+
+    text: str
+
+
 ShowNode = (
-    ShowCustom | ShowArray | ShowDict | ShowFields | ShowVariants | ShowRef | ShowParam | ShowGiven
+    ShowCustom
+    | ShowArray
+    | ShowDict
+    | ShowFields
+    | ShowVariants
+    | ShowRef
+    | ShowParam
+    | ShowGiven
+    | ShowEvidence
+    | ShowMarker
 )
 
 

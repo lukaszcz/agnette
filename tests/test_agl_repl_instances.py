@@ -808,3 +808,16 @@ def test_show_instances_render_values_and_exceptions_in_later_entries() -> None:
     assert values.value == TextValue('["#a"]')
     assert exceptions.value == TextValue('[Failed(message = "no", code = "E2")]')
     assert s.eval_entry("held").value == TextValue('Failed(message = "no", code = "E1")')
+
+
+def test_exceptions_render_instances_needing_evidence_declared_in_later_entries() -> None:
+    s = open_session()
+    for entry in (
+        "record Tag[T]\n  item: T",
+        "exception Failed\n  held: Tag[bool]",
+        'instance[T]{Complete[T]} Show[Tag[T]]\n  def show(self) = "%{completions::[T]("t")}"',
+    ):
+        assert s.eval_entry(entry).ok
+    shown = s.eval_entry('show([Failed(message = "no", held = Tag(item = true))])')
+
+    assert shown.value == TextValue('[Failed(message = "no", held = "[\\"true\\"]")]')

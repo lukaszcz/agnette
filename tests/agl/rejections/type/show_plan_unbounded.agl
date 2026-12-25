@@ -1,0 +1,19 @@
+# A growing type reaching an instance that needs Complete has no finite Show plan.
+record Tag[T]
+  item: T
+
+instance[T]{Complete[T]} Show[Tag[T]]
+  def show(self) = "tag %{completions::[T]("")}"
+
+record Pair[A]
+  left: A
+  right: A
+
+record Sprouting[A]
+  value: Tag[A]
+  next: Option[Sprouting[Pair[A]]]
+
+def shown[T](x: T) -> text = "%{x}"
+
+program def main() -> unit =
+  print(shown(Sprouting(value = Tag(item = true), next = None)))

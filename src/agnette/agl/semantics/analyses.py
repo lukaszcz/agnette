@@ -90,7 +90,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 from heapq import heappop, heappush
 from itertools import count
 from typing import assert_never, cast
@@ -670,17 +670,23 @@ def _template_relevant_params(
     defs: Mapping[DeclId, TypeDef],
     *,
     through_containers: bool,
+    through_functions: bool,
 ) -> set[str]:
     """Return *own_params* occurring in *t* where they can reach a field.
 
     A reference passes an occurrence on only at a relevant parameter of its
     target; ``array``/``dict``/function shapes pass it on only when
-    *through_containers*.
+    *through_containers*, and functions also only *through_functions*.
     """
 
     def walk(u: Type) -> set[str]:
         return _template_relevant_params(
-            u, own_params, relevant, defs, through_containers=through_containers
+            u,
+            own_params,
+            relevant,
+            defs,
+            through_containers=through_containers,
+            through_functions=through_functions,
         )
 
     match t:
@@ -694,6 +700,8 @@ def _template_relevant_params(
             return walk(t.elem)
         case DictType():
             return walk(t.key) | walk(t.value)
+        case FunctionType() if not through_functions:
+            return set()
         case FunctionType():
             result: set[str] = set()
             for p in t.params:
@@ -758,7 +766,12 @@ def _template_key_params(
         case DictType():
             direct: set[str] = (
                 _template_relevant_params(
-                    t.key, own_params, relevant, defs, through_containers=True
+                    t.key,
+                    own_params,
+                    relevant,
+                    defs,
+                    through_containers=True,
+                    through_functions=True,
                 )
                 if _key_position_ok(t.key, policy, own_params, table)
                 else set()
@@ -784,7 +797,12 @@ def _template_key_params(
             for pname, arg in zip(target.type_params, t.type_args):
                 if pname in target_key and _key_position_ok(arg, policy, own_params, table):
                     result |= _template_relevant_params(
-                        arg, own_params, relevant, defs, through_containers=True
+                        arg,
+                        own_params,
+                        relevant,
+                        defs,
+                        through_containers=True,
+                        through_functions=True,
                     )
                 result |= _template_key_params(
                     arg, policy, own_params, key_params, relevant, defs, table
@@ -849,6 +867,7 @@ class FiniteClosure:
     infinite: frozenset[DeclId]
     successors: Mapping[DeclId, frozenset[DeclId]]
     reaching_infinite: frozenset[DeclId]
+    relevant_params: Mapping[DeclId, frozenset[str]]
 
 
 def compute_finite_closure(table: TypeTable) -> FiniteClosure:
@@ -873,7 +892,35 @@ def compute_finite_closure(table: TypeTable) -> FiniteClosure:
     """
     defs = table.defs
     relevant = table.relevant_params_by_decl()
-    edges = _reference_edges(defs, relevant)
+    return _closure(defs, relevant, _reference_edges(defs, relevant))
+
+
+def compute_show_closure(table: TypeTable, custom: frozenset[DeclId]) -> FiniteClosure:
+    """The finiteness of the types a show plan expands, *custom* declarations having
+    ``Show`` instances.
+
+    A plan enters no function type, and expands neither an exception nor a *custom*
+    declaration, whose instance may take evidence for any type argument.
+    """
+    defs = table.defs
+    relevant = {
+        decl_id: frozenset(params)
+        for decl_id, params in compute_relevant_params(
+            defs, through_containers=True, through_functions=False, complete=custom
+        ).items()
+    }
+    unexpanded = custom | {
+        decl_id for decl_id, typedef in defs.items() if typedef.kind == "exception"
+    }
+    edges = _reference_edges(defs, relevant, through_functions=False, unexpanded=unexpanded)
+    return _closure(defs, relevant, edges)
+
+
+def _closure(
+    defs: Mapping[DeclId, TypeDef],
+    relevant: Mapping[DeclId, frozenset[str]],
+    edges: Mapping[DeclId, tuple[_RefEdge, ...]],
+) -> FiniteClosure:
     successors: dict[DeclId, frozenset[DeclId]] = {
         decl_id: frozenset(edge.target for edge in refs) for decl_id, refs in edges.items()
     }
@@ -890,6 +937,7 @@ def compute_finite_closure(table: TypeTable) -> FiniteClosure:
         infinite=frozenset(infinite),
         successors=successors,
         reaching_infinite=_reaching(frozenset(infinite), successors),
+        relevant_params=relevant,
     )
 
 
@@ -957,14 +1005,23 @@ def nominal_references_for_schema(
     t: Type,
     defs: Mapping[DeclId, TypeDef],
     relevant_params: Mapping[DeclId, frozenset[str]],
+    *,
+    through_functions: bool = True,
 ) -> Iterator[RecordType | EnumType | ExceptionType]:
     """Yield nominal references that can affect *t*'s finite schema.
 
     A record/enum handle is always relevant itself, but its type arguments are
     only relevant when the corresponding declaration parameter is used by the
     declaration's schema. This keeps phantom arguments from pulling unrelated
-    infinite declarations into a schema boundary.
+    infinite declarations into a schema boundary. Function types are entered only
+    *through_functions*.
     """
+    walk = partial(
+        nominal_references_for_schema,
+        defs=defs,
+        relevant_params=relevant_params,
+        through_functions=through_functions,
+    )
     match t:
         case RecordType() | EnumType():
             yield t
@@ -972,18 +1029,20 @@ def nominal_references_for_schema(
             relevant = relevant_params[t.decl_id]
             for pname, arg in zip(typedef.type_params, t.type_args):
                 if pname in relevant:
-                    yield from nominal_references_for_schema(arg, defs, relevant_params)
+                    yield from walk(arg)
         case ExceptionType():
             yield t
         case ArrayType(elem=elem):
-            yield from nominal_references_for_schema(elem, defs, relevant_params)
+            yield from walk(elem)
         case DictType(key=key, value=value):
-            yield from nominal_references_for_schema(key, defs, relevant_params)
-            yield from nominal_references_for_schema(value, defs, relevant_params)
+            yield from walk(key)
+            yield from walk(value)
+        case FunctionType() if not through_functions:
+            return
         case FunctionType(params=params, result=result):
             for p in params:
-                yield from nominal_references_for_schema(p, defs, relevant_params)
-            yield from nominal_references_for_schema(result, defs, relevant_params)
+                yield from walk(p)
+            yield from walk(result)
         case (
             TextType()
             | JsonType()
@@ -1002,14 +1061,22 @@ def nominal_references_for_schema(
 
 
 def compute_relevant_params(
-    defs: Mapping[DeclId, TypeDef], *, through_containers: bool
+    defs: Mapping[DeclId, TypeDef],
+    *,
+    through_containers: bool,
+    through_functions: bool = True,
+    complete: frozenset[DeclId] = frozenset(),
 ) -> dict[DeclId, set[str]]:
     """Return every declaration's parameters that can reach one of its fields.
 
     With *through_containers* these are the parameters whose instantiation can
-    affect schema reachability; without it, inhabitation.
+    affect schema reachability; without it, inhabitation. Function types pass them on
+    only *through_functions*, and every parameter of a *complete* declaration counts.
     """
-    relevant: dict[DeclId, set[str]] = {decl_id: set() for decl_id in defs}
+    relevant: dict[DeclId, set[str]] = {
+        decl_id: set(typedef.type_params) if decl_id in complete else set()
+        for decl_id, typedef in defs.items()
+    }
     templates = {decl_id: field_templates(typedef, defs) for decl_id, typedef in defs.items()}
     own = {decl_id: frozenset(typedef.type_params) for decl_id, typedef in defs.items()}
     changed = True
@@ -1020,7 +1087,12 @@ def compute_relevant_params(
             gained: set[str] = set()
             for _fname, template in templates[decl_id]:
                 gained |= _template_relevant_params(
-                    template, own_params, relevant, defs, through_containers=through_containers
+                    template,
+                    own_params,
+                    relevant,
+                    defs,
+                    through_containers=through_containers,
+                    through_functions=through_functions,
                 )
             if not gained <= relevant[decl_id]:
                 relevant[decl_id] |= gained
@@ -1031,13 +1103,24 @@ def compute_relevant_params(
 def _reference_edges(
     defs: Mapping[DeclId, TypeDef],
     relevant_params: Mapping[DeclId, frozenset[str]],
+    *,
+    through_functions: bool = True,
+    unexpanded: frozenset[DeclId] = frozenset(),
 ) -> dict[DeclId, tuple[_RefEdge, ...]]:
-    """Return every declaration's schema-relevant outgoing reference edge."""
+    """Return every declaration's schema-relevant outgoing reference edge.
+
+    An *unexpanded* declaration has none.
+    """
     result: dict[DeclId, tuple[_RefEdge, ...]] = {}
     for decl_id, typedef in defs.items():
         found: list[_RefEdge] = []
+        if decl_id in unexpanded:
+            result[decl_id] = ()
+            continue
         for _fname, template in field_templates(typedef, defs):
-            for ref in nominal_references_for_schema(template, defs, relevant_params):
+            for ref in nominal_references_for_schema(
+                template, defs, relevant_params, through_functions=through_functions
+            ):
                 arg_templates = ref.type_args if isinstance(ref, (RecordType, EnumType)) else ()
                 found.append(_RefEdge(target=ref.decl_id, arg_templates=arg_templates))
         if typedef.kind == "exception" and typedef.base is not None:

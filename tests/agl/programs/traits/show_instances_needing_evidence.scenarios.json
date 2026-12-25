@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "show_instances_needing_evidence",
+      "expect": {
+        "stdout": "box [] [{}]\n[\"box [] [{\\\"item\\\": true}]\"]\nWrap(box = \"box [\\\"Red\\\", \\\"Green\\\"] [\\\"Green\\\"]\", tags = [\"tag [\\\"Red\\\", \\\"Green\\\"]\"], next = Option::None)\nHolder(wrap = Wrap(box = \"box [] [1]\", tags = [], next = Option::None))\n[\"tag [\\\"true\\\", \\\"false\\\"]\"]\n[\"tag []\"]\ntag [\"true\", \"false\"]\nBad(message = \"no\", held = [\"tag [\\\"true\\\", \\\"false\\\"]\"])\nWorse(message = \"no\", plain = \"tag [\\\"plain\\\"]\", cell = \"tag [\\\"cell Option::None\\\"]\")\n"
+      }
+    }
+  ]
+}

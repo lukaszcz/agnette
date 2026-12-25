@@ -765,7 +765,7 @@ annotated result, recurses at each new instantiation.
 
 ## The finite-schema boundary
 
-A recursive generic type is unrestricted as a value, but three kinds of
+A recursive generic type is unrestricted as a value, but four kinds of
 position require the instantiations a type reaches to close finitely:
 
 - **A decoding target** — any type that must be `Decodable`: a JSON-decoded
@@ -778,6 +778,9 @@ position require the instantiations a type reaches to close finitely:
   [`@param`](attributes.md#function-parameters) parameter, or a
   [`@param`](attributes.md#module-parameters) binding.
 - **An `extern def` parameter or result** ([Python FFI](ffi.md)).
+- **A rendering that reaches a `Show` instance needing more than `Show`** of
+  its type arguments, as for a `{Complete[T]}` constraint or a
+  [generic cast](#casts-of-generic-types) in `show`.
 
 The first two derive a **finite JSON Schema**; the FFI requires the same
 closure without deriving one, except for a type a `Decodable` entry names
@@ -809,9 +812,16 @@ program def main() -> unit =
 ```
 
 A cast `source as Perfect[int]` reports the same unsolved `Decodable` goal.
+The last needs that evidence for every type the rendering reaches, so it is
+rejected only where such an instance is reached through the growing types, at
+the rendering or at the call that supplies the type argument. A field of an
+exception, which renders by the exception's run-time type, is then written as
+`<TypeName>`. So is evidence that would contain itself: a `Show` needing a
+`Complete` that needs that same `Show`.
+
 Nothing else about `Perfect[int]` is restricted: it can be constructed,
-matched, compared, passed, returned, rendered, and converted **to** `json` (a
-finite runtime value always converts).
+matched, compared, passed, returned, rendered (subject to the last case), and
+converted **to** `json` (a finite runtime value always converts).
 
 ## Decodable agent targets
 

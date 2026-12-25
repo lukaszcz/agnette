@@ -1408,6 +1408,22 @@ class TypeTable:
             self._show_analyses[key] = analyze()
         return cast("R", self._show_analyses[key])
 
+    def exact_type_key(self, typ: Type) -> object:
+        """Return a key equal for types alike in structure and aliases."""
+        return self._cache_keys.exact_key(typ)
+
+    def decls_with_show_instances(self) -> frozenset[DeclId]:
+        """Return the declarations whose every application has a ``Show`` instance."""
+        heads = (
+            instance.head.type_args[0]
+            for instance in self._instances.get(RESERVED_TRAIT_IDS[BuiltinTrait.SHOW], {}).values()
+        )
+        return frozenset(
+            head.decl_id
+            for head in heads
+            if isinstance(head, (RecordType, EnumType)) and not head.aliases
+        )
+
     def has_instances(self, kind: BuiltinTrait) -> bool:
         """Whether the builtin trait *kind* is declared and has an instance."""
         return bool(self._instances.get(RESERVED_TRAIT_IDS[kind]))

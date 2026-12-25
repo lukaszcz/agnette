@@ -133,6 +133,8 @@ _TRANSFER_CLASSES = (
     show_plans.ShowRef,
     show_plans.ShowParam,
     show_plans.ShowGiven,
+    show_plans.ShowEvidence,
+    show_plans.ShowMarker,
     show_plans.ShowPlan,
 )
 _TRANSFER_CLASS_BY_NAME = {(cls.__module__, cls.__qualname__): cls for cls in _TRANSFER_CLASSES}

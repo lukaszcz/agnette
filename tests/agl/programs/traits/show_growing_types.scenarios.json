@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {
+      "name": "show_growing_types",
+      "expect": {
+        "stdout": "Perfect(value = \"$1\", next = Option::None)\nTagged(tag = \"tag [\\\"true\\\", \\\"false\\\"]\", value = \"$2\", next = Option::None)\nLazy(tag = \"tag [\\\"true\\\", \\\"false\\\"]\", more = Option::None)\nHaunted(tag = \"tag [\\\"true\\\", \\\"false\\\"]\", ghost = Ghost(count = 0, next = Option::None))\nGrown(message = \"no\", held = <Sprouting[bool]>)\n",
+        "raises": {
+          "type": "Grown"
+        }
+      }
+    }
+  ]
+}

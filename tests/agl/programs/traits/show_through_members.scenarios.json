@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "show_through_members",
+      "expect": {
+        "stdout": "true $1\nbox $2\nbox $2\n[\"box $2\"]\nbox $2 box $2\n[\"$3\"] [\"$4\"] $3\n[\"box $5\"] [\"$6\"]\n"
+      }
+    }
+  ]
+}

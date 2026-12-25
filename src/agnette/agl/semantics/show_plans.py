@@ -4,29 +4,34 @@ The plan is read off the type and the program's ``Show`` instances: a node whose
 instance matches is custom, any other is derived from its structure, member by member.
 Which instance matches is :func:`~agnette.agl.semantics.traits.solve_goal`'s decision.
 Each nominal type reached is one definition over its own parameters, so the types that
-recur, polymorphically too, give a finite plan.
+recur, polymorphically too, give a finite plan. An instance's evidence other than ``Show``
+is built statically, so a declaration reaching an instance that needs some for its type
+parameters has a definition per type arguments, finitely many only where those do not grow.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
-from functools import cached_property, partial
-from typing import assert_never
+from dataclasses import dataclass, field, replace
+from functools import partial
+from typing import Protocol, assert_never
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.show_plans import (
     ShowArray,
     ShowCustom,
     ShowDict,
+    ShowEvidence,
     ShowFields,
     ShowGiven,
+    ShowMarker,
     ShowNode,
     ShowParam,
     ShowPlan,
     ShowRef,
     ShowVariants,
 )
+from agnette.agl.semantics.analyses import compute_show_closure
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     InstanceUse,
@@ -43,9 +48,18 @@ from agnette.agl.semantics.types import (
     RecordType,
     Type,
     TypeVarType,
+    UnitType,
 )
 
-__all__ = ["ShowAnalysis", "analyze_show"]
+__all__ = [
+    "ShowAnalysis",
+    "ShowContext",
+    "UnboundedShow",
+    "analyze_show",
+    "marker_plan",
+    "show_plan",
+    "show_sites",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,11 +88,63 @@ _OPEN = ShowParam(-1)
 """The node of an exception, whose ``Show`` is not known."""
 
 
-class _Builder:
-    def __init__(self, table: TypeTable, type_vars: tuple[str, ...]) -> None:
+class ShowContext[E](Protocol):
+    """Gives the evidence entries of an instance use, in the order it takes them: each the
+    type whose ``Show`` it takes, or what other evidence it needs, with the type that is for.
+    """
+
+    def __call__(self, use: InstanceUse) -> Sequence[tuple[Type, E | None]]: ...
+
+
+class UnboundedShow(Exception):
+    """No finite plan renders *typ*: *use* needs *required* for unboundedly many types.
+
+    Without a *use*, the evidence of showing *typ* would contain itself.
+    """
+
+    def __init__(
+        self, typ: Type, use: InstanceUse | None = None, required: object | None = None
+    ) -> None:
+        super().__init__(typ, use, required)
+        self.typ = typ
+        self.use = use
+        self.required = required
+
+
+@dataclass(frozen=True, slots=True)
+class _Keyed:
+    """How the builder keys the definitions of the declarations *decls*: by type arguments,
+    those in the relevant positions.
+    """
+
+    decls: frozenset[DeclId] = frozenset()
+    relevant: Mapping[DeclId, frozenset[str]] = field(default_factory=dict)
+
+
+class _Builder[E]:
+    def __init__(
+        self,
+        table: TypeTable,
+        type_vars: tuple[str, ...],
+        context: ShowContext[E],
+        keyed: _Keyed = _Keyed(),
+    ) -> None:
         self._table = table
+        self._context = context
+        self._keyed = keyed
+        #: The other evidence the plan reads, after the type variables' ``Show``.
+        self.extras: list[E] = []
+        #: The instance uses at types the plan renders, not at definition parameters.
+        self.sites: list[InstanceUse] = []
+        # The definitions that need evidence for their own parameters, each with the first use
+        # doing so, and, by referenced definition, those passing it their parameters.
+        self.dependent: dict[int, tuple[InstanceUse, E]] = {}
+        self.passing: dict[int, set[int]] = {}
+        # The definition being built over its parameters.
+        self._generic: tuple[int, frozenset[str]] | None = None
+        self.decls: list[DeclId] = []
         self._type_vars = type_vars
-        self._indices: dict[DeclId, int] = {}
+        self._indices: dict[object, int] = {}
         self.bodies: list[ShowNode | None] = []
         self.summaries: list[_Summary] = []
         self.instances: list[int] = []
@@ -101,9 +167,13 @@ class _Builder:
             case ExceptionType():
                 return _OPEN
             case RecordType() | EnumType():
-                return ShowRef(
-                    self._definition(typ), tuple(self.node(arg, slots) for arg in typ.type_args)
-                )
+                index = self._definition(typ)
+                if self._parametric(typ.type_args):
+                    assert self._generic is not None
+                    self.passing.setdefault(index, set()).add(self._generic[0])
+                if self._table.typedef_of(typ.decl_id).decl_node_id in self._keyed.decls:
+                    return ShowRef(index)
+                return ShowRef(index, tuple(self.node(arg, slots) for arg in typ.type_args))
             case _:
                 return None
 
@@ -120,24 +190,55 @@ class _Builder:
         decl = use.instance.decl_node_id
         if decl not in self.instances:
             self.instances.append(decl)
-        return ShowCustom(
-            self.instances.index(decl),
-            tuple(
-                self.node(required.type_args[0], slots)
-                for required, _ in use.context
-                if self._table.builtin_trait_kind(required) is BuiltinTrait.SHOW
-            ),
-            bool(use.instance.context),
+        if not self._parametric(tuple(typ for _, typ in use.type_args)):
+            self.sites.append(use)
+        context: list[ShowNode | None] = []
+        for component, required in self._context(use):
+            if required is None:
+                context.append(self.node(component, slots))
+                continue
+            if self._parametric((component,)):
+                assert self._generic is not None
+                self.dependent.setdefault(self._generic[0], (use, required))
+            context.append(ShowEvidence(len(self._type_vars) + len(self.extras)))
+            self.extras.append(required)
+        return ShowCustom(self.instances.index(decl), tuple(context), bool(context))
+
+    def _parametric(self, types: Sequence[Type]) -> bool:
+        """Whether *types* mention parameters of the definition being built."""
+        return self._generic is not None and any(
+            name in self._generic[1] for typ in types for name in type_var_leaves(typ)
         )
 
     def _definition(self, typ: RecordType | EnumType) -> int:
-        if (index := self._indices.get(typ.decl_id)) is not None:
+        decl = typ.decl_id
+        params = self._table.typedef_of(decl).type_params
+        keyed = decl in self._keyed.decls
+        key: object = decl
+        if keyed:
+            key = self._table.exact_type_key(
+                replace(
+                    typ,
+                    type_args=tuple(
+                        arg if name in self._keyed.relevant[decl] else UnitType()
+                        for name, arg in zip(params, typ.type_args)
+                    ),
+                    aliases=(),
+                )
+            )
+        if (index := self._indices.get(key)) is not None:
             return index
-        index = self._indices[typ.decl_id] = len(self.bodies)
+        index = self._indices[key] = len(self.bodies)
         self.bodies.append(None)
-        params = self._table.typedef_of(typ.decl_id).type_params
-        slots = {name: slot for slot, name in enumerate(params)}
-        generic = replace(typ, type_args=tuple(TypeVarType(name) for name in params), aliases=())
+        self.decls.append(decl)
+        slots = {} if keyed else {name: slot for slot, name in enumerate(params)}
+        generic = typ
+        if not keyed:
+            generic = replace(
+                typ, type_args=tuple(TypeVarType(name) for name in params), aliases=()
+            )
+        outer = self._generic
+        self._generic = None if keyed else (index, frozenset(params))
         if isinstance(generic, RecordType):
             self.bodies[index] = self._fields(generic, slots)
         else:
@@ -147,6 +248,7 @@ class _Builder:
                     for member in self._table.enum_members(generic)
                 )
             )
+        self._generic = outer
         return index
 
     def _fields(self, record: RecordType, slots: Mapping[str, int]) -> ShowFields:
@@ -178,6 +280,10 @@ class _Builder:
                 return _Summary(open=True) if slot < 0 else _Summary(params=frozenset((slot,)))
             case ShowGiven():
                 return _Summary(custom=True, open=True)
+            case ShowEvidence():
+                return _NOTHING
+            case ShowMarker():  # pragma: no cover
+                raise AssertionError("no builder makes a marker")
             case ShowArray(element=element):
                 return self.summary(element)
             case ShowDict(key=key, value=value):
@@ -205,7 +311,7 @@ class _Builder:
 class _Pruner:
     """Drop what renders the derived way, keeping only the definitions still referenced."""
 
-    def __init__(self, builder: _Builder) -> None:
+    def __init__[E](self, builder: _Builder[E]) -> None:
         self._builder = builder
         self._indices: dict[int, int] = {}
         self.definitions: list[ShowNode | None] = []
@@ -216,9 +322,11 @@ class _Pruner:
             return None
         match node:
             case ShowCustom(instance=instance, context=context, is_function=is_function):
-                return ShowCustom(instance, self._prune_all(context), is_function)
+                return ShowCustom(instance, self._prune_context(context), is_function)
             case ShowParam() | ShowGiven():
                 return node
+            case ShowEvidence() | ShowMarker():  # pragma: no cover
+                raise AssertionError("evidence is not rendered")
             case ShowArray(element=element):
                 return ShowArray(self.prune(element))
             case ShowDict(key=key, value=value):
@@ -246,8 +354,8 @@ class _Pruner:
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
 
-    def _prune_all(self, nodes: Sequence[ShowNode | None]) -> tuple[ShowNode | None, ...]:
-        return tuple(self.prune(node) for node in nodes)
+    def _prune_context(self, nodes: Sequence[ShowNode | None]) -> tuple[ShowNode | None, ...]:
+        return tuple(node if isinstance(node, ShowEvidence) else self.prune(node) for node in nodes)
 
     def _prune_fields(self, node: ShowFields) -> ShowFields:
         return ShowFields(
@@ -266,7 +374,7 @@ class _Pruner:
         return pruned
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ShowAnalysis:
     """What showing a type runs.
 
@@ -276,17 +384,6 @@ class ShowAnalysis:
 
     custom: bool
     open: bool
-    _builder: _Builder
-    _root: ShowNode | None
-
-    @cached_property
-    def plan(self) -> ShowPlan | None:
-        """Where ``Show`` differs from the derived way, built on demand; ``None`` if nowhere."""
-        if not self.custom:
-            return None
-        pruner = _Pruner(self._builder)
-        root = pruner.prune(self._root)
-        return ShowPlan(root, tuple(pruner.definitions), tuple(self._builder.instances))
 
 
 def analyze_show(typ: Type, table: TypeTable) -> ShowAnalysis:
@@ -294,9 +391,89 @@ def analyze_show(typ: Type, table: TypeTable) -> ShowAnalysis:
     return table.show_analysis(typ, partial(_analyze, typ, table))
 
 
+def _written_show(table: TypeTable, use: InstanceUse) -> tuple[tuple[Type, None], ...]:
+    """The entries of *use* for its written ``Show`` constraints."""
+    return tuple(
+        (required.type_args[0], None)
+        for required, _ in use.context
+        if table.builtin_trait_kind(required) is BuiltinTrait.SHOW
+    )
+
+
 def _analyze(typ: Type, table: TypeTable) -> ShowAnalysis:
-    builder = _Builder(table, type_var_leaves(typ))
+    builder = _Builder[None](table, type_var_leaves(typ), partial(_written_show, table))
     root = builder.node(typ, {})
     builder.summarize()
     summary = builder.summary(root)
-    return ShowAnalysis(summary.custom, summary.open, builder, root)
+    return ShowAnalysis(summary.custom, summary.open)
+
+
+def _build[E](
+    typ: Type, table: TypeTable, context: ShowContext[E]
+) -> tuple[_Builder[E], ShowNode | None, tuple[InstanceUse, E] | None]:
+    """Build the unpruned plan of *typ*, whose instance uses take *context*.
+
+    Definitions are over their parameters unless they need evidence for them, and then per
+    type arguments; the last result is a use needing it where those grow without end.
+    """
+    type_vars = type_var_leaves(typ)
+    builder = _Builder(table, type_vars, context)
+    root = builder.node(typ, {})
+    dependent = dict(builder.dependent)
+    pending = list(dependent)
+    while pending:
+        index = pending.pop()
+        for outer in builder.passing.get(index, ()):
+            if outer not in dependent:
+                dependent[outer] = dependent[index]
+                pending.append(outer)
+    if not dependent:
+        return builder, root, None
+    custom = table.decls_with_show_instances()
+    closure = compute_show_closure(table, custom)
+    for index, needing in sorted(dependent.items()):
+        if builder.decls[index] in closure.infinite:
+            return builder, root, needing
+    keyed = _Keyed(frozenset(builder.decls[index] for index in dependent), closure.relevant_params)
+    builder = _Builder(table, type_vars, context, keyed)
+    return builder, builder.node(typ, {}), None
+
+
+def marker_plan(typ: Type) -> ShowPlan:
+    """The plan writing ``<typ>``, for a type that has no finite one."""
+    return ShowPlan(ShowMarker(f"<{typ!r}>"), (), ())
+
+
+def show_plan[E](
+    typ: Type, table: TypeTable, context: ShowContext[E]
+) -> tuple[ShowPlan, tuple[E, ...]] | None:
+    """Return the plan of *typ* and the other evidence it reads; ``None`` if derived.
+
+    Raises :class:`UnboundedShow` if no finite plan exists.
+    """
+    builder, root, needing = _build(typ, table, context)
+    if needing is not None:
+        raise UnboundedShow(typ, *needing)
+    builder.summarize()
+    if not builder.summary(root).custom:
+        return None
+    pruner = _Pruner(builder)
+    pruned = pruner.prune(root)
+    plan = ShowPlan(pruned, tuple(pruner.definitions), tuple(builder.instances))
+    return plan, tuple(builder.extras)
+
+
+def show_sites(typ: Type, table: TypeTable) -> Sequence[InstanceUse]:
+    """Return the instance uses, at the types they render, within showing *typ*.
+
+    Where a finite plan cannot reach them all, only those outside the growing types.
+    """
+
+    def context(use: InstanceUse) -> Sequence[tuple[Type, InstanceUse | None]]:
+        # A generic instance may get hidden entries for any of its type arguments.
+        return (
+            *_written_show(table, use),
+            *((argument, use) for _, argument in use.type_args),
+        )
+
+    return _build(typ, table, context)[0].sites

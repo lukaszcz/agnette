@@ -1,0 +1,75 @@
+# Show plans pass instances all the evidence they need, written or inferred.
+enum Color
+  | Red
+  | Green
+
+record Box[T]
+  item: T
+
+def described[T](x: T) -> text = "%{completions::[T]("")}"
+
+instance[T] Show[Box[T]]
+  def show(self) =
+    let raw = [self.item] as json
+    "box %{described(self.item)} %{raw}"
+
+record Tag[T]
+  item: T
+
+instance[T]{Complete[T]} Show[Tag[T]]
+  def show(self) = "tag %{completions::[T]("")}"
+
+record Wrap[A]
+  box: Box[A]
+  tags: array[Tag[Option[A]]]
+  next: Option[Wrap[A]]
+
+record Holder[A]
+  wrap: Wrap[A]
+
+record Plain
+  n: int
+
+instance Complete[Plain]
+  def completions(prefix) = ["plain"]
+
+record Cell[T]
+  item: T
+
+instance[T]{Show[T]} Complete[Cell[T]]
+  def completions(prefix) = ["cell %{None as Option[T]}"]
+
+exception Bad
+  held: array[Tag[bool]]
+
+exception Worse extends Exception
+  plain: Tag[Plain]
+  cell: Tag[Cell[Tag[bool]]]
+
+trait Named[A]
+  def named(self) -> text = "%{self}"
+
+instance Named[Tag[bool]]
+
+def held[T](x: T) -> text =
+  let tags = [Tag(item = x)]
+  "%{tags}"
+
+def nested[T](x: T) -> text =
+  let holder = Holder(wrap = Wrap(box = Box(item = x), tags = [], next = None))
+  "%{holder}"
+
+program def main() -> unit =
+  print(Box(item = Color::Red))
+  print([Box::[Box[bool]](item = Box(item = true))])
+  print(Wrap::[Color](box = Box(item = Color::Green), tags = [Tag::[Option[Color]](item = Some(Color::Red))], next = None))
+  print(nested(1))
+  print(held(true))
+  print(held(Color::Red))
+  print(Tag(item = true).named())
+  try
+    raise Bad(message = "no", held = [Tag(item = true)])
+  catch Bad as e => print("%{e}")
+  try
+    raise Worse(message = "no", plain = Tag(item = Plain(n = 1)), cell = Tag(item = Cell(item = Tag(item = true))))
+  catch Worse as e => print("%{e}")

@@ -1,0 +1,55 @@
+# Growing types render while no instance they reach needs evidence other than Show.
+record Money
+  cents: int
+
+instance Show[Money]
+  def show(self) = "$%{self.cents}"
+
+record Tag[T]
+  item: T
+
+instance[T]{Complete[T]} Show[Tag[T]]
+  def show(self) = "tag %{completions::[T]("")}"
+
+record Pair[A]
+  left: A
+  right: A
+
+record Perfect[A]
+  value: A
+  next: Option[Perfect[Pair[A]]]
+
+record Tagged[A]
+  tag: Tag[bool]
+  value: A
+  next: Option[Tagged[Pair[A]]]
+
+record Lazy[A]
+  tag: Tag[A]
+  more: Option[() -> Lazy[Pair[A]]]
+
+record Ghost[A]
+  count: int
+  next: Option[Ghost[Pair[A]]]
+
+record Haunted[A]
+  tag: Tag[A]
+  ghost: Ghost[A]
+
+exception Grown
+  held: Sprouting[bool]
+
+record Sprouting[A]
+  value: Tag[A]
+  next: Option[Sprouting[Pair[A]]]
+
+program def main() -> unit =
+  print(Perfect(value = Money(cents = 1), next = None))
+  print(Tagged(tag = Tag(item = true), value = Money(cents = 2), next = None))
+  print(Lazy(tag = Tag(item = true), more = None))
+  print(Haunted(tag = Tag(item = true), ghost = Ghost::[bool](count = 0, next = None)))
+  let sprout = Sprouting(value = Tag(item = true), next = None)
+  try
+    raise Grown(message = "no", held = sprout)
+  catch Grown as e => print("%{e}")
+  raise Grown(message = "no", held = sprout)

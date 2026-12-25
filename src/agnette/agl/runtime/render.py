@@ -34,6 +34,7 @@ from agnette.agl.ir.show_plans import (
     ShowDict,
     ShowFields,
     ShowGiven,
+    ShowMarker,
     ShowVariants,
 )
 from agnette.agl.runtime.serialize import AglNonDataValue, JsonShaped, dumps_exact
@@ -100,6 +101,8 @@ def _render_child(
 ) -> str:
     if position is not None:
         position = position.resolve()
+        if position is not None and isinstance(position.node, ShowMarker):
+            return position.node.text
         if position is not None and isinstance(position.node, (ShowCustom, ShowGiven)):
             assert shows is not None
             return quote_text(shows.custom_text(position, value))

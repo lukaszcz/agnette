@@ -1,0 +1,19 @@
+# A generic rendering of a growing type has no finite Show plan either.
+record Tag[T]
+  item: T
+
+instance[T]{Complete[T]} Show[Tag[T]]
+  def show(self) = "tag %{completions::[T]("")}"
+
+record Pair[A]
+  left: A
+  right: A
+
+record Sprouting[A]
+  value: Tag[A]
+  next: Option[Sprouting[Pair[A]]]
+
+def shown[T](x: T) -> text = "%{Sprouting(value = Tag(item = x), next = None)}"
+
+program def main() -> unit =
+  print(shown(true))

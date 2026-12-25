@@ -471,7 +471,7 @@ DERIVED_PAYLOAD_SLOT = "$payload"
 @dataclass(frozen=True, slots=True, eq=False)
 class ShowInstances:
     """A show plan with the values of the instances it names, in ``plan.instances`` order,
-    followed by the given ``Show`` values.
+    followed by the given evidence values.
 
     ``trait`` is the ``Show`` trait.
     """
@@ -480,9 +480,13 @@ class ShowInstances:
     plan: ShowPlan
     instances: Sequence[Value]
 
+    def evidence(self, index: int) -> Value:
+        """The given evidence value *index* (see ``ir.show_plans.ShowEvidence``)."""
+        return self.instances[len(self.plan.instances) + index]
+
     def given(self, index: int) -> TraitValue:
         """The given ``Show`` value *index* (see ``ir.show_plans.ShowGiven``)."""
-        value = self.instances[len(self.plan.instances) + index]
+        value = self.evidence(index)
         assert isinstance(value, TraitValue)
         return value
 

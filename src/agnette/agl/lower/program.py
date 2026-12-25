@@ -57,9 +57,17 @@ from agnette.agl.lower.nominal_descriptors import nominal_descriptor, trait_desc
 from agnette.agl.matchcompile import MatchCompiledProgram
 from agnette.agl.modules.ids import STD_ENV_ID, ModuleId
 from agnette.agl.self_validation import self_validation_enabled
-from agnette.agl.semantics.evidence import ImpliedEv, InstanceEv, host_show_term, instance_decls
+from agnette.agl.semantics.evidence import (
+    EvidenceBuilder,
+    EvidenceTerm,
+    ImpliedEv,
+    InstanceEv,
+    host_show_term,
+    instance_decls,
+)
 from agnette.agl.semantics.shapes import ShapeBuilder
-from agnette.agl.semantics.show_plans import analyze_show
+from agnette.agl.semantics.show_plans import UnboundedShow, analyze_show, marker_plan, show_plan
+from agnette.agl.semantics.traits import NO_GIVENS
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
 from agnette.agl.semantics.types import Type, runtime_label
 from agnette.agl.syntax.nodes import (
@@ -194,11 +202,17 @@ def exception_shows(
 ) -> ExceptionShows | None:
     """How the exceptions of *nominals* that *type_table* declares use custom instances.
 
-    Instances declared by a later REPL entry change this, so every link builds it anew.
+    A field whose type has no finite plan renders as a marker naming it. Instances declared
+    by a later REPL entry change this, so every link builds it anew.
     """
     if not type_table.has_instances(BuiltinTrait.SHOW):
         return None
-    planned: dict[NominalId, dict[str, ShowPlan]] = {}
+    builder = EvidenceBuilder(type_table, implied)
+
+    def lowered(term: EvidenceTerm) -> IrExpr:
+        return lower_closed_show(term, type_table, symbol_of, function_of, descriptors)
+
+    planned: dict[NominalId, dict[str, tuple[ShowPlan, tuple[IrExpr, ...]]]] = {}
     own: dict[NominalId, IrExpr] = {}
     labels: dict[NominalId, dict[str, str]] = {}
     for nominal, descriptor in nominals.items():
@@ -209,14 +223,23 @@ def exception_shows(
         handle = type_table.typedef_of(nominal.value).exception_handle()
         term = host_show_term(handle, type_table, implied)
         if isinstance(term, InstanceEv):
-            own[nominal] = lower_closed_show(term, type_table, symbol_of, function_of, descriptors)
+            own[nominal] = lowered(term)
         declared = type_table.exception_fields(handle)
         labels[nominal] = {name: runtime_label(typ) for name, typ in declared.items()}
-        fields = {
-            name: plan
-            for name, typ in declared.items()
-            if (plan := analyze_show(typ, type_table).plan) is not None
-        }
+        fields: dict[str, tuple[ShowPlan, tuple[IrExpr, ...]]] = {}
+        for name, typ in declared.items():
+            if not analyze_show(typ, type_table).custom:
+                continue
+            try:
+                built = show_plan(typ, type_table, builder.show_context(NO_GIVENS))
+                if built is None:
+                    continue
+                plan, requests = built
+                terms = tuple(builder.build(request, NO_GIVENS) for request in requests)
+                extras = tuple(map(lowered, terms))
+            except UnboundedShow:
+                plan, extras = marker_plan(typ), ()
+            fields[name] = (plan, extras)
         if fields:
             planned[nominal] = fields
     if not planned and not own:
@@ -229,7 +252,7 @@ def exception_shows(
         instances={
             decl: symbol_of(decl)
             for fields in planned.values()
-            for plan in fields.values()
+            for plan, _ in fields.values()
             for decl in plan.instances
         },
     )
@@ -546,11 +569,10 @@ def lower_program(
         for mid, cm in checked.modules.items()
         if mid != checked.entry_id and cm.resolved.program.node_id not in link.module_allocations
     }
-    for mid, cm in checked.modules.items():
-        if mid in _already_linked:
-            continue
+
+    def new_lowerer(mid: ModuleId, cm: CheckedModule) -> _Lowerer:
         source_id = module_source_ids[mid]
-        lowerer = _Lowerer(
+        return _Lowerer(
             cm,
             link,
             mid,
@@ -566,7 +588,11 @@ def lower_program(
             stable_ids=_link is None or mid != checked.entry_id,
             import_peers=import_peers.get(mid, frozenset()),
         )
-        module_lowerers[mid] = lowerer
+
+    for mid, cm in checked.modules.items():
+        if mid in _already_linked:
+            continue
+        lowerer = module_lowerers[mid] = new_lowerer(mid, cm)
         lowerer.prealloc_static_symbols(cm.resolved.program.body)
 
     # Phase 2 — lower bodies in the loader's dependency/SCC order.
@@ -785,6 +811,7 @@ def lower_program(
     )
 
     _add_exception_field_encodes(link.exception_field_encodes, link.nominals, shape_builder)
+    # Before the program takes the link's tables, which its evidence operands add to.
     live_functions, live_symbols = _live_functions_and_symbols(link, executable_modules)
     program_symbols = {
         item.node_id: link.fn_node_to_sym[item.node_id]

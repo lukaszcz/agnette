@@ -94,7 +94,9 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.evidence import (
+    EvidenceTerm,
     ExplicitEv,
+    HostEvidenceTerms,
     ImpliedEv,
     ReadingRequest,
     TermRequest,
@@ -104,7 +106,7 @@ from agnette.agl.semantics.evidence import (
     source_names_evidence,
     takes_evidence,
 )
-from agnette.agl.semantics.show_plans import analyze_show
+from agnette.agl.semantics.show_plans import UnboundedShow, analyze_show
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     Applicability,
@@ -265,7 +267,7 @@ from agnette.agl.syntax.types import (
     render_qualified_name,
     render_qualifier_path,
 )
-from agnette.agl.syntax.visitor import walk
+from agnette.agl.syntax.visitor import node_id_of, walk
 from agnette.agl.typecheck.arguments import bind_call_args, bind_constructor_args, bind_pattern_args
 from agnette.agl.typecheck.builder import _TypeBuilder, reject_builtin_type_name
 from agnette.agl.typecheck.builtin_contracts import (
@@ -322,6 +324,7 @@ from agnette.agl.typecheck.implied import (
     HostSite,
     NeedNode,
     Recorded,
+    UnboundedOccurrence,
     build_evidence,
     build_host_evidence,
     complete_implied,
@@ -1303,6 +1306,21 @@ def _reads_generically(source: Type, target: Type) -> bool:
     """Whether a generic cast may decode into *target*, which then has to be ``Decodable``."""
     return bool(free_type_vars(target)) and (
         isinstance(source, (TypeVarType, TextType, JsonType)) or isinstance(target, TypeVarType)
+    )
+
+
+def _unbounded_show_message(unbounded: UnboundedShow) -> str:
+    if unbounded.use is None:
+        return f"cannot render '{unbounded.typ!r}': its 'Show' evidence would contain itself"
+    required = unbounded.required
+    if isinstance(required, TermRequest):
+        needed = f"the run-time type of '{required.type!r}'"
+    else:
+        assert isinstance(required, TraitRequest)
+        needed = f"'{required.goal!r}'"
+    return (
+        f"cannot render '{unbounded.typ!r}': 'instance {unbounded.use.instance.head!r}' needs "
+        f"{needed}, for unboundedly many types"
     )
 
 
@@ -8517,16 +8535,37 @@ class _Checker:
             field_default_references=summaries.field_defaults,
         )
 
+    def _built_evidence(
+        self,
+    ) -> tuple[dict[int, tuple[EvidenceTerm, ...]], dict[int, HostEvidenceTerms]]:
+        """Build the module's evidence, rejecting a rendering that has no finite plan."""
+        try:
+            return (
+                build_evidence(self, self.final_constraints),
+                build_host_evidence(self, self.final_constraints),
+            )
+        except UnboundedOccurrence as error:
+            node_id = error.node_id
+            spans: list[SourceSpan] = []
+
+            def find(node: object) -> None:
+                if node_id_of(node) == node_id:
+                    spans.append(cast("Program", node).span)
+
+            walk(self._resolved.program, find)
+            raise AglTypeError(_unbounded_show_message(error.unbounded), span=spans[0]) from error
+
     def initialized_result(self) -> CheckedModule:
         """The checked module without summaries, rejecting its initialization cycles."""
         # Region finalization emits warnings out of source order; report them in it.
         warnings = sorted(self._warnings, key=_source_position)
+        evidence, host_evidence = self._built_evidence()
         checked = CheckedModule(
             resolved=self._resolved,
             module_id=self._module_id,
             node_types=self._node_types,
-            evidence=build_evidence(self, self.final_constraints),
-            host_evidence=build_host_evidence(self, self.final_constraints),
+            evidence=evidence,
+            host_evidence=host_evidence,
             member_evidence_bases=self._member_evidence_bases,
             implied_constraints=self.implied_constraints,
             warnings=tuple(warnings),

@@ -1086,7 +1086,8 @@ class IrShowEvidence:
     """A derived ``Show`` trait value rendering by *plan* (see :mod:`agnette.agl.ir.show_plans`).
 
     ``instances`` evaluate to the trait values, or for contextual instances the functions,
-    of ``plan.instances``, and ``givens`` to those of its :class:`ShowGiven` arguments.
+    of ``plan.instances``, and ``givens`` to the evidence its :class:`ShowGiven` and
+    :class:`ShowEvidence` nodes read.
     """
 
     location: Location

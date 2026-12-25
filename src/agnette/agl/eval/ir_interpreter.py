@@ -894,6 +894,7 @@ class IrInterpreter:
             self._descriptors,
             self._program.exception_shows,
             load=self._load_instance,
+            evaluate=self._eval,
             invoke=self._invoke_crossed_function,
         )
 

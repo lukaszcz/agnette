@@ -1,0 +1,37 @@
+# Default members and instance members render by the Show of their caller's types.
+record Money
+  cents: int
+
+instance Show[Money]
+  def show(self) = "$%{self.cents}"
+
+record Box[T]
+  item: T
+
+instance[T] Show[Box[T]]
+  def show(self) = "box %{self.item}"
+
+trait Describes[A]
+  def describe[B](self, other: B) -> text =
+    let both = fn () => "%{self} %{other}"
+    both()
+  def keyed[B](self, key: B) -> text
+
+instance Describes[bool]
+  def keyed[B](self, key: B) =
+    print(key)
+    print(render(key))
+    print([key])
+    let as_text = key as text
+    "%{key} %{as_text}"
+
+instance[T] Describes[array[T]]
+  def keyed[B](self, key: B) =
+    let keys = [key]
+    "%{self} %{keys} %{self[0]}"
+
+program def main() -> unit =
+  print(true.describe(Money(cents = 1)))
+  print(true.keyed(Box(item = Money(cents = 2))))
+  print([Money(cents = 3)].keyed(Money(cents = 4)))
+  print([Box(item = Money(cents = 5))].describe([Money(cents = 6)]))

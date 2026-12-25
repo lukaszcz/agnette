@@ -6,8 +6,9 @@ from collections.abc import Callable, Mapping
 from typing import cast
 
 from agnette.agl.ir.ids import Location, NominalId, SymbolId
+from agnette.agl.ir.nodes import IrExpr
 from agnette.agl.ir.program import ExceptionShows, ValueDescriptors
-from agnette.agl.ir.show_plans import ShowCustom, ShowGiven, ShowPlan
+from agnette.agl.ir.show_plans import ShowCustom, ShowEvidence, ShowGiven, ShowMarker, ShowPlan
 from agnette.agl.runtime.render import field_positions, render_nested, render_value
 from agnette.agl.semantics.values import (
     FunctionValue,
@@ -32,9 +33,9 @@ def root_position(
 class ShowRenderer:
     """Renders a program's values, running custom ``show`` members through *invoke*.
 
-    *load* reads an instance's binding, for the fields of exceptions. *location* of
-    :meth:`render` is that of the rendering, ``None`` for a host's. ``ran`` records whether
-    any custom ``show`` ran.
+    *load* reads an instance's binding and *evaluate* other evidence, for the fields of
+    exceptions. *location* of :meth:`render` is that of the rendering, ``None`` for a host's.
+    ``ran`` records whether any custom ``show`` ran, or a marker stood for a value.
     """
 
     def __init__(
@@ -43,11 +44,13 @@ class ShowRenderer:
         exceptions: ExceptionShows | None,
         *,
         load: Callable[[SymbolId], Value],
+        evaluate: Callable[[IrExpr], Value],
         invoke: Callable[[FunctionValue, tuple[Value, ...], Location | None], Value],
     ) -> None:
         self._descriptors = descriptors
         self._exceptions = exceptions
         self._load = load
+        self._evaluate = evaluate
         self._invoke = invoke
         self.ran = False
 
@@ -94,29 +97,38 @@ class ShowRenderer:
         position = field_positions(record, declared_name, root, None).get(name)
         if position is None:
             return None
-        return self._evidence(position, position.shown, None)
+        return cast(TraitValue, self._evidence(position, position.shown, None))
 
     def render_field(self, nominal: NominalId, name: str, value: Value) -> str:
         """Render the field *name*, holding *value*, of an uncaught exception *nominal*."""
+        position = self._exception_fields(nominal).get(name)
+        if position is not None and isinstance(position.node, ShowMarker):
+            self.ran = True
         return render_nested(
             value,
             self._descriptors,
-            self._exception_fields(nominal).get(name),
+            position,
             _Rendering(self, None, None),
         )
 
-    def _position(self, trait: NominalId, plan: ShowPlan) -> ShowPosition | None:
+    def _position(
+        self, trait: NominalId, plan: ShowPlan, extras: tuple[IrExpr, ...]
+    ) -> ShowPosition | None:
         assert self._exceptions is not None
         symbols = self._exceptions.instances
-        return root_position(trait, plan, tuple(self._load(symbols[d]) for d in plan.instances))
+        values = (
+            *(self._load(symbols[d]) for d in plan.instances),
+            *map(self._evaluate, extras),
+        )
+        return root_position(trait, plan, values)
 
     def _exception_fields(self, nominal: NominalId) -> Mapping[str, ShowPosition]:
         exceptions = self._exceptions
         if exceptions is None:
             return {}
         positions = {
-            name: self._position(exceptions.trait, plan)
-            for name, plan in exceptions.fields.get(nominal, {}).items()
+            name: self._position(exceptions.trait, plan, extras)
+            for name, (plan, extras) in exceptions.fields.get(nominal, {}).items()
         }
         return {name: position for name, position in positions.items() if position is not None}
 
@@ -127,10 +139,12 @@ class ShowRenderer:
 
     def _evidence(
         self, position: ShowPosition | None, shown: ShowInstances, location: Location | None
-    ) -> TraitValue:
-        """The ``Show`` trait value of *position*, as a contextual instance takes it."""
+    ) -> Value:
+        """The evidence value of *position*, as a contextual instance takes it."""
         if position is not None:
             position = position.resolve()
+        if position is not None and isinstance(position.node, ShowEvidence):
+            return position.shown.evidence(position.node.index)
         if position is not None and isinstance(position.node, (ShowCustom, ShowGiven)):
             return self._instance(position, location)
         return TraitValue(nominal=shown.trait, position=position)

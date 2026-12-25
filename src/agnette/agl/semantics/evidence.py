@@ -40,7 +40,13 @@ from dataclasses import dataclass, field, replace
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.show_plans import ShowPlan
-from agnette.agl.semantics.show_plans import analyze_show
+from agnette.agl.semantics.show_plans import (
+    ShowContext,
+    UnboundedShow,
+    analyze_show,
+    marker_plan,
+    show_plan,
+)
 from agnette.agl.semantics.traits import (
     NO_GIVENS,
     ConstraintSpec,
@@ -488,6 +494,8 @@ class EvidenceBuilder:
     def __init__(self, table: TypeTable, implied: Mapping[int, tuple[ImpliedEv, ...]]) -> None:
         self._table = table
         self._implied = implied
+        #: The types whose show plans' evidence is being built.
+        self._planning: set[tuple[tuple[object, ...], object]] = set()
         self._types = TypePool()
         self._terms: dict[_Key, EvidenceTerm] = {}
 
@@ -571,7 +579,7 @@ class EvidenceBuilder:
             return _instance_evidence(frame.goal, instance, args, self._table, givens)
         kind = self._table.builtin_trait_kind(frame.goal)
         assert kind is not None
-        return _derived(kind, frame.goal.type_args[0], args, self._table)
+        return self._derived(kind, frame.goal.type_args[0], args, givens)
 
     def _leaf(self, goal: TraitType, solved: Solved, givens: Givens) -> EvidenceTerm:
         if solved.given is not None:
@@ -581,8 +589,55 @@ class EvidenceBuilder:
         typ = goal.type_args[0]
         kind = self._table.builtin_trait_kind(goal)
         if kind is not None and kind.has_members:
-            return _derived(kind, typ, (), self._table)
+            return self._derived(kind, typ, (), givens)
         return _decodable_evidence(goal, solved, self._table, givens)
+
+    def show_context(self, givens: Givens) -> ShowContext[Request]:
+        """The evidence entries of an instance use in a show plan built under *givens*."""
+
+        def entries(use: InstanceUse) -> tuple[tuple[Type, Request | None], ...]:
+            found: list[tuple[Type, Request | None]] = []
+            for goal, _ in use.context:
+                if not takes_evidence(goal, self._table):
+                    continue
+                typ = goal.type_args[0]
+                if self._table.builtin_trait_kind(goal) is BuiltinTrait.SHOW:
+                    found.append((typ, None))
+                    continue
+                solved = solve_goal(goal, self._table, givens)
+                assert isinstance(solved, Solved)
+                found.append((typ, TraitRequest(goal, solved)))
+            type_args = dict(use.type_args)
+            for need in self._implied.get(use.instance.decl_node_id, ()):
+                typ = type_args[need.type_var]
+                if need.kind is BuiltinTrait.SHOW:
+                    found.append((typ, None))
+                else:
+                    request = implied_request(need, type_args, self._table, givens)
+                    found.append((typ, request))
+            return tuple(found)
+
+        return entries
+
+    def _derived(
+        self, kind: BuiltinTrait, typ: Type, args: tuple[EvidenceTerm, ...], givens: Givens
+    ) -> DerivedEv:
+        if kind is not BuiltinTrait.SHOW or not analyze_show(typ, self._table).custom:
+            return DerivedEv(typ, args, trait=kind)
+        built = show_plan(typ, self._table, self.show_context(givens))
+        # Arguments that run no user code leave a type without instances the derived one.
+        if built is None or (not built[0].instances and not any(map(renders_custom, args))):
+            return DerivedEv(typ, args, trait=kind)
+        plan, requests = built
+        key = (context_key(givens, self._types), self._types.exact_key(typ))
+        if key in self._planning:
+            raise UnboundedShow(typ)
+        self._planning.add(key)
+        try:
+            extras = tuple(self.build(request, givens) for request in requests)
+        finally:
+            self._planning.remove(key)
+        return DerivedEv(typ, (*args, *extras), trait=kind, plan=plan)
 
 
 def host_show_term(
@@ -590,27 +645,21 @@ def host_show_term(
 ) -> EvidenceTerm:
     """The ``Show`` evidence of *typ* for a host's rendering, within no declaration.
 
-    *implied* gives each instance's hidden entries.
+    *implied* gives each instance's hidden entries. A type with no finite plan renders as a
+    marker naming it.
     """
     goal = table.builtin_trait(BuiltinTrait.SHOW, (typ,))
     solved = solve_goal(goal, table, NO_GIVENS)
     assert isinstance(solved, Solved)
-    return EvidenceBuilder(table, implied).build(TraitRequest(goal, solved), NO_GIVENS)
+    try:
+        return EvidenceBuilder(table, implied).build(TraitRequest(goal, solved), NO_GIVENS)
+    except UnboundedShow:
+        return DerivedEv(typ, trait=BuiltinTrait.SHOW, plan=marker_plan(typ))
 
 
 def context_key(givens: Givens, types: TypePool) -> tuple[object, ...]:
     """A key equal for givens alike in structure and aliases."""
     return tuple((types.exact_key(g.trait), g.entry, g.path) for g in givens.entries)
-
-
-def _derived(
-    kind: BuiltinTrait, typ: Type, args: tuple[EvidenceTerm, ...], table: TypeTable
-) -> DerivedEv:
-    plan = analyze_show(typ, table).plan if kind is BuiltinTrait.SHOW else None
-    # Arguments that run no user code leave a type without instances the derived one.
-    if plan is not None and not plan.instances and not any(map(renders_custom, args)):
-        plan = None
-    return DerivedEv(typ, args, trait=kind, plan=plan)
 
 
 def _composed(solved: Solved) -> bool:
