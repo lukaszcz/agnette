@@ -7909,9 +7909,14 @@ class _Checker:
                     result, typ, span=span, subject=subject, engine=engine, branches=branches
                 )
                 # Earlier unifications can leave both candidates concrete.
-                result = self._common_concrete_types(
-                    (engine.zonk(result), engine.zonk(typ)), span, subject, branches=branches
-                )
+                pair = (engine.zonk(result), engine.zonk(typ))
+                if pair[0] != pair[1] and engine.structure(result) == engine.structure(typ):
+                    # Unsolved positions read apart by the aliases each has collected.
+                    result = self._join_flows(
+                        (result, typ), span, subject, engine=engine, branches=branches
+                    )
+                else:
+                    result = self._common_concrete_types(pair, span, subject, branches=branches)
             return result
         except AglTypeError as exc:
             if self._candidate is None:

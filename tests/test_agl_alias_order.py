@@ -36,6 +36,7 @@ def pk[T](a: T, b: T) -> T = a
 def wrap[V](x: V) -> Tr[V] = raise Abort(message = "")
 def mk[V]() -> Tr[V] = raise Abort(message = "")
 def mktag[V]() -> Tag[V] = "x"
+def mkbox[V]() -> Box[V] = raise Abort(message = "")
 def read[T](c: Nm[T]) -> T = raise Abort(message = "")
 """
 
@@ -147,6 +148,12 @@ def test_every_argument_order_types_a_call_alike(
         pytest.param("U", _values("wrap(p)", "wrap(t)", "mk()"), "Tr[text]", id="unknown"),
         pytest.param("U", _values("wrap(p)", "tt"), "Tr[text]", id="converts-to-stated"),
         pytest.param("U", (("Tr[U]", "wrap(p)"), ("U", "r")), "text", id="slot"),
+        pytest.param(
+            "array[U]",
+            (("array[Box[U]]", "[mkbox(), mkbox()]"), ("U", "r")),
+            "array[R]",
+            id="unknown-elements",
+        ),
         pytest.param("U", (("Box[Tr[U]]", "br"), ("U -> U", "gid")), "R", id="function-value"),
     ],
 )
