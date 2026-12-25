@@ -246,6 +246,21 @@ class PolicySessionHost(AgentDispatcherSessionHost):
             SessionSnapshot(agent, transport, permission_mode, sandbox, env, continues)
         )
 
+    def default(
+        self,
+        agent: AgentSpec,
+        transport: str,
+        *,
+        permission_mode: PermissionMode = PermissionMode.NONE,
+        sandbox: SandboxLimits | None = None,
+        env: dict[str, str],
+    ) -> str:
+        if self._default_handle is None:
+            self._default_handle = self.open(
+                agent, transport, permission_mode=permission_mode, sandbox=sandbox, env=env
+            )
+        return self._default_handle
+
     def open_ephemeral(
         self,
         agent: AgentSpec,

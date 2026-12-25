@@ -6,7 +6,7 @@ import textwrap
 
 import pytest
 
-from agnette.agent.spec import AgentClaude
+from agnette.agent.spec import AgentClaude, AgentCommand
 from agnette.agl import PipelineDriver
 from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
@@ -17,7 +17,7 @@ from agnette.agl.runtime.effect_policy import (
     blocked_policy,
 )
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.sessions import performing_effect
+from agnette.agl.runtime.sessions import SessionHostError, performing_effect
 from agnette.agl.semantics.exceptions import AglRaise, make_builtin_exception
 from agnette.agl.semantics.values import TextValue
 from tests._agl_helpers import agl_roots, prepare_inline_code, unavailable_sandbox_context
@@ -69,6 +69,14 @@ def test_sessions_refuse_the_agent() -> None:
 
     assert _USE in _message(raised.value)
     sessions.close(handle)
+
+
+def test_default_command_session_requires_session_id() -> None:
+    sessions = PolicySessionHost(_bound_policy())
+    with pytest.raises(SessionHostError):
+        sessions.default(AgentCommand("runner"), "cli", env={})
+    handle = sessions.default(AgentCommand("runner %{SESSION_ID}"), "cli", env={})
+    assert sessions.snapshot(handle).continues_conversation
 
 
 @pytest.mark.parametrize("carried", [False, True])
