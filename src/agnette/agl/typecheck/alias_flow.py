@@ -524,9 +524,10 @@ class AliasFlow:
         self._busy |= members
         values: dict[_Place, Chain | None] = dict.fromkeys(component)
         cyclic = len(component) > 1
-        while True:
+        pending = component
+        while pending:
             raised: dict[_Place, Chain | None] = {}
-            for place in component:
+            for place in pending:
                 if place.param:
                     asked = self._asked(place, set())
                     if asked is not None:
@@ -547,10 +548,18 @@ class AliasFlow:
                 if old is not None:
                     found.append((old, found[0][1]))
                 raised[place] = self._join(found) if found else None
-            changed = any(not _same(values[place], value) for place, value in raised.items())
-            values = raised
-            if not (cyclic and changed):
-                break
+            changed = [place for place, value in raised.items() if not _same(values[place], value)]
+            values.update(raised)
+            # Only what a changed value flows into can change in the next round.
+            pending = list(
+                dict.fromkeys(
+                    edge.target
+                    for place in changed
+                    if cyclic
+                    for edge in place.out
+                    if edge.carries and edge.target in members
+                )
+            )
         self._busy -= members
         self._values.update(values)
 
