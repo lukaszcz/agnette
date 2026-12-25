@@ -579,13 +579,16 @@ Operands must be `bool`. `and` and `or` short-circuit.
 <!-- agl-check: fragment -->
 ```agl
 EXPR as T     # convert EXPR to T; raises CastError on failure
-EXPR as? T    # Option[T]: Some(converted value) or None; never raises
+EXPR as? T    # Option[T]: Some(converted value) or None on conversion failure
 ```
 
-- **`as?` never raises.** It performs the same conversion as `as` but yields
-  `None` wherever `as` would raise — a `CastError`, a `CyclicValueError` while
-  converting a cyclic value to `text` or `json`, or an `ArithmeticError` from
-  `as decimal` on an out-of-range `int`.
+- **`as?` handles conversion failures.** It performs the same conversion as
+  `as` but yields `None` for a `CastError`, a `CyclicValueError` while converting
+  a cyclic value to `text` or `json`, or an `ArithmeticError` from converting
+  an out-of-range `int` to `decimal`. An ordinary exception from a custom
+  `Show` during conversion to `text` also yields `None`, but a
+  `BlockedEffectError`, interrupt, or host exit propagates. Exceptions from
+  evaluating `EXPR` propagate as well.
 - **Identity casts.** Enum, member-record, and exception casts check nominal
   identity rather than convert.
 - **Recursive targets.** A recursive record or enum is an ordinary cast
