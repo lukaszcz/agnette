@@ -3797,6 +3797,7 @@ class _Checker:
         subject: str,
         error_subject: str,
         widens_to: Type | None = None,
+        solved_context: bool = False,
         named: bool = True,
     ) -> Type:
         """Check ``arg_expr`` against ``slot_type`` and register the right constraint.
@@ -3808,7 +3809,8 @@ class _Checker:
         A candidate pass leaves a flexible argument of a constructor field unconstrained
         when other types widen to the field's concrete type, as :meth:`_assert_assignable`
         does. A value widening to *widens_to*, the type the context fixes a flexible slot
-        to, flows into the slot as that type.
+        to, flows into the slot as that type. With *solved_context*, the argument is
+        checked against what the context has solved of the slot.
         """
         flexible = contains_inference_var(slot_type)
         if widens_to is not None:
@@ -3819,13 +3821,12 @@ class _Checker:
                 origin = engine.origin(arg_expr.span, role=role, subject=subject, named=named)
                 engine.unify(widens_to, slot_type, origin)
                 return argument_type
-        hint = (
-            self._active_inference_engine().expectation(
-                slot_type, keep_params=self._reads_parameter_types(arg_expr)
-            )
-            if flexible
-            else slot_type
-        )
+        hint = slot_type
+        if flexible:
+            engine = self._active_inference_engine()
+            hint = engine.expectation(slot_type, keep_params=self._reads_parameter_types(arg_expr))
+            if solved_context and hint is slot_type:
+                hint = engine.zonk(slot_type)
         if widens_to is None:
             argument_type = self._check_expr(arg_expr, expected=hint)
         if flexible:
@@ -8789,9 +8790,7 @@ class _Checker:
     def _flowing(self, expr: Expr, typ: Type) -> Type:
         """The type *expr* flows as: still linked to the variables its own types came from."""
         region = self._inference_region
-        if region is None:
-            return typ
-        raw = region.node_types.get(expr.node_id, typ)
+        raw = typ if region is None else region.node_types.get(expr.node_id, typ)
         # A value widened into its context no longer has the type its own parts give.
         return raw if self._active_inference_engine().zonk(raw) == typ else typ
 

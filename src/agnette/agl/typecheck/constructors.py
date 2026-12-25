@@ -303,6 +303,7 @@ class ConstructorCheckCtx(Protocol):
         subject: str,
         error_subject: str,
         widens_to: Type | None = None,
+        solved_context: bool = False,
     ) -> Type: ...
 
     def _constrain_polymorphic_argument(
@@ -608,6 +609,8 @@ class ConstructorChecker:
 
         # The fields the context fixes to a type that other types widen to.
         widened: Mapping[str, Type] = {}
+        # Whether the context has solved parameters the arguments are checked against.
+        solved_context = False
         if node_type_args:
             subst = {
                 type_param: self._ctx._env.resolve_type_expr(
@@ -633,6 +636,7 @@ class ConstructorChecker:
                     expected,
                     engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject=owner_name),
                 )
+                solved_context = True
                 widened = {
                     name: target
                     for name, template in zip(sig.field_names, instantiated.field_templates)
@@ -688,6 +692,7 @@ class ConstructorChecker:
                             subject=field_name,
                             error_subject=f"constructor '{owner_name}'",
                             widens_to=widened.get(field_name),
+                            solved_context=solved_context,
                         )
                 elif isinstance(bound_expr, Placeholder) or hole_indices:
                     raise AglTypeError(

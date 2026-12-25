@@ -16,6 +16,7 @@ _DECLARATIONS = """
 type P = text
 type R = text
 type PP = P
+type Count = int
 type Id[T] = T
 type Checked[T] = T
 type Tag[T] = text
@@ -24,6 +25,9 @@ record Box[T]
 enum Opt[T]
   | One(value: T)
   | Zero
+enum Bag[T]
+  | ::Box[int]
+  | Item(item: T)
 trait Tr[A]
   def get(self) -> int
 trait Nm[A]
@@ -43,7 +47,8 @@ def read[T](c: Nm[T]) -> T = raise Abort(message = "")
 
 _PARAMETERS = (
     "p: P, r: R, pp: PP, t: text, ip: Id[P], n: int, tp: Tr[P], tr: Tr[R], tt: Tr[text], "
-    "np: Nm[P], nt: Nm[text], br: Box[Tr[R]], tag-n: Tag[int], tag-t: Tag[text]"
+    "np: Nm[P], nt: Nm[text], br: Box[Tr[R]], tag-n: Tag[int], tag-t: Tag[text], "
+    "count: Count, checked: Checked[P], again: Checked[P]"
 )
 
 
@@ -123,6 +128,16 @@ def _values(*arguments: str) -> tuple[tuple[str, str], ...]:
         pytest.param("U", (("U", "r"), ("U", "read(np)")), "text", id="c-result-of-exact"),
         pytest.param("U", (("U", "np"), ("U", "nt")), None, id="c-same"),
         pytest.param("U", _values("check(ip)", "check(ip)"), "Checked[Id[P]]", id="same-chain"),
+        pytest.param("U", _values("checked", "again"), "Checked[P]", id="written-chain"),
+        pytest.param(
+            "array[U]",
+            _values("check(p)", "check(r)", "check(pp)"),
+            "array[text]",
+            id="three-alias-arguments",
+        ),
+        pytest.param(
+            "Bag[U]", (("Bag[U]", "Box(count)"), ("U", "p")), "Bag[P]", id="referenced-member"
+        ),
         pytest.param(
             "Tr[U]",
             (("Tr[U]", "wrap(tp)"), ("Tr[U]", "getv(wrap(tp))")),
@@ -158,6 +173,12 @@ def test_every_argument_order_types_a_call_alike(
     ("result", "arguments", "expected"),
     [
         pytest.param("U", (("U", "tag-n"), ("U", "mktag()")), "Tag[int]", id="phantom-argument"),
+        pytest.param(
+            "U",
+            (("U", "check(ip)"), ("U -> U", "fn(x) => x")),
+            "Checked[Id[P]]",
+            id="value-and-its-function",
+        ),
         pytest.param("U", _values("wrap(p)", "wrap(r)"), "Tr[text]", id="siblings"),
         pytest.param("U", _values("wrap(p)", "wrap(t)", "mk()"), "Tr[text]", id="unknown"),
         pytest.param("U", _values("wrap(p)", "tt"), "Tr[text]", id="converts-to-stated"),
