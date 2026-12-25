@@ -199,6 +199,7 @@ from agnette.agl.runtime.processes import ProcessInfo
 from agnette.agl.runtime.render import render_key_value_syntax, render_value
 from agnette.agl.runtime.serialize import (
     AglNonDataValue,
+    dumps_exact,
     encode_scalar,
     report_exception_fields,
 )
@@ -440,6 +441,8 @@ class _ParseSlotReader:
         interpreter, at = self.definition.interpreter, self.definition
         value = interpreter._parse_component(at.symbol, at.scope)
         descriptor = self._target(value).descriptor
+        if derived_text is None and descriptor.term == ScalarTerm(ScalarKind.JSON):
+            derived_text = dumps_exact(text, indent=None)
         encode = partial(interpreter.encode_slot, descriptor=descriptor)
         try:
             return interpreter.read_parse(

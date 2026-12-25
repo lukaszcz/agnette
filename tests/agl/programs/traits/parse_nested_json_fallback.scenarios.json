@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "refused_nested_json_strings_remain_strings",
+      "expect": {
+        "stdout": "[\"123\", \"true\", \"[1]\"]\n"
+      }
+    }
+  ]
+}

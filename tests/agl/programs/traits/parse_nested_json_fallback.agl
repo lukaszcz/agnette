@@ -1,0 +1,7 @@
+type Data = json
+
+instance Parse[Data]
+  def parse(source: text, origin) = raise Abort(message = "refused")
+
+program def main() -> unit =
+  print(parse::[array[Data]]("[\"123\", \"true\", \"[1]\"]"))
