@@ -959,7 +959,8 @@ A process the program forked through `std/ps` belongs to the run until it is det
 
 - **Success.** The run waits for every such process still running. Their results are discarded; a
   failure nobody consumed is reported as a warning that names the call site that forked the
-  process.
+  process. For an AgL exception, the warning identifies its type without invoking `Show` or
+  exposing its fields.
 - **Any other end** — an uncaught exception, `std/os::exit`, an interrupt (Ctrl-C), or
   termination by SIGTERM or SIGHUP. The run terminates those processes (SIGTERM, then SIGKILL
   after a grace period), each unwinding and releasing what it owns, before the run's other

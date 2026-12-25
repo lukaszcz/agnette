@@ -596,14 +596,14 @@ program def main() -> unit =
 
 _UNCONSUMED = {"kind": "process_unconsumed", "pid": "${root}", "child_pid": "${2}"}
 _PROCESS_EXPECT: dict[str, Any] = {
-    "stderr": "warning: process forked at <code>:10:13 failed: Boom: m\n",
+    "stderr": "warning: process forked at <code>:10:13 failed: <Boom>\n",
     "stderr_contains": ["forked at <code>:10:13 failed"],
     "stderr_not_contains": [":9:", "${1}"],
     "trace": [
         {"pid": "${root}", "kind": "print", "rendered": "first"},
         {"pid": "${root}", "kind": "fork", "child_pid": "${1}"},
         {"pid": "${root}", "kind": "exit", "child_pid": "${1}", "raised": False},
-        {**_UNCONSUMED, "problem": "failed: Boom: m"},
+        {**_UNCONSUMED, "problem": "failed: <Boom>"},
     ],
     "trace_absent": [{"kind": "process_unconsumed", "child_pid": "${1}"}],
 }

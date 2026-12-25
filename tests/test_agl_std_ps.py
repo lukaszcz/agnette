@@ -67,6 +67,42 @@ program def main() -> unit =
 """
 
 
+_CAUGHT = """\
+import std/ps
+import std/os
+
+exception Oops extends Exception
+  code: int
+
+instance Show[Oops]
+  def show(self) =
+    print "show ran"
+    os::exit(0)
+    "unreachable"
+
+def failing() -> unit = raise Oops(message = "original", code = 42)
+
+program def main() -> unit =
+  let p = ps::fork(failing)
+  try
+    ps::wait(p)
+  catch Oops as e =>
+    print "caught %{e.code}: %{e.message}"
+"""
+
+
+def _run_caught(workdir: Path) -> bool:
+    runtime = PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None)
+    return run_inline_code(runtime, _CAUGHT, roots=agl_roots(workdir)).ok
+
+
+def test_wait_does_not_render_a_caught_child_exception(tmp_path: Path) -> None:
+    run = run_callable(_run_caught, tmp_path)
+
+    assert run.value
+    assert run.stdout == "caught 42: original\n"
+
+
 def _run_with_failing_children(workdir: Path) -> list[str]:
     runtime = PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None)
     trace = workdir / "trace.jsonl"
@@ -76,10 +112,10 @@ def _run_with_failing_children(workdir: Path) -> list[str]:
     return [stderr.getvalue(), trace.read_text()]
 
 
-def test_an_unconsumed_child_failure_is_reported_by_its_show(tmp_path: Path) -> None:
+def test_an_unconsumed_child_failure_is_reported_without_running_show(tmp_path: Path) -> None:
     run = run_callable(_run_with_failing_children, tmp_path)
 
     for report in run.value:
-        assert "oops 1" in report
+        assert "<Oops>" in report
         assert "<Quitting>" in report
         assert "raw secret" not in report
