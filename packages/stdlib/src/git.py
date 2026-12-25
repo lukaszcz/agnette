@@ -6,6 +6,8 @@ from agl import array
 
 from agnette.core.process import run_capture_result
 
+__all__ = ["ref_names"]
+
 
 def ref_names(repo: str, args: list[str]) -> object:
     """List valid UTF-8 ref names without inventing replacements for invalid bytes."""

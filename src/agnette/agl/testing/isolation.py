@@ -201,9 +201,9 @@ def _diagnostic(value: object) -> Diagnostic:
             raise ValueError
         if note["source_label"] is not None and not isinstance(note["source_label"], str):
             raise ValueError
-        notes.append(RelatedDiagnostic(**cast("_NoteFields", note)))
+        notes.append(RelatedDiagnostic(**cast(_NoteFields, note)))
     fields["related"] = tuple(notes)
-    return Diagnostic(**cast("_DiagnosticFields", fields))
+    return Diagnostic(**cast(_DiagnosticFields, fields))
 
 
 def _read_records(report: Path, limit: int) -> tuple[tuple[Diagnostic, ...] | None, list[str]]:

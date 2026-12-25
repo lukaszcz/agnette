@@ -323,8 +323,10 @@ def _raise_exit(signum: int, _frame: FrameType | None) -> NoReturn:
     raise TerminationExit(128 + signum)
 
 
-def terminating_signals_raise_interrupt() -> AbstractContextManager[None]:
-    """Deliver SIGTERM and SIGHUP as ``KeyboardInterrupt`` inside the block.
+def terminating_signals_raise_interrupt(
+    signals: tuple[signal.Signals, ...] = (signal.SIGTERM, signal.SIGHUP),
+) -> AbstractContextManager[None]:
+    """Deliver the selected termination signals as ``KeyboardInterrupt`` inside the block.
 
     Under the default disposition a termination signal tears the interpreter
     down without unwinding, so cleanup that lives in ``except`` handlers never
@@ -335,7 +337,7 @@ def terminating_signals_raise_interrupt() -> AbstractContextManager[None]:
     same teardown as Ctrl-C, so the scope goes away with its children rather
     than outliving them both.
     """
-    return _terminating_signals_handled_by(_raise_interrupt)
+    return _signals_handled_by(signals, _raise_interrupt)
 
 
 def terminating_signals_exit() -> AbstractContextManager[None]:
@@ -775,7 +777,7 @@ def run_subprocess(
         for number in (signal.SIGTERM, signal.SIGHUP)
         if interrupt_cleanup_cmd is not None and signal.getsignal(number) == signal.SIG_DFL
     )
-    guard = _signals_handled_by(unhandled, _raise_interrupt)
+    guard = terminating_signals_raise_interrupt(unhandled)
     with (
         guard,
         _running_process(
