@@ -24,9 +24,16 @@ from typing import Any
 import pytest
 
 from agnette.agl import PipelineDriver
+from agnette.agl.pipeline import ArgumentPreflightFailure
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
 from agnette.core.process import terminating_signals_exit
-from tests._agl_helpers import agl_roots, repl_session_with_root, run_inline_code
+from tests._agl_helpers import (
+    agl_roots,
+    declared_value,
+    host_values,
+    repl_session_with_root,
+    run_inline_code,
+)
 from tests._signal_helpers import before_each_poll
 from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.isolated_runner import run_callable
@@ -284,6 +291,60 @@ def _run_scenarios(
     run = run_callable(function, tmp_path_factory.mktemp(name), args)
     sections = re.split(r"^==(\w+)==\n", run.stdout, flags=re.MULTILINE)
     return _Scenarios(run.value, dict(zip(sections[1::2], sections[2::2], strict=True)))
+
+
+def _rejected_readings(workdir: Path) -> dict[str, bool]:
+    _write_library(workdir)
+    source = """\
+import procs::*
+record Tag
+  text: text
+instance Parse[Tag]
+  def parse(source, origin) =
+    let _ = spawn("reader child")
+    raise CastError(message = "bad", source-type = "text", target-type = "Tag", raw = source)
+@param let wanted: Tag = Tag("unset")
+"""
+    (workdir / "tags.agl").write_text(source)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    prepared = PipelineDriver.prepare_program(
+        source + "program def main() -> unit =\n  let _ = wanted\n",
+        roots=agl_roots(workdir),
+        default_stdlib=True,
+    )
+    discovery = runtime.discover_programs(prepared)
+    assert not discovery.diagnostics
+    program = discovery.programs[0]
+    param = next(p for p in discovery.params_for(program) if p.name == "wanted")
+    _begin_case("program")
+    result = runtime.preflight_arguments(
+        prepared,
+        program,
+        compiled=discovery.compiled,
+        param_values=host_values({param.key: "invalid"}),
+    )
+    program_failed = isinstance(result, ArgumentPreflightFailure) and bool(
+        result.result.diagnostics
+    )
+    session = repl_session_with_root(
+        workdir,
+        param_seed_resolver=lambda params, loaded: {
+            p.key: declared_value("invalid") for p in params if p.name == "wanted"
+        },
+    )
+    _begin_case("repl")
+    entry = session.eval_entry("import tags")
+    session.close()
+    return {"program": program_failed, "repl": not entry.ok and bool(entry.diagnostics)}
+
+
+def test_rejected_readings_terminate_attached_children(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    scenarios = _run_scenarios(_rejected_readings, tmp_path_factory, "rejected_readings")
+    assert scenarios.results == {"program": True, "repl": True}
+    assert scenarios.output["program"] == "reader child terminated\n"
+    assert scenarios.output["repl"] == "reader child terminated\n"
 
 
 def _trace_records(trace: Path, kind: str) -> list[dict[str, Any]]:

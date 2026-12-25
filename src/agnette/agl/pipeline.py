@@ -1694,7 +1694,7 @@ class PipelineDriver:
         that sees the engine settings (*engine_seeds* of the decoded ones, by default the
         decoded ones alone) and *process_environment*.
         """
-        from agnette.agl.runtime.param_resolution import resolve_program_params
+        from agnette.agl.runtime.param_resolution import RejectedReading, resolve_program_params
         from agnette.agl.standard_decoders import StandardEngineDecoders
 
         result, executable, checked = self._lower_and_record(prepared, program, compiled=compiled)
@@ -1747,11 +1747,13 @@ class PipelineDriver:
                     engine_decoders=engine_decoders,
                     readers=readers,
                 )
+                if resolution.diagnostics:
+                    raise RejectedReading
         except _HostUnavailableError as exc:
             return ArgumentPreflightFailure(
                 result=replace(result, ok=False, diagnostics=list(exc.diagnostics))
             )
-        if resolution.diagnostics:
+        except RejectedReading:
             return ArgumentPreflightFailure(
                 result=RunResult(
                     ok=False,

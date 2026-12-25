@@ -746,7 +746,11 @@ class EntryPipeline:
             diagnose_process_environment,
         )
         from agnette.agl.runtime.engine_config import EngineSettings
-        from agnette.agl.runtime.param_resolution import read_host_param, resolve_host_params
+        from agnette.agl.runtime.param_resolution import (
+            RejectedReading,
+            read_host_param,
+            resolve_host_params,
+        )
 
         # The session's environment snapshot is a host input like the seeds
         # below, and fails the entry the same way rather than surfacing at
@@ -823,6 +827,10 @@ class EntryPipeline:
                         engine=EngineSettings({}, {}),
                     ),
                 )
+                if decoded_params.diagnostics:
+                    raise RejectedReading
+        except RejectedReading:
+            return reject(list(decoded_params.diagnostics))
         except HostConfigurationError as exc:
             return reject([host_failure_diagnostic(exc, lowered.program.sources)])
         except AglRaise as exc:
@@ -830,8 +838,6 @@ class EntryPipeline:
             return raised(raised_to_run_error(exc, lowered.program))
         except KeyboardInterrupt:
             return reject([Diagnostic(message="Entry interrupted — entry aborted.")])
-        if decoded_params.diagnostics:
-            return reject(list(decoded_params.diagnostics))
         decoded_param_seeds = {key: value for key, (_tier, value) in decoded_params.values.items()}
         decoded_param_seeds_by_module: dict[ModuleId, dict[HostParamKey, Value]] = {}
         for key, seed in decoded_param_seeds.items():

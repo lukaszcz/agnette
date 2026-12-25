@@ -59,6 +59,11 @@ if TYPE_CHECKING:
     from agnette.agl.semantics.values import Value
     from agnette.core.origin import HostValue, ValueOrigin
 
+
+class RejectedReading(Exception):
+    """Abort the reading host after parameter resolution reports diagnostics."""
+
+
 #: The program's own reading of a parameter's text, from its key, its name in messages, the
 #: origin of its value and the decoded engine settings; ``None`` where it has none.
 type HostReaders = "Callable[[HostParamKey, str, ValueOrigin, EngineSettings], TextReader | None]"
