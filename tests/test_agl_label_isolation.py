@@ -7,10 +7,12 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from agnette.agl.diagnostics import Diagnostic, RelatedDiagnostic
+from agnette.agl.testing import isolation
 from agnette.agl.testing.isolation import show_isolated
 from tests.agl.isolated_runner import run_callable
 
@@ -95,7 +97,9 @@ def _removing_label_working_directory(tmp_path: Path) -> None:
     assert not diagnostics
 
 
-def test_scratch_report_name_and_deleted_directory_do_not_break_later_labels(tmp_path: Path) -> None:
+def test_scratch_report_name_and_deleted_directory_do_not_break_later_labels(
+    tmp_path: Path,
+) -> None:
     run_callable(_scratch_report_name_and_deleted_directory, tmp_path)
 
 
@@ -115,6 +119,51 @@ def _scratch_report_name_and_deleted_directory(tmp_path: Path) -> None:
 
     texts, diagnostics = show_isolated(open_show, 3, 1)
     assert texts == ("first", None, "last")
+    assert not diagnostics
+
+
+def test_label_progress_renews_expired_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = 0.0
+
+    class Host:
+        def __init__(self, *, grace: float) -> None:
+            self.report = Path()
+            self.calls = 0
+
+        def register(self, participant: object) -> None:
+            pass
+
+        def fork(self, child: object, args: object) -> object:
+            from functools import partial
+
+            assert isinstance(child, partial)
+            self.report = child.args[-1]
+            return SimpleNamespace(id=1)
+
+        def settle_any(self, ids: object, deadline: float) -> object | None:
+            nonlocal clock
+            self.calls += 1
+            clock = 2.0
+            self.report.write_text(
+                '[]\n"first"\n' if self.calls == 1 else '[]\n"first"\n"second"\n'
+            )
+            return SimpleNamespace() if self.calls > 1 else None
+
+        def terminate(self, id: int) -> None:
+            pass
+
+        def end(self, disposition: object) -> None:
+            pass
+
+    monkeypatch.setattr(isolation, "ProcessHost", Host)
+    monkeypatch.setattr(isolation.time, "monotonic", lambda: clock)
+
+    @contextmanager
+    def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
+        yield [], str
+
+    texts, diagnostics = show_isolated(open_show, 2, 1)
+    assert texts == ("first", "second")
     assert not diagnostics
 
 

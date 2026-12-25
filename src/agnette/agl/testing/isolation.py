@@ -115,12 +115,12 @@ def show_isolated(
                         records.seek(0)
                         diagnostics_record, shown = _read_records(records, count - len(texts))
                         now = time.monotonic()
-                        if settled is not None or now >= deadline:
-                            break
                         progress = len(shown) if diagnostics_record is not None else -1
                         if progress > seen:
                             seen = progress
                             deadline = now + timeout
+                        if settled is not None or now >= deadline:
+                            break
                     # Read before terminating: what a terminated process still shows is no result.
                     host.terminate(info.id)
                 if diagnostics_record is None:
