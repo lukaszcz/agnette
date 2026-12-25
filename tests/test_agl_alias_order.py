@@ -973,6 +973,28 @@ def test_an_enum_of_several_members_is_typed_alike_in_every_order(tmp_path: Path
     assert typed == {"Box[R]"}
 
 
+def test_a_member_widened_into_a_solved_enum_passes_on_to_its_function(tmp_path: Path) -> None:
+    definitions = f"""{_SIBLING_TEXTS}record Two[A, B]
+def mkfe[U, V](u: U, v: V) -> Fe[U, V] = raise Abort(message = "")
+def pick[T](a: T, b: T) -> T = a
+def inner[U, V](a: Fe[U, V], b: Fe[U, V], v: V) -> Two[U, V] = raise Abort(message = "")
+"""
+    body = "  let joined = inner(pick(mkfe(r, r), Fe::Mk(res)), mkfe(r, r), r)\n"
+    assert _types(tmp_path / "solved", definitions, body) == "Two[R, R]"
+    member = f'{definitions}def made() -> Fe::Mk[R, R] = raise Abort(message = "")\n'
+    body = "  let joined = inner(made(), mkfe(r, r), r)\n"
+    assert _types(tmp_path / "declared", member, body) == "Two[R, R]"
+    body = "  let joined = inner(pick(mkfe(r, r), made()), mkfe(r, r), r)\n"
+    assert _types(tmp_path / "declared-solved", member, body) == "Two[R, R]"
+
+
+def test_an_offer_waits_for_what_a_compound_parameter_takes(tmp_path: Path) -> None:
+    definitions = f"""{_SIBLING_TEXTS}def first[V](v: array[V]) -> V = v[0]
+def tagged-first[A](x: A, f: array[A] -> Tag[A]) -> Tag[A] = f([x])
+"""
+    assert _types(tmp_path, definitions, "  let joined = tagged-first(r, first)\n") == "Tag[R]"
+
+
 def test_a_function_composed_of_the_slot_it_must_feed_is_read_to_an_end(tmp_path: Path) -> None:
     typed = _in_both_orders(
         tmp_path, "Box[U]", (("U -> Tag[U]", "gid"), ("V -> U", "cmpo(tagof, res)"))
