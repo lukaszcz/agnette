@@ -102,9 +102,11 @@ def show_isolated(
             (tree / "output").touch()
             while len(texts) < count:
                 report = tree / f"shown-{len(texts)}"
+                scratch = tree / f"work-{len(texts)}"
+                scratch.mkdir()
                 report.touch()
                 with report.open("rb") as records:
-                    child = partial(_supervise_show, open_show, len(texts), count, tree, report)
+                    child = partial(_supervise_show, open_show, len(texts), count, scratch, report)
                     info = host.fork(child, ())
                     deadline = time.monotonic() + timeout
                     seen = -1
@@ -148,7 +150,7 @@ def _supervise_show(open_show: OpenShow, start: int, count: int, tree: Path, rep
 
 def _show_from(open_show: OpenShow, start: int, count: int, tree: Path, report: Path) -> bytes:
     """In the forked process, write to *report* the set-up diagnostics, then each text."""
-    isolate_process(tree / "output", tmp=tree, cwd=tree)
+    isolate_process(tree.parent / "output", tmp=tree, cwd=tree)
     os.chdir(tree)
     with report.open("wb") as out, open_show() as (diagnostics, show):
         _write_record(out, [cast("dict[str, object]", asdict(d)) for d in diagnostics])
