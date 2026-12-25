@@ -1216,20 +1216,20 @@ def test_a_process_has_finished_though_a_descendant_holds_its_pipe(
 def _settle_after_early_eof(workdir: Path) -> list[object]:
     def child() -> bytes:
         os.closerange(3, 256)
-        time.sleep(2)
+        time.sleep(OUTLIVES_DEADLOCK)
         return b""
 
     with _host() as host:
         info = host.fork(child, ())
-        start = time.monotonic()
-        result = host.settle_any([info.id], start + 0.1)
-        elapsed = time.monotonic() - start
-        return [result, elapsed < 1]
+        fd = host._entries[info.id].fd
+        readable, _, _ = select.select([fd], [], [], DEADLOCK_TIMEOUT)
+        assert readable == [fd]
+        return [host.settle_any([info.id], time.monotonic())]
 
 
 def test_deadline_is_respected_after_pipe_eof(tmp_path: Path) -> None:
     result = run_callable(_settle_after_early_eof, tmp_path, timeout=RUN_TIMEOUT).value
-    assert result == [None, True]
+    assert result == [None]
 
 
 def _settle_any_deadlines(workdir: Path) -> dict[str, Any]:
