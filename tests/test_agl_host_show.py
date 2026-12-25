@@ -436,6 +436,22 @@ def test_a_case_label_of_a_show_is_made_apart(
     assert found.stdout == ""
 
 
+def test_a_hanging_label_is_not_retried_after_earlier_labels(tmp_path: Path) -> None:
+    (tmp_path / "shown.agl").write_text(_SHOWN)
+    (tmp_path / "shown.py").write_text(
+        "import pathlib, time\n\ndef mask(value):\n"
+        "    if value == 'b':\n"
+        "        p = pathlib.Path(__file__).with_name('attempts')\n"
+        "        p.write_text(p.read_text() + 'x' if p.exists() else 'x')\n"
+        "        pathlib.Path(__file__).with_name('hanging').touch()\n"
+        f"        time.sleep({OUTLIVES_DEADLOCK})\n"
+        "    return value\n"
+    )
+
+    assert _labels(tmp_path, _SHOWN_TEST) == ("a", "<shown::Secret>", "c")
+    assert (tmp_path / "attempts").read_text() == "x"
+
+
 def test_a_companion_that_cannot_load_is_a_diagnostic_of_the_file(tmp_path: Path) -> None:
     (tmp_path / "shown.agl").write_text(_SHOWN)
     (tmp_path / "shown.py").write_text("raise RuntimeError('broken companion')\n")

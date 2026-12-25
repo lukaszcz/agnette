@@ -64,11 +64,10 @@ def show_isolated(
 ) -> tuple[tuple[str | None, ...], tuple[Diagnostic, ...]]:
     """Show *count* values in forked processes: their texts, and the set-up diagnostics.
 
-    One process shows the values in order within *timeout* seconds. A value at which it
-    ends or runs out of time having shown nothing gets ``None``; a new process takes
-    the values left, so each has *timeout* to itself before being given up. ``None``
-    also stands for every value left when setting up does not finish. The process must be
-    single-threaded.
+    One process shows the values in order within *timeout* seconds. If it ends or runs
+    out of time, the current value gets ``None`` and a new process takes the values left.
+    ``None`` also stands for every value left when setting up does not finish. The process
+    must be single-threaded.
     """
     texts: list[str | None] = []
     diagnostics: tuple[Diagnostic, ...] = ()
@@ -93,7 +92,9 @@ def show_isolated(
                 diagnostics = cast("tuple[Diagnostic, ...]", records[0])
                 if diagnostics:
                     break
-                texts.extend(cast("list[str]", records[1:]) or [None])
+                texts.extend(cast("list[str]", records[1:]))
+                if len(texts) < count:
+                    texts.append(None)
     texts.extend([None] * (count - len(texts)))
     return tuple(texts), diagnostics
 
