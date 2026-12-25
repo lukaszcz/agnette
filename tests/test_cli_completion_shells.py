@@ -210,4 +210,7 @@ def test_completes_the_word_at_the_cursor(
     (Path(env["HOME"]) / "homedir").mkdir()
 
     with CompletionShell(name, tmp_path, work, env) as shell:
+        # Bash appends a blank to offered directories, unlike zsh's directory group.
+        if name == "bash" and "=" in typed.rsplit(" ", 1)[-1] and completed.endswith("/"):
+            completed += " "
         assert shell.tab(typed) == completed
