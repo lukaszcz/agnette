@@ -551,15 +551,14 @@ class AliasFlow:
             changed = [place for place, value in raised.items() if not _same(values[place], value)]
             values.update(raised)
             # Only what a changed value flows into can change in the next round.
-            pending = list(
-                dict.fromkeys(
-                    edge.target
-                    for place in changed
-                    if cyclic
-                    for edge in place.out
-                    if edge.carries and edge.target in members
-                )
-            )
+            targets = {
+                edge.target: None
+                for place in changed
+                if cyclic
+                for edge in place.out
+                if edge.carries and edge.target in members
+            }
+            pending = list(targets)
         self._busy -= members
         self._values.update(values)
 
