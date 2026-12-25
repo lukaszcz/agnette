@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.type_terms import (
+    AliasTerm,
     ArrayTerm,
     DictTerm,
     EnumShape,
@@ -32,6 +33,7 @@ from agnette.agl.ir.type_terms import (
     UnitTerm,
     has_params,
     member_term,
+    term_children,
 )
 
 __all__ = ["CastAction", "CastPlan", "cast_plan", "is_decodable"]
@@ -70,7 +72,7 @@ def cast_plan(source: TypeTerm, target: TypeTerm, world: NominalWorld) -> CastPl
     *world* must cover the nominals of both terms and, transitively, their members and
     exception bases; it may build its entries on lookup.
     """
-    if source == target:
+    if _same_term(source, target):
         return CastPlan(CastAction.KEEP)
     if source == _INT and target == _DECIMAL:
         return CastPlan(CastAction.WIDEN)
@@ -94,6 +96,39 @@ def cast_plan(source: TypeTerm, target: TypeTerm, world: NominalWorld) -> CastPl
     if isinstance(source, NominalTerm) and isinstance(target, NominalTerm):
         return _nominal_plan(source, target, world.shapes)
     return CastPlan(CastAction.NONE)
+
+
+def _same_term(source: TypeTerm, target: TypeTerm) -> bool:
+    """Compare type DAGs without revisiting shared pairs of subterms."""
+    pending = [(source, target)]
+    seen: set[tuple[int, int]] = set()
+    while pending:
+        left, right = pending.pop()
+        if left is right:
+            continue
+        if type(left) is not type(right):
+            return False
+        key = (id(left), id(right))
+        if key in seen:
+            continue
+        seen.add(key)
+        if isinstance(left, NominalTerm) and isinstance(right, NominalTerm):
+            if left.nominal != right.nominal:
+                return False
+        elif isinstance(left, TraitTerm) and isinstance(right, TraitTerm):
+            if left.nominal != right.nominal or left.name != right.name:
+                return False
+        elif isinstance(left, AliasTerm) and isinstance(right, AliasTerm):
+            if left.name != right.name:
+                return False
+            pending.append((left.target, right.target))
+        elif not isinstance(left, (ArrayTerm, DictTerm, FunctionTerm)) and left != right:
+            return False
+        left_children, right_children = term_children(left), term_children(right)
+        if len(left_children) != len(right_children):
+            return False
+        pending.extend(zip(left_children, right_children))
+    return True
 
 
 def _nominal_plan(

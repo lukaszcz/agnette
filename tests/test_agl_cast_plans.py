@@ -171,6 +171,27 @@ def matrix() -> _Matrix:
     )
 
 
+def test_identity_cast_checks_shared_type_terms_once(
+    matrix: _Matrix, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    left = right = matrix.term("int")
+    pair = matrix.nominal("Pair[int, int]")
+    for _ in range(12):
+        left = NominalTerm(pair, (left, left))
+        right = NominalTerm(pair, (right, right))
+    visits = 0
+    original = NominalTerm.__eq__
+
+    def counted(self: NominalTerm, other: object) -> bool:
+        nonlocal visits
+        visits += 1
+        return original(self, other)
+
+    monkeypatch.setattr(NominalTerm, "__eq__", counted)
+    assert cast_plan(left, right, matrix.builder().world).action is CastAction.KEEP
+    assert visits < 100
+
+
 def test_json_cast_checks_shared_type_terms_once(
     matrix: _Matrix, monkeypatch: pytest.MonkeyPatch
 ) -> None:
