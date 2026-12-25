@@ -127,7 +127,9 @@ def _count_the_limit_from(marker: Path, limit: float) -> None:
 
     settle = ProcessHost.settle_any
 
-    def settle_once_written(host: ProcessHost, ids: Any, deadline: float | None) -> Any:
+    def settle_once_written(host: ProcessHost, ids: Any, deadline: float | None = None) -> Any:
+        if deadline is None:
+            return settle(host, ids, deadline)
         given_up = time.monotonic() + AMPLE_LIMIT
         while time.monotonic() < given_up:
             if marker.exists() and marker.read_text().endswith("\n"):

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import time
 import unicodedata
 from contextlib import suppress
@@ -23,10 +24,10 @@ from typing import TYPE_CHECKING, cast
 
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.runtime.fork_participants import StdioFlushParticipant
-from agnette.agl.runtime.process_records import Delivered
+from agnette.agl.runtime.process_records import Delivered, Ended
 from agnette.agl.runtime.processes import Disposition, ProcessHost
 from agnette.core.cleanup import preserve_primary_error
-from agnette.core.process import killing_descendants, terminating_signals_exit
+from agnette.core.process import TerminationExit, killing_descendants, terminating_signals_exit
 from agnette.core.std_streams import redirect_output
 from agnette.util.unicode import surrogate_index
 
@@ -79,7 +80,31 @@ def complete_value(
 
 
 def _in_child(complete: "Callable[[], bytes]") -> list[str]:
-    """Return the candidates *complete* delivers from a forked process within the limit."""
+    """Return candidates from a supervisor that owns only the completion's processes."""
+    with terminating_signals_exit():
+        # Allow the supervisor time to terminate and reap its descendants on interruption.
+        host = ProcessHost(grace=2.0)
+        host.register(StdioFlushParticipant())
+        with preserve_primary_error(
+            partial(host.end, Disposition.TERMINATE), label="completion supervisor cleanup"
+        ):
+            child = host.fork(partial(_supervise, complete), ()).id
+            host.settle_any([child], None)
+            outcome = host.outcome(child)
+    if isinstance(outcome, Ended):
+        number = outcome.signal or (outcome.exit_code or 0) - 128
+        if number == signal.SIGINT:
+            raise KeyboardInterrupt
+        if number in (signal.SIGTERM, signal.SIGHUP):
+            raise TerminationExit(128 + number)
+    if not isinstance(outcome, Delivered):
+        return []
+    candidates = cast("list[str]", json.loads(outcome.payload))
+    return [candidate for candidate in candidates if _is_printable(candidate)]
+
+
+def _supervise(complete: "Callable[[], bytes]") -> bytes:
+    """Run and clean up the completion without adopting the caller's children."""
     # The signal handlers outlast the killing, which holds them back.
     with terminating_signals_exit(), killing_descendants():
         host = ProcessHost(grace=_GRACE)
@@ -89,12 +114,9 @@ def _in_child(complete: "Callable[[], bytes]") -> list[str]:
         ):
             child = host.fork(complete, ()).id
             if host.settle_any([child], time.monotonic() + TIME_LIMIT) is None:
-                return []
+                return b"[]"
             outcome = host.outcome(child)
-    if not isinstance(outcome, Delivered):
-        return []
-    candidates = cast("list[str]", json.loads(outcome.payload))
-    return [candidate for candidate in candidates if _is_printable(candidate)]
+    return outcome.payload if isinstance(outcome, Delivered) else b"[]"
 
 
 def _is_printable(candidate: str) -> bool:
