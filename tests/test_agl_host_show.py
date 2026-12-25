@@ -915,3 +915,53 @@ def test_a_constrained_instance_shows_what_a_generic_function_built() -> None:
     )
 
     assert _echo(session, "box(one)") == "<#a>"
+
+
+def _read_parameter(workdir: Path, reading: str) -> list[object]:
+    """The exit status and error output of ``agm exec`` reading a parameter by *reading*."""
+    (workdir / "stops.py").write_text(
+        "import signal\n\n"
+        "def stop(number: int) -> str:\n"
+        "    signal.raise_signal(number)\n"
+        "    return 'never'\n"
+    )
+    (workdir / "stops.agl").write_text("extern def stop(number: int) -> text\n")
+    program = workdir / "main.agl"
+    program.write_text(
+        "import stops\n\n"
+        f"{_MARKED}\n"
+        "record Tag\n  label: text\n\n"
+        "exception Oops extends Exception\n  mark: Marked\n\n"
+        f"instance Parse[Tag]\n  def parse(source, origin) = {reading}\n\n"
+        'program def main(tag: Tag) = print("started")\n'
+    )
+    stderr = io.StringIO()
+    status: object = 0
+    try:
+        with contextlib.redirect_stderr(stderr):
+            exec_command.run(
+                ExecArgs(file=str(program), code=None, argument_tokens=["--no-trace", "value"])
+            )
+    except SystemExit as exit_request:
+        status = exit_request.code
+    return [status, stderr.getvalue()]
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_a_termination_while_reading_a_parameter_ends_the_run(tmp_path: Path, number: int) -> None:
+    run = run_callable(_read_parameter, tmp_path, {"reading": f"Tag(stops::stop({int(number)}))"})
+
+    status, _ = run.value
+    assert status == 128 + number
+    assert "started" not in run.stdout
+
+
+def test_a_reading_that_raises_reports_its_message_alone(tmp_path: Path) -> None:
+    run = run_callable(
+        _read_parameter, tmp_path, {"reading": 'raise Oops(message = "no tag", mark = "hidden")'}
+    )
+
+    status, report = run.value
+    assert status != 0
+    assert "no tag" in report
+    assert "hidden" not in report
