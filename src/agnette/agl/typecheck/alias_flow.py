@@ -475,7 +475,7 @@ class AliasFlow:
         if not contains_inference_var(typ):
             return typ
         if isinstance(typ, InferenceVarType):
-            variable = with_aliases(typ, ())
+            variable = with_aliases(typ, ()) if typ.aliases else typ
             read = self._read_place(variable, self._variables.get(variable), owners, hidden)
             if hidden is not None and hidden.hides:
                 # A value only has to convert to what the occurrence strips.
@@ -511,7 +511,7 @@ class AliasFlow:
             return done[1]
         node, inside = structure, owners
         while isinstance(node, InferenceVarType):
-            variable = with_aliases(node, ())
+            variable = with_aliases(node, ()) if node.aliases else node
             if place is None or (place.chain is None and not place.children and not place.out):
                 place = self._variables.get(variable, place)
             root, solution = self._engine.solution_of(variable)

@@ -868,7 +868,7 @@ def replace_type_children(t: Type, children: tuple[Type, ...]) -> Type:
 
 def with_aliases[T: Type](t: T, aliases: tuple[AliasRef, ...]) -> T:
     """Return *t* carrying exactly *aliases*; an inference variable keeps its identity."""
-    return replace(t, aliases=aliases)
+    return t if aliases is t.aliases else replace(t, aliases=aliases)
 
 
 def prepend_aliases[T: Type](t: T, outer: tuple[AliasRef, ...]) -> T:
