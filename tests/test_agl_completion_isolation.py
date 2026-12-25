@@ -11,7 +11,19 @@ import pytest
 
 from agnette.agl import completion
 from agnette.core.process import TerminationExit
+from tests._completion_helpers import _Captured
 from tests.agl.isolated_runner import run_callable
+
+
+def test_capture_does_not_signal_recorded_unrelated_pid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "old.pid").write_text(str(os.getpid()))
+    signals: list[int] = []
+    monkeypatch.setattr(os, "kill", lambda pid, sig: signals.append(sig))
+    with _Captured(tmp_path):
+        pass
+    assert signal.SIGKILL not in signals
 
 
 @pytest.mark.parametrize("times_out", [False, True])

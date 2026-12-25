@@ -11,7 +11,6 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
 
@@ -53,6 +52,7 @@ def _complete_in_process(
     was written to it is returned too.
     """
     from agnette.agm.cli import app
+    from agnette.core.process import killing_descendants
     from tests._package_helpers import install_directory
 
     _prepare(workdir, limit, environment)
@@ -64,7 +64,7 @@ def _complete_in_process(
     if terminated_in_cleanup:
         _terminate_in_cleanup()
     screen = _take_a_terminal() if terminal else None
-    with _Captured(workdir) as captured:
+    with killing_descendants(), _Captured(workdir) as captured:
         shell = ZshComplete(get_command(app), {}, "agm", "_AGM_COMPLETE")
         status: object = None
         values: list[list[str]] = []
@@ -113,9 +113,6 @@ class _Captured:
         sys.stderr.flush()
         os.dup2(self._saved[0], 1)
         os.dup2(self._saved[1], 2)
-        for pid in _recorded_pids(self._workdir):
-            with suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
         self._log.seek(0)
         self.output = self._log.read().decode(errors="replace")
         self._log.close()
