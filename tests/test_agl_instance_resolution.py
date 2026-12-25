@@ -401,6 +401,28 @@ class TestAliasHeads:
         monkeypatch.setattr(instances, "_runs", counted_runs)
         assert match_head(head, parameters, goal) is None
 
+    def test_shared_repeated_variables_are_matched_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pattern: Type = _id(A)
+        actual: Type = _id(IntType())
+        for _ in range(12):
+            pattern = DictType(pattern, pattern)
+            actual = DictType(actual, actual)
+        runs = instances._runs
+        calls = 0
+
+        def counted_runs(
+            chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]
+        ) -> Iterator[tuple[int, list[tuple[Type, Type]]]]:
+            nonlocal calls
+            calls += 1
+            assert calls < 100
+            return runs(chain, aliases)
+
+        monkeypatch.setattr(instances, "_runs", counted_runs)
+        assert match_head(_head(pattern), ("A",), _head(actual)) == {"A": IntType()}
+
     def test_fixed_precheck_preserves_expansion_and_alias_argument_bindings(self) -> None:
         pattern = with_aliases(IntType(), (_ref("Id", A),))
         actual = with_aliases(IntType(), (_ref("Id", IntType()),))

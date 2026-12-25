@@ -154,10 +154,17 @@ def _match(
         return None
 
     def solve(
-        pending: list[tuple[Type, Type]], bindings: dict[str, Type]
+        pending: list[tuple[Type, Type]],
+        bindings: dict[str, Type],
+        seen: set[tuple[int, int]],
     ) -> dict[str, Type] | None:
         while pending:
             pattern, actual = pending.pop()
+            # Repeated pairs impose the same constraints; keep choices local to each branch.
+            key = id(pattern), id(actual)
+            if key in seen:
+                continue
+            seen.add(key)
             if isinstance(pattern, TypeVarType) and pattern.name in parameters:
                 # A run of the aliases the parameter is written through applies only with
                 # its arguments and the rest of the match, so each run is tried in turn.
@@ -168,7 +175,7 @@ def _match(
                     trial = dict(bindings)
                     if meet(trial, pattern.name, actual, depth):
                         rest = [*pending, *reversed(arguments)]
-                        if (found := solve(rest, trial)) is not None:
+                        if (found := solve(rest, trial, seen.copy())) is not None:
                             return found
                 depth, pairs = runs[-1]
                 if not meet(bindings, pattern.name, actual, depth):
@@ -198,7 +205,7 @@ def _match(
         bindings[name] = join_aliases(previous, bound)
         return True
 
-    return solve(list(reversed(list(zip(patterns, actuals)))), {})
+    return solve(list(reversed(list(zip(patterns, actuals)))), {}, set())
 
 
 def match_head(
