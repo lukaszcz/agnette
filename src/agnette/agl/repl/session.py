@@ -2200,9 +2200,10 @@ class ReplSession:
             return None
         with self.spelling_superseded_apart():
             label = repr(value_type)
+        rendering_interp = interp or self._rendering_interpreter(program)
         try:
             with self._host.processes.scope():
-                return (interp or self._rendering_interpreter(program)).show_for_host(
+                return rendering_interp.show_for_host(
                     value,
                     evidence,
                     type_label=label,
@@ -2211,6 +2212,9 @@ class ReplSession:
                 )
         except AglCyclicValue:
             return None
+        finally:
+            if interp is None:
+                self._update_engine_settings(rendering_interp)
 
     def _rendering_interpreter(self, program: "ExecutableProgram") -> "IrInterpreter":
         """An interpreter over *program* and the session's values, to render outside entries.
