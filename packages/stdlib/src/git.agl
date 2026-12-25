@@ -910,7 +910,7 @@ end GitInternals
   without git or the `base64` executable.
 """)
 instance Complete[ref]
-  def completions(prefix) = GitInternals::ref-names(".")
+  def completions(prefix) = GitInternals::ref-names(".").select(fn(name: ref) => name.starts-with(prefix))
 
 @doc("""
   Check if `repo` is inside a work tree.

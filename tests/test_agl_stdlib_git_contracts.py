@@ -47,6 +47,20 @@ print(completions::[ref](""))
     assert run_git_program(body, repo, monkeypatch, capsys, imports=("std/env",)) == "false\n[]\n"
 
 
+def test_ref_completion_filters_prefix(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo = init_repo(tmp_path / "repo", env)
+    commit_file(repo, env, name="file")
+    git_run(repo, ["branch", "feature-one"], env)
+    git_run(repo, ["branch", "other"], env)
+    body = 'print(completions::[ref]("feature"))'
+    assert run_git_program(body, repo, monkeypatch, capsys) == '["feature-one"]\n'
+
+
 def test_status_paths_are_root_relative_and_feed_add_from_any_subdirectory(
     tmp_path: Path,
     env: dict[str, str],
