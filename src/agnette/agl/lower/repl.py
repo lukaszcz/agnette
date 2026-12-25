@@ -37,6 +37,7 @@ from agnette.agl.syntax.nodes import (
 )
 
 if TYPE_CHECKING:
+    from agnette.agl.artifact_cache import Sources
     from agnette.agl.semantics.type_table import DeclKey, TypeDef
     from agnette.agl.semantics.types import Type
     from agnette.agl.typecheck.env import CheckedModule
@@ -56,6 +57,7 @@ class LinkImage:
 
     _state: _LinkState = field(default_factory=_LinkState)
     _linked_modules: set[ModuleId] = field(default_factory=set)
+    _linked_sources: dict[ModuleId, Sources] = field(default_factory=dict)
 
     def symbol_for_decl(self, decl_node_id: int) -> SymbolId | None:
         return self._state.decl_to_sym.get(decl_node_id)
@@ -80,7 +82,9 @@ class LinkImage:
     def function_of(self, decl_node_id: int) -> FunctionId:
         return self._state.fn_node_to_id[decl_node_id]
 
-    def mark_linked(self, module_ids: "Iterable[ModuleId]") -> None:
+    def mark_linked(
+        self, module_ids: "Iterable[ModuleId]", sources: Mapping[ModuleId, Sources] | None = None
+    ) -> None:
         """Record initialized library modules as persistently linked.
 
         The REPL calls this together with caching the matching ``LoadedModule``
@@ -89,7 +93,10 @@ class LinkImage:
         never marked linked with fresh declaration IDs that a later reload
         would replace.
         """
+        module_ids = tuple(module_ids)
         self._linked_modules.update(module_ids)
+        if sources is not None:
+            self._linked_sources.update((mid, sources[mid]) for mid in module_ids if mid in sources)
 
     def snapshot_state(self) -> _LinkState:
         """Return an independent rollback snapshot of incremental linker state.
@@ -465,6 +472,7 @@ def lower_repl_program(
     image: LinkImage,
     source_text: str,
     label_type: TypeLabeller | None = None,
+    sources: Mapping[ModuleId, Sources] | None = None,
 ) -> LoweredReplEntry:
     """Incrementally link a match-compiled module graph into a REPL image.
 
@@ -479,7 +487,16 @@ def lower_repl_program(
     program = lower_program(
         compiled,
         _link=image._state,
-        _already_linked=frozenset(image._linked_modules),
+        _already_linked=frozenset(
+            mid
+            for mid in image._linked_modules
+            if sources is None
+            or (
+                mid in sources
+                and mid in image._linked_sources
+                and sources[mid].version == image._linked_sources[mid].version
+            )
+        ),
         _entry_source_text=source_text,
         label_type=label_type,
     )

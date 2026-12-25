@@ -1,0 +1,34 @@
+"""REPL library linking follows changes in wildcard dependencies."""
+
+from pathlib import Path
+
+from agnette.agl.repl import ReplSession
+from agnette.agl.semantics.values import IntValue, TextValue
+
+
+def test_library_relinks_when_wildcard_dependency_is_replaced(tmp_path: Path) -> None:
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    old = deps / "old.agl"
+    old.write_text("def value() -> int = 42\n")
+    (tmp_path / "lib.agl").write_text("import deps/* as dep\ndef f() = dep::value()\n")
+    session = ReplSession(cwd=tmp_path)
+    assert session.open() == ()
+    try:
+        first = session.eval_entry("import lib\nlib::f()")
+        assert first.ok, first.diagnostics
+        assert first.value == IntValue(42)
+        assert session.eval_entry("let previous = lib::f").ok
+        old.unlink()
+        (deps / "new.agl").write_text('def value() -> text = "hello"\n')
+        result = session.eval_entry('lib::f() ++ "!"')
+        assert result.ok, (result.diagnostics, result.error)
+        assert result.value == TextValue("hello!")
+        previous = session.eval_entry("previous()")
+        assert previous.ok, previous.diagnostics
+        assert previous.value == IntValue(42)
+        repeated = session.eval_entry('lib::f() ++ "?"')
+        assert repeated.ok, repeated.diagnostics
+        assert repeated.value == TextValue("hello?")
+    finally:
+        session.close()

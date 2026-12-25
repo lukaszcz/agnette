@@ -684,6 +684,7 @@ class EntryPipeline:
         retired_member_scopes: "frozenset[ScopePath]",
     ) -> EntryResult:
         """Lower and execute one program entry in the persistent IR image."""
+        from agnette.agl.artifact_cache import retained_module_sources
         from agnette.agl.eval.ir_interpreter import (
             HostConfigurationError,
             default_field_resolver,
@@ -723,6 +724,7 @@ class EntryPipeline:
         # other ``_LinkState`` field (``snapshot_state``/``restore_state``
         # cover every field of the dataclass for exactly this reason).
         link_snapshot = self._ctx._link_image.snapshot_state()
+        sources = retained_module_sources(resolved_program.graph)
         try:
             with frontend_recursion_boundary():
                 lowered = lower_repl_program(
@@ -730,6 +732,7 @@ class EntryPipeline:
                     image=self._ctx._link_image,
                     source_text=text,
                     label_type=top_level_type_labeller(resolved_program, checked_program),
+                    sources=sources,
                 )
         except AglError as exc:
             self._ctx._link_image.restore_state(link_snapshot)
@@ -920,7 +923,7 @@ class EntryPipeline:
                 for module_id in module_ids
                 if module_id in new_modules
             )
-            self._ctx._link_image.mark_linked(module_ids)
+            self._ctx._link_image.mark_linked(module_ids, sources)
             for module_id in module_ids:
                 for key, seed in decoded_param_seeds_by_module.get(module_id, {}).items():
                     self._ctx._param_seed_values[key] = seed

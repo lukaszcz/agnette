@@ -14,7 +14,7 @@
 
 ## Retained Library Image
 
-Every entry compiles a whole program, but library modules are compiled once: the session reuses each module's checked artifacts while its dependencies are unchanged, and lowers into a persistent link image (`lower/repl.py`). Runtime state stays session-local.
+Every entry compiles a whole program, but the session reuses library artifacts and linked code while their dependencies and wildcard expansions are unchanged. Lowering uses a persistent link image (`lower/repl.py`); runtime state stays session-local.
 
 ## Front-End Seam
 
