@@ -360,6 +360,24 @@ def test_bash_fallback_after_a_break(
     assert complete("bash", _bash("agm", "run", *words), _option_main) == expected
 
 
+def test_bash_completion_with_cursor_inside_current_word(complete: Complete) -> None:
+    line = "agm run --mode bl"
+    variables = {
+        **_bash("agm", "run", "--mode", "blue"),
+        "COMP_LINE": line + "ue",
+        "COMP_POINT": str(len(line)),
+    }
+    assert complete("bash", variables, _option_main) == "blue"
+
+    line = "agm run --mode=b"
+    variables = {
+        **_bash("agm", "run", "--mode", "=", "blue-extra"),
+        "COMP_LINE": line + "lue-extra",
+        "COMP_POINT": str(len(line)),
+    }
+    assert complete("bash", variables, _option_main) == "blue"
+
+
 def test_bash_completion_uses_byte_cursor_before_later_arguments(
     complete: Complete, tmp_path: Path
 ) -> None:
