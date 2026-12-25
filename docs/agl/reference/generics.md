@@ -192,8 +192,9 @@ argument and result equalities connect occurrences.
 - **Aliases join.** Arguments of different
   [aliases](types.md#conversion-between-aliases) of one type fix the type
   argument at their closest common ancestor, in any order. A type argument
-  stated explicitly, by the expected type, or by a method receiver is not
-  raised.
+  stated explicitly or by a method receiver is not raised. An expected type is
+  not raised for [literals, branches, and constructors](types.md#conversion-between-aliases),
+  while a function's arguments come first.
 - **References take the other arguments' types.** A generic function,
   constructor, or operator passed as an argument is checked after the other
   arguments, so `apply(name, single, ref)` instantiates `single` at `text`

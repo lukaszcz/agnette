@@ -15,7 +15,7 @@ from enum import StrEnum
 from typing import cast, overload
 
 from agnette.agl.diagnostics import AglError
-from agnette.agl.semantics.type_table import TypeTable
+from agnette.agl.semantics.type_table import DeclId, TypeTable
 from agnette.agl.semantics.types import (
     ArrayType,
     BottomType,
@@ -203,6 +203,7 @@ class InferenceEngine:
         self._log: list[tuple[Constraint, bool]] = []
         # Whether any constraint has carried an alias.
         self._met_alias = False
+        self._variance: dict[tuple[DeclId, int], frozenset[bool]] = {}
 
     def origin(
         self,
@@ -361,8 +362,67 @@ class InferenceEngine:
         """Unify the structures of two alias arguments *constraint* relates."""
         self._unify(left, right, cast(ConstraintOrigin, constraint.token), {})
 
+    def takes(self, node: Type, index: int) -> bool:
+        """Whether child *index* of *node* is, somewhere, what a function takes."""
+        return True in self._positions(node, index)
+
+    def contravariant(self, node: Type, index: int) -> bool:
+        """Whether values flow into child *index* of *node* only, never out of it."""
+        return self._positions(node, index) == {True}
+
+    def _positions(self, node: Type, index: int) -> frozenset[bool]:
+        """Where child *index* of *node* occurs: ``True`` for under a function's parameter."""
+        if isinstance(node, FunctionType):
+            return frozenset({index < len(node.params)})
+        if self._type_table is None or not isinstance(node, (RecordType, EnumType)):
+            return frozenset()
+        return self._occurrences(node.decl_id, index, frozenset())
+
+    def _occurrences(
+        self, decl_id: DeclId, index: int, seen: frozenset[tuple[DeclId, int]]
+    ) -> frozenset[bool]:
+        """Where type parameter *index* of *decl_id* occurs: ``True`` for under a parameter."""
+        if (decl_id, index) in seen:
+            return frozenset()
+        known = self._variance.get((decl_id, index))
+        if known is not None:
+            return known
+        assert self._type_table is not None
+        typedef = self._type_table.typedef_of(decl_id)
+        parameter = TypeVarType(typedef.type_params[index])
+        inside = seen | {(decl_id, index)}
+        found: set[bool] = set()
+        pending: list[tuple[Type, bool]] = [(part, False) for _, part in typedef.fields]
+        pending += [(member, False) for member in typedef.members]
+        while pending:
+            typ, taken = pending.pop()
+            if typ == parameter:
+                found.add(taken)
+            elif isinstance(typ, FunctionType):
+                pending += [(part, not taken) for part in typ.params]
+                pending.append((typ.result, taken))
+            elif isinstance(typ, (RecordType, EnumType)):
+                for position, argument in enumerate(typ.type_args):
+                    pending += [
+                        (argument, taken != under)
+                        for under in self._occurrences(typ.decl_id, position, inside)
+                    ]
+            else:
+                pending += [(part, taken) for part in type_children(typ)]
+        result = frozenset(found)
+        # What a recursive declaration cut short is not the whole answer.
+        if not seen:
+            self._variance[decl_id, index] = result
+        return result
+
     def mismatch(self, constraint: Constraint) -> None:
-        """Report that the aliases of *constraint*'s value do not fit its slot."""
+        """Report that the aliases of *constraint*'s value do not fit its slot.
+
+        A context completing a result reports nothing: the value is checked against it next,
+        which words the mismatch.
+        """
+        if constraint.fill:
+            return
         self._raise_mismatch(
             self.zonk(constraint.value),
             self.zonk(constraint.slot),

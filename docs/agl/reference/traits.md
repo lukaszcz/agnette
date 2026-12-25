@@ -468,7 +468,7 @@ A trait type's arguments are **exact**: aliases there, at any depth, are neither
 met in such an argument is inferred as exactly the alias written there. Other
 arguments only convert to it: with `u: U` and `c: Display[U]`, a `Display[Name]`
 and a `text` give `U` = `Name`; a `Display[Name]` and a `Display[text]` are an
-error. 
+error.
 An argument is **stated** when an annotation or explicit `::[…]` writes it, or a
 value of known type carries it, also through generic functions. The result of a
 generic call used directly as an argument or element states no argument of its

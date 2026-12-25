@@ -1255,22 +1255,17 @@ class _Joiner:
         known = self._joined.get((id(a), id(b)))
         if known is None:
             children = tuple(map(self, type_children(a), type_children(b)))
-            known = with_aliases(
-                replace_type_children(a, children), self.chain(a.aliases, b.aliases)
-            )
+            # The longest common suffix of the two chains, arguments joined.
+            common: list[AliasRef] = []
+            for x, y in zip(reversed(a.aliases), reversed(b.aliases)):
+                if alias_declaration(x) != alias_declaration(y) or not all(
+                    map(self._same_structure, x.type_args, y.type_args)
+                ):
+                    break
+                common.append(replace(x, type_args=tuple(map(self, x.type_args, y.type_args))))
+            known = with_aliases(replace_type_children(a, children), tuple(reversed(common)))
             self._joined[id(a), id(b)] = known
         return known
-
-    def chain(self, a: tuple[AliasRef, ...], b: tuple[AliasRef, ...]) -> tuple[AliasRef, ...]:
-        """The longest common suffix of two alias chains, arguments joined."""
-        common: list[AliasRef] = []
-        for x, y in zip(reversed(a), reversed(b)):
-            if alias_declaration(x) != alias_declaration(y) or not all(
-                map(self._same_structure, x.type_args, y.type_args)
-            ):
-                break
-            common.append(replace(x, type_args=tuple(map(self, x.type_args, y.type_args))))
-        return tuple(reversed(common))
 
 
 def join_aliases(left: Type, right: Type) -> Type:

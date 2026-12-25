@@ -881,10 +881,19 @@ arguments: `array[Branch]` converts to `array[text]`, not to `array[Ref]`.
 - **Order.** The order of arguments, elements, and branches changes neither what
   is accepted nor what is inferred. Aliases flow from a value into the call
   around it, never back: a generic call used as an argument keeps the type, and
-  the instances, that its own arguments give it, as if bound by `let`.
+  the instances, that its own arguments give it, as if bound by `let`. The
+  exception is [trait type](traits.md#trait-types) arguments, which a generic
+  call's result does not state.
+- **Functions as values.** A function passed as a value takes what the call
+  passes in: with `apply(x, f)` calling `f(x)`, `apply(ref, id)` is a `Ref`,
+  and `apply(ref, f)` is an error for `f: Name -> Name`.
 - **Fixed types.** Type arguments stated by an annotation, an explicit
   `::[…]`, or a method receiver are not raised: `names.push(ref)` is an error
-  for `names: array[Name]`, while `refs.concat(texts)` is an `array[Ref]`.
+  for `names: array[Name]`, while `refs.concat(texts)` is an `array[Ref]`. An
+  expected type also stands for literals, branches, and constructors, whose
+  values each convert to it: `[ref]` and `[ref, name]` are errors as an
+  `array[Name]`. A function's arguments join first, so `pick(ref, name)`, a
+  `text`, is accepted as a `Name`.
 - **Operators and methods** return their usual types: `span * 2` is a
   `decimal`, `name ++ "x"` a `text`. A method declared on the target returns
   its declared types.

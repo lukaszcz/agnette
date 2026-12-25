@@ -7892,17 +7892,25 @@ class _Checker:
             evidence = [typ for typ in resolved if not isinstance(typ, BottomType)]
             if not evidence:
                 return BottomType()
-            if (
-                any(map(contains_inference_var, types))
-                and not any(map(contains_inference_var, evidence))
-                and len(set(map(expand_aliases, evidence))) == 1
-            ):
-                return self._join_flows(types, span, subject, engine=engine, branches=branches)
             concrete = [typ for typ in evidence if not contains_inference_var(typ)]
             provisional = [typ for typ in evidence if contains_inference_var(typ)]
+            pending: Sequence[Type] = provisional
             if concrete:
-                result = self._common_concrete_types(concrete, span, subject, branches=branches)
-                pending = provisional
+                # Values whose aliases the solver still decides are joined by flowing them.
+                flowing = [
+                    typ
+                    for typ, known in zip(types, resolved, strict=True)
+                    if not contains_inference_var(known) and not isinstance(known, BottomType)
+                ]
+                if (
+                    any(map(contains_inference_var, flowing))
+                    and len(set(map(expand_aliases, concrete))) == 1
+                ):
+                    result = self._join_flows(
+                        flowing, span, subject, engine=engine, branches=branches
+                    )
+                else:
+                    result = self._common_concrete_types(concrete, span, subject, branches=branches)
             else:
                 result, pending = provisional[0], provisional[1:]
             for typ in pending:
@@ -7918,6 +7926,19 @@ class _Checker:
                     )
                 else:
                     result = self._common_concrete_types(pair, span, subject, branches=branches)
+            if pending and isinstance(result, FunctionType):
+                # A function takes what the common type passes in: every one of them does.
+                result = self._join_flows(
+                    [
+                        typ
+                        for typ, known in zip(types, resolved)
+                        if not isinstance(known, BottomType)
+                    ],
+                    span,
+                    subject,
+                    engine=engine,
+                    branches=branches,
+                )
             return result
         except AglTypeError as exc:
             if self._candidate is None:
