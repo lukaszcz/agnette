@@ -196,6 +196,8 @@ def _read_bash_word(word: str) -> tuple[str, int | None]:
             elif content == "$'":
                 rest = _BASH_ESCAPE.sub(_escaped_char, rest)
             return text + rest, piece.end()
+        if kind == "trailing":
+            continue  # The unfinished escape has no character yet.
         if kind == "ansi":
             content = _BASH_ESCAPE.sub(_escaped_char, content)
         elif kind == "double":

@@ -262,13 +262,18 @@ def test_bash_quoting_follows_the_open_quote(
         ("a\\ b/\\", "a b"),
     ],
 )
+@pytest.mark.parametrize("with_line", [False, True])
 def test_bash_words_are_read_as_bash_reads_them(
-    complete: Complete, tmp_path: Path, typed: str, directory: str
+    complete: Complete, tmp_path: Path, typed: str, directory: str, with_line: bool
 ) -> None:
     (tmp_path / directory).mkdir()
     (tmp_path / directory / "f").touch()
+    variables = _bash("agm", "config", "cp", typed)
+    if with_line:
+        line = f"agm config cp {typed}"
+        variables.update(COMP_LINE=line, COMP_POINT=str(len(line.encode())))
 
-    output = complete("bash", _bash("agm", "config", "cp", typed))
+    output = complete("bash", variables)
 
     assert output.endswith("f")
 
