@@ -151,6 +151,28 @@ assert-eq(calls.size(), 2)
     _passes(tmp_path, body)
 
 
+def test_git_ref_completion_uses_shell_fake_and_timeout(tmp_path: Path) -> None:
+    body = """std/config::timeout := Some(2)
+std/env::environ.set("GIT_DIR", "fake-repo")
+let calls = fake-exec(fn(_) => ShellResult("dG9waWMK/woKMAo=", 0, ""))
+assert-eq(completions::[ref](""), ["HEAD", "topic"])
+let call = calls.all()[0]
+assert(call.command.contains("for-each-ref"))
+assert-eq(call.env["GIT_DIR"], "fake-repo")
+assert-eq(call.timeout, Some(2))
+let _ = fake-exec(fn(_) => ShellResult("", 127, "missing base64"))
+assert-eq(completions::[ref](""), [])
+let _ = fake-exec(fn(call) =>
+  raise ExecError(call.command, -9, "", "", true, message = "slow"))
+try
+  let _ = completions::[ref]("")
+  assert(false)
+catch ExecError as error =>
+  assert(error.timed-out)
+"""
+    _passes(tmp_path, body, header="import std/git::ref\nimport std/config\nimport std/env\n")
+
+
 def test_the_last_fake_wins_and_replaced_calls_are_kept(tmp_path: Path) -> None:
     body = """let first = fake-exec(fn(_) => ShellResult("1", 0, ""))
 let a: text = exec "a"

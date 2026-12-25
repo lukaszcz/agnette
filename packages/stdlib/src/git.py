@@ -1,21 +1,19 @@
-"""Git completion host boundary."""
+"""Git completion byte decoding."""
 
-from pathlib import Path
+import base64
 
 from agl import array
-
-from agnette.core.process import run_capture_result
 
 __all__ = ["ref_names"]
 
 
-def ref_names(repo: str, args: list[str]) -> object:
+def ref_names(output: str) -> object:
     """List valid UTF-8 ref names without inventing replacements for invalid bytes."""
-    result = run_capture_result(["git", *args], cwd=Path(repo))
-    if result.returncode != 0:
+    data, _, status = base64.b64decode(output).rstrip(b"\n").rpartition(b"\n")
+    if status != b"0":
         return array([])
     names = ["HEAD"]
-    for line in result.stdout.data.split(b"\n"):
+    for line in data.split(b"\n"):
         if line:
             try:
                 names.append(line.decode("utf-8"))

@@ -32,6 +32,21 @@ from tests._git_helpers import (
 )
 
 
+def test_ref_completion_uses_agl_environment(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo = init_repo(tmp_path / "repo", env)
+    body = """
+std/env::environ.set("GIT_DIR", "missing-git-directory")
+print(git::is-repo())
+print(completions::[ref](""))
+"""
+    assert run_git_program(body, repo, monkeypatch, capsys, imports=("std/env",)) == "false\n[]\n"
+
+
 def test_status_paths_are_root_relative_and_feed_add_from_any_subdirectory(
     tmp_path: Path,
     env: dict[str, str],
