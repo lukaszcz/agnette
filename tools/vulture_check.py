@@ -32,6 +32,7 @@ EXTERNALLY_USED = (
     "add_to_parser",
     "collect_usage_pieces",
     "format_options",
+    "format_completion",
     # Pygments entry-point metadata and tokenization hook
     "filenames",
     "mimetypes",

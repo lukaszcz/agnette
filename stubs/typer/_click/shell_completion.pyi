@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+from collections.abc import MutableMapping
+from typing import Protocol
+
+
+class CompletionItem:
+    value: str
+    help: str | None
+    def __init__(self, value: str, type: str = ..., help: str | None = ...) -> None: ...
+
+
+class ShellComplete:
+    cli: object
+    ctx_args: MutableMapping[str, object]
+    prog_name: str
+    def get_completions(self, args: list[str], incomplete: str) -> list[CompletionItem]: ...
+    def get_completion_args(self) -> tuple[list[str], str]: ...
+    def format_completion(self, item: CompletionItem) -> str: ...
+    def complete(self) -> str: ...
+
+
+class _Completer(Protocol):
+    def shell_complete(self, ctx: object, incomplete: str) -> list[CompletionItem]: ...
+
+
+def add_completion_class(cls: type[ShellComplete], name: str) -> None: ...
+def _resolve_context(
+    cli: object, ctx_args: MutableMapping[str, object], prog_name: str, args: list[str]
+) -> object: ...
+def _resolve_incomplete(
+    ctx: object, args: list[str], incomplete: str
+) -> tuple[_Completer, str]: ...

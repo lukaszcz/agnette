@@ -29,10 +29,12 @@ When no built-in command matches, a lazy fallback (`cli_dispatch.py`) resolves t
 
 Help texts and the command overview live in `parser.py`, keyed by command path; the overview appends registered package commands. A selected program renders its own help from its `@doc` and parameter docs. Shell completion (`completion.py`) discovers dynamic values — branches, dependencies, project paths, tmux sessions, registered command paths, and program parameters — from git, the project layout, the package index, and AgL source (paths through `core/path.py`, values from the candidates derived from their types, `agl/semantics/completion.py`, or from the program's own `Complete` instance, run by `agl/completion.py`, which only such a slot imports); failures degrade to no suggestions. Help, completion, and execution of a program derive from the same built command, so they never disagree.
 
+The installed shell scripts are Typer's; `shell_completion.py` replaces what answers them, since each shell reads the reply differently (zsh evaluates it): every candidate and help text is quoted or filtered there, and `--flag=value` is completed as one word.
+
 ## Code Entry Points
 
 - `src/agnette/agm/main.py` — executable entry point; `cli.py` — Typer apps, global flags, dispatch, error boundary; `cli_dispatch.py` — registered-command fallback.
-- `src/agnette/agm/parser.py` — help texts and usage errors; `completion.py` — dynamic completions; `src/agnette/command_catalog.py` — command-path shape and reserved names.
+- `src/agnette/agm/parser.py` — help texts and usage errors; `completion.py` — dynamic completions; `shell_completion.py` — per-shell protocols; `src/agnette/command_catalog.py` — command-path shape and reserved names.
 - `src/agnette/agm/commands/` — implementations; `commands/exec_program.py` is the shared host for file, installed-reference, and registered AgL programs; `commands/check.py` runs the static pipeline only; `commands/dev/` holds the development tooling.
 - `src/agnette/agm/cli_support/` — argument containers (`args.py`), lazy command tree (`command_tree.py`), `exec` target and module roots (`exec_target.py`, `exec_roots.py`), program discovery and its Click command (`program_discovery.py`, `program_options.py`), engine seeds (`engine_seeds.py`), `pkg` store selection (`pkg_store.py`), warning policy (`warning_levels.py`), shared run options (`execution_options.py`), error rendering (`agl_errors.py`).
 - `src/agnette/host_params/` — CLI-free host-parameter resolution: type projection (`projection.py`), spelling claims (`surface.py`), config values (`config.py`), `@inherit` (`inherit.py`). `cli_support` keeps only the Click projection.

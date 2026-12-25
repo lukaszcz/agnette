@@ -1,0 +1,260 @@
+"""What a completion run prints for each shell, whatever shells are installed."""
+
+from __future__ import annotations
+
+import re
+import shlex
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from agnette.agm import cli
+from agnette.agm.shell_completion import bash_quote, powershell_quote, zsh_quote
+from tests._shell_completion_helpers import offering, offering_main
+
+_HOSTILE = ("a$(x)", "a\\$(x)", "a`x`", "a 'b\" \\", "a*?[x](y);&|<>", "a:b=c", "a\x1b[1m!")
+
+type Complete = Callable[..., str]
+
+
+@pytest.fixture
+def complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Complete:
+    """Return a runner of one completion request in an empty directory and home."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    def run(
+        shell: str,
+        variables: dict[str, str],
+        main: Callable[[], None] = cli.main,
+        status: int = 0,
+    ) -> str:
+        monkeypatch.setattr(sys, "argv", ["agm"])
+        for name, value in {"_AGM_COMPLETE": f"complete_{shell}", **variables}.items():
+            monkeypatch.setenv(name, value)
+        with pytest.raises(SystemExit) as exit_info:
+            main()
+        assert exit_info.value.code == status
+        return capsys.readouterr().out.removesuffix("\n")
+
+    return run
+
+
+def _zsh(line: str) -> dict[str, str]:
+    return {"_TYPER_COMPLETE_ARGS": line}
+
+
+def _bash(*words: str, cword: int | None = None) -> dict[str, str]:
+    return {
+        "COMP_WORDS": "\n".join(words),
+        "COMP_CWORD": str(len(words) - 1 if cword is None else cword),
+    }
+
+
+_ZSH_WORD = re.compile(r"\$'((?:[^\\' \t\r\n]|\\.)*)'")
+
+
+def _zsh_arrays(output: str) -> list[list[str]]:
+    """Decode the candidate arrays of a zsh completion, which hold quoted words only."""
+    arrays = []
+    for body in re.findall(r"ws\d=\(((?:\$'(?:[^\\']|\\.)*'| )*)\);", output):
+        words = _ZSH_WORD.findall(body)
+        assert " ".join(f"$'{word}'" for word in words) == body
+        arrays.append([_zsh_decode(word) for word in words])
+    return arrays
+
+
+def _zsh_decode(word: str) -> str:
+    return re.sub(
+        r"\\(?:x([0-9a-f]{2})|(.))",
+        lambda m: chr(int(m[1], 16)) if m[1] else m[2],
+        word,
+    )
+
+
+def _described(spec: str) -> tuple[str, str]:
+    """Split a ``_describe`` entry into its value and help, as compdescribe does."""
+    match = re.match(r"((?:[^\\:]|\\.)*)(?::(.*))?", spec, re.DOTALL)
+    assert match is not None
+    return re.sub(r"\\(.)", r"\1", match[1]), match[2] or ""
+
+
+def test_zsh_receives_every_candidate_and_help_as_a_quoted_word(complete: Complete) -> None:
+    items = [(value, f"help {value}\nmore") for value in (*_HOSTILE, "a\nb", "a\tb")]
+
+    output = complete("zsh", {**_zsh("agm go a"), **offering(items)}, offering_main)
+
+    [specs] = _zsh_arrays(output)
+    described = [_described(spec) for spec in specs]
+    assert [value for value, _help in described] == [value for value, _help in items]
+    assert all(text.isprintable() and text.startswith("help ") for _value, text in described)
+
+
+def test_zsh_quoting_leaves_nothing_for_the_shell_to_rewrite() -> None:
+    text = "".join(map(chr, range(1, 128))) + "é $(x)"
+
+    quoted = zsh_quote(text)
+
+    match = _ZSH_WORD.fullmatch(quoted)
+    assert match is not None
+    assert _zsh_decode(match[1]) == text
+
+
+@pytest.mark.parametrize(
+    ("line", "offered"),
+    [
+        ("agm config cp ", "a b"),
+        ("agm config cp a\\ ", "a b"),
+        ("agm config cp 'a ", "a b"),
+        ("agm ", "config"),
+    ],
+)
+def test_an_escaped_or_quoted_blank_does_not_end_the_word(
+    complete: Complete, tmp_path: Path, line: str, offered: str
+) -> None:
+    (tmp_path / "a b").touch()
+
+    output = complete("zsh", _zsh(line))
+
+    assert offered in [_described(spec)[0] for specs in _zsh_arrays(output) for spec in specs]
+
+
+def test_zsh_keeps_what_precedes_an_attached_or_home_value(
+    complete: Complete, tmp_path: Path
+) -> None:
+    home = Path.home()
+    (home / "logs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data.txt").touch()
+
+    attached = complete("zsh", _zsh("agm exec --trace-file=data"))
+    tilde = complete("zsh", _zsh("agm exec --trace-file=~/lo"))
+
+    # The directory is offered apart, to take no blank.
+    assert sorted(_zsh_arrays(attached)) == [["data.txt"], ["data/"]]
+    assert "compset -P '[^=]#=' && _describe" in attached
+    assert _zsh_arrays(tilde) == [["logs/"]]
+    assert "compset -P '\\~/'" in tilde
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("agm exec --max-call-depth ", "_files"),
+        ("agm exec --max-call-depth=", "compset -P '[^=]#=' && _files"),
+        # Only an option takes an attached value.
+        ("agm config cp --no-such=", "compset -P '[^=]#=' && _files"),
+    ],
+)
+def test_zsh_completes_files_when_nothing_is_offered(
+    complete: Complete, line: str, expected: str
+) -> None:
+    assert complete("zsh", _zsh(line)) == expected
+
+
+def test_bash_receives_every_candidate_quoted(complete: Complete) -> None:
+    items = [(value, "") for value in _HOSTILE if "\x1b" not in value]
+
+    output = complete("bash", {**_bash("agm", "go", "a"), **offering(items)}, offering_main)
+
+    assert [shlex.split(line) for line in output.split("\n")] == [[value] for value, _ in items]
+
+
+@pytest.mark.parametrize(
+    ("text", "quote", "expected"),
+    [
+        ("a b*~é", "", "a\\ b\\*\\~é"),
+        ("a\nb\x1b", "", "a$'\\n'b$'\\e'"),
+        ('a "$`\\', '"', 'a \\"\\$\\`\\\\'),
+        ("a!*(\n", '"', 'a"\\!""\\*""\\(""$\'\\n\'"'),
+        ("a'b $!?\n", "'", "a'\\''b $!'\\?''$'\\n''"),
+    ],
+)
+def test_bash_quoting_follows_the_open_quote(text: str, quote: str, expected: str) -> None:
+    assert bash_quote(text, quote) == expected
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected"),
+    [
+        (_bash("agm", "exec", "--trace-file", "=", "x"), "x\\:y".replace("\\", "")),
+        (_bash("agm", "exec", "--trace-file", "="), "x:y"),
+        (_bash("agm", "exec", "--trace-file", "=", "x", ":"), "y"),
+        (_bash("agm", "exec", "--trace-file", "=", "x", ":", "y"), "y"),
+        (_bash("agm", "exec", "--trace-file", "x", ":"), "y"),
+        # A ``COMP_WORDBREAKS`` without ``:`` leaves the word whole.
+        (_bash("agm", "exec", "--trace-file", "x:"), "x:y"),
+        (_bash("agm", "exec", "--trace-file", '"x:'), "x:y"),
+        (_bash("agm", "exec", "--trace-file", "=", '"'), "x:y"),
+        (_bash("agm", "exec", "--trace-file", 'x":'), ":y"),
+        # An earlier attached value, and a cursor before later words.
+        (_bash("agm", "exec", "--max-call-depth", "=", "3", "--trace-file", "x"), "x:y"),
+        (_bash("agm", "exec", "--trace-file", "x", "tail", cword=3), "x:y"),
+        # Quoting within the word, and a word not begun.
+        (_bash("agm", "exec", "--trace-file", "x\\:"), "x:y"),
+        (_bash("agm", "exec", "--trace-file", '"x":'), "x:y"),
+        (_bash("agm", "exec", "--trace-file", cword=3), "x:y"),
+    ],
+)
+def test_bash_offers_what_replaces_the_word_it_split(
+    complete: Complete, tmp_path: Path, variables: dict[str, str], expected: str
+) -> None:
+    (tmp_path / "x:y").touch()
+
+    assert complete("bash", variables) == expected
+
+
+def test_bash_leaves_a_home_prefix_bare_and_an_attached_directory_to_the_shell(
+    complete: Complete, tmp_path: Path
+) -> None:
+    (Path.home() / "logs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data").mkdir()
+
+    assert complete("bash", _bash("agm", "config", "cp", "~/lo")) == "~/logs/"
+    assert complete("bash", _bash("agm", "exec", "--trace-file", "=", "~/lo")) == ""
+    assert complete("bash", _bash("agm", "exec", "--trace-file", "=", "da")) == ""
+    assert complete("bash", _bash("agm", "exec", "--trace-file", "da")) == "data/"
+
+
+def test_fish_receives_one_line_per_candidate(complete: Complete) -> None:
+    items = [("v$(x) y", "two\nlines\t(x)"), ("v2", ""), ("v\nsplit", ""), ("v\tsplit", "")]
+    variables = {**_zsh("agm go v"), **offering(items)}
+
+    listed = complete(
+        "fish", {**variables, "_TYPER_COMPLETE_FISH_ACTION": "get-args"}, offering_main
+    )
+    complete("fish", {**variables, "_TYPER_COMPLETE_FISH_ACTION": "is-args"}, offering_main)
+
+    assert listed == "v$(x) y\ttwo lines (x)\nv2"
+
+
+def test_fish_offers_an_attached_value_with_its_flag(complete: Complete) -> None:
+    variables = {**_zsh("agm exec --sandbox=nat"), "_TYPER_COMPLETE_FISH_ACTION": "get-args"}
+
+    assert complete("fish", variables) == "--sandbox=native"
+
+
+@pytest.mark.parametrize("shell", ["powershell", "pwsh"])
+def test_powershell_receives_quoted_candidates(complete: Complete, shell: str) -> None:
+    items = [("v$(x)", "a ::: b"), ("v'’", ""), ("v:::w", ""), ("v\nw", "")]
+    variables = {
+        "_TYPER_COMPLETE_ARGS": "agm go 'v",
+        "_TYPER_COMPLETE_WORD_TO_COMPLETE": "'v",
+        **offering(items),
+    }
+
+    output = complete(shell, variables, offering_main)
+
+    assert output == "'v$(x)':::a :: b\n'v''’’'::: "
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("--x=a/b.c", "--x=a/b.c"), ("a:", "'a:'"), ("@a", "'@a'"), ("a b", "'a b'")],
+)
+def test_powershell_quoting(text: str, expected: str) -> None:
+    assert powershell_quote(text) == expected

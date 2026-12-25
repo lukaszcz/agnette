@@ -1,0 +1,181 @@
+"""Drive the installed completion scripts in real interactive shells on a pseudo-terminal."""
+
+from __future__ import annotations
+
+import json
+import os
+import select
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from types import TracebackType
+
+import pytest
+import typer
+from typer._completion_shared import get_completion_script
+from typer.main import get_command
+
+from agnette.agm.cli_dispatch import RegisteredCommandGroup
+
+SHELLS = tuple(
+    pytest.param(name, marks=pytest.mark.skipif(shutil.which(name) is None, reason=f"no {name}"))
+    for name in ("bash", "zsh")
+)
+
+# The body of an ``agm`` executable: AgM itself, or a program offering given candidates.
+_AGM = "from agnette.agm.main import main\nmain()\n"
+OFFERING_AGM = "from tests._shell_completion_helpers import offering_main\noffering_main()\n"
+_ITEMS_VARIABLE = "COMPLETION_TEST_ITEMS"
+
+_PROMPT = "ready> "
+# Only a guard against a hung shell: every wait ends on the awaited event.
+_DEADLINE_SECONDS = 120.0
+
+_BASH_RC = """\
+source {script}
+PS1='{prompt}'
+_dump() {{ printf %s "$READLINE_LINE" > {out}.part; mv {out}.part {out}; READLINE_LINE=; }}
+bind -x '"\\C-x\\C-b": _dump'
+bind 'set enable-bracketed-paste off'
+"""
+
+_ZSH_RC = """\
+PS1='{prompt}'
+unsetopt beep prompt_cr prompt_sp
+autoload -Uz compinit && compinit -u -d {out}.dump
+source {script}
+_dump() {{ print -rn -- "$BUFFER" > {out}.part; mv {out}.part {out}; BUFFER= }}
+zle -N _dump
+bindkey '^X^B' _dump
+"""
+
+
+def offering(items: Sequence[tuple[str, str]]) -> dict[str, str]:
+    """Return the environment under which :func:`offering_main` offers *items*."""
+    return {_ITEMS_VARIABLE: json.dumps(items)}
+
+
+def offering_main() -> None:
+    """Run an ``agm`` whose ``go`` argument offers the given (candidate, help) pairs."""
+    app = typer.Typer(cls=RegisteredCommandGroup)
+
+    def offered() -> list[tuple[str, str]]:
+        return [(value, text) for value, text in json.loads(os.environ[_ITEMS_VARIABLE])]
+
+    @app.callback()
+    def root() -> None:
+        pass
+
+    @app.command()
+    def go(word: str = typer.Argument("", autocompletion=offered)) -> None:
+        del word
+
+    get_command(app).main(prog_name="agm")
+
+
+class CompletionShell:
+    """An interactive *shell* completing ``agm`` in *cwd* with Typer's installed script.
+
+    The shell's startup files live under *root*; *program* is the ``agm`` it runs.
+    """
+
+    def __init__(
+        self, shell: str, root: Path, cwd: Path, env: Mapping[str, str], program: str = _AGM
+    ) -> None:
+        self.shell = shell
+        self.cwd = cwd
+        executable = shutil.which(shell)
+        assert executable is not None
+        home = root / "shell-home"
+        bin_dir = home / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        agm = bin_dir / "agm"
+        agm.write_text(f"#!{sys.executable}\n{program}", encoding="utf-8")
+        agm.chmod(0o755)
+        script = home / f"agm.{shell}"
+        script.write_text(
+            get_completion_script(prog_name="agm", complete_var="_AGM_COMPLETE", shell=shell),
+            encoding="utf-8",
+        )
+        self._out = home / "line"
+        template = _BASH_RC if shell == "bash" else _ZSH_RC
+        rc = home / (".bashrc" if shell == "bash" else ".zshrc")
+        rc.write_text(
+            template.format(
+                script=shlex.quote(str(script)),
+                out=shlex.quote(str(self._out)),
+                prompt=_PROMPT,
+            ),
+            encoding="utf-8",
+        )
+        self.env = {
+            **env,
+            "PATH": os.pathsep.join([str(bin_dir), env.get("PATH", os.defpath)]),
+            "PYTHONPATH": str(Path(__file__).parents[1]),
+            "ZDOTDIR": str(home),
+            "INPUTRC": os.devnull,
+            "TERM": "dumb",
+            "LC_ALL": "C.UTF-8",
+        }
+        argv = (
+            [executable, "--noprofile", "--rcfile", str(rc), "-i"]
+            if shell == "bash"
+            else [executable, "-d", "-i"]
+        )
+        self._terminal, child = os.openpty()
+        self._process = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            env=self.env,
+            stdin=child,
+            stdout=child,
+            stderr=child,
+            start_new_session=True,
+        )
+        os.close(child)
+        self.output = b""
+        self._await(lambda: _PROMPT.encode() in self.output)
+
+    def __enter__(self) -> CompletionShell:
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._process.kill()
+        self._process.wait()
+        os.close(self._terminal)
+
+    def _await(self, done: Callable[[], bool]) -> None:
+        deadline = time.monotonic() + _DEADLINE_SECONDS
+        while not done():
+            assert time.monotonic() < deadline, self.output.decode(errors="replace")
+            assert self._process.poll() is None, self.output.decode(errors="replace")
+            if select.select([self._terminal], [], [], 0.01)[0]:
+                self.output += os.read(self._terminal, 65536)
+
+    def tab(self, line: str, tabs: int = 1) -> str:
+        """Type *line*, press Tab, and return the resulting command line."""
+        self.output = b""
+        self._out.unlink(missing_ok=True)
+        os.write(self._terminal, (line + "\t" * tabs + "\x18\x02").encode())
+        self._await(self._out.exists)
+        return self._out.read_text(encoding="utf-8")
+
+    def words(self, line: str) -> list[str]:
+        """Return the words the shell reads from *line*, run in the completion directory."""
+        result = subprocess.run(
+            [self.shell, "-c", f"printf '%s\\0' {line}"],
+            cwd=self.cwd,
+            env=self.env,
+            capture_output=True,
+            check=True,
+        )
+        return result.stdout.decode().split("\0")[:-1]

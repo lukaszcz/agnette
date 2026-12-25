@@ -7771,11 +7771,11 @@ class TestProjectPackages:
         run_agm(["pkg", "install", "--project", str(proj)], env=inside, cwd=project)
 
         def complete(env: dict[str, str], cwd: Path) -> str:
-            request = {**env, "_AGM_COMPLETE": "complete_zsh", "COMP_WORDS": "agm zo"}
-            return run_agm([], env={**request, "COMP_CWORD": "1"}, cwd=cwd).stdout
+            request = {"_AGM_COMPLETE": "complete_zsh", "_TYPER_COMPLETE_ARGS": "agm zo"}
+            return run_agm([], env={**env, **request}, cwd=cwd).stdout
 
-        assert '"zonly"' in complete(inside, project)
-        assert '"zonly"' not in complete(outside, tmp_path)
+        assert "zonly" in complete(inside, project)
+        assert "zonly" not in complete(outside, tmp_path)
 
     def test_inherit_resolves_a_command_registered_in_both_stores_to_the_project_one(
         self, tmp_path: Path, scene: tuple[Path, dict[str, str], dict[str, str]]

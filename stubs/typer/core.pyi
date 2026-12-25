@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 
 import click
 from click.shell_completion import CompletionItem
@@ -23,6 +23,12 @@ class TyperOption(click.Option):
     ) -> None: ...
 
 class TyperGroup:
+    def _main_shell_completion(
+        self,
+        ctx_args: MutableMapping[str, object],
+        prog_name: str,
+        complete_var: str | None = ...,
+    ) -> None: ...
     def resolve_command(
         self, ctx: click.Context, args: list[str]
     ) -> tuple[str | None, TyperCommand | None, list[str]]: ...

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, TypedDict, cast
@@ -415,6 +416,20 @@ def _command_path(ctx: click.Context) -> list[str]:
 
 class RegisteredCommandGroup(TyperGroup):
     """Root group that falls back to package registrations after builtins miss."""
+
+    def _main_shell_completion(
+        self,
+        ctx_args: MutableMapping[str, object],
+        prog_name: str,
+        complete_var: str | None = None,
+    ) -> None:
+        """Answer a completion request through AgM's shell protocols, if one was made."""
+        variable = complete_var or f"_{prog_name}_COMPLETE".replace("-", "_").upper()
+        if os.environ.get(variable):
+            from agnette.agm import shell_completion
+
+            shell_completion.register()
+        super()._main_shell_completion(ctx_args, prog_name, complete_var)
 
     def get_params(self, ctx: click.Context) -> list[click.Parameter]:
         """Return the group's parameters, plus completion-only registered program value options.

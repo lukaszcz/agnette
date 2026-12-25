@@ -1,0 +1,132 @@
+"""Tab completion in real shells, through the completion scripts users have installed."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests._shell_completion_helpers import OFFERING_AGM, SHELLS, CompletionShell, offering
+
+# Every command substitution here would create ``ran`` in the completion directory.
+_HOSTILE = (
+    "p0$(touch ran)",
+    "p1\\$(touch ran)",
+    "p2`touch ran`",
+    "p3 two  spaces\tand a tab",
+    "p4'single\"double",
+    "p5\\",
+    "p6*?[x](y)",
+    "p7;touch ran;",
+    "p8:colon=equals",
+    "p9 !bang",
+    "pa\x1b[1mescape",
+    'pc "$x" {1,2} ~ # & | < > ^ %',
+)
+
+_PROGRAM = """\
+enum Mode
+  | alpha
+  | alps
+
+program def main(@arg-named mode: Mode = Mode::alpha, @arg-named out: path = "o") -> unit = ()
+"""
+
+
+@pytest.fixture
+def work(tmp_path: Path) -> Path:
+    directory = tmp_path / "work"
+    directory.mkdir()
+    return directory
+
+
+@pytest.mark.parametrize("name", SHELLS)
+@pytest.mark.parametrize("files", [_HOSTILE[:6], _HOSTILE[6:]], ids=["expansions", "operators"])
+def test_a_hostile_file_name_is_completed_as_it_is(
+    name: str, files: tuple[str, ...], tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    for file in files:
+        (work / file).touch()
+
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        for file in files:
+            line = shell.tab(f"agm config cp {file[:2]}")
+            assert shell.words(line) == ["agm", "config", "cp", file], line
+        shell.tab("agm config cp p", tabs=2)
+        listing = shell.output
+
+    assert b"(eval)" not in listing
+    assert not (work / "ran").exists()
+
+
+@pytest.mark.parametrize("name", SHELLS)
+@pytest.mark.parametrize(
+    "typed", ['agm config cp "', "agm config cp '", "agm exec --trace-file="], ids=repr
+)
+def test_a_hostile_file_name_is_completed_after_a_quote_or_a_flag(
+    name: str, typed: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    files = _HOSTILE[:4]
+    for file in files:
+        (work / file).touch()
+    flag = "--trace-file=" if typed.endswith("=") else ""
+
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        for file in files:
+            line = shell.tab(f"{typed}{file[:2]}")
+            assert shell.words(line)[-1] == f"{flag}{file}", line
+
+    assert not (work / "ran").exists()
+
+
+@pytest.mark.parametrize("name", SHELLS)
+def test_hostile_candidates_and_help_of_a_program_are_only_text(
+    name: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    items = [
+        ("v0\\$(touch ran)", "help \\$(touch ran) `touch ran` \"' : \\"),
+        ("v1\nnext", "$(touch ran)\n; touch ran"),
+        ("v2$'touch ran'", "[/unbalanced] (y)"),
+    ]
+
+    with CompletionShell(name, tmp_path, work, {**env, **offering(items)}, OFFERING_AGM) as shell:
+        for value, _help in items:
+            line = shell.tab(f"agm go {value[:2]}")
+            assert shell.words(line) == ["agm", "go", value], line
+        shell.tab("agm go v", tabs=2)
+        listing = shell.output
+
+    assert b"(eval)" not in listing
+    assert not (work / "ran").exists()
+
+
+@pytest.mark.parametrize("name", SHELLS)
+@pytest.mark.parametrize(
+    ("typed", "completed"),
+    [
+        ("agm exec p.agl --mode al", "agm exec p.agl --mode alp"),
+        ("agm exec p.agl --mode=al", "agm exec p.agl --mode=alp"),
+        ("agm exec p.agl --mode=", "agm exec p.agl --mode=alp"),
+        ('agm exec p.agl --mode "al', 'agm exec p.agl --mode "alp'),
+        ("agm exec --sandbox=nat", "agm exec --sandbox=native "),
+        ("agm exec p.agl --trace-file=x:", "agm exec p.agl --trace-file=x:y=z "),
+        ("agm exec p.agl --trace-file=x:y=", "agm exec p.agl --trace-file=x:y=z "),
+        ("agm exec p.agl --trace-file x:", "agm exec p.agl --trace-file x:y=z "),
+        ("agm exec --warning=tab-indentation=al", "agm exec --warning=tab-indentation=allow "),
+        ("agm exec p.agl --out=su", "agm exec p.agl --out=subdir/"),
+        ("agm exec p.agl --out=~/ho", "agm exec p.agl --out=~/homedir/"),
+        ("agm config cp ~/ho", "agm config cp ~/homedir/ "),
+        ("agm config cp su", "agm config cp subdir/ "),
+        ("agm config cp x", "agm config cp x:y=z "),
+    ],
+)
+def test_completes_the_word_at_the_cursor(
+    name: str, typed: str, completed: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    (work / "p.agl").write_text(_PROGRAM, encoding="utf-8")
+    (work / "x:y=z").touch()
+    (work / "subdir").mkdir()
+    (Path(env["HOME"]) / "homedir").mkdir()
+
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        assert shell.tab(typed) == completed

@@ -670,7 +670,7 @@ def _complete_through_agm(
         **os.environ,
         **_lay_out(tmp_path, files, {}),
         "_AGM_COMPLETE": "complete_bash",
-        "COMP_WORDS": command_line,
+        "COMP_WORDS": "\n".join(words),
         "COMP_CWORD": str(len(words) - 1),
     }
     return subprocess.run(
