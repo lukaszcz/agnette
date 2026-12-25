@@ -220,6 +220,17 @@ instance Show[Oops]
     assert "hidden" not in trace.read_text()
 
 
+def test_the_trace_records_printed_values_by_their_show(tmp_path: Path) -> None:
+    program = 'print(Tag(label = "a"))\nprint([Tag(label = "b")])'
+    trace = tmp_path / "trace.jsonl"
+
+    result = _run(_TAG + program, trace_file=trace)
+
+    assert result.diagnostics == [], result.diagnostics
+    records = [json.loads(line) for line in trace.read_text().splitlines()]
+    assert [r["rendered"] for r in records if r["kind"] == "print"] == ["#a", '["#b"]']
+
+
 def test_a_test_reports_its_exception_by_its_show(tmp_path: Path) -> None:
     source = """\
 exception Oops extends Exception

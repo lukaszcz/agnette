@@ -7005,6 +7005,32 @@ class TestPackageInstall:
         assert configured.stdout == "alice:configured\n"
         assert overridden.stdout == "alice:cli\n"
 
+    def test_registered_commands_resolve_manifest_paths_in_the_package(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        env["AGM_HOME"] = str(tmp_path / "agm-home")
+        package = _write_store_test_package(tmp_path / "tools-source", "tools", "1.0.0")
+        (package / "package.toml").write_text(
+            '[package]\nname = "tools"\nversion = "1.0.0"\n\n'
+            '[commands]\nreport = { program = "tools/main::main" }\n\n'
+            '[config]\ndata = "data.txt"\ntrace-file = "trace.jsonl"\n',
+            encoding="utf-8",
+        )
+        (package / "src" / "main.agl").write_text(
+            "program def main(data: path) -> unit = print(data)\n", encoding="utf-8"
+        )
+        for name in ("data.txt", "trace.jsonl"):
+            (package / name).write_text("", encoding="utf-8")
+        workdir = tmp_path / "work"
+        workdir.mkdir()
+
+        run_agm(["pkg", "install", "--editable", str(package)], env=env, cwd=tmp_path)
+        report = run_agm(["report"], env=env, cwd=workdir)
+
+        assert report.stdout == f"{package / 'data.txt'}\n"
+        assert (package / "trace.jsonl").stat().st_size > 0
+        assert list(workdir.iterdir()) == []
+
     def test_editable_registered_command_rereads_its_manifest_at_dispatch(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
