@@ -930,7 +930,8 @@ A run ends in one of three ways:
 1. **Success** — all statements executed; the host can observe the final
    bindings, each scoped one under its full path spelling.
 2. **Pre-execution failure** — a static error, program-argument validation error, or
-   host configuration error; nothing was executed.
+   host configuration error; the program body did not start. Custom parameter
+   parsers may already have run and produced effects before rejecting input.
 3. **Uncaught exception** — the program started and an exception reached the
    top. The host's message writes it with [`Show`](traits.md#show); the result it
    observes carries the exception's type name, its fields keyed by their
