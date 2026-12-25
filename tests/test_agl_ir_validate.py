@@ -71,6 +71,7 @@ from agnette.agl.ir.nodes import (
     IrMakeJsonObject,
     IrMakeRecord,
     IrNominalCaseKey,
+    IrParseScope,
     IrRenderTemplate,
     IrSequence,
     IrTemplateText,
@@ -567,6 +568,14 @@ class TestValidProgram:
         )
         prog = _make_program(initializers=nodes)
         validate_ir(prog)
+
+    def test_deep_false_does_not_cross_check_a_parse_scope(self) -> None:
+        scope = IrParseScope(location=LOC, symbol=SymbolId(98), captures=(SymbolId(99),))
+        prog = _make_program(initializers=(scope,))
+
+        validate_ir(prog, deep=False)  # no exception
+        with pytest.raises(InvalidIrError, match="IrParseScope"):
+            validate_ir(prog)
 
     def test_deep_false_also_passes_valid(self) -> None:
         prog = _make_program(initializers=(_load_sym0(),))

@@ -1654,6 +1654,219 @@ def test_a_growing_type_needing_an_instance_context_for_every_argument_is_refuse
     assert "unit" not in diagnostic.message
 
 
+_ALIASED_ROOT = """\
+record Plain[T]
+  tag: text
+
+type AG[T] = Plain[T]
+
+instance[T] Parse[Plain[T]]
+  def parse(source, origin) = Plain("base " ++ source)
+
+instance[T] Parse[AG[T]]
+  def parse(source, origin) = Plain("AG " ++ source)
+
+record Ph[T]
+  p: text
+
+type Same[T] = T
+
+"""
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        """\
+record Grow[T, U]
+  v: T
+  n: array[Grow[U, Ph[T]]]
+
+let read = parse::[Grow[int, AG[int]]]('{"v": 1, "n": [{"v": "b", "n": []}]}')
+print(read.n[0].v.tag)""",
+        """\
+record Grow[T]
+  v: T
+  n: array[Grow[Same[T]]]
+
+let read = parse::[Grow[AG[int]]]('{"v": "a", "n": [{"v": "b", "n": []}]}')
+print(read.n[0].v.tag)""",
+    ],
+    ids=["beside_a_growing_one", "under_a_growing_one"],
+)
+def test_a_growing_type_keeps_the_aliases_that_do_not_grow(
+    body: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(_ALIASED_ROOT + body, capsys) == "AG b\n"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        """\
+record Grow[T]
+  v: T
+  n: array[Grow[AG[T]]]
+
+let _ = parse::[Grow[Plain[int]]]("x")
+""",
+        """\
+type Again[T] = AG[T]
+
+record Grow[T]
+  v: T
+  n: array[Grow[Again[T]]]
+
+let _ = parse::[Grow[Plain[int]]]("x")
+""",
+        """\
+record Turn[T]
+  tag: T
+
+type BT[T] = Turn[Same[T]]
+
+instance[T] Parse[BT[T]]
+  def parse(source, origin) = raise ValueParseError(
+    message = "", source-type = "", target-type = "", raw = source)
+
+record Grow[T]
+  v: array[BT[T]]
+  n: array[Grow[Same[T]]]
+
+let _ = parse::[Grow[int]]("x")
+""",
+        """\
+record Turn[T]
+  tag: text
+
+type AT = Turn[unit]
+
+instance Parse[AT]
+  def parse(source, origin) = Turn(source)
+
+record Grow[A]
+  v: A
+  n: array[Grow[Turn[A]]]
+
+let _ = parse::[Grow[AT]]("x")
+""",
+    ],
+    ids=["dropped_alias", "dropped_through_an_alias", "dropped_within_a_head", "erased_argument"],
+)
+def test_a_growing_type_whose_instance_depends_on_what_grows_is_refused(source: str) -> None:
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+    result = run_inline_code(runtime, _ALIASED_ROOT + source)
+
+    assert not result.ok
+    [diagnostic] = result.diagnostics
+    assert "unboundedly" in diagnostic.message
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Beside an instance whose head the component does not match.
+        """\
+record Turn[T]
+  back: array[Grow[array[T]]]
+
+record Grow[T]
+  inner: array[Turn[array[T]]]
+
+type BT[T] = Turn[Box[T]]
+
+instance[T]{Marker[T]} Parse[BT[T]]
+  def parse(source, origin) = Turn([])
+
+instance[T]{Marker[T]} Parse[Turn[T]]
+  def parse(source, origin) = Turn([])
+
+let _ = parse::[Grow[int]]("x")
+""",
+        # A growing host parameter whose reading needs evidence without end.
+        """\
+record Oth[T]
+  item: T
+
+record Deep[A]
+  t: Oth[A]
+  n: Option[Deep[array[A]]]
+
+instance[T]{Complete[T]} Show[Oth[T]]
+  def show(self) = "o"
+
+record Holder[T]
+  v: int
+
+instance holding[T]{Show[T]}: Parse[Holder[T]]
+  def parse(source, origin) = Holder(1)
+
+program def main(value: array[Holder[Deep[int]]]) -> unit = ()
+""",
+    ],
+    ids=["beside_an_unmatched_instance", "host_parameter_needing_show"],
+)
+def test_a_reading_needing_evidence_without_end_is_refused(source: str) -> None:
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+    result = run_inline_code(runtime, _GROWING + source)
+
+    assert not result.ok
+    [diagnostic] = result.diagnostics
+    assert "unboundedly" in diagnostic.message
+
+
+def test_an_impossible_reading_is_reported_beside_inferred_constraints() -> None:
+    source = """\
+record Grow[T]
+  inner: array[Grow[array[T]]]
+
+instance[T]{Marker[T]} Parse[Grow[T]]
+  def parse(source, origin) = Grow([])
+
+def read[T]{Decodable[T]}(source: text) -> array[Grow[T]] = parse(source)
+
+let _ = read::[int]("x")
+"""
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+    result = run_inline_code(runtime, _GROWING + source)
+
+    assert not result.ok
+    [diagnostic] = result.diagnostics
+    assert "Marker[T]" in diagnostic.message
+
+
+def test_instances_needing_the_same_reader_share_its_evidence(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    body = """\
+trait Reader[A]
+  def read(source: text) -> A
+
+record Box[T]
+  value: T
+
+instance reader[T]{Parse[T]}: Reader[Box[T]]
+  def read(source) = Box(parse::[T](source))
+
+record Two[A, B]
+  value: A
+
+instance two[A, B]{Reader[Box[A]]}: Parse[Two[A, B]]
+  def parse(source, origin) = Two(read::[Box[A]](source).value)
+
+record Both
+  one: Two[Secs, int]
+  two: Two[Secs, text]
+
+let both = parse::[Both]('Both("1s", "2s")')
+print(both.one.value.total + both.two.value.total)"""
+
+    assert _run(body, capsys) == "3\n"
+
+
 def test_a_growing_type_may_reach_instances_whose_context_does_not_grow(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1869,6 +2082,43 @@ instance[T] Parse[AT[T]]
 print(parse::[Grow[int]]('Grow(["x"])').inner[0].n)""",
             "2\n",
         ),
+        # An alias with its own instance, written in the template, reads at every level.
+        (
+            """\
+record Turn[T]
+  tag: text
+
+type AT[T] = Turn[array[T]]
+
+instance[T] Parse[AT[T]]
+  def parse(source, origin) = Turn("own " ++ source)
+
+record Grow[T]
+  t: AT[T]
+  below: array[Grow[array[T]]]
+
+let read = parse::[Grow[int]](
+  '{"t": "0", "below": [{"t": "1", "below": [{"t": "2", "below": []}]}]}')
+print(read.t.tag ++ ", " ++ read.below[0].t.tag ++ ", " ++ read.below[0].below[0].t.tag)""",
+            "own 0, own 1, own 2\n",
+        ),
+        # An alias with no instance of its own may lose arguments that grow.
+        (
+            """\
+record Turn[T]
+  tag: text
+
+type AT = Turn[unit]
+
+record Grow[A]
+  v: A
+  n: array[Grow[Turn[A]]]
+
+let read = parse::[Grow[AT]](
+  'Grow(Turn("a"), [Grow(Turn("b"), [Grow(Turn("c"), [])])])')
+print(read.v.tag ++ read.n[0].v.tag ++ read.n[0].n[0].v.tag)""",
+            "abc\n",
+        ),
         # A composed target with no JSON form is named as it actually is.
         (
             """\
@@ -1891,6 +2141,8 @@ read::[unit]("[]")""",
         "phantom_alias_growth",
         "growth_passed_on",
         "chosen_instance",
+        "alias_head_at_growing_arguments",
+        "erased_alias_without_instance",
         "composed_label",
     ],
 )

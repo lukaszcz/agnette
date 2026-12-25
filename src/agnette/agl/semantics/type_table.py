@@ -841,6 +841,16 @@ _DROPPED_ALIAS = AliasRef("", RESERVED_ID, (), NO_DECL_ID)
 GROWN: Type = with_aliases(UnitType(), (_GROWN_ALIAS,))
 
 
+class DependsOnGrown(Exception):
+    """Whether *instance* applies depends on what making a growing type's arguments canonical
+    would erase.
+    """
+
+    def __init__(self, instance: InstanceDef) -> None:
+        super().__init__(instance)
+        self.instance = instance
+
+
 def mentions_grown(typ: Type) -> bool:
     """Whether *typ* holds a part canonicalized as taking unboundedly many types."""
     pending = [typ]
@@ -2928,7 +2938,10 @@ class TypeTable:
 
         A cycle nesting itself at ever larger arguments grows them only where no schema
         depends on them, or in their aliases. Those parts are erased, so the types that the
-        fields of canonical types reach are finitely many.
+        fields of canonical types reach are finitely many. Making arguments canonical never
+        changes which instance applies: only aliases that the cycle writes in them are
+        dropped, and where an instance depends on one, or on an erased argument,
+        :class:`DependsOnGrown` is raised.
         """
         if not isinstance(typ, (RecordType, EnumType)):
             return typ
@@ -2938,18 +2951,28 @@ class TypeTable:
         relevant = self.relevant_params_by_decl()
 
         def canonical(node: Type) -> Type:
-            if isinstance(node, (RecordType, EnumType)):
+            if isinstance(node, (RecordType, EnumType)) and node.decl_id in growth.nominals:
                 kept = relevant[node.decl_id]
                 declared = self._defs[node.decl_id].type_params
                 args = tuple(
                     arg if name in kept else GROWN for name, arg in zip(declared, node.type_args)
                 )
+                if node.aliases and not kept.issuperset(declared):
+                    through = {ref.decl_id for ref in node.aliases}
+                    if (instance := self._instance_written_as(through)) is not None:
+                        raise DependsOnGrown(instance)
                 node = replace(node, type_args=args)
-            if any(ref.type_args for ref in node.aliases):
-                unaliased = tuple(
-                    ref for ref in node.aliases if not ref.type_args and ref != _DROPPED_ALIAS
+            dropped = {ref.decl_id for ref in node.aliases if ref.decl_id in growth.aliases}
+            if dropped:
+                if (instance := self._instance_written_as(dropped)) is not None:
+                    raise DependsOnGrown(instance)
+                kept_aliases = tuple(
+                    ref
+                    for ref in node.aliases
+                    if ref.decl_id not in dropped and ref != _DROPPED_ALIAS
                 )
-                node = with_aliases(node, (*unaliased, _DROPPED_ALIAS))
+                # Outermost, where matching an instance head expands it away.
+                node = with_aliases(node, (_DROPPED_ALIAS, *kept_aliases))
             return node
 
         args = tuple(
@@ -2961,6 +2984,24 @@ class TypeTable:
             for name, arg in zip(params, typ.type_args)
         )
         return replace(typ, aliases=(), type_args=args)
+
+    def _instance_written_as(self, aliases: Collection[int]) -> InstanceDef | None:
+        """Return an instance of ``Parse`` or ``Show`` whose head is written through one of
+        the alias declarations *aliases*, anywhere within it.
+        """
+        return next(
+            (
+                instance
+                for kind in (BuiltinTrait.PARSE, BuiltinTrait.SHOW)
+                for instance in self.instances_of(RESERVED_TRAIT_IDS[kind])
+                if any(
+                    ref.decl_id in aliases
+                    for node in iter_distinct_types(instance.head.type_args[0], alias_args=True)
+                    for ref in node.aliases
+                )
+            ),
+            None,
+        )
 
     def _growth_result(self) -> "Mapping[DeclId, Growth]":
         if self._growth is None:

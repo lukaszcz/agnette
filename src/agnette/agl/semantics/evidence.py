@@ -51,6 +51,7 @@ from collections.abc import (
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import chain
+from typing import cast
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.ir.parse_plans import ParseNode
@@ -79,7 +80,12 @@ from agnette.agl.semantics.traits import (
     solve_goal,
     type_var_leaves,
 )
-from agnette.agl.semantics.type_table import InstanceDef, TypeTable, mentions_grown
+from agnette.agl.semantics.type_table import (
+    DependsOnGrown,
+    InstanceDef,
+    TypeTable,
+    mentions_grown,
+)
 from agnette.agl.semantics.types import (
     InternedTypeId,
     TraitType,
@@ -301,9 +307,6 @@ class ParseDefinitionEv:
             and len(self.refs) == len(other.refs)
             and all(map(same_identity, (self.type, *self.refs), (other.type, *other.refs)))
         )
-
-    def __hash__(self) -> int:
-        return hash((self._key(), self.type, self.refs))
 
 
 @dataclass(frozen=True, slots=True)
@@ -948,7 +951,12 @@ class _Group:
 
     def _structure(self, definition: _Definition, origin: _Origin) -> None:
         """Complete the structure of *definition* and ask for what it refers to."""
-        structure = self._parse_structure(definition.type)
+        try:
+            structure = self._parse_structure(definition.type)
+        except DependsOnGrown as error:
+            raise UnreadableType(
+                UnboundedComponent(error.instance, "its type arguments", origin.owner)
+            ) from error
         definition.node = structure.node
         definition.refs = tuple(self._pool.exact_key(ref.type) for ref in structure.refs)
         for ref in structure.refs:
@@ -998,10 +1006,9 @@ class _Group:
 
     def _describe_need(self, need: ImpliedEv) -> str:
         """What the hidden entry *need* asks for, as messages name it."""
-        if isinstance(need.kind, TypeNeed):
-            return f"the run-time type of '{need.type_var}'"
-        goal = self._table.builtin_trait(need.kind, (TypeVarType(need.type_var),))
-        return f"'{goal!r}'"
+        # A type term is needed only beside a trait of the same variable, which is listed first.
+        kind = cast(BuiltinTrait, need.kind)
+        return f"'{self._table.builtin_trait(kind, (TypeVarType(need.type_var),))!r}'"
 
     def _parse_structure(self, typ: Type) -> ParseStructure:
         """The structure of *typ*'s derived reading: a slot is a type that a ``Parse`` given

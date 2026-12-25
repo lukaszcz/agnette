@@ -814,8 +814,9 @@ def _best_candidate(
     ]
     candidates.extend(
         (substitute(instance.head, bindings).type_args, (instance, bindings))
-        for instance in _candidates(table, goal.decl_id, within)
-        if (bindings := match_head(instance.head, instance.type_params, goal)) is not None
+        for instance in table.instances_matching(goal.decl_id, goal.type_args[0])
+        if (within is None or instance.module_id in within)
+        and (bindings := match_head(instance.head, instance.type_params, goal)) is not None
     )
     if not candidates:
         return None

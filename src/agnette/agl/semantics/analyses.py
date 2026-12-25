@@ -880,11 +880,15 @@ class FiniteClosure:
 @dataclass(frozen=True, slots=True)
 class Growth:
     """A declaration on a cycle that nests itself at ever larger type arguments: the *cycle*,
-    and the declaration's *params* taking unboundedly many types.
+    the declaration's *params* taking unboundedly many types, and the records and enums
+    (*nominals*) and *aliases* with arguments written in the arguments of the cycle's
+    references, by declaration: only those can be nested ever deeper.
     """
 
     cycle: frozenset[DeclId]
     params: frozenset[str]
+    nominals: frozenset[DeclId]
+    aliases: frozenset[int]
 
 
 def compute_growth(table: TypeTable) -> Mapping[DeclId, Growth]:
@@ -901,9 +905,23 @@ def compute_growth(table: TypeTable) -> Mapping[DeclId, Growth]:
         members = frozenset(component)
         unbounded = _unbounded_parameters(members, edges, defs, params, exact_aliases=True)
         if unbounded:
+            written = tuple(
+                node
+                for source in members
+                for edge in edges[source]
+                if edge.target in members
+                for template in edge.arg_templates
+                for node in iter_distinct_types(template, alias_args=True)
+            )
+            nominals = frozenset(
+                node.decl_id for node in written if isinstance(node, (RecordType, EnumType))
+            )
+            aliases = frozenset(
+                ref.decl_id for node in written for ref in node.aliases if ref.type_args
+            )
             for decl_id in members:
                 own = frozenset(name for owner, name in unbounded if owner == decl_id)
-                found[decl_id] = Growth(members, own)
+                found[decl_id] = Growth(members, own, nominals, aliases)
     return found
 
 
