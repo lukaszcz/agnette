@@ -164,8 +164,8 @@ def _word_completions(
     # Short options consume the equals sign as part of their value.
     if prefix and len(prefix) == 3 and not prefix.startswith("--"):
         return [], prefix
-    # Resolve the option before its value, including values starting with '-'.
-    if "--" in words and incomplete.startswith("-") and "=" in incomplete:
+    # After the separator even option-like words are arguments.
+    if "--" in words:
         target = next(
             (param for param in ctx.command.get_params(ctx) if _is_incomplete_argument(ctx, param)),
             ctx.command,

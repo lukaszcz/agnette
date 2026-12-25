@@ -64,6 +64,12 @@ def _option_main() -> None:
     get_command(app).main(prog_name="agm")
 
 
+def test_options_after_separator_are_positional(complete: Complete, tmp_path: Path) -> None:
+    (tmp_path / "positional-file").touch()
+    output = complete("zsh", _zsh("agm run -- --memory pos"))
+    assert "positional-file" in output
+
+
 def _zsh(line: str) -> dict[str, str]:
     return {"_TYPER_COMPLETE_ARGS": line}
 
