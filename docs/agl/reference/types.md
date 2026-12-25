@@ -878,6 +878,10 @@ arguments: `array[Branch]` converts to `array[text]`, not to `array[Ref]`.
   an `array[text]`, `[branch, name]` an `array[Name]`. The result does not
   depend on the order. Numbers of two differently aliased types, or an `int`
   and an aliased `decimal`, join to `decimal`.
+- **Order.** The order of arguments, elements, and branches changes neither what
+  is accepted nor what is inferred. Aliases flow from a value into the call
+  around it, never back: a generic call used as an argument keeps the type, and
+  the instances, that its own arguments give it, as if bound by `let`.
 - **Fixed types.** Type arguments stated by an annotation, an explicit
   `::[…]`, or a method receiver are not raised: `names.push(ref)` is an error
   for `names: array[Name]`, while `refs.concat(texts)` is an `array[Ref]`.

@@ -1282,13 +1282,6 @@ def join_aliases(left: Type, right: Type) -> Type:
     return _Joiner()(left, right)
 
 
-def join_alias_chains(
-    left: tuple[AliasRef, ...], right: tuple[AliasRef, ...]
-) -> tuple[AliasRef, ...]:
-    """The chain :func:`join_aliases` keeps at a position carrying *left* and *right*."""
-    return _Joiner().chain(left, right)
-
-
 def matching_alias_refs(
     left: tuple[AliasRef, ...], right: tuple[AliasRef, ...]
 ) -> Iterator[tuple[AliasRef, AliasRef]]:

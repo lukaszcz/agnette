@@ -468,8 +468,14 @@ A trait type's arguments are **exact**: aliases there, at any depth, are neither
 met in such an argument is inferred as exactly the alias written there. Other
 arguments only convert to it: with `u: U` and `c: Display[U]`, a `Display[Name]`
 and a `text` give `U` = `Name`; a `Display[Name]` and a `Display[text]` are an
-error. A generic call used as an argument is inferred together with the call
-around it, so it states no type of its own.
+error. 
+An argument is **stated** when an annotation or explicit `::[…]` writes it, or a
+value of known type carries it, also through generic functions. The result of a
+generic call used directly as an argument or element states no argument of its
+own: with `def displaying[T](x: T) -> Display[T]`,
+`[displaying(name), displaying(ref)]` is an `array[Display[text]]`, while the
+same two calls bound by `let` first state `Display[Name]` and `Display[Ref]`,
+and are rejected.
 
 ## Trait values
 
