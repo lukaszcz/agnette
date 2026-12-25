@@ -508,8 +508,9 @@ def retained_match_sites(
 ) -> dict[ModuleId, CachedModuleSites]:
     """Return the match sites retained for these sources, paired with *owners*.
 
-    Sites are a function of the sources, so they serve whichever checked module
-    the current compilation holds for them, however any host came by it.
+    Only compilations whose built-in names follow their sources retain sites or
+    ask for them, so sites are a function of the sources and serve whichever
+    checked module the current compilation holds for them.
     """
     from agnette.agl.matchcompile import CachedModuleSites, ModuleSitesImage
 

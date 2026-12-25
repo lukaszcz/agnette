@@ -236,6 +236,10 @@ class CheckedProgram:
     ``module_dependencies``
         Each retainable module's dependencies, itself included: the modules
         whose sources its fingerprint covers.
+    ``builtins_follow_sources``
+        Whether every built-in name denotes what the loaded library sources
+        make it denote. Not so while a REPL session declares one itself: then
+        library artifacts derived from this program must not be shared.
     """
 
     modules: dict[ModuleId, CheckedModule]
@@ -246,6 +250,7 @@ class CheckedProgram:
     resource_roots: Mapping[ModuleId, Path | None]
     module_fingerprints: Mapping[ModuleId, bytes] = field(default_factory=dict)
     module_dependencies: Mapping[ModuleId, tuple[ModuleId, ...]] = field(default_factory=dict)
+    builtins_follow_sources: bool = True
 
 
 def program_funcdefs(
@@ -1850,6 +1855,13 @@ def check_program(
         resource_roots={mid: resolved.graph.resource_root_for(mid) for mid in presentation_order},
         module_fingerprints=module_fingerprints(retainable) if entry_seed_env is None else {},
         module_dependencies=module_dependencies(retainable) if entry_seed_env is None else {},
+        builtins_follow_sources=entry_seed_env is None
+        or all(
+            declaration.module_id != resolved.entry_id and declaration.module_id in resolved.modules
+            for declaration in checked_modules[resolved.entry_id]
+            .type_env.type_table.builtin_declarations()
+            .values()
+        ),
     )
     if self_validation_enabled():
         assert_checked_program_closed(checked, frozenset(reused_modules), frozenset(sealed_modules))

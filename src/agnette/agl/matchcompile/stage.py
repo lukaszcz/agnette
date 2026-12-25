@@ -71,7 +71,8 @@ class CachedModuleSites:
     """One module's compiled match sites and the checked module they came from.
 
     Compiled sites are a pure function of the checked module they were compiled
-    from, so pairing the two is the whole condition for reusing them.
+    from. *owner* is the checked module they serve: that one, or one a caller
+    has established to be of the same sources.
     """
 
     owner: CheckedModule
@@ -148,12 +149,12 @@ def compile_program_matches(
 ) -> MatchCompilationResult:
     """Compile every match site in every reachable checked module.
 
-    A module carries its sites over from *cached_sites*, the artifacts of an
-    earlier compilation, only while the pairing still holds the very
-    :class:`~agnette.agl.typecheck.env.CheckedModule` this program carries;
-    compiled sites are a pure function of that module, so identity is the whole
-    condition. Only a compilation that produced an artifact can be offered
-    here, so a module with issues re-reports them every time.
+    A module takes its sites from *cached_sites* only where the pairing holds the
+    very :class:`~agnette.agl.typecheck.env.CheckedModule` this program carries.
+    The caller makes that pairing: by identity for the sites of a previous
+    compilation, by matching sources for retained ones. Only a compilation that
+    produced an artifact can be offered here, so a module with issues re-reports
+    them every time.
     """
     sites_by_module: dict[ModuleId, Mapping[int, CompiledMatchSite]] = {}
     reused_modules: set[ModuleId] = set()

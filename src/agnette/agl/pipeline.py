@@ -2449,7 +2449,12 @@ def compile_retained_matches(
     graph: ModuleGraph,
     previous: MatchCompiledProgram | None = None,
 ) -> MatchCompilationResult:
-    """Share library match sites across hosts, keeping entries and failures fresh."""
+    """Share library match sites across hosts, keeping entries and failures fresh.
+
+    Sites of *previous*, an earlier compilation, serve the checked modules it
+    holds. Retained sites are exchanged only if *checked*'s built-in names follow
+    its sources, which alone identify them.
+    """
     from agnette.agl.artifact_cache import (
         retain_match_sites,
         retained_match_sites,
@@ -2458,12 +2463,13 @@ def compile_retained_matches(
     from agnette.agl.matchcompile import cached_module_sites, compile_program_matches
 
     retainable = retained_module_sources(graph)
-    cached = retained_match_sites(retainable, checked.modules)
+    shared = checked.builtins_follow_sources
+    cached = retained_match_sites(retainable, checked.modules) if shared else {}
     for module_id, sites in cached_module_sites(previous).items():
         if sites.owner is checked.modules.get(module_id):
             cached[module_id] = sites
     result = compile_program_matches(checked, cached)
-    if result.compiled is not None:
+    if result.compiled is not None and shared:
         retain_match_sites(retainable, cached_module_sites(result.compiled))
     return result
 
@@ -2474,9 +2480,8 @@ def _run_matchcompile_program(
 ) -> "tuple[MatchCompiledProgram | None, tuple[Diagnostic, ...]]":
     """Run program-level match compilation without raising.
 
-    The sites an earlier compilation of the same modules left behind are offered
-    per module; each is carried over only while it still holds the very checked
-    module this program carries.
+    Sites retained for a module's sources, by this process or an earlier one, are
+    reused (:func:`compile_retained_matches`).
     """
     from agnette.agl.matchcompile import diagnostics_from_match_issues
 

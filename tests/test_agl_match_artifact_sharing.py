@@ -11,6 +11,7 @@ from agnette.agl.artifact_cache import clear_retained_artifacts
 from agnette.agl.matchcompile import stage
 from agnette.agl.matchcompile.compiler import CompiledMatchSite
 from agnette.agl.matchcompile.model import NormalizedMatchSite
+from agnette.agl.modules.ids import ModuleId
 from agnette.agl.repl import ReplSession
 from agnette.agl.repl import session as repl_session_module
 
@@ -78,3 +79,68 @@ def test_a_later_host_reuses_the_persisted_library_match_sites(
     _match_artifact_sizes(tmp_path, monkeypatch, second)
 
     assert compiled == []
+
+
+_LIBRARY = """def wrap[T](x: T) -> Option[T] = Some(x)
+def run() -> text =
+  case wrap(exec("echo hi")) of
+    | None => ""
+    | Some(value) => value.stdout
+"""
+_OWN_BUILTIN = """scope Custom
+  builtin record ExecResult
+    stdout: text
+    exit-code: int
+    stderr: text
+    timed-out: bool
+end Custom"""
+_REPLACED_BUILTIN = """scope Custom
+  record ExecResult
+    other: int
+end Custom"""
+
+
+@pytest.mark.parametrize(
+    "declarations",
+    [(_OWN_BUILTIN,), (_OWN_BUILTIN, _REPLACED_BUILTIN)],
+    ids=["live", "replaced"],
+)
+@pytest.mark.parametrize("session_first", [True, False], ids=["session-first", "program-first"])
+def test_a_session_declaring_a_builtin_shares_no_library_match_sites(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declarations: tuple[str, ...],
+    session_first: bool,
+) -> None:
+    (tmp_path / "lib.agl").write_text(_LIBRARY)
+
+    def run_program() -> None:
+        driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        result = driver.run(
+            "import lib\nprogram def main() -> unit = ()\n",
+            check_only=True,
+            entry_path=tmp_path / "main.agl",
+        )
+        assert result.ok, result.diagnostics
+
+    def run_session() -> None:
+        session = ReplSession(cwd=tmp_path)
+        assert session.open() == ()
+        for entry in (*declarations, "import lib"):
+            result = session.eval_entry(entry)
+            assert result.ok, result.diagnostics
+
+    hosts = (run_session, run_program) if session_first else (run_program, run_session)
+    _match_artifact_sizes(tmp_path / "cache", monkeypatch, hosts[0])
+    compiled: list[ModuleId] = []
+    original = stage.compile_match_site
+
+    def counted(site: NormalizedMatchSite) -> CompiledMatchSite:
+        compiled.append(site.case_context.module_id)
+        return original(site)
+
+    monkeypatch.setattr(stage, "compile_match_site", counted)
+
+    _match_artifact_sizes(tmp_path / "cache", monkeypatch, hosts[1])
+
+    assert ModuleId.from_path("lib") in compiled

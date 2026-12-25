@@ -1521,6 +1521,24 @@ def test_match_sites_are_paired_with_the_asking_compilations_checked_modules(
     assert lib_id in reused.reused_modules
 
 
+def test_a_persisted_entry_lacking_a_module_is_a_miss_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = make_inline_graph_from_files(
+        tmp_path,
+        {"entry": "import lib::*\none\n", "lib": "let one = 1\n"},
+        default_stdlib=False,
+    )
+    artifact_cache.clear_retained_artifacts()
+    checked = check_program(resolve_program(graph))
+    artifact_cache.clear_retained_artifacts()
+    monkeypatch.setattr(artifact_serialization, "load", lambda key, kind, anchors: {})
+
+    retainable = artifact_cache.retained_module_sources(graph)
+
+    assert artifact_cache.retained_match_sites(retainable, checked.modules) == {}
+
+
 _UNRELATED_INSTANCE_CASES = {
     # Another enum of the record, with its own instance.
     "owning-enum": {
