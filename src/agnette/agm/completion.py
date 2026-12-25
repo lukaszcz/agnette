@@ -14,8 +14,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ParamSpec, Protocol, TypeVar, cast
 
 import click
+import typer
 from click.shell_completion import CompletionItem
 from typer.core import TyperCommand, TyperOption
+from typer.main import get_command
 
 import agnette.vcs.git as git_helpers
 from agnette.agm.project.dependency_checkout import main_dep_repo
@@ -710,6 +712,26 @@ def _value_candidates(
     return list(matching_candidates(param.candidates, incomplete))
 
 
+def _value_option(
+    spellings: Sequence[str], complete: Callable[[click.Context, list[str], str], list[str]]
+) -> TyperOption:
+    """Return a hidden option spelled *spellings* whose value *complete* completes.
+
+    Typer builds it from a declaration, as what its constructor needs varies between releases.
+    """
+    app = typer.Typer(add_completion=False)
+
+    @app.command()
+    def declaring(
+        _value: str | None = typer.Option(None, *spellings, hidden=True, autocompletion=complete),
+    ) -> None:
+        """Declare the option; never run."""
+
+    (option,) = get_command(app).params
+    assert isinstance(option, TyperOption)
+    return option
+
+
 def program_value_completion_options(
     program_command: ProgramCommand | None, instances: _InstanceCompleter | None = None
 ) -> list[TyperOption]:
@@ -723,12 +745,8 @@ def program_value_completion_options(
     if program_command is None:
         return []
     return [
-        TyperOption(
-            param_decls=[f"agm_program_value_{index}", *spellings],
-            hidden=True,
-            autocompletion=_program_value_completer(param, instances),
-        )
-        for index, (param, spellings) in enumerate(program_command.value_options())
+        _value_option(spellings, _program_value_completer(param, instances))
+        for param, spellings in program_command.value_options()
     ]
 
 

@@ -68,6 +68,7 @@ def Option(
     min: int | None = ...,
     metavar: str | None = ...,
     help: str | None = ...,
+    hidden: bool = ...,
     autocompletion: Callable[..., object] | None = ...,
 ) -> OptionValue: ...
 
