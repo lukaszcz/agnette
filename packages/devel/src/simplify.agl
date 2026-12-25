@@ -189,7 +189,7 @@ def Report::print(self) -> unit =
 @doc("""
 Review changes for cleanups in parallel and apply them.
 
-One review agent per aspect looks for missed reuse, needless complexity, inefficiency, and changes made at the wrong level of abstraction. The revise agent then applies the valid findings and leaves them uncommitted. Quality only: use `devel review` to find bugs.
+One review agent per aspect looks for missed reuse, needless complexity, inefficiency, and changes made at the wrong level of abstraction. The revise agent then applies the valid findings. Quality only: use `devel review` to find bugs.
 
 Examples:
   agm devel simplify
