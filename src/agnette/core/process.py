@@ -769,12 +769,13 @@ def run_subprocess(
 
     # A registered cleanup command releases something this process owns but
     # does not contain, so a termination signal must not be allowed to skip it.
-    # A handler already installed unwinds through the cleanup, and keeps its own status.
-    guard: AbstractContextManager[None] = (
-        contextlib.nullcontext()
-        if interrupt_cleanup_cmd is None or callable(signal.getsignal(signal.SIGTERM))
-        else terminating_signals_raise_interrupt()
+    # Preserve each existing handler independently, including its exit status.
+    unhandled = tuple(
+        number
+        for number in (signal.SIGTERM, signal.SIGHUP)
+        if interrupt_cleanup_cmd is not None and signal.getsignal(number) == signal.SIG_DFL
     )
+    guard = _signals_handled_by(unhandled, _raise_interrupt)
     with (
         guard,
         _running_process(

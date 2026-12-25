@@ -954,6 +954,25 @@ class TestTerminationSignalsReachCleanup:
 
         assert errors == []
 
+    def test_existing_sigterm_handler_does_not_skip_default_sighup_cleanup(
+        self, tmp_path: Path
+    ) -> None:
+        record = tmp_path / "cleaned"
+        script = (
+            "import os, signal\n"
+            "from agnette.core.process import run_subprocess\n"
+            "signal.signal(signal.SIGTERM, lambda *_: None)\n"
+            "signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
+            "try:\n"
+            "    run_subprocess(['sh', '-c', f'kill -HUP {os.getpid()}; exec sleep 30'], "
+            f"interrupt_cleanup_cmd=['touch', {str(record)!r}])\n"
+            "except KeyboardInterrupt:\n"
+            "    pass\n"
+        )
+        result = subprocess.run([sys.executable, "-c", script], timeout=10, check=False)
+        assert result.returncode == 0
+        assert record.exists()
+
     @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
     def test_a_registered_cleanup_command_receives_a_termination_signal(
         self, tmp_path: Path, unhurried_cleanup: None, signum: signal.Signals
