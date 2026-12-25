@@ -297,7 +297,7 @@ class InferenceEngine:
     def _apart(self, typ: Type) -> Type:
         """*typ* with each unsolved variable replaced by a fresh one."""
         if isinstance(typ, InferenceVarType):
-            return self.fresh() if self.solution_of(typ)[1] is None else typ
+            return self.fresh() if self.solution_of(typ) is None else typ
         return map_type_parts(typ, self._apart) if contains_inference_var(typ) else typ
 
     def _relate(
@@ -369,10 +369,9 @@ class InferenceEngine:
             return typ
         return _Zonk(self._find, self._solution)(typ)
 
-    def solution_of(self, variable: InferenceVarType) -> tuple[InferenceVarType, Type | None]:
-        """The representative of *variable* and its solution, if it has one."""
-        root = self._find(variable)
-        return root, self._solution.get(root)
+    def solution_of(self, variable: InferenceVarType) -> Type | None:
+        """The solution of *variable*, if it has one."""
+        return self._solution.get(self._find(variable))
 
     def solve(self, left: Type, right: Type, constraint: Constraint) -> None:
         """Unify the structures of two alias arguments *constraint* relates."""

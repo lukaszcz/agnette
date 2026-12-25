@@ -1315,12 +1315,12 @@ class IrInterpreter:
             and nominal_conforms(self._program.nominals, value.nominal, nominals)
         )
 
-    def _parse_reading(self, evidence: TraitValue) -> tuple[TypeDescriptor | None, str]:
-        """Return the descriptor, if any, and the label of the type ``Parse`` *evidence* reads."""
+    def _parse_target_label(self, evidence: TraitValue) -> str:
+        """Return the label of the type ``Parse`` *evidence* reads."""
         target = evidence.fields[_PARSE_TARGET_SLOT]
         if isinstance(target, DescriptorValue):
-            return target.descriptor, target.descriptor.label
-        return None, cast(TextValue, target).value
+            return target.descriptor.label
+        return cast(TextValue, target).value
 
     def _parse_component(self, symbol: SymbolId, scope: ParseScopeValue | None) -> TraitValue:
         """Return the ``Parse`` value of the parse definition *symbol*, built on first use: a
@@ -1462,7 +1462,7 @@ class IrInterpreter:
         origin = None if node.origin is None else self._eval(node.origin)
 
         def facts() -> CastFacts:
-            _, label = self._parse_reading(evidence)
+            label = self._parse_target_label(evidence)
             return CastFacts(node.source_label, label, source)
 
         return self._run_cast(

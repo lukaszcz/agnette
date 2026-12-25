@@ -19,7 +19,6 @@ from weakref import proxy
 from agnette.agl.diagnostics import AglError, Diagnostic, diagnostic_from_span
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.repl.entry import EntryResult
-from agnette.core.cleanup import notes_of
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -693,8 +692,8 @@ class EntryPipeline:
         from agnette.agl.lower import lower_repl_program
         from agnette.agl.pipeline import (
             _wire_extern_registry,
-            exception_value_to_run_error,
             host_failure_diagnostic,
+            raised_to_run_error,
         )
         from agnette.agl.recursion import frontend_recursion_boundary
         from agnette.agl.runtime.request import AgentCancelled
@@ -778,18 +777,6 @@ class EntryPipeline:
             self._ctx._advance_node_ids(new_next_id)
             return self._ctx._fail(diagnostics, warnings)
 
-        def run_error(exc: AglRaise) -> RunError:
-            return exception_value_to_run_error(
-                exc.exc,
-                nominals=lowered.program.nominals,
-                span=exc.span,
-                sources=lowered.program.sources,
-                exception_field_encodes=lowered.program.exception_field_encodes,
-                notes=notes_of(exc),
-                shown=exc.shown,
-                encoded=exc.report_fields,
-            )
-
         def raised(error: RunError) -> EntryResult:
             """Fail the entry with *error*, promoting nothing."""
             self._ctx._link_image.restore_state(link_snapshot)
@@ -840,7 +827,7 @@ class EntryPipeline:
             return reject([host_failure_diagnostic(exc, lowered.program.sources)])
         except AglRaise as exc:
             # A declared setting default the host rejects, met while opening the reading.
-            return raised(run_error(exc))
+            return raised(raised_to_run_error(exc, lowered.program))
         except KeyboardInterrupt:
             return reject([Diagnostic(message="Entry interrupted — entry aborted.")])
         if decoded_params.diagnostics:
@@ -879,7 +866,7 @@ class EntryPipeline:
             self._ctx._evaluated_program = lowered.program
             self._ctx._evaluated_implied = checked_program.implied_constraints
         except AglRaise as exc:
-            error = run_error(exc)
+            error = raised_to_run_error(exc, lowered.program)
             trace.exception(type_name=error.type_name, message=error.traced_message, span=exc.span)
             trace.run_end(ok=False)
             # A rejected declared setting default likewise promotes nothing, so
@@ -1058,16 +1045,7 @@ class EntryPipeline:
             trace.run_end(ok=exc.code is None or exc.code == 0)
             raise
         except AglRaise as exc:
-            error = exception_value_to_run_error(
-                exc.exc,
-                nominals=lowered.program.nominals,
-                span=exc.span,
-                sources=lowered.program.sources,
-                exception_field_encodes=lowered.program.exception_field_encodes,
-                notes=notes_of(exc),
-                shown=exc.shown,
-                encoded=exc.report_fields,
-            )
+            error = raised_to_run_error(exc, lowered.program)
             trace.exception(type_name=error.type_name, message=error.traced_message, span=exc.span)
             return partial_failure(diagnostics=[], error=error)
         except HostConfigurationError as exc:

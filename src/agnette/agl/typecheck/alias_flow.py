@@ -59,7 +59,7 @@ class Structure(Protocol):
 
     def fresh(self) -> InferenceVarType: ...
 
-    def solution_of(self, variable: InferenceVarType) -> tuple[InferenceVarType, Type | None]: ...
+    def solution_of(self, variable: InferenceVarType) -> Type | None: ...
 
     def structure(self, typ: Type) -> Type: ...
 
@@ -153,6 +153,15 @@ def _common_suffix(chains: Sequence[Chain], join: Callable[[Sequence[Type]], Typ
     return tuple(common)
 
 
+def _join_types(args: Sequence[Type]) -> Type | None:
+    joined = args[0]
+    for other in args[1:]:
+        if expand_aliases(other) != expand_aliases(joined):
+            return None
+        joined = join_aliases(joined, other)
+    return joined
+
+
 def _components(
     start: _Place, needs: Callable[[_Place], Iterator[_Place]]
 ) -> Iterator[list[_Place]]:
@@ -180,8 +189,13 @@ def _components(
                 parent = walk[-1][0]
                 low[parent] = min(low[parent], low[place])
             if low[place] == index[place]:
-                component = stack[stack.index(place) :]
-                del stack[len(stack) - len(component) :]
+                component = []
+                while True:
+                    member = stack.pop()
+                    component.append(member)
+                    if member is place:
+                        break
+                component.reverse()
                 yield component
 
 
@@ -206,7 +220,7 @@ class AliasFlow:
         self._places: list[_Place] = []
         self._edges: dict[tuple[_Place, _Place, object, object], _Edge] = {}
         # Parts still to link, see _follow.
-        self._parts: deque[tuple[_Edge, _Place, _Place, _Place]] = deque()
+        self._parts: deque[tuple[_Edge, _Place, _Place]] = deque()
         # Chains that must agree whatever the places take, compared once the region settles.
         self._checks: list[tuple[Chain, Chain, bool, Constraint]] = []
         # Unknown alias arguments met with others while valuing places.
@@ -443,23 +457,21 @@ class AliasFlow:
             return child
         child = place.children[index] = self._new_place(exact, param)
         for edge in tuple(place.out):
-            self._follow(edge, place, child, self._child(edge.target, index, exact, param))
+            self._follow(edge, child, self._child(edge.target, index, exact, param))
         for edge in tuple(place.into):
-            self._follow(edge, edge.source, self._child(edge.source, index, exact, param), child)
+            self._follow(edge, self._child(edge.source, index, exact, param), child)
         return child
 
-    def _follow(self, edge: _Edge, whole: _Place, source: _Place, target: _Place) -> None:
+    def _follow(self, edge: _Edge, source: _Place, target: _Place) -> None:
         """Link two parts of the places *edge* joins: a parameter the other way around.
-
-        *whole* is what *source* is part of.
 
         Queued, not recursive: linking parts reaches their parts, as deep as a type is.
         """
-        self._parts.append((edge, whole, source, target))
+        self._parts.append((edge, source, target))
         if len(self._parts) > 1:
             return
         while self._parts:
-            edge, whole, source, target = self._parts[0]
+            edge, source, target = self._parts[0]
             if source.param and not edge.fill:
                 source, target = target, source
             self._link(
@@ -474,7 +486,7 @@ class AliasFlow:
                 edge.offer,
             )
             if target.returns and source.stated is None and not (edge.fill or edge.exact):
-                offer = _parameters(whole)
+                offer = _parameters(edge.source)
                 self._link(target, source, (), (), False, False, edge.constraint, False, offer)
             self._parts.popleft()
 
@@ -516,7 +528,7 @@ class AliasFlow:
             child = source.children.get(index) or target.children[index]
             a = self._child(source, index, exact, child.param)
             b = self._child(target, index, exact, child.param)
-            self._follow(edge, source, a, b)
+            self._follow(edge, a, b)
         if exact:
             self._link(target, source, strip, add, True, pin, constraint, fill, offer)
 
@@ -648,9 +660,12 @@ class AliasFlow:
         """
         return edge.offer is None or edge.target not in self._fed(frozenset(edge.offer()))
 
+    def _joins_inflows(self, place: _Place) -> bool:
+        return place.stated is None and not (place.param and self._asked(place) is not None)
+
     def _inflows(self, place: _Place) -> Iterator[_Edge]:
         """The edges whose sources decide the value of *place*."""
-        if place.stated is None and not (place.param and self._asked(place) is not None):
+        if self._joins_inflows(place):
             yield from (edge for edge in place.into if edge.carries and self._counts(edge))
 
     def _value(self, place: _Place) -> Chain | None:
@@ -747,14 +762,9 @@ class AliasFlow:
             for arg, structure in zip(args, structures)
             if not contains_inference_var(structure)
         ]
-        if known:
-            joined = known[0]
-            for other in known[1:]:
-                if expand_aliases(other) != expand_aliases(joined):
-                    return None
-                joined = join_aliases(joined, other)
-        else:
-            joined = args[0]
+        joined = _join_types(known) if known else args[0]
+        if joined is None:
+            return None
         self._open.extend(
             (arg, joined, constraint)
             for arg, structure in zip(args, structures)
@@ -801,7 +811,7 @@ class AliasFlow:
                 continue
             # A stated chain, and a parameter its functions decide, take what flows in;
             # another is the join of what flows in, without the aliases an edge strips.
-            is_join = place.stated is None and not (place.param and self._asked(place) is not None)
+            is_join = self._joins_inflows(place)
             for edge in place.into:
                 if edge.exact or edge.fill or is_join and not edge.strip or not self._counts(edge):
                     continue
@@ -920,7 +930,7 @@ class AliasFlow:
             variable = with_aliases(node, ()) if node.aliases else node
             if place is None:
                 place = self._variables.get(variable)
-            solution = self._engine.solution_of(variable)[1]
+            solution = self._engine.solution_of(variable)
             if place is not None:
                 inside = inside | {place}
             if solution is None:
@@ -986,7 +996,7 @@ class AliasFlow:
                 continue
             below = self._filled(edge.target, seen)
             if below is not None:
-                chain = strip_alias_wrappers(edge.strip + below, edge.add)
+                chain = edge.asks(below)
                 found = chain if found is None else _common_suffix((found, chain), self._agreed)
         if value is None:
             return found
@@ -996,12 +1006,7 @@ class AliasFlow:
     def _agreed(self, args: Sequence[Type]) -> Type | None:
         """The join of alias arguments as they stand, or ``None`` if they differ."""
         structures = [self._engine.structure(arg) for arg in args]
-        joined = structures[0]
-        for other in structures[1:]:
-            if expand_aliases(other) != expand_aliases(joined):
-                return None
-            joined = join_aliases(joined, other)
-        return joined
+        return _join_types(structures)
 
     def _read_chain(
         self,

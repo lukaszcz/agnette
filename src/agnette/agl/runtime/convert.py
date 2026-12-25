@@ -500,10 +500,15 @@ def _stringified_key_json(kind: ScalarKind | None, text: object) -> object:
 
 def _enum_variant(schema: EnumDecode, tag: str) -> VariantDecode:
     """Return *schema*'s member whose JSON tag is *tag*."""
-    variant = next((v for v in schema.variants if v.json_name == tag), None)
+    variant = find_enum_variant(schema, tag)
     if variant is None:
         raise ValueError(enum_member_mismatch(schema, tag))
     return variant
+
+
+def find_enum_variant(schema: EnumDecode, tag: object) -> VariantDecode | None:
+    """Return the first member with JSON tag *tag*, if any."""
+    return next((v for v in schema.variants if v.json_name == tag), None)
 
 
 #: A ``DecodeSchema`` known not to be a ``RefDecode`` -- what :func:`resolve_decode` returns.

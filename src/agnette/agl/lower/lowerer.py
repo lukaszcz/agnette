@@ -198,7 +198,7 @@ from agnette.agl.scope.symbols import (
     ConstructorRef,
     builtin_type_static_kind,
 )
-from agnette.agl.semantics.completion import derived_completion, optional_value_type
+from agnette.agl.semantics.completion import derived_completion
 from agnette.agl.semantics.evidence import (
     DecodableEv,
     DerivedEv,
@@ -400,11 +400,12 @@ def _derived_evidence(
             givens=args,
         )
     if term.trait is BuiltinTrait.COMPLETE:
+        completion = derived_completion(term.type, table)
         return IrDerivedEvidence(
             location=location,
             nominal=nominal,
-            candidates=derived_completion(term.type, table).own,
-            payload=None if optional_value_type(term.type) is None else args[0],
+            candidates=completion.own,
+            payload=None if completion.payload is None else args[0],
         )
     return IrDerivedEvidence(location=location, nominal=nominal)
 

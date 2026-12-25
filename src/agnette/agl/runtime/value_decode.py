@@ -48,6 +48,7 @@ from agnette.agl.ir.ids import NominalId
 from agnette.agl.runtime.convert import (
     StrictJsonParseError,
     decode_value,
+    find_enum_variant,
     parse_json_strict,
     resolve_decode,
 )
@@ -513,8 +514,8 @@ def _mark_json(
             }
         case RecordDecode(fields=fields):
             return _mark_object(obj, _field_slots(fields, cursor), defs)
-        case EnumDecode(variants=variants) if isinstance(obj, dict):
-            variant = next((v for v in variants if v.json_name == obj.get("$case")), None)
+        case EnumDecode() as enum if isinstance(obj, dict):
+            variant = find_enum_variant(enum, obj.get("$case"))
             if variant is None:
                 return obj
             member = cursor.member(variant.nominal)
@@ -742,9 +743,8 @@ def _host_table_to_json(
             )
         case RecordDecode(fields=record_fields):
             slots = _field_slots(record_fields, cursor)
-        case EnumDecode(variants=variants):
-            tag = data.get("$case")
-            variant = next((v for v in variants if v.json_name == tag), None)
+        case EnumDecode():
+            variant = find_enum_variant(schema, data.get("$case"))
             if variant is None:
                 return data
             slots = _field_slots(variant.fields, cursor and cursor.member(variant.nominal))

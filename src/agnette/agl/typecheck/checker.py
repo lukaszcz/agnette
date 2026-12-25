@@ -7625,7 +7625,7 @@ class _Checker:
         """
         engine = self._active_inference_engine()
         if isinstance(expected, InferenceVarType):
-            _, solution = engine.solution_of(expected)
+            solution = engine.solution_of(expected)
             if solution is None:
                 shape = make_type(engine.fresh)
                 engine.unify(

@@ -87,6 +87,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.test_sessions import RealAgents
     from agnette.agl.runtime.trace import TraceStore
     from agnette.agl.scope.program import ResolvedModule, ResolvedProgram
+    from agnette.agl.semantics.exceptions import AglRaise
     from agnette.agl.semantics.types import Type
     from agnette.agl.semantics.values import ArrayValue, ExceptionValue, Value
     from agnette.agl.syntax.advisories import SpacedQualifier
@@ -941,16 +942,7 @@ class PipelineDriver:
             # ONLY the AgL exception carrier is caught here: an unexpected Python
             # exception is an interpreter bug and must propagate (crash loudly)
             # rather than masquerade as a user-facing pre-execution diagnostic.
-            error = exception_value_to_run_error(
-                exc.exc,
-                nominals=executable.nominals,
-                span=exc.span,
-                sources=executable.sources,
-                exception_field_encodes=executable.exception_field_encodes,
-                notes=notes_of(exc),
-                shown=exc.shown,
-                encoded=exc.report_fields,
-            )
+            error = raised_to_run_error(exc, executable)
             # Record the uncaught exception in the trace.
             trace.exception(
                 type_name=error.type_name,
@@ -2694,6 +2686,20 @@ def _location_source_name(
     """The display name of *location*'s source, or ``None`` when *sources* lacks it."""
     source = sources.get(location.source_id) if sources is not None else None
     return source.display_name if source is not None else None
+
+
+def raised_to_run_error(exc: "AglRaise", executable: "ExecutableProgram") -> RunError:
+    """Convert a raised exception using its executable's reporting metadata."""
+    return exception_value_to_run_error(
+        exc.exc,
+        nominals=executable.nominals,
+        span=exc.span,
+        sources=executable.sources,
+        exception_field_encodes=executable.exception_field_encodes,
+        notes=notes_of(exc),
+        shown=exc.shown,
+        encoded=exc.report_fields,
+    )
 
 
 def exception_value_to_run_error(

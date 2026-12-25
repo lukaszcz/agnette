@@ -28,6 +28,7 @@ from agnette.agl.runtime.processes import Disposition, ProcessHost
 from agnette.core.cleanup import preserve_primary_error
 from agnette.core.process import killing_descendants, terminating_signals_exit
 from agnette.core.std_streams import redirect_output
+from agnette.util.unicode import surrogate_index
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -98,11 +99,9 @@ def _in_child(complete: "Callable[[], bytes]") -> list[str]:
 
 def _is_printable(candidate: str) -> bool:
     """Whether a shell can be told *candidate*: UTF-8 text without control characters."""
-    try:
-        candidate.encode()
-    except UnicodeEncodeError:
-        return False
-    return all(unicodedata.category(character) != "Cc" for character in candidate)
+    return surrogate_index(candidate) is None and all(
+        unicodedata.category(character) != "Cc" for character in candidate
+    )
 
 
 def _complete(

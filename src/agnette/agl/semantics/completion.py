@@ -13,8 +13,8 @@ from agnette.agl.semantics.types import (
     BoolType,
     EnumType,
     Type,
-    is_standard_option_enum,
     is_standard_optional_enum,
+    optional_value_type,
 )
 from agnette.util.text import matching_candidates
 
@@ -37,13 +37,6 @@ class DerivedCompletion:
 
     own: tuple[str, ...] = ()
     payload: Type | None = None
-
-
-def optional_value_type(typ: Type) -> Type | None:
-    """Return ``T`` of an ``Option[T]`` or ``Optional[T]``, ``None`` for any other type."""
-    if is_standard_option_enum(typ) or is_standard_optional_enum(typ):
-        return typ.type_args[0]
-    return None
 
 
 def derived_completion(typ: Type, table: TypeTable) -> DerivedCompletion:

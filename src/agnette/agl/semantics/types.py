@@ -1257,10 +1257,8 @@ class _Joiner:
             children = tuple(map(self, type_children(a), type_children(b)))
             # The longest common suffix of the two chains, arguments joined.
             common: list[AliasRef] = []
-            for x, y in zip(reversed(a.aliases), reversed(b.aliases)):
-                if alias_declaration(x) != alias_declaration(y) or not all(
-                    map(self._same_structure, x.type_args, y.type_args)
-                ):
+            for x, y in matching_alias_refs(a.aliases, b.aliases):
+                if not all(map(self._same_structure, x.type_args, y.type_args)):
                     break
                 common.append(replace(x, type_args=tuple(map(self, x.type_args, y.type_args))))
             known = with_aliases(replace_type_children(a, children), tuple(reversed(common)))
@@ -1600,11 +1598,17 @@ def is_standard_optional_enum(type_: Type) -> TypeGuard[EnumType]:
     return _is_standard_enum(type_, "Optional")
 
 
-def strip_option(type_: Type) -> Type:
-    """Return the ``T`` of a standard ``Option[T]`` or ``Optional[T]``, else *type_* itself."""
+def optional_value_type(type_: Type) -> Type | None:
+    """Return ``T`` of a standard ``Option[T]`` or ``Optional[T]``, else ``None``."""
     if is_standard_option_enum(type_) or is_standard_optional_enum(type_):
         return type_.type_args[0]
-    return type_
+    return None
+
+
+def strip_option(type_: Type) -> Type:
+    """Return the ``T`` of a standard ``Option[T]`` or ``Optional[T]``, else *type_* itself."""
+    payload = optional_value_type(type_)
+    return type_ if payload is None else payload
 
 
 def _is_reached_through(type_: Type, alias: str) -> bool:
