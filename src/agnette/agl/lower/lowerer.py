@@ -1312,13 +1312,15 @@ class _Lowerer:
             case DecodableEv():
                 leaves = {
                     TypeVarType(name): arg
-                    for name, arg in zip(type_var_leaves(term.type), args, strict=True)
+                    for name, arg in zip(
+                        type_var_leaves(term.type, alias_args=True), args, strict=True
+                    )
                 }
                 return self._descriptors.operand(term.type, leaves, location)
             case TermEv():
                 return self._descriptors.term_operand(
                     term.type,
-                    dict(zip(type_var_leaves(term.type), args, strict=True)),
+                    dict(zip(type_var_leaves(term.type, alias_args=True), args, strict=True)),
                     location,
                 )
             case DerivedEv():

@@ -2711,9 +2711,7 @@ class IrInterpreter:
                 case IrComposeDescriptor(
                     template_id=template_id, args=arg_exprs, labelled=labelled
                 ):
-                    arguments = [
-                        cast(DescriptorValue, self._eval(arg)).descriptor for arg in arg_exprs
-                    ]
+                    arguments = [self._eval_term(arg) for arg in arg_exprs]
                     try:
                         return DescriptorValue(
                             self._descriptor_composer.compose(template_id, arguments)

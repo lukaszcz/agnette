@@ -752,9 +752,9 @@ def _solve_goal(
     return Unsolved(GoalFailure.UNSATISFIED, goal)
 
 
-def type_var_leaves(typ: Type) -> tuple[str, ...]:
-    """Return the type variables of *typ* in the order evidence built from them lists them."""
-    return tuple(sorted(free_type_vars(typ)))
+def type_var_leaves(typ: Type, *, alias_args: bool = False) -> tuple[str, ...]:
+    """Return the type variables of *typ* in evidence order."""
+    return tuple(sorted(free_type_vars(typ, alias_args=alias_args)))
 
 
 def _derived_solution(

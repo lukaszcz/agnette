@@ -92,7 +92,7 @@ from agnette.agl.type_derivation import (
 )
 from agnette.agl.type_schema import build_type_descriptor
 from tests._agl_helpers import enum_typedef, next_decl_id, record_type, type_table_for
-from tests.agl.ir_harness import evaluate_ir_with_externs, lower_modules
+from tests.agl.ir_harness import evaluate_ir, evaluate_ir_with_externs, lower_modules
 
 _T = TypeVarType("T")
 _K = TypeVarType("K")
@@ -276,6 +276,48 @@ def test_phantom_argument_keeps_the_instantiation_label(phantom: Type) -> None:
         _run((IrBind(_LOC, SymbolId(0), _decode(compose, "not a Tag")),), tables)
     assert raised.value.exc.nominal == NominalId(require_reserved_nominal_id("CastError"))
     assert raised.value.exc.fields["target-type"] == TextValue(composed.label)
+
+
+def test_phantom_alias_cast_uses_instantiated_display_and_int_wire_type() -> None:
+    bindings = evaluate_ir(
+        "type Tag[T] = int\n"
+        "def convert[T](j: json) -> Tag[T] = j as Tag[T]\n"
+        "let good = convert::[bool](42 as json)\n"
+        "let bad = try\n"
+        '  let _ = convert::[bool]("bad" as json)\n'
+        '  "unexpected"\n'
+        "catch CastError as e => e.target-type\n"
+        "()"
+    )
+    assert bindings["good"] == IntValue(42)
+    assert bindings["bad"] == TextValue("Tag[bool]")
+
+
+def test_alias_display_only_evidence_accepts_non_wire_types() -> None:
+    bindings = evaluate_ir(
+        "type Tag[A, B] = array[A]\n"
+        "def convert[A, B]{Decodable[A]}(j: json) -> Tag[A, B] = j as Tag[A, B]\n"
+        "def forward[B](j: json) -> Tag[int, B] = convert::[int, B](j)\n"
+        "let bad = try\n"
+        '  let _ = forward::[int -> text]("bad" as json)\n'
+        '  "unexpected"\n'
+        "catch CastError as e => e.target-type\n"
+        "()"
+    )
+    assert bindings["bad"] == TextValue("Tag[int, int -> text]")
+
+
+def test_phantom_alias_text_cast_uses_instantiated_display() -> None:
+    bindings = evaluate_ir(
+        "type Tag[T] = int\n"
+        "def convert[T](s: text) -> Tag[T] = s as Tag[T]\n"
+        "let bad = try\n"
+        '  let _ = convert::[bool]("bad")\n'
+        '  "unexpected"\n'
+        "catch CastError as e => e.target-type\n"
+        "()"
+    )
+    assert bindings["bad"] == TextValue("Tag[bool]")
 
 
 def test_companion_contract_spells_the_instantiated_phantom_type(tmp_path: Path) -> None:
@@ -828,9 +870,9 @@ def test_a_nominal_only_an_alias_argument_names_is_published() -> None:
     link, tables = DescriptorTables(), DescriptorTables()
     registry = DescriptorRegistry(ShapeBuilder(_TABLE), link, tables)
 
-    operand = registry.operand(ArrayType(_alias(TextType(), "Phantom", _FOO, _T)), {}, _LOC)
+    operand = registry.operand(ArrayType(_alias(TextType(), "Phantom", _FOO)), {}, _LOC)
 
-    assert _descriptor(tables, operand).label == "array[Phantom[Foo, T]]"
+    assert _descriptor(tables, operand).label == "array[Phantom[Foo]]"
     assert NominalId(_FOO.decl_id) in tables.shapes
     assert NominalId(_FOO.decl_id) in link.shapes
     _validates(operand, tables)

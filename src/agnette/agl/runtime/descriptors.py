@@ -1,8 +1,8 @@
 """Run-time composition of type descriptors from templates.
 
 A ``DescriptorTemplate`` is the descriptor of a type whose parameter leaves are not known
-until run time. ``DescriptorComposer.compose`` substitutes the argument descriptors' terms
-and display terms for the leaves and runs the same derivation lowering runs for a closed type
+until run time. ``DescriptorComposer.compose`` substitutes the argument terms and display
+terms for the leaves and runs the same derivation lowering runs for a closed type
 (``agnette.agl.type_derivation``) over the program's nominal shapes, so a composed
 descriptor equals the one lowering would have built for the instantiated type. A
 composition is derived once per template and arguments' terms and display terms.
@@ -13,6 +13,7 @@ Eval-free: it reads only IR data.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import Protocol
 
 from agnette.agl.ir.contracts import EncodePlan, TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, NominalId
@@ -30,6 +31,14 @@ from agnette.agl.type_derivation import (
 )
 
 __all__ = ["DescriptorComposer", "EncodePlans", "NoWireFormError", "TermDescriptors"]
+
+
+class _TermArgument(Protocol):
+    @property
+    def term(self) -> TypeTerm: ...
+
+    @property
+    def display(self) -> TypeTerm: ...
 
 
 class DescriptorComposer:
@@ -50,7 +59,7 @@ class DescriptorComposer:
             tuple[DescriptorId, tuple[TypeTerm, ...], tuple[TypeTerm, ...]], TypeDescriptor
         ] = {}
 
-    def compose(self, template_id: DescriptorId, args: Sequence[TypeDescriptor]) -> TypeDescriptor:
+    def compose(self, template_id: DescriptorId, args: Sequence[_TermArgument]) -> TypeDescriptor:
         """Return the template's descriptor with its parameter ``i`` set to ``args[i]``."""
         terms = tuple(arg.term for arg in args)
         displays = tuple(arg.display for arg in args)
@@ -66,7 +75,7 @@ class DescriptorComposer:
             self._memo[key] = descriptor
         return descriptor
 
-    def label(self, template_id: DescriptorId, args: Sequence[TypeDescriptor]) -> str:
+    def label(self, template_id: DescriptorId, args: Sequence[_TermArgument]) -> str:
         """Return the label of the type that :meth:`compose` would describe."""
         template = self._templates[template_id]
         display = substitute_params(template.display, tuple(arg.display for arg in args))

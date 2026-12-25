@@ -2188,9 +2188,8 @@ def _validate_descriptor_tables(program: ExecutableProgram, ctx: _Context) -> No
     if missing:
         raise InvalidIrError(f"nominals {sorted(n.value for n in missing)!r} lack facts")
     for template in program.descriptor_templates.values():
-        if set(param_indices(template.term)) != set(range(template.arity)) or isinstance(
-            template.display, ParamTerm
-        ):
+        indices = set(param_indices(template.term)) | set(param_indices(template.display))
+        if indices != set(range(template.arity)) or isinstance(template.display, ParamTerm):
             raise InvalidIrError(
                 "a template does not number its parameters from 0, or is a bare parameter"
             )

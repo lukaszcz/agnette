@@ -14,10 +14,9 @@ turns the terms into operands.
   instance; of a trait member, which takes those of :func:`member_implied`; or of a trait,
   whose values hold them for its default bodies and arguments.
 - :class:`DecodableEv` is a type descriptor: the closed *type*, or a template over the type
-  variables it mentions, whose descriptors ``args`` supply (one per variable of
-  :func:`type_var_leaves`).
+  variables it mentions, whose descriptors or terms ``args`` supply, alias arguments included.
 - :class:`TermEv` is a type term, a template over the type variables of a type, whose terms
-  ``args`` supply (one per variable of :func:`type_var_leaves`); a type descriptor supplies
+  ``args`` supply, alias arguments included; a type descriptor supplies
   a term too.
 - :class:`DerivedEv` is the derived behaviour of a builtin trait with members, on a type
   no instance matches, composed from the evidence of its parts (a ``Show``'s: that of each
@@ -49,7 +48,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 from itertools import chain
 
@@ -200,7 +199,7 @@ class _TypedEv:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class DecodableEv(_TypedEv):
-    """A type's descriptor, composed from the descriptors *args* of its type-variable leaves."""
+    """A type's descriptor, composed from its type-variable leaves' evidence *args*."""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -665,7 +664,7 @@ def leaf_needs(request: Request, table: TypeTable, givens: Givens) -> tuple[Impl
     if isinstance(request, TermRequest):
         return tuple(
             ImpliedEv(TypeNeed.TERM, name)
-            for name in type_var_leaves(request.type)
+            for name in type_var_leaves(request.type, alias_args=True)
             if _decodable_given(name, table, givens) is None
         )
     goal, solved = request.goal, request.solved
@@ -673,6 +672,12 @@ def leaf_needs(request: Request, table: TypeTable, givens: Givens) -> tuple[Impl
         return ()
     typ = goal.type_args[0]
     kind = table.builtin_trait_kind(goal)
+    if kind is BuiltinTrait.DECODABLE:
+        return tuple(
+            ImpliedEv(TypeNeed.TERM, name)
+            for name in type_var_leaves(typ, alias_args=True)
+            if _decodable_given(name, table, givens) is None
+        )
     if kind is not None and kind.implied and isinstance(typ, TypeVarType):
         return (ImpliedEv(kind, typ.name),)
     return ()
@@ -745,7 +750,7 @@ class EvidenceBuilder:
 
         if isinstance(typ, TypeVarType) and not typ.aliases:
             return leaf(typ.name)
-        return TermEv(typ, tuple(leaf(name) for name in type_var_leaves(typ)))
+        return TermEv(typ, tuple(leaf(name) for name in type_var_leaves(typ, alias_args=True)))
 
     def term(self, goal: TraitType, solved: Solved, givens: Givens) -> EvidenceTerm | None:
         """Return the evidence for *goal*, solved as *solved* under *givens*; ``None`` if erased."""
@@ -769,7 +774,9 @@ class EvidenceBuilder:
     def _leaf(self, goal: TraitType, solved: Solved, givens: Givens) -> EvidenceTerm:
         if solved.given is not None:
             return GivenEv(solved.given.entry, solved.given.path)
-        if needs := leaf_needs(TraitRequest(goal, solved), self._table, givens):
+        if isinstance(goal.type_args[0], TypeVarType) and (
+            needs := leaf_needs(TraitRequest(goal, solved), self._table, givens)
+        ):
             return needs[0]
         typ = goal.type_args[0]
         kind = self._table.builtin_trait_kind(goal)
@@ -939,7 +946,7 @@ class _Group:
 
     def _descriptor(self, typ: Type, *, known: bool) -> GivenEv | DecodableEv | None:
         """The descriptor evidence of *typ*, or ``None`` where it is not ``Decodable``."""
-        if known and not free_type_vars(typ):
+        if known and not free_type_vars(typ, alias_args=True):
             return DecodableEv(typ)
         goal = self._table.builtin_trait(BuiltinTrait.DECODABLE, (typ,))
         solved = solve_goal(goal, self._table, self._givens)
@@ -1206,8 +1213,6 @@ def _decodable_evidence(
         return GivenEv(solved.given.entry, solved.given.path)
     typ = goal.type_args[0]
     leaves = []
-    for name in type_var_leaves(typ):
-        leaf = solve_goal(replace(goal, type_args=(TypeVarType(name),)), table, givens)
-        assert isinstance(leaf, Solved) and leaf.given is not None
-        leaves.append(GivenEv(leaf.given.entry, leaf.given.path))
+    for name in type_var_leaves(typ, alias_args=True):
+        leaves.append(_decodable_given(name, table, givens) or ImpliedEv(TypeNeed.TERM, name))
     return DecodableEv(typ, tuple(leaves))

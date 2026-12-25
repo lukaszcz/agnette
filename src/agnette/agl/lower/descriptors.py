@@ -181,6 +181,8 @@ class DescriptorRegistry:
         if cached is None:
             leaves: dict[str, int] = {}
             term = self._builder.term(target, leaves)
+            for name in sorted(free_type_vars(target, alias_args=True)):
+                leaves.setdefault(name, len(leaves))
             display = share_display(term, self._builder.display_term(target, leaves))
             key = descriptor_id(DescriptorKind.TEMPLATE, term, display)
             self._register(
@@ -224,7 +226,7 @@ class DescriptorRegistry:
         other type with variables composes its template from the evidence of each variable,
         in order of first occurrence (:class:`IrComposeDescriptor`).
         """
-        if not free_type_vars(target):
+        if not free_type_vars(target, alias_args=True):
             return IrTypeDescriptor(location=location, descriptor_id=self._closed_id(target))
         if isinstance(target, TypeVarType) and not target.aliases:
             return evidence[target]

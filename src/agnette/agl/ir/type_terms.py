@@ -321,8 +321,7 @@ class NominalWorld:
 class DescriptorTemplate:
     """The descriptor of a type with ``arity`` leaves, composed from their descriptors.
 
-    ``term`` numbers its parameters ``0..arity-1`` in order of first occurrence; ``display``
-    is its display term over the same parameters.
+    Parameters occur in the term or only in the display, numbered without gaps.
     """
 
     term: TypeTerm
@@ -330,8 +329,8 @@ class DescriptorTemplate:
 
     @property
     def arity(self) -> int:
-        """The number of distinct parameters of ``term``."""
-        return len(set(param_indices(self.term)))
+        """The number of distinct parameters of both terms."""
+        return len(set(param_indices(self.term)) | set(param_indices(self.display)))
 
 
 # ---------------------------------------------------------------------------
