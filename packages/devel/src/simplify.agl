@@ -181,9 +181,10 @@ def Report::print(self) -> unit =
     for cleanup in self.applied do
       print "- %{cleanup}"
   if not self.skipped.is-empty() =>
+    print "\n"
     print "Skipped:"
     for skipped in self.skipped do
-      print "- %{skipped.finding}: %{skipped.reason}"
+      print "- %{skipped.finding}\n  Reason: %{skipped.reason}"
 
 @command("devel simplify")
 @doc("""
