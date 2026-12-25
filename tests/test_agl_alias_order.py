@@ -9,7 +9,7 @@ import pytest
 from agnette.agl import PipelineDriver
 from agnette.agl.diagnostics import AglError
 from agnette.agl.modules.ids import ENTRY_ID
-from agnette.agl.syntax.nodes import LetDecl
+from agnette.agl.syntax.nodes import Block, FuncDef, LetDecl
 from tests._agl_helpers import check_agl_program, run_inline_code
 
 _DECLARATIONS = """
@@ -48,9 +48,7 @@ _PARAMETERS = (
 
 def _types(tmp_path: Path, definitions: str, body: str) -> str | None:
     """The type of the last ``let`` of *body*, or ``None`` if it is rejected."""
-    source = (
-        f"{_DECLARATIONS}{definitions}\ndef probe({_PARAMETERS}) -> unit =\n{body}  ()\n()\n"
-    )
+    source = f"{_DECLARATIONS}{definitions}\ndef probe({_PARAMETERS}) -> unit =\n{body}  ()\n()\n"
     try:
         checked = check_agl_program(tmp_path, {"entry": source})
     except AglError:
@@ -59,8 +57,9 @@ def _types(tmp_path: Path, definitions: str, body: str) -> str | None:
     probe = next(
         item
         for item in module.resolved.program.body.items
-        if getattr(item, "name", None) == "probe"
+        if isinstance(item, FuncDef) and item.name == "probe"
     )
+    assert isinstance(probe.body, Block)
     let = [item for item in probe.body.items if isinstance(item, LetDecl)][-1]
     return repr(module.node_types[let.value.node_id])
 
