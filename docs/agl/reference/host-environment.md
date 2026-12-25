@@ -382,7 +382,7 @@ A command line completes the value of a parameter or engine setting with the
 [derived candidates](traits.md#complete) of its type, after `--x`, `--x=` and a short
 spelling, and in a positional slot; an instance's candidates replace the derived ones. Standard
 library instances are documented in their source modules; see also the
-[command reference](../../commands/agl.md#completion).
+[command reference](../../commands/agl.md#flag-forms).
 
 Where the candidates of a parameter's type come from an instance, its `completions` function
 runs while the command line is completed, loading only the companions of the instance's module

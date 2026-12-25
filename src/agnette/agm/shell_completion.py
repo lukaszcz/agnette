@@ -305,16 +305,6 @@ class SafeBashComplete(BashComplete):
             return text
 
         items = _word_completions(self, args, incomplete)
-        prefix = _attached_prefix(incomplete)
-        # Bash appends a blank to a candidate. A lone directory after ``--flag=`` is left
-        # to its own filename completion, which appends none, if it replaces the value alone.
-        if (
-            prefix
-            and kept.startswith(prefix)
-            and len(items) == 1
-            and _is_directory(items[0].value[len(prefix) :])
-        ):
-            return ""
         return "\n".join(inserted(item.value) for item in items if item.value.startswith(kept))
 
 

@@ -340,17 +340,17 @@ def test_bash_completion_uses_byte_cursor_before_later_arguments(
     assert complete("bash", variables) == "éclair"
 
 
-def test_bash_leaves_a_home_prefix_bare_and_an_attached_directory_to_the_shell(
+def test_bash_offers_attached_directories_and_leaves_a_home_prefix_bare(
     complete: Complete, tmp_path: Path
 ) -> None:
     (Path.home() / "logs").mkdir(parents=True, exist_ok=True)
     (tmp_path / "data").mkdir()
 
     assert complete("bash", _bash("agm", "config", "cp", "~/lo")) == "~/logs/"
-    assert complete("bash", _bash("agm", "exec", "--trace-file", "=", "~/lo")) == ""
-    assert complete("bash", _bash("agm", "exec", "--trace-file", "=", "da")) == ""
+    assert complete("bash", _bash("agm", "exec", "--trace-file", "=", "~/lo")) == "~/logs/"
+    assert complete("bash", _bash("agm", "exec", "--trace-file", "=", "da")) == "data/"
     assert complete("bash", _bash("agm", "exec", "--trace-file", "da")) == "data/"
-    assert complete("bash", _bash("agm", "exec", "--trace-file", "=", '"da')) == ""
+    assert complete("bash", _bash("agm", "exec", "--trace-file", "=", '"da')) == "data/"
     # Bash replaces the whole word here, so its own completion would not apply.
     for word in ('"--trace-file=da', "--trace-file=da"):
         assert complete("bash", _bash("agm", "exec", word)).endswith("data/")
