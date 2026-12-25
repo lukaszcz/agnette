@@ -45,5 +45,4 @@ program def main() -> unit =
   print(try-cast::[array[Broken], int]([Broken(1)]))
   try print(cast-to::[array[Broken], text]([Broken(1)]))
   catch Abort as e => print("cast: " ++ e.message)
-  try print(try-cast::[array[Broken], text]([Broken(1)]))
-  catch Abort as e => print("test: " ++ e.message)
+  print(try-cast::[array[Broken], text]([Broken(1)]))

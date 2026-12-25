@@ -3,7 +3,7 @@
     {
       "name": "generic_casts_render_by_the_source_show",
       "expect": {
-        "stdout": "[\"21 C\"]\n{\"a\": [\"#7\"]}\n7\n[\"21 C\"]\n{\"a\": [\"#7\"]}\n7\n[\"#7\"]\n[\"21 C\"]\n{\"a\": [\"#7\"]}\n<array[Broken]>\nOption::None\nOption::None\ncast: no rendering\ntest: no rendering\n"
+        "stdout": "[\"21 C\"]\n{\"a\": [\"#7\"]}\n7\n[\"21 C\"]\n{\"a\": [\"#7\"]}\n7\n[\"#7\"]\n[\"21 C\"]\n{\"a\": [\"#7\"]}\n<array[Broken]>\nOption::None\nOption::None\ncast: no rendering\nOption::None\n"
       }
     }
   ]

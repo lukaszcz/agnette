@@ -51,15 +51,12 @@ program def main() -> unit =
   # A `Show` that raises leaves the type's name, and is not run for a test.
   failing::[Mute, int](Mute(1))
   print(render(tested::[Mute, int](Mute(1))))
-  # Converting to `text` runs it, so what it raises passes through.
+  # A cast to `text` runs Show; an optional cast reports its failure.
   try
     let _ = convert::[Mute, text](Mute(1))
     print("no failure")
   catch Abort as e => print(e.message)
-  try
-    let _ = tested::[Mute, text](Mute(1))
-    print("no failure")
-  catch Abort as e => print(e.message)
+  print(tested::[Mute, text](Mute(1)))
   # A cyclic value cannot be rendered into the error.
   failing::[Link, int](link)
   try
