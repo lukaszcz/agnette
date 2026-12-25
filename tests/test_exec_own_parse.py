@@ -938,6 +938,8 @@ def test_nested_paths_are_resolved_like_top_level_paths(
         ("array[Tags]", "", ["--p", '["a b"]'], '[["own", "a b"]]'),
         ("array[Tags]", 'p = [["kept"]]', [], '[["kept"]]'),
         ("array[Tags]", 'p = ["refused"]', [], '["refused"]'),
+        ("array[Tags]", 'p = ["7"]', [], '["7"]'),
+        ("Whole", 'p = "7"', [], 'Option::Some(value = "7")'),
     ],
 )
 def test_a_nested_json_alias_reads_strings_in_its_own_notation(
@@ -954,8 +956,11 @@ def test_a_nested_json_alias_reads_strings_in_its_own_notation(
         "type Tags = json\n\n"
         "instance Parse[Tags]\n"
         "  def parse(source, origin) =\n"
-        '    if source == "refused" => raise Abort(message = "not this")\n'
+        '    if source == "refused" or source == "7" => raise Abort(message = "not this")\n'
         '    else => ["own", source]\n\n'
+        "type Whole = Option[Tags]\n"
+        "instance Parse[Whole]\n"
+        '  def parse(source, origin) = raise Abort(message = "not whole")\n'
         f"program def main(@arg-named p: {type_}) = print(render(p, pretty = false))\n"
     )
 

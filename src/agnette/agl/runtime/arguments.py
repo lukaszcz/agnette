@@ -323,7 +323,11 @@ def decode_param_value(
             if not whole or schema is None:
                 raise
             try:
-                return decode(raw if encoded is None else OptionSome(encoded), payload_text=text)
+                return decode(
+                    raw if encoded is None else OptionSome(encoded),
+                    payload_text=text,
+                    payload_derived_text=encoded,
+                )
             except ValueError as derived:
                 raise ValueError(f"{exc}; {derived}") from derived
         if not reader.wraps:
@@ -342,6 +346,7 @@ def _decode_data(
     default_resolver: "DefaultResolver | None",
     trusted: bool,
     payload_text: str | None = None,
+    payload_derived_text: str | None = None,
 ) -> "Value":
     """Decode *raw* against *decoder*'s decode plan (see :func:`decode_param_value`)."""
     from agnette.agl.runtime.accepted_values import record_accepted, was_accepted
@@ -399,7 +404,7 @@ def _decode_data(
                 else None
             )
             if marked is not None:
-                inner_obj = marked.slot.read(marked.text)
+                inner_obj = marked.slot.read(marked.text, payload_derived_text)
                 if isinstance(inner_obj, RefusedText):
                     assert cursor is not None
                     inner_obj = host_param_text_to_json(
