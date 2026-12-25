@@ -2850,12 +2850,16 @@ class _Checker:
         region = self._active_region()
         region.builtin_defaults.append((variable, default, span, subject))
 
+    def _check_flowing(self, expr: Expr, expected: Type | None) -> Type:
+        """Check *expr* within the open region: its type, linked to what its parts gave."""
+        typ = self._infer_expr(expr, expected=expected)
+        self._record_node_type(expr.node_id, typ)
+        return typ
+
     def _check_expr(self, expr: Expr, *, expected: Type | None) -> Type:
         """Infer/check an expression, finalizing its owning inference region."""
         if self._inference_region is not None:
-            typ = self._infer_expr(expr, expected=expected)
-            self._record_node_type(expr.node_id, typ)
-            return self._inference_region.engine.positions(typ)
+            return self._inference_region.engine.positions(self._check_flowing(expr, expected))
 
         region = _InferenceRegion(
             self._candidate.session.engine
@@ -3854,9 +3858,11 @@ class _Checker:
                 ):
                     hint = solved
         if widens_to is None:
-            argument_type = self._check_expr(arg_expr, expected=hint)
-        if flexible:
-            argument_type = self._flowing(arg_expr, argument_type)
+            argument_type = (
+                self._check_flowing(arg_expr, hint)
+                if flexible
+                else self._check_expr(arg_expr, expected=hint)
+            )
         if flexible or contains_inference_var(argument_type):
             engine = self._active_inference_engine()
             if role is ConstraintRole.CONSTRUCTOR_FIELD and engine.candidate:
@@ -7843,7 +7849,7 @@ class _Checker:
         self, elements: Sequence[Expr], *, kind: str, parts: str, span: SourceSpan, node_id: int
     ) -> Type:
         """Find the common type of a *kind* literal's *parts* without coercing flexibles."""
-        types = [self._flowing(e, self._check_expr(e, expected=None)) for e in elements]
+        types = [self._check_flowing(e, None) for e in elements]
         engine = self._active_inference_engine()
         if all(isinstance(engine.zonk(typ), BottomType) for typ in types):
             # No element carries a type, so it must be annotated.
