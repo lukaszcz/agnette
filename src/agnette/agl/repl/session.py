@@ -2217,7 +2217,15 @@ class ReplSession:
 
         It uses the session's real host: rendering here is like the echo of an entry.
         """
-        return self._entry_pipeline.interpreter(program, self._runtime.host_environment())
+        from agnette.agl.ir.static_keys import split_host_param_values
+
+        param_seeds, function_param_seeds = split_host_param_values(self._param_seed_values)
+        return self._entry_pipeline.interpreter(
+            program,
+            self._runtime.host_environment(),
+            param_seeds=param_seeds,
+            function_param_seeds=function_param_seeds,
+        )
 
     def bindings(self) -> list[tuple[str, "Type", "Value"]]:
         """Return promoted user bindings as (name, declared type, current value).

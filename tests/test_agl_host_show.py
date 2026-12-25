@@ -7,6 +7,7 @@ import io
 import json
 import signal
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -16,17 +17,26 @@ from agnette.agl.eval.showing import ShowRenderer
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.nodes import IrExpr
 from agnette.agl.ir.show_plans import ShowPlan
+from agnette.agl.ir.static_keys import HostParamKey
 from agnette.agl.pipeline import RunError, RunResult
 from agnette.agl.repl import ReplSession
 from agnette.agl.repl.loop import run_repl_loop
 from agnette.agl.repl.meta import MetaContext, dispatch_meta
 from agnette.agl.repl.render import render_entry_result
 from agnette.agl.runtime.processes import ProcessHost
+from agnette.agl.runtime.types import HostParamInfo
 from agnette.agl.semantics.values import ShowPosition
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.commands import exec as exec_command
+from agnette.core.origin import HostValue
 from agnette.core.process import terminating_signals_exit
-from tests._agl_helpers import agl_roots, prepare_inline_code, run_inline_code
+from tests._agl_helpers import (
+    agl_roots,
+    declared_value,
+    prepare_inline_code,
+    repl_session_with_root,
+    run_inline_code,
+)
 from tests._agl_testing_helpers import run_the_test
 from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
@@ -70,6 +80,28 @@ def _report(source: str) -> str:
 
 def _raise(declarations: str, exception: str) -> str:
     return f"{declarations}\nprogram def main() -> unit =\n  raise {exception}\n"
+
+
+def test_repl_meta_rendering_uses_configured_function_parameters(tmp_path: Path) -> None:
+    (tmp_path / "tags.agl").write_text("""\
+record Tag
+  value: int
+
+def prefix(@param n: int = 1) -> text = "%{n}"
+instance Show[Tag]
+  def show(self) = prefix() ++ ":%{self.value}"
+""")
+
+    def resolve(
+        params: tuple[HostParamInfo, ...], _loaded: tuple[HostParamInfo, ...]
+    ) -> Mapping[HostParamKey, HostValue]:
+        return {param.key: declared_value(7) for param in params}
+
+    session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+    assert session.eval_entry("import tags").ok
+    assert _echo(session, "let tag = tags::Tag(3)") == "tag : tags::Tag = 7:3"
+    assert "7:3" in _meta(session, ":bindings")
+    assert "7:3" in _meta(session, ":info tag")
 
 
 def test_failed_cast_show_cannot_exit_successfully() -> None:
