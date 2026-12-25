@@ -852,6 +852,31 @@ def _exec_until_signalled(workdir: Path, number: int) -> list[object]:
     return [status, stderr.getvalue()]
 
 
+def _cast_until_signalled(workdir: Path, number: int) -> object:
+    _write_signalling_module(workdir)
+    program = workdir / "main.agl"
+    program.write_text(
+        "import stops\n\n"
+        "type issue = decimal\n"
+        "instance Show[issue]\n"
+        f"  def show(self) = stops::stop({number})\n\n"
+        "program def main() -> unit =\n"
+        "  let bad: issue = 1.5\n"
+        "  let n = bad as int\n"
+    )
+    try:
+        exec_command.run(ExecArgs(file=str(program), code=None, argument_tokens=["--no-trace"]))
+    except SystemExit as exit_request:
+        return exit_request.code
+    return 0
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_termination_during_failed_cast_rendering_ends_the_run(tmp_path: Path, number: int) -> None:
+    run = run_callable(_cast_until_signalled, tmp_path, {"number": int(number)})
+    assert run.value == 128 + number
+
+
 @pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
 def test_a_termination_during_a_show_ends_the_run_after_its_report(
     tmp_path: Path, number: int
