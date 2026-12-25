@@ -177,13 +177,27 @@ def _match(
                 runs = list(_runs(pattern.aliases, actual.aliases))
                 if not runs:
                     return None
-                for depth, arguments in runs[:-1]:
-                    trial = dict(bindings)
-                    if meet(trial, pattern.name, actual, depth):
+                if len(runs) > 1:
+                    best: dict[str, Type] | None = None
+                    best_head: tuple[Type, ...] = ()
+                    for depth, arguments in runs:
+                        trial = dict(bindings)
+                        if not meet(trial, pattern.name, actual, depth):
+                            continue
                         rest = [*pending, *reversed(arguments)]
-                        if (found := solve(rest, trial, seen.copy())) is not None:
-                            return found
-                depth, pairs = runs[-1]
+                        found = solve(rest, trial, seen.copy())
+                        if found is None:
+                            continue
+                        instantiated = tuple(substitute(part, found) for part in patterns)
+                        if best is None or (
+                            all(map(expands_to, instantiated, best_head))
+                            and not all(map(expands_to, best_head, instantiated))
+                        ):
+                            best, best_head = found, instantiated
+                        if all(map(expands_to, instantiated, actuals)):
+                            break
+                    return best
+                depth, pairs = runs[0]
                 if not meet(bindings, pattern.name, actual, depth):
                     return None
             else:

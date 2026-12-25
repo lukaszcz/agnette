@@ -362,6 +362,20 @@ class TestAliasHeads:
         assert aliased is not None and same_identity(aliased["A"], name)
         assert mixed is not None and same_identity(mixed["A"], IntType())
 
+    def test_matching_prefers_the_least_expanded_instantiated_head(self) -> None:
+        def k(first: Type, second: Type) -> Type:
+            return with_aliases(first, (_ref("Id", first, second), *first.aliases))
+
+        x, y = TypeVarType("X"), TypeVarType("Y")
+        r = _named("Name", TextType())
+        outer = _named("Other", TextType())
+        head = TraitType("Tr", (k(x, y), x, y))
+        goal = TraitType("Tr", (k(k(TextType(), r), outer), TextType(), r))
+
+        bindings = match_head(head, ("X", "Y"), goal)
+        assert bindings is not None
+        assert same_identity(bindings["Y"], r)
+
     def test_a_repeated_variable_takes_one_structure(self) -> None:
         head = _head(DictType(A, A))
 
