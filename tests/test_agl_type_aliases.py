@@ -375,6 +375,16 @@ def test_join_does_not_depend_on_order(types: tuple[Type, Type, Type]) -> None:
     assert all(same_identity(results[0], other) for other in results)
 
 
+def test_join_drops_alias_with_invariant_trait_arguments() -> None:
+    left = _tagged(TraitType("Tr", (P,)))
+    right = _tagged(TraitType("Tr", (R,)))
+    joined = join_aliases(left, right)
+
+    assert same_identity(joined, TEXT)
+    assert convertible(left, joined)
+    assert convertible(right, joined)
+
+
 def test_identity_requires_structural_equality() -> None:
     other = _aliased(IntType(), PATH)
 

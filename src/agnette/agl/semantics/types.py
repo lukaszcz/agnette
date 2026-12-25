@@ -1260,7 +1260,14 @@ class _Joiner:
             for x, y in matching_alias_refs(a.aliases, b.aliases):
                 if not all(map(self._same_structure, x.type_args, y.type_args)):
                     break
-                common.append(replace(x, type_args=tuple(map(self, x.type_args, y.type_args))))
+                args = tuple(map(self, x.type_args, y.type_args))
+                if not all(
+                    convertible(original, joined)
+                    for originals in (x.type_args, y.type_args)
+                    for original, joined in zip(originals, args)
+                ):
+                    break
+                common.append(replace(x, type_args=args))
             known = with_aliases(replace_type_children(a, children), tuple(reversed(common)))
             self._joined[id(a), id(b)] = known
         return known
