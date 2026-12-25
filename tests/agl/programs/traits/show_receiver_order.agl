@@ -1,0 +1,12 @@
+var changed = false
+
+def make-show() -> Show[int] =
+  if changed => Show(show = fn(x: int) => "later")
+  else => Show(show = fn(x: int) => "first")
+
+def argument() -> int =
+  changed := true
+  1
+
+program def main() -> unit =
+  print(make-show().show(argument()))

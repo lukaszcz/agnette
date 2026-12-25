@@ -989,16 +989,23 @@ class IrInterpreter:
         quote_strings: bool = False,
     ) -> str:
         """Render a value by *evidence*; a cycle raises ``AglCyclicValue``."""
+        selected = None if evidence is None else cast(TraitValue, self._eval(evidence))
+        return self._render_selected(value, selected, location, pretty, quote_strings)
+
+    def _render_selected(
+        self,
+        value: Value,
+        evidence: TraitValue | None,
+        location: Location | None,
+        pretty: bool,
+        quote_strings: bool,
+    ) -> str:
         if evidence is None and self._program.exception_shows is None:
             return render_value(
                 value, self._descriptors, pretty=pretty, quote_strings=quote_strings
             )
         return self._show_renderer().render(
-            value,
-            None if evidence is None else cast(TraitValue, self._eval(evidence)),
-            location,
-            pretty=pretty,
-            quote_strings=quote_strings,
+            value, evidence, location, pretty=pretty, quote_strings=quote_strings
         )
 
     def _show_renderer(self) -> ShowRenderer:
@@ -2771,6 +2778,11 @@ class IrInterpreter:
                     quote_strings=quote_strings_expr,
                     evidence=evidence_expr,
                 ):
+                    evidence = (
+                        None
+                        if evidence_expr is None
+                        else cast(TraitValue, self._eval(evidence_expr))
+                    )
                     pretty = (
                         cast(BoolValue, self._eval(pretty_expr)).value
                         if pretty_expr is not None
@@ -2781,15 +2793,14 @@ class IrInterpreter:
                         if quote_strings_expr is not None
                         else True
                     )
-                    return TextValue(
-                        self._render_or_raise(
-                            self._eval(val_expr),
-                            evidence_expr,
-                            node.location,
-                            pretty=pretty,
-                            quote_strings=quote_strings,
+                    value = self._eval(val_expr)
+                    try:
+                        rendered = self._render_selected(
+                            value, evidence, node.location, pretty, quote_strings
                         )
-                    )
+                    except AglCyclicValue:
+                        raise self._cyclic_failure()
+                    return TextValue(rendered)
 
                 case IrCompletions(evidence=evidence_expr, prefix=prefix_expr):
                     complete = cast(TraitValue, self._eval(evidence_expr))

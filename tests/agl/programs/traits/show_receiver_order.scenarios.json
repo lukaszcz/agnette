@@ -1,0 +1,8 @@
+{
+  "scenarios": [
+    {
+      "name": "receiver_precedes_argument",
+      "expect": {"stdout": "first\n"}
+    }
+  ]
+}
