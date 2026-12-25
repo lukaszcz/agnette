@@ -8,11 +8,16 @@ from pathlib import Path, PurePath
 from agl import AglException, array, nominals, option_none, option_some
 
 from agnette.agl.runtime.host_text import scalar_host_text
-from agnette.core.path import anchor_path, expand_home
+from agnette.core.path import anchor_path, expand_home, path_candidates
 from agnette.util.text import quoted
 
 EncodingError = nominals.std.errors.EncodingError
 RangeError = nominals.std.errors.RangeError
+
+
+def candidates(prefix: str) -> object:
+    """Return the filesystem entries completing the path *prefix*."""
+    return array(path_candidates(prefix))
 
 
 def join(parts: list[str]) -> str:
@@ -118,6 +123,7 @@ __all__ = [
     "absolute",
     "anchor",
     "basename",
+    "candidates",
     "common_prefix",
     "dirname",
     "expand_user",

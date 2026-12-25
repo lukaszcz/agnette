@@ -33,6 +33,7 @@ import std/path::path
 import std/text::{++}
 import std/text::join
 import std/time::time
+import std/value::Complete
 
 @doc("Any revision: branch, tag, hash, `HEAD~2`, `stash@{0}`, `FETCH_HEAD`.")
 type ref = text
@@ -881,7 +882,31 @@ scope GitInternals
                   operands: array[text]) -> unit =
     let args = ["config", config-level(level)].concat(flags).concat(["--end-of-options"])
     let _ = run(repo, args.concat(operands))
+
+  @doc("""
+    `HEAD`, then the local branches, remote-tracking branches and tags of the repository of
+    `repo`, each in its short unambiguous form; empty if git cannot list them.
+  """)
+  def ref-names(repo: path) -> array[ref] =
+    # The symbolic `origin/HEAD`, which git shortens to `origin`, gives an empty line.
+    let format = "%(if:equals=refs/remotes)%(refname:rstrip=-2)" ++
+      "%(then)%(if)%(symref)%(then)%(else)%(refname:short)%(end)" ++
+      "%(else)%(refname:short)%(end)"
+    let args = ["-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--format=%{format}",
+                "refs/heads", "refs/remotes", "refs/tags"]
+    let res = attempt(repo, args)
+    if res.exit-code == 0 =>
+      ["HEAD"].concat(res.stdout.lines().select(fn(name: text) => name != ""))
+    else =>
+      []
 end GitInternals
+
+@doc("""
+  Complete a ref of the repository of the working directory: `HEAD`, a local branch, a
+  remote-tracking branch or a tag. Nothing outside a repository or without git.
+""")
+instance Complete[ref]
+  def completions(prefix) = GitInternals::ref-names(".")
 
 @doc("""
   Check if `repo` is inside a work tree.

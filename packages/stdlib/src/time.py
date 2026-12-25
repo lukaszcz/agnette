@@ -7,10 +7,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import NoReturn
 
-from agl import AglException, nominals
+from agl import AglException, array, nominals
 
 from agnette.agl.runtime.boundary import raise_parse_error
-from agnette.core.parse import InvalidTimeoutError
+from agnette.core.parse import InvalidTimeoutError, duration_candidates
 from agnette.core.parse import read_duration as _read_duration
 
 TimeParseError = nominals.std.time.TimeParseError
@@ -47,6 +47,11 @@ def _datetime_from_epoch(epoch: Decimal) -> datetime:
     except OverflowError:
         message = f"Epoch {epoch} is outside the representable date range"
         raise AglException(RangeError(message=message)) from None
+
+
+def candidates(prefix: str) -> object:
+    """Return the completions of the duration *prefix*."""
+    return array(duration_candidates(prefix))
 
 
 def read_duration(source: str) -> Decimal:
@@ -116,6 +121,7 @@ __all__ = [
     "now_iso",
     "parse",
     "parse_iso",
+    "candidates",
     "read_duration",
     "sleep",
 ]

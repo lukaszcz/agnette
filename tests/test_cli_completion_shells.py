@@ -29,7 +29,11 @@ enum Mode
   | alpha
   | alps
 
-program def main(@arg-named mode: Mode = Mode::alpha, @arg-named out: path = "o") -> unit = ()
+program def main(
+  @arg-named mode: Mode = Mode::alpha,
+  @arg-named out: path = "o",
+  @arg-named maybe: Option[path] = None,
+) -> unit = ()
 """
 
 
@@ -151,6 +155,10 @@ def test_hostile_candidates_and_help_of_a_program_are_only_text(
         ("agm exec --warning=tab-indentation=al", "agm exec --warning=tab-indentation=allow "),
         ("agm exec p.agl --out=su", "agm exec p.agl --out=subdir/"),
         ("agm exec p.agl --out=~/ho", "agm exec p.agl --out=~/homedir/"),
+        ("agm exec p.agl --out su", "agm exec p.agl --out subdir/ "),
+        ("agm exec p.agl --maybe=su", "agm exec p.agl --maybe=subdir/"),
+        ("agm exec p.agl --maybe su", "agm exec p.agl --maybe subdir/ "),
+        ("agm exec p.agl --maybe=subdir/in", "agm exec p.agl --maybe=subdir/inner/"),
         ("agm config cp ~/ho", "agm config cp ~/homedir/ "),
         ("agm config cp su", "agm config cp subdir/ "),
         ("agm config cp x", "agm config cp x:y=z "),
@@ -161,7 +169,7 @@ def test_completes_the_word_at_the_cursor(
 ) -> None:
     (work / "p.agl").write_text(_PROGRAM, encoding="utf-8")
     (work / "x:y=z").touch()
-    (work / "subdir").mkdir()
+    (work / "subdir" / "inner").mkdir(parents=True)
     (Path(env["HOME"]) / "homedir").mkdir()
 
     with CompletionShell(name, tmp_path, work, env) as shell:

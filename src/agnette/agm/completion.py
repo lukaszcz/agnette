@@ -690,8 +690,8 @@ def _value_candidates(
 ) -> list[str]:
     """Complete *incomplete* as a value of *param*.
 
-    By its custom ``Complete`` through *instances*, else paths, setting durations or the
-    candidates of its type.
+    By its custom ``Complete`` through *instances*, else, for an engine setting, paths or
+    durations, else the candidates of its type.
     """
     from agnette.agl.runtime.types import HostParamInfo, HostParamKind
     from agnette.agl.semantics.types import is_duration_type, is_path_type
@@ -701,11 +701,12 @@ def _value_candidates(
         found = instances(param.completion_key, incomplete)
         unique = {candidate: candidate for candidate in found}
         return list(matching_candidates(tuple(unique), incomplete))
-    if is_path_type(param.type):
-        return path_candidates(incomplete)
-    setting = isinstance(param, HostParamInfo) and param.kind is HostParamKind.ENGINE
-    if setting and is_duration_type(param.type):
-        return duration_candidates(incomplete)
+    # Engine settings have no program to run their types' instances in.
+    if isinstance(param, HostParamInfo) and param.kind is HostParamKind.ENGINE:
+        if is_path_type(param.type):
+            return path_candidates(incomplete)
+        if is_duration_type(param.type):
+            return duration_candidates(incomplete)
     return list(matching_candidates(param.candidates, incomplete))
 
 

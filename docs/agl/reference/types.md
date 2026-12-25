@@ -991,7 +991,9 @@ prelude forwards:
 
 Each is its target, so `Box[path]` and `Box[text]` are one type.
 `std/time` declares `Parse[duration]`, so reading a `duration` from text also
-takes a number with unit `s`, `m` or `h`, such as `30s`.
+takes a number with unit `s`, `m` or `h`, such as `30s`. Both aliases have their own
+[`Complete`](traits.md#complete) instances
+([standard candidates](host-environment.md#completion)).
 
 - **Declaration.** Where no declaration of one is visible, as under
   `--no-stdlib`, its name still denotes its target, while a visible declaration

@@ -20,14 +20,14 @@ from typer._completion_shared import get_completion_script
 from typer.main import get_command
 
 from agnette.agm.cli_dispatch import RegisteredCommandGroup
+from tests._completion_helpers import AGM_WITH_AN_AMPLE_LIMIT
 
 SHELLS = tuple(
     pytest.param(name, marks=pytest.mark.skipif(shutil.which(name) is None, reason=f"no {name}"))
     for name in ("bash", "zsh")
 )
 
-# The body of an ``agm`` executable: AgM itself, or a program offering given candidates.
-_AGM = "from agnette.agm.main import main\nmain()\n"
+# The body of an ``agm`` executable offering given candidates, in place of AgM itself.
 OFFERING_AGM = "from tests._shell_completion_helpers import offering_main\noffering_main()\n"
 _ITEMS_VARIABLE = "COMPLETION_TEST_ITEMS"
 
@@ -85,7 +85,12 @@ class CompletionShell:
     """
 
     def __init__(
-        self, shell: str, root: Path, cwd: Path, env: Mapping[str, str], program: str = _AGM
+        self,
+        shell: str,
+        root: Path,
+        cwd: Path,
+        env: Mapping[str, str],
+        program: str = AGM_WITH_AN_AMPLE_LIMIT,
     ) -> None:
         self.shell = shell
         self.cwd = cwd

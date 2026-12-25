@@ -1,8 +1,7 @@
 import std/option::Option
-import std/value::{Parse, ParseOrigin}
+import std/value::{Complete, Parse, ParseOrigin}
 
-# A filesystem location: an alias of `text` with its own `Parse`; program
-# parameters annotated with it complete as filesystem paths.
+# A filesystem location: an alias of `text` with its own `Parse` and `Complete`.
 builtin type path = text
 
 # Text from a configuration file belongs to its directory; text a program holds
@@ -13,6 +12,21 @@ instance Parse[path]
       | ParseOrigin::Config(dir) => AnchorInternals::raw-anchor(source, dir)
       | ParseOrigin::Program => source
       | _ => expand-user(source)
+
+@doc("""
+  Complete a path with the filesystem entries of its directory part, spelled as typed.
+
+  Directories end in `/`, `~/` lists the home directory, and names starting with `.` appear
+  only once a `.` is typed. A directory that is missing or unreadable offers nothing.
+""")
+instance Complete[path]
+  def completions(prefix) = CompletionInternals::raw-candidates(prefix)
+
+scope CompletionInternals
+  @extern-name("candidates")
+  @doc("The completions of the path `prefix`, as `Complete[path]` offers them.")
+  extern def raw-candidates(prefix: text) -> array[text]
+end CompletionInternals
 
 scope AnchorInternals
   @extern-name("anchor")

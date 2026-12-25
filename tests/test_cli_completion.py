@@ -19,6 +19,7 @@ import agnette.vcs.git as git_helpers
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
+from tests._completion_helpers import values_here
 from tests._exec_helpers import use_home
 from tests._fs_helpers import make_undecodable_file
 from tests._git_helpers import git_run, init_repo
@@ -225,13 +226,13 @@ class TestExecPathParameterCompletion:
 
     @pytest.mark.parametrize("flag", ["--out", "-o", "--journal", "--extra"])
     def test_a_path_option_value_completes_paths(self, program: Path, flag: str) -> None:
-        values = _completion_values(["exec", str(program), flag], f"{program.parent}/d")
+        values = values_here(["exec", str(program), flag], f"{program.parent}/d")
 
         assert f"{program.parent}/data.txt" in values
         assert f"{program.parent}/docs/" in values
 
     def test_an_attached_path_option_value_completes_paths(self, program: Path) -> None:
-        values = _completion_values(["exec", str(program)], f"--out={program.parent}/da")
+        values = values_here(["exec", str(program)], f"--out={program.parent}/da")
 
         assert values == [f"{program.parent}/data.txt"]
 
@@ -247,9 +248,7 @@ class TestExecPathParameterCompletion:
         )
         (tmp_path / "data.txt").write_text("", encoding="utf-8")
 
-        values = _completion_values(
-            ["exec", "-I", str(modules), str(source), flag], f"{tmp_path}/da"
-        )
+        values = values_here(["exec", "-I", str(modules), str(source), flag], f"{tmp_path}/da")
 
         assert values == [f"{tmp_path}/data.txt"]
 
@@ -264,23 +263,21 @@ class TestExecPathParameterCompletion:
         )
         (tmp_path / "data.txt").write_text("", encoding="utf-8")
 
-        values = _completion_values(
-            ["exec", "-I", str(modules), str(source)], f"--out={tmp_path}/da"
-        )
+        values = values_here(["exec", "-I", str(modules), str(source)], f"--out={tmp_path}/da")
 
         assert values == [f"{tmp_path}/data.txt"]
 
     def test_a_non_path_option_value_offers_nothing(self, program: Path) -> None:
-        assert _completion_values(["exec", str(program), "--name"], f"{program.parent}/d") == []
+        assert values_here(["exec", str(program), "--name"], f"{program.parent}/d") == []
 
     def test_a_path_positional_slot_completes_paths(self, program: Path) -> None:
-        values = _completion_values(["exec", str(program), "--out", "o.txt"], f"{program.parent}/d")
+        values = values_here(["exec", str(program), "--out", "o.txt"], f"{program.parent}/d")
 
         assert f"{program.parent}/data.txt" in values
         assert f"{program.parent}/docs/" in values
 
     def test_a_non_path_positional_slot_offers_nothing(self, program: Path) -> None:
-        assert _completion_values(["exec", str(program), "a.txt"], f"{program.parent}/d") == []
+        assert values_here(["exec", str(program), "a.txt"], f"{program.parent}/d") == []
 
     def test_an_unselected_program_offers_nothing(self, program: Path) -> None:
         program.write_text(
@@ -288,10 +285,10 @@ class TestExecPathParameterCompletion:
             encoding="utf-8",
         )
 
-        assert _completion_values(["exec", str(program)], f"{program.parent}/d") == []
+        assert values_here(["exec", str(program)], f"{program.parent}/d") == []
 
     def test_the_file_slot_still_completes_agl_sources(self, program: Path) -> None:
-        values = _completion_values(["exec"], f"{program.parent}/")
+        values = values_here(["exec"], f"{program.parent}/")
 
         assert str(program) in values
         assert f"{program.parent}/docs/" in values
@@ -381,17 +378,17 @@ def test_registered_command_completes_path_parameter_values(
     (files / "data.txt").write_text("", encoding="utf-8")
     expected = f"{files}/data.txt"
 
-    assert expected in _completion_values(["tools", "lint", "--out"], f"{files}/d")
-    assert expected in _completion_values(["tools", "lint", "-o"], f"{files}/d")
-    assert _completion_values(["tools", "lint"], f"--journal={files}/d") == [expected]
-    assert expected in _completion_values(["tools", "lint"], f"{files}/d")
-    assert expected in _completion_values(
+    assert expected in values_here(["tools", "lint", "--out"], f"{files}/d")
+    assert expected in values_here(["tools", "lint", "-o"], f"{files}/d")
+    assert values_here(["tools", "lint"], f"--journal={files}/d") == [expected]
+    assert expected in values_here(["tools", "lint"], f"{files}/d")
+    assert expected in values_here(
         ["tools", "lint", "--trace-file", "trace.jsonl", "--no-trace"], f"{files}/d"
     )
-    assert _completion_values(["tools", "lint", "--name"], f"{files}/d") == []
-    assert _completion_values(["tools", "lint", "--timeout"], f"{files}/d") == []
-    assert _completion_values(["tools", "lint", "a.txt"], f"{files}/d") == []
-    assert _completion_values(["tools", "lint", "a.txt", "3"], f"{files}/d") == []
+    assert values_here(["tools", "lint", "--name"], f"{files}/d") == []
+    assert values_here(["tools", "lint", "--timeout"], f"{files}/d") == []
+    assert values_here(["tools", "lint", "a.txt"], f"{files}/d") == []
+    assert values_here(["tools", "lint", "a.txt", "3"], f"{files}/d") == []
     assert completion.registered_command_positional_completion(["nope"], "", _make_ctx()) == []
 
 

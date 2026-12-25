@@ -286,9 +286,13 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
   `@opt-env` ([Reading paths](../agl/reference/types.md#reading-paths)), as `--trace-file` does.
   Shell completion offers filesystem paths for its value (`--x <TAB>`, `-x <TAB>`,
   `--x=<TAB>`) and for its positional slot.
+- **`git::ref` and `duration` parameters.** Completion offers `HEAD` and the branches and tags of
+  the current repository, and a typed number with each unit (`5` gives `5s`, `5m`, `5h`)
+  ([standard candidates](../agl/reference/host-environment.md#completion)).
 - **Other values.** A `bool` completes `true` and `false`, an `enum` its members that need no
   arguments (a member's `@name` when present), `Option[T]` and `Optional[T]` what `T` does
-  (`Optional` also `default`), and any other type nothing. Candidates follow `--x`, `-x`, and
+  (`Optional` also `default`), and any other type without its own `Complete` instance nothing.
+  Candidates follow `--x`, `-x`, and
   `--x=`, and fill the positional slot.
 
 Completion works alike under `agm exec FILE`, a registered package command, and for engine

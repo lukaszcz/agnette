@@ -6,24 +6,23 @@ The completion forks, so each runs in a fresh single-threaded process.
 from __future__ import annotations
 
 import os
-import signal
 import subprocess
 import sys
-import time
-from collections.abc import Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 from typer._completion_classes import ZshComplete
 from typer.main import get_command
 
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from tests.agl.isolated_runner import run_callable
+from tests._completion_helpers import (
+    AGM_WITH_AN_AMPLE_LIMIT,
+    complete_branch,
+    lay_out,
+    shell_answers,
+)
 
-# No test but that of the limit comes near it, however loaded the machine.
-_AMPLE_LIMIT = 60.0
 # The limit of that test, counted from when the completion's processes run.
 _SHORT_LIMIT = 0.5
 
@@ -67,207 +66,9 @@ program def main(@arg-named branch: Branch = Branch("x")) -> unit = ()
 """
 
 
-def _complete_in_process(
-    workdir: Path,
-    *,
-    queries: list[tuple[list[str], str]],
-    limit: float,
-    environment: dict[str, str],
-    handshake: str | None,
-    terminated_in_cleanup: bool,
-    terminal: bool,
-) -> dict[str, Any]:
-    """Answer each of *queries* as the shell would; return the candidates and all output,
-    and the status of a termination that ended the queries.
-
-    A package in ``workdir/tools`` is installed first. With *handshake*, the limit counts from
-    when that file has been written; with *terminated_in_cleanup*, SIGTERM arrives while the
-    completion's processes are being killed; with *terminal*, the process has one, and what
-    was written to it is returned too.
-    """
-    from agnette.agm.cli import app
-    from tests._package_helpers import install_directory
-
-    _prepare(workdir, limit, environment)
-    if (workdir / "tools").is_dir():
-        home = Path(os.environ["HOME"])
-        install_directory(workdir / "tools", home=home, env=dict(os.environ))
-    if handshake is not None:
-        _count_the_limit_from(workdir / handshake, limit)
-    if terminated_in_cleanup:
-        _terminate_in_cleanup()
-    screen = _take_a_terminal() if terminal else None
-    with _Captured(workdir) as captured:
-        shell = ZshComplete(get_command(app), {}, "agm", "_AGM_COMPLETE")
-        status: object = None
-        values: list[list[str]] = []
-        try:
-            for args, incomplete in queries:
-                items = shell.get_completions(args, incomplete)
-                values.append([cast(str, item.value) for item in items])
-        except SystemExit as ended:
-            status = ended.code
-    return {
-        "status": status,
-        "values": values,
-        "output": captured.output,
-        "survivors": captured.survivors,
-        "terminal": "" if screen is None else _written(screen),
-    }
-
-
-def _prepare(workdir: Path, limit: float, environment: Mapping[str, str]) -> None:
-    import agnette.agl.completion
-
-    agnette.agl.completion.TIME_LIMIT = limit
-    os.environ.update(environment)
-    os.chdir(workdir)
-
-
-class _Captured:
-    """Collect all output of the block and, on leaving, the recorded processes still alive."""
-
-    def __init__(self, workdir: Path) -> None:
-        self._workdir = workdir
-        self._log = workdir / "output.log"
-        self.output = ""
-        self.survivors: list[int] = []
-
-    def __enter__(self) -> _Captured:
-        self._saved = os.dup(1), os.dup(2)
-        with self._log.open("wb") as sink:
-            os.dup2(sink.fileno(), 1)
-            os.dup2(sink.fileno(), 2)
-        return self
-
-    def __exit__(self, *exc_info: object) -> None:
-        self.survivors = [pid for pid in _recorded_pids(self._workdir) if _alive(pid)]
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os.dup2(self._saved[0], 1)
-        os.dup2(self._saved[1], 2)
-        for pid in _recorded_pids(self._workdir):
-            with suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
-        self.output = self._log.read_text(errors="replace")
-
-
-def _count_the_limit_from(marker: Path, limit: float) -> None:
-    """Wait for *marker* before the wait that the limit bounds, so machine speed cannot matter."""
-    from agnette.agl.runtime.processes import ProcessHost
-
-    settle = ProcessHost.settle_any
-
-    def settle_once_written(host: ProcessHost, ids: Any, deadline: float | None) -> Any:
-        given_up = time.monotonic() + _AMPLE_LIMIT
-        while time.monotonic() < given_up:
-            if marker.exists() and marker.read_text().endswith("\n"):
-                break
-            time.sleep(0.01)
-        return settle(host, ids, time.monotonic() + limit)
-
-    setattr(ProcessHost, "settle_any", settle_once_written)
-
-
-def _terminate_in_cleanup() -> None:
-    from agnette.core import process
-
-    listing = process._own_children
-
-    def terminated_once() -> list[int]:
-        process._own_children = listing
-        os.kill(os.getpid(), signal.SIGTERM)
-        return listing()
-
-    process._own_children = terminated_once
-
-
-def _take_a_terminal() -> int:
-    """Make a new terminal this session's controlling one; return its other end."""
-    # Only a session leader without a terminal can take one.
-    if os.getsid(0) != os.getpid():
-        os.setsid()
-    screen, line = os.openpty()
-    os.close(os.open(os.ttyname(line), os.O_RDWR))
-    os.close(os.open("/dev/tty", os.O_RDWR))
-    os.set_blocking(screen, False)
-    return screen
-
-
-def _written(screen: int) -> str:
-    try:
-        return os.read(screen, 4096).decode(errors="replace")
-    except BlockingIOError:
-        return ""
-
-
-def _recorded_pids(workdir: Path) -> list[int]:
-    return [int(path.read_text()) for path in workdir.glob("*.pid")]
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
-def _answers(
-    tmp_path: Path,
-    queries: Sequence[tuple[list[str], str]],
-    *,
-    files: Mapping[str, str],
-    limit: float = _AMPLE_LIMIT,
-    environment: Mapping[str, str] | None = None,
-    handshake: str | None = None,
-    terminated_in_cleanup: bool = False,
-    terminal: bool = False,
-) -> list[list[str]]:
-    """Complete each of *queries* beside *files*; Tab must print and leave nothing."""
-    result = run_callable(
-        _complete_in_process,
-        tmp_path,
-        {
-            "queries": list(queries),
-            "limit": limit,
-            "environment": _lay_out(tmp_path, files, environment or {}),
-            "handshake": handshake,
-            "terminated_in_cleanup": terminated_in_cleanup,
-            "terminal": terminal,
-        },
-    )
-    assert result.value["output"] == ""
-    assert result.value["terminal"] == ""
-    assert result.value["survivors"] == []
-    assert result.value["status"] == (128 + signal.SIGTERM if terminated_in_cleanup else None)
-    return cast("list[list[str]]", result.value["values"])
-
-
-def _lay_out(
-    tmp_path: Path, files: Mapping[str, str], environment: Mapping[str, str]
-) -> dict[str, str]:
-    """Write *files* and make a home; return *environment* using it."""
-    for name, content in files.items():
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-    home = tmp_path / "home"
-    home.mkdir(exist_ok=True)
-    return {"HOME": str(home), **environment}
-
-
-def _branch(tmp_path: Path, source: str, incomplete: str = "", **options: Any) -> list[str]:
-    """Complete ``--branch`` of the program *source*."""
-    files = {"prog.agl": source, **options.pop("files", {})}
-    return _answers(
-        tmp_path, [(["exec", "prog.agl", "--branch"], incomplete)], files=files, **options
-    )[0]
-
-
 def test_every_option_spelling_and_optional_wrapper(tmp_path: Path) -> None:
     slot = ["exec", "prog.agl"]
-    answers = _answers(
+    answers = shell_answers(
         tmp_path,
         [
             ([*slot, "--branch"], ""),
@@ -291,7 +92,7 @@ def test_every_option_spelling_and_optional_wrapper(tmp_path: Path) -> None:
 
 
 def test_positional_slots(tmp_path: Path) -> None:
-    answers = _answers(
+    answers = shell_answers(
         tmp_path,
         [(["exec", "prog.agl"], ""), (["exec", "prog.agl", "main"], "r")],
         files={"prog.agl": _POSITIONAL_PROGRAM},
@@ -318,7 +119,7 @@ program def main(
   @arg-named box: Option[Box[Ref]] = None,
 ) -> unit = ()
 """
-    answers = _answers(
+    answers = shell_answers(
         tmp_path,
         [(["exec", "prog.agl", "--ref"], ""), (["exec", "prog.agl", "--box"], "")],
         files={"prog.agl": source},
@@ -350,7 +151,7 @@ instance Complete[Branch]
 program def main(@arg-named branch: Option[Branch] = None) -> unit = ()
 """
 
-    assert _branch(tmp_path, source) == ["main"]
+    assert complete_branch(tmp_path, source) == ["main"]
 
 
 def test_module_and_function_parameters(tmp_path: Path) -> None:
@@ -370,7 +171,7 @@ program def main() -> unit =
   let _ = base-branch
   let _ = pick()
 """
-    answers = _answers(
+    answers = shell_answers(
         tmp_path,
         [(["exec", "prog.agl", "--base"], ""), (["exec", "prog.agl", "--picked"], "")],
         files={"prog.agl": source},
@@ -393,7 +194,7 @@ import branches
 program def main(@arg-named branch: branches::Branch = branches::Branch("x")) -> unit = ()
 """
 
-    assert _branch(tmp_path, source, files={"branches.agl": library}) == ["main"]
+    assert complete_branch(tmp_path, source, files={"branches.agl": library}) == ["main"]
 
 
 def test_declared_defaults_are_read_and_the_shell_runs(tmp_path: Path) -> None:
@@ -404,7 +205,9 @@ def test_declared_defaults_are_read_and_the_shell_runs(tmp_path: Path) -> None:
         prelude='@param\nvar base: text = "trunk"\n',
     )
 
-    found = _branch(tmp_path, source, files={"branches.txt": "from-the-working-directory\n"})
+    found = complete_branch(
+        tmp_path, source, files={"branches.txt": "from-the-working-directory\n"}
+    )
 
     assert found == ["trunk", "from-the-working-directory"]
 
@@ -433,7 +236,7 @@ def test_the_environment_is_the_users_without_the_completion_variables(tmp_path:
     [seen]"""
     )
 
-    found = _branch(
+    found = complete_branch(
         tmp_path,
         source,
         environment={
@@ -453,7 +256,7 @@ def test_candidates_a_shell_cannot_take_are_dropped(tmp_path: Path) -> None:
      "tab\there", "", "é", "two words"]"""
     )
 
-    found = _branch(tmp_path, source)
+    found = complete_branch(tmp_path, source)
 
     assert found == ["two words", "a:b", 'it\'s "quoted"', "", "é"]
 
@@ -464,7 +267,7 @@ def test_thousands_of_candidates(tmp_path: Path) -> None:
         prelude="import std/array\n",
     )
 
-    found = _branch(tmp_path, source, "item-")
+    found = complete_branch(tmp_path, source, "item-")
 
     assert len(found) == 5000
 
@@ -481,19 +284,19 @@ def test_thousands_of_candidates(tmp_path: Path) -> None:
     ],
 )
 def test_a_completion_that_fails_offers_nothing(tmp_path: Path, body: str, prelude: str) -> None:
-    assert _branch(tmp_path, _one_slot(body, prelude=prelude)) == []
+    assert complete_branch(tmp_path, _one_slot(body, prelude=prelude)) == []
 
 
 def test_a_program_that_cannot_be_lowered_offers_nothing(tmp_path: Path) -> None:
     source = _one_slot('    ["main"]', prelude='let prompt = resource("missing.md")\n')
 
-    assert _branch(tmp_path, source) == []
+    assert complete_branch(tmp_path, source) == []
 
 
 def test_an_environment_that_is_not_utf8_offers_nothing(tmp_path: Path) -> None:
     source = _one_slot('    ["main"]')
 
-    assert _branch(tmp_path, source, environment={"RAW": "bad\udcff"}) == []
+    assert complete_branch(tmp_path, source, environment={"RAW": "bad\udcff"}) == []
 
 
 def test_output_is_discarded(tmp_path: Path) -> None:
@@ -504,7 +307,7 @@ def test_output_is_discarded(tmp_path: Path) -> None:
     ["main"]"""
     )
 
-    assert _branch(tmp_path, source) == ["main"]
+    assert complete_branch(tmp_path, source) == ["main"]
 
 
 _NOISY_COMPANION = """\
@@ -554,13 +357,13 @@ _EXTERN_PROGRAM = _one_slot(
 def test_a_companion_runs_apart(tmp_path: Path, incomplete: str, expected: list[str]) -> None:
     files = {"prog.py": _NOISY_COMPANION}
 
-    assert _branch(tmp_path, _EXTERN_PROGRAM, incomplete, files=files) == expected
+    assert complete_branch(tmp_path, _EXTERN_PROGRAM, incomplete, files=files) == expected
 
 
 def test_a_companion_has_no_terminal(tmp_path: Path) -> None:
     files = {"prog.py": _NOISY_COMPANION}
 
-    found = _branch(tmp_path, _EXTERN_PROGRAM, "terminal", files=files, terminal=True)
+    found = complete_branch(tmp_path, _EXTERN_PROGRAM, "terminal", files=files, terminal=True)
 
     assert found == ["terminal"]
 
@@ -568,7 +371,7 @@ def test_a_companion_has_no_terminal(tmp_path: Path) -> None:
 def test_a_companion_that_cannot_be_imported(tmp_path: Path) -> None:
     files = {"prog.py": "raise RuntimeError('broken')\n"}
 
-    assert _branch(tmp_path, _EXTERN_PROGRAM, files=files) == []
+    assert complete_branch(tmp_path, _EXTERN_PROGRAM, files=files) == []
 
 
 def test_nothing_outlives_the_time_limit(tmp_path: Path) -> None:
@@ -580,7 +383,7 @@ def test_nothing_outlives_the_time_limit(tmp_path: Path) -> None:
     ["never"]"""
     )
 
-    assert _branch(tmp_path, source, limit=_SHORT_LIMIT, handshake="shell.pid") == []
+    assert complete_branch(tmp_path, source, limit=_SHORT_LIMIT, handshake="shell.pid") == []
     assert len(list(tmp_path.glob("*.pid"))) == 3
 
 
@@ -591,7 +394,7 @@ def test_a_signal_during_the_cleanup_leaves_nothing(tmp_path: Path) -> None:
     ["main"]"""
     )
 
-    answers = _answers(
+    answers = shell_answers(
         tmp_path,
         [(["exec", "prog.agl", "--branch"], "")],
         files={"prog.agl": source},
@@ -610,7 +413,7 @@ def test_nothing_outlives_a_completion_that_succeeds(tmp_path: Path) -> None:
     ["main"]"""
     )
 
-    assert _branch(tmp_path, source) == ["main"]
+    assert complete_branch(tmp_path, source) == ["main"]
     assert len(list(tmp_path.glob("*.pid"))) == 2
 
 
@@ -623,7 +426,7 @@ def test_a_registered_command(tmp_path: Path) -> None:
         f"tools/{MODULE_TREE_DIRNAME}/pick.agl": _PROGRAM_OF_A_COMMAND,
     }
 
-    answers = _answers(tmp_path, [(["pick", "--branch"], ""), (["pick"], "")], files=files)
+    answers = shell_answers(tmp_path, [(["pick", "--branch"], ""), (["pick"], "")], files=files)
 
     assert answers == [["main", "release"], ["main", "release"]]
 
@@ -639,16 +442,6 @@ program def main(
   @arg-pos first: Branch,
   @arg-named branch: Branch = Branch("x"),
 ) -> unit = ()
-"""
-
-
-_AGM_WITH_AN_AMPLE_LIMIT = f"""\
-import sys
-import agnette.agl.completion
-from agnette.agm.main import main
-agnette.agl.completion.TIME_LIMIT = {_AMPLE_LIMIT}
-sys.argv[0] = "agm"
-main()
 """
 
 
@@ -668,13 +461,13 @@ def _complete_through_agm(
     words = command_line.split()
     environment = {
         **os.environ,
-        **_lay_out(tmp_path, files, {}),
+        **lay_out(tmp_path, files, {}),
         "_AGM_COMPLETE": "complete_bash",
         "COMP_WORDS": "\n".join(words),
         "COMP_CWORD": str(len(words) - 1),
     }
     return subprocess.run(
-        [sys.executable, "-c", _AGM_WITH_AN_AMPLE_LIMIT],
+        [sys.executable, "-c", AGM_WITH_AN_AMPLE_LIMIT],
         cwd=tmp_path,
         env=environment,
         capture_output=True,
