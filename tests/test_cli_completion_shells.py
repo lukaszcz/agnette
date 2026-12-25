@@ -133,6 +133,16 @@ def test_attached_value_starting_with_dash_is_completed(
         assert shell.words(line)[-1] == "--branch=-draft", line
 
 
+def test_bash_completion_preserves_at_in_filename(
+    tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    (work / "user@example").touch()
+    (work / "userexample").touch()
+    with CompletionShell("bash", tmp_path, work, env) as shell:
+        line = shell.tab("agm config cp user@ex")
+        assert shell.words(line)[-1] == "user@example", line
+
+
 def test_bash_completion_uses_cursor_not_end_of_line(
     tmp_path: Path, work: Path, env: dict[str, str]
 ) -> None:

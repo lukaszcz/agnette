@@ -270,6 +270,9 @@ def _bash_result(typed: list[str], raw: str, current: str) -> tuple[list[str], s
         while length and not raw.endswith(current[:length]):
             length -= 1
         kept = raw[: len(raw) - length]
+    # Readline replaces an @ word break, unlike = and :.
+    if kept.endswith("@"):
+        kept = kept[:-1]
     quote = ""
     opened = _read_bash_word(raw[len(kept) :])[1]
     if opened is not None:
