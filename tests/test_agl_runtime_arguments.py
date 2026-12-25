@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import datetime
 import json
+from contextlib import nullcontext
 from decimal import Decimal
 from pathlib import Path
 from typing import NoReturn
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -34,6 +36,8 @@ from agnette.agl.runtime.arguments import (
     OptionSome,
     ProgramParameter,
     ProgramSignature,
+    TextReader,
+    Unparsed,
     bind_positional_arguments,
     complete_program_arguments,
     decode_param_value,
@@ -43,6 +47,7 @@ from agnette.agl.runtime.arguments import (
     unknown_argument_diagnostic,
 )
 from agnette.agl.runtime.option import some_value
+from agnette.agl.runtime.slot_reading import PlanCursor, RefusedText, Slot, SlotText
 from agnette.agl.runtime.types import ProgramParamInfo
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeTable, create_seeded_type_table
@@ -131,6 +136,25 @@ def _signature(*entries: tuple[IrProgramParam, ProgramParamInfo]) -> ProgramSign
         infos=tuple(e[1] for e in entries),
         span=_span(_PROGRAM_LINE),
     )
+
+
+def test_optional_payload_refusal_uses_derived_reading() -> None:
+    slot = create_autospec(Slot, instance=True)
+    slot.read.return_value = RefusedText("7", "refused")
+    cursor = create_autospec(PlanCursor, instance=True)
+    cursor.structure.return_value = cursor
+    cursor.member.return_value = cursor
+    cursor.field.return_value = cursor
+    cursor.mark.return_value = SlotText("7", slot)
+
+    def refuse(text: str, encoded: str | None, derived: bool) -> Value:
+        raise Unparsed("whole option refused")
+
+    reader = TextReader(read=refuse, planned=lambda: nullcontext(cursor), wraps=False)
+    value = decode_param_value(_decoder(_option_type(IntType())), OptionSome("7"), reader=reader)
+
+    assert isinstance(value, RecordValue)
+    assert value.fields["value"] == IntValue(7)
 
 
 class TestProgramSignatureFuse:

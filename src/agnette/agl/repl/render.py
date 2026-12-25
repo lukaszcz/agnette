@@ -135,9 +135,7 @@ def render_entry_result(
         return "\n".join(lines) if lines else None
 
     if should_echo(result.kind, result.value_type, echo=echo, echo_unit=echo_unit):
-        echo_line = _render_echo(result)
-        if echo_line is not None:
-            lines.append(echo_line)
+        lines.append(_render_echo(result))
 
     return "\n".join(lines) if lines else None
 
@@ -154,8 +152,9 @@ def _render_failure(result: "EntryResult") -> list[str]:
     return [format_diagnostic(diag, source_name=None) for diag in result.diagnostics]
 
 
-def _render_echo(result: "EntryResult") -> str | None:
-    """Render the success echo line for *result*, or ``None`` for statements."""
+def _render_echo(result: "EntryResult") -> str:
+    """Render the success echo line for an echoable entry."""
+    assert result.kind != "statement"
     if result.kind == "type":
         # A bare type expression entered at the prompt is not a value; echo it
         # in the same ``<…>`` surface form used for other non-value echoes
@@ -186,7 +185,4 @@ def _render_echo(result: "EntryResult") -> str | None:
             cast("ValueDescriptors", result.descriptors),
             result.shown,
         )
-    if result.kind == "declaration":
-        return f"{result.name} declared"
-    # ``statement`` — nothing to echo (its own output already printed).
-    return None
+    return f"{result.name} declared"

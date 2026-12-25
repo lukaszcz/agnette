@@ -401,11 +401,12 @@ def _decode_data(
             if marked is not None:
                 inner_obj = marked.slot.read(marked.text)
                 if isinstance(inner_obj, RefusedText):
+                    assert cursor is not None
                     inner_obj = host_param_text_to_json(
                         require_scalar_text(cast(str, inner)),
                         field_schema,
                         defs,
-                        cursor=cursor and cursor.structure(),
+                        cursor=cursor.structure(),
                     )
             elif isinstance(inner, str):
                 inner_obj = host_param_text_to_json(

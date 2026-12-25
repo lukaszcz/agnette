@@ -696,6 +696,22 @@ record Job
 
         assert run(source, "--value", token) == f'Option::Some(value = "{expected}")\n'
 
+    def test_whole_option_and_payload_refusal_fall_back_to_payload_structure(
+        self, run: Run
+    ) -> None:
+        source = (
+            "record Item\n"
+            "  value: int\n"
+            "type Items = Option[Item]\n"
+            "instance Parse[Item]\n"
+            '  def parse(source, origin) = raise Abort(message = "not item")\n'
+            "instance Parse[Items]\n"
+            '  def parse(source, origin) = raise Abort(message = "not option")\n'
+            "program def main(@arg-named item: Items) = print(item)\n"
+        )
+
+        assert run(source, "--item", "Item(value = 7)") == "Option::Some(value = Item(value = 7))\n"
+
     def test_a_string_of_native_data_its_component_refuses_is_reported(
         self,
         run: Run,
