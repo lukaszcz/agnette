@@ -8,10 +8,14 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import BinaryIO
+from unittest.mock import patch
+from types import SimpleNamespace
 
 import pytest
 
 from agnette.agl.diagnostics import Diagnostic, RelatedDiagnostic
+from agnette.agl.testing import isolation
 from agnette.agl.testing import isolation
 from agnette.agl.testing.isolation import show_isolated
 from tests.agl.isolated_runner import run_callable
@@ -69,12 +73,33 @@ def _each_label_gets_its_own_timeout(tmp_path: Path) -> None:
     @contextmanager
     def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
         def show(index: int) -> str:
-            time.sleep(0.15)
+            while not (tmp_path / f"release-{index}").exists():
+                time.sleep(0.01)
             return str(index)
 
         yield [], show
 
-    texts, diagnostics = show_isolated(open_show, 4, 0.35)
+    (tmp_path / "release-0").touch()
+    clock = [time.monotonic()]
+    read_records = isolation._read_records
+    released = 0
+
+    def read_and_advance(
+        records: BinaryIO, limit: int
+    ) -> tuple[tuple[Diagnostic, ...] | None, list[str]]:
+        nonlocal released
+        diagnostics, shown = read_records(records, limit)
+        if len(shown) > released and len(shown) < 4:
+            released = len(shown)
+            clock[0] += 0.75
+            (tmp_path / f"release-{released}").touch()
+        return diagnostics, shown
+
+    with (
+        patch.object(isolation, "time", SimpleNamespace(monotonic=lambda: clock[0])),
+        patch.object(isolation, "_read_records", read_and_advance),
+    ):
+        texts, diagnostics = show_isolated(open_show, 4, 1.0)
     assert texts == ("0", "1", "2", "3")
     assert not diagnostics
 
