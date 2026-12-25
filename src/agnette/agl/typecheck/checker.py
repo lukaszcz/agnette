@@ -1310,17 +1310,18 @@ def _reads_generically(source: Type, target: Type) -> bool:
 
 
 def _unbounded_show_message(unbounded: UnboundedShow) -> str:
-    if unbounded.use is None:
+    needing = unbounded.needing
+    if needing is None:
         return f"cannot render '{unbounded.typ!r}': its 'Show' evidence would contain itself"
-    required = unbounded.required
+    required = needing.required
     if isinstance(required, TermRequest):
-        needed = f"the run-time type of '{required.type!r}'"
+        needed, typ = "the run-time type", required.type
     else:
         assert isinstance(required, TraitRequest)
-        needed = f"'{required.goal!r}'"
+        needed, typ = f"'{required.goal.name}'", required.goal.type_args[0]
     return (
-        f"cannot render '{unbounded.typ!r}': 'instance {unbounded.use.instance.head!r}' needs "
-        f"{needed}, for unboundedly many types"
+        f"cannot render '{unbounded.typ!r}': 'instance {needing.use.instance.head!r}' needs "
+        f"{needed} of '{typ!r}' of '{needing.owner}', for unboundedly many types"
     )
 
 

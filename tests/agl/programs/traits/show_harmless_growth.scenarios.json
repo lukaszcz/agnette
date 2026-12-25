@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "show_harmless_growth",
+      "expect": {
+        "stdout": "Both(grow = Grow(other = \"o\", next = Option::None), tag = \"tag [2]\")\nBoth(grow = Grow(other = \"o\", next = Option::None), tag = \"tag [5]\")\nheld Both(grow = Grow(other = \"o\", next = Option::None), tag = \"tag [true]\")\nAsked(grow = Grow(other = \"o\", next = Option::None), ask = \"ask [\\\"true\\\", \\\"false\\\"]\")\nHolding(deep = Deep(wrap = Wrap(other = \"o\"), next = Option::None), wrap = Wrap(other = \"o\"), tag = \"tag [3]\")\nBeside(lazy = Lazy(get = <function: () -> Grown[int]>), unused = Unused(count = 0), tag = \"tag [4]\")\n"
+      }
+    }
+  ]
+}

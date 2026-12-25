@@ -946,6 +946,7 @@ class TypeTable:
         # Whole-table finiteness fixpoint (see :meth:`has_finite_schema`),
         # cached and invalidated the same way as ``_declaration_flags_cache``.
         self._finite_closure: FiniteClosure | None = None
+        self._show_closure: FiniteClosure | None = None
         # Shapes of declarations, memoised for cast classification and
         # invalidated like the fixpoints they read.
         self._shape_builder: ShapeBuilder | None = None
@@ -1068,6 +1069,7 @@ class TypeTable:
         # replaces these values, never mutates them. Copy only the mutable memo.
         result._declaration_flags_cache = self._declaration_flags_cache.copy()
         result._finite_closure = self._finite_closure
+        result._show_closure = self._show_closure
         result._opaque_ids = self._opaque_ids
         result._standard_builtins = (
             None if self._standard_builtins is None else self._standard_builtins.copy()
@@ -1337,7 +1339,7 @@ class TypeTable:
         """Register *instance* under the trait it provides, replacing its own identity."""
         self._instances.setdefault(instance.head.decl_id, {})[instance.decl_node_id] = instance
         self._instances_by_decl[instance.decl_node_id] = instance
-        self._show_analyses = {}
+        self._forget_show_analyses()
 
     def supersede_instance(self, instance: InstanceDef, by: InstanceDef | None = None) -> None:
         """Stop *instance* from being a candidate; it stays declared, with its checked header.
@@ -1346,7 +1348,7 @@ class TypeTable:
         *by* brings back.
         """
         del self._instances[instance.head.decl_id][instance.decl_node_id]
-        self._show_analyses = {}
+        self._forget_show_analyses()
         if by is not None:
             self._replaced_instances[instance.decl_node_id] = by.decl_node_id
 
@@ -1408,11 +1410,19 @@ class TypeTable:
             self._show_analyses[key] = analyze()
         return cast("R", self._show_analyses[key])
 
+    def show_closure(self) -> "FiniteClosure":
+        """Return the finiteness of the types show plans expand."""
+        if self._show_closure is None:
+            from agnette.agl.semantics.analyses import compute_show_closure
+
+            self._show_closure = compute_show_closure(self, self._decls_with_show_instances())
+        return self._show_closure
+
     def exact_type_key(self, typ: Type) -> object:
         """Return a key equal for types alike in structure and aliases."""
         return self._cache_keys.exact_key(typ)
 
-    def decls_with_show_instances(self) -> frozenset[DeclId]:
+    def _decls_with_show_instances(self) -> frozenset[DeclId]:
         """Return the declarations whose every application has a ``Show`` instance."""
         heads = (
             instance.head.type_args[0]
@@ -1919,6 +1929,11 @@ class TypeTable:
         self._exception_field_has_default_cache.clear()
         self._invalidate_table_analyses()
 
+    def _forget_show_analyses(self) -> None:
+        """Drop what depends on the declarations and on the ``Show`` instances."""
+        self._show_analyses = {}
+        self._show_closure = None
+
     def _invalidate_table_analyses(self) -> None:
         """Drop every whole-table result.
 
@@ -1934,7 +1949,7 @@ class TypeTable:
         self._relevant_params = None
         self._exception_children = None
         self._exception_nesting = None
-        self._show_analyses = {}
+        self._forget_show_analyses()
 
     def record_fields(self, handle: RecordType) -> Mapping[str, Type]:
         """Return *handle*'s field types with its ``type_args`` substituted in.
@@ -3136,7 +3151,7 @@ class TypeTable:
         for trait_id, found in other._instances.items():
             self._instances.setdefault(trait_id, {}).update(found)
         self._instances_by_decl.update(other._instances_by_decl)
-        self._show_analyses = {}
+        self._forget_show_analyses()
         self._replaced_instances.update(other._replaced_instances)
         for enum_id, members in other._inline_members.items():
             self._inline_members.setdefault(enum_id, {}).update(members)

@@ -1,0 +1,91 @@
+# A type growing only through instances that need no evidence limits nothing beside it.
+record Tag[T]
+  item: T
+
+instance[T] Show[Tag[T]]
+  def show(self) = "tag %{[self.item] as json}"
+
+record Ask[T]
+  item: T
+
+instance[T]{Complete[T]} Show[Ask[T]]
+  def show(self) = "ask %{completions::[T]("")}"
+
+record Other[T]
+  item: T
+
+instance[T] Show[Other[T]]
+  def show(self) = "o"
+
+record Pair[A]
+  left: A
+  right: A
+
+record Grow[A]
+  other: Other[A]
+  next: Option[Grow[Pair[A]]]
+
+record Both[A]
+  grow: Grow[A]
+  tag: Tag[A]
+
+record Asked[A]
+  grow: Grow[A]
+  ask: Ask[A]
+
+record Wrap[A]
+  other: Other[A]
+
+record Deep[A]
+  wrap: Wrap[A]
+  next: Option[Deep[Pair[A]]]
+
+record Holding[A]
+  deep: Deep[A]
+  wrap: Wrap[A]
+  tag: Tag[A]
+
+record Holder[T]
+  value: Both[T]
+
+instance[T] Show[Holder[T]]
+  def show(self) = "held %{self.value}"
+
+trait Told[T]
+  def told(self) -> text = "%{Both(Grow(Other(self), None), Tag(self))}"
+
+instance Told[int]
+
+def both[T](item: T) -> Both[T] = Both(Grow(Other(item), None), Tag(item))
+
+def shown[T](x: Both[T]) -> text = "%{x}"
+
+def asked[T]{Complete[T]}(x: Asked[T]) -> text = "%{x}"
+
+def held[T](item: T) -> text = "%{Holding(Deep(Wrap(Other(item)), None), Wrap(Other(item)), Tag(item))}"
+
+# A type argument that a type never renders is not expanded.
+record Grown[A]
+  value: Tag[A]
+  next: Option[Grown[Pair[A]]]
+
+def grown() -> Grown[int] = Grown(Tag(1), None)
+
+record Lazy[A]
+  get: () -> A
+
+record Unused[A]
+  count: int
+
+record Beside
+  lazy: Lazy[Grown[int]]
+  unused: Unused[Grown[int]]
+  tag: Tag[int]
+
+program def main() -> unit =
+  print(shown(both(2)))
+  print(5.told())
+  print(Holder(both(true)))
+  print(asked(Asked(Grow(Other(true), None), Ask(false))))
+  print(held(3))
+  print(Beside(Lazy(grown), Unused::[Grown[int]](0), Tag(4)))

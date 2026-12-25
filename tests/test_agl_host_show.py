@@ -1033,9 +1033,9 @@ def test_case_labels_use_inferred_members(
     assert _labels(tmp_path, source) == (label,)
 
 
-def test_an_exception_field_with_no_finite_plan_is_reported_by_its_type() -> None:
-    # The growing field reaches an instance casting its parameter, at ever larger types.
-    declarations = """\
+# ``Tag``'s instance takes the run-time type of its parameter, so ``Sprouting`` has no finite
+# plan: it would take that type for ever larger types.
+_SPROUTING = """\
 record Tag[T]
   item: T
 
@@ -1049,15 +1049,54 @@ record Pair[A]
 record Sprouting[A]
   value: Tag[A]
   next: Option[Sprouting[Pair[A]]]
+"""
 
+_SPROUT = "Sprouting(value = Tag(item = true), next = None)"
+
+
+def test_an_exception_field_with_no_finite_plan_is_reported_by_its_type() -> None:
+    declarations = f"""\
+{_SPROUTING}
 exception Oops extends Exception
   grown: Sprouting[bool]
   code: int
 
 def fail() -> unit =
-  raise Oops(message = "m", grown = Sprouting(value = Tag(item = true), next = None), code = 1)
+  raise Oops(message = "m", grown = {_SPROUT}, code = 1)
 """
 
     report = _report(f"{declarations}\nprogram def main() -> unit =\n  fail()\n")
 
     assert report == "AgL exception: Oops(grown = <Sprouting[bool]>, code = 1): m"
+
+
+def test_the_repl_names_the_type_of_a_value_with_no_finite_plan() -> None:
+    session = _session(_SPROUTING)
+
+    assert _echo(session, _SPROUT) == "<Sprouting[bool]>"
+
+
+def test_the_repl_shows_a_value_by_an_instance_taking_a_run_time_type() -> None:
+    session = _session(_SPROUTING)
+
+    assert _echo(session, "Tag(item = 1)") == "tag [1]"
+
+
+@pytest.mark.parametrize(
+    ("declaration", "type_name", "case", "label"),
+    [
+        ("", "Sprouting[bool]", _SPROUT, "#1"),
+        (
+            "record Case\n  name: text\n  grown: Sprouting[bool]",
+            "Case",
+            f'Case("first", {_SPROUT})',
+            "<Case>",
+        ),
+    ],
+)
+def test_case_labels_of_a_value_with_no_finite_plan(
+    tmp_path: Path, declaration: str, type_name: str, case: str, label: str
+) -> None:
+    source = _table(f"{_SPROUTING}\n{declaration}\n", type_name, case)
+
+    assert _labels(tmp_path, source) == (label,)

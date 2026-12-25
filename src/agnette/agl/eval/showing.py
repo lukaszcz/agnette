@@ -78,6 +78,9 @@ class ShowRenderer:
                     quote_strings=quote_strings and isinstance(value, TextValue),
                 )
             root = evidence.position
+        if root is not None and isinstance(root.node, ShowMarker):
+            self.ran = True
+            return root.node.text
         shows = None
         if root is not None or self._exceptions is not None:
             shows = _Rendering(self, root, location)
@@ -93,6 +96,8 @@ class ShowRenderer:
         """
         assert evidence.position is not None
         root = evidence.position.resolve()
+        if root is not None and isinstance(root.node, ShowMarker):
+            return evidence  # the record's fields have no plan of their own
         declared_name = self._descriptors.nominals[record.nominal].declared_name
         position = field_positions(record, declared_name, root, None).get(name)
         if position is None:
