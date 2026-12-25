@@ -379,7 +379,7 @@ standard library writes three:
 | Type | Candidates |
 |---|---|
 | `path` | the entries of the typed directory whose names start with the typed part, spelled as typed; directories end in `/`, `~/` lists the home directory, and names starting with `.` appear only once a `.` is typed |
-| `git::ref` | `HEAD` and the local branches, remote-tracking branches and tags of the repository of the working directory, each in its short unambiguous form; other revisions, such as `HEAD~2`, are not offered |
+| `git::ref` | `HEAD` and the local branches, remote-tracking branches (not the symbolic `origin/HEAD`) and tags of the repository of the working directory, each in its short unambiguous form; other revisions, such as `HEAD~2`, are not offered |
 | `duration` | a number with each of `s`, `m` and `h`, and a number with a unit itself |
 
 A directory that is missing or unreadable, a place outside a repository, a missing `git`, and

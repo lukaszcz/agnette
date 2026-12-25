@@ -277,6 +277,10 @@ so only the trait's module may give them instances.
 Scope regions do not matter, and a program's entry file and the REPL entries are
 one module. A package's tests are not a home for its types.
 
+To give an imported type an instance of an imported trait, declare an
+[alias](types.md#type-aliases) of the type and give the instance to the alias, or
+pass a [trait value](#trait-values) as [explicit evidence](generics.md#explicit-evidence).
+
 Every instance of a loaded module applies program-wide: `import`, `use`,
 `hiding` and `export` do not affect it. A named instance's name is an ordinary
 declaration, which they select like any other.
@@ -784,6 +788,11 @@ match it in parameter count and in the traits its `extends` list resolves to,
 however they are spelled, and in its members. A builtin trait is declared once per
 program. All of them
 may appear in a [constraint block](generics.md#constraint-blocks).
+
+`show`, `completions` and `parse` are bare like any trait's members
+([Calling a member](#calling-a-member)): an own declaration of the name wins,
+and beside another `parse` imported by its bare name, such as that of
+`std/json`, the bare name is ambiguous (write `json::parse` or `Parse::parse`).
 
 `Eq` and `Hashable` are decided from the type alone and cost nothing at run
 time. `Decodable[T]` holds for a type with a wire form — `unit`, or a finite

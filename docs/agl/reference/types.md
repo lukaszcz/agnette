@@ -1460,8 +1460,9 @@ a [redeclared type](#repl-type-redeclaration):
   [different head](traits.md#aliases-in-goals). A more general instance
   whose head only overlaps an earlier one is an overlap error, as in a file.
 - **Superseded instances.** A superseded instance is not a candidate for
-  implicit resolution; code that already resolved to it keeps it, and a
-  superseded named instance is still usable as a value under its name.
+  implicit resolution; code that already resolved to it keeps it, while a generic
+  function takes the instance each later call supplies, and a superseded named
+  instance is still usable as a value under its name.
 - **Failed entries.** Which instances a failed entry keeps depends on how they
   are declared. A context-free instance persists only if execution reached it.
   An instance with a context is kept wherever it is declared in the entry,
