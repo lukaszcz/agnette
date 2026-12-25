@@ -21,6 +21,7 @@ from typer.main import get_command
 
 from agnette.agm.cli_dispatch import RegisteredCommandGroup
 from tests._completion_helpers import AGM_WITH_AN_AMPLE_LIMIT
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 SHELLS = tuple(
     pytest.param(name, marks=pytest.mark.skipif(shutil.which(name) is None, reason=f"no {name}"))
@@ -32,9 +33,6 @@ OFFERING_AGM = "from tests._shell_completion_helpers import offering_main\noffer
 _ITEMS_VARIABLE = "COMPLETION_TEST_ITEMS"
 
 _PROMPT = "ready> "
-# Only a guard against a hung shell: every wait ends on the awaited event.
-_DEADLINE_SECONDS = 120.0
-
 _BASH_RC = """\
 source {script}
 PS1='{prompt}'
@@ -161,7 +159,7 @@ class CompletionShell:
 
     def _await(self, done: Callable[[], bool]) -> None:
         """Read the terminal until *done*, then until nothing is pending."""
-        deadline = time.monotonic() + _DEADLINE_SECONDS
+        deadline = time.monotonic() + DEADLOCK_TIMEOUT
         finished = False
         while True:
             # Asked before the read, so a finished wait still reads what preceded it.
