@@ -136,6 +136,8 @@ _SHOWN = "record Tag\n  label: text\ninstance Show[Tag]\n  def show(self) = self
     ],
 )
 def test_checks_waiting_for_holes_release_their_environments(body: str, failure: bool) -> None:
+    # The library's checked modules, environments included, are retained on their first check.
+    check_program(_resolve(_SHOWN, stdlib=True))
     resolved = _resolve(_SHOWN + body, stdlib=True)
     baseline = _live_environments()
     if failure:
