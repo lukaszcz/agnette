@@ -806,3 +806,20 @@ def test_a_generic_function_taking_what_it_returns_through_an_alias_is_checked(
         'def call[U](a: () -> U -> U, b: Id[U]) -> array[U] = raise Abort(message = "")\n'
     )
     assert _types(tmp_path, definitions, "  let joined = call(fn() => res, p)\n") == "array[text]"
+
+
+def test_values_of_one_shape_that_cannot_be_one_type_are_rejected(tmp_path: Path) -> None:
+    definitions = _SIBLINGS + "def size-of(x: text) -> int = 1\n"
+    for index, body in enumerate(("[Fun(gid), mkf(size-of)]", "[mkf(size-of), Fun(gid)]")):
+        assert _types(tmp_path / str(index), definitions, f"  let joined = {body}\n") is None
+
+
+def test_a_parameter_passed_to_functions_stating_different_alias_arguments(tmp_path: Path) -> None:
+    definitions = (
+        "def eat-int(x: Tag[int]) -> unit = ()\n"
+        "def eat-text(x: Tag[text]) -> unit = ()\n"
+        "def call[U](f: U -> unit, g: U -> unit) -> array[U -> unit] = [f, g]\n"
+    )
+    assert _types(tmp_path, definitions, "  let joined = call(eat-int, eat-text)\n") == (
+        "array[text -> unit]"
+    )

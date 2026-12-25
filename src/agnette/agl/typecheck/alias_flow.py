@@ -430,15 +430,10 @@ class AliasFlow:
             place.stated = chain
         place.written, place.known = place.written or written, False
         self._forget_values()
-        for edge in tuple(place.out):
-            if edge.pin or edge.exact:
-                self._state(
-                    edge.target,
-                    edge.carry(place.stated),
-                    edge.pin,
-                    edge.constraint,
-                    place.written,
-                )
+        for edge in [edge for edge in place.out if edge.pin or edge.exact]:
+            self._state(
+                edge.target, edge.carry(place.stated), edge.pin, edge.constraint, place.written
+            )
 
     def _relate_arguments(
         self, chain: Chain, stated: Chain, exact: bool, constraint: Constraint
