@@ -288,8 +288,7 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
   Shell completion offers filesystem paths for its value (`--x <TAB>`, `-x <TAB>`,
   `--x=<TAB>`) and for its positional slot.
 - **`git::ref` and `duration` parameters.** Completion offers `HEAD` and the branches and tags of
-  the current repository, and a typed number with each unit (`5` gives `5s`, `5m`, `5h`)
-  ([standard candidates](../agl/reference/host-environment.md#completion)).
+  the current repository, and a typed number with each unit (`5` gives `5s`, `5m`, `5h`).
 - **Other values.** A `bool` completes `true` and `false`, an `enum` its members that need no
   arguments (a member's `@name` when present), `Option[T]` and `Optional[T]` what `T` does
   (`Optional` also `default`), and any other type without its own `Complete` instance nothing.
