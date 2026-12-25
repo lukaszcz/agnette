@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {
+      "name": "show_aliases_of_function_types",
+      "expect": {
+        "stdout": "Q(t = \"FC!\")\nQ(t = \"FC!\")\nR(t = \"LOption::Some(value = \\\"C!\\\")\")\nR(t = \"LOption::Some(value = \\\"C!\\\")\")\nS(t = \"BC!\")\nS(t = \"BC!\")\nD(v = \"C!\", t = Option::Some(value = \"FD(v = Pp(l = \\\"C!\\\"), t = Option::None)\"))\nD(v = \"C!\", t = Option::Some(value = \"FD(v = Pp(l = \\\"C!\\\"), t = Option::None)\"))\nGrow(ghost = \"boo\", next = Option::None)\nGrow(ghost = \"boo\", next = Option::None)\nFailed(message = \"no\", held = Q(t = \"FC!\"))\n",
+        "raises": {
+          "type": "Failed"
+        }
+      }
+    }
+  ]
+}

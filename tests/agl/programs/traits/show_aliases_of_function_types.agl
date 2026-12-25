@@ -1,0 +1,93 @@
+# An alias's own instance can show arguments that only a function type mentions.
+record C
+  d: int
+
+instance Show[C]
+  def show(self) = "C!"
+
+type Thunk[T] = () -> T
+
+instance[T]{Show[T]} Show[Thunk[T]]
+  def show(self) = "F" ++ show(self())
+
+type Lazy[T] = () -> T
+
+# The same, with the constraint inferred.
+type Later[T] = () -> Option[T]
+
+instance[T] Show[Later[T]]
+  def show(self) = "L%{self()}"
+
+record Q[A]
+  t: Thunk[A]
+
+record R[A]
+  t: Later[A]
+
+record Box[T]
+  get: () -> T
+
+# An alias of a record with a function field.
+type Boxed[T] = Box[T]
+
+instance[T] Show[Boxed[T]]
+  def show(self) = "B%{self.get()}"
+
+record S[A]
+  t: Boxed[A]
+
+exception Failed extends Exception
+  held: Q[C]
+
+record Pp[A]
+  l: A
+
+record D[A]
+  v: A
+  t: Option[Thunk[D[Pp[A]]]]
+
+def shown[T](x: Q[T]) -> text = "%{x}"
+
+def later[T](x: R[T]) -> text = "%{x}"
+
+def boxed[T](x: S[T]) -> text = "%{x}"
+
+def nested[T](x: D[T]) -> text = "%{x}"
+
+def two() -> D[Pp[C]] = D(Pp(C(1)), None)
+
+# An aliased argument that no field holds adds nothing to what a type decodes.
+record Ghost[A]
+  count: int
+
+type Haunt[T] = Ghost[T]
+
+instance[T] Show[Haunt[T]]
+  def show(self) = "boo"
+
+record Grow[A]
+  ghost: Haunt[A]
+  next: Option[Grow[Pp[A]]]
+
+def read[T]{Decodable[T]}(value: json) -> T = value as T
+
+program def main() -> unit =
+  let q = Q::[C](fn() => C(1))
+  print(q)
+  print(shown(q))
+  let r = R::[C](fn() => Some(C(1)))
+  print(r)
+  print(later(r))
+  let s = S::[C](Box(fn() => C(1)))
+  print(s)
+  print(boxed(s))
+  print(D::[C](C(1), Some(two)))
+  print(nested(D::[C](C(1), Some(two))))
+  let grown = parse::[Grow[int]]("{\"ghost\": {\"count\": 1}, \"next\": {\"$case\": \"None\"}}")
+  print(grown)
+  let again: Grow[int] = read({"ghost": {"count": 2}, "next": {"$case": "None"}})
+  print(again)
+  try
+    raise Failed(message = "no", held = q)
+  catch Failed as e => print("%{e}")
+  raise Failed(message = "no", held = q)

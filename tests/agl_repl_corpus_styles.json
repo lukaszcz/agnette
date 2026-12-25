@@ -985,6 +985,7 @@
   "tests/agl/programs/traits/phantom_alias_member_arguments.agl": "d46c4637adccb2f5c742ca626979b926aaca84cb39f6fb9f8172bd17fac2ea2a",
   "tests/agl/programs/traits/show_across_processes.agl": "d7c9c820f320c99011a0c9f672ebe1ec1e2e47fac515d833ea63d3539373bf5b",
   "tests/agl/programs/traits/show_alias_instances.agl": "afe47a8b452126e6ff4227b4ef9168676faf056513fe0e6fb185401aca2b12a9",
+  "tests/agl/programs/traits/show_aliases_of_function_types.agl": "92db28a8e42a26e98e4beaf933ac0850bce3bf75fdbab24af5799d1a04787fc1",
   "tests/agl/programs/traits/show_beside_own_show.agl": "3e3204f1d17b4c5e354707c51eb77061cfb5712203b928297d1fc965e15d66c9",
   "tests/agl/programs/traits/show_beside_own_trait.agl": "88ccc639b6365928a3906b538f944cff6ef3d374e7b4afe49922155d2ae6016b",
   "tests/agl/programs/traits/show_calls.agl": "ee21f4743f38768c86d4a5b9f70cbf9630b4d054dd0fc6c478d10fcd49fe9c2b",

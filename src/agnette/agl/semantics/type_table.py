@@ -1415,24 +1415,25 @@ class TypeTable:
         if self._show_closure is None:
             from agnette.agl.semantics.analyses import compute_show_closure
 
-            self._show_closure = compute_show_closure(self, self._decls_with_show_instances())
+            heads = self._show_instance_heads()
+            # The declarations whose every application has an instance, and the aliases.
+            custom = frozenset(
+                head.decl_id
+                for head in heads
+                if isinstance(head, (RecordType, EnumType)) and not head.aliases
+            )
+            aliases = frozenset(head.aliases[0].decl_id for head in heads if head.aliases)
+            self._show_closure = compute_show_closure(self, custom, aliases)
         return self._show_closure
 
     def exact_type_key(self, typ: Type) -> object:
         """Return a key equal for types alike in structure and aliases."""
         return self._cache_keys.exact_key(typ)
 
-    def _decls_with_show_instances(self) -> frozenset[DeclId]:
-        """Return the declarations whose every application has a ``Show`` instance."""
-        heads = (
-            instance.head.type_args[0]
-            for instance in self._instances.get(RESERVED_TRAIT_IDS[BuiltinTrait.SHOW], {}).values()
-        )
-        return frozenset(
-            head.decl_id
-            for head in heads
-            if isinstance(head, (RecordType, EnumType)) and not head.aliases
-        )
+    def _show_instance_heads(self) -> tuple[Type, ...]:
+        """Return the types the ``Show`` instances are of."""
+        instances = self._instances.get(RESERVED_TRAIT_IDS[BuiltinTrait.SHOW], {})
+        return tuple(instance.head.type_args[0] for instance in instances.values())
 
     def has_instances(self, kind: BuiltinTrait) -> bool:
         """Whether the builtin trait *kind* is declared and has an instance."""

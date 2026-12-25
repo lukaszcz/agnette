@@ -121,6 +121,8 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     UnitType,
+    free_type_vars,
+    iter_distinct_types,
     substitute,
 )
 from agnette.util.graph import sccs
@@ -671,13 +673,17 @@ def _template_relevant_params(
     *,
     through_containers: bool,
     through_functions: bool,
+    shown: frozenset[DeclId] = frozenset(),
 ) -> set[str]:
     """Return *own_params* occurring in *t* where they can reach a field.
 
     A reference passes an occurrence on only at a relevant parameter of its
     target; ``array``/``dict``/function shapes pass it on only when
-    *through_containers*, and functions also only *through_functions*.
+    *through_containers*, and functions also only *through_functions*. A type written
+    through an alias of *shown* passes on everything it mentions.
     """
+    if _written_through(t, shown):
+        return set(own_params & free_type_vars(t, alias_args=True))
 
     def walk(u: Type) -> set[str]:
         return _template_relevant_params(
@@ -687,6 +693,7 @@ def _template_relevant_params(
             defs,
             through_containers=through_containers,
             through_functions=through_functions,
+            shown=shown,
         )
 
     match t:
@@ -895,27 +902,35 @@ def compute_finite_closure(table: TypeTable) -> FiniteClosure:
     return _closure(defs, relevant, _reference_edges(defs, relevant))
 
 
-def compute_show_closure(table: TypeTable, custom: frozenset[DeclId]) -> FiniteClosure:
-    """The finiteness of the types a show plan expands, *custom* declarations having
-    ``Show`` instances.
+def compute_show_closure(
+    table: TypeTable, custom: frozenset[DeclId], aliases: frozenset[DeclId]
+) -> FiniteClosure:
+    """The finiteness of the types a show plan expands, *custom* declarations and *aliases*
+    having ``Show`` instances.
 
-    A plan enters no function type, and expands neither an exception nor a *custom*
-    declaration, whose instance may take evidence for any type argument. ``relevant_params``
-    are those a rendering reaches; growth counts every parameter, as evidence depends on
-    whole type arguments.
+    A plan enters no function type except through such an alias, and expands neither an
+    exception nor a *custom* declaration, whose instance may take evidence for any type
+    argument. ``relevant_params`` are those a rendering reaches; growth counts every
+    parameter, as evidence depends on whole type arguments.
     """
     defs = table.defs
     relevant = {
         decl_id: frozenset(params)
         for decl_id, params in compute_relevant_params(
-            defs, through_containers=True, through_functions=False, complete=custom
+            defs,
+            through_containers=True,
+            through_functions=False,
+            complete=custom,
+            shown=aliases,
         ).items()
     }
     unexpanded = custom | {
         decl_id for decl_id, typedef in defs.items() if typedef.kind == "exception"
     }
     every = {decl_id: frozenset(typedef.type_params) for decl_id, typedef in defs.items()}
-    edges = _reference_edges(defs, every, through_functions=False, unexpanded=unexpanded)
+    edges = _reference_edges(
+        defs, every, through_functions=False, unexpanded=unexpanded, shown=aliases
+    )
     return replace(_closure(defs, every, edges), relevant_params=relevant)
 
 
@@ -1004,12 +1019,18 @@ def nominal_references(t: Type) -> Iterator[RecordType | EnumType | ExceptionTyp
             assert_never(unreachable)
 
 
+def _written_through(t: Type, aliases: frozenset[DeclId]) -> bool:
+    """Whether *t* is written through one of *aliases*."""
+    return any(ref.decl_id in aliases for ref in t.aliases)
+
+
 def nominal_references_for_schema(
     t: Type,
     defs: Mapping[DeclId, TypeDef],
     relevant_params: Mapping[DeclId, frozenset[str]],
     *,
     through_functions: bool = True,
+    shown: frozenset[DeclId] = frozenset(),
 ) -> Iterator[RecordType | EnumType | ExceptionType]:
     """Yield nominal references that can affect *t*'s finite schema.
 
@@ -1017,13 +1038,22 @@ def nominal_references_for_schema(
     only relevant when the corresponding declaration parameter is used by the
     declaration's schema. This keeps phantom arguments from pulling unrelated
     infinite declarations into a schema boundary. Function types are entered only
-    *through_functions*.
+    *through_functions*. A type written through an alias of *shown* yields every
+    reference it mentions.
     """
+    if _written_through(t, shown):
+        yield from (
+            node
+            for node in iter_distinct_types(t, alias_args=True)
+            if isinstance(node, (RecordType, EnumType, ExceptionType))
+        )
+        return
     walk = partial(
         nominal_references_for_schema,
         defs=defs,
         relevant_params=relevant_params,
         through_functions=through_functions,
+        shown=shown,
     )
     match t:
         case RecordType() | EnumType():
@@ -1069,12 +1099,14 @@ def compute_relevant_params(
     through_containers: bool,
     through_functions: bool = True,
     complete: frozenset[DeclId] = frozenset(),
+    shown: frozenset[DeclId] = frozenset(),
 ) -> dict[DeclId, set[str]]:
     """Return every declaration's parameters that can reach one of its fields.
 
     With *through_containers* these are the parameters whose instantiation can
     affect schema reachability; without it, inhabitation. Function types pass them on
-    only *through_functions*, and every parameter of a *complete* declaration counts.
+    only *through_functions*, every parameter of a *complete* declaration counts, and a
+    type written through an alias of *shown* passes on everything it mentions.
     """
     relevant: dict[DeclId, set[str]] = {
         decl_id: set(typedef.type_params) if decl_id in complete else set()
@@ -1096,6 +1128,7 @@ def compute_relevant_params(
                     defs,
                     through_containers=through_containers,
                     through_functions=through_functions,
+                    shown=shown,
                 )
             if not gained <= relevant[decl_id]:
                 relevant[decl_id] |= gained
@@ -1109,6 +1142,7 @@ def _reference_edges(
     *,
     through_functions: bool = True,
     unexpanded: frozenset[DeclId] = frozenset(),
+    shown: frozenset[DeclId] = frozenset(),
 ) -> dict[DeclId, tuple[_RefEdge, ...]]:
     """Return every declaration's schema-relevant outgoing reference edge.
 
@@ -1122,7 +1156,11 @@ def _reference_edges(
             continue
         for _fname, template in field_templates(typedef, defs):
             for ref in nominal_references_for_schema(
-                template, defs, relevant_params, through_functions=through_functions
+                template,
+                defs,
+                relevant_params,
+                through_functions=through_functions,
+                shown=shown,
             ):
                 arg_templates = ref.type_args if isinstance(ref, (RecordType, EnumType)) else ()
                 found.append(_RefEdge(target=ref.decl_id, arg_templates=arg_templates))
