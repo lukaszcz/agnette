@@ -14,7 +14,7 @@
       "params": {
         "label": "Bo",
         "on": true,
-        "tag": {"$case": "Some", "value": 9},
+        "tag": 9,
         "meta": {"a": 1}
       },
       "expect": {

@@ -373,9 +373,9 @@
       "name": "seeded_settings_select_the_model_endpoint_timeout_and_noul_threshold",
       "params": {"message": "I was charged twice and nobody answers!"},
       "module_params": {
-        "sysone/jev::model": {"$case": "Some", "value": "jev-2"},
-        "sysone/jev::base-url": {"$case": "Some", "value": "https://jev.example"},
-        "sysone/jev::timeout": {"$case": "Some", "value": 30},
+        "sysone/jev::model": "jev-2",
+        "sysone/jev::base-url": "https://jev.example",
+        "sysone/jev::timeout": 30,
         "sysone/jev::noul-threshold": 0.95
       },
       "jev": [

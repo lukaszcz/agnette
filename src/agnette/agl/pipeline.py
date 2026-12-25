@@ -1691,6 +1691,11 @@ class PipelineDriver:
         a configuration one. An invalid engine setting value has no source location; its
         diagnostic names what set it.
 
+        An ``Option``/``Optional`` parameter's raw value arrives as the host projects it
+        (:mod:`agnette.host_params.projection`): the value's own text or data boxed in
+        :class:`~agnette.agl.runtime.arguments.OptionSome`, or a ``None``/``Default``
+        envelope. Anything else is refused, unless a ``Parse`` of the whole optional reads it.
+
         A supplied text of a parameter whose type reaches a custom ``Parse`` is read by
         running that code, on a host-call interpreter (:mod:`agnette.agl.host_interpreter`)
         that sees the engine settings (*engine_seeds* of the decoded ones, by default the

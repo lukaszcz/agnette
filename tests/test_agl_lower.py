@@ -101,7 +101,7 @@ from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.loader import build_repl_graph
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser import parse_program_seeded
-from agnette.agl.runtime.arguments import decode_param_value
+from agnette.agl.runtime.arguments import OptionSome, decode_param_value
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import ScopeNode
 from agnette.agl.semantics.types import (
@@ -693,7 +693,7 @@ class TestProgramSignatures:
         assert isinstance(values_value, ArrayValue)
         assert values_value.elements == [IntValue(1), IntValue(2), IntValue(3)]
 
-        opt_value = decode_param_value(opt_param.external_decoder, {"$case": "Some", "value": 5})
+        opt_value = decode_param_value(opt_param.external_decoder, OptionSome(5))
         assert isinstance(opt_value, RecordValue)
         assert opt_value.fields == {"value": IntValue(5)}
 

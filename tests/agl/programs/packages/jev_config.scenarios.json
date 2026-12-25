@@ -46,7 +46,7 @@
       "name": "seeded_module_parameters_override_the_config",
       "params": {"question": "Is it urgent?"},
       "module_params": {
-        "sysone/jev::model": {"$case": "Some", "value": "jev-seeded"},
+        "sysone/jev::model": "jev-seeded",
         "sysone/jev::noul-threshold": 0.5
       },
       "jev": [

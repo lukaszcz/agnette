@@ -47,11 +47,13 @@ from agnette.agl.runtime.processes import (
     ProcessHost,
 )
 from agnette.agl.runtime.request import AgentCancelled
+from agnette.agl.runtime.types import HostParamInfo, ProgramParamInfo
 from agnette.agl.semantics.values import IntValue, Value
 from agnette.agl.warning_policy import WarningPolicy
 from agnette.agl.warnings import WARNING_CATALOG, WarningLevel
 from agnette.core.fs import write_text_atomic
 from agnette.core.origin import UNNAMED_ARGUMENT, HostValue
+from agnette.host_params.projection import config_raw_value, project_option, token_raw_value
 from agnette.sandbox.prepare import SandboxContext
 from agnette.sandbox.request import Default, SandboxLimits
 from tests._agl_helpers import (
@@ -1155,6 +1157,18 @@ def argument_value(value: object) -> HostValue:
     return HostValue(value, UNNAMED_ARGUMENT)
 
 
+def projected_raw(param: ProgramParamInfo | HostParamInfo, value: object) -> object:
+    """Return *value* in the raw shape ``agm`` gives *param*: an ``Option``'s own value boxed.
+
+    A ``$case`` envelope on its own is ``agm``'s ``None``/``Default``, passed as it is.
+    """
+    if isinstance(value, dict) and value.keys() == {"$case"}:
+        return value
+    if isinstance(value, str):
+        return token_raw_value(project_option(param.cli.name, param.type), value)
+    return config_raw_value(param, value)
+
+
 def _run_prepared_entry(
     runtime: Any,
     prepared: Any,
@@ -1196,13 +1210,20 @@ def _run_prepared_entry(
             "signature"
         )
 
+    params: dict[object, ProgramParamInfo | HostParamInfo] = {
+        **{param.key: param for param in discovery.params_for(entry_program)},
+        **{entry_program.param_key(item.name): item for item in entry_program.parameters},
+    }
     argument_preflight = runtime.preflight_arguments(
         prepared,
         entry_program,
-        positional=tuple(map(argument_value, positional or ())),
+        positional=tuple(
+            argument_value(projected_raw(param, value))
+            for param, value in zip(entry_program.parameters, positional or ())
+        ),
         compiled=discovery.compiled,
         param_values={
-            key: argument_value(value)
+            key: argument_value(projected_raw(params[key], value) if key in params else value)
             for key, value in {
                 **module_param_values(discovery, entry_program, module_params),
                 **function_param_values(entry_program, function_params),

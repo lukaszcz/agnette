@@ -275,10 +275,12 @@ def decode_param_value(
     ``runtime.engine_config.decode_engine_raw``. A *trusted* value (fixed host data
     known to fit) skips JSON-Schema validation, which costs a ``jsonschema`` import.
 
-    A textual value, also in an :class:`OptionSome`, is read by *reader* when given. Where
-    that reads a whole ``Option`` and fails, the text is read as its value type, as without
-    a ``Parse`` of the ``Option``'s own. A *decoder* without a decode plan takes nothing but
-    that and its optional envelopes.
+    An ``Option``/``Optional`` takes its value's text or data only in an
+    :class:`OptionSome`, and otherwise only its other members' envelopes. A textual value,
+    also in an :class:`OptionSome`, is read by *reader* when given. Where that reads a whole
+    ``Option`` and fails, the text is read as its value type, as without a ``Parse`` of the
+    ``Option``'s own; plain text is read whole only by such a ``Parse``. A *decoder* without
+    a decode plan takes nothing but that and its optional envelopes.
 
     :raises ValueError: on a type/shape mismatch, schema-validation failure, or a raw
         string that is not valid Unicode (:class:`~agnette.util.unicode.LoneSurrogateError`).
@@ -303,6 +305,15 @@ def decode_param_value(
         trusted=trusted,
     )
     schema = decoder.decode
+    # Whether a ``Parse`` of the whole parameter reads *raw*.
+    parsed_whole = reader is not None and not reader.wraps and isinstance(text, str)
+    if decoder.envelopes and not wrapped and not parsed_whole:
+        if isinstance(raw, dict) and raw.keys() == {"$case"}:
+            tag = cast("dict[str, str]", raw)["$case"]
+            nominal = dict(decoder.envelopes).get(tag)
+            if nominal is not None and tag != "Some":
+                return RecordValue(nominal=nominal, fields={})
+        raise ValueError("expected an OptionSome, or a None or Default envelope")
     if reader is not None and isinstance(text, str):
         # The derived reading of a whole ``Option`` would not take its value's text.
         whole = wrapped and not reader.wraps
@@ -315,16 +326,10 @@ def decode_param_value(
                 return decode(raw if encoded is None else OptionSome(encoded))
             except ValueError as derived:
                 raise ValueError(f"{exc}; {derived}") from derived
-        if not (reader.wraps and wrapped):
+        if not reader.wraps:
             return value
         return RecordValue(nominal=dict(decoder.envelopes)["Some"], fields={"value": value})
     if schema is None:
-        # Only the ``None`` and ``default`` envelopes are not text.
-        if isinstance(raw, dict) and raw.keys() == {"$case"}:
-            tag = cast("dict[str, str]", raw)["$case"]
-            nominal = dict(decoder.envelopes).get(tag)
-            if nominal is not None and tag != "Some":
-                return RecordValue(nominal=nominal, fields={})
         raise ValueError("expected text")
     return decode(raw)
 

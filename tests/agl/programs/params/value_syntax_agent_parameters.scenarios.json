@@ -58,7 +58,7 @@
       "name": "option_agent_nested_constructor",
       "params": {
         "worker": "claude/sonnet@medium",
-        "backup": "Some(AgentCodex(model = \"o3\", thinking = \"high\"))"
+        "backup": "AgentCodex(model = \"o3\", thinking = \"high\")"
       },
       "expect": {
         "stdout": "claude sonnet medium\ncodex o3 high\n"

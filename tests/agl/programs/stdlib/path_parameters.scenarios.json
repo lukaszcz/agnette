@@ -13,8 +13,8 @@
       "positional": ["a.txt"],
       "params": {
         "out": "build/a.out",
-        "journal": {"$case": "Some", "value": "logs/run.log"},
-        "archive": {"$case": "Some", "value": "backups"},
+        "journal": "logs/run.log",
+        "archive": "backups",
         "label": "v1"
       },
       "expect": {
@@ -25,7 +25,7 @@
       "name": "standard_zone_path_filled_positionally",
       "positional": ["x/y.txt", "z/w.txt"],
       "params": {
-        "archive": {"$case": "Some", "value": "/abs"}
+        "archive": "/abs"
       },
       "expect": {
         "stdout": "y.txt in 'x'\nz/w.bak\nno journal\n/abs/plan\n"

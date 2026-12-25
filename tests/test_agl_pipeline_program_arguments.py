@@ -13,8 +13,15 @@ from __future__ import annotations
 import pytest
 
 from agnette.agl.attributes import ProgramOptionSpec
-from agnette.agl.pipeline import ArgumentPreflightFailure, PipelineDriver, PreparedProgram
+from agnette.agl.pipeline import (
+    ArgumentPreflight,
+    ArgumentPreflightFailure,
+    PipelineDriver,
+    PreparedProgram,
+)
+from agnette.agl.runtime.arguments import OptionSome
 from agnette.agl.semantics.types import BoolType, IntType, TextType
+from agnette.agl.semantics.values import RecordValue
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import declared_value, host_values
 
@@ -282,3 +289,48 @@ class TestRaisingDefault:
         assert result.error is not None
         assert result.error.type_name == "Boom"
         assert result.error.fields["code"] == 7
+
+
+_OPTIONAL_PARAMETERS = {
+    "int": "",
+    "Point": "record Point\n  x: int\n",
+    "ticket": (
+        "type ticket = text\n"
+        "instance Parse[ticket]\n"
+        '  def parse(source, origin) = source.replace("#", "") as ticket\n'
+    ),
+    "Matcher": (
+        "record Matcher\n"
+        "  accepts: text -> bool\n"
+        "instance Parse[Matcher]\n"
+        "  def parse(source, origin) = Matcher(accepts = fn(s: text) => s == source)\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("option", ["Option", "Optional"])
+@pytest.mark.parametrize("content", list(_OPTIONAL_PARAMETERS))
+def test_an_optional_parameter_takes_its_values_text_only_as_an_option_some(
+    content: str, option: str
+) -> None:
+    """Unboxed text or data is the whole optional's, whatever reads its value."""
+    prepared = _prepared(
+        _OPTIONAL_PARAMETERS[content]
+        + f"program def main(value: {option}[{content}]) -> unit = ()\n"
+    )
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    (program,) = runtime.discover_programs(prepared).programs
+    text = {"int": "1", "Point": "Point(x = 1)", "ticket": "#1", "Matcher": "a"}[content]
+
+    plain, data, some = (
+        runtime.preflight_arguments(
+            prepared, program, param_values=host_values({program.param_key("value"): raw})
+        )
+        for raw in (text, {"$case": "Some", "value": text}, OptionSome(text))
+    )
+
+    assert isinstance(plain, ArgumentPreflightFailure)
+    assert isinstance(data, ArgumentPreflightFailure)
+    assert isinstance(some, ArgumentPreflight), some.result.diagnostics
+    (argument,) = some.arguments
+    assert isinstance(argument, RecordValue) and list(argument.fields) == ["value"]

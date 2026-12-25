@@ -74,7 +74,7 @@
         "root": "/unused",
         "scenario": "module_timeout_seed_captured_survives_a_later_write"
       },
-      "module_params": {"std/http::timeout": {"$case": "Some", "value": 9}},
+      "module_params": {"std/http::timeout": 9},
       "http": [{"status": 200, "body": "", "expect": {"timeout": [9.0, 9.0]}}],
       "expect": {"stdout": "200\n"}
     },

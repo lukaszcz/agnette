@@ -511,7 +511,7 @@ class TestDecodeParamValue:
     def test_data_for_an_option_of_a_type_without_data_form_is_rejected(self, raw: object) -> None:
         decoder = _decoder(_option_type(UnitType()))
 
-        with pytest.raises(ValueError, match="text"):
+        with pytest.raises(ValueError):
             decode_param_value(decoder, raw)
 
     def test_lone_surrogate_raw_value_is_rejected(self) -> None:
