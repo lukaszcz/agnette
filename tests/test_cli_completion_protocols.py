@@ -198,14 +198,18 @@ _AWKWARD = (
     "[a]+(b)",
     "~a",
     "$'x'",
+    "x\\'\";touch ran #",
+    "x\\';touch ran #",
+    "x\\nb",
 )
 
 
-@pytest.mark.parametrize("quote", ["", '"', "'"])
+@pytest.mark.parametrize("quote", ["", '"', "'", "$'"])
 def test_bash_receives_text_that_stays_quoted_without_its_backslashes(
     complete: Complete, quote: str
 ) -> None:
     items = [(value, "") for value in _AWKWARD]
+    mark = quote[-1:]
 
     output = complete("bash", {**_bash("agm", "go", quote), **offering(items)}, offering_main)
 
@@ -215,8 +219,8 @@ def test_bash_receives_text_that_stays_quoted_without_its_backslashes(
         # Nothing the glob bash applies to the word could match another name with.
         assert not set("*?[") & set(word)
         # Readline drops an open quote the word repeats, and closes one it does not end with.
-        opening = "" if quote and word.startswith(quote) else quote
-        closing = "" if quote and word.endswith(quote) else quote
+        opening = quote[:-1] if mark and word.startswith(mark) else quote
+        closing = "" if mark and word.endswith(mark) else mark
         line = f"{opening}{word}{closing}"
         assert _bash_value(line) == value
         # Bash 5.0 may match the word as a pattern and drop its backslashes.
@@ -232,6 +236,8 @@ def test_bash_receives_text_that_stays_quoted_without_its_backslashes(
         ("a'b $*", "'", "a'\"'\"'b $'$'\\x2a'''"),
         ("(x)", '"', '""\'(\'"x)'),
         ('x"', '"', 'x"\'"\'""'),
+        ("a\\b", "'", "a''\\''b"),
+        ("a\\b", "$'", "a''\\''b"),
     ],
 )
 def test_bash_quoting_follows_the_open_quote(
@@ -251,6 +257,7 @@ def test_bash_quoting_follows_the_open_quote(
         ("'a\\'/", "a\\"),
         ('"a\\"$b"/', 'a"$b'),
         ('"a"\\ b/', "a b"),
+        ("$'a\\\\/", "a\\"),
         ("a\\ b/", "a b"),
         ("a\\ b/\\", "a b"),
     ],

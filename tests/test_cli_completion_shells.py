@@ -84,6 +84,24 @@ def test_a_hostile_file_name_is_completed_after_a_quote_or_a_flag(
 
 
 @pytest.mark.parametrize("name", SHELLS)
+@pytest.mark.parametrize("opened", ["$'", "'", '"'], ids=repr)
+def test_a_name_with_backslashes_stays_quoted_after_an_open_quote(
+    name: str, opened: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    files = ("x\\'\";touch ran #", "x\\';touch ran #", "x\\nb")
+    for index, file in enumerate(files):
+        (work / f"d{index}").mkdir()
+        (work / f"d{index}" / file).touch()
+
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        for index, file in enumerate(files):
+            line = shell.tab(f"agm config cp {opened}d{index}/x")
+            assert shell.words(line)[-1] == f"d{index}/{file}", line
+
+    assert not (work / "ran").exists()
+
+
+@pytest.mark.parametrize("name", SHELLS)
 def test_completion_continues_inside_a_completed_directory_of_any_name(
     name: str, tmp_path: Path, work: Path, env: dict[str, str]
 ) -> None:

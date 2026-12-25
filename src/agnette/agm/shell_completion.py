@@ -83,10 +83,14 @@ def bash_quote(text: str, quote: str = "") -> str:
     *quote* is the quote character left open before it, if any. The result quotes each
     character by itself, so the quoting of a prefix is a prefix of the quoting.
 
+    A quote left open may be that of ``$'``, where a backslash escapes, so backslashes
+    leave the quotes too.
+
     Bash applies pathname expansion to every candidate, and bash 5.0 takes a word
     holding a backslash for a pattern. So no backslash protects anything, and dropping
-    them all leaves no live code. What remains on bash 5.0: under ``nullglob`` it drops
-    a candidate holding a backslash (for a backslash, newline, escape or ``*?[``).
+    them all leaves no live code. What remains on bash 5.0, for a candidate holding a
+    backslash (for a backslash, newline, escape or ``*?[``): ``nullglob`` drops it, and
+    under ``failglob`` bash reports no match and discards the typed line.
     """
 
     def unquoted(char: str) -> str:
@@ -100,8 +104,8 @@ def bash_quote(text: str, quote: str = "") -> str:
         if not quote:
             return unquoted(char)
         # Left inside the quotes unless special there, or to the glob (``(``).
-        special = char in _BASH_ANSI_C or char in (quote, "(")
-        if special or (quote == '"' and char in "$`\\!"):
+        special = char in _BASH_ANSI_C or char in (quote, "(", "\\")
+        if special or (quote == '"' and char in "$`!"):
             return f"{quote}{unquoted(char)}{quote}"
         return char
 
@@ -181,6 +185,8 @@ def _read_bash_word(word: str) -> tuple[str, int | None]:
             rest = word[piece.end() :]
             if content == '"':
                 rest = re.sub(r'\\([\\$`"])', r"\1", rest)
+            elif content == "$'":
+                rest = _BASH_ESCAPE.sub(_escaped_char, rest)
             return text + rest, piece.end()
         if kind == "ansi":
             content = _BASH_ESCAPE.sub(_escaped_char, content)
