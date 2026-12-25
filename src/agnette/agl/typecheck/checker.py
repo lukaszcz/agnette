@@ -4292,11 +4292,12 @@ class _Checker:
         )
         table = self._env.type_table
         kind = as_cast_classification(source_type, target_type, table)
+        generic_show = not node.test_only or isinstance(target_type, (TextType, TypeVarType))
         if kind is CastKind.STATIC_ERROR and self._has_own_parse(source_type, target_type):
             kind = CastKind.GENERIC
         if kind is CastKind.GENERIC:
             # First, as it reports why ``parse`` fails, where that says more.
-            self._record_generic_cast_evidence(node, source_type, target_type)
+            self._record_generic_cast_evidence(node, source_type, target_type, generic_show)
             if _reads_generically(source_type, target_type) and not self._reads_by_parse(
                 source_type, target_type
             ):
@@ -4326,7 +4327,13 @@ class _Checker:
                 subject="A cast",
             )
         self._record_cast_spec(
-            node.node_id, CastSpec(target_type=target_type, kind=kind, parses=parses)
+            node.node_id,
+            CastSpec(
+                target_type=target_type,
+                kind=kind,
+                parses=parses,
+                generic_show=generic_show,
+            ),
         )
         renders_source = kind is CastKind.TOTAL_RENDER or (
             not node.test_only
@@ -4392,15 +4399,15 @@ class _Checker:
         givens = self._zonk_givens(self._current_givens)
         return goal, solve_goal(goal, table, givens), givens
 
-    def _record_generic_cast_evidence(self, node: Cast, source: Type, target: Type) -> None:
-        """Record a generic cast's evidence: the source's ``Show``, both types' terms, and
-        the target's ``Parse`` if the source may be ``text`` and it has one.
-
-        ``Show`` converts to ``text`` and renders the value of a failed cast.
-        """
-        self._require_builtin_trait(
-            BuiltinTrait.SHOW, (source,), node_id=node.node_id, span=node.span, subject="A cast"
-        )
+    def _record_generic_cast_evidence(
+        self, node: Cast, source: Type, target: Type, needs_show: bool
+    ) -> None:
+        """Record the terms and evidence needed by a generic cast."""
+        # Optional casts only render when their target can be text; failures need no raw value.
+        if needs_show:
+            self._require_builtin_trait(
+                BuiltinTrait.SHOW, (source,), node_id=node.node_id, span=node.span, subject="A cast"
+            )
         givens = self._zonk_givens(self._current_givens)
         for slot, typ in enumerate((source, target), start=1):
             self._record_goal_site(

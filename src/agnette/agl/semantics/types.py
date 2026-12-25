@@ -1879,3 +1879,5 @@ class CastSpec:
     kind: CastKind
     #: Whether the cast reads its ``text`` source by ``Parse`` evidence.
     parses: bool = False
+    #: Whether a generic cast needs source ``Show`` evidence.
+    generic_show: bool = True

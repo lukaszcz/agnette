@@ -1339,9 +1339,10 @@ class IrGenericCast:
     and converts as ``ir.cast_plans.cast_plan`` of the two chooses, which is what the cast
     written with those types does. ``show``, evaluated only when needed, is the
     source type's ``Show`` evidence: it converts a value to ``text`` and renders the value of
-    a failed cast. ``parse``, evaluated to read ``text``, is the target type's ``Parse``
-    evidence, ``None`` where it is not known to have one. A reading needs a ``parse`` of the
-    evidence's own, or a ``PARSE`` plan into a decodable target. ``failure_mode`` is as for
+    a failed cast; it is absent when neither can occur. ``parse``, evaluated to read ``text``,
+    is the target type's ``Parse`` evidence, ``None`` where it is not known to have one. A reading
+    needs a ``parse`` of the evidence's own, or a ``PARSE`` plan into a decodable target.
+    ``failure_mode`` is as for
     ``IrConvert``.
     """
 
@@ -1349,7 +1350,7 @@ class IrGenericCast:
     value: "IrExpr"
     source: "IrExpr"
     target: "IrExpr"
-    show: "IrExpr"
+    show: "IrExpr | None"
     failure_mode: ConversionFailureMode
     parse: "IrExpr | None" = None
 

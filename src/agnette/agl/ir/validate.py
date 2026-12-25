@@ -1342,7 +1342,8 @@ def _validate_expr_node(node: IrExpr, ctx: _Context) -> None:
             _validate_expr(val, ctx)
             _validate_expr(source, ctx)
             _validate_expr(target, ctx)
-            _validate_expr(show, ctx)
+            if show is not None:
+                _validate_expr(show, ctx)
             if parse is not None:
                 _validate_expr(parse, ctx)
 

@@ -2853,7 +2853,9 @@ class _Lowerer:
                 if spec.kind is CastKind.IDENTITY_UPCAST and not test_only:
                     return inner
                 if spec.kind is CastKind.GENERIC:
-                    show, source_term, target_term, *parse = self._evidence_operands(nid, span)
+                    operands = self._evidence_operands(nid, span)
+                    show = operands[0] if spec.generic_show else None
+                    source_term, target_term, *parse = operands[int(spec.generic_show) :]
                     return IrGenericCast(
                         location=self._loc(span),
                         value=inner,
