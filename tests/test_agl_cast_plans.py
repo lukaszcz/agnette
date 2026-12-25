@@ -11,6 +11,7 @@ from agnette.agl.ir import cast_plans, type_terms
 from agnette.agl.ir.cast_plans import CastAction, CastPlan, cast_plan, is_decodable
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.type_terms import (
+    DictTerm,
     ExceptionShape,
     FunctionTerm,
     NominalFacts,
@@ -209,6 +210,20 @@ def test_json_cast_checks_shared_nominal_properties_once(
     builder.term(matrix.types["Pair[int, int]"])
     assert cast_plan(term, matrix.term("json"), builder.world).action is CastAction.ENCODE
     assert visits < 100
+
+
+def test_shared_dictionary_key_is_encodable_and_decodable(matrix: _Matrix) -> None:
+    key = matrix.term("P")
+    value = matrix.term("int")
+    term = NominalTerm(
+        matrix.nominal("Pair[int, int]"),
+        (DictTerm(key, value), DictTerm(key, value)),
+    )
+    builder = matrix.builder()
+    builder.term(matrix.types["Pair[int, int]"])
+    builder.term(matrix.types["P"])
+    assert cast_plan(term, matrix.term("json"), builder.world).action is CastAction.ENCODE
+    assert is_decodable(term, builder.world)
 
 
 _NOOP = CastKind.TOTAL_NOOP
