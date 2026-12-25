@@ -66,8 +66,12 @@ def test_checking_a_resolved_entry_inherits_seed_evidence() -> None:
         "def outer[T](x: T) -> text = shown(x)", parent_scope=first.resolved.root_scope
     )
 
+    seed_constraints = dict(first.type_env.implied_constraints)
     checked = check_resolved(resolved, seed_env=first.type_env)
+    checked_again = check_resolved(resolved, seed_env=first.type_env)
 
+    assert first.type_env.implied_constraints == seed_constraints
+    assert checked_again.implied_constraints == checked.implied_constraints
     outer = resolved.program.body.items[0]
     assert isinstance(outer, FuncDef)
     assert len(checked.implied_constraints[outer.node_id]) == 1

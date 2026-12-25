@@ -81,22 +81,17 @@ from agnette.agl.syntax.nodes import (
     ImportDecl,
     Program,
     static_items,
-    static_trait_items,
 )
-from agnette.agl.typecheck.checker import (
-    _check_module_bodies,
-    _finalize_import_scc,
-    prepare_module_headers,
-)
+from agnette.agl.typecheck.checker import _check_module_bodies, _finalize_import_scc
 from agnette.agl.typecheck.env import CheckedModule, TypeEnvironment
-from agnette.agl.typecheck.function_inference import (
-    CandidateModule,
-    ModuleCandidateComponent,
-    infer_module_component_candidates,
-)
 from agnette.agl.typecheck.instances import validate_instances
-from agnette.agl.typecheck.program import check_program
-from agnette.agl.typecheck.trait_members import reject_member_name_clashes
+from agnette.agl.typecheck.program import (
+    _declaration_spans,
+    _infer_component,
+    _prepare_headers,
+    _reject_module_member_name_clashes,
+    check_program,
+)
 from agnette.util.text import normalize_newlines
 from tests._agl_helpers import agl_roots
 
@@ -510,21 +505,14 @@ def check_resolved(
     env = TypeEnvironment(owner_declarations=resolved.owner_declarations)
     if seed_env is not None:
         env.seed_from(seed_env)
+    modules = {ENTRY_ID: resolved}
+    envs = {ENTRY_ID: env}
+    spans = _declaration_spans(modules)
+    _prepare_headers(modules, envs, (ENTRY_ID,), None)
+    _reject_module_member_name_clashes(modules, env.type_table)
+    validate_instances(modules, envs, env.type_table, spans)
+    records = _infer_component(modules, envs, (ENTRY_ID,), (env,), spans)
     with env.module_spelling():
-        prepare_module_headers(resolved, env=env, module_id=ENTRY_ID)
-        reject_member_name_clashes(
-            ((ENTRY_ID, trait) for trait in static_trait_items(resolved.program.body.items)),
-            env.type_table,
-        )
-        spans = {key: ref.decl_span for key, ref in resolved.declarations.items()}
-        validate_instances({ENTRY_ID: resolved}, {ENTRY_ID: env}, env.type_table, spans)
-        component = ModuleCandidateComponent(
-            (CandidateModule(resolved, env, ENTRY_ID, spans),), (env,)
-        )
-        records = {
-            record.declaration_node_id: record
-            for record in infer_module_component_candidates(component)
-        }
         bodies = _check_module_bodies(
             resolved,
             env=env,

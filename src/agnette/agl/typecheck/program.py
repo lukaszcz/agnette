@@ -470,12 +470,14 @@ def _collect_type_declarations(resolved: ResolvedProgram) -> dict[DeclKey, _Type
     }
 
 
-def _declaration_spans(resolved: ResolvedProgram) -> dict[DeclarationKey, SourceSpan]:
+def _declaration_spans(
+    modules: Mapping[ModuleId, ModuleResolution],
+) -> dict[DeclarationKey, SourceSpan]:
     """Index source spans for declarations available to program-wide diagnostics."""
     return {
         key: ref.decl_span
-        for module in resolved.modules.values()
-        for key, ref in module.resolved.declarations.items()
+        for module in modules.values()
+        for key, ref in module.declarations.items()
     }
 
 
@@ -900,16 +902,29 @@ def _build_program_func_sig_table(
         for trait in static_trait_items(program.body.items):
             register_trait_members(env, mid, rmod.resolved.attributes, trait, result)
 
-    reject_member_name_clashes(
-        (
-            (mid, trait)
+    _reject_module_member_name_clashes(
+        {
+            mid: rmod.resolved
             for mid, rmod in resolved.modules.items()
             if cached_modules is None or mid not in cached_modules
-            for trait in static_trait_items(rmod.resolved.program.body.items)
-        ),
+        },
         type_table,
     )
     return result
+
+
+def _reject_module_member_name_clashes(
+    modules: Mapping[ModuleId, ModuleResolution], type_table: TypeTable
+) -> None:
+    """Reject trait member clashes across the supplied modules."""
+    reject_member_name_clashes(
+        (
+            (mid, trait)
+            for mid, module in modules.items()
+            for trait in static_trait_items(module.program.body.items)
+        ),
+        type_table,
+    )
 
 
 def _scope_constant_bindings(
@@ -1222,7 +1237,7 @@ def _prepare_module_environment(
 
 
 def _prepare_headers(
-    resolved: ResolvedProgram,
+    modules: Mapping[ModuleId, ModuleResolution],
     module_envs: Mapping[ModuleId, TypeEnvironment],
     ordered_mids: tuple[ModuleId, ...],
     retainable: RetainedSources | None,
@@ -1264,11 +1279,30 @@ def _prepare_headers(
         if journaled:
             env.begin_facts()
         with env.module_spelling():
-            prepare_module_headers(resolved.modules[mid].resolved, env=env, module_id=mid)
+            prepare_module_headers(modules[mid], env=env, module_id=mid)
         if journaled:
             prepared[mid] = env.end_facts()
     if retainable is not None and prepared:
         retain_module_headers(retainable, prepared)
+
+
+def _infer_component(
+    modules: Mapping[ModuleId, ModuleResolution],
+    module_envs: Mapping[ModuleId, TypeEnvironment],
+    mids: tuple[ModuleId, ...],
+    publication_envs: tuple[TypeEnvironment, ...],
+    declaration_spans: Mapping[DeclarationKey, SourceSpan],
+) -> dict[int, FunctionSignatureRecord]:
+    """Infer and publish one import component's candidate signatures."""
+    candidates = tuple(
+        CandidateModule(modules[mid], module_envs[mid], mid, declaration_spans) for mid in mids
+    )
+    return {
+        record.declaration_node_id: record
+        for record in infer_module_component_candidates(
+            ModuleCandidateComponent(candidates, publication_envs)
+        )
+    }
 
 
 def _seed_program_bindings(
@@ -1530,11 +1564,12 @@ def _prepare_modules(
             ),
         )
 
-    declaration_spans = _declaration_spans(program)
+    modules = {mid: module.resolved for mid, module in program.modules.items()}
+    declaration_spans = _declaration_spans(modules)
     if prepared is not None:
         declaration_spans = prepared.declaration_spans | declaration_spans
 
-    _prepare_headers(program, module_envs, ordered_mids, retainable)
+    _prepare_headers(modules, module_envs, ordered_mids, retainable)
 
     # Static let/var bindings and builtin vars need each module's headers
     # finalized (record/enum/exception bodies, constructor arities) so that a
@@ -1647,19 +1682,11 @@ def _prepare_modules(
                             function_type=record.function_type,
                         )
             continue
-        candidates = tuple(
-            CandidateModule(
-                program.modules[mid].resolved,
-                module_envs[mid],
-                mid,
-                declaration_spans,
+        program_func_sig_table.update(
+            _infer_component(
+                modules, module_envs, inference_scc, publication_envs, declaration_spans
             )
-            for mid in inference_scc
         )
-        for record in infer_module_component_candidates(
-            ModuleCandidateComponent(candidates, publication_envs)
-        ):
-            program_func_sig_table[record.declaration_node_id] = record
 
     # The full program table mixes declared and candidate records; filter to
     # the candidate subset once and share it across every module's Phase 4 check.
