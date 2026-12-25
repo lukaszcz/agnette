@@ -146,6 +146,15 @@ print(readings)"""
     assert output.splitlines() == ["true", "true", "0"]
 
 
+def test_malformed_dict_entry_does_not_read_keys(capsys: pytest.CaptureFixture[str]) -> None:
+    body = """\
+let read = try-parse::[dict[Tag, int]]('[{"key": "#a", "value": 1, "extra": 2}]')
+print(read is Err)
+print(readings)"""
+
+    assert _run(body, capsys) == "true\n0\n"
+
+
 def test_keys_that_read_alike_are_duplicates(capsys: pytest.CaptureFixture[str]) -> None:
     body = """\
 let read = try-parse::[dict[Secs, int]]('{"5s": 1, "05s": 2}')

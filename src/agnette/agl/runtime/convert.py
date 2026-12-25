@@ -443,6 +443,8 @@ def _decode_dict(
         for entry in obj:
             if not isinstance(entry, dict) or "key" not in entry or "value" not in entry:
                 raise _mismatch('a dict entry object with "key" and "value"', entry)
+            if exact:
+                _refuse_unknown_keys(entry, ("key", "value"))
             entries.append((entry["key"], entry["value"]))
         pairs = entries
     else:
