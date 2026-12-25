@@ -432,16 +432,17 @@ class InferenceEngine:
         """
         if constraint.fill:
             return
-        self._raise_mismatch(
-            self.zonk(constraint.value),
-            self.zonk(constraint.slot),
+        expected, got = self.zonk(constraint.slot), self.zonk(constraint.value)
+        self._raise_error(
+            f"Type mismatch: expected '{expected!r}', got '{got!r}'.",
             cast(ConstraintOrigin, constraint.token),
             self._evidence_in(constraint.value),
         )
 
     def is_solved(self, variable: InferenceVarType) -> bool:
         """Return whether ``variable`` has a fully resolved final solution."""
-        return not self._contains_unresolved_variable(variable)
+        # Solving is structural: no need to settle the aliases.
+        return not contains_inference_var(self.structure(variable))
 
     def when_solved[R](
         self,

@@ -3858,14 +3858,12 @@ class _Checker:
             argument_type = self._flowing(arg_expr, argument_type)
         if flexible or contains_inference_var(argument_type):
             engine = self._active_inference_engine()
-            expected, got = engine.positions(slot_type), engine.positions(argument_type)
-            if (
-                role is ConstraintRole.CONSTRUCTOR_FIELD
-                and engine.candidate
-                and not contains_inference_var(expected)
-                and has_widening_sources(self._env.type_table, expected)
-            ):
-                return argument_type
+            if role is ConstraintRole.CONSTRUCTOR_FIELD and engine.candidate:
+                expected = engine.structure(slot_type)
+                if not contains_inference_var(expected) and has_widening_sources(
+                    self._env.type_table, expected
+                ):
+                    return argument_type
             try:
                 engine.unify(
                     argument_type,
@@ -3873,6 +3871,12 @@ class _Checker:
                     engine.origin(arg_expr.span, role=role, subject=subject, named=named),
                 )
             except InferenceError as exc:
+                expected, got = engine.positions(slot_type), engine.positions(argument_type)
+                if not contains_inference_var(expected):
+                    # Checking against what is expected reports where the value departs
+                    # from it: the hint hid what a lambda or a literal is to return.
+                    checked = self._check_expr(arg_expr, expected=expected)
+                    self._assert_assignable_from(checked, expected, arg_expr.span, arg_expr)
                 raise _InferenceConstraintError(error_subject, expected, got, original=exc) from exc
         else:
             self._assert_assignable_from(argument_type, slot_type, arg_expr.span, arg_expr)
