@@ -1032,3 +1032,82 @@ def test_a_stated_result_is_not_offered_to_a_sibling(
 ) -> None:
     typed = _in_both_orders(tmp_path, "Box[U]", (("U -> P", argument), ("U", "r")))
     assert typed == ({"Box[R]"} if accepted else {None})
+
+
+def test_a_generic_function_is_hinted_alike_before_and_after_an_alias(tmp_path: Path) -> None:
+    definitions = f"""{_SIBLING_TEXTS}def norm(n: Name) -> Name = n
+def both[A, B](f: A -> B, g: A -> B) -> A -> B = f
+"""
+    typed = {
+        _types(tmp_path / str(index), definitions, f"  let joined = both({operands})\n")
+        for index, operands in enumerate(("norm, dn(same)", "dn(same), norm"))
+    }
+    assert len(typed) == 1, typed
+    assert None not in typed
+
+
+@pytest.mark.parametrize("call", ["both", "both::[text]"])
+def test_an_unvalued_function_argument_is_checked_with_what_fills_it(
+    tmp_path: Path, call: str
+) -> None:
+    definitions = f"""{_SIBLING_TEXTS}def both[T](f: Checked[T] -> unit, g: T -> unit) -> text = "t"
+def use-name(n: Name) -> unit = ()
+def use-ref(r: Ref) -> unit = ()
+"""
+    assert _types(tmp_path, definitions, f"  let joined = {call}(use-name, use-ref)\n") is None
+
+
+@pytest.mark.parametrize("key", ["key(name)", "same(key(name))"])
+def test_an_alias_argument_is_related_to_a_slot_solved_only_in_structure(
+    tmp_path: Path, key: str
+) -> None:
+    definitions = f"""{_SIBLING_TEXTS}def describe[T](k: Key[T], x: T) -> text = "t"
+"""
+    body = f'  let name: Name = "n"\n  let ref: Ref = "r"\n  let joined = describe({key}, ref)\n'
+    assert _types(tmp_path, definitions, body) == "text"
+
+
+def test_a_call_over_functions_of_an_unknown_type_is_typed_alike_in_every_order(
+    tmp_path: Path,
+) -> None:
+    declarations = f"""{_SIBLING_TEXTS}record Two[A, B]
+enum Fo[A]
+  | Fa(f: A -> A)
+def unfo[A](f: Fo[A]) -> A -> A = raise Abort(message = "")
+def ptf(x: P) -> R = "x"
+def par[T](x: Id[T]) -> T = x
+"""
+    arguments = (
+        ("V -> U", "unfo(Fo::Fa(gid))"),
+        ("array[U -> U]", "[up(par), fn(x: P) => gid(x)]"),
+        ("array[V -> U]", "[tagof, ptf]"),
+    )
+    typed = set()
+    for index, order in enumerate(permutations(arguments)):
+        parameters = ", ".join(f"x{i}: {slot}" for i, (slot, _) in enumerate(order))
+        definitions = (
+            f'{declarations}def call[U, V]({parameters}) -> Two[U, V] = raise Abort(message = "")\n'
+        )
+        call = f"call({', '.join(argument for _, argument in order)})"
+        typed.add(_types(tmp_path / str(index), definitions, f"  let joined = {call}\n"))
+    assert len(typed) == 1, typed
+    assert None not in typed
+
+
+def test_a_filled_chain_is_read_below_the_wrappers_around_it(tmp_path: Path) -> None:
+    definitions = f"""{_SIBLING_TEXTS}def twice[T](x: T) -> Checked[Checked[T]] = x
+def start[T](f: Checked[T] -> Checked[T], use: T -> unit) -> T -> unit = use
+def use-name(n: Name) -> unit = ()
+"""
+    body = "  let joined = start(twice, use-name)\n"
+    assert _types(tmp_path, definitions, body) == "Checked[Checked[Name]] -> unit"
+
+
+def test_an_argument_beside_the_one_being_read_is_read_as_usual(tmp_path: Path) -> None:
+    definitions = f"""{_SIBLING_TEXTS}type Marked[A, B] = A
+def marked[T, U](x: T, u: U) -> Marked[Marked[T, U], U] = x
+def start[T, U](f: (Marked[T, U], U) -> Marked[T, U], use: T -> unit, u: U) -> T -> unit = use
+def use-name(n: Name) -> unit = ()
+"""
+    body = "  let joined = start(marked, use-name, r)\n"
+    assert _types(tmp_path, definitions, body) == "Marked[Marked[Name, R], R] -> unit"

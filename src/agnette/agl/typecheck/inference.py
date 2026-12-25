@@ -276,22 +276,29 @@ class InferenceEngine:
         self._complete(inferred, context, origin)
         self._relate(inferred, context, origin, fill=True)
 
-    def expectation(self, slot: Type, *, keep_params: bool) -> Type:
+    def expectation(self, slot: Type, *, keep_params: bool, partless: bool = False) -> Type:
         """The type to check a value against before unifying it with *slot*.
 
         A position still collecting values must not dictate aliases to the value checked,
         which would make the result depend on operand order: it becomes a fresh variable,
         or loses its aliases where another type widens to it. With *keep_params*, a
-        function's parameters stay, for a lambda to read them.
+        function's parameters stay, for a lambda to read them. A *partless* value, an empty
+        literal, has nothing to dictate to, and keeps the variables of a slot met without aliases.
         """
         seen = self._met_alias or has_aliases(slot)
         # A trait argument states its type, so a value read from it must not take a collected
         # one, even before the region has met an alias.
         if not seen and not _has_exact_arguments(self.structure(slot)):
-            return slot
+            return slot if partless else self._apart(slot)
         return self._activate().expectation(
             slot, self.fresh, keep_params=keep_params, exact_only=not seen
         )
+
+    def _apart(self, typ: Type) -> Type:
+        """*typ* with each unsolved variable replaced by a fresh one."""
+        if isinstance(typ, InferenceVarType):
+            return self.fresh() if self.solution_of(typ)[1] is None else typ
+        return map_type_parts(typ, self._apart) if contains_inference_var(typ) else typ
 
     def _relate(
         self, value: Type, slot: Type, origin: ConstraintOrigin, *, fill: bool = False

@@ -521,6 +521,13 @@ def _empty_literal_mismatch(expected: Type | None, kind: str, span: SourceSpan) 
     )
 
 
+def _is_empty_literal(expr: Expr) -> bool:
+    """Whether *expr* is ``[]`` or ``{}``."""
+    return (isinstance(expr, ArrayLit) and not expr.elements) or (
+        isinstance(expr, DictLit) and not expr.entries
+    )
+
+
 class EnumOwnerMismatchError(AglTypeError):
     """A qualifier naming an enum other than the one the value has.
 
@@ -3847,7 +3854,11 @@ class _Checker:
         hint = slot_type
         if flexible:
             engine = self._active_inference_engine()
-            hint = engine.expectation(slot_type, keep_params=self._reads_parameter_types(arg_expr))
+            hint = engine.expectation(
+                slot_type,
+                keep_params=self._reads_parameter_types(arg_expr),
+                partless=_is_empty_literal(arg_expr),
+            )
             if solved_context and hint is slot_type:
                 # Only a widening needs the solved type: a hint without one stays flexible,
                 # so that the value keeps its own aliases.
@@ -3879,11 +3890,11 @@ class _Checker:
                 )
             except InferenceError as exc:
                 expected, got = engine.positions(slot_type), engine.positions(argument_type)
-                if isinstance(arg_expr, Lambda) and not (
+                if (solved_context or isinstance(arg_expr, Lambda)) and not (
                     contains_inference_var(expected) or contains_type_var(expected)
                 ):
-                    # Checking a lambda against what is expected reports where its body
-                    # departs from it.
+                    # Checking against what is expected reports where the value departs
+                    # from it: in a lambda's body, or in a literal of a known field.
                     checked = self._check_expr(arg_expr, expected=expected)
                     self._assert_assignable_from(checked, expected, arg_expr.span, arg_expr)
                 raise _InferenceConstraintError(error_subject, expected, got, original=exc) from exc

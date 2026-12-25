@@ -5752,3 +5752,22 @@ def test_builtin_methods_may_be_declared_outside_their_standard_module(tmp_path:
 
     result = checked_module_items(checked.modules[ENTRY_ID])[-1]
     assert checked.modules[ENTRY_ID].node_types[result.node_id] == TextType()
+
+
+def test_a_mismatch_inside_a_literal_argument_of_an_expected_type_is_reported_at_it(
+    tmp_path: Path,
+) -> None:
+    line = "  let x: Opt[array[int]] = Opt::One([b])\n"
+    source = f"""enum Opt[T]
+  | One(v: T)
+  | Zero
+
+program def main() -> unit =
+  let b = true
+{line}  ()
+"""
+    with pytest.raises(AglTypeError) as raised:
+        check_agl_program(tmp_path, {"entry": source})
+    span = raised.value.span
+    assert span is not None
+    assert (span.start_col, span.end_col) == (line.index("[b]") + 2, line.index("[b]") + 3)

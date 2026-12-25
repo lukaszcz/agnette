@@ -1042,7 +1042,7 @@ Two rules cover aliases with type parameters of their own:
 
 ### Aliases of enums
 
-An alias of an enum is a transparent owner of its members. With
+An alias of an enum also owns its members. With
 `enum Reply[T] = Silent | Answer(value: T)`, `type Texts = Reply[text]`, and
 `type Rows[A] = Reply[array[A]]`:
 
