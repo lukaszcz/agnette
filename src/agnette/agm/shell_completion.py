@@ -143,8 +143,12 @@ def _word_completions(
     """
     words = list(args)
     ctx = _resolve_context(shell.cli, shell.ctx_args, shell.prog_name, words)
-    target, value = _resolve_incomplete(ctx, words, incomplete)
     prefix = _attached_prefix(incomplete)
+    # Resolve the option before its value: Click treats a value starting with '-' as
+    # another option even when it is attached with '='.
+    target, value = _resolve_incomplete(ctx, words, prefix if prefix else incomplete)
+    if prefix:
+        value = incomplete[len(prefix) :]
     # Only an option takes an attached value.
     if prefix and not isinstance(target, TyperOption):
         return []

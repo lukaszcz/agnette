@@ -120,6 +120,20 @@ def test_completion_continues_inside_a_completed_directory_of_any_name(
 
 
 @pytest.mark.parametrize("name", SHELLS)
+def test_attached_value_starting_with_dash_is_completed(
+    name: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    (work / "p.agl").write_text(
+        'record Branch\ninstance Complete[Branch]\n  def completions(prefix) = ["-draft"]\n'
+        'program def main(@arg-named branch: Branch) -> unit = ()\n',
+        encoding="utf-8",
+    )
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        line = shell.tab("agm exec p.agl --branch=-dr")
+        assert shell.words(line)[-1] == "--branch=-draft", line
+
+
+@pytest.mark.parametrize("name", SHELLS)
 def test_hostile_candidates_and_help_of_a_program_are_only_text(
     name: str, tmp_path: Path, work: Path, env: dict[str, str]
 ) -> None:
