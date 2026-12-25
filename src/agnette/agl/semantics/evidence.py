@@ -597,9 +597,7 @@ class EvidenceBuilder:
 
         def entries(use: InstanceUse) -> tuple[tuple[Type, Request | None], ...]:
             found: list[tuple[Type, Request | None]] = []
-            for goal, _ in use.context:
-                if not takes_evidence(goal, self._table):
-                    continue
+            for goal, _ in use.context:  # ``Show`` or ``Complete``: each takes evidence
                 typ = goal.type_args[0]
                 if self._table.builtin_trait_kind(goal) is BuiltinTrait.SHOW:
                     found.append((typ, None))
@@ -624,11 +622,7 @@ class EvidenceBuilder:
     ) -> DerivedEv:
         if kind is not BuiltinTrait.SHOW or not analyze_show(typ, self._table).custom:
             return DerivedEv(typ, args, trait=kind)
-        built = show_plan(typ, self._table, self.show_context(givens))
-        # Arguments that run no user code leave a type without instances the derived one.
-        if built is None or (not built[0].instances and not any(map(renders_custom, args))):
-            return DerivedEv(typ, args, trait=kind)
-        plan, requests = built
+        plan, requests = show_plan(typ, self._table, self.show_context(givens))
         key = (context_key(givens, self._types), self._types.exact_key(typ))
         if key in self._planning:
             raise UnboundedShow(typ)

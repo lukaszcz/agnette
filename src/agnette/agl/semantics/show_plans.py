@@ -446,8 +446,9 @@ def marker_plan(typ: Type) -> ShowPlan:
 
 def show_plan[E](
     typ: Type, table: TypeTable, context: ShowContext[E]
-) -> tuple[ShowPlan, tuple[E, ...]] | None:
-    """Return the plan of *typ* and the other evidence it reads; ``None`` if derived.
+) -> tuple[ShowPlan, tuple[E, ...]]:
+    """Return the plan of *typ*, which :func:`analyze_show` finds custom, and the other
+    evidence it reads.
 
     Raises :class:`UnboundedShow` if no finite plan exists.
     """
@@ -455,8 +456,6 @@ def show_plan[E](
     if needing is not None:
         raise UnboundedShow(typ, *needing)
     builder.summarize()
-    if not builder.summary(root).custom:
-        return None
     pruner = _Pruner(builder)
     pruned = pruner.prune(root)
     plan = ShowPlan(pruned, tuple(pruner.definitions), tuple(builder.instances))

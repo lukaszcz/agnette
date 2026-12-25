@@ -231,10 +231,7 @@ def exception_shows(
             if not analyze_show(typ, type_table).custom:
                 continue
             try:
-                built = show_plan(typ, type_table, builder.show_context(NO_GIVENS))
-                if built is None:
-                    continue
-                plan, requests = built
+                plan, requests = show_plan(typ, type_table, builder.show_context(NO_GIVENS))
                 terms = tuple(builder.build(request, NO_GIVENS) for request in requests)
                 extras = tuple(map(lowered, terms))
             except UnboundedShow:

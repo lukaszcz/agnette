@@ -1,0 +1,17 @@
+# A growing type reaching an instance that casts its parameter has no finite Show plan.
+record Tag[T]
+  item: T
+
+instance[T] Show[Tag[T]]
+  def show(self) = "tag %{[self.item] as json}"
+
+record Pair[A]
+  left: A
+  right: A
+
+record Sprouting[A]
+  value: Tag[A]
+  next: Option[Sprouting[Pair[A]]]
+
+program def main() -> unit =
+  print(Sprouting(value = Tag(item = true), next = None))

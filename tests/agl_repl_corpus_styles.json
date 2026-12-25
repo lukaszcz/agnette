@@ -2144,6 +2144,7 @@
   "tests/agl/rejections/type/show_instance_alias_head_repeated.agl": "5b04c42bd3235a7e52bb222a5690626068493d9e0b0e19fd40d2b205b1424071",
   "tests/agl/rejections/type/show_plan_unbounded.agl": "2296885ed61a6257ba865ee951256f1fdcff459d595cba9eb6a902d3ca610b10",
   "tests/agl/rejections/type/show_plan_unbounded_generic.agl": "96e0169a01f3fd1395facb63ccc37af79c4faacdf7d2c2270fca7f372ac4ffec",
+  "tests/agl/rejections/type/show_plan_unbounded_term.agl": "b2f6b95235b6aea0f3c46df1d4cec13e5ffabb6901268f104a117e2a69a3a226",
   "tests/agl/rejections/type/sibling_scoped_nominals_are_distinct.agl": "1b5f36bbed212a91a7dfb430e90f17693c1c909b4cebd87bee75699bf0b9c45e",
   "tests/agl/rejections/type/std_dict_contains_non_hashable_key.agl": "3ad6dcc92f9679092d694268cc15a03da20caf93298895d587428bbc7773db39",
   "tests/agl/rejections/type/std_dict_from_entries_non_hashable_key.agl": "f52f5057cba218f02d4ae040fd0711036d9364f714ac0c9c97b52a2d0ca9a50f",
