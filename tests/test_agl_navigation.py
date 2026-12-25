@@ -895,6 +895,15 @@ def shower() -> IntShow = IntShow(show = fn(x: int) => {result})
     assert _find(nav_dir, "main.agl", "show = fn", files=files) == expected
 
 
+def test_definitions_resolve_builtin_trait_constructor_alias(nav_dir: Path) -> None:
+    files = {
+        "main.agl": 'type IntShow = Show[int]\n\ndef shower() -> IntShow = IntShow(show = fn(x: int) => "x")\n'
+    }
+    found = _find(nav_dir, "main.agl", "show = fn", files=files)
+    assert len(found) == 1
+    assert "show" in found[0].text
+
+
 _UNOWNED_ARGUMENTS = """\
 record Box
   a: int

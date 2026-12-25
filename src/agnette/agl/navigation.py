@@ -523,7 +523,14 @@ class _Navigator:
                 if checked is None:
                     continue
                 nominal = checked.constructor_signatures[owner.node_id].result_template
-                target = _Target(nominal.module_id, nominal.decl_id, nominal.name)
+                table = checked.type_env.type_table
+                if nominal.decl_id in table.traits_by_id():
+                    source_module, _path, source_name = table.trait_source_key(nominal.decl_id)
+                    target = _Target(
+                        source_module, table.trait_source_id(nominal.decl_id), source_name
+                    )
+                else:
+                    target = _Target(nominal.module_id, nominal.decl_id, nominal.name)
                 declaration = self.node(target)
             if isinstance(declaration, FuncDef):
                 yield from (
