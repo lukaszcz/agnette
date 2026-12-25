@@ -1,0 +1,8 @@
+# Parameterised aliases are siblings by their arguments.
+type Id[T] = T
+type Tag[T] = text
+
+program def main() -> unit =
+  let numbers: Tag[int] = "n"
+  let texts: Tag[text] = numbers
+  ()

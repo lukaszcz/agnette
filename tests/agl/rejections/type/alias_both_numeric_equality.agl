@@ -1,0 +1,8 @@
+# An aliased int and an aliased decimal are not compared.
+type Cents = int
+type Span = decimal
+
+program def main() -> unit =
+  let cents: Cents = 1
+  let span: Span = 1
+  print(cents == span)

@@ -462,6 +462,15 @@ element type. The type is a non-data handle. It is never `Eq`, `Hashable` or
 `Decodable`, and `case`, `is`, `with`, `as` and `==` on a value of it are
 errors. A trait takes its full parameter list as a type.
 
+A trait type's arguments are **exact**: aliases there, at any depth, are neither
+[converted nor joined](types.md#conversion-between-aliases). With
+`type Name = text`, `Display[Name]` is not `Display[text]`, and a type parameter
+met in such an argument is inferred as exactly the alias written there. Other
+arguments only convert to it: with `u: U` and `c: Display[U]`, a `Display[Name]`
+and a `text` give `U` = `Name`; a `Display[Name]` and a `Display[text]` are an
+error. A generic call used as an argument is inferred together with the call
+around it, so it states no type of its own.
+
 ## Trait values
 
 ```agl

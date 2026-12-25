@@ -176,16 +176,19 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     UnitType,
     contains_inference_var,
+    convertible,
     free_type_vars,
     fresh_type_var,
     is_standard_option_enum,
     is_standard_optional_enum,
     iter_type,
+    join_aliases,
     match_nominal_owner_template,
     spell_nominal,
     standard_option_type,
     substitute,
     transform_type,
+    with_aliases,
 )
 from agnette.agl.syntax.module_constants import constant_key, var_not_constant
 from agnette.agl.syntax.nodes import (
@@ -1468,7 +1471,7 @@ class _Checker:
         self._pattern_constructor_refs: dict[int, ConstructorRef] = {}
         # The concrete nominal selected by the checker for each applied
         # constructor pattern.  ``ConstructorRef`` retains source spelling,
-        # which may be a transparent alias; downstream passes compare this
+        # which may be an alias; downstream passes compare this
         # identity instead of re-running candidate selection.
         self._pattern_constructor_owners: dict[int, NominalId] = {}
         # Slot ids some branch-body reference resolves to.  Scope output is
@@ -3804,8 +3807,20 @@ class _Checker:
         when other types widen to the field's concrete type, as :meth:`_assert_assignable`
         does.
         """
-        argument_type = self._check_expr(arg_expr, expected=slot_type)
-        if contains_inference_var(slot_type) or contains_inference_var(argument_type):
+        flexible = contains_inference_var(slot_type)
+        hint = (
+            self._active_inference_engine().expectation(
+                slot_type, keep_params=self._reads_parameter_types(arg_expr)
+            )
+            if flexible
+            else slot_type
+        )
+        argument_type = self._check_expr(arg_expr, expected=hint)
+        # The unsolved form links the slot to the variables of an inner call, so that raising
+        # or restating its solution reaches the call.
+        if flexible and self._inference_region is not None:
+            argument_type = self._inference_region.node_types.get(arg_expr.node_id, argument_type)
+        if flexible or contains_inference_var(argument_type):
             engine = self._active_inference_engine()
             expected, got = engine.zonk(slot_type), engine.zonk(argument_type)
             if (
@@ -5097,20 +5112,63 @@ class _Checker:
             context_desc=f"call to '{func_name}'",
         )
 
-    @staticmethod
-    def _argument_check_order(binding: Sequence[CallArg | None]) -> tuple[int, ...]:
-        """Check context-dependent lambdas after sibling argument evidence."""
-        ordinary: list[int] = []
-        contextual: list[int] = []
-        for index, argument in enumerate(binding):
-            target = (
-                contextual
-                if isinstance(argument, Lambda)
-                and any(param.type_expr is None for param in argument.params)
-                else ordinary
+    def _argument_check_order(self, binding: Sequence[CallArg | None]) -> tuple[int, ...]:
+        """Check arguments that depend on context after the evidence of the others.
+
+        Generic references follow the ordinary arguments, so that they take no part in
+        choosing a type the others determine; lambdas with unannotated parameters come last.
+        """
+
+        def rank(index: int) -> int:
+            argument = binding[index]
+            if isinstance(argument, Lambda) and any(p.type_expr is None for p in argument.params):
+                return 2
+            return int(
+                argument is not None
+                and not isinstance(argument, Placeholder)
+                and self._is_generic_reference(argument)
             )
-            target.append(index)
-        return (*ordinary, *contextual)
+
+        return tuple(sorted(range(len(binding)), key=rank))
+
+    def _is_generic_reference(self, expr: Expr) -> bool:
+        """Whether *expr* is a generic function, constructor or operator used as a value.
+
+        A list or dictionary literal holding one counts.
+        """
+        match expr:
+            case TypeApply(expr=inner) | EvidenceApply(expr=inner):
+                return self._is_generic_reference(inner)
+            case ArrayLit(elements=elements):
+                return any(map(self._is_generic_reference, elements))
+            case DictLit(entries=entries):
+                return any(self._is_generic_reference(entry.value) for entry in entries)
+            case OperatorRef():
+                return True
+            case VarRef():
+                constructor = self._constructor_ref_for(expr.node_id)
+                if constructor is not None:
+                    return bool(constructor.type_params)
+                ref = self._binding_for(expr.node_id)
+                if ref.kind is not BinderKind.function_binding:
+                    return False
+                signature = self._env.get_function_signature_by_node_id(ref.decl_node_id)
+                return signature is not None and bool(signature.type_params)
+            case _:
+                return False
+
+    @staticmethod
+    def _reads_parameter_types(expr: Expr) -> bool:
+        """Whether *expr* holds a lambda taking parameter types from its context."""
+        found = False
+
+        def visit(node: object) -> None:
+            nonlocal found
+            if isinstance(node, Lambda) and any(p.type_expr is None for p in node.params):
+                found = True
+
+        walk(expr, visit)
+        return found
 
     def _constrain_bound_arguments(
         self,
@@ -5693,7 +5751,7 @@ class _Checker:
                         contextual_result,
                         engine.origin(
                             node.body.span,
-                            role=ConstraintRole.EXPECTED_RESULT,
+                            role=ConstraintRole.INFERRED_RESULT,
                             subject="the lambda's result",
                             named=False,
                         ),
@@ -6269,7 +6327,7 @@ class _Checker:
                         op_result,
                         engine.origin(
                             node.span,
-                            role=ConstraintRole.EXPECTED_RESULT,
+                            role=ConstraintRole.INFERRED_RESULT,
                             subject=f"({node.op.symbol})",
                         ),
                     )
@@ -6470,8 +6528,10 @@ class _Checker:
         provenance: frozenset[int],
     ) -> Type:
         left_type, right_type = operands
-        if self._is_type_or_bottom(left_type, TextType) and self._is_type_or_bottom(
-            right_type, TextType
+        if (
+            self._is_type_or_bottom(left_type, TextType)
+            and self._is_type_or_bottom(right_type, TextType)
+            and (isinstance(left_type, BottomType) or convertible(left_type, right_type))
         ):
             return BoolType()
         if isinstance(right_type, ArrayType):
@@ -6538,7 +6598,7 @@ class _Checker:
         self._set_inferred_return_expr_provenance(
             node.node_id, self._provenance_for_result(t, (node.operand,))
         )
-        return t
+        return with_aliases(t, ())
 
     # --- is test ---
 
@@ -7757,11 +7817,9 @@ class _Checker:
     def _widen_pair(self, left: Type, right: Type) -> Type | None:
         """Return the common concrete type of two branch results, when one exists."""
         if left == right:
-            return left
-        if isinstance(left, IntType) and isinstance(right, DecimalType):
+            return join_aliases(left, right)
+        if {type(left), type(right)} == {IntType, DecimalType}:
             return DecimalType()
-        if isinstance(left, DecimalType) and isinstance(right, IntType):
-            return left
         return None
 
     def _common_concrete_types(
@@ -7831,16 +7889,12 @@ class _Checker:
             else:
                 result, pending = provisional[0], provisional[1:]
             for typ in pending:
-                unified = self._unify_provisional_common_types(
+                self._unify_provisional_common_types(
                     result, typ, span=span, subject=subject, engine=engine, branches=branches
                 )
                 # Earlier unifications can leave both candidates concrete.
-                result = (
-                    self._common_concrete_types(
-                        (engine.zonk(result), engine.zonk(typ)), span, subject, branches=branches
-                    )
-                    if unified is None
-                    else unified
+                result = self._common_concrete_types(
+                    (engine.zonk(result), engine.zonk(typ)), span, subject, branches=branches
                 )
             return result
         except AglTypeError as exc:
@@ -7859,24 +7913,23 @@ class _Checker:
         subject: str,
         engine: InferenceEngine,
         branches: bool,
-    ) -> Type | None:
-        """Exactly unify provisional common-type candidates, if either has flexibles."""
-        left = engine.zonk(left)
-        right = engine.zonk(right)
-        if not (contains_inference_var(left) or contains_inference_var(right)):
-            return None
+    ) -> None:
+        """Unify common-type candidates, if either has flexibles."""
+        wanted, got = engine.zonk(left), engine.zonk(right)
+        if not (contains_inference_var(wanted) or contains_inference_var(got)):
+            return
         try:
             engine.unify(
                 left,
                 right,
                 engine.origin(span, role=ConstraintRole.LITERAL_ELEMENT, subject=subject),
                 allow_widening=False,
+                joining=True,
             )
         except InferenceError as exc:
             raise self._common_type_error(
-                left, right, span, subject, branches=branches, related=exc.related
+                wanted, got, span, subject, branches=branches, related=exc.related
             ) from exc
-        return engine.zonk(left)
 
     # ------------------------------------------------------------------
     # Pattern binding helpers
@@ -8075,7 +8128,7 @@ class _Checker:
         """Resolve one applied pattern to its exact record or enum constructor shape.
 
         Scope supplies the source-spelling candidates. Their source type templates
-        are matched against the concrete scrutinee, so transparent aliases still
+        are matched against the concrete scrutinee, so aliases still
         select the underlying nominal handle while module, name, and instantiated
         arguments retain exact identity.
         """
@@ -8112,7 +8165,9 @@ class _Checker:
                 # A constructor scope resolved for this record already names it,
                 # at the type arguments a record's own spelling fixes.
                 elif constructor_ref is None or (
-                    local_owner is not None and not type_params and local_owner != subj_type
+                    local_owner is not None
+                    and not type_params
+                    and not convertible(local_owner, subj_type)
                 ):
                     raise AglTypeError(
                         f"Qualified constructor pattern '{pattern.name}' does not belong to "
@@ -8226,11 +8281,15 @@ class _Checker:
         )
 
     def _template_constructs_record(self, template: TypeTemplate, record_type: RecordType) -> bool:
-        """Whether *template* constructs *record_type*'s declaration at arguments matching it."""
-        return (
+        """Whether *template* constructs *record_type*'s declaration at arguments it converts to."""
+        if not (
             isinstance(template.template, RecordType)
             and template.template.decl_id == record_type.decl_id
-            and match_nominal_owner_template(template, record_type) is not None
+        ):
+            return False
+        match = match_nominal_owner_template(template, record_type)
+        return match is not None and convertible(
+            substitute(template.template, dict(match.bindings)), record_type
         )
 
     def _enum_member_for_constructor_candidate(
@@ -8277,8 +8336,9 @@ class _Checker:
     def _require_selected_member(
         variant: str, selected: RecordType, member: RecordType, span: SourceSpan
     ) -> None:
-        """Require the applied owner's *selected* member to be the matched *member*."""
-        if selected == member:
+        """Require the applied owner's *selected* member to be the matched *member*, its type
+        arguments convertible."""
+        if convertible(selected, member):
             return
         if selected.decl_id == member.decl_id:
             raise _type_argument_mismatch(variant, selected, member, span)
@@ -8660,9 +8720,9 @@ class _Checker:
         if expected is None:
             return actual
         engine = self._active_inference_engine()
-        expected = engine.zonk(expected)
-        if contains_inference_var(expected):
-            if not isinstance(expected, EnumType):
+        solved = engine.zonk(expected)
+        if contains_inference_var(solved):
+            if not isinstance(solved, EnumType):
                 return actual
             # Solve the enum's arguments without pinning a provisional candidate result.
             with self._frame_direct_candidate_use(exprs=(body,)):
@@ -8671,9 +8731,9 @@ class _Checker:
                     lambda value: self._unify_flexible_boundary(value, expected, body.span),
                     lambda: None,
                 )
-            return expected
-        self._assert_assignable_from(actual, expected, body.span, body)
-        return expected
+            return solved
+        self._assert_assignable_from(actual, solved, body.span, body)
+        return solved
 
     def _unify_branch_types(
         self,
@@ -8759,8 +8819,7 @@ class _Checker:
         A failure is a mismatch whatever the unsolved parts become, so it is reported as one.
         """
         engine = self._active_inference_engine()
-        value_type = engine.zonk(value_type)
-        target_type = engine.zonk(target_type)
+        wanted, got = engine.zonk(target_type), engine.zonk(value_type)
         try:
             engine.unify(
                 value_type,
@@ -8770,7 +8829,7 @@ class _Checker:
                 ),
             )
         except InferenceError:
-            raise self._type_mismatch(value_type, target_type, span) from None
+            raise self._type_mismatch(got, wanted, span) from None
 
     def _reject_unfit_result(self, value_type: Type, target_type: Type, span: SourceSpan) -> None:
         """Report a result no solution of its unsolved parts fits into *target_type* as a mismatch.

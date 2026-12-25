@@ -1,0 +1,8 @@
+# A method receiver's type arguments are not raised.
+type P = text
+type R = text
+
+program def main() -> unit =
+  let paths: array[P] = []
+  let ref: R = "r"
+  paths.push(ref)

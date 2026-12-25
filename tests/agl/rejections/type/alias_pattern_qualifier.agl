@@ -1,0 +1,8 @@
+# An alias of an applied type fixes arguments the scrutinee converts to.
+type P = text
+type R = text
+type Refs = Option[R]
+
+program def main() -> unit =
+  let value: Option[P] = Some("a")
+  print(value is Refs::Some)

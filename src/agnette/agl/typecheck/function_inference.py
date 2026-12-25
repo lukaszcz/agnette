@@ -41,6 +41,7 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
     contains_inference_var,
+    has_aliases,
     substitute,
 )
 from agnette.agl.syntax.nodes import (
@@ -376,6 +377,8 @@ def infer_module_component_candidates(
             _infer_function_component(
                 component,
                 tuple(functions[node_id] for node_id in declaration_ids),
+                recursive=len(declaration_ids) > 1
+                or declaration_ids[0] in dependencies[declaration_ids[0]],
             )
         )
     return tuple(records)
@@ -529,11 +532,60 @@ class _ProvisionalHeader(NamedTuple):
     receiver: ResolvedReceiver | None
 
 
+def _check_candidate_bodies(
+    session: CandidateSession, provisional: Sequence[_ProvisionalHeader]
+) -> None:
+    """Check every component body once, joining its return values into the provisional result."""
+    from agnette.agl.typecheck.checker import _Checker
+
+    engine = session.engine
+    for module, node, body, result, signature, _receiver in provisional:
+        with module.env.module_spelling():
+            module.env.restore_binding_types(
+                session.visible_binding_snapshots[(module.module_id, node.node_id)]
+            )
+            checker = _Checker(
+                env=module.env,
+                resolved=module.resolved,
+                module_id=module.module_id,
+                declaration_spans=module.declaration_spans,
+            )
+            checker._slot_resolution.update(session.slot_resolution_snapshots[module.module_id])
+            checker._slot_constructor_refs.update(
+                session.slot_constructor_ref_snapshots[module.module_id]
+            )
+            candidate_type = checker.check_candidate_funcdef_body(node, body, signature, session)
+            try:
+                engine.unify(
+                    candidate_type,
+                    result,
+                    engine.origin(
+                        node.span,
+                        role=ConstraintRole.INFERRED_RESULT,
+                        subject=f"return type of function '{node.name}'",
+                        named=False,
+                    ),
+                )
+            except InferenceError as exc:
+                raise AglTypeError(
+                    f"Cannot infer return type of function '{node.name}': return values have "
+                    "incompatible types. Add a return type annotation.",
+                    span=node.span,
+                    related=exc.related,
+                ) from exc
+
+
 def _infer_function_component(
     component: ModuleCandidateComponent,
     functions: tuple[_CandidateFunction, ...],
+    *,
+    recursive: bool,
 ) -> tuple[FunctionSignatureRecord, ...]:
-    """Infer one cross-module function component and publish concrete schemes."""
+    """Infer one cross-module function component and publish concrete schemes.
+
+    The bodies of a *recursive* component whose results carry aliases are checked again
+    until no result is raised.
+    """
     from agnette.agl.typecheck.checker import _Checker
 
     engine = InferenceEngine(functions[0].module.env.type_table, candidate=True)
@@ -576,42 +628,15 @@ def _infer_function_component(
             candidate_methods.setdefault(node.name, []).append(node.node_id)
     try:
         _seed_candidate_visible_bindings(component, session, candidate_methods)
-        for module, node, body, result, signature, _receiver in provisional:
-            with module.env.module_spelling():
-                module.env.restore_binding_types(
-                    session.visible_binding_snapshots[(module.module_id, node.node_id)]
-                )
-                checker = _Checker(
-                    env=module.env,
-                    resolved=module.resolved,
-                    module_id=module.module_id,
-                    declaration_spans=module.declaration_spans,
-                )
-                checker._slot_resolution.update(session.slot_resolution_snapshots[module.module_id])
-                checker._slot_constructor_refs.update(
-                    session.slot_constructor_ref_snapshots[module.module_id]
-                )
-                candidate_type = checker.check_candidate_funcdef_body(
-                    node, body, signature, session
-                )
-                try:
-                    engine.unify(
-                        result,
-                        candidate_type,
-                        engine.origin(
-                            node.span,
-                            role=ConstraintRole.EXPECTED_RESULT,
-                            subject=f"return type of function '{node.name}'",
-                            named=False,
-                        ),
-                    )
-                except InferenceError as exc:
-                    raise AglTypeError(
-                        f"Cannot infer return type of function '{node.name}': return values have "
-                        "incompatible types. Add a return type annotation.",
-                        span=node.span,
-                        related=exc.related,
-                    ) from exc
+        _check_candidate_bodies(session, provisional)
+        spelled: list[str] = []
+        while recursive:
+            results = [engine.zonk(header.result) for header in provisional]
+            if not any(map(has_aliases, results)) or spelled == list(map(repr, results)):
+                break
+            spelled = list(map(repr, results))
+            session.generic_edges.clear()
+            _check_candidate_bodies(session, provisional)
     finally:
         for module in component.modules:
             module.env.restore_binding_types(session.binding_snapshots[module.module_id])
@@ -712,7 +737,7 @@ def _close_generic_candidate_edges(
                 result,
                 engine.origin(
                     edge.span,
-                    role=ConstraintRole.EXPECTED_RESULT,
+                    role=ConstraintRole.INFERRED_RESULT,
                     subject=f"recursive call to '{callee.name}'",
                     named=False,
                 ),

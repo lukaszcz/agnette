@@ -1,0 +1,8 @@
+# Membership converts or widens.
+type P = text
+type R = text
+
+program def main() -> unit =
+  let path: P = "a"
+  let refs: array[R] = ["a"]
+  print(path in refs)

@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "aliases_convert_and_join",
+      "expect": {
+        "stdout": "n r 1 1 r\nb!\n[\"n\", \"f\", \"plain\"]\n[\"r\", \"b\", \"n\"]\nr\n2\n[\"r\", \"n\"]\n[\"f\", \"n\"]\nr\n[\"n\"]\n[true, true, true, false, false, false]\n[false, true, false]\n[300, 5, 1]\n305\n-300\n2\nf\nf\n"
+      }
+    }
+  ]
+}

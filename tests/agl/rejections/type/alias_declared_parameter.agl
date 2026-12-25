@@ -1,0 +1,9 @@
+# A stated parameter type keeps its alias against a generic result.
+type P = text
+type R = text
+def keep[A](value: A) -> A = value
+def use(value: P) -> P = value
+
+program def main() -> unit =
+  let ref: R = "r"
+  print use(keep(ref))

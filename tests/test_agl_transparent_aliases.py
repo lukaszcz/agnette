@@ -1568,7 +1568,7 @@ _SCENARIOS["applied-arguments-are-normalized"] = Scenario(
     header=("import nm", "import a::{B, O}\nimport f::{B, O}\nimport a\nimport f"),
     probes={
         "one-record": accepted("B(v = 1)", "record nm::Box[int]\n  v: int"),
-        "one-type": accepted("(fn(b: a::B) => b.v)(f::B(v = 1))", "int"),
+        "one-type": accepted("(fn(b: a::B) => b.v)(nm::Box(v = 1))", "int"),
         "one-member": accepted("Som(v = 1)", _SOM),
         "one-member-test": accepted("fn(o: a::O) => o is f::O::Som", "nm::Opt[int] -> bool"),
         "one-member-pattern": accepted(

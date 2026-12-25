@@ -1,0 +1,91 @@
+# A type converts to and from what it is defined from, also inside containers,
+# functions and generics. Branches, literals and type arguments join to the
+# closest common ancestor.
+
+type Name = text
+type Branch = Name
+type Release = Branch
+type Ref = text
+type Ticks = decimal
+type Cents = int
+type Items[T] = array[T]
+type Tag[T] = text
+record Box[T]
+  value: T
+
+def pair[A](first: A, second: A) -> array[A] = [first, second]
+def apply[A](f: A -> A, x: A) -> A = f(x)
+def tagged[A](tag: Tag[A], value: A) -> A = value
+
+def shout(value: text) -> text = value ++ "!"
+def branch-name(value: Branch) -> Name = value
+def strict(value: array[Name]) -> int = value.size()
+
+program def main() -> unit =
+  let name: Name = "n"
+  let branch: Branch = "b"
+  let release: Release = "r"
+  let ref: Ref = "f"
+
+  # Down and up one chain, through containers and functions.
+  let down: Release = name
+  let up: text = release
+  let names: array[Branch] = [name]
+  let texts: array[text] = names
+  let renamed: Release -> text = branch-name
+  print "%{down} %{up} %{texts.size()} %{strict(names)} %{renamed(release)}"
+  print apply(shout, branch)
+
+  # Joins of values do not depend on their order.
+  let siblings = [name, ref]
+  let chain = pair(release, branch)
+  let mixed = if true => release else => ref
+  let boxes = [Box(value = release), Box(value = name)]
+  siblings.push("plain")
+  chain.push(name ++ "")
+  print siblings
+  print chain
+  print mixed
+  print boxes.size()
+
+  # Receivers are fixed, their ancestors are accepted.
+  let branches: array[Branch] = []
+  branches.push(release)
+  branches.push(name)
+  let refs: array[Ref] = [ref]
+  let joined: array[Ref] = refs.concat(texts)
+  print branches
+  print joined
+
+  # A phantom parameter is inferred from the alias that names it.
+  let tag: Tag[Name] = "t"
+  let value = tagged(tag, release)
+  let kept: Name = value
+  print kept
+
+  # A list of items converts as its element does.
+  let items: Items[Branch] = [name]
+  let plain: array[Release] = items
+  print plain
+
+  # Equality and membership convert or widen.
+  let ticks: Ticks = 300
+  let cents: Cents = 5
+  print [ticks == 300, ticks != 1.5, cents == 5, name == branch, "a" in name, release in name]
+  print [branch in branches, ref in {"f": 1}, release in [name]]
+
+  # Numeric joins and one-sided widening.
+  let whole: Ticks = 2
+  let sum = [ticks, cents, 1]
+  print sum
+  print(ticks + cents)
+  print(-ticks)
+  print whole
+
+  # The text in between forgets the chain, so a sibling accepts it.
+  let forgotten: text = ref
+  let again: Name = forgotten
+  print again
+
+  # A cast relates what assignment keeps apart.
+  print (ref as Name)

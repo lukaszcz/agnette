@@ -32,9 +32,10 @@ call — the two are syntactically unified.
 let issues = ["missing tests", "unclear API"]
 ```
 
-**Element type.** Elements must share a type, up to `int → decimal` widening.
-Under an expected type, each element is checked against the expected element
-type.
+**Element type.** Elements must share a type, up to `int → decimal` widening
+and [aliases](types.md#conversion-between-aliases), which join to their closest
+common ancestor. Under an expected type, each element is checked against the
+expected element type.
 
 **Empty literals.** An empty array may obtain its element type from an
 expected container type or another constraint in the same enclosing
@@ -520,7 +521,8 @@ operators](lexical-structure.md#user-defined-operators)).
 
 `==` is equality; a single `=` is never a comparison.
 
-- **Operand types.** Both operands must have the same type, or one `int` and
+- **Operand types.** Both operands must have
+  [convertible](types.md#conversion-between-aliases) types, or one `int` and
   one `decimal`, or one type must widen nominally to the other (a member
   record or narrower enum against an enum, a derived exception against an
   ancestor), so `opt == None` checks
@@ -705,7 +707,8 @@ and [`break` and `continue`](control-flow.md#break-and-continue).
 
 ## Expected-type propagation
 
-An expected type propagates top-down where it helps:
+An expected type propagates top-down where it helps. A stated type is never
+raised to a [common ancestor](types.md#conversion-between-aliases):
 
 | Context | Propagated expectation |
 | ------- | ---------------------- |

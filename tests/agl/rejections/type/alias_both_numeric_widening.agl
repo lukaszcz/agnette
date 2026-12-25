@@ -1,0 +1,8 @@
+# int widens to decimal through an alias on one side only.
+type Cents = int
+type Span = decimal
+
+program def main() -> unit =
+  let cents: Cents = 1
+  let span: Span = cents
+  ()

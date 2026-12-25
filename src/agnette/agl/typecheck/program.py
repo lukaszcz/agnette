@@ -21,14 +21,14 @@ Algorithm
    a. **Headers** — every declared name's handle (or, for a generic
       declaration, its ``GenericTypeDef``) is registered into the shared
       ``program_type_table`` first; type aliases are registered as lazy program
-      alias keys because aliases are transparent and have no handle shell.
+      alias keys because aliases have no handle shell.
    b. **Bodies, order-free** — each declaration's body (field/variant type
       expressions) is resolved in a fixed deterministic order (sorted by
       ``(ModuleId.segments, name)``), with no dependency-ordering
       constraint — nominal cycles (same-module, mutual, or spanning any
       number of modules) are legal, since every nominal reference resolves to
       a handle regardless of build order; alias references resolve lazily and
-      still reject transparent alias cycles.
+      still reject alias cycles.
    c. **Inhabitation** — once every body is resolved, the whole-program
       inhabitation fixpoint
       (:func:`~agnette.agl.semantics.analyses.compute_uninhabited`) rejects the
@@ -542,7 +542,7 @@ def _build_program_type_table(
             ``builtin exception``'s handle is also published as its identity
             (:meth:`~agnette.agl.semantics.type_table.TypeTable.declare_standard_builtin_exception`).
             Inline member arity is provisional until its resolved fields
-            reveal which owner parameters survive transparent aliases.
+            reveal which owner parameters survive aliases.
             Type aliases are registered as lazy program alias keys (their target
             type is not known until the alias body is resolved, so they have
             no handle entry yet).
@@ -552,7 +552,7 @@ def _build_program_type_table(
             constraint — every nominal field/variant/element type reference,
             and every exception base, is a handle, valid regardless of
             whether the referenced declaration's own body has been resolved
-            yet. Transparent aliases are resolved lazily when referenced so
+            yet. Aliases are resolved lazily when referenced so
             alias dependencies do not impose a body ordering, while recursive
             aliases are still rejected.
 
@@ -742,7 +742,7 @@ def _build_program_type_table(
         builder.collect_shells_only(rmod.resolved.program)
         cross_builders[mid] = builder
 
-    # Transparent aliases can erase enum-owner parameters from inline member
+    # Aliases can erase enum-owner parameters from inline member
     # records. Finalize every member shell before resolving any declaration
     # body, so a forward reference observes the same arity as a backward one.
     reconcile_inline_member_arities(

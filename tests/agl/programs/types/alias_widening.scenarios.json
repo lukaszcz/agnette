@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "widening_reads_through_aliases",
+      "expect": {
+        "stdout": "\" n \"\n[1, 2.5]\ntrue\ntrue\nm\nn\n n x\n-2\n4\n6\n6\n"
+      }
+    }
+  ]
+}

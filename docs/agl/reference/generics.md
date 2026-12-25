@@ -189,6 +189,15 @@ expected (contextual) type. Each occurrence of a generic function or
 constructor is instantiated independently; only the surrounding expression's
 argument and result equalities connect occurrences.
 
+- **Aliases join.** Arguments of different
+  [aliases](types.md#conversion-between-aliases) of one type fix the type
+  argument at their closest common ancestor, in any order. A type argument
+  stated explicitly, by the expected type, or by a method receiver is not
+  raised.
+- **References take the other arguments' types.** A generic function,
+  constructor, or operator passed as an argument is checked after the other
+  arguments, so `apply(name, single, ref)` instantiates `single` at `text`
+  wherever it stands.
 - **Function arguments first.** A function's argument types fix its
   instantiation before an expected result type is used, so
   `let d: decimal = id(1)` instantiates `id` at `int` and then widens the `int`
@@ -712,8 +721,9 @@ program def main() -> unit =
 ## Invariance
 
 Type arguments are **invariant**: an applied type matches another only when
-its type arguments match **exactly**. No variance or subtyping applies through
-a type argument, and neither does the `int` → `decimal` widening. Arrays and
+its type arguments are equal up to [conversion between
+aliases](types.md#conversion-between-aliases). No variance or subtyping applies
+through a type argument, and neither does the `int` → `decimal` widening. Arrays and
 dicts are shared mutable references, so accepting an `array[int]` as an
 `array[decimal]` would let the callee store a fraction into the caller's
 integer array:
@@ -746,6 +756,9 @@ def last-of[T](values: array[T], index: int) =
 
 In a function body, a recursive call at a different instantiation — growing,
 fixing, or permuting type arguments — requires an explicit result annotation.
+So do mutually recursive generic functions whose results are different
+[aliases](types.md#conversion-between-aliases) of one type, or `int` and
+`decimal`.
 Parameter defaults are checked after inference and are not subject to this rule.
 
 ## Recursive generic types

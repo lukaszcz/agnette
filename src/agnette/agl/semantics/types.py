@@ -1,7 +1,7 @@
 """Shared resolved semantic type model for AgL.
 
 These are *resolved* nominal types distinct from the syntactic ``TypeExpr``
-hierarchy in ``agnette.agl.syntax.types``.  Aliases are resolved transparently
+hierarchy in ``agnette.agl.syntax.types``.  Aliases are resolved
 to their target — ``TypeAlias`` nodes never appear here; a type records the aliases
 it was reached through in ``aliases`` (:class:`AliasRef`, outermost first), which
 equality and hashing ignore. :func:`same_identity` and :func:`convertible` compare them.
@@ -902,12 +902,17 @@ def map_type_parts(t: Type, f: Callable[[Type], Type]) -> Type:
     return result
 
 
-def _has_aliases(t: Type) -> bool:
+def has_aliases(t: Type) -> bool:
     """Whether any part of *t* carries an alias.
 
     Unfolds shared parts like hashing *t*, which an alias-free cache key costs anyway.
     """
-    return bool(t.aliases) or any(map(_has_aliases, type_children(t)))
+    if t.aliases:
+        return True
+    # Inference asks on every constraint: leaves answer without a child walk.
+    if type(t) in _INFERENCE_VARIABLE_LEAVES:
+        return False
+    return any(map(has_aliases, type_children(t)))
 
 
 class _BottomUp:
@@ -982,7 +987,7 @@ class TypePool:
 
         An alias-free type is its own key. The pool retains only canonical nodes, never *t*.
         """
-        if _has_aliases(t):
+        if has_aliases(t):
             return self.identity(self._intern(t, {}))
         return t
 
@@ -1127,7 +1132,7 @@ def is_assignable(value_type: Type, target_type: Type) -> bool:
        into ``json`` requires an explicit ``as json`` cast. Records/enums/
        exceptions are rejected outright (not JSON-shaped at all).
 
-    All other assignments require exact structural equality.
+    All other assignments require structural equality and :func:`convertible` aliases.
 
     AgL: ``UnitType`` and ``FunctionType`` assignability is
     exact-only — no widening and no variance.  The
@@ -1140,10 +1145,10 @@ def is_assignable(value_type: Type, target_type: Type) -> bool:
     if isinstance(value_type, BottomType):
         return True
     if value_type == target_type:
-        return True
-    # Single scalar coercion: int can widen to decimal.
+        return convertible(value_type, target_type)
+    # Single scalar coercion: int can widen to decimal, through an alias on one side only.
     if isinstance(value_type, IntType) and isinstance(target_type, DecimalType):
-        return True
+        return not (value_type.aliases and target_type.aliases)
     # json accepts a scalar JSON-shaped value only; array/dict sources require
     # an explicit `as json` cast (see is_scalar_json_shaped).
     if isinstance(target_type, JsonType):
@@ -1161,13 +1166,18 @@ def alias_declaration(ref: AliasRef) -> tuple[object, ...]:
     return (ref.name, ref.decl_id)
 
 
+def exact_arguments(node: Type) -> bool:
+    """Whether the alias chains within *node*'s arguments are compared exactly, at any depth."""
+    return isinstance(node, TraitType)
+
+
 class _Matcher:
     """A memoised comparison of structural equality and, unless *chains* are ignored, of the
     alias chains at every position, aligned from the target end: one is a suffix of the other
     ("suffix"), the second of the first ("expansion"), or they are equal ("exact").
 
     Chain entries match if they name one declaration and their arguments compare the same way.
-    Trait types are exact, so their arguments are compared "exact" unless chains are ignored.
+    Unless chains are ignored, those under :func:`exact_arguments` are compared "exact".
     """
 
     __slots__ = ("_chains", "_known")
@@ -1183,16 +1193,16 @@ class _Matcher:
         if result is None:
             pairs = child_pairs(a, b)
             of = self
-            if isinstance(a, TraitType) and self._chains in ("suffix", "expansion"):
+            if exact_arguments(a) and self._chains in ("suffix", "expansion"):
                 of = _Matcher("exact")
             result = self._known[id(a), id(b)] = (
                 pairs is not None
-                and (self._chains == "ignored" or self._chains_agree(a.aliases, b.aliases))
+                and (self._chains == "ignored" or self.chains_agree(a.aliases, b.aliases))
                 and all(starmap(of, pairs))
             )
         return result
 
-    def _chains_agree(self, a: tuple[AliasRef, ...], b: tuple[AliasRef, ...]) -> bool:
+    def chains_agree(self, a: tuple[AliasRef, ...], b: tuple[AliasRef, ...]) -> bool:
         if (self._chains == "exact" and len(a) != len(b)) or (
             self._chains == "expansion" and len(b) > len(a)
         ):
@@ -1220,6 +1230,16 @@ def expands_to(source: Type, expansion: Type) -> bool:
     return _Matcher("expansion")(source, expansion)
 
 
+def chains_convertible(left: tuple[AliasRef, ...], right: tuple[AliasRef, ...]) -> bool:
+    """Whether one alias chain is a suffix of the other, as :func:`convertible` requires."""
+    return _Matcher("suffix").chains_agree(left, right)
+
+
+def chains_identical(left: tuple[AliasRef, ...], right: tuple[AliasRef, ...]) -> bool:
+    """Whether the alias chains are equal, as an exact position requires."""
+    return _Matcher("exact").chains_agree(left, right)
+
+
 class _Joiner:
     """The memoised walk of :func:`join_aliases`."""
 
@@ -1234,17 +1254,23 @@ class _Joiner:
             return a
         known = self._joined.get((id(a), id(b)))
         if known is None:
-            common: list[AliasRef] = []
-            for x, y in zip(reversed(a.aliases), reversed(b.aliases)):
-                if alias_declaration(x) != alias_declaration(y) or not all(
-                    map(self._same_structure, x.type_args, y.type_args)
-                ):
-                    break
-                common.append(replace(x, type_args=tuple(map(self, x.type_args, y.type_args))))
             children = tuple(map(self, type_children(a), type_children(b)))
-            known = with_aliases(replace_type_children(a, children), tuple(reversed(common)))
+            known = with_aliases(
+                replace_type_children(a, children), self.chain(a.aliases, b.aliases)
+            )
             self._joined[id(a), id(b)] = known
         return known
+
+    def chain(self, a: tuple[AliasRef, ...], b: tuple[AliasRef, ...]) -> tuple[AliasRef, ...]:
+        """The longest common suffix of two alias chains, arguments joined."""
+        common: list[AliasRef] = []
+        for x, y in zip(reversed(a), reversed(b)):
+            if alias_declaration(x) != alias_declaration(y) or not all(
+                map(self._same_structure, x.type_args, y.type_args)
+            ):
+                break
+            common.append(replace(x, type_args=tuple(map(self, x.type_args, y.type_args))))
+        return tuple(reversed(common))
 
 
 def join_aliases(left: Type, right: Type) -> Type:
@@ -1254,6 +1280,35 @@ def join_aliases(left: Type, right: Type) -> Type:
     matching entries: those naming one declaration with structurally equal arguments.
     """
     return _Joiner()(left, right)
+
+
+def join_alias_chains(
+    left: tuple[AliasRef, ...], right: tuple[AliasRef, ...]
+) -> tuple[AliasRef, ...]:
+    """The chain :func:`join_aliases` keeps at a position carrying *left* and *right*."""
+    return _Joiner().chain(left, right)
+
+
+def matching_alias_refs(
+    left: tuple[AliasRef, ...], right: tuple[AliasRef, ...]
+) -> Iterator[tuple[AliasRef, AliasRef]]:
+    """Pair the entries of two chains, from the target end, while they name one declaration."""
+    for x, y in zip(reversed(left), reversed(right)):
+        if alias_declaration(x) != alias_declaration(y):
+            return
+        yield x, y
+
+
+def strip_alias_wrappers(
+    chain: tuple[AliasRef, ...], wrappers: tuple[AliasRef, ...]
+) -> tuple[AliasRef, ...]:
+    """Return *chain* without *wrappers*, if it begins with the same declarations."""
+    head = chain[: len(wrappers)]
+    if len(head) == len(wrappers) and tuple(map(alias_declaration, head)) == tuple(
+        map(alias_declaration, wrappers)
+    ):
+        return chain[len(wrappers) :]
+    return chain
 
 
 def _unaliased(node: Type) -> Type:
@@ -1284,6 +1339,21 @@ def free_type_vars(t: Type, *, alias_args: bool = False) -> frozenset[str]:
         node.name
         for node in iter_distinct_types(t, alias_args=alias_args)
         if isinstance(node, TypeVarType)
+    )
+
+
+def significant_type_vars(t: Type) -> frozenset[str]:
+    """The type variables that tell instances of *t* apart.
+
+    Those only alias arguments mention count under :func:`exact_arguments`.
+    """
+    return free_type_vars(t).union(
+        *(
+            free_type_vars(child, alias_args=True)
+            for node in iter_distinct_types(t)
+            if exact_arguments(node)
+            for child in type_children(node)
+        )
     )
 
 

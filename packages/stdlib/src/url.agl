@@ -2,7 +2,7 @@ import std/option::Option
 import std/pair::Pair
 import std/result::Result
 
-# A URL. Transparent: a `url` is a `text`. A plain alias, not `builtin type`
+# A URL: a `url` is a `text`. A plain alias, not `builtin type`
 # like `path`: no program parameter completes it as a location.
 type url = text
 

@@ -26,7 +26,7 @@ from agnette.agl.semantics.types import (
     TypeTemplate,
     TypeVarType,
     drop_aliases_mentioning,
-    free_type_vars,
+    significant_type_vars,
     substitute,
 )
 from agnette.agl.syntax.nodes import (
@@ -134,7 +134,8 @@ def constructed_template(
     A declaration is read by its identity. An alias is its checked template,
     or the member ``ctor_ref.member`` of that template for an alias of an
     enum; only the alias parameters the result mentions quantify it, since
-    a parameter it does not mention is neither inferable nor significant.
+    a parameter it does not mention is neither inferable nor significant
+    (:func:`significant_type_vars`).
     An alias applied to such a parameter does not name the result, unless the
     constructor is *applied* to explicit type arguments, which supply it.
     """
@@ -155,7 +156,7 @@ def constructed_template(
         # Scope selects a member only through an alias whose target is an enum
         # declaring it.
         template = env.type_table.enum_member_names(cast(EnumType, template))[ctor_ref.member]
-    mentioned = free_type_vars(template)
+    mentioned = significant_type_vars(template)
     if not applied:
         template = drop_aliases_mentioning(
             template,
@@ -288,6 +289,8 @@ class ConstructorCheckCtx(Protocol):
     def _assert_assignable_from(
         self, value_type: Type, target_type: Type, span: SourceSpan, expr: Expr
     ) -> None: ...
+
+    def _argument_check_order(self, binding: Sequence[CallArg | None]) -> tuple[int, ...]: ...
 
     def _constrain_argument(
         self,
@@ -658,8 +661,10 @@ class ConstructorChecker:
         )
         # A polymorphic member's argument is checked last, once the others have fixed the
         # trait's parameters its scheme may mention.
+        arguments = tuple(bound_exprs.get(name) for name, _kind in field_kinds)
+        by_context = tuple(field_kinds[i] for i in self._ctx._argument_check_order(arguments))
         in_order = (
-            *(kind for kind in field_kinds if sig.scheme_of(kind[0]) is None),
+            *(kind for kind in by_context if sig.scheme_of(kind[0]) is None),
             *(kind for kind in field_kinds if sig.scheme_of(kind[0]) is not None),
         )
         try:
@@ -818,7 +823,7 @@ class ConstructorChecker:
         """Use generic metadata from the resolved owner identity.
 
         Scope records inline-member parameters from syntax so it can publish
-        constructor candidates before types are built. Transparent aliases can
+        constructor candidates before types are built. Aliases can
         erase such a parameter, however, so the completed record template is
         authoritative once checking begins.
         """

@@ -1,0 +1,10 @@
+# Siblings further down two chains do not convert.
+type Base = text
+type Left = Base
+type Right = Base
+type Deep = Left
+
+program def main() -> unit =
+  let deep: Deep = "d"
+  let right: Right = deep
+  ()

@@ -14,7 +14,7 @@ Phase 1 (``collect_shells_only``)
     declaration, its ``GenericTypeDef``) and every alias target.  A handle
     carries no shape. Inline enum-member shells use their syntactically
     captured owner parameters until an intermediate reconciliation pass
-    resolves transparent aliases and finalizes every member arity.
+    resolves aliases and finalizes every member arity.
 Phase 2 (the loop in ``collect``)
     Resolve each declaration's field/variant type expressions, in source
     order, into a ``TypeDef`` registered in the shared ``TypeTable``.  An
@@ -43,7 +43,7 @@ whole-program, over the shared table ahead of every module's body resolution
 (``typecheck/program.py::_build_program_type_table``), rejecting any
 declaration that has no finite value (e.g. a record whose only field is
 itself, with no ``array``/``dict`` or enum base-case escape). Recursive type
-ALIASES remain banned — an alias is transparent and has no nominal identity
+ALIASES remain banned — an alias has no nominal identity
 to anchor a cycle — by the existing alias-cycle check in
 ``typecheck/env.py``.
 """
@@ -376,7 +376,7 @@ class _TypeBuilder:
         left to "finish" later); generic records/enums get their
         ``GenericTypeDef`` (name, type params, and a handle template stamped
         with ``TypeVarType`` args) registered instead. Inline member handles
-        are provisional because transparent aliases can erase syntactically
+        are provisional because aliases can erase syntactically
         captured owner parameters; phase 2 reconciles them. Exceptions are
         never generic.
         """
@@ -518,7 +518,7 @@ class _TypeBuilder:
     def reconcile_inline_member_arities(self, *, strict: bool) -> _ArityPass:
         """Narrow each inline-member shell to the parameters its fields keep free.
 
-        Transparent aliases can erase owner parameters mentioned in source
+        Aliases can erase owner parameters mentioned in source
         syntax, and a field naming another inline member sees that member's
         current arity. Resolve only the member field types here, then replace
         each shell with the parameters that remain genuinely free (never more

@@ -1,0 +1,56 @@
+# Widening to json, an enum or an exception ancestor reads through aliases, and
+# operators and methods return their usual types rather than an operand's alias.
+
+type Name = text
+type Ref = text
+type Span = decimal
+type Cost = decimal
+type Count = int
+type Doc = json
+
+enum Outcome
+  | Done(value: int)
+  | Skipped
+
+type Result = Outcome
+type Verdict = Outcome
+type Failed = Outcome::Done
+
+exception Broken extends Exception
+  detail: text
+
+type Fault = Broken
+type Root = Exception
+
+def keep[A](value: A) -> A = value
+
+program def main() -> unit =
+  let name: Name = " n "
+  let span: Span = 2
+  let count: Count = 3
+
+  let as-doc: Doc = name
+  let numbers: array[Doc] = [1, 2.5]
+  let failed: Failed = Failed(value = 1)
+  let result: Result = failed
+  let verdict: Verdict = Outcome::Done(value = 1)
+  let fault: Fault = Fault(message = "m", detail = "d")
+  let root: Root = fault
+  print as-doc
+  print numbers
+  print(result == verdict)
+  print(result != Outcome::Skipped)
+  print root.message
+
+  let trimmed: Ref = name.trim()
+  let joined: Ref = name ++ "x"
+  let negated: Cost = -span
+  let doubled: Cost = span * 2
+  let summed: int = count + count
+  let halved: Span = summed
+  print trimmed
+  print joined
+  print negated
+  print doubled
+  print summed
+  print keep(halved)

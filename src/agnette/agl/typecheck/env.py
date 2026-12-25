@@ -619,7 +619,7 @@ class CheckedModule(_Record):
         available to later frontend stages. ``pattern_constructor_owners``
         publishes the concrete nominal identity selected for each applied
         constructor pattern because a source-spelling ``ConstructorRef`` can
-        name a transparent alias; downstream passes compare this identity
+        name an alias; downstream passes compare this identity
         instead of re-running candidate selection.
     ``method_selections``
         The method selected for each field access that named one; a field
@@ -1251,7 +1251,7 @@ class TypeEnvironment:
       across all per-module envs.
     - ``program_generic_table`` and ``program_alias_table`` carry cross-module
       templates for applied nominal types and parameterized aliases; during
-      program type-table construction, ``program_aliases`` lets transparent
+      program type-table construction, ``program_aliases`` lets
       cross-module aliases resolve lazily before their sorted body-resolution turn.
     - ``module_id`` is the owning module of the current env: a selected
       declaration of this module resolves against its own local tables.

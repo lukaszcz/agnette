@@ -1,0 +1,9 @@
+# An expected type is not raised.
+type P = text
+type R = text
+def pair[A](first: A, second: A) -> array[A] = [first, second]
+
+program def main() -> unit =
+  let ref: R = "r"
+  let paths: array[P] = pair(ref, ref)
+  ()

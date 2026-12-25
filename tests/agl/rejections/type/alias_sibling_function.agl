@@ -1,0 +1,8 @@
+# Conversion is checked inside function types.
+type P = text
+type R = text
+def read(value: R) -> R = value
+
+program def main() -> unit =
+  let reader: P -> P = read
+  ()

@@ -1,0 +1,11 @@
+# Widening to an enum converts the member's type arguments.
+type P = text
+type R = text
+enum Opt[T]
+  | Some(value: T)
+  | Nothing
+
+program def main() -> unit =
+  let some = Opt::Some(value = "r" as R)
+  let other: Opt[P] = some
+  ()

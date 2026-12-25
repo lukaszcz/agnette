@@ -10,29 +10,44 @@ outer unification boundary.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import overload
+from operator import is_
+from typing import NoReturn, TypeGuard, overload
 
 from agnette.agl.diagnostics import AglError
 from agnette.agl.semantics.type_table import TypeTable
 from agnette.agl.semantics.types import (
+    AliasRef,
     ArrayType,
     BottomType,
+    DecimalType,
     DictType,
     EnumType,
     ExceptionType,
     FunctionType,
     InferenceVarType,
+    JsonType,
     RecordType,
     TraitType,
     Type,
     TypeVarType,
+    chains_convertible,
+    chains_identical,
+    child_pairs,
     contains_inference_var,
+    convertible,
     drop_aliases_mentioning,
+    exact_arguments,
+    has_aliases,
     iter_distinct_types,
+    join_alias_chains,
     map_type_parts,
+    matching_alias_refs,
     prepend_aliases,
+    replace_type_children,
+    same_identity,
+    strip_alias_wrappers,
     substitute,
     type_children,
     with_aliases,
@@ -65,6 +80,7 @@ class ConstraintRole(StrEnum):
     RECEIVER_WIDENING = "receiver widening"
     METHOD_RECEIVER = "method receiver"
     BUILTIN_DEFAULT = "default of"
+    INFERRED_RESULT = "inferred result"
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +97,17 @@ class ConstraintOrigin:
     source may name, so the diagnostic offers explicit evidence."""
     named: bool = True
     """The subject is a name, quoted when cited, rather than a description cited verbatim."""
+
+
+# Roles whose solutions keep their aliases: the type is stated, not collected from values.
+_PINNING_ROLES = frozenset(
+    (
+        ConstraintRole.EXPECTED_RESULT,
+        ConstraintRole.EXPLICIT_INSTANTIATION,
+        ConstraintRole.RECEIVER_WIDENING,
+        ConstraintRole.METHOD_RECEIVER,
+    )
+)
 
 
 # Constraint origins that touched a variable, mapped to whether each one was
@@ -121,15 +148,10 @@ class InferenceError(AglError):
         self.origins = origins
 
 
-def _drop_cyclic_aliases(typ: Type, variable: InferenceVarType) -> Type:
-    """Return *typ* without the aliases, at any depth, whose arguments mention *variable*."""
-    if not contains_inference_var(typ):
-        return typ
-    return drop_aliases_mentioning(typ, lambda node: node == variable)
-
-
 class _Zonk:
-    """The memoised walk of :meth:`InferenceEngine.zonk`, compressing the *solutions* it crosses.
+    """The memoised walk of :meth:`InferenceEngine.zonk`.
+
+    *solutions* stay as stored: their variables are what a later constraint raises.
 
     An object rather than a recursive closure, which would be left to the garbage collector.
     """
@@ -155,12 +177,29 @@ class _Zonk:
             root = self._find(result)
             solution = self._solutions.get(root)
             if solution is not None:
-                solved = self._solutions[root] = self(solution)
-                result = prepend_aliases(solved, result.aliases)
+                result = prepend_aliases(self(solution), result.aliases)
             elif result != root:
                 result = prepend_aliases(root, result.aliases)
         self._done[id(node)] = node, result
         return result
+
+
+def _with_children(node: Type, children: list[Type]) -> Type:
+    """Return *node* with *children*, or *node* itself if they are its own."""
+    if all(map(is_, children, type_children(node))):
+        return node
+    return replace_type_children(node, tuple(children))
+
+
+def _with_chain(node: Type, compared: tuple[AliasRef, ...], chain: tuple[AliasRef, ...]) -> Type:
+    """Return *node* with *chain* for the *compared* tail of its aliases."""
+    if not compared and not chain:
+        return node
+    return with_aliases(node, node.aliases[: len(node.aliases) - len(compared)] + chain)
+
+
+def _has_exact_arguments(typ: Type) -> bool:
+    return exact_arguments(typ) or any(map(_has_exact_arguments, type_children(typ)))
 
 
 class InferenceEngine:
@@ -172,6 +211,12 @@ class InferenceEngine:
     may solve to one. When given a type table, the engine optionally permits
     nominal widening at the outer constraint; callers apply all other
     assignability rules after :meth:`zonk`.
+
+    Equality ignores aliases; they are settled after it, position by position.
+    A solution collected from values is raised to the closest ancestor of all
+    of them, unless a stated type pinned it. A position under
+    :func:`exact_arguments` states its type: it replaces a collected solution
+    whose values convert to it, and pins it.
     """
 
     def __init__(self, type_table: TypeTable | None = None, *, candidate: bool = False) -> None:
@@ -184,6 +229,11 @@ class InferenceEngine:
         self._next_variable = 0
         self._next_origin = 0
         self._requirements: dict[InferenceVarType, ConstraintOrigin] = {}
+        self._pinned: set[InferenceVarType] = set()
+        # The aliased values each collected solution has taken.
+        self._uses: dict[InferenceVarType, list[Type]] = {}
+        # Until a solution carries an alias, only a constraint's own types can.
+        self._aliased = False
 
     def origin(
         self,
@@ -236,10 +286,54 @@ class InferenceEngine:
         )
 
     def unify(
-        self, left: Type, right: Type, origin: ConstraintOrigin, *, allow_widening: bool = True
+        self,
+        left: Type,
+        right: Type,
+        origin: ConstraintOrigin,
+        *,
+        allow_widening: bool = True,
+        joining: bool = False,
     ) -> None:
-        """Unify exactly, optionally allowing direct nominal widening to the right."""
+        """Unify exactly, optionally allowing direct nominal widening to the right.
+
+        *right* is the slot *left* goes into: its solutions are raised to take *left*, and
+        any other position must convert. When *joining*, both are values whose common
+        type the caller takes, so none need convert.
+        """
+        demands: list[InferenceVarType] = []
+        # Only a written trait application opens an exact position: skip the walk without one.
+        if _has_exact_arguments(left) or _has_exact_arguments(right):
+            self._collect_exact_demands(left, right, False, demands)
         self._unify(left, right, origin, {}, allow_widening=allow_widening)
+        if self._aliased or has_aliases(left) or has_aliases(right):
+            self._relate(left, right, None, None, origin, joining)
+        self._pinned.update(map(self._find, demands))
+
+    def expectation(self, slot: Type, *, keep_params: bool) -> Type:
+        """The type to check a value against before unifying it with *slot*.
+
+        A solution still open to raising must not dictate the value's aliases, which would
+        make the result depend on operand order: those positions become fresh variables, or
+        lose their aliases where another type widens to them. With *keep_params*, a function's
+        parameters stay, for a lambda to read them.
+        """
+        if not (self._aliased or has_aliases(slot)):
+            return slot
+        return self._open(slot, None, keep_params)
+
+    def _open(self, node: Type, owner: InferenceVarType | None, keep_params: bool) -> Type:
+        reached, holder, wrappers = self._deref(node, owner)
+        if isinstance(reached, InferenceVarType):
+            return reached
+        if self._raisable(holder) and (wrappers or reached.aliases):
+            if not isinstance(reached, (DecimalType, JsonType, EnumType, ExceptionType)):
+                return self.fresh()
+            reached = with_aliases(reached, ())
+        if keep_params and isinstance(reached, FunctionType):
+            return replace(reached, result=self._open(reached.result, holder, keep_params))
+        return _with_children(
+            reached, [self._open(child, holder, keep_params) for child in type_children(reached)]
+        )
 
     def complete_from_context(
         self, inferred: Type, context: Type, origin: ConstraintOrigin
@@ -247,9 +341,40 @@ class InferenceEngine:
         """Use matching context to fill only unresolved inferred representatives.
 
         Unlike :meth:`unify`, this never reports shape mismatches and never
-        changes a flexible representative already solved by equality evidence.
+        changes a flexible representative already solved by equality evidence,
+        except the aliases of a collected solution at an exact position.
         """
         self._complete(inferred, context, origin)
+        if _has_exact_arguments(inferred):
+            self._demand_context(inferred, context, False)
+
+    def _demand_context(self, inferred: Type, context: Type, exact: bool) -> None:
+        """Give collected solutions the aliases *context* states at exact positions.
+
+        Only if every value they took converts to them. A collected solution states none.
+        """
+        if not contains_inference_var(inferred):
+            return
+        node, holder, wrappers = self._deref(inferred, None)
+        context_node, context_holder, _ = self._deref(context, None)
+        stated = self.zonk(context)
+        stated = with_aliases(stated, strip_alias_wrappers(stated.aliases, wrappers))
+        if exact and holder is not None and self._raisable(holder):
+            solved = self.zonk(node)
+            if (
+                solved == stated
+                and not (self._raisable(context_holder) or self._collected(context_node))
+                and not contains_inference_var(stated)
+                and not same_identity(solved, stated)
+                and all(convertible(self.zonk(use), stated) for use in self._uses.get(holder, ()))
+            ):
+                self._solution[holder] = stated
+                self._pinned.add(holder)
+                self._aliased = True
+                return
+        exact = exact or exact_arguments(node)
+        for child, stated_child in child_pairs(node, context_node) or ():
+            self._demand_context(child, stated_child, exact)
 
     @overload
     def zonk(self, typ: FunctionType) -> FunctionType: ...
@@ -366,18 +491,19 @@ class InferenceEngine:
         allow_widening: bool = False,
     ) -> None:
         original_left, original_right = left, right
-        left = self.zonk(left)
-        right = self.zonk(right)
-        if left == right:
-            self._add_evidence_from_type(left, origin)
+        zonked = self.zonk(left)
+        if zonked == self.zonk(right):
+            self._add_evidence_from_type(zonked, origin)
             return
+        left, left_link = self._head(left)
+        right, right_link = self._head(right)
         if isinstance(left, BottomType) or isinstance(right, BottomType):
             return
         if isinstance(left, InferenceVarType):
-            self._bind(left, right, origin)
+            self._bind_variable(left, right_link, origin)
             return
         if isinstance(right, InferenceVarType):
-            self._bind(right, left, origin)
+            self._bind_variable(right, left_link, origin)
             return
         # Full-subtree evidence is only consumed by the structural-recursion and
         # mismatch branches below, so it is computed here — after the fast paths
@@ -456,16 +582,333 @@ class InferenceEngine:
         for left_arg, right_arg in zip(left_args, right_args, strict=True):
             self._unify(left_arg, right_arg, origin, evidence)
 
-    def _bind(self, variable: InferenceVarType, typ: Type, origin: ConstraintOrigin) -> None:
-        variable = self._find(variable)
-        typ = self.zonk(typ)
-        if isinstance(typ, InferenceVarType):
-            self._merge(variable, self._find(typ), origin)
+    def _bind_variable(
+        self, variable: InferenceVarType, typ: Type, origin: ConstraintOrigin
+    ) -> None:
+        """Bind a variable occurrence: aliases wrapping both sides are not part of the solution.
+
+        A link whose solution carries them is replaced by the stripped node. An unsolved
+        variable that is an alias of another, unsolved one is linked to it, not merged.
+        """
+        if (
+            variable.aliases
+            and isinstance(typ, InferenceVarType)
+            and not typ.aliases
+            and self._find(typ) not in self._solution
+        ):
+            variable, typ = typ, variable
+        if variable.aliases:
+            node, _, wrappers = self._deref(typ, None)
+            chain = wrappers + node.aliases
+            stripped = strip_alias_wrappers(chain, variable.aliases)
+            if stripped != chain:
+                typ = with_aliases(node, stripped)
+        self._bind(variable, typ, origin)
+
+    def _deref(
+        self, node: Type, owner: InferenceVarType | None
+    ) -> tuple[Type, InferenceVarType | None, tuple[AliasRef, ...]]:
+        """Follow solved variables from *node*.
+
+        Returns the node reached, the variable whose solution holds it (else *owner*), and
+        the aliases of the variable occurrences passed.
+        """
+        wrappers: tuple[AliasRef, ...] = ()
+        while isinstance(node, InferenceVarType):
+            root = self._find(node)
+            solution = self._solution.get(root)
+            if solution is None:
+                break
+            wrappers += node.aliases
+            node, owner = solution, root
+        return node, owner, wrappers
+
+    def _head(self, typ: Type) -> tuple[Type, Type]:
+        """Return the node *typ* stands for and the form of it a solution stores.
+
+        A solved variable is stored as a link, so that raising its solution raises every user.
+        """
+        node, holder, wrappers = self._deref(typ, None)
+        if holder is None:
+            return node, node
+        if isinstance(node, InferenceVarType):
+            node = prepend_aliases(node, wrappers)
+            return node, node
+        return prepend_aliases(node, wrappers), with_aliases(holder, wrappers)
+
+    def _collapse_aliased_link(self, typ: Type) -> None:
+        """Make an open solution linking to an aliased occurrence hold the node it reaches.
+
+        Aliases on a link were collected with the solution, so raising must reach them.
+        """
+        if not isinstance(typ, InferenceVarType):
             return
+        root = self._find(typ)
+        solution = self._solution.get(root)
+        if not isinstance(solution, InferenceVarType) or root in self._pinned:
+            return
+        self._collapse_aliased_link(solution)
+        node, _, wrappers = self._deref(solution, root)
+        if wrappers and not isinstance(node, InferenceVarType):
+            self._solution[root] = prepend_aliases(node, wrappers)
+
+    def _relate(
+        self,
+        left: Type,
+        right: Type,
+        left_owner: InferenceVarType | None,
+        right_owner: InferenceVarType | None,
+        origin: ConstraintOrigin,
+        joining: bool,
+        exact: bool = False,
+    ) -> tuple[Type, Type]:
+        """Settle the aliases of two unified types, raising variable solutions in place.
+
+        An owner is the variable whose solution holds the side. Returns both sides, rebuilt
+        where raised outside a variable.
+        """
+        self._collapse_aliased_link(right)
+        left_node, left_holder, left_wrappers = self._deref(left, left_owner)
+        right_node, right_holder, right_wrappers = self._deref(right, right_owner)
+        if left_node is right_node and not exact:
+            return left, right
+        if not exact and right_holder is not None and right_holder != right_owner:
+            self._record_use(right_holder, left)
+        widened = self._widened_args(left_node, right_node)
+        if widened is not None and right_holder is not None and self._raisable(right_holder):
+            right_node = self._open_arguments(right_holder, right_node)
+            widened = self._widened_args(left_node, right_node)
+        pairs = child_pairs(left_node, right_node) if widened is None else widened
+        if pairs is None:
+            return left, right
+        # A widened member's arguments are copies: only their variables can be raised.
+        children_owner = right_holder if widened is None else None
+        inner = exact or exact_arguments(right_node)
+        children = [
+            self._relate(a, b, left_holder, children_owner, origin, joining, inner)
+            for a, b in pairs
+        ]
+        left_result, right_result = left_node, right_node
+        if widened is None:
+            left_result = _with_children(left_node, [a for a, _ in children])
+            right_result = _with_children(right_node, [b for _, b in children])
+        raised: tuple[InferenceVarType, ...] = ()
+        demanded: InferenceVarType | None = None
+        linked: InferenceVarType | None = None
+        if widened is None:
+            left_chain = strip_alias_wrappers(left_node.aliases, right_wrappers)
+            right_chain = strip_alias_wrappers(right_node.aliases, left_wrappers)
+            if exact:
+                left_full = left_wrappers + left_node.aliases
+                right_full = right_wrappers + right_node.aliases
+                self._relate_alias_arguments(
+                    left_full, right_full, left_holder, right_holder, origin, joining, exact
+                )
+                raisable_left = self._raisable(left_holder)
+                raisable_right = self._raisable(right_holder)
+                identical = chains_identical(
+                    self._zonk_chain(left_full), self._zonk_chain(right_full)
+                )
+                if raisable_left and raisable_right and left_holder != right_holder:
+                    # Two collected solutions become one, at their common ancestor.
+                    chain = join_alias_chains(
+                        self._zonk_chain(left_full), self._zonk_chain(right_full)
+                    )
+                    left_result = with_aliases(left_result, chain[len(left_wrappers) :])
+                    right_result = with_aliases(right_result, chain[len(right_wrappers) :])
+                    raised = tuple(h for h in (left_holder, right_holder) if h is not None)
+                    if right_holder != right_owner and left_holder != left_owner:
+                        linked = right_holder
+                elif not identical:
+                    # A collected side takes the chain a stated one has.
+                    if self._raisable(left_holder):
+                        demanded = left_holder
+                        left_result = with_aliases(left_result, right_full[len(left_wrappers) :])
+                    elif self._raisable(right_holder):
+                        demanded = right_holder
+                        right_result = with_aliases(right_result, left_full[len(right_wrappers) :])
+                    else:
+                        self._raise_alias_mismatch(left, right, origin)
+                    raised = (demanded,)
+            # An entry mentioning the other side's variable was dropped from its solution.
+            elif (left_chain or right_chain) and not (
+                self._mentions(left_chain, right_holder) or self._mentions(right_chain, left_holder)
+            ):
+                self._relate_alias_arguments(
+                    left_chain, right_chain, left_holder, right_holder, origin, joining, exact
+                )
+                raise_right = self._raisable(right_holder)
+                known_left = self._zonk_chain(left_chain)
+                known_right = self._zonk_chain(right_chain)
+                if not (joining or raise_right or chains_convertible(known_left, known_right)):
+                    self._raise_alias_mismatch(left, right, origin)
+                if raise_right:
+                    common = join_alias_chains(known_left, known_right)
+                    right_result = _with_chain(right_result, right_chain, common)
+        related = (
+            self._store(left, left_node, left_result, left_holder, left_owner),
+            self._store(right, right_node, right_result, right_holder, right_owner),
+        )
+        if demanded is not None:
+            self._pinned.add(demanded)
+        if linked is not None and left_holder is not None:
+            self._solution[linked] = left_holder
+            self._uses.setdefault(left_holder, []).extend(self._uses.pop(linked, ()))
+            raised = (left_holder,)
+        for variable in raised:
+            solution = self.zonk(self._solution[variable])
+            uses = self._uses.get(variable, ())
+            if not all(convertible(self.zonk(use), solution) for use in uses):
+                self._raise_alias_mismatch(left, right, origin)
+        return related
+
+    def _open_arguments(self, holder: InferenceVarType, node: Type) -> Type:
+        """Make each type argument of *holder*'s solution *node* a raisable variable."""
+        arguments: list[Type] = []
+        for argument in type_children(node):
+            if not isinstance(argument, InferenceVarType):
+                variable = self.fresh()
+                self._solution[variable] = argument
+                self._evidence[variable] = dict(self._evidence[holder])
+                argument = variable
+            arguments.append(argument)
+        opened = _with_children(node, arguments)
+        self._solution[holder] = opened
+        return opened
+
+    def _relate_alias_arguments(
+        self,
+        left: tuple[AliasRef, ...],
+        right: tuple[AliasRef, ...],
+        left_owner: InferenceVarType | None,
+        right_owner: InferenceVarType | None,
+        origin: ConstraintOrigin,
+        joining: bool,
+        exact: bool,
+    ) -> None:
+        """Unify and settle the arguments of the entries two chains share."""
+        for x, y in matching_alias_refs(left, right):
+            for a, b in zip(x.type_args, y.type_args, strict=True):
+                if contains_inference_var(a) or contains_inference_var(b):
+                    self._unify(a, b, origin, {})
+                self._relate(a, b, left_owner, right_owner, origin, joining, exact)
+
+    def _raise_alias_mismatch(self, left: Type, right: Type, origin: ConstraintOrigin) -> NoReturn:
+        self._raise_mismatch(self.zonk(left), self.zonk(right), origin, self._evidence_in(left))
+
+    def _record_use(self, variable: InferenceVarType, value: Type) -> None:
+        if variable not in self._pinned and has_aliases(value):
+            self._uses.setdefault(variable, []).append(value)
+
+    def _collect_exact_demands(
+        self,
+        left: Type,
+        right: Type,
+        exact: bool,
+        demands: list[InferenceVarType],
+        left_owner: InferenceVarType | None = None,
+        right_owner: InferenceVarType | None = None,
+    ) -> None:
+        """Collect the variables that meet a type stated at an exact position.
+
+        Another variable without a solution, or with a collected one, states none.
+        """
+        if not (contains_inference_var(left) or contains_inference_var(right)):
+            return
+        left_node, left_holder, _ = self._deref(left, left_owner)
+        right_node, right_holder, _ = self._deref(right, right_owner)
+        if exact:
+            for node, holder, other, other_holder in (
+                (left_node, left_holder, right_node, right_holder),
+                (right_node, right_holder, left_node, left_holder),
+            ):
+                if not isinstance(other, InferenceVarType) and not (
+                    self._raisable(other_holder)
+                    or self._collected(other)
+                    or contains_inference_var(self.zonk(other))
+                ):
+                    if isinstance(node, InferenceVarType):
+                        demands.append(node)
+                    elif holder is not None:
+                        demands.append(holder)
+        if isinstance(left_node, InferenceVarType):
+            left_node = right_node
+        elif isinstance(right_node, InferenceVarType):
+            right_node = left_node
+        exact = exact or exact_arguments(left_node)
+        for a, b in child_pairs(left_node, right_node) or ():
+            self._collect_exact_demands(a, b, exact, demands, left_holder, right_holder)
+
+    def _store(
+        self,
+        original: Type,
+        node: Type,
+        result: Type,
+        holder: InferenceVarType | None,
+        owner: InferenceVarType | None,
+    ) -> Type:
+        """Keep a rebuilt *node*: in its variable's solution if *original* led there."""
+        if holder is None or holder == owner:
+            return result
+        if result is not node:
+            self._solution[holder] = result
+            self._aliased = self._aliased or has_aliases(result)
+        return original
+
+    def _raisable(self, owner: InferenceVarType | None) -> TypeGuard[InferenceVarType]:
+        return owner is not None and owner not in self._pinned
+
+    def _collected(self, typ: Type) -> bool:
+        """Whether *typ* holds a solution collected from values, which states no type."""
+        if isinstance(typ, InferenceVarType):
+            root = self._find(typ)
+            solution = self._solution.get(root)
+            return solution is not None and (root not in self._pinned or self._collected(solution))
+        return any(map(self._collected, type_children(typ)))
+
+    def _mentions(self, chain: tuple[AliasRef, ...], variable: InferenceVarType | None) -> bool:
+        return variable is not None and any(
+            self._occurs(variable, arg) for ref in chain for arg in ref.type_args
+        )
+
+    def _zonk_chain(self, chain: tuple[AliasRef, ...]) -> tuple[AliasRef, ...]:
+        return tuple(replace(ref, type_args=tuple(map(self.zonk, ref.type_args))) for ref in chain)
+
+    def _widened_args(self, left: Type, right: Type) -> list[tuple[Type, Type]] | None:
+        """The argument pairs of a member or enum subset widened into an enum, if it is one."""
+        if self._type_table is None or not isinstance(right, EnumType):
+            return None
+        if isinstance(left, RecordType):
+            member = self._type_table.enum_member_by_decl(right, left.decl_id)
+            return None if member is None else list(zip(left.type_args, member.type_args))
+        if isinstance(left, EnumType) and not _same_nominal_declaration(left, right):
+            members = self._type_table.enum_member_ids(right)
+            return [
+                pair
+                for decl_id, member in self._type_table.enum_member_ids(left).items()
+                if decl_id in members
+                for pair in zip(member.type_args, members[decl_id].type_args)
+            ]
+        return None
+
+    def _bind(self, variable: InferenceVarType, typ: Type, origin: ConstraintOrigin) -> None:
+        """Solve *variable*, which has no solution yet, as *typ*, keeping its variables."""
+        variable = self._find(variable)
+        if isinstance(typ, InferenceVarType):
+            other = self._find(typ)
+            if other not in self._solution and (not typ.aliases or other == variable):
+                self._merge(variable, other, origin)
+                return
         if self._occurs(variable, typ):
-            evidence = self._merge_evidence(self._evidence[variable], self._evidence_in(typ))
-            self._raise_infinite(variable, typ, origin, evidence)
-        self._solution[variable] = _drop_cyclic_aliases(typ, variable)
+            solved = self.zonk(typ)
+            evidence = self._merge_evidence(self._evidence[variable], self._evidence_in(solved))
+            self._raise_infinite(variable, solved, origin, evidence)
+        self._solution[variable] = self._drop_cyclic_aliases(typ, variable)
+        self._aliased = self._aliased or has_aliases(typ)
+        if not isinstance(typ, InferenceVarType):
+            self._record_use(variable, typ)
+        if origin.role in _PINNING_ROLES and not isinstance(typ, InferenceVarType):
+            self._pinned.add(variable)
         self._add_evidence(variable, origin, binding=True)
 
     def _merge(
@@ -482,16 +925,38 @@ class InferenceEngine:
         )
         self._evidence.pop(second)
 
+    def _drop_cyclic_aliases(self, typ: Type, variable: InferenceVarType) -> Type:
+        """Return *typ* without the aliases, at any depth, whose arguments mention *variable*.
+
+        If a solution *typ* links to carries one, the result is a copy rather than a link.
+        """
+        if not contains_inference_var(typ):
+            return typ
+        if self._aliases_mention(typ, variable):
+            typ = self.zonk(typ)
+        return drop_aliases_mentioning(typ, lambda node: node == variable)
+
+    def _aliases_mention(self, typ: Type, variable: InferenceVarType) -> bool:
+        """Whether an alias in *typ*, or in a solution it links to, mentions *variable*."""
+        for node in iter_distinct_types(typ, alias_args=True):
+            if self._mentions(node.aliases, variable):
+                return True
+            if isinstance(node, InferenceVarType):
+                solution = self._solution.get(self._find(node))
+                if solution is not None and self._aliases_mention(solution, variable):
+                    return True
+        return False
+
     def _complete(self, inferred: Type, context: Type, origin: ConstraintOrigin) -> None:
-        inferred = self.zonk(inferred)
-        context = self.zonk(context)
+        inferred, _ = self._head(inferred)
+        context, context_link = self._head(context)
         if isinstance(inferred, BottomType) or isinstance(context, BottomType):
             return
         if isinstance(inferred, InferenceVarType):
             if isinstance(context, InferenceVarType) and inferred == context:
                 return
             if not self._occurs(inferred, context):
-                self._bind(inferred, context, origin)
+                self._bind_variable(inferred, context_link, origin)
             return
         if isinstance(inferred, ArrayType) and isinstance(context, ArrayType):
             self._complete(inferred.elem, context.elem, origin)
@@ -514,6 +979,10 @@ class InferenceEngine:
         if isinstance(inferred, TraitType) and isinstance(context, TraitType):
             if _same_nominal_declaration(inferred, context):
                 self._complete_nominal_args(inferred.type_args, context.type_args, origin)
+                for inferred_arg, context_arg in zip(
+                    inferred.type_args, context.type_args, strict=True
+                ):
+                    self._complete_alias_arguments(inferred_arg, context_arg, origin)
             return
         if isinstance(inferred, EnumType) and isinstance(context, EnumType):
             if _same_nominal_declaration(inferred, context):
@@ -549,6 +1018,21 @@ class InferenceEngine:
         for inferred_arg, context_arg in zip(inferred_args, context_args, strict=True):
             self._complete(inferred_arg, context_arg, origin)
 
+    def _complete_alias_arguments(
+        self, inferred: Type, context: Type, origin: ConstraintOrigin
+    ) -> None:
+        """Fill the variables only alias arguments mention, at an exact position."""
+        inferred_node, _, inferred_wrappers = self._deref(inferred, None)
+        context_node, _, context_wrappers = self._deref(context, None)
+        for x, y in matching_alias_refs(
+            inferred_wrappers + inferred_node.aliases, context_wrappers + context_node.aliases
+        ):
+            for a, b in zip(x.type_args, y.type_args, strict=True):
+                self._complete(a, b, origin)
+                self._complete_alias_arguments(a, b, origin)
+        for a, b in child_pairs(inferred_node, context_node) or ():
+            self._complete_alias_arguments(a, b, origin)
+
     def _register_variable(self, variable: InferenceVarType) -> None:
         self._parent[variable] = variable
         self._evidence[variable] = {}
@@ -565,7 +1049,11 @@ class InferenceEngine:
     def _occurs(self, variable: InferenceVarType, typ: Type) -> bool:
         variable = self._find(variable)
         if isinstance(typ, InferenceVarType):
-            return self._find(typ) == variable
+            root = self._find(typ)
+            if root == variable:
+                return True
+            solution = self._solution.get(root)
+            return solution is not None and self._occurs(variable, solution)
         return any(self._occurs(variable, child) for child in type_children(typ))
 
     def _evidence_in(self, typ: Type) -> _Evidence:
@@ -619,7 +1107,7 @@ class InferenceEngine:
         right: Type,
         origin: ConstraintOrigin,
         evidence: _Evidence,
-    ) -> None:
+    ) -> NoReturn:
         self._raise_error(
             f"Cannot unify '{left!r}' with '{right!r}'.",
             origin,
@@ -632,7 +1120,7 @@ class InferenceEngine:
         typ: Type,
         origin: ConstraintOrigin,
         evidence: _Evidence,
-    ) -> None:
+    ) -> NoReturn:
         del variable, typ
         self._raise_error("Cannot infer an infinite type.", origin, evidence)
 
@@ -641,7 +1129,7 @@ class InferenceEngine:
         message: str,
         origin: ConstraintOrigin,
         evidence: _Evidence,
-    ) -> None:
+    ) -> NoReturn:
         """Cite the earliest evidence, preferring the origin that solved the variable (`_bind`).
 
         A merely structural variable-variable merge is a weaker witness than the

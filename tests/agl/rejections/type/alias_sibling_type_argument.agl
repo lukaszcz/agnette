@@ -1,0 +1,10 @@
+# Conversion is checked in type arguments.
+type P = text
+type R = text
+record Box[T]
+  value: T
+
+program def main() -> unit =
+  let boxed: Box[R] = Box(value = "r")
+  let other: Box[P] = boxed
+  ()

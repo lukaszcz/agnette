@@ -1,0 +1,8 @@
+# A sibling alias does not convert.
+type P = text
+type R = text
+def use(value: P) -> P = value
+
+program def main() -> unit =
+  let ref: R = "r"
+  print use(ref)

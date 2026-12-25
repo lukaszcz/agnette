@@ -1,0 +1,9 @@
+# A constructor pattern applies arguments its scrutinee converts to.
+type P = text
+type R = text
+
+program def main() -> unit =
+  let value: Option[P] = Some("a")
+  case value of
+    | Option[R]::Some(value = found) => print(found)
+    | _ => ()

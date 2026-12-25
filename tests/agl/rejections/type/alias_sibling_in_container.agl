@@ -1,0 +1,8 @@
+# Conversion is checked inside containers.
+type P = text
+type R = text
+
+program def main() -> unit =
+  let refs: array[R] = ["r"]
+  let paths: array[P] = refs
+  print paths

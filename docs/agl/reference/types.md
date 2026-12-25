@@ -622,8 +622,8 @@ member directly.
 A qualified member spelling **references** an existing record instead of
 declaring one, as `::Saved` and `::Box[T]` do in `Stored` above.
 
-- A reference must name a record, possibly through a type alias; aliases are
-  transparent.
+- A reference must name a record, possibly through a type alias; the member is
+  the record itself.
 - The reference may apply the enum's type parameters (`::Box[T]`).
 - Referencing a record does not re-export it: the record is reached at its own
   path, not through the enum.
@@ -824,7 +824,7 @@ def make() -> ::Node = Node(value = 0)
 
 ## Type aliases
 
-`type` declares a transparent alias:
+`type` declares an alias: a type defined from another, its target.
 
 ```agl
 enum Review
@@ -836,7 +836,9 @@ type Issues = array[text]
 type Metadata = dict[text, json]
 ```
 
-An alias is another name for the type its target denotes, never a new type.
+An alias has the values, fields, methods, patterns, operators, equality, and
+JSON forms of its target, and is a type of its own only in which types
+[convert](#conversion-between-aliases) to it.
 
 - **Resolution.** The target is resolved where the alias is declared, through
   that site's own declarations, imports, and `use` declarations, and means that
@@ -849,6 +851,71 @@ An alias is another name for the type its target denotes, never a new type.
 - **Errors.** An alias whose target names no type, or that is part of an alias
   cycle, is an error at its declaration whether or not it is used (a cycle at
   the alias declared first).
+
+### Conversion between aliases
+
+A type is defined along a **chain**: itself, its target, that type's target,
+and so on to a type that is not an alias. With `type Name = text`,
+`type Branch = Name`, and `type Ref = text`, the chain of `Branch` is `Branch`,
+`Name`, `text`.
+
+Two types **convert** when they are equal after expanding every alias and, at
+every position, one chain contains the other's type. So `Branch` converts to
+and from `Name` and `text`, but `Name` and `Ref`, which are siblings, do not
+convert. The rule applies inside containers, function types, and type
+arguments: `array[Branch]` converts to `array[text]`, not to `array[Ref]`.
+[Trait types](traits.md#trait-types) are exact.
+
+- **Widening.** `int` widens to `decimal` through an alias on one side at most:
+  with `type Cents = int` and `type Span = decimal`, an `int` is accepted as a
+  `Span`, a `Cents` is not. Widening to `json`, an enum, or an exception
+  ancestor reads through aliases on both sides, but the type arguments of an
+  enum member must convert.
+- **Equality and membership.** The operands of `==`, `!=`, and `in` must
+  convert or widen, so a `Name` is never compared with a `Ref`.
+- **Common types.** Branches, literal elements, and inferred type arguments
+  **join** to the closest common ancestor at each position: `[branch, ref]` is
+  an `array[text]`, `[branch, name]` an `array[Name]`. The result does not
+  depend on the order. Numbers of two differently aliased types, or an `int`
+  and an aliased `decimal`, join to `decimal`.
+- **Fixed types.** Type arguments stated by an annotation, an explicit
+  `::[…]`, or a method receiver are not raised: `names.push(ref)` is an error
+  for `names: array[Name]`, while `refs.concat(texts)` is an `array[Ref]`.
+- **Operators and methods** return their usual types: `span * 2` is a
+  `decimal`, `name ++ "x"` a `text`. A method declared on the target returns
+  its declared types.
+- **Casts** between siblings are allowed: `ref as Name`.
+- **Parameters an alias discards.** A type argument occurring only in an
+  alias's arguments is inferred from them like any other: with
+  `type Tag[T] = text`, `Tag[Name]` and `Tag[Ref]` fix it at `text`, while
+  `Tag[int]` and `Tag[text]` disagree, in either order.
+- **Patterns.** A constructor qualified by an applied type, as in
+  `Option[Name]::Some(value)` or `is Option[Name]::Some`, or by an alias of
+  one, requires type arguments that convert to the scrutinee's.
+
+Conversion is checked one step at a time, so a value passed through the common
+ancestor forgets where it came from:
+
+```agl
+type Name = text
+type Ref = text
+
+program def main() -> unit =
+  let ref: Ref = "r"
+  let forgotten: text = ref
+  let name: Name = forgotten
+  print(name)
+```
+
+<!-- agl-check: error -->
+```agl
+type Name = text
+type Ref = text
+
+program def main() -> unit =
+  let ref: Ref = "r"
+  let name: Name = ref
+```
 
 ### Paths through an alias
 
@@ -976,7 +1043,8 @@ An alias of an enum is a transparent owner of its members. With
 
 - **Structural types.** An alias of a structural type (`type F = int -> bool`)
   reaches no paths; two aliases of the same structural type are one
-  declaration.
+  declaration for name resolution, and siblings for
+  [conversion](#conversion-between-aliases).
 - **Builtin types.** An alias of a builtin type reads as that builtin
   (`type T2 = text` makes `T2::size` mean `text::size`), but methods are
   declared on the builtin directly (`def text::shout(self)`).
@@ -991,7 +1059,10 @@ prelude forwards:
 | `builtin type path = text` | `std/path` | A filesystem location. |
 | `builtin type duration = decimal` | `std/time` | A length of time in seconds. |
 
-Each is its target, so `Box[path]` and `Box[text]` are one type.
+Each is an ordinary alias of its target: it
+[converts](#conversion-between-aliases) to it, as `Box[path]` and `Box[text]`
+do, and is a sibling of every other alias of it, such as your own
+`type Span = decimal` for `duration`.
 `std/time` declares `Parse[duration]`, so reading a `duration` from text also
 takes a number with unit `s`, `m` or `h`, such as `30s`. Both aliases have their own
 [`Complete`](traits.md#complete) instances
@@ -1044,7 +1115,8 @@ regions](scopes.md), not in expression blocks.
 
 ## Assignability and coercion
 
-Typing is exact nominal matching with these implicit coercions:
+Typing is exact nominal matching, up to [conversion between
+aliases](#conversion-between-aliases), with these implicit coercions:
 
 1. **`int` widens to `decimal`.** An `int` is accepted wherever a `decimal` is
    expected, and mixed arithmetic yields `decimal`.
@@ -1428,7 +1500,8 @@ Every [data type](#data-and-non-data-types) has full value equality
   member-typed one by value.
 - `json` values compare structurally.
 
-Both operands must have the same type after `int` → `decimal` widening, or
+Both operands must have [convertible](#conversion-between-aliases) types,
+possibly after `int` → `decimal` widening, or
 one operand's type must widen to the other's by [assignability
 rules](#assignability-and-coercion) 3–5: `opt == None`, `Some(1) == opt`, and
 a derived exception against an ancestor-typed value all check, while two
@@ -1499,9 +1572,9 @@ in `P#1::A`.
   redeclaration: with `type OldA = A` declared first, an earlier `A::Tint`
   value `v` still satisfies `v is OldA::Tint`.
 - **Aliases.** An alias names its type permanently; no redeclaration or import
-  retargets it. A path beneath an alias reads the current target path: after
-  `type OldB = Base` and a redeclaration of `Base`, `OldB::h` reads whatever
-  `Base::h` currently is.
+  retargets it. A redeclared alias is a sibling of the one it replaces. A path
+  beneath an alias reads the current target path: after `type OldB = Base` and
+  a redeclaration of `Base`, `OldB::h` reads whatever `Base::h` currently is.
 - **Alias visibility.** While an alias's written target still selects its
   original declaration, later `use` visibility changes apply to its
   constructors and match-witness spellings. If that spelling becomes shadowed

@@ -1,0 +1,7 @@
+# An `is` test applies arguments its operand converts to.
+type P = text
+type R = text
+
+program def main() -> unit =
+  let value: Option[P] = Some("a")
+  print(value is Option[R]::Some)

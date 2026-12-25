@@ -1,0 +1,8 @@
+# Sibling aliases are not compared.
+type P = text
+type R = text
+
+program def main() -> unit =
+  let path: P = "a"
+  let ref: R = "a"
+  print(path == ref)

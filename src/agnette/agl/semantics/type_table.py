@@ -124,6 +124,7 @@ from agnette.agl.semantics.types import (
     UnitType,
     contains_inference_var,
     contains_type_var,
+    convertible,
     free_type_vars,
     is_assignable,
     is_scalar_json_shaped,
@@ -2219,7 +2220,7 @@ class TypeTable:
 
         This is what the owner-qualified spelling ``Enum::member_name`` selects.
         The owner's own *type_params* are inferred; every other owner argument
-        must match exactly. A name mismatch is rejected directly, without
+        must be convertible. A name mismatch is rejected directly, without
         consulting :meth:`inline_member`: this compares a matched pattern's
         declared member name against a checked subject's own record type,
         which may be an unrelated record sharing no member with *enum*.
@@ -2227,10 +2228,10 @@ class TypeTable:
         if record.name != member_name:
             return False
         member = self.inline_member(enum, member_name)
-        return (
-            member.decl_id == record.decl_id
-            and match_nominal_owner_template(TypeTemplate(member, type_params), record) is not None
-        )
+        if member.decl_id != record.decl_id:
+            return False
+        match = match_nominal_owner_template(TypeTemplate(member, type_params), record)
+        return match is not None and convertible(substitute(member, dict(match.bindings)), record)
 
     def is_enum_member(self, handle: RecordType) -> bool:
         """Return whether *handle* names a declaration registered as an enum member.
@@ -2290,9 +2291,6 @@ class TypeTable:
         """
         target_members = frozenset(self.enum_members(target))
         return tuple(member for member in self.enum_members(source) if member in target_members)
-
-    def enum_is_subset(self, source: EnumType, target: EnumType) -> bool:
-        return frozenset(self.enum_members(source)) <= frozenset(self.enum_members(target))
 
     def exception_fields(self, handle: ExceptionType) -> Mapping[str, Type]:
         """Return *handle*'s fully flattened field types (base chain applied).
@@ -3806,9 +3804,15 @@ def comparable_shape(left: Type, right: Type, table: TypeTable) -> bool:
 
 
 def same_comparison_type(left: Type, right: Type) -> bool:
-    """Whether ``left`` and ``right`` are one type, or the int/decimal pair."""
+    """Whether ``left`` and ``right`` are one type up to conversion, or the int/decimal pair."""
+    if left == right:
+        return convertible(left, right)
     numeric = (IntType, DecimalType)
-    return left == right or (isinstance(left, numeric) and isinstance(right, numeric))
+    return (
+        isinstance(left, numeric)
+        and isinstance(right, numeric)
+        and not (left.aliases and right.aliases)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3926,21 +3930,30 @@ def has_widening_sources(table: TypeTable, target_type: Type) -> bool:
     )
 
 
+def _is_member(table: TypeTable, record: RecordType, enum: EnumType) -> bool:
+    """Whether *record* is a member of *enum*, with convertible type arguments."""
+    return any(
+        member == record and all(map(convertible, record.type_args, member.type_args))
+        for member in table.enum_members(enum)
+    )
+
+
 def _nominal_widens(table: TypeTable, value_type: Type, target_type: Type) -> bool:
-    """Return whether *value_type* widens to *target_type* as a member, sub-enum, or subtype."""
-    if (
-        isinstance(value_type, RecordType)
-        and isinstance(target_type, EnumType)
-        and value_type in table.enum_members(target_type)
-    ):
-        return True
+    """Return whether *value_type* widens to *target_type* as a member, sub-enum, or subtype.
+
+    Widening reads through the aliases of the two types, not of their type arguments.
+    """
+    if isinstance(value_type, RecordType) and isinstance(target_type, EnumType):
+        return _is_member(table, value_type, target_type)
     if isinstance(value_type, EnumType) and isinstance(target_type, EnumType):
         if (
             table.get_by_id(value_type.decl_id) is None
             or table.get_by_id(target_type.decl_id) is None
         ):
             return False
-        return table.enum_is_subset(value_type, target_type)
+        return all(
+            _is_member(table, member, target_type) for member in table.enum_members(value_type)
+        )
     if isinstance(value_type, ExceptionType) and isinstance(target_type, ExceptionType):
         return table.is_exception_ancestor(target_type.decl_id, value_type.decl_id)
     return False

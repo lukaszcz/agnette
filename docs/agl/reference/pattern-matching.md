@@ -135,7 +135,8 @@ Restrictions:
 - A pattern string literal cannot contain interpolation.
 - There are no negative-number patterns (patterns have no unary minus).
 - The literal's type must be comparable with the scrutinee's static type
-  (the same type after `int → decimal` widening): an `int` pattern against a
+  (a [convertible](types.md#conversion-between-aliases) type, possibly after
+  `int → decimal` widening): an `int` pattern against a
   `text` scrutinee — or any literal other than `null` against a `json`
   scrutinee — is a static error, not a dead branch.
 - A scrutinee whose static type is a type parameter `T` (bare, or a field
@@ -324,7 +325,7 @@ Static rules:
    error.
 2. An enum-member record must belong to the scrutinee's enum. A record
    constructor must denote the scrutinee's exact record type. Qualifiers and
-   type aliases resolve transparently, but module identity and instantiated
+   type aliases stand for what they name, but module identity and instantiated
    type arguments must agree.
 3. Each field may appear at most once in a pattern.
 4. Fields not mentioned in the pattern are ignored (patterns need not be
@@ -362,7 +363,7 @@ def describe-option(o: Option[int]) -> text =
 - The type arguments come from the scrutinee; an applied qualifier
   (`Option[int]::Some(value)`) is allowed and must match them.
 
-Records follow the same rule, and a transparent record alias is also a
+Records follow the same rule, and a record alias is also a
 constructor-pattern spelling for its target:
 
 ```agl

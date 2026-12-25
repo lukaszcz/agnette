@@ -727,7 +727,7 @@ def lower_program(
                 library_artifacts[mid] = artifact
 
     # Build nominals from the authoritative TypeTable declarations.
-    # Aliases do not have a TypeDef, so this also excludes their transparent
+    # Aliases do not have a TypeDef, so this also excludes their
     # source spellings without comparing concatenated scope names. ``entries()``
     # yields every declaration the table retains -- including a superseded one
     # and one from an unpromoted REPL entry -- so each descriptor also records
