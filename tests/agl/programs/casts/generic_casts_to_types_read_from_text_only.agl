@@ -1,0 +1,81 @@
+# Whatever `parse::[X](s)` accepts, the generic `s as X` accepts too, as the concrete one does:
+# also aliases of `unit` and function types with their own `parse`, and types built from `T`
+# that are not `Decodable`.
+type nothing = unit
+
+instance Parse[nothing]
+  def parse(source, origin) = ()
+
+type test = int -> bool
+
+instance Parse[test]
+  def parse(source, origin) =
+    let limit = parse::[int](source)
+    fn(n) => n > limit
+
+type pred[T] = T -> bool
+
+instance[T]{Parse[T]} Parse[pred[T]]
+  def parse(source, origin) = fn(x) => source == "yes"
+
+record Box[T]
+  value: T
+
+instance[T]{Parse[T]} Parse[Box[T]]
+  def parse(source, origin) = Box(value = parse::[T](source))
+
+# Not `Decodable`.
+record Fn[T]
+  f: int -> T
+
+instance[T]{Parse[T]} Parse[Fn[T]]
+  def parse(source, origin) =
+    let v = parse::[T](source)
+    Fn(f = fn(n) => v)
+
+def read[T]{Parse[T]}(s: text) -> T = s as T
+def tested[T]{Parse[T]}(s: text) -> Option[T] = s as? T
+def box[T]{Parse[T]}(s: text) -> Box[T] = s as Box[T]
+def fun[T]{Parse[T]}(s: text) -> Fn[T] = s as Fn[T]
+def holds[T]{Parse[T]}(s: text) -> pred[T] = s as pred[T]
+def fun-of[S, T]{Parse[T]}(x: S) -> Option[Fn[T]] = x as? Fn[T]
+def holds-of[S, T]{Parse[T]}(x: S) -> Option[pred[T]] = x as? pred[T]
+def nil[S](x: S) -> Option[nothing] = x as? nothing
+def check[S](x: S) -> Option[test] = x as? test
+def holds-int[S](x: S) -> Option[pred[int]] = x as? pred[int]
+
+type issue = text
+
+def outcome[A](found: Option[A]) -> text =
+  case found of
+    | Some(_) => "read"
+    | None => "none"
+
+program def main() -> unit =
+  print(outcome(tested::[nothing]("x")))
+  print(outcome("x" as? nothing))
+  print(read::[test]("3")(4))
+  print(("3" as test)(4))
+  print(outcome(tested::[unit]("()")))
+  print(box::[int]("3"))
+  print(fun::[int]("3").f(1))
+  print(holds::[int]("yes")(3))
+  print(("yes" as pred[int])(3))
+  # A generic source may be `text`.
+  print(outcome(nil("x")))
+  print(outcome(nil(1)))
+  print(outcome(check("3")))
+  print(outcome(check(3)))
+  print(outcome(holds-int("yes")))
+  let note: issue = "4"
+  print(outcome(fun-of::[text, int]("3")))
+  print(outcome(fun-of::[issue, int](note)))
+  print(outcome(fun-of::[Fn[int], int](Fn(f = fn(n) => n))))
+  print(outcome(fun-of::[int, int](3)))
+  print(outcome(fun-of::[json, int](3 as json)))
+  print(outcome(holds-of::[text, int]("yes")))
+  print(outcome(holds-of::[int, int](3)))
+  try
+    let _ = read::[unit]("()")
+    print("read")
+  catch CastError as error => print(error.message)

@@ -1,0 +1,44 @@
+# Casts of durations, and of values holding quoted strings, give with type parameters what they
+# give with the actual types.
+import std/time::{duration}
+
+record P
+  a: int
+
+type wait = duration
+
+def convert[A, T]{Decodable[T], Parse[T]}(x: A) -> Option[T] = x as? T
+def read[T]{Parse[T]}(s: text) -> Option[T] = s as? T
+def elements[T]{Decodable[T], Parse[T]}(s: text) -> Option[array[T]] = s as? array[T]
+def elements-of[S, T]{Decodable[T], Parse[T]}(s: S) -> Option[array[T]] = s as? array[T]
+def whole[S](x: S) -> Option[duration] = x as? duration
+def shown[S](x: S) -> text = x as text
+
+def same(label: text, generic: text, concrete: text) -> unit =
+  print("%{label}: %{generic == concrete} %{generic}")
+
+program def main() -> unit =
+  let d: duration = 90
+  let quoted = "[\"5\"]"
+  # `text` is parsed by `duration`'s own `parse`.
+  same("parsed", render(read::[duration]("30m")), render("30m" as? duration))
+  same("converted", render(convert::[text, duration]("2h")), render("2h" as? duration))
+  same("closed", render(whole("1.5h")), render("1.5h" as? duration))
+  same("alias", render(read::[wait]("45s")), render("45s" as? wait))
+  same("unread", render(read::[duration]("soon")), render("soon" as? duration))
+  # What converts by itself stays, and is shown as `text`.
+  same("int", render(convert::[int, duration](1800)), render(1800 as? duration))
+  same("kept", render(whole(d)), render(d as? duration))
+  same("shown", shown(d), d as text)
+  # Elements are read by their type's `parse`.
+  same("durations", render(elements::[duration]("[\"30m\", 5]")),
+    render("[\"30m\", 5]" as? array[duration]))
+  same("source", render(elements-of::[text, duration]("[\"1h\"]")),
+    render("[\"1h\"]" as? array[duration]))
+  # A quoted string is no element of a type that reads no string.
+  same("quoted-int", render(elements::[int](quoted)), render(quoted as? array[int]))
+  same("quoted-source", render(elements-of::[text, int](quoted)), render(quoted as? array[int]))
+  same("quoted-bool", render(elements::[bool]("[\"true\"]")),
+    render("[\"true\"]" as? array[bool]))
+  same("quoted-record", render(elements::[P]("[\"P(a = 1)\"]")),
+    render("[\"P(a = 1)\"]" as? array[P]))

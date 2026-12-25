@@ -219,7 +219,6 @@ from agnette.agl.semantics.exceptions import (
     exception_message,
 )
 from agnette.agl.semantics.exceptions import make_builtin_exception as _make_exc_value
-from agnette.agl.semantics.types import TextType, runtime_label
 from agnette.agl.semantics.values import (
     DERIVED_CANDIDATES_SLOT,
     DERIVED_PAYLOAD_SLOT,
@@ -1127,13 +1126,9 @@ class IrInterpreter:
                 render=partial(self._render, evidence=node.evidence, location=node.location),
             )
         else:
-            # A ``parse`` evaluates the descriptor, its evidence, ahead of its argument.
-            if node.failure_mode is ConversionFailureMode.RAISE_VALUE_PARSE_ERROR:
-                evaluated = self._eval(node.descriptor)
-                source_value = self._eval(node.value)
-            else:
-                source_value = self._eval(node.value)
-                evaluated = self._eval(node.descriptor)
+            source_value, evaluated = self._eval_operands(
+                node.failure_mode, node.value, node.descriptor
+            )
             target = cast(DescriptorValue, evaluated).descriptor
             target_label = target.label
             convert = partial(
@@ -1238,17 +1233,32 @@ class IrInterpreter:
                 self._failed_raw(node, source, value),
             )
 
-        def read(kind: DecodeSource) -> Value:
+        def decode_json() -> Value:
             if not is_decodable(target.term, self._nominal_world):
                 raise AglCastConversion("there is no such cast")
             return decode_wire(
-                kind,
+                DecodeSource.JSON,
                 value,
                 self._term_descriptors.of(target.term, target.display),
                 default_resolver=self.default_for_field,
             )
 
+        def parse_text() -> Value:
+            # A ``parse`` of its own reads any type; the derived reading only a ``Decodable``
+            # one, and only where the plan reads ``text`` at all.
+            derived = plan.action is CastAction.PARSE and is_decodable(
+                target.term, self._nominal_world
+            )
+            if node.parse is not None:
+                evidence = cast(TraitValue, self._eval(node.parse))
+                if derived or "parse" in evidence.fields:
+                    text = cast(TextValue, value).value
+                    return self.run_parse(evidence, text, None, node.location)
+            raise AglCastConversion("there is no such cast")
+
         def convert() -> Value:
+            if source.term == _TEXT_TERM and plan.action in (CastAction.PARSE, CastAction.NONE):
+                return parse_text()
             match plan.action:
                 case CastAction.KEEP:
                     return value
@@ -1259,10 +1269,8 @@ class IrInterpreter:
                 case CastAction.SHOW:
                     # ``text`` and its aliases are kept above, so their ``Show`` never runs.
                     return TextValue(self._render(value, node.show, node.location))
-                case CastAction.PARSE:
-                    return read(DecodeSource.TEXT)
                 case CastAction.DECODE:
-                    return read(DecodeSource.JSON)
+                    return decode_json()
                 case CastAction.ENCODE:
                     encode = self._encode_plans.of(source.term)
                     return run_encode(encode, value, self._descriptors)
@@ -1272,7 +1280,7 @@ class IrInterpreter:
                         return value
                     found = self._program.nominals[nominal].display_name
                     raise AglCastConversion(f"the value is a '{found}'")
-                case CastAction.NONE:
+                case CastAction.NONE | CastAction.PARSE:  # ``PARSE`` reads ``text``, above.
                     raise AglCastConversion("there is no such cast")
                 case _ as unreachable:  # pragma: no cover
                     assert_never(unreachable)
@@ -1329,10 +1337,10 @@ class IrInterpreter:
     ) -> Value:
         """Read *source*, written where *origin* says, with the ``Parse`` value *evidence*.
 
-        The one way ``parse`` is called. The value's own ``parse`` runs first. Where it raises
-        anything but a refusal of an effect, or the value has none, the derived reading of its
-        ``Decodable`` type applies, to *derived_source* if given, unless not *derive*. *origin*
-        is a ``ParseOrigin``, ``None`` for ``Program``.
+        The one way ``parse`` is called, casts included. The value's own ``parse`` runs first.
+        Where it raises anything but a refusal of an effect, or the value has none, the derived
+        reading of its ``Decodable`` type applies, to *derived_source* if given, unless not
+        *derive*. *origin* is a ``ParseOrigin``, ``None`` for ``Program``.
 
         Raises ``AglCastConversion`` when no reading succeeds.
         """
@@ -1421,18 +1429,38 @@ class IrInterpreter:
         root = _ParseDefinition(self, target.definition, target.scope, origin, location)
         return PlanCursor.at(root, root.node)
 
+    def _eval_operands(
+        self, failure_mode: ConversionFailureMode, value: IrExpr, evidence: IrExpr
+    ) -> tuple[Value, Value]:
+        """Evaluate a conversion's operand and evidence, returned in that order.
+
+        A ``parse`` evaluates the evidence, which leads its arguments, first; a cast its operand.
+        """
+        if failure_mode is ConversionFailureMode.RAISE_VALUE_PARSE_ERROR:
+            evaluated = self._eval(evidence)
+            return self._eval(value), evaluated
+        operand = self._eval(value)
+        return operand, self._eval(evidence)
+
     def _eval_parse(self, node: IrParse) -> Value:
-        evidence = cast(TraitValue, self._eval(node.evidence))
-        source = cast(TextValue, self._eval(node.value)).value
+        value, operand = self._eval_operands(node.failure_mode, node.value, node.evidence)
+        evidence = cast(TraitValue, operand)
+        source = cast(TextValue, value).value
         origin = None if node.origin is None else self._eval(node.origin)
 
         def facts() -> CastFacts:
             _, label = self._parse_reading(evidence)
-            return CastFacts(runtime_label(TextType()), label, source)
+            return CastFacts(node.source_label, label, source)
 
         return self._run_cast(
             node.failure_mode,
-            partial(self.run_parse, evidence, source, origin, node.location),
+            partial(
+                self.run_parse,
+                evidence,
+                source,
+                origin,
+                node.location,
+            ),
             facts,
         )
 

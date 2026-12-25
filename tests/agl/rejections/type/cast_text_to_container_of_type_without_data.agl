@@ -1,0 +1,10 @@
+# A container of a type with no data form has no `parse`, whatever the type itself has.
+@opaque
+record Token
+  serial: int
+
+instance Parse[Token]
+  def parse(source, origin) = raise Abort(message = source)
+
+program def main() -> unit =
+  let tokens = "[]" as array[Token]

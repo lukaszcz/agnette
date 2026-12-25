@@ -1,0 +1,14 @@
+# A target that is never `Decodable` is cast to from a generic source only where it has a
+# `Parse`.
+record Fn[T]
+  f: int -> T
+
+instance[T]{Parse[T]} Parse[Fn[T]]
+  def parse(source, origin) =
+    let v = parse::[T](source)
+    Fn(f = fn(n) => v)
+
+def read[S, T](s: S) -> Fn[T] = s as Fn[T]
+
+program def main() -> unit =
+  ()

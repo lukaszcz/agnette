@@ -1809,3 +1809,5 @@ class CastSpec:
 
     target_type: Type
     kind: CastKind
+    #: Whether the cast reads its ``text`` source by ``Parse`` evidence.
+    parses: bool = False

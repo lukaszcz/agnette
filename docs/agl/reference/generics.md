@@ -647,7 +647,16 @@ program def main() -> unit =
   [`CastError`](exceptions.md#casterror) naming them, or yields `None` under
   `as?`. A cast to `text` never fails for lack of a cast:
   `convert::[unit, text](())` is `"()"`.
-- **`Decodable`.** A target that mentions a type parameter needs the
+- **Reading `text`.** A cast from `text` reads the target as
+  [that cast](types.md#casting-text) does at the actual types, and accepts what
+  `parse` does: a target with a `Parse` under the constraints needs nothing
+  more. So `{Parse[T]}` suffices for a cast to `T`, also for a type that is not
+  `Decodable`. A `Parse` instance of the target that cannot be applied, or is
+  ambiguous, is a static error. A bare source may be `text`, so it too needs
+  only that `Parse` where no type arguments make the target `Decodable`, as for
+  a record with a function field; the cast fails for other sources unless the
+  types are equal.
+- **`Decodable`.** Otherwise a target that mentions a type parameter needs the
   constraint when the target or the source is a bare parameter, or the source
   is `text` or `json`. Other casts, such as `array[A]` to `array[T]` or `A` to
   `json`, decode nothing and need none.
@@ -685,10 +694,11 @@ program def main() -> unit =
 | Written | Allowed for `T` | Types accepted |
 | --- | --- | --- |
 | `{Decodable[T]}` | `parse`, `try-parse`, casts to `T` from any source, `ask`, `exec`; also for types built from `T`, such as `array[T]` | every `Decodable` type |
-| `{Parse[T]}` | `parse`, `try-parse`, for `T` itself only | every `Decodable` type, and every type with its own `Parse` |
+| `{Parse[T]}` | `parse`, `try-parse`, casts from `text` to `T`, for `T` itself only | every `Decodable` type, and every type with its own `Parse` |
 | neither | none of these | every type |
 
-Under `{Decodable[T]}` alone, `parse` on a `T` reads the derived way.
+Under `{Decodable[T]}` alone, `parse` and a cast from `text` read a `T` the
+derived way.
 
 ## Invariance
 

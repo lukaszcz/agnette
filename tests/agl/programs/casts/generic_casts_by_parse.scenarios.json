@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_casts_read_with_the_actual_targets_parse",
+      "expect": {
+        "stdout": "span: true 3s\nint: true 42\ntext: true \"#1\"\njson: true \"42\"\nissue: true \"#2\"\ntemperature: true 5C\ntwice: true 4s\ntested: true Option::Some(\n  value = \"5s\"\n)\ntested-bad: true Option::None\nmatcher: true true\nboom\nCannot cast 'text' to 'Span': Cannot parse 'text' as 'int': expected int, got the unquoted word 'oon'; expected constructor 'Span', got 'soon'\ntext Span soon\nCannot cast 'text' to 'temperature': Cannot parse 'text' as 'decimal': expected decimal, got the unquoted word 'warm'; expected decimal, got the unquoted word 'warm'\ntext temperature warm\ntext-span: true 1s\nissue-span: true 6s\nint-temperature: true 8C\ntemperature-text: true \"7.5C\"\ntemperature-int: true Option::None\ntemperature-same: true 7.5C\nspan-text: true \"2s\"\njson-span: true Option::Some(\n  value = \"9s\"\n)\narray: true Option::Some(\n  value = [\n    \"1s\",\n    \"2s\"\n  ]\n)\narray-bad: true Option::None\nclosed: true Option::Some(\n  value = \"3s\"\n)\nclosed-alias: true Option::Some(\n  value = \"6s\"\n)\nclosed-json: true Option::Some(\n  value = \"4s\"\n)\nclosed-array: true Option::Some(\n  value = [\n    \"5s\"\n  ]\n)\nclosed-temperature: true Option::Some(\n  value = \"9C\"\n)\nclosed-int: true Option::Some(\n  value = \"9C\"\n)\n<Parse>\ntrue\nbang\nOption::None\nOption::None\nCannot cast 'int' to 'Matcher': there is no such cast\nCannot cast 'json' to 'Matcher': there is no such cast\nblocked: no agent\n"
+      }
+    }
+  ]
+}

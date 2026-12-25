@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_casts_report_the_call_depth_limit_as_such",
+      "expect": {
+        "stdout": "read\nMaximum call depth\nfalse\n"
+      }
+    }
+  ]
+}

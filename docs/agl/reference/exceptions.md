@@ -634,9 +634,10 @@ is not the target or a descendant of it. A
 the cast written with the actual types is a static error. `raw` is then the
 source text for a `text` source, and otherwise the value as shown. `source-type` and `target-type` name a
 type written through an [alias](types.md#type-aliases) by the alias. `as?` never
-raises: it yields `None` where `as` would raise. A cast from `text` to a structured target
-[parses](types.md#parsing-values) the text, so a lone surrogate escape in it
-fails the cast.
+raises: it yields `None` where `as` would raise. A cast from `text`
+[parses](types.md#casting-text) the text: the message gives the reason of each
+reading tried and `raw` is the text. The derived reading rejects a lone
+surrogate escape; `s as json` and a type's own `parse` may accept such text.
 
 ```text
 source-type: text   # name of the source type, e.g. "json"

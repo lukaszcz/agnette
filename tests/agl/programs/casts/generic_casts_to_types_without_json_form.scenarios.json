@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_casts_to_types_without_json_form_are_cast_errors",
+      "expect": {
+        "stdout": "Cannot cast 'text' to 'array[unit]': there is no such cast\nCannot cast 'json' to 'array[unit]': there is no such cast\nnone\n"
+      }
+    }
+  ]
+}

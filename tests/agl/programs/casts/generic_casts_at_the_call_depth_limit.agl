@@ -1,0 +1,31 @@
+# Running out of call depth while a generic cast builds what it reads with is that error, not a
+# refusal of the cast.
+import std/time::{duration}
+
+record Box[T]
+  value: T
+
+instance[T]{Parse[T]} Parse[Box[T]]
+  def parse(source, origin) = Box(value = parse::[T](source))
+
+def read[S, T]{Decodable[T], Parse[T]}(k: int, s: S) -> unit =
+  case k of
+    | 0 =>
+      let _ = s as Box[Box[Box[Box[T]]]]
+    | _ => read::[S, T](k - 1, s)
+
+def outcome(k: int) -> text =
+  try
+    read::[text, duration](k, "30m")
+    "read"
+  catch Exception as error => error.message
+
+program def main() -> unit =
+  var refused = false
+  # The depths around the limit, at which only part of the reading still fits.
+  for k in [244, 246, 248, 250, 251, 252, 253, 254] do
+    refused := refused or "there is no such cast" in outcome(k)
+  done
+  print(outcome(1))
+  print(outcome(254).slice(0, 18))
+  print(refused)

@@ -2805,15 +2805,24 @@ class _Lowerer:
                 spec = self._checked.cast_specs[nid]
                 source_type = self._node_type(operand.node_id)
                 inner = self.lower_expr(operand)
-                if spec.kind is CastKind.IDENTITY_UPCAST and not test_only:
-                    return inner
                 failure_mode = (
                     ConversionFailureMode.RETURN_OPTION
                     if test_only
                     else ConversionFailureMode.RAISE_CAST_ERROR
                 )
+                if spec.parses:
+                    return IrParse(
+                        location=self._loc(span),
+                        value=inner,
+                        evidence=self._evidence_operands(nid, span)[0],
+                        origin=None,
+                        failure_mode=failure_mode,
+                        source_label=runtime_label(source_type),
+                    )
+                if spec.kind is CastKind.IDENTITY_UPCAST and not test_only:
+                    return inner
                 if spec.kind is CastKind.GENERIC:
-                    show, source_term, target_term = self._evidence_operands(nid, span)
+                    show, source_term, target_term, *parse = self._evidence_operands(nid, span)
                     return IrGenericCast(
                         location=self._loc(span),
                         value=inner,
@@ -2821,6 +2830,7 @@ class _Lowerer:
                         target=target_term,
                         show=show,
                         failure_mode=failure_mode,
+                        parse=parse[0] if parse else None,
                     )
                 if spec.kind is CastKind.NOMINAL_DOWNCAST:
                     return IrNominalCast(
@@ -4447,6 +4457,7 @@ class _Lowerer:
             evidence=evidence,
             origin=origin,
             failure_mode=ConversionFailureMode.RAISE_VALUE_PARSE_ERROR,
+            source_label=runtime_label(TextType()),
         )
 
     def _derived_target(self, evidence: IrExpr) -> IrExpr | None:

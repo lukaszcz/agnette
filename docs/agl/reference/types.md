@@ -1092,6 +1092,51 @@ checks the runtime nominal identity ([Conversion matrix](#conversion-matrix)).
 A cast between unrelated exception types, siblings included, is a static
 error. See [Exceptions](exceptions.md#casts-and-is) for exception `is` tests.
 
+### The rule
+
+**If a value converts to `T` by itself, `as T` does just that. Otherwise, `as`
+to `text` shows and `as` from `text` parses.** A value converts by itself where
+its type is accepted as a `T` ([Assignability](#assignability-and-coercion)), so
+`let x: T = e` and `e as T` never give different values. The first case that
+applies decides:
+
+1. **`e` converts to `T` by itself:** that conversion.
+2. **The types are equal once aliases are expanded**, also inside containers:
+   the value, unchanged.
+3. **`T` is `text` or an alias of it:** `e` is [shown](traits.md#show).
+4. **`e` is `text` or an alias of it:** `e` is [parsed](#casting-text) as a `T`.
+5. **Any other cast** decodes from `json`, encodes to `json`, narrows, or widens,
+   as the [matrix](#conversion-matrix) lists.
+
+| Cast | Converts by itself? | Result |
+| ---- | ------------------- | ------ |
+| `s as path` | yes | the same text |
+| `p as text` (`p` is a `path`) | yes | its text |
+| `n as decimal` (`n` is an `int`) | yes | the same number |
+| `"42" as json` | yes | the JSON string `"42"`, not the number |
+| `1800 as duration` | yes | 1800 seconds |
+| `"30m" as duration` | no | parsed: 1800 seconds |
+| `"soon" as duration` | no | parsing fails: `CastError`; `as?` gives `None` |
+| `d as text` (`d` is a `duration`) | no | shown: `1800` |
+
+### Casting `text`
+
+A cast from `text` reads its target as [`parse`](#parsing-values) does: by the
+target's own [`Parse`](traits.md#parse) instance, falling back to the derived
+reading of a `Decodable` type. A string inside the value whose type has its own
+`Parse` or `Show` instance is read by that type's `parse`, as
+[`parse` reads nested values](#parsing-values). So a type that is not
+`Decodable` is cast from `text` if it has its own instance, though not from
+`json`. A failure raises `CastError`, not `ValueParseError`, and `as?` gives
+`None`; a refused effect passes through both. Casts read at the origin
+`Program`. `parse::[T](s)` differs from `s as T` only where `text` converts to
+`T` by itself (`parse::[json]("42")` is the number 42) and at `unit`, which
+`parse` reads while the cast is a static error.
+
+With the [round-trip law](#parsing-values), `(t as text) as T == t`. The
+exception is `json`, to which `text` converts by itself: read it back with
+`parse::[json]`.
+
 ### Conversion matrix
 
 Each combination of source and target type has one of three outcomes:
@@ -1119,24 +1164,26 @@ independent snapshot.
 | `decimal` | `int` | total (widening, same as the implicit coercion) |
 | `decimal` | `text`, `json` | fallible — value must be a number |
 | `array[E]` | identical `array[E]` | total (no-op) |
-| `array[E]` | `text` | fallible — [parse](#parsing-values), then element validation |
+| `array[E]` | `text` | fallible — [parsed](#casting-text) |
 | `array[E]` | `json` | fallible — element validation |
 | `dict[K,V]` | identical `dict[K,V]` | total (no-op), for any key type `K` |
-| `dict[K,V]` for a `Hashable`, decodable `K` | `text` | fallible — [parse](#parsing-values), key decoding per its wire form, then value validation |
+| `dict[K,V]` for a `Hashable`, decodable `K` | `text` | fallible — [parsed](#casting-text) |
 | `dict[K,V]` for a `Hashable`, decodable `K` | `json` | fallible — key decoding per its wire form, then value validation |
 | record `R` | same record `R` | total (no-op) |
-| record `R` | `text` | fallible — [parse](#parsing-values), then field validation |
+| record `R` | `text` | fallible — [parsed](#casting-text) |
 | record `R` | `json` | fallible — field validation |
 | enum `E` | same enum `E` | total (no-op) |
 | enum `E` | member record `R` of `E` | total identity upcast (no-op) |
 | member record `R` of `E` | `E` | fallible identity downcast — checks that the runtime member is `R` |
 | enum `B` | enum `A` whose constructors `B` all contains | total identity widening (no-op) |
 | enum `B` | enum `A` sharing some but not all constructors with `B` | fallible identity cast — checks that the runtime constructor belongs to both |
-| enum `E` | `text` | fallible — [parse](#parsing-values), then member validation |
+| enum `E` | `text` | fallible — [parsed](#casting-text) |
 | enum `E` | `json` | fallible — member validation |
 | exception type `T` | `T`, or any descendant of `T` | total identity upcast (no-op), including to the root `Exception` |
 | exception type `T` | any ancestor of `T` | fallible identity downcast — checks that the runtime type is `T` or a descendant |
-| exception type | `text`, `json` | **static cast error** — an exception cannot be decoded |
+| exception type | `json` | **static cast error** — an exception cannot be decoded |
+| exception type | `text` | **static cast error** unless it has its own `Parse` |
+| a type that is not `Decodable`, with its own `Parse` | `text` | fallible — [parsed](#casting-text) |
 | `Agent` | `text` | fallible — a JSON object, an `Agent` member constructor call, or shorthand; no verbatim command fallback |
 | `Agent` | `json` | fallible — validates a tagged `Agent` member object |
 | a type parameter, or a type mentioning one, as source or target | any that types for the parameters could make valid | as the same cast written with the actual types; `CastError` where that one is a static error — see [Casts of generic types](generics.md#casts-of-generic-types) |
@@ -1218,8 +1265,8 @@ program def main() -> unit =
   print(show(waits))  # ["5s", "90s"]
 ```
 
-Casts, including casts from `json`, and agent and `exec` output use no `Parse`
-instance for nested values.
+Casts from `json`, and agent and `exec` output, use no `Parse` instance for
+nested values.
 
 **Round trip.** For every type `T` with `Parse` and every value `t`,
 `parse::[T](show(t)) == t` at the default origin, `Program`; for a type without

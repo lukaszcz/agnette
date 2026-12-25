@@ -51,9 +51,9 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from enum import Enum
+from enum import Enum, auto
 from functools import partial
-from typing import Literal, Protocol, assert_never, cast
+from typing import Final, Literal, Protocol, assert_never, cast
 from weakref import proxy
 
 from agnette.agl.attributes import CASES_ATTRIBUTE
@@ -100,6 +100,7 @@ from agnette.agl.semantics.evidence import (
     HostEvidenceTerms,
     ImpliedEv,
     ReadingRequest,
+    Request,
     TermRequest,
     TraitRequest,
     UnboundedComponent,
@@ -640,17 +641,30 @@ def _parse_constraint_hint(failed: TraitType, missing: Sequence[tuple[BuiltinTra
 
 
 class _GoalSite(Enum):
-    """Where a user trait's goal arises; the value is how its evidence is given by hand there.
+    """Where a user trait's goal arises.
 
-    Nothing is given by hand at ``RENDER``, a rendering, or at ``READING``, which marks no
-    goal to solve: the type a ``Parse`` value made there reads.
+    ``CAST`` is a cast and ``RENDER`` a rendering. ``READING`` marks no goal to solve: the
+    type a ``Parse`` value made there reads.
     """
 
-    CALL = "pass it with '::{…}'"
-    HOLE = "replace '_' with an explicit entry"
-    INSTANCE = "write the instance as an 'instance def' and pass it with '::{…}'"
-    RENDER = ""
-    READING = "no evidence is given by hand"
+    CALL = auto()
+    HOLE = auto()
+    INSTANCE = auto()
+    CAST = auto()
+    RENDER = auto()
+    READING = auto()
+
+    @property
+    def repair(self) -> str | None:
+        """How the goal's evidence is given by hand here, ``None`` where it cannot be."""
+        return _HAND_EVIDENCE.get(self)
+
+
+_HAND_EVIDENCE: Final = {
+    _GoalSite.CALL: "pass it with '::{…}'",
+    _GoalSite.HOLE: "replace '_' with an explicit entry",
+    _GoalSite.INSTANCE: "write the instance as an 'instance def' and pass it with '::{…}'",
+}
 
 
 def _goal_failure_message(
@@ -684,7 +698,8 @@ def _goal_failure_message(
     kind = table.builtin_trait_kind(failed)
     if kind is not None and not kind.accepts_instances:
         return f"{needs}, {_builtin_goal_detail(failed, failure, table, givens)}"
-    repair = site.value
+    repair = site.repair
+    also = f"; {repair}" if repair else ""
     if failure is GoalFailure.AMBIGUOUS:
         constraints = ", ".join(f"'{trait!r}'" for trait in unsolved.constraints)
         if unsolved.candidates:
@@ -692,10 +707,10 @@ def _goal_failure_message(
             matching = f"instances match: {names}"
             if constraints:
                 matching = f"instances and constraints match: {names}, {constraints}"
-            return f"{needs}, which is ambiguous: several {matching}; {repair}."
+            return f"{needs}, which is ambiguous: several {matching}{also}."
         if len(set(unsolved.constraints)) > 1:
             return f"{needs}, which is ambiguous: several constraints match: {constraints}."
-        return f"{needs}, which the givens provide along several supertrait paths; {repair}."
+        return f"{needs}, which the givens provide along several supertrait paths{also}."
     detail = f"but no instance matches '{failed!r}'"
     missing: tuple[tuple[BuiltinTrait, str], ...] = ()
     # ``Parse`` is derived from ``Decodable``, so what keeps the type from that says more.
@@ -715,8 +730,9 @@ def _goal_failure_message(
         )
         if missing:
             hint = _parse_constraint_hint(failed, missing)
-        return f"{needs}, {detail}. {hint}, or {repair}.{widening}"
-    return f"{needs}, {detail}; {repair}.{widening}"
+        alternative = f", or {repair}" if repair else ""
+        return f"{needs}, {detail}. {hint}{alternative}.{widening}"
+    return f"{needs}, {detail}{also}.{widening}"
 
 
 def _enum_widening_hint(
@@ -2455,7 +2471,7 @@ class _Checker:
         if isinstance(result, Solved):
             self._unreadable[node_id] = partial(
                 self._unmet_error,
-                subject="the parameter",
+                subject="The parameter",
                 givens=NO_GIVENS,
                 site=_GoalSite.INSTANCE,
                 callee=None,
@@ -2463,7 +2479,9 @@ class _Checker:
                 span=span,
             )
             request = TraitRequest(goal, result)
-            if result.instance is not None or self._reads_by_parts(node_id, request):
+            if result.instance is not None or self._reads_by_parts(
+                request, NO_GIVENS, self._unreadable[node_id]
+            ):
                 return HostRequest(request, wraps)
         if not isinstance(typ, TextType):
             # Only a type's own ``parse`` reads it without a finite schema.
@@ -2473,7 +2491,7 @@ class _Checker:
                 _goal_failure_message(
                     goal,
                     result,
-                    "the parameter",
+                    "The parameter",
                     table,
                     NO_GIVENS,
                     site=_GoalSite.INSTANCE,
@@ -2494,19 +2512,36 @@ class _Checker:
             )
         return None
 
-    def _reads_by_parts(self, node_id: int, request: TraitRequest) -> bool:
-        """Whether the derived reading that *request* asks for, at *node_id*, is one the host
-        must be given (:func:`reads_by_parts`).
+    def _reads_by_parts(
+        self,
+        request: TraitRequest,
+        givens: Givens,
+        unreadable: Callable[[Unreadable], AglTypeError],
+    ) -> bool:
+        """Whether the reading that *request* asks for under *givens* is one that must be
+        passed to whoever reads (:func:`reads_by_parts`).
 
-        Raises where it is impossible.
+        Raises *unreadable*'s error where it is impossible.
+        """
+        term = self._trial_evidence(request, givens)
+        if isinstance(term, UnboundedShow):
+            return True  # An instance's: building the evidence reports it.
+        if isinstance(term, Unreadable):
+            raise unreadable(term)
+        return reads_by_parts(term)
+
+    def _trial_evidence(
+        self, request: Request, givens: Givens
+    ) -> EvidenceTerm | Unreadable | UnboundedShow:
+        """Return the evidence that *request* asks for under *givens*, hidden entries left out,
+        or why there is none: a component that cannot be read, or a ``Show`` with no finite plan.
         """
         try:
-            term = EvidenceBuilder(self._env.type_table, {}).build(request, NO_GIVENS)
+            return EvidenceBuilder(self._env.type_table, {}).build(request, givens)
         except UnreadableType as error:
-            raise self._unreadable[node_id](error.component) from error
-        except UnboundedShow:
-            return True  # An instance's: building the parameter's evidence reports it.
-        return reads_by_parts(term)
+            return error.component
+        except UnboundedShow as error:
+            return error
 
     def _host_complete_request(self, typ: Type) -> HostRequest:
         """Return what the host completes a *typ* with."""
@@ -3139,6 +3174,7 @@ class _Checker:
         subject: str,
         provenance: frozenset[int] = frozenset(),
         record: bool = True,
+        site: _GoalSite = _GoalSite.CALL,
     ) -> None:
         """Require *kind* of each of *types* at one builtin-operation site.
 
@@ -3151,6 +3187,7 @@ class _Checker:
             subject=subject,
             provenance=provenance,
             record=record,
+            site=site,
         )
 
     def _require_show(
@@ -4142,21 +4179,32 @@ class _Checker:
         )
         table = self._env.type_table
         kind = as_cast_classification(source_type, target_type, table)
+        if kind is CastKind.STATIC_ERROR and self._has_own_parse(source_type, target_type):
+            kind = CastKind.GENERIC
         if kind is CastKind.GENERIC:
-            if _reads_generically(source_type, target_type):
-                # Only for its diagnostic: the terms take each parameter's evidence.
+            # First, as it reports why ``parse`` fails, where that says more.
+            self._record_generic_cast_evidence(node, source_type, target_type)
+            if _reads_generically(source_type, target_type) and not self._reads_by_parse(
+                source_type, target_type
+            ):
+                # Only for its diagnostic: the terms take each parameter's evidence. A bare
+                # type parameter read from ``text`` needs no more than to be parsed.
+                parsed = isinstance(source_type, TextType) and isinstance(target_type, TypeVarType)
                 self._require_builtin_trait(
-                    BuiltinTrait.DECODABLE,
+                    BuiltinTrait.PARSE if parsed else BuiltinTrait.DECODABLE,
                     (target_type,),
                     node_id=node.node_id,
                     span=node.span,
                     subject="A cast",
                     record=False,
+                    site=_GoalSite.CAST,
                 )
-            self._record_generic_cast_evidence(node, source_type, target_type)
-        else:
+        parses = self._require_cast_parse(node, source_type, target_type, kind)
+        if parses:
+            kind = CastKind.FALLIBLE
+        elif kind is not CastKind.GENERIC:
             self._reject_conversion(source_type, target_type, kind, node.span, exprs=(node.expr,))
-        if kind == CastKind.FALLIBLE and decode_source_of(source_type) is not None:
+        if not parses and kind == CastKind.FALLIBLE and decode_source_of(source_type) is not None:
             self._require_builtin_trait(
                 BuiltinTrait.DECODABLE,
                 (target_type,),
@@ -4164,7 +4212,9 @@ class _Checker:
                 span=node.span,
                 subject="A cast",
             )
-        self._record_cast_spec(node.node_id, CastSpec(target_type=target_type, kind=kind))
+        self._record_cast_spec(
+            node.node_id, CastSpec(target_type=target_type, kind=kind, parses=parses)
+        )
         renders_source = kind is CastKind.TOTAL_RENDER or (
             not node.test_only
             and (
@@ -4184,8 +4234,54 @@ class _Checker:
             return target_type
         return self._env.type_table.option_handle(target_type)
 
+    def _has_own_parse(self, source: Type, target: Type) -> bool:
+        """Whether ``source as target``, mentioning type variables, may read ``text`` by a
+        ``parse`` the target has of its own: by an instance or a constraint, not derived.
+
+        A bare type variable may be ``text``. A closed target of a ``text`` source is none of
+        these: it is read statically.
+        """
+        if not (
+            isinstance(source, TypeVarType)
+            or (isinstance(source, TextType) and free_type_vars(target))
+        ):
+            return False
+        solved = self._solve_parse(target)[1]
+        return isinstance(solved, Solved) and (
+            solved.instance is not None or solved.given is not None
+        )
+
+    def _reads_by_parse(self, source: Type, target: Type) -> bool:
+        """Whether the generic cast of *source* into *target* needs no ``Decodable`` target.
+
+        It reads by the target's ``Parse`` under the current givens, from a ``text`` source, or
+        from a bare type variable, which may be ``text``, where no types for the variables of
+        *target* make it ``Decodable``.
+        """
+        if not isinstance(source, TextType):
+            if not isinstance(source, TypeVarType):
+                return False
+            # ``text`` stands for every data type: it is ``Hashable``, so it fills any ``dict`` key.
+            table = self._env.type_table
+            data = substitute(target, dict.fromkeys(free_type_vars(target), TextType()))
+            goal = table.builtin_trait(BuiltinTrait.DECODABLE, (data,))
+            if isinstance(solve_goal(goal, table, NO_GIVENS), Solved):
+                return False
+        goal, solved, givens = self._solve_parse(target)
+        return isinstance(solved, Solved) and not isinstance(
+            self._trial_evidence(TraitRequest(goal, solved), givens), Unreadable
+        )
+
+    def _solve_parse(self, target: Type) -> tuple[TraitType, Solved | Unsolved, Givens]:
+        """Solve the ``Parse`` goal of *target* under the current givens."""
+        table = self._env.type_table
+        goal = table.builtin_trait(BuiltinTrait.PARSE, (target,))
+        givens = self._zonk_givens(self._current_givens)
+        return goal, solve_goal(goal, table, givens), givens
+
     def _record_generic_cast_evidence(self, node: Cast, source: Type, target: Type) -> None:
-        """Record a generic cast's evidence: the source's ``Show``, then both types' terms.
+        """Record a generic cast's evidence: the source's ``Show``, both types' terms, and
+        the target's ``Parse`` if the source may be ``text`` and it has one.
 
         ``Show`` converts to ``text`` and renders the value of a failed cast.
         """
@@ -4197,6 +4293,57 @@ class _Checker:
             self._record_goal_site(
                 node.node_id, slot, Recorded(TermRequest(typ), givens, self._need_node)
             )
+        if not isinstance(source, (TextType, TypeVarType)):
+            return
+        goal, solved, givens = self._solve_parse(target)
+        component: Unreadable | None = None
+        if isinstance(solved, Solved):
+            term = self._trial_evidence(TraitRequest(goal, solved), givens)
+            if not isinstance(term, Unreadable):
+                self._solve_goal(
+                    _SlottedGoal(goal, 3, site=_GoalSite.CAST),
+                    givens,
+                    node.node_id,
+                    node.span,
+                    "A cast",
+                    frozenset(),
+                )
+                return
+            component = term
+        # A closed target without one fails the cast if the source is ``text`` when it runs.
+        if not free_type_vars(target):
+            return
+        # One mentioning type variables is reported here: for a ``text`` source, whatever an
+        # instance or the givens say of it. Otherwise the cast's requirement reports a target
+        # that is not ``Decodable``.
+        explained = component is not None or (
+            isinstance(solved, Unsolved)
+            and (bool(solved.via) or solved.failure is GoalFailure.AMBIGUOUS)
+        )
+        table = self._env.type_table
+        data = table.builtin_trait(BuiltinTrait.DECODABLE, (target,))
+        if not (isinstance(source, TextType) and explained) and isinstance(
+            solve_goal(data, table, givens), Unsolved
+        ):
+            return
+        if component is not None:
+            raise self._unmet_error(
+                component,
+                subject="A cast",
+                givens=givens,
+                site=_GoalSite.CAST,
+                callee=None,
+                node_id=node.node_id,
+                span=node.span,
+            )
+        self._solve_goal(
+            _SlottedGoal(goal, 3, site=_GoalSite.CAST),
+            givens,
+            node.node_id,
+            node.span,
+            "A cast",
+            frozenset(),
+        )
 
     def _reject_conversion(
         self,
@@ -4222,6 +4369,47 @@ class _Checker:
                 span=span,
             )
             raise self._frame_inferred_return_error(error, exprs=exprs) from error
+
+    def _require_cast_parse(
+        self, node: Cast, source_type: Type, target_type: Type, kind: CastKind
+    ) -> bool:
+        """Whether the cast of *kind* reads by ``Parse``; if so, require its evidence.
+
+        It reads by ``Parse`` where a ``text`` source does not convert by itself into a closed
+        target that has its own ``parse`` or holds a value read by one. Other casts decode by
+        structure. Raises where an instance matches and cannot be applied.
+        """
+        if not isinstance(source_type, TextType) or free_type_vars(target_type):
+            return False
+        if kind not in (CastKind.FALLIBLE, CastKind.STATIC_ERROR):
+            return False
+        goal, solved, givens = self._solve_parse(target_type)
+        if isinstance(solved, Solved):
+            unmet = partial(
+                self._unmet_error,
+                subject="A cast",
+                givens=givens,
+                site=_GoalSite.CAST,
+                callee=None,
+                node_id=node.node_id,
+                span=node.span,
+            )
+            # A derived reading makes no cast valid, and is ``Decodable``'s where it is plain.
+            if not self._reads_by_parts(TraitRequest(goal, solved), givens, unmet):
+                return False
+        elif not (solved.via or solved.failure is GoalFailure.AMBIGUOUS):
+            # An instance that fails, or several that match, is no reason to decode: the goal
+            # reports it.
+            return False
+        self._solve_goal(
+            _SlottedGoal(goal, 0, site=_GoalSite.CAST),
+            givens,
+            node.node_id,
+            node.span,
+            "A cast",
+            frozenset(),
+        )
+        return True
 
     # --- Call dispatch ---
 
@@ -8631,7 +8819,7 @@ class _Checker:
                 raise AglTypeError(_unbounded_show_message(error), span=spans[0]) from occurrence
             report = self._unreadable.get(node_id) or partial(
                 self._unmet_error,
-                subject="the value",
+                subject="The value",
                 givens=NO_GIVENS,
                 site=_GoalSite.CALL,
                 callee=None,

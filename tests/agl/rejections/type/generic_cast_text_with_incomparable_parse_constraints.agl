@@ -1,0 +1,17 @@
+# Each constraint expands a different half of the pair, so neither needs less expansion.
+type Name = text
+
+record Pair[X, Y]
+  first: X
+  second: Y
+
+trait Tagged[A] extends Parse[A]
+  def tag(x: A) -> text
+
+def read[U]{
+  Decodable[U], Tagged[Pair[Pair[Name, text], U]], Tagged[Pair[Pair[text, Name], U]]
+}(source: text) -> Pair[Pair[Name, Name], U] =
+  source as Pair[Pair[Name, Name], U]
+
+program def main() -> unit =
+  ()

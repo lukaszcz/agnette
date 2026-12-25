@@ -1,0 +1,56 @@
+# Where a value converts to the target by itself, `as` does just that, as `let` does.
+import std/git
+import std/time
+
+type issue = text
+type cents = int
+
+enum Answer
+  | Yes
+  | No
+
+def shown(label: text, value: json) -> unit = print("%{label}: %{value}")
+
+program def main() -> unit =
+  let ticket = "#12" as issue
+  let kept: issue = "#12"
+  print(ticket == kept)
+  let home = "~/x" as path
+  print(home)
+  print(home as text)
+  let timeout = 1800 as duration
+  let same: duration = 1800
+  print(timeout == same)
+  print(timeout as text)
+  shown("42", "42" as json)
+  let embedded: json = "42"
+  shown("same", embedded)
+  print(("42" as json) == embedded)
+  # `parse` always reads, where `as` converts.
+  shown("parsed", parse::[json]("42"))
+  # Equal once aliases are expanded: the value unchanged, in containers too.
+  let file: path = "main"
+  let ref = file as git::ref
+  print(ref)
+  let files: array[path] = [file]
+  print(files as array[git::ref])
+  # Widening between unrelated aliases.
+  let price: cents = 250
+  print(price as duration)
+  # Reading and failing to read.
+  print("1800" as duration)
+  print(("soon" as? duration) == None)
+  try
+    let missed = "soon" as duration
+    print(missed)
+  catch CastError as error =>
+    print("%{error.source-type} %{error.target-type} %{error.raw}")
+  # Widenings, as `let` does them.
+  let ratio: decimal = 2
+  print(2 as decimal == ratio)
+  let answer: Answer = Answer::Yes
+  print(Answer::Yes as Answer == answer)
+  # Decoding from `json`, encoding to it, and narrowing are unaffected.
+  print(parse::[json]("\"#12\"") as issue)
+  print(price as json)
+  print((2.0 as int) + 1)

@@ -1175,7 +1175,7 @@ class IrParse:
     """Read the ``text`` *value* with the ``Parse`` trait value *evidence*.
 
     *origin* evaluates to the ``ParseOrigin`` saying where the text was written; ``None`` is
-    ``Program``. A failure is handled as *failure_mode* says.
+    ``Program``. A failure is handled as *failure_mode* says, naming the source *source_label*.
     """
 
     location: Location
@@ -1183,6 +1183,7 @@ class IrParse:
     evidence: "IrExpr"
     origin: "IrExpr | None"
     failure_mode: ConversionFailureMode
+    source_label: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -1337,8 +1338,10 @@ class IrGenericCast:
     and converts as ``ir.cast_plans.cast_plan`` of the two chooses, which is what the cast
     written with those types does. ``show``, evaluated only when needed, is the
     source type's ``Show`` evidence: it converts a value to ``text`` and renders the value of
-    a failed cast. ``failure_mode``
-    is as for ``IrConvert``.
+    a failed cast. ``parse``, evaluated to read ``text``, is the target type's ``Parse``
+    evidence, ``None`` where it is not known to have one. A reading needs a ``parse`` of the
+    evidence's own, or a ``PARSE`` plan into a decodable target. ``failure_mode`` is as for
+    ``IrConvert``.
     """
 
     location: Location
@@ -1347,6 +1350,7 @@ class IrGenericCast:
     target: "IrExpr"
     show: "IrExpr"
     failure_mode: ConversionFailureMode
+    parse: "IrExpr | None" = None
 
 
 @dataclass(frozen=True, slots=True)

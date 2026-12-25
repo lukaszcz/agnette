@@ -1,0 +1,5 @@
+# Reading `text` into a type parameter needs that it can be parsed.
+def read[T](s: text) -> T = s as T
+
+program def main() -> unit =
+  ()

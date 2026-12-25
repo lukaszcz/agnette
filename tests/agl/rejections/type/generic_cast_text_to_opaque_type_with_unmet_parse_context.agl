@@ -1,0 +1,16 @@
+# The cast asks for what `parse` asks for, not for `Decodable`.
+trait Marker[A]
+  def mark(self) -> int
+
+record Fn[T]
+  f: int -> T
+
+instance[T]{Marker[T], Parse[T]} Parse[Fn[T]]
+  def parse(source, origin) =
+    let v = parse::[T](source)
+    Fn(f = fn(n) => v)
+
+def read[T]{Parse[T]}(s: text) -> Fn[T] = s as Fn[T]
+
+program def main() -> unit =
+  ()

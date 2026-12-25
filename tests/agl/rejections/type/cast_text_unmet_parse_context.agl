@@ -1,0 +1,9 @@
+# A matching instance whose context does not hold is not replaced by the derived reading.
+record Box[T]
+  value: T
+
+instance[T]{Parse[T]} Parse[Box[T]]
+  def parse(source, origin) = Box(value = parse::[T](source))
+
+program def main() -> unit =
+  let box = "x" as Box[array[int -> int]]

@@ -1,0 +1,18 @@
+# Each constraint expands a different half of the pair, so neither needs less expansion: the
+# cast is ambiguous and not read by the derived way.
+type Name = text
+
+record Pair[X, Y]
+  first: X
+  second: Y
+
+trait Tagged[A, B] extends Parse[A]
+  def tag(x: B) -> text
+
+def read[T]{Tagged[Pair[Name, text], T], Tagged[Pair[text, Name], T]}(
+  source: text, tag: T
+) -> Pair[Name, Name] =
+  source as Pair[Name, Name]
+
+program def main() -> unit =
+  print("unreachable")

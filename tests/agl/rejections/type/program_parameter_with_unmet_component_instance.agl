@@ -1,0 +1,12 @@
+# A parameter is read by `Parse`: an instance that cannot apply to a component is reported.
+trait Marker[A]
+  def mark(self) -> int
+
+record Wrapped[T]
+  value: T
+
+instance[T]{Marker[T]} Parse[Wrapped[T]]
+  def parse(source, origin) = raise Abort(message = "unmarked")
+
+program def main(all: array[Wrapped[int]]) -> unit =
+  ()

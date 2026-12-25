@@ -1,0 +1,21 @@
+# A type with no data form is cast from `text` by its own `parse`.
+@opaque
+record Pattern
+  source: text
+
+extern def compile(source: text) -> Pattern
+
+instance Parse[Pattern]
+  def parse(source, origin) = compile(source)
+
+program def main() -> unit =
+  print(("a+" as Pattern).source)
+  case "nonsense" as? Pattern of
+    | Some(_) => print("some")
+    | None => print("none")
+  try
+    let missed = "nonsense" as Pattern
+    print(missed.source)
+  catch CastError as error =>
+    print(error.message)
+    print("%{error.source-type} %{error.target-type} %{error.raw}")

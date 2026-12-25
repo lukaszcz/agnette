@@ -1,0 +1,14 @@
+# The actual types could not repair a `Parse` instance that does not apply here.
+trait Marker[A]
+  def mark(self) -> int
+
+record Wrapped[T]
+  value: T
+
+instance[T]{Marker[T], Parse[T]} Parse[Wrapped[T]]
+  def parse(source, origin) = Wrapped(value = parse::[T](source))
+
+def read[T]{Decodable[T]}(s: text) -> Option[Wrapped[T]] = s as? Wrapped[T]
+
+program def main() -> unit =
+  ()

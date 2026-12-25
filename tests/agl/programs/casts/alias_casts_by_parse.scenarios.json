@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "alias_casts_read_with_the_aliases_instances",
+      "expect": {
+        "stdout": "issue #12\nissue PROJ-12\n#5\nissue #5\nissue #5\n5.5C\nOption::Some(value = \"6C\") Option::None\n5.5C\ntrue\nCannot cast 'temperature' to 'int': expected integer, got 5.5\ntemperature int 5.5C\n()\ntrue\nnone\n"
+      }
+    }
+  ]
+}

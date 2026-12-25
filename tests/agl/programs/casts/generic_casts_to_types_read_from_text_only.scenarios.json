@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_casts_of_text_accept_what_parse_does",
+      "expect": {
+        "stdout": "read\nread\ntrue\ntrue\nnone\nBox(value = 3)\n3\ntrue\ntrue\nread\nnone\nread\nnone\nread\nread\nread\nread\nnone\nnone\nread\nnone\nCannot cast 'text' to 'unit': there is no such cast\n"
+      }
+    }
+  ]
+}

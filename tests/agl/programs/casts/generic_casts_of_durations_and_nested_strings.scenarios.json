@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "generic_casts_of_durations_and_nested_strings_match_the_concrete_ones",
+      "expect": {
+        "stdout": "parsed: true Option::Some(\n  value = 1800\n)\nconverted: true Option::Some(\n  value = 7200\n)\nclosed: true Option::Some(\n  value = 5400\n)\nalias: true Option::Some(\n  value = 45\n)\nunread: true Option::None\nint: true Option::Some(\n  value = 1800\n)\nkept: true Option::Some(\n  value = 90\n)\nshown: true 90\ndurations: true Option::Some(\n  value = [\n    1800,\n    5\n  ]\n)\nsource: true Option::Some(\n  value = [\n    3600\n  ]\n)\nquoted-int: true Option::None\nquoted-source: true Option::None\nquoted-bool: true Option::None\nquoted-record: true Option::None\n"
+      }
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+# A cast from `text` that is no conversion reads by the target's `parse`; one that is a
+# conversion does just that, and `as` to `text` shows.
+import std/errors::BlockedEffectError
+import std/value::ParseOrigin
+
+record Span
+  seconds: int
+
+instance Show[Span]
+  def show(self) = "%{self.seconds / 60 as int}m"
+
+instance Parse[Span]
+  def parse(source, origin) =
+    let count = parse::[int](source.replace("m", ""))
+    Span(seconds = count * 60)
+
+enum Level
+  | Low
+  | High
+
+instance Show[Level]
+  def show(self) =
+    case self of
+      | Level::Low => "-"
+      | Level::High => "+"
+
+instance Parse[Level]
+  def parse(source, origin) =
+    case source of
+      | "-" => Low
+      | "+" => High
+      | _ => raise Abort(message = "no sign")
+
+# An exception is never read from text, unless it has its own `parse`.
+exception Failure extends Exception
+
+instance Parse[Failure]
+  def parse(source, origin) = Failure(message = source)
+
+record Guarded
+  name: text
+
+instance Parse[Guarded]
+  def parse(source, origin) = raise BlockedEffectError(message = "no agent")
+
+# Rendered text is quoted, so its `Show` alone makes a cast read it through `parse`.
+record Name
+  value: text
+
+instance Show[Name]
+  def show(self) = self.value
+
+record Plan
+  name: text
+  limit: Span
+
+type cents = int
+
+type note = text
+
+# A cast reads text written in the program, nested values included.
+record Source
+  at: text
+
+instance Parse[Source]
+  def parse(source, origin) =
+    case origin of
+      | ParseOrigin::Program => Source(at = "program")
+      | _ => Source(at = "elsewhere")
+
+def read-span(source: text) -> Span = source as Span
+
+def check[T](label: text, result: Option[T]) -> unit =
+  case result of
+    | Some(value) => print("%{label}: %{value}")
+    | None => print("%{label}: none")
+
+def explain(source: text) -> unit =
+  try
+    let span = source as Span
+    print(span)
+  catch CastError as error =>
+    print(error.message)
+    print("%{error.source-type} %{error.target-type} %{error.raw}")
+
+program def main() -> unit =
+  # The type's own `parse`, and the derived reading of a `Decodable` type.
+  print(("30m" as Span).seconds)
+  print(("Span(seconds = 5)" as Span).seconds)
+  print(read-span("2m").seconds)
+  check("as?", "3m" as? Span)
+  check("as? failed", "soon" as? Span)
+  explain("soon")
+  # A failure names the cast's source.
+  try
+    print(("q" as note) as Span)
+  catch CastError as error =>
+    print(error.message)
+    print("%{error.source-type} %{error.target-type}")
+  print(("x" as Source).at)
+  print("[\"x\"]" as array[Source])
+  print(("+" as Level) == Level::High)
+  print(("Low" as Level) == Level::Low)
+  print(("boom" as Failure).message)
+  # Components read by their own `parse`, dict keys included.
+  print("[\"1m\", \"2m\"]" as array[Span])
+  print("{\"+\": \"1m\"}" as dict[Level, Span])
+  check("option", "Some(value = \"1m\")" as? Option[Span])
+  print("Plan(name = \"a\", limit = \"4m\")" as Plan)
+  print("[\"Name(value = \\\"a\\\")\"]" as array[Name])
+  # A refused effect is no failed reading.
+  try
+    check("guarded", "x" as? Guarded)
+  catch BlockedEffectError as error =>
+    print("blocked: %{error.message}")
+  # `as` to `text` shows, and reading that gives the value back.
+  let span = Span(seconds = 180)
+  print(span as text)
+  print((span as text) as Span == span)
+  let level = Level::High
+  print((level as text) as Level == level)
+  let spans = [span, Span(seconds = 60)]
+  print(spans as text)
+  print((spans as text) as array[Span] == spans)
+  let keyed: dict[Level, Span] = {Level::Low: span}
+  print((keyed as text) as dict[Level, Span] == keyed)
+  let plan = Plan(name = "b", limit = span)
+  print((plan as text) as Plan == plan)
+  let some: Option[Span] = Some(span)
+  print((some as text) as Option[Span] == some)
+  print((12 as text) as int == 12)
+  print(([1.5] as text) as array[decimal] == [1.5])
+  # `json` is what `text` converts to by itself.
+  let data = parse::[json]("[1]")
+  print((data as text) as json == data)
+  print(parse::[json](data as text) == data)

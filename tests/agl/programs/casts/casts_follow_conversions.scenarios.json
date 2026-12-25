@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "conversions_take_precedence_over_showing_and_parsing",
+      "expect": {
+        "stdout": "true\n~/x\n~/x\ntrue\n1800\n42: \"42\"\nsame: \"42\"\ntrue\nparsed: 42\nmain\n[\"main\"]\n250\n1800\ntrue\ntext duration soon\ntrue\ntrue\n\"#12\"\n250\n3\n"
+      }
+    }
+  ]
+}

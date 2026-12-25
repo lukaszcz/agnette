@@ -1,0 +1,13 @@
+# A type nesting itself at growing arguments would need the context of its `Parse` instance for
+# unboundedly many types, at a cast as at `parse`.
+record Box[T]
+  value: T
+
+instance[T]{Parse[T]} Parse[Box[T]]
+  def parse(source, origin) = Box(parse::[T](source))
+
+record Grow[T]
+  inner: array[Box[Grow[array[T]]]]
+
+program def main() -> unit =
+  let v = "x" as Grow[int]

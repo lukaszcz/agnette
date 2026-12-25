@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "an_opaque_record_is_cast_from_text",
+      "expect": {
+        "stdout": "a+\nnone\nCannot cast 'text' to 'Pattern': Extern 'compile' raised ValueError: not a pattern\ntext Pattern nonsense\n"
+      }
+    }
+  ]
+}

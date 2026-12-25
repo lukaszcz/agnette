@@ -1,0 +1,12 @@
+# A component whose matching instance does not apply is not read by the derived way.
+trait Marker[A]
+  def mark(self) -> int
+
+record Wrapped[T]
+  value: T
+
+instance[T]{Marker[T]} Parse[Wrapped[T]]
+  def parse(source, origin) = raise Abort(message = "unmarked")
+
+program def main() -> unit =
+  let all = "[]" as array[Wrapped[int]]

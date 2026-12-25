@@ -1,0 +1,145 @@
+# A generic cast from `text` reads by the actual target's `parse`, as the cast written with the
+# actual types does.
+import std/errors::BlockedEffectError
+
+record Span
+  seconds: int
+
+instance Show[Span]
+  def show(self) = "%{self.seconds}s"
+
+instance Parse[Span]
+  def parse(source, origin) = Span(seconds = parse::[int](source.replace("s", "")))
+
+type issue = text
+
+instance Parse[issue]
+  def parse(source, origin) = "PROJ-%{source.replace("#", "")}"
+
+type temperature = decimal
+
+instance Show[temperature]
+  def show(self) = "%{self as decimal}C"
+
+instance Parse[temperature]
+  def parse(source, origin) = parse::[decimal](source.replace("C", ""))
+
+# Read only by `Parse`, having no JSON form.
+record Matcher
+  test: int -> bool
+
+instance Parse[Matcher]
+  def parse(source, origin) =
+    let limit = parse::[int](source)
+    Matcher(test = fn(n) => n > limit)
+
+exception Failure extends Exception
+
+instance Parse[Failure]
+  def parse(source, origin) = Failure(message = source)
+
+record Guarded
+  name: text
+
+instance Parse[Guarded]
+  def parse(source, origin) = raise BlockedEffectError(message = "no agent")
+
+trait Marker[A]
+  def mark(self) -> int
+
+record Wrapped[T]
+  value: T
+
+# Its context holds for no type, so it reads none.
+instance[T]{Marker[T]} Parse[Wrapped[T]]
+  def parse(source, origin) = raise Abort(message = "unmarked")
+
+def read[T]{Parse[T]}(s: text) -> T = s as T
+def tested[T]{Parse[T]}(s: text) -> Option[T] = s as? T
+def convert[A, T]{Decodable[T], Parse[T]}(x: A) -> T = x as T
+def converted[A, T]{Decodable[T], Parse[T]}(x: A) -> Option[T] = x as? T
+def shown[T](s: T) -> text = s as text
+def twice[T]{Parse[T]}(s: text) -> T = read::[T](s)
+def read-array[T]{Decodable[T], Parse[T]}(s: text) -> Option[array[T]] = s as? array[T]
+
+# Generic sources into closed targets.
+def span[S](x: S) -> Option[Span] = x as? Span
+def spans[S](x: S) -> Option[array[Span]] = x as? array[Span]
+def matcher[S](x: S) -> Matcher = x as Matcher
+def heat[S](x: S) -> Option[temperature] = x as? temperature
+def failure[S](x: S) -> Failure = x as Failure
+def wrapped[S](x: S) -> Option[Wrapped[int]] = x as? Wrapped[int]
+def wrappeds[S](x: S) -> Option[array[Wrapped[int]]] = x as? array[Wrapped[int]]
+
+def same(label: text, generic: text, concrete: text) -> unit =
+  print("%{label}: %{generic == concrete} %{generic}")
+
+def explain[T]{Parse[T]}(s: text) -> unit =
+  try
+    let _ = read::[T](s)
+    print("no failure")
+  catch CastError as error =>
+    print(error.message)
+    print("%{error.source-type} %{error.target-type} %{error.raw}")
+
+program def main() -> unit =
+  # Only `Parse[T]` is needed to read text.
+  same("span", render(read::[Span]("3s")), render("3s" as Span))
+  same("int", render(read::[int]("42")), render("42" as int))
+  same("text", render(read::[text]("#1")), render("#1" as text))
+  same("json", render(read::[json]("42")), render("42" as json))
+  same("issue", render(read::[issue]("#2")), render("#2" as issue))
+  same("temperature", render(read::[temperature]("5C")), render("5C" as temperature))
+  same("twice", render(twice::[Span]("4s")), render("4s" as Span))
+  same("tested", render(tested::[Span]("5s")), render("5s" as? Span))
+  same("tested-bad", render(tested::[Span]("soon")), render("soon" as? Span))
+  same("matcher", render(read::[Matcher]("3").test(4)), render(("3" as Matcher).test(4)))
+  print(read::[Failure]("boom").message)
+  explain::[Span]("soon")
+  explain::[temperature]("warm")
+  # Other sources need `Decodable[T]` too, and convert as they are.
+  let t: temperature = 7.5
+  let note: issue = "#6"
+  same("text-span", render(convert::[text, Span]("1s")), render("1s" as Span))
+  same("issue-span", render(convert::[issue, Span](note.replace("#", ""))), render("6" as Span))
+  same("int-temperature", render(convert::[int, temperature](8)), render(8 as temperature))
+  same("temperature-text", render(convert::[temperature, text](t)), render(t as text))
+  same("temperature-int", render(converted::[temperature, int](t)), render(t as? int))
+  same("temperature-same", render(convert::[temperature, temperature](t)), render(t))
+  same("span-text", render(convert::[Span, text](Span(seconds = 2))),
+    render(Span(seconds = 2) as text))
+  same("json-span", render(converted::[json, Span]({"seconds": 9} as json)),
+    render(({"seconds": 9} as json) as? Span))
+  # Containers read each element with its `parse`.
+  same("array", render(read-array::[Span]("[\"1s\", \"2s\"]")),
+    render("[\"1s\", \"2s\"]" as? array[Span]))
+  same("array-bad", render(read-array::[Span]("[\"soon\"]")),
+    render("[\"soon\"]" as? array[Span]))
+  # A generic source may be `text`.
+  same("closed", render(span("3s")), render("3s" as? Span))
+  same("closed-alias", render(span(note.replace("#", ""))), render("6" as? Span))
+  same("closed-json", render(span({"seconds": 4} as json)),
+    render(({"seconds": 4} as json) as? Span))
+  same("closed-array", render(spans("[\"5s\"]")), render("[\"5s\"]" as? array[Span]))
+  same("closed-temperature", render(heat("9C")), render("9C" as? temperature))
+  same("closed-int", render(heat(9)), render(9 as? temperature))
+  # Every value is shown, a `Parse` value too.
+  print(shown(Parse::[int](parse = fn(source, origin) => 1)))
+  print(matcher("5").test(6))
+  print(failure("bang").message)
+  # What the concrete cast refuses fails.
+  print(render(wrapped("x")))
+  print(render(wrappeds("[]")))
+  try
+    let _ = matcher(5)
+    print("no failure")
+  catch CastError as error => print(error.message)
+  try
+    let _ = matcher({"test": 1} as json)
+    print("no failure")
+  catch CastError as error => print(error.message)
+  # A refused effect is no failed reading.
+  try
+    print(render(tested::[Guarded]("x")))
+  catch BlockedEffectError as error =>
+    print("blocked: %{error.message}")

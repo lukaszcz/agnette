@@ -1,0 +1,61 @@
+# Casts and aliases with their own instances: what converts by itself is not parsed.
+type issue = text
+
+instance Parse[issue]
+  def parse(source, origin) = "PROJ-%{source.replace("#", "")}"
+
+instance Show[issue]
+  def show(self) = "issue %{self as text}"
+
+type temperature = decimal
+
+instance Show[temperature]
+  def show(self) = "%{self as decimal}C"
+
+instance Parse[temperature]
+  def parse(source, origin) = parse::[decimal](source.replace("C", ""))
+
+# Neither `unit` nor a function type is read from text, unless it has its own `parse`.
+type nothing = unit
+
+instance Parse[nothing]
+  def parse(source, origin) = ()
+
+type test = int -> bool
+
+instance Parse[test]
+  def parse(source, origin) =
+    let limit = parse::[int](source)
+    fn(n) => n > limit
+
+def explain(t: temperature) -> unit =
+  try
+    let _ = t as int
+    print("no failure")
+  catch CastError as error =>
+    print(error.message)
+    print("%{error.source-type} %{error.target-type} %{error.raw}")
+
+program def main() -> unit =
+  print("#12" as issue)
+  print(parse::[issue]("#12"))
+  let note: issue = "#5"
+  print(note as text)
+  print(note)
+  try
+    let _ = note as int
+    print("no failure")
+  catch CastError as error => print("%{error.source-type} %{error.raw}")
+  let t = "5.5C" as temperature
+  print(t)
+  print("%{"6C" as? temperature} %{"warm" as? temperature}")
+  print(t as text)
+  print((t as text) as temperature == t)
+  explain(t)
+  let nil = "anything" as nothing
+  print(nil)
+  print(("3" as test)(4))
+  let none: Option[test] = "x" as? test
+  print(case none of
+    | Some(_) => "read"
+    | None => "none")
