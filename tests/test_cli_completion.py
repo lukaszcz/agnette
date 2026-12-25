@@ -1372,6 +1372,7 @@ program def main(
   @arg-pos flag: bool,
   @arg-pos maybe: Optional[Mode],
   @opt-short("m") @arg-named mode: Option[Mode] = None,
+  @arg-named label: text = "",
   @arg-named force: Option[bool] = None,
   @arg-named nested: Option[Option[bool]] = None,
   @arg-named branch: Option[Branch] = None,
@@ -1402,6 +1403,15 @@ program def main(
 """
 
 
+def _safe_completion_values(args: list[str], incomplete: str) -> list[str]:
+    from agnette.agm.cli import app
+    from agnette.agm.shell_completion import SafeZshComplete, _word_completions
+
+    shell = SafeZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
+    items, _ = _word_completions(shell, args, incomplete)
+    return [cast(str, item.value) for item in items]
+
+
 class TestDerivedValueCompletion:
     """A value completes the candidates its type derives, in every slot taking one."""
 
@@ -1418,6 +1428,20 @@ class TestDerivedValueCompletion:
 
     def test_an_attached_option_value(self, program: str) -> None:
         assert _completion_values(["exec", program], "--mode=F") == ["Fast"]
+
+    def test_file_separator_does_not_end_program_options(self, program: str) -> None:
+        assert _safe_completion_values(["exec", "--", program, "--mode"], "F") == ["Fast"]
+        assert _safe_completion_values(["exec", "--", program], "--mode=F") == ["--mode=Fast"]
+        assert _safe_completion_values(["exec", "--", program, "--label", "--", "--mode"], "F") == [
+            "Fast"
+        ]
+
+    def test_option_looking_value_is_not_pending(self, program: str) -> None:
+        assert _safe_completion_values(["exec", program, "--label", "--mode"], "") == [
+            "true",
+            "false",
+        ]
+        assert _safe_completion_values(["exec", program, "--"], "--mode=F") == []
 
     def test_an_optional_boolean(self, program: str) -> None:
         assert _completion_values(["exec", program, "--force"], "") == ["true", "false"]

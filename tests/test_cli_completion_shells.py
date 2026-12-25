@@ -203,6 +203,8 @@ def test_hostile_candidates_and_help_of_a_program_are_only_text(
     ("typed", "completed"),
     [
         ("agm exec p.agl --mode al", "agm exec p.agl --mode alp"),
+        ("agm exec -- p.agl --mode al", "agm exec -- p.agl --mode alp"),
+        ("agm exec -- p.agl --mode=al", "agm exec -- p.agl --mode=alp"),
         ("agm exec p.agl --mode=al", "agm exec p.agl --mode=alp"),
         ("agm exec p.agl --mode=", "agm exec p.agl --mode=alp"),
         ('agm exec p.agl --mode "al', 'agm exec p.agl --mode "alp'),

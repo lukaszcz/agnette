@@ -17,6 +17,7 @@ import re
 import string
 from typing import cast
 
+import click
 from click.shell_completion import split_arg_string
 from typer import _completion_shared
 from typer._click.shell_completion import (
@@ -146,20 +147,36 @@ def _word_completions(
     Items holding a character of *unusable*, or one no command line can carry, are
     dropped.
     """
+    from agnette.agm.cli_support.program_options import _option_token_ownership, option_value_map
+    from agnette.agm.completion import ExecCommand, _exec_program_command
+
     words = list(args)
     ctx = _resolve_context(shell.cli, shell.ctx_args, shell.prog_name, words)
-    pending = (
-        next(
-            (
-                param
-                for param in ctx.command.get_params(ctx)
-                if _is_incomplete_option(ctx, words, param)
-            ),
-            None,
-        )
-        if any(word.startswith("-") and word != "--" for word in words)
-        else None
-    )
+    params = ctx.command.get_params(ctx)
+    options = [param for param in params if isinstance(param, TyperOption)]
+    arity = option_value_map(cast("list[click.Option]", options))
+
+    # Remove completed option/value pairs before asking Click which option is pending.
+    def significant(tokens: list[str]) -> list[str]:
+        result: list[str] = []
+        index = 0
+        while index < len(tokens):
+            word = tokens[index]
+            _, claims_next = _option_token_ownership(word, arity)
+            if claims_next and index + 1 < len(tokens):
+                index += 2
+            else:
+                result.append(word)
+                index += 1
+        return result
+
+    words = significant(words)
+    if isinstance(ctx.command, ExecCommand):
+        tail, _ = _exec_program_command(ctx)
+        # The separator that selects FILE is not forwarded to the program.
+        if words.count("--") > significant(list(tail.tokens)).count("--"):
+            words.remove("--")
+    pending = next((param for param in params if _is_incomplete_option(ctx, words, param)), None)
     prefix = _attached_prefix(incomplete) if not pending and "--" not in words else ""
     # Short options consume the equals sign as part of their value.
     if prefix and len(prefix) == 3 and not prefix.startswith("--"):
@@ -341,7 +358,7 @@ class SafeBashComplete(BashComplete):
             if len(os.path.commonprefix(answers)) > len(prefix):
                 # Stop Readline before a partial quote, without adding a fake match.
                 marker = quote or "'"
-                answers[0] = f"{prefix}{marker}{marker}{answers[0][len(prefix):]}"
+                answers[0] = f"{prefix}{marker}{marker}{answers[0][len(prefix) :]}"
         return "\n".join(answers)
 
 
