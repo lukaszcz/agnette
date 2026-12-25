@@ -715,7 +715,7 @@ class AliasFlow:
                 # The variable itself, not its representative: its position is its own.
                 if place is None or hidden is not None:
                     return variable
-                above = self._read_chain(self._filled(place, set()), inside, at=place)
+                above = self._read_chain(self._filled(place, set()), inside | {root}, at=place)
                 return with_aliases(variable, above) if above else variable
             node, inside = solution, inside | {root}
         children = type_children(node)

@@ -797,3 +797,12 @@ def test_unannotated_lambdas_are_checked_from_left_to_right(tmp_path: Path) -> N
 def test_a_generic_function_converts_to_a_function_type_between_siblings(tmp_path: Path) -> None:
     definitions = _CONSUMERS + "def take(f: R -> Name) -> unit = ()\n"
     assert _types(tmp_path, definitions, "  take(gid)\n  let joined = p\n") == "P"
+
+
+def test_a_generic_function_taking_what_it_returns_through_an_alias_is_checked(
+    tmp_path: Path,
+) -> None:
+    definitions = _CONSUMERS + (
+        'def call[U](a: () -> U -> U, b: Id[U]) -> array[U] = raise Abort(message = "")\n'
+    )
+    assert _types(tmp_path, definitions, "  let joined = call(fn() => res, p)\n") == "array[text]"
