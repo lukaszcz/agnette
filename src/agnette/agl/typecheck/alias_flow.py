@@ -88,11 +88,12 @@ class _Place:
     # Stated by a written type or a type argument, which no sibling value decides.
     written: bool = False
     # The chain is a value's own and states nothing, as outside its trait arguments, also
-    # where the place is found exact only later.
+    # where the place is found exact only later: with ``f[U](a: Tr[U], b: Tr[U])``,
+    # ``f(wrap(names), wrap(texts))`` joins an ``array[Name]`` and an ``array[text]``.
     known: bool = False
     # An aliased result of a written function type, which the functions given for it take
-    # too: in ``tagged[A](x: A, f: A -> Tag[A]) = f(x)``, ``tagged(r, gid)`` is ``gid``
-    # applied to a ``Tag``.
+    # too: in ``tagged[A](x: A, f: A -> Tag[A]) = f(x)``,
+    # ``tagged(r, if true => gid | else => gid)`` applies ``gid`` to a ``Tag``.
     returns: bool = False
     children: dict[int, _Place] = field(default_factory=dict)
     out: list[_Edge] = field(default_factory=list)
@@ -312,7 +313,7 @@ class AliasFlow:
                     b, a, constraint, pin=pin, exact=inner, fill=fill, takes=True, offer=offer
                 )
             if any(params) and b.aliases and contains_inference_var(a):
-                # As for a place that ``returns``.
+                # As for a place that ``returns``: ``tagged(r, gid)``.
                 taken = tuple(
                     self._place(variable)
                     for (part, _), param in zip(pairs, params)
@@ -407,7 +408,12 @@ class AliasFlow:
         return place
 
     def _take(self, variable: InferenceVarType) -> None:
-        """Mark the place of *variable* as what a function value takes."""
+        """Mark the place of *variable* as what a function value takes.
+
+        What is asked of it then decides it: with ``def fp(x: P) -> P``, the ``A`` of
+        ``compose[A, B, C](f: A -> B, g: B -> C) -> A -> C`` is ``P`` in
+        ``compose(res, fp)``.
+        """
         self._place(variable).param = True
         self._forget_values()
 
@@ -775,7 +781,11 @@ class AliasFlow:
         )
 
     def settle(self) -> None:
-        """Solve unknown alias arguments and check the flows into what is now valued."""
+        """Solve unknown alias arguments and check the flows into what is now valued.
+
+        Each round values the whole graph before adding any of the equations it left open,
+        so the equations do not depend on the order of the constraints.
+        """
         while True:
             self._forget_values()
             self._open = []

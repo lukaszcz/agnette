@@ -970,7 +970,7 @@ class _FramedCandidateEvidenceError(AglTypeError):
 class _InferenceConstraintError(AglTypeError):
     """A checked constraint failure with its participating solver origins.
 
-    *expected* and *got* are the constrained types as known before the failed constraint.
+    *expected* and *got* are the constrained types as solved when the constraint failed.
     """
 
     def __init__(
