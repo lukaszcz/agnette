@@ -1340,11 +1340,13 @@ header or a `do\=' with its bound.  An unfinished `if\=', `case\=', `for\=' or
       (string-match-p "\\_<do[ \t]*\\[.*\\][ \t]*\\'"
                       (buffer-substring-no-properties
                        (line-beginning-position) (agl--line-code-end)))
-      (let ((code (agl--header-statement-code start)))
-        (and code
-             (not (string-match-p
-                   (concat "\\`" (regexp-opt '("for" "while" "if" "case")) "\\_>") code))
-             (agl--block-header-p code)))))
+      (and (not (save-excursion
+                  (goto-char start)
+                  (agl--goto-code-start)
+                  (looking-at-p
+                   (concat (regexp-opt '("for" "while" "if" "case")) "\\_>"))))
+           (let ((code (agl--header-statement-code start)))
+             (and code (agl--block-header-p code))))))
 
 (defun agl--opens-block-p ()
   "Return non-nil if the current line opens a nested block.

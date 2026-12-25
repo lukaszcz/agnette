@@ -61,6 +61,22 @@ level under a deeper body."
   (should (= (agl-ind--indent-of "  let a = not not to\na\n" 2) 4))
   (should (= (agl-ind--indent-of "  print not to\na\n" 2) 4)))
 
+(ert-deftest agl-ind-unfinished-headers-do-not-rebuild-header ()
+  (dolist (keyword '("while" "for" "if" "case"))
+    (with-temp-buffer
+      (agl-mode)
+      (insert keyword " condition\n" (make-string 200 ?x) "\n")
+      (goto-char (point-max))
+      (forward-line -1)
+      (let ((calls 0)
+            (original (symbol-function 'agl--header-code)))
+        (cl-letf (((symbol-function 'agl--header-code)
+                   (lambda (start) (setq calls (1+ calls)) (funcall original start))))
+          (should-not (agl--opens-suite-p (point-min)))
+          (should (= calls 0))))))
+  (should (= (agl-ind--indent-of "def f()\nx\n" 2) 2))
+  (should (= (agl-ind--indent-of "while condition do\nx\n" 2) 2)))
+
 ;; --- Block opening ---
 
 (ert-deftest agl-ind-body-after-def-is-indented ()
