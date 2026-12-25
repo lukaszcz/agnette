@@ -54,6 +54,11 @@ level under a deeper body."
               (t (call-interactively #'self-insert-command)))))
     (buffer-substring-no-properties (point-min) (point-max))))
 
+(ert-deftest agl-ind-wrapped-inline-for-does-not-open-suite ()
+  (should (= (agl-ind--indent-of
+              "def f() =\n  for x in\n    [1, 2] do print(x) done\n  print(3)\n" 4)
+             2)))
+
 (ert-deftest agl-ind-prefix-not-before-word-operand ()
   (dolist (word '("to" "and" "or" "in" "with"))
     (let ((text (format "def f(%s: bool) =\n  let a = not %s\na\n" word word)))

@@ -1313,6 +1313,7 @@ enum whose members are written inline own nothing that follows them."
          (or (= end (length code))
              (memq (aref code end) agl--ident-stop-char-list)))
        (not (string-match-p "=[ \t]*[^ \t]" code))
+       (not (string-match-p "\\`\\(?:for\\|while\\)\\_>.*\\_<do\\_>.+\\_<done\\_>[ \t]*\\'" code))
        (not (string-match-p agl--modifier-only-re code))
        (not (string-match-p agl--body-less-declaration-re code))
        (or (not (string-match-p agl--type-declaration-re code))
