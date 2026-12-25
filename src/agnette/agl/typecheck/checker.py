@@ -177,6 +177,7 @@ from agnette.agl.semantics.types import (
     UnitType,
     child_pairs,
     contains_inference_var,
+    contains_type_var,
     convertible,
     expand_aliases,
     free_type_vars,
@@ -3872,9 +3873,11 @@ class _Checker:
                 )
             except InferenceError as exc:
                 expected, got = engine.positions(slot_type), engine.positions(argument_type)
-                if not contains_inference_var(expected):
-                    # Checking against what is expected reports where the value departs
-                    # from it: the hint hid what a lambda or a literal is to return.
+                if isinstance(arg_expr, Lambda) and not (
+                    contains_inference_var(expected) or contains_type_var(expected)
+                ):
+                    # Checking a lambda against what is expected reports where its body
+                    # departs from it.
                     checked = self._check_expr(arg_expr, expected=expected)
                     self._assert_assignable_from(checked, expected, arg_expr.span, arg_expr)
                 raise _InferenceConstraintError(error_subject, expected, got, original=exc) from exc
