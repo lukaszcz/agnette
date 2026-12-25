@@ -116,6 +116,8 @@ class AliasFlow:
         self._joins: set[InferenceVarType] = set()
         self._phantoms: list[tuple[Type, InferenceVarType, Constraint]] = []
         self._filling = False
+        # Chain entries left out of a reading to end a cycle.
+        self._dropped = 0
         self._read: dict[tuple[int, int], tuple[object, Type]] = {}
 
     # -- constraints ------------------------------------------------------
@@ -128,7 +130,6 @@ class AliasFlow:
         With *fill*, the slot is the context of a result: it fills the value's unknown
         places, and only exact positions reach it.
         """
-        self._read.clear()
         self._filling = fill
         self._flow(value, slot, constraint, pin=pin, exact=False)
         self._drain()
@@ -492,7 +493,12 @@ class AliasFlow:
         hidden: _Hidden | None,
     ) -> Type:
         """*structure* with the chains of *place* and those below it."""
-        key = id(structure), id(place)
+        # A variable is its own key: reading makes a new object of it each time.
+        key = (
+            structure if isinstance(structure, InferenceVarType) else id(structure),
+            id(place),
+        )
+        dropped = self._dropped
         if hidden is None and (done := self._read.get(key)) is not None:
             return done[1]
         node, inside = structure, owners
@@ -533,7 +539,8 @@ class AliasFlow:
                 return hidden.fresh()
         if chain != result.aliases:
             result = with_aliases(result, chain)
-        if hidden is None:
+        # What no cycle cut short reads the same under any owners.
+        if hidden is None and dropped == self._dropped:
             self._read[key] = (structure, place), result
         return result
 
@@ -564,6 +571,7 @@ class AliasFlow:
                 for owner in owners
                 for argument in ref.type_args
             ):
+                self._dropped += 1
                 continue
             args = tuple(self._read_type(argument, owners) for argument in ref.type_args)
             read.append(replace(ref, type_args=args))

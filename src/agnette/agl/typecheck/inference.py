@@ -559,6 +559,8 @@ class InferenceEngine:
             evidence = self._merge_evidence(self._evidence[variable], self._evidence_in(typ))
             self._raise_infinite(variable, typ, origin, evidence)
         self._solution[variable] = expand_aliases(typ) if has_aliases(typ) else typ
+        if self._aliases is not None:
+            self._aliases.forget()
         self._add_evidence(variable, origin, binding=True)
 
     def _merge(
@@ -570,6 +572,8 @@ class InferenceEngine:
         if self._order[first] > self._order[second]:
             first, second = second, first
         self._parent[second] = first
+        if self._aliases is not None:
+            self._aliases.forget()
         self._evidence[first] = self._merge_evidence(
             self._evidence[first], self._evidence[second], {origin: False}
         )
