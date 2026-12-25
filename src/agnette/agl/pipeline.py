@@ -1704,17 +1704,6 @@ class PipelineDriver:
         assert prepared.resolved is not None
         engine_decoders = StandardEngineDecoders(prepared.resolved.modules, prepared.roots)
         get_interp = lazy_interpreter(executable)
-        try:
-            config = self._evaluate_program_config(executable, program, get_interp)
-        except HostConfigurationError as exc:
-            return ArgumentPreflightFailure(
-                result=RunResult(
-                    ok=False,
-                    diagnostics=[host_failure_diagnostic(exc, executable.sources)],
-                    error=None,
-                    warnings=result.warnings,
-                )
-            )
         reading: "AbstractContextManager[HostReaders | None]" = nullcontext()
         if executable.host_evidence:
             from agnette.agl.host_interpreter import HostReading
@@ -1733,6 +1722,7 @@ class PipelineDriver:
 
             reading = HostReading(executable.host_evidence, open_reading)
         try:
+            config = self._evaluate_program_config(executable, program, get_interp)
             with reading as readers:
                 resolution = resolve_program_params(
                     executable,
@@ -1752,6 +1742,15 @@ class PipelineDriver:
         except _HostUnavailableError as exc:
             return ArgumentPreflightFailure(
                 result=replace(result, ok=False, diagnostics=list(exc.diagnostics))
+            )
+        except HostConfigurationError as exc:
+            return ArgumentPreflightFailure(
+                result=RunResult(
+                    ok=False,
+                    diagnostics=[host_failure_diagnostic(exc, executable.sources)],
+                    error=None,
+                    warnings=result.warnings,
+                )
             )
         except RejectedReading:
             return ArgumentPreflightFailure(

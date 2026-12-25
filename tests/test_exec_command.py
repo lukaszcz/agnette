@@ -4230,6 +4230,44 @@ class TestExecFileSelectorTokens:
         assert result.output == "World\n"
 
 
+@pytest.mark.parametrize("custom_parse", [False, True])
+def test_invalid_engine_default_is_a_configuration_diagnostic(
+    custom_parse: bool,
+    tmp_path: Path,
+    copy_stdlib: Callable[[Path], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+) -> None:
+    home = tmp_path / "home"
+    (home / ".agm").mkdir(parents=True)
+    use_home(monkeypatch, home, tmp_path)
+    lib_root = copy_stdlib(tmp_path / "lib")
+    config = lib_root / MODULE_TREE_DIRNAME / "config.agl"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "builtin var agent: Agent = AgentPi()",
+            'builtin var agent: Agent = AgentCommand("runner \'oops")',
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGM_STDLIB", str(lib_root))
+    entry = tmp_path / "main.agl"
+    source = (
+        "record Tag\n  text: text\ninstance Parse[Tag]\n  def parse(source, origin) = Tag(source)\n"
+        if custom_parse
+        else ""
+    )
+    source += f'program def main(value: {"Tag" if custom_parse else "text"}) = print "ok"\n'
+    entry.write_text(source, encoding="utf-8")
+
+    result = invoke(runner, ["exec", str(entry), "value"])
+
+    assert result.exit_code == 1
+    assert "agent" in result.output
+    assert "Traceback" not in result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+
+
 class TestNegatedConstantDefaults:
     """A unary operator over a constant operand is itself a constant.
 
