@@ -32,10 +32,10 @@ def _every_child_is_killed(tmp_path: Path) -> None:
     with killing_descendants():
         inside = subprocess.Popen(_SLEEPER, start_new_session=True)
 
-    # Killed and reaped: the processes are gone.
+    # Wait only for our children: their PIDs may already have been reused.
     for child in (before, inside):
-        with pytest.raises(ProcessLookupError):
-            os.kill(child.pid, 0)
+        with pytest.raises(ChildProcessError):
+            os.waitpid(child.pid, os.WNOHANG)
         child.wait()
 
 
