@@ -5,6 +5,7 @@ The completion forks, so each runs in a fresh single-threaded process.
 
 from __future__ import annotations
 
+import http.server
 import os
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from tests._completion_helpers import (
     lay_out,
     shell_answers,
 )
+from tests._http_helpers import loopback_server
 
 # The limit of that test, counted from when the completion's processes run.
 _SHORT_LIMIT = 0.5
@@ -276,15 +278,37 @@ def test_thousands_of_candidates(tmp_path: Path) -> None:
     ("body", "prelude"),
     [
         pytest.param('    [ask("which?")]', "", id="agent"),
-        pytest.param(
-            '    [std/http::get("http://127.0.0.1:9/").body]', "import std/http", id="http"
-        ),
         pytest.param('    raise Abort("no")', "", id="exception"),
         pytest.param("    [completions::[Branch](prefix)[0]]", "", id="unbounded-recursion"),
     ],
 )
 def test_a_completion_that_fails_offers_nothing(tmp_path: Path, body: str, prelude: str) -> None:
     assert complete_branch(tmp_path, _one_slot(body, prelude=prelude)) == []
+
+
+def test_a_completion_sends_no_http_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests: list[str] = []
+
+    class Recorder(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requests.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Length", "4")
+            self.end_headers()
+            self.wfile.write(b"main")
+
+    # A real ``agm``: a request would leave it, where the suite's guard refuses one.
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with loopback_server(Recorder) as server:
+        source = _one_slot(f'    [std/http::get("{server}/").body]', prelude="import std/http")
+
+        ended = _complete_through_agm(
+            tmp_path, "agm exec prog.agl --branch ma", {"prog.agl": source}
+        )
+
+    assert (ended.stdout.split(), ended.stderr, requests) == ([], "", [])
 
 
 def test_a_program_that_cannot_be_lowered_offers_nothing(tmp_path: Path) -> None:
