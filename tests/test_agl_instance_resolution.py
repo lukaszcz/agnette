@@ -19,7 +19,14 @@ from agnette.agl.semantics.evidence import (
     instance_decls,
     instance_reads,
 )
-from agnette.agl.semantics.instances import head_covers_receiver, heads_overlap, match_head
+from agnette.agl.semantics.instances import (
+    PatersonViolation,
+    first_paterson_violation,
+    head_covers_receiver,
+    heads_equivalent,
+    heads_overlap,
+    match_head,
+)
 from agnette.agl.semantics.traits import (
     DERIVED,
     NO_GIVENS,
@@ -320,6 +327,32 @@ def _named(name: str, argument: Type) -> Type:
 
 def _head(argument: Type) -> TraitType:
     return TraitType("Tr", (argument,))
+
+
+def test_paterson_conditions_reject_non_decreasing_or_extra_variables() -> None:
+    head = _head(DictType(A, IntType()))
+    assert first_paterson_violation(head, ()) is None
+    assert first_paterson_violation(head, (ConstraintSpec(_head(A)),)) is None
+    assert first_paterson_violation(head, (ConstraintSpec(head),)) == PatersonViolation(0)
+    assert first_paterson_violation(head, (ConstraintSpec(_head(B)),)) == PatersonViolation(0, "B")
+
+
+def test_head_equivalence_requires_matching_in_both_directions() -> None:
+    assert heads_equivalent(_head(A), ("A",), _head(B), ("B",))
+    assert not heads_equivalent(_head(A), ("A",), _head(IntType()), ())
+    assert not heads_equivalent(_head(IntType()), (), _head(A), ("A",))
+
+
+def test_receiver_unknowns_respect_known_aliases() -> None:
+    name = _named("Name", ArrayType(IntType()))
+    other = _named("Other", ArrayType(InferenceVarType()))
+    head = _head(name)
+    assert head_covers_receiver(
+        head, (), _named("Name", ArrayType(InferenceVarType())), unknowns=True
+    )
+    assert not head_covers_receiver(head, (), ArrayType(InferenceVarType()), unknowns=True)
+    assert not head_covers_receiver(head, (), other, unknowns=True)
+    assert head_covers_receiver(_head(A), ("A",), other, unknowns=True)
 
 
 class TestAliasHeads:
