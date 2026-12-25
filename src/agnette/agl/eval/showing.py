@@ -106,7 +106,9 @@ class ShowRenderer:
 
     def render_field(self, nominal: NominalId, name: str, value: Value) -> str:
         """Render the field *name*, holding *value*, of an uncaught exception *nominal*."""
-        position = self._exception_fields(nominal).get(name)
+        exceptions = self._exceptions
+        field = exceptions.fields.get(nominal, {}).get(name) if exceptions is not None else None
+        position = self._position(exceptions.trait, *field) if exceptions and field else None
         if position is not None and isinstance(position.node, ShowMarker):
             self.ran = True
         return render_nested(
