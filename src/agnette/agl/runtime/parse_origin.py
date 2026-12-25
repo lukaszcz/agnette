@@ -8,6 +8,7 @@ from pathlib import Path
 from agnette.agl.ir.builtin_nominals import BuiltinNominals
 from agnette.agl.semantics.values import RecordValue, TextValue, Value
 from agnette.core.origin import OriginKind
+from agnette.util.unicode import require_scalar_text
 
 _MEMBERS: Mapping[OriginKind, str] = {
     OriginKind.ARGUMENT: "Argument",
@@ -27,6 +28,6 @@ def parse_origin_value(
     fields: dict[str, Value] = {}
     if kind is OriginKind.CONFIG:
         assert config_dir is not None
-        fields["dir"] = TextValue(str(config_dir))
+        fields["dir"] = TextValue(require_scalar_text(str(config_dir)))
     nominal = nominals.resolve_member("ParseOrigin", _MEMBERS[kind])
     return RecordValue(nominal=nominal, fields=fields)

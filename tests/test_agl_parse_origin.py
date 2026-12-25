@@ -34,6 +34,12 @@ def test_host_built_origin_equals_the_source_built_one(
     assert built == evaluate_ir(source)["origin"]
 
 
+def test_config_directory_must_be_valid_text() -> None:
+    nominals = lower_inline_ir(_IMPORT + "()\n").builtin_nominals
+    with pytest.raises(ValueError):
+        parse_origin_value(OriginKind.CONFIG, Path("/tmp/\udcff"), nominals=nominals)
+
+
 _OWN_DECLARATIONS = (
     "builtin type path = text\n"
     "builtin enum ParseOrigin\n"
