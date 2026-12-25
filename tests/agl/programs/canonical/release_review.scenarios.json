@@ -3,10 +3,10 @@
     {
       "name": "notations_are_read_from_the_command_line_and_shown_back",
       "params": {"changes": "[Change(id = \"#12\", cost = \"5m\"), Change(id = \"PROJ-14\", cost = 90)]", "skip": "[\"#14\"]"},
-      "shell": [{"command": "check '[\"6.5m\"]'", "stdout": "ok\n"}],
+      "shell": [{"command": "just check", "stdout": "ok\n"}],
       "agents": {"ask": ["{\"$case\": \"Approve\"}"]},
       "expect": {
-        "stdout": "[Change(id = \"#12\", cost = \"5m\"), Change(id = \"#14\", cost = \"1.5m\")]\nok\n#12: approved\n#14: skipped\ntrue\n6.5m of 1800\n",
+        "stdout": "[Change(id = \"#12\", cost = \"5m\"), Change(id = \"#14\", cost = \"1.5m\")]\nok\n#12: approved\n#14: skipped\ntrue\n[\"#12\", \"#14\"]\n6.5m of 1800\n",
         "calls": {"ask": 1},
         "prompts": [{"agent": "ask", "call": 0, "contains": ["Review #12 (5m) against 1800 seconds."]}]
       }
@@ -16,7 +16,7 @@
       "params": {"changes": "[Change(id = \"#12\", cost = \"1h\")]", "budget": "45m"},
       "expect": {
         "stdout": "[Change(id = \"#12\", cost = \"60m\")]\n",
-        "raises": {"type": "OverBudget", "message_contains": ["too large"]}
+        "raises": {"type": "OverBudget", "fields": {"spent": 3600, "limit": 2700}, "message_contains": ["too large"]}
       }
     }
   ]

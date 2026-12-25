@@ -1,6 +1,6 @@
 {
   "scenarios": [
-    {"name": "conversion_needs_no_cast",
-     "expect": {"stdout": "true\n1800\ntrue\n5\n  src x\nsrc\n[\"src\", \"main\"]\n[\"main\", \"src\", \"main\"]\n[\"  src \"]\n[\"a\", \"b\"]\nsrc\n#12\nPROJ-12\n"}}
+    {"name": "a_backport_is_planned_without_casts",
+     "expect": {"stdout": "true\nallowed 1800 seconds\nallowed 5 seconds\nbuild/backport\nbuild/backport.log\n[\"build/backport\", \"build/backport\"]\n[\"release/1.2\", \"build/backport\", \"build/backport\"]\n[\"  build/backport \"]\n[\"setup.log\", \"test.log\"]\n[\"release/1.2\", \"release/1.3\"]\n#12 is PROJ-12\n"}}
   ]
 }

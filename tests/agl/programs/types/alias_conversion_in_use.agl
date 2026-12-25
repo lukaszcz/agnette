@@ -1,50 +1,50 @@
-# An alias type converts to and from what it is defined from; operators and methods of the
-# underlying type return their usual types, and joins take the closest common ancestor.
+# Planning a backport: aliases of text and decimal convert to and from them without a cast
+# or a copy, a method keeps its declared return type, and a list of mixed aliases takes
+# their closest common ancestor.
 import std/git::ref
-import std/time::{duration, minute}
+import std/time::{minute}
 
 type issue = text
 
-record Point
-  x: int
-
-type P = Point
-
-def waited(limit: duration) -> unit = print(limit)
-
-program def main() -> unit =
-  let p: P = P(x = 1)
-  print(p == Point(x = 1))
-  let limit: duration = 30 * minute
-  waited(30 * minute)
-  print(limit == 1800)
-  let whole: int = 5
-  waited(whole)
-  let source: path = "  src "
-  let head: ref = "main"
-  let longer: text = source ++ "x"
-  print(longer)
-  # A method declares its return type: the trimmed text of a ``path`` is a ``text``.
-  let trimmed: ref = source.trim()
-  print(trimmed)
-  let both: array[text] = [source.trim() as path, head]
-  print(both)
-  var refs: array[ref] = [head]
-  print(refs.concat(both))
-  print([source] as array[ref])
-  # Converting never copies: the array of texts and the array of paths are one.
-  let texts: array[text] = ["a"]
-  let paths: array[path] = texts
-  paths.push("b")
-  print(texts)
-  # A known limit: a text bound at `text` converts to any alias of it.
-  let plain: text = source
-  let as-ref: ref = plain
-  print(as-ref.trim())
-  # Text that its own `parse` would rewrite is kept as it is.
-  let ticket: issue = "#12"
-  print(ticket)
-  print(parse::[issue]("#12"))
-
 instance Parse[issue]
   def parse(source, origin) = source.replace("#", "PROJ-") as issue
+
+record Commit
+  subject: text
+
+type Patch = Commit
+
+def allow(limit: duration) -> unit = print("allowed %{limit} seconds")
+
+program def main() -> unit =
+  # A record alias builds the record it names.
+  let patch: Patch = Patch(subject = "fix: retry uploads")
+  print(patch == Commit(subject = "fix: retry uploads"))
+  # A ``duration`` is a ``decimal``, so a whole number passes as one.
+  allow(30 * minute)
+  let seconds: int = 5
+  allow(seconds)
+  # A method declares its return type: the trimmed text of a ``path`` is a ``text``.
+  let worktree: path = "  build/backport "
+  let branch: ref = worktree.trim()
+  print(branch)
+  print(worktree.trim() ++ ".log")
+  # A ``path`` and a ``ref`` meet at ``text``.
+  let names: array[text] = [worktree.trim() as path, branch]
+  print(names)
+  var targets: array[ref] = ["release/1.2"]
+  print(targets.concat(names))
+  print([worktree] as array[ref])
+  # Converting never copies: the array of texts and the array of paths are one.
+  let logs: array[text] = ["setup.log"]
+  let files: array[path] = logs
+  files.push("test.log")
+  print(logs)
+  # A known limit: a text bound at `text` converts to any alias of it.
+  let requested: text = "release/1.3"
+  let next: ref = requested
+  targets.push(next)
+  print(targets)
+  # Text that its own `parse` would rewrite is kept as it is; only reading rewrites it.
+  let ticket: issue = "#12"
+  print("%{ticket} is %{parse::[issue](ticket)}")

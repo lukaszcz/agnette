@@ -1,7 +1,5 @@
 # `Decodable[T]` gives reading by the type's own `parse` or the derived one; `Parse[T]` also
 # admits a type with no data form.
-import std/time::{duration}
-
 @opaque
 record Regex
   source: text

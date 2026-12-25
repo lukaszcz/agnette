@@ -1,15 +1,15 @@
 # A release review using alias types, their own `Show`, `Parse` and `Complete`, durations,
 # generic code, a user trait and structured host parameters together.
-import std/time::{duration, minute}
+import std/time::{minute}
 
 type ticket = text
 
 instance Show[ticket]
-  def show(self) = (self as text).replace("PROJ-", "#")
+  def show(self) = self.replace("PROJ-", "#")
 
 instance Parse[ticket]
   def parse(source, origin) =
-    if source.starts-with("#") => source.replace("#", "PROJ-") as ticket else => source as ticket
+    if source.starts-with("#") => source.replace("#", "PROJ-") else => source
 
 instance Complete[ticket]
   def completions(prefix) = ["#12", "#14"]
@@ -22,7 +22,7 @@ instance Show[estimate]
     "%{seconds / 60}m"
 
 instance Parse[estimate]
-  def parse(source, origin) = parse::[duration](source) as estimate
+  def parse(source, origin) = parse::[duration](source)
 
 record Change
   id: ticket
@@ -45,7 +45,7 @@ exception OverBudget extends Exception
 def total(changes: array[Change]) -> estimate =
   var sum: estimate = 0
   for change in changes do
-    sum := (sum + change.cost) as estimate
+    sum := sum + change.cost
   sum
 
 def listing[T](items: array[T]) -> text = items as text
@@ -61,7 +61,7 @@ program def main(
   print(listing(changes))
   let spent = total(changes)
   if spent > budget => raise OverBudget(message = "too large", spent = spent, limit = budget)
-  let checked = exec("check %!{listing([spent])}", timeout = Some(2 * minute))
+  let checked = exec("just check", timeout = Some(2 * minute))
   print(checked.stdout.trim())
   for change in changes do
     if change.id in skip =>
@@ -71,4 +71,5 @@ program def main(
         | Approve => print("%{change.id}: approved")
         | Reject(reason) => print("%{change.id}: %{reason}")
   print(parse::[array[Change]](show(changes)) == changes)
+  print(completions::[ticket]("#"))
   print("%{spent} of %{budget}")
