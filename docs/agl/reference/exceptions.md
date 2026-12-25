@@ -593,16 +593,17 @@ A missing key in dictionary indexing or indexed dictionary assignment.
 key: text
 ```
 
-`key` is the missing key in the derived form of AgL value syntax, as it renders
-inside a dict ([Rendering](strings-and-interpolation.md#uniform-rendering-rules)),
-whatever [`Show`](traits.md#show) instance its type has:
-a missing `"a"` gives `"\"a\""`, `42` gives `"42"`, `Color::Red` gives
+`key` is the missing key in the derived form of AgL value syntax. A
+[`Show`](traits.md#show) instance of its type is not used, although a dict shows
+its keys with it ([Rendering](strings-and-interpolation.md#uniform-rendering-rules)).
+A missing `"a"` gives `"\"a\""`, `42` gives `"42"`, `Color::Red` gives
 `"Color::Red"`, and `Point(x = 1, y = 2)` gives `"Point(x = 1, y = 2)"`. The
 rendering parses back to an equal key with `parse::[K](e.key)` (see
-[`ValueParseError`](#valueparseerror)) for any key type `K` other than `text`
-that `parse` accepts; a `text` key parses back wherever value syntax reads a
-quoted literal, since a top-level `parse::[text]` takes its input verbatim.
-Keys that are or contain exceptions render but do not parse.
+[`ValueParseError`](#valueparseerror)) for a key type `K` that `parse` accepts,
+other than `text` or an alias of it, where neither `K` nor a type within it has
+its own [`Parse`](traits.md#parse). A `text` key parses back wherever value
+syntax reads a quoted literal, since a top-level `parse::[text]` takes its input
+verbatim. Keys that are or contain exceptions render but do not parse.
 
 ### `DuplicateKeyError`
 

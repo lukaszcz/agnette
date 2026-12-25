@@ -1,6 +1,5 @@
 # A value that converts to the target by itself is converted; otherwise `as` to `text` shows
 # and `as` from `text` parses. Generic code shows every source.
-import std/time::{duration}
 
 type issue = text
 

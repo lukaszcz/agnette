@@ -1,6 +1,5 @@
 # `Decodable[T]` alone gives every conversion of a cast with the actual types, `text` read by
 # the actual type's own `parse` included.
-import std/time::{duration}
 
 type issue = text
 

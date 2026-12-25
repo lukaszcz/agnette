@@ -1,7 +1,7 @@
 # Generic casts in functions whose return type is inferred, and between alias types, give the
 # result of the same cast written with the actual types.
 import std/git
-import std/time::{duration, minute}
+import std/time::{minute}
 
 type Issue = text
 type Cents = decimal

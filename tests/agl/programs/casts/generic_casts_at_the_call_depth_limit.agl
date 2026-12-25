@@ -1,6 +1,5 @@
 # Running out of call depth while a generic cast builds what it reads with is that error, not a
 # refusal of the cast.
-import std/time::{duration}
 
 record Box[T]
   value: T

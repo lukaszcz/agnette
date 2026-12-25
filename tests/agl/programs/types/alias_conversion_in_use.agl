@@ -30,7 +30,7 @@ program def main() -> unit =
   print(branch)
   print(worktree.trim() ++ ".log")
   # A ``path`` and a ``ref`` meet at ``text``.
-  let names: array[text] = [worktree.trim() as path, branch]
+  let names = [worktree.trim() as path, branch]
   print(names)
   var targets: array[ref] = ["release/1.2"]
   print(targets.concat(names))

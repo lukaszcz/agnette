@@ -1,6 +1,5 @@
 # Casts of durations, and of values holding quoted strings, give with type parameters what they
 # give with the actual types.
-import std/time::{duration}
 
 record P
   a: int
