@@ -1046,7 +1046,7 @@ class EntryPipeline:
         try:
             # An interrupt or an uncaught raise terminates the processes this entry forked.
             with self._ctx._host.processes.scope():
-                interp.run()
+                interp.run(report_initialized_only=True)
         except SystemExit as exc:
             trace.run_end(ok=exc.code is None or exc.code == 0)
             raise

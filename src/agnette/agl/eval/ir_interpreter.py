@@ -301,6 +301,10 @@ class HostConfigurationError(Exception):
     span: Location | None = None
 
 
+class _PendingInitializerDuringReport(Exception):
+    """An exception report cannot initialize a later REPL declaration."""
+
+
 class MissingBuiltinVarSeedError(HostConfigurationError):
     """A non-engine host-backed binding was read without a value source."""
 
@@ -593,6 +597,7 @@ class IrInterpreter:
             program.descriptor_templates, program.nominal_shapes
         )
         self._frames: list[Frame] = [base_frame if base_frame is not None else {}]
+        self._forbid_pending_initializers = False
         self.module_initializer_values: dict[ModuleId, list[Value]] = {}
         self.module_completed_initializer_indices: dict[ModuleId, set[int]] = {}
         self._initializer_indices = {
@@ -1059,7 +1064,13 @@ class IrInterpreter:
             return render(), False
         except TERMINATIONS:
             raise
-        except (AglRaise, RecursionError, HostConfigurationError, SystemExit):
+        except (
+            AglRaise,
+            RecursionError,
+            HostConfigurationError,
+            SystemExit,
+            _PendingInitializerDuringReport,
+        ):
             return f"<{type_label}>", False
         except KeyboardInterrupt:
             return f"<{type_label}>", True
@@ -1097,9 +1108,16 @@ class IrInterpreter:
                 fields[name] = f"<{label}>"
                 continue
             renderer = self._show_renderer()
-            render = partial(renderer.render_field, exc.nominal, name, value)
+
+            def render_field() -> str:
+                try:
+                    return renderer.render_field(exc.nominal, name, value)
+                except (AglRaise, _PendingInitializerDuringReport):
+                    renderer.ran = True
+                    raise
+
             try:
-                text, interrupted = self._or_opaque(label, render)
+                text, interrupted = self._or_opaque(label, render_field)
             except AglCyclicValue:
                 continue
             except TERMINATIONS as signalled:
@@ -2078,6 +2096,7 @@ class IrInterpreter:
         *,
         entry: FunctionId | None = None,
         arguments: "tuple[Value | UseDefault, ...]" = (),
+        report_initialized_only: bool = False,
     ) -> dict[str, Value]:
         """Execute all modules in order and return the entry module's public bindings.
 
@@ -2087,7 +2106,8 @@ class IrInterpreter:
         or a test) with *arguments* — its own pre-evaluated parameter values,
         positionally matching its signature, with ``UseDefault`` in place of an
         omitted defaulted parameter — before leaving the same managed execution
-        boundary. Arguments are bound after every module initializer has run,
+        boundary. With *report_initialized_only*, exception reporting does not initialize
+        pending bindings. Arguments are bound after every module initializer has run,
         so a defaulted parameter's default may read module bindings. All
         evaluation runs under the pinned AgL decimal context.
 
@@ -2099,7 +2119,11 @@ class IrInterpreter:
                 self._run_program(entry, arguments)
             except AglRaise as error:
                 # Before the services a ``show`` may use close.
-                error.shown = self._shown_exception(error.exc)
+                self._forbid_pending_initializers = report_initialized_only
+                try:
+                    error.shown = self._shown_exception(error.exc)
+                finally:
+                    self._forbid_pending_initializers = False
                 # Encoded here, under the raised recursion limit.
                 encodes = self._program.exception_field_encodes
                 # A program built without declarations has nothing to report.
@@ -2164,6 +2188,8 @@ class IrInterpreter:
         A symbol in no frame is always a module binding not yet initialized.
         """
         module_id, initializer = self._pending_bindings[sym]
+        if self._forbid_pending_initializers:
+            raise _PendingInitializerDuringReport
         if id(initializer) in self._active_initializers:
             name = self._program.symbols[sym].public_name or "<internal>"
             raise AglRaise(

@@ -551,6 +551,27 @@ def _meta(session: ReplSession, line: str) -> str:
     return outcome.text
 
 
+def test_repl_exception_reporting_does_not_run_later_declarations() -> None:
+    session = _session(
+        "record Tag\n  label: text",
+        "exception Oops extends Exception\n  tag: Tag",
+        "var effects = 0",
+    )
+    result = session.eval_entry("""\
+let failed: int = raise Oops(message = "bad", tag = Tag("secret"))
+instance Show[Tag]
+  def show(self) =
+    effects := effects + 1
+    self.label
+""")
+    assert result.error is not None
+    assert "<Tag>" in result.error.to_message()
+    assert "secret" not in result.error.to_message()
+    assert _echo(session, "effects") == "0"
+    shown = _echo(session, 'Tag("secret")')
+    assert shown is not None and shown.startswith("Tag(")
+
+
 def test_the_repl_echoes_values_by_their_show() -> None:
     session = _session(_TAG)
 
