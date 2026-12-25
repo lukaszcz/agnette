@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
 import subprocess
 from pathlib import Path
@@ -57,6 +58,21 @@ def _adopts_orphans() -> bool:
     flag = ctypes.c_int()
     ctypes.CDLL(None).prctl(37, ctypes.byref(flag), 0, 0, 0)  # PR_GET_CHILD_SUBREAPER
     return bool(flag.value)
+
+
+@pytest.mark.parametrize("failed_option", [36, 37])
+def test_subreaper_failure_is_reported(monkeypatch: pytest.MonkeyPatch, failed_option: int) -> None:
+    class Libc:
+        def prctl(self, option: int, *args: object) -> int:
+            if option == failed_option:
+                ctypes.set_errno(errno.EPERM)
+                return -1
+            return 0
+
+    monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: Libc())
+    with pytest.raises(OSError) as error, killing_descendants():
+        pytest.fail("must not run without confirmed subreaper configuration")
+    assert error.value.errno == errno.EPERM
 
 
 def test_giving_up_on_a_process_that_cannot_be_killed(tmp_path: Path) -> None:

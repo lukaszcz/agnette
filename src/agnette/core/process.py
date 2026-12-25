@@ -18,7 +18,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 from types import FrameType
-from typing import IO, NoReturn, TextIO
+from typing import IO, NoReturn, TextIO, cast
 
 from agnette.core import dry_run
 from agnette.core.cleanup import cleanup_on_failure
@@ -188,9 +188,14 @@ def _adopt_orphans(adopt: bool) -> bool:
 
     adopted = ctypes.c_int()
     with contextlib.suppress(AttributeError):
-        libc = ctypes.CDLL(None)
-        libc.prctl(_PR_GET_CHILD_SUBREAPER, ctypes.byref(adopted), 0, 0, 0)
-        libc.prctl(_PR_SET_CHILD_SUBREAPER, int(adopt), 0, 0, 0)
+        libc = ctypes.CDLL(None, use_errno=True)
+        for option, value in (
+            (_PR_GET_CHILD_SUBREAPER, ctypes.byref(adopted)),
+            (_PR_SET_CHILD_SUBREAPER, int(adopt)),
+        ):
+            if cast(int, libc.prctl(option, value, 0, 0, 0)) == -1:
+                error = ctypes.get_errno()
+                raise OSError(error, os.strerror(error))
     return bool(adopted.value)
 
 
