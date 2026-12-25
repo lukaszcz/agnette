@@ -273,6 +273,34 @@ def test_trait_instance_and_constraint_names(highlight_roots: RootSet) -> None:
     assert ("show", Category.FUNCTION) in categories
 
 
+def test_builtin_traits_their_members_and_duration(highlight_roots: RootSet) -> None:
+    source = (
+        "import std/time::{duration}\n"
+        "record R\n  x: int\n"
+        'instance Show[R]\n  def show(self) = "r"\n'
+        "instance Parse[R]\n  def parse(source, origin) = R(x = 1)\n"
+        "instance Complete[R]\n  def completions(prefix) = []\n"
+        'instance brief: Show[duration]\n  def show(self) = "d"\n'
+        "def f[T]{Show[T], Parse[T], Complete[T]}(v: T, d: duration) -> text =\n"
+        "  let a = show(v)\n"
+        '  let b = parse::[duration]("1s")\n'
+        '  let c = completions::[T]("")\n'
+        '  let e = try-parse::[T]("1")\n'
+        "  Show::show(d)\n"
+    )
+
+    spans = semantic_spans(source, roots=highlight_roots)
+
+    _partition(source, spans)
+    found = [(source[a:b], category) for a, b, category in spans]
+    for name in ("Show", "Parse", "Complete", "duration", "R", "T"):
+        assert {c for n, c in found if n == name} - {Category.CONSTRUCTOR} == {Category.TYPE}
+    # Members at their declarations and calls; no trait function is a builtin call.
+    for name in ("show", "parse", "completions", "try-parse"):
+        assert {c for n, c in found if n == name} == {Category.FUNCTION}
+    assert _category(source, spans, "brief") == Category.LOCAL
+
+
 def test_operator_word_is_a_trait_name_only_in_type_positions(highlight_roots: RootSet) -> None:
     source = (
         "trait not[A]\n"

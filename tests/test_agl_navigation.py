@@ -145,7 +145,36 @@ program def main() -> unit =
   print(present(n))
 """
 
+_BUILTINS = """\
+import std/time::{minute}
+
+record R
+  x: int
+
+instance Show[R]
+  def show(self) = "r"
+
+instance Parse[R]
+  def parse(source, origin) = R(x = 1)
+
+instance Complete[R]
+  def completions(prefix) = []
+
+def all[T]{Show[T], Parse[T], Complete[T]}(v: T) -> text =
+  let bare = show(v)
+  let dotted = v.show()
+  let read = parse::[T]("1")
+  let offered = completions::[T]("p")
+  bare
+
+program def main() -> unit =
+  let d: duration = minute
+  print(d.show() ++ R(x = 2).show() ++ try-parse::[R]("1").show())
+  print(parse::[duration]("1s"))
+"""
+
 _FILES = {
+    "builtins.agl": _BUILTINS,
     "kit.agl": _KIT,
     "use.agl": _USE,
     "lib.agl": _LIB,
@@ -341,6 +370,37 @@ def test_definitions_reach_the_standard_library(
     nav_dir: Path, entry: str, needle: str, delta: int, declaration: str
 ) -> None:
     [location] = _find(nav_dir, entry, needle, delta)
+    assert location.path.is_relative_to(_STDLIB)
+    assert declaration in location.text
+
+
+@pytest.mark.parametrize(
+    ("needle", "delta", "declaration"),
+    [
+        ("instance Show[R]", 9, "builtin trait Show[A]"),
+        ('def show(self) = "r"', 4, "def show(self) -> text"),
+        ("instance Parse[R]", 9, "builtin trait Parse[A]"),
+        ("def parse(source, origin)", 4, "def parse(source: text"),
+        ("instance Complete[R]", 9, "builtin trait Complete[A]"),
+        ("def completions(prefix)", 4, "def completions(prefix: text)"),
+        ("{Show[T]", 1, "builtin trait Show[A]"),
+        ("bare = show(v)", 7, "def show(self) -> text"),
+        ("v.show()", 2, "def show(self) -> text"),
+        ("d.show()", 2, "def show(self) -> text"),
+        ("R(x = 2).show()", 9, "def show(self) -> text"),
+        ('parse::[T]("1")', 0, "def parse(source: text"),
+        ('completions::[T]("p")', 0, "def completions(prefix: text)"),
+        ('try-parse::[R]("1")', 0, "def try-parse[T]"),
+        ("d: duration", 3, "builtin type duration = decimal"),
+        ("duration = minute", 11, "let minute: duration"),
+        ('parse::[duration]("1s")', 0, "def parse(source: text"),
+        ('parse::[duration]("1s")', 8, "builtin type duration = decimal"),
+    ],
+)
+def test_definitions_reach_builtin_traits_and_duration(
+    nav_dir: Path, needle: str, delta: int, declaration: str
+) -> None:
+    [location] = _find(nav_dir, "builtins.agl", needle, delta)
     assert location.path.is_relative_to(_STDLIB)
     assert declaration in location.text
 
