@@ -1159,7 +1159,12 @@ class IrInterpreter:
                 source_value,
                 self._descriptors,
                 default_resolver=self.default_for_field,
-                render=partial(self._render, evidence=node.evidence, location=node.location),
+                render=partial(
+                    self._render_cast,
+                    evidence=node.evidence,
+                    location=node.location,
+                    failure_mode=node.failure_mode,
+                ),
             )
         else:
             source_value, evaluated = self._eval_operands(
@@ -1188,6 +1193,24 @@ class IrInterpreter:
             return CastFacts(node.source_label, target_label, raw)
 
         return self._run_cast(node.failure_mode, convert_data, facts)
+
+    def _render_cast(
+        self,
+        value: Value,
+        evidence: IrExpr | None,
+        location: Location | None,
+        failure_mode: ConversionFailureMode,
+    ) -> str:
+        """Treat a failing Show as a failed optional cast, except refused effects."""
+        try:
+            return self._render(value, evidence, location)
+        except AglRaise as raised:
+            blocked = self._program.builtin_nominals.resolve("BlockedEffectError")
+            if failure_mode is not ConversionFailureMode.RETURN_OPTION or nominal_conforms(
+                self._program.nominals, raised.exc.nominal, (blocked,)
+            ):
+                raise
+            raise AglCastConversion(exception_message(raised.exc)) from raised
 
     def _run_cast(
         self,
@@ -1304,7 +1327,9 @@ class IrInterpreter:
                     return narrow_decimal(value, default_resolver=self.default_for_field)
                 case CastAction.SHOW:
                     # ``text`` and its aliases are kept above, so their ``Show`` never runs.
-                    return TextValue(self._render(value, node.show, node.location))
+                    return TextValue(
+                        self._render_cast(value, node.show, node.location, node.failure_mode)
+                    )
                 case CastAction.DECODE:
                     return decode_json()
                 case CastAction.ENCODE:

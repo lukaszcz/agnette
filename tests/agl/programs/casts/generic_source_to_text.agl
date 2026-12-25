@@ -1,5 +1,7 @@
 # `s as text` in generic code takes every value: it is shown, or gives its plain text if its type
 # is an alias of `text`. It refuses no type and needs no constraint.
+import std/errors::BlockedEffectError
+
 type issue = text
 
 instance Show[issue]
@@ -16,6 +18,13 @@ record Loud
 
 instance Show[Loud]
   def show(self) = raise Abort(message = "no rendering")
+
+record Blocked
+
+instance Show[Blocked]
+  def show(self) = raise BlockedEffectError(message = "blocked")
+
+def fail-operand() -> Loud = raise Abort(message = "operand")
 
 def shown[T](s: T) -> text = s as text
 
@@ -47,6 +56,14 @@ program def main() -> unit =
   try
     print(shown(Loud(1)))
   catch Abort as e => print(e.message)
+  print(shown?(Loud(1)))
+  print(Loud(1) as? text)
   try
-    print(shown?(Loud(1)))
+    print(fail-operand() as? text)
   catch Abort as e => print(e.message)
+  try
+    print(Blocked() as? text)
+  catch BlockedEffectError as e => print(e.message)
+  try
+    print(shown?(Blocked()))
+  catch BlockedEffectError as e => print(e.message)
