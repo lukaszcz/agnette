@@ -1,0 +1,27 @@
+# A generic `Parse` instance takes the evidence its body needs, and what it reads.
+import std/value::ParseOrigin
+
+enum Color
+  | Red
+  | Green
+
+instance Show[Color]
+  def show(self) = "a color"
+
+record Box[T]
+  item: T
+
+instance boxed[T]{Parse[T]}: Parse[Box[T]]
+  def parse(source: text, origin) =
+    let item = parse::[T](source.replace("@", ""))
+    print("read %{item}")
+    Box(item = item)
+
+def read[T]{Parse[Box[T]]}(source: text) -> Box[T] = parse::[Box[T]](source)
+
+program def main(p: Box[Color]) -> unit =
+  print(p.item)
+  print(read::[Color]("@Green").item)
+  let reader = boxed::[Color]
+  print(reader.parse("@Red", ParseOrigin::Program).item)
+  print(parse::[Box[Box[Color]]]("@@Green").item.item)

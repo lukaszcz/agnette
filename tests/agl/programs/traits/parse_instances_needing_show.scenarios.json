@@ -1,0 +1,13 @@
+{
+  "scenarios": [
+    {
+      "name": "instances_show_what_they_read_by_its_show",
+      "params": {
+        "p": "Red"
+      },
+      "expect": {
+        "stdout": "read a color\na color\nread a color\na color\nread a color\na color\nread a color\nread Box(item = \"a color\")\na color\n"
+      }
+    }
+  ]
+}

@@ -979,6 +979,7 @@
   "tests/agl/programs/traits/parse_beside_imported_parse.agl": "cc7e7847ec873f186f9f7d7525b787aa6de818e84573f6ad2c21a9fa0badf96e",
   "tests/agl/programs/traits/parse_generic_bounds.agl": "81e8637a24b5056f141b25db677b355dd055fc0ac144d33e8f1b02b588b989a7",
   "tests/agl/programs/traits/parse_instances.agl": "8a2914156380ee3013b4a8634d1d160b763ed3cc6effc91b3175e9dbe165318a",
+  "tests/agl/programs/traits/parse_instances_needing_show.agl": "98642137b088fea0ed819073a8011b440c40d6333b11927a3eb6d6bbc27db713",
   "tests/agl/programs/traits/parse_round_trip.agl": "4b499c18dea21f70fd8262cb4c8e6c05492666db459a4bf0e7dfcca607df8d7b",
   "tests/agl/programs/traits/parse_round_trip_standard.agl": "e5f409ece8310b7239c70bbb95ca35130ec8cdbc687239c0de8c920a57cc0480",
   "tests/agl/programs/traits/phantom_alias_member_arguments.agl": "d46c4637adccb2f5c742ca626979b926aaca84cb39f6fb9f8172bd17fac2ea2a",
