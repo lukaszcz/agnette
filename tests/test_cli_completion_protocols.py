@@ -308,6 +308,38 @@ def test_bash_offers_what_replaces_the_word_it_split(
     assert complete("bash", variables) == expected
 
 
+@pytest.mark.parametrize(
+    ("line", "words", "expected"),
+    [
+        ("agm  config cp a", ("agm", "config", "cp", "a"), "a' 'b"),
+        ("agm config cp 'a", ("agm", "config", "cp", "'a"), "a b"),
+        ("agm config cp ", ("agm", "config", "cp", ""), "a' 'b"),
+        ("agm config cp a\\ b", ("agm", "config", "cp", "a\\ b"), "a' 'b"),
+    ],
+)
+def test_bash_uses_command_line_word_boundaries(
+    complete: Complete, tmp_path: Path, line: str, words: tuple[str, ...], expected: str
+) -> None:
+    (tmp_path / "a b").touch()
+    variables = {**_bash(*words), "COMP_LINE": line, "COMP_POINT": str(len(line.encode()))}
+
+    assert complete("bash", variables) == expected
+
+
+def test_bash_completion_uses_byte_cursor_before_later_arguments(
+    complete: Complete, tmp_path: Path
+) -> None:
+    (tmp_path / "éclair").touch()
+    before = "agm config cp é"
+    variables = {
+        **_bash("agm", "config", "cp", "é", "later", cword=3),
+        "COMP_LINE": before + " later",
+        "COMP_POINT": str(len(before.encode())),
+    }
+
+    assert complete("bash", variables) == "éclair"
+
+
 def test_bash_leaves_a_home_prefix_bare_and_an_attached_directory_to_the_shell(
     complete: Complete, tmp_path: Path
 ) -> None:
