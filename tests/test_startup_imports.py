@@ -110,6 +110,24 @@ def test_completing_an_engine_setting_does_not_load_the_library(
     run_env = {
         **env,
         "_AGM_COMPLETE": "complete_zsh",
+        "_TYPER_COMPLETE_ARGS": "agm exec --agent ",
+    }
+    argv = [sys.executable, "-c", _RUN.format(deferred=deferred)]
+
+    result = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "AgentClaude" in result.stdout
+
+
+def test_completing_sandbox_loads_only_the_needed_library(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    # Sandbox spellings come from the selected stdlib, requiring AgL discovery.
+    deferred = tuple(name for name in _DEFERRED if name != "lark")
+    run_env = {
+        **env,
+        "_AGM_COMPLETE": "complete_zsh",
         "_TYPER_COMPLETE_ARGS": "agm exec --sandbox ",
     }
     argv = [sys.executable, "-c", _RUN.format(deferred=deferred)]
