@@ -184,7 +184,6 @@ def test_argument_joins_do_not_depend_on_where_the_type_comes_from(
     tmp_path: Path, operands: tuple[str, ...], expected: str
 ) -> None:
     forms = (
-        "wrapped({0}, {1}, {2})",
         "pick(one({0}), one({1}), {2})",
         "pick(Box({0}), Box({1}), Box({2})).value",
         "pick-with({0}, fn(x) => x, pick({1}, {2}, {2}))",
@@ -194,6 +193,34 @@ def test_argument_joins_do_not_depend_on_where_the_type_comes_from(
         for order, chosen in enumerate(permutations(operands)):
             expression = form.format(*chosen)
             assert _joined(tmp_path / f"{index}-{order}", expression) == expected, expression
+
+
+def _outcome(tmp_path: Path, expression: str) -> str | None:
+    """:func:`_joined`, or ``None`` if *expression* is rejected."""
+    try:
+        return _joined(tmp_path, expression)
+    except AglTypeError:
+        return None
+
+
+@pytest.mark.parametrize(
+    ("operands", "written", "expected"),
+    [
+        pytest.param(("p", "p", "pp"), "P", {None, "P"}, id="alias-of-an-argument"),
+        pytest.param(("p", "pp", "ip"), "P", {None, "P"}, id="chain"),
+        pytest.param(("p", "r", "pp"), "text", {None}, id="siblings"),
+    ],
+)
+def test_an_inferred_argument_is_checked_like_a_written_one(
+    tmp_path: Path, operands: tuple[str, ...], written: str, expected: set[str | None]
+) -> None:
+    outcomes = set()
+    for order, chosen in enumerate(permutations(operands)):
+        inferred = _outcome(tmp_path / f"{order}", "wrapped({0}, {1}, {2})".format(*chosen))
+        explicit = "wrapped::[{3}]({0}, {1}, {2})".format(*chosen, written)
+        assert inferred == _outcome(tmp_path / f"{order}-written", explicit), explicit
+        outcomes.add(inferred)
+    assert outcomes == expected
 
 
 def test_generic_arguments_in_every_pair(tmp_path: Path) -> None:

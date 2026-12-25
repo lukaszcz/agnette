@@ -22,6 +22,7 @@ from agnette.agl.semantics.types import (
     FunctionType,
     InferenceVarType,
     JsonType,
+    RecordType,
     Type,
     alias_declaration,
     chains_convertible,
@@ -40,6 +41,8 @@ from agnette.agl.semantics.types import (
 )
 
 Chain = tuple[AliasRef, ...]
+# The parameters of the function value an offer of its result is made to.
+type _Offer = Callable[[], tuple[_Place, ...]]
 
 
 class Constraint(NamedTuple):
@@ -59,8 +62,6 @@ class Structure(Protocol):
     def solution_of(self, variable: InferenceVarType) -> tuple[InferenceVarType, Type | None]: ...
 
     def structure(self, typ: Type) -> Type: ...
-
-    def mentions(self, roots: frozenset[InferenceVarType], typ: Type) -> bool: ...
 
     def solve(self, left: Type, right: Type, constraint: Constraint) -> None: ...
 
@@ -111,6 +112,8 @@ class _Edge:
     # From a result into its context, which fills unknown places but carries no value.
     fill: bool
     constraint: Constraint
+    # From a slot's result back to that of the function value given for it, see _counts.
+    offer: _Offer | None
 
     @property
     def carries(self) -> bool:
@@ -199,7 +202,7 @@ class AliasFlow:
         self._places: list[_Place] = []
         self._edges: dict[tuple[_Place, _Place, object, object], _Edge] = {}
         # Parts still to link, see _follow.
-        self._parts: deque[tuple[_Edge, _Place, _Place]] = deque()
+        self._parts: deque[tuple[_Edge, _Place, _Place, _Place]] = deque()
         # Chains that must agree whatever the places take, compared once the region settles.
         self._checks: list[tuple[Chain, Chain, bool, Constraint]] = []
         # Unknown alias arguments met with others while valuing places.
@@ -207,9 +210,11 @@ class AliasFlow:
         # Values of the places of the graph as it stands, and those being computed.
         self._values: dict[_Place, Chain | None] = {}
         self._busy: set[_Place] = set()
-        # What parameter places are asked, and the places a known value reaches.
+        # Places whose value only wraps what is unknown: ``Id[A]`` while ``A`` is.
+        self._wrapping: set[_Place] = set()
+        # What parameter places are asked, and the places known values reach.
         self._asks: dict[_Place, Chain | None] = {}
-        self._live: set[_Place] | None = None
+        self._feds: dict[frozenset[_Place], set[_Place]] = {}
         # Chain entries left out of a reading to end a cycle.
         self._dropped = 0
         self._read: dict[tuple[InferenceVarType | int, int], tuple[object, Type]] = {}
@@ -236,6 +241,7 @@ class AliasFlow:
         exact: bool,
         fill: bool,
         takes: bool = False,
+        offer: _Offer | None = None,
     ) -> None:
         """:meth:`flow` down two types until one is a variable, whose place is then linked."""
         if isinstance(value, BottomType) or isinstance(slot, BottomType):
@@ -248,7 +254,9 @@ class AliasFlow:
                 else self._engine.widened_args(value, structure)
             )
             if widened is not None:
-                self._widen(widened, structure, slot, constraint, pin=pin, exact=exact, fill=fill)
+                self._widen(
+                    value, widened, structure, slot, constraint, pin=pin, exact=exact, fill=fill
+                )
                 return
             source = self._node(value, True, exact or exact_arguments(value), constraint, fill)
             add = value.aliases if isinstance(value, InferenceVarType) else ()
@@ -261,6 +269,7 @@ class AliasFlow:
                 pin,
                 constraint,
                 fill,
+                offer,
             )
             return
         if isinstance(value, InferenceVarType):
@@ -275,6 +284,7 @@ class AliasFlow:
                 pin,
                 constraint,
                 fill,
+                offer,
             )
             return
         widened = self._engine.widened_args(value, slot)
@@ -286,20 +296,43 @@ class AliasFlow:
             self._checks.append((value.aliases, slot.aliases, exact, constraint))
         inner = exact or exact_arguments(slot)
         params = [not fill and self._engine.contravariant(slot, i) for i in range(len(pairs))]
-        for (a, b), param in zip(pairs, params):
+        for index, ((a, b), param) in enumerate(zip(pairs, params)):
             if param:
                 # A function's parameter takes what the slot passes in.
                 if isinstance(a, InferenceVarType):
                     self._take(a)
-                self._flow(b, a, constraint, pin=pin, exact=inner, fill=fill, takes=True)
+                self._flow(
+                    b, a, constraint, pin=pin, exact=inner, fill=fill, takes=True, offer=offer
+                )
                 continue
-            self._flow(a, b, constraint, pin=pin, exact=inner, fill=fill)
+            self._flow(a, b, constraint, pin=pin, exact=inner, fill=fill, offer=offer)
+            if widened is not None and not fill and self._takes(value, index):
+                if isinstance(a, InferenceVarType):
+                    self._take(a)
+                self._flow(
+                    b, a, constraint, pin=pin, exact=inner, fill=fill, takes=True, offer=offer
+                )
             if any(params) and b.aliases and contains_inference_var(a):
                 # As for a place that ``returns``.
-                self._flow(b, a, constraint, pin=False, exact=inner, fill=fill)
+                taken = tuple(
+                    self._place(variable)
+                    for (part, _), param in zip(pairs, params)
+                    if param
+                    for variable in _variables_of(part)
+                )
+                self._flow(b, a, constraint, pin=False, exact=inner, fill=fill, offer=_of(taken))
+
+    def _takes(self, member: Type, index: int) -> bool:
+        """Whether the type argument *index* of a widened *member* is taken by it only.
+
+        The enum it widens to may also give it: in ``Fe::Mk(gid)``, where another member of
+        ``Fe[A, B]`` returns an ``A``, ``A`` is still passed to ``gid``.
+        """
+        return isinstance(member, RecordType) and self._engine.contravariant(member, index)
 
     def _widen(
         self,
+        value: Type,
         widened: list[tuple[Type, Type]],
         structure: Type,
         slot: InferenceVarType,
@@ -312,7 +345,7 @@ class AliasFlow:
         """Flow a widened member's arguments into those of the enum they instantiate."""
         place = self._place(slot)
         arguments = type_children(structure)
-        for a, b in widened:
+        for index, (a, b) in enumerate(widened):
             part = self._engine.structure(b)
             if part not in arguments:
                 # An argument the member declares itself.
@@ -322,6 +355,10 @@ class AliasFlow:
             source = self._node(a, True, child.exact, constraint, fill)
             add = a.aliases if isinstance(a, InferenceVarType) else ()
             self._link(source, child, add, (), child.exact, pin, constraint, fill)
+            if not fill and self._takes(value, index):
+                if isinstance(a, InferenceVarType):
+                    self._take(a)
+                self._link(child, source, (), add, child.exact, pin, constraint, fill)
 
     def _node(
         self, typ: Type, as_value: bool, exact: bool, constraint: Constraint, fill: bool = False
@@ -389,31 +426,52 @@ class AliasFlow:
                 child.exact = True
                 for edge in (*child.out, *child.into):
                     self._link(
-                        edge.source, edge.target, (), (), True, edge.pin, edge.constraint, edge.fill
+                        edge.source,
+                        edge.target,
+                        (),
+                        (),
+                        True,
+                        edge.pin,
+                        edge.constraint,
+                        edge.fill,
+                        edge.offer,
                     )
             return child
         child = place.children[index] = self._new_place(exact, param)
         for edge in tuple(place.out):
-            self._follow(edge, child, self._child(edge.target, index, exact, param))
+            self._follow(edge, place, child, self._child(edge.target, index, exact, param))
         for edge in tuple(place.into):
-            self._follow(edge, self._child(edge.source, index, exact, param), child)
+            self._follow(edge, edge.source, self._child(edge.source, index, exact, param), child)
         return child
 
-    def _follow(self, edge: _Edge, source: _Place, target: _Place) -> None:
+    def _follow(self, edge: _Edge, whole: _Place, source: _Place, target: _Place) -> None:
         """Link two parts of the places *edge* joins: a parameter the other way around.
+
+        *whole* is what *source* is part of.
 
         Queued, not recursive: linking parts reaches their parts, as deep as a type is.
         """
-        self._parts.append((edge, source, target))
+        self._parts.append((edge, whole, source, target))
         if len(self._parts) > 1:
             return
         while self._parts:
-            edge, source, target = self._parts[0]
+            edge, whole, source, target = self._parts[0]
             if source.param and not edge.fill:
                 source, target = target, source
-            self._link(source, target, (), (), edge.exact, edge.pin, edge.constraint, edge.fill)
+            self._link(
+                source,
+                target,
+                (),
+                (),
+                edge.exact,
+                edge.pin,
+                edge.constraint,
+                edge.fill,
+                edge.offer,
+            )
             if target.returns and source.stated is None and not (edge.fill or edge.exact):
-                self._link(target, source, (), (), False, False, edge.constraint, False)
+                offer = _parameters(whole)
+                self._link(target, source, (), (), False, False, edge.constraint, False, offer)
             self._parts.popleft()
 
     def _link(
@@ -426,6 +484,7 @@ class AliasFlow:
         pin: bool,
         constraint: Constraint,
         fill: bool,
+        offer: _Offer | None = None,
     ) -> None:
         if source is target:
             return
@@ -434,11 +493,12 @@ class AliasFlow:
         known = self._edges.get(key)
         if known is not None:
             exact, pin, fill = exact or known.exact, pin or known.pin, fill and known.fill
-            if (exact, pin, fill) == (known.exact, known.pin, known.fill):
+            offer = None if offer is None else known.offer
+            if (exact, pin, fill, offer) == (known.exact, known.pin, known.fill, known.offer):
                 return
             known.source.out.remove(known)
             known.target.into.remove(known)
-        edge = _Edge(source, target, add, strip, exact, pin, fill, constraint)
+        edge = _Edge(source, target, add, strip, exact, pin, fill, constraint, offer)
         self._edges[key] = edge
         self._forget_values()
         source.out.append(edge)
@@ -452,9 +512,9 @@ class AliasFlow:
             child = source.children.get(index) or target.children[index]
             a = self._child(source, index, exact, child.param)
             b = self._child(target, index, exact, child.param)
-            self._follow(edge, a, b)
+            self._follow(edge, source, a, b)
         if exact:
-            self._link(target, source, strip, add, True, pin, constraint, fill)
+            self._link(target, source, strip, add, True, pin, constraint, fill, offer)
 
     def _state(
         self, place: _Place, chain: Chain, pin: bool, constraint: Constraint, written: bool
@@ -490,7 +550,8 @@ class AliasFlow:
     def _forget_values(self) -> None:
         self._values.clear()
         self._asks.clear()
-        self._live = None
+        self._feds.clear()
+        self._wrapping.clear()
         self._read.clear()
 
     def _asked(self, start: _Place) -> Chain | None:
@@ -502,24 +563,35 @@ class AliasFlow:
         to ``fp`` through the result of the generic ``res``, so the parameter is ``P``.
         """
         if start not in self._asks:
-            holding = self._holding(start)
-            answers: dict[_Place, Chain | None] = {}
-
-            def needs(place: _Place) -> Iterator[_Place]:
-                for edge in place.out:
-                    target = edge.target
-                    if edge.fill or target.stated is not None or target in answers:
-                        continue
-                    if target.param or target in holding:
-                        yield target
-
-            for component in _components(start, needs):
-                self._answer(component, holding, answers)
-            self._asks[start] = answers[start]
+            answer = self._asked_along(start, filling=False)
+            if answer is None and start not in self._fed(frozenset()):
+                answer = self._asked_along(start, filling=True)
+            self._asks[start] = answer
         return self._asks[start]
 
+    def _asked_along(self, start: _Place, *, filling: bool) -> Chain | None:
+        """:meth:`_asked` along the edges carrying values, or with *filling* along all."""
+        fed = self._fed(frozenset((start,)))
+        answers: dict[_Place, Chain | None] = {}
+
+        def needs(place: _Place) -> Iterator[_Place]:
+            for edge in place.out:
+                target = edge.target
+                if edge.fill and not filling or target.stated is not None or target in answers:
+                    continue
+                if target.param or target not in fed:
+                    yield target
+
+        for component in _components(start, needs):
+            self._answer(component, fed, answers, filling)
+        return answers[start]
+
     def _answer(
-        self, component: list[_Place], holding: set[_Place], answers: dict[_Place, Chain | None]
+        self,
+        component: list[_Place],
+        fed: set[_Place],
+        answers: dict[_Place, Chain | None],
+        filling: bool,
     ) -> None:
         """Lower the *answers* of *component*, from nothing asked, until none changes."""
         members = set(component)
@@ -533,12 +605,12 @@ class AliasFlow:
             found = []
             for edge in place.out:
                 target = edge.target
-                if edge.fill:
+                if edge.fill and not filling or not self._counts(edge):
                     continue
                 if target.stated is not None:
                     below = target.stated if target.param else None
                 else:
-                    below = answers.get(target) if target.param or target in holding else None
+                    below = answers.get(target) if target.param or target not in fed else None
                 if below is not None:
                     found.append(edge.asks(below))
             old = answers[place]
@@ -553,55 +625,51 @@ class AliasFlow:
                     if edge.source in members:
                         pending[edge.source] = None
 
-    def _holding(self, start: _Place) -> set[_Place]:
-        """*start* and the unstated places that no known value reaches but through it.
+    def _fed(self, blocked: frozenset[_Place]) -> set[_Place]:
+        """The places a known value reaches without passing *blocked*, offers left out.
 
-        What is asked of such a place is asked of the value of *start*, over however many
-        edges it arrives: in ``compose(res, fp)`` the result of ``res`` holds nothing else.
-        A place that another known value reaches joins them and asks nothing of each.
+        What is asked of any other is asked of the value of a blocked parameter, over
+        however many edges it arrives: in ``compose(res, fp)`` the result of ``res`` holds
+        nothing else.
         """
-        if self._live is None:
-            self._live = {place for place in self._places if place.stated is not None}
-            reached = list(self._live)
+        fed = self._feds.get(blocked)
+        if fed is None:
+            fed = self._feds[blocked] = {
+                place for place in self._places if place.stated is not None
+            } - blocked
+            reached = list(fed)
             while reached:
                 for edge in reached.pop().out:
-                    if edge.carries and edge.target not in self._live:
-                        self._live.add(edge.target)
-                        reached.append(edge.target)
-        found = {start}
-        pending = [start]
-        while pending:
-            for edge in pending.pop().out:
-                target = edge.target
-                if edge.carries and target.stated is None and target not in found:
-                    found.add(target)
-                    pending.append(target)
-        pending = list(found)
-        while pending:
-            place = pending.pop()
-            if place is start or place not in found:
-                continue
-            if any(
-                edge.carries and edge.source in self._live and edge.source not in found
-                for edge in place.into
-            ):
-                found.discard(place)
-                pending.extend(edge.target for edge in place.out if edge.target in found)
-        return found
+                    target = edge.target
+                    if edge.carries and edge.offer is None:
+                        if target not in blocked and target not in fed:
+                            fed.add(target)
+                            reached.append(target)
+        return fed
+
+    def _counts(self, edge: _Edge) -> bool:
+        """Whether *edge* is an inflow: an offer is one while its target states nothing.
+
+        A generic function given where ``Ref -> Name`` is expected converts through the
+        common ancestor of what it is passed and ``Name``. Not one whose result known values
+        reach past its parameters: ``gid(frr)`` returns a ``Ref``.
+        """
+        return edge.offer is None or edge.target not in self._fed(frozenset(edge.offer()))
 
     def _inflows(self, place: _Place) -> Iterator[_Edge]:
         """The edges whose sources decide the value of *place*."""
         if place.stated is None and not (place.param and self._asked(place) is not None):
-            yield from (edge for edge in place.into if edge.carries)
+            yield from (edge for edge in place.into if edge.carries and self._counts(edge))
 
     def _value(self, place: _Place) -> Chain | None:
-        """The chain of *place*, or ``None`` while nothing flows into it."""
+        """The chain of *place*, or ``None`` while nothing flows into it.
+
+        One being valued, which an alias argument mentioning it reads, has that of the
+        current round.
+        """
         if place.stated is not None:
             return place.stated
         if place not in self._values:
-            if place in self._busy:
-                # An alias argument mentioning what it is an argument of.
-                return None
             self._solve_components(place)
         return self._values[place]
 
@@ -611,9 +679,7 @@ class AliasFlow:
         def needs(place: _Place) -> Iterator[_Place]:
             for edge in self._inflows(place):
                 source = edge.source
-                if not (
-                    source.stated is not None or source in self._values or source in self._busy
-                ):
+                if not (source.stated is not None or source in self._values):
                     yield source
 
         for component in _components(start, needs):
@@ -623,7 +689,8 @@ class AliasFlow:
         """Raise the values of *component* together until none changes."""
         members = set(component)
         self._busy |= members
-        values: dict[_Place, Chain | None] = dict.fromkeys(component)
+        for place in component:
+            self._values[place] = None
         cyclic = len(component) > 1
         pending = component
         while pending:
@@ -635,23 +702,30 @@ class AliasFlow:
                         raised[place] = asked
                         continue
                 found = []
+                # Whether some inflow says more than what an unknown value is wrapped in.
+                told = False
                 # What an unknown value is wrapped in, where no inflow is known.
                 wrapped = []
                 for edge in self._inflows(place):
                     source = edge.source
-                    value = values[source] if source in members else self._value(source)
+                    value = self._value(source)
                     if value is not None:
                         found.append((edge.carry(value), edge.constraint))
+                        told = told or source not in self._wrapping
                     elif edge.add and source not in members:
                         # A cycle states nothing: ``Fa(res)``, where ``A`` takes ``Id[A]``.
                         wrapped.append((edge.carry(()), edge.constraint))
+                if told or not (found or wrapped):
+                    self._wrapping.discard(place)
+                else:
+                    self._wrapping.add(place)
                 found = found or wrapped
-                old = values[place]
+                old = self._values[place]
                 if old is not None:
                     found.append((old, found[0][1]))
                 raised[place] = self._join(found) if found else None
-            changed = [place for place, value in raised.items() if not _same(values[place], value)]
-            values.update(raised)
+            changed = [p for p, value in raised.items() if not _same(self._values[p], value)]
+            self._values.update(raised)
             # Only what a changed value flows into can change in the next round.
             targets = {
                 edge.target: None
@@ -662,7 +736,6 @@ class AliasFlow:
             }
             pending = list(targets)
         self._busy -= members
-        self._values.update(values)
 
     def _join(self, found: Sequence[tuple[Chain, Constraint]]) -> Chain:
         """The closest common ancestor of the chains *found*."""
@@ -719,6 +792,7 @@ class AliasFlow:
             self._open = []
             for place in tuple(self._places):
                 self._value(place)
+            self._relate_stated()
             if not self._open:
                 break
             for argument, joined, constraint in self._open:
@@ -727,20 +801,45 @@ class AliasFlow:
         checks, self._checks = self._checks, []
         for place in tuple(self._places):
             value = self._value(place)
-            # A stated chain, and a parameter its functions decide, take what flows in.
-            if value is None or (
-                place.stated is None and not (place.param and self._asked(place) is not None)
-            ):
+            if value is None:
                 continue
+            # A stated chain, and a parameter its functions decide, take what flows in;
+            # another is the join of what flows in, without the aliases an edge strips.
+            is_join = place.stated is None and not (place.param and self._asked(place) is not None)
             for edge in place.into:
-                if edge.exact or edge.fill:
+                if edge.exact or edge.fill or is_join and not edge.strip or not self._counts(edge):
                     continue
                 source = self._value(edge.source)
                 if source is not None:
-                    checks.append((edge.carry(source), value, False, edge.constraint))
+                    # As with the type argument written: ``Id[U]`` around what ``U`` takes.
+                    checks.append((edge.add + source, edge.strip + value, False, edge.constraint))
         for check in checks:
             if check[0] or check[1]:
                 self._compare(*check)
+
+    def _relate_stated(self) -> None:
+        """Leave open the alias arguments a stated chain awaits from what flows into it.
+
+        In ``show-key(same(key(name)))`` the ``Key`` of ``show-key`` learns ``Name`` from the
+        ``Key[Name]`` that ``same`` returns.
+        """
+        for place in tuple(self._places):
+            stated = place.stated
+            if not stated or not any(ref.type_args for ref in stated):
+                continue
+            for edge in place.into:
+                chain = None
+                if edge.carries and self._counts(edge):
+                    chain = self._value(edge.source)
+                if chain is None:
+                    continue
+                for x, y in matching_alias_refs(edge.carry(chain), stated):
+                    self._open.extend(
+                        (b, self.read(a), edge.constraint)
+                        for a, b in zip(x.type_args, y.type_args, strict=True)
+                        if contains_inference_var(self._engine.structure(b))
+                        and not contains_inference_var(self._engine.structure(a))
+                    )
 
     # -- reading ----------------------------------------------------------
 
@@ -763,42 +862,40 @@ class AliasFlow:
         self._read.clear()
 
     def _read_type(
-        self, typ: Type, owners: frozenset[InferenceVarType], hidden: _Hidden | None = None
+        self, typ: Type, reading: frozenset[_Place], hidden: _Hidden | None = None
     ) -> Type:
         if not contains_inference_var(typ):
             return typ
         if isinstance(typ, InferenceVarType):
             variable = with_aliases(typ, ()) if typ.aliases else typ
-            read = self._read_place(variable, self._variables.get(variable), owners, hidden)
+            read = self._read_place(variable, self._variables.get(variable), reading, hidden)
             if hidden is not None and hidden.hides:
                 # A value only has to convert to what the occurrence strips.
                 # An unsolved slot as hint would take what the value is built from.
                 return hidden.fresh() if read == variable else read
-            return prepend_aliases(read, self._slot_chain(typ, owners, hidden))
+            return prepend_aliases(read, self._slot_chain(typ, reading, hidden))
         children = type_children(typ)
         parts = tuple(
-            self._read_type(part, owners, None if hidden is None else hidden.below(typ, index))
+            self._read_type(part, reading, None if hidden is None else hidden.below(typ, index))
             for index, part in enumerate(children)
         )
         result: Type = typ
         if any(a is not b for a, b in zip(parts, children)):
             result = replace_type_children(typ, parts)
-        chain = self._slot_chain(typ, owners, hidden)
+        chain = self._slot_chain(typ, reading, hidden)
         return result if chain == result.aliases else with_aliases(result, chain)
 
-    def _slot_chain(
-        self, typ: Type, owners: frozenset[InferenceVarType], hidden: _Hidden | None
-    ) -> Chain:
+    def _slot_chain(self, typ: Type, reading: frozenset[_Place], hidden: _Hidden | None) -> Chain:
         """The chain *typ* is written with, as *hidden* lets it be seen."""
         if hidden is not None and hidden.returned:
             return ()
-        return self._read_chain(typ.aliases, owners, hidden)
+        return self._read_chain(typ.aliases, reading, hidden)
 
     def _read_place(
         self,
         structure: Type,
         place: _Place | None,
-        owners: frozenset[InferenceVarType],
+        reading: frozenset[_Place],
         hidden: _Hidden | None,
     ) -> Type:
         """*structure* with the chains of *place* and those below it."""
@@ -810,21 +907,21 @@ class AliasFlow:
         dropped = self._dropped
         if hidden is None and (done := self._read.get(key)) is not None:
             return done[1]
-        node, inside = structure, owners
+        node, inside = structure, reading
         while isinstance(node, InferenceVarType):
             variable = with_aliases(node, ()) if node.aliases else node
             if place is None or not (place.into or place.out or place.children):
                 place = self._variables.get(variable, place)
-            root, solution = self._engine.solution_of(variable)
+            solution = self._engine.solution_of(variable)[1]
+            if place is not None:
+                inside = inside | {place}
             if solution is None:
                 # The variable itself, not its representative: its position is its own.
                 if place is None or hidden is not None:
                     return variable
-                above = self._read_chain(
-                    self._filled(place, set()) or (), inside | {root}, at=place
-                )
+                above = self._read_chain(self._filled(place, set()) or (), inside)
                 return with_aliases(variable, above) if above else variable
-            node, inside = solution, inside | {root}
+            node = solution
         children = type_children(node)
         parts = [
             self._read_place(
@@ -844,7 +941,7 @@ class AliasFlow:
         elif place is not None and place.written:
             chain = place.stated or ()
         if chain:
-            chain = self._read_chain(chain, inside, hidden, at=place)
+            chain = self._read_chain(chain, inside, hidden)
         if (
             hidden is not None
             and hidden.hides
@@ -856,45 +953,37 @@ class AliasFlow:
             return hidden.fresh()
         if chain != result.aliases:
             result = with_aliases(result, chain)
-        # What no cycle cut short reads the same under any owners.
+        # What no cycle cut short reads the same whatever is being read.
         # Nor does what is read while valuing, before every place read is final.
         if hidden is None and dropped == self._dropped and not self._busy:
             self._read[key] = (structure, place), result
         return result
 
-    def _read_shallow(
-        self, variable: InferenceVarType, owners: frozenset[InferenceVarType]
-    ) -> Type:
-        """A variable equal to what is being read: its structure with its own chain only."""
-        place = self._variables.get(with_aliases(variable, ()))
-        chain = () if place is None else self._filled(place, set()) or ()
-        inside = owners | {self._engine.solution_of(variable)[0]}
-        own = tuple(
-            replace(ref, type_args=tuple(self._read_type(arg, inside) for arg in ref.type_args))
-            for ref in chain
-            if not any(self._engine.mentions(owners, arg) for arg in ref.type_args)
-        )
-        return prepend_aliases(self._engine.structure(variable), own)
-
     def _filled(self, place: _Place, seen: set[_Place]) -> Chain | None:
         """The chain of *place*; an unknown one is that of the places it flows to.
 
         ``None`` while those are unknown too. A value known to have no alias is not
-        unknown: flowing into a ``P`` and a ``text`` gives no alias.
+        unknown: flowing into a ``P`` and a ``text`` gives no alias. A value that only wraps
+        an unknown is filled too: in ``need(cmpo(gid, res))`` the ``Id[V]`` returned into a
+        ``P`` leaves ``V`` to be ``P``, and the result to be an ``Id[P]`` of it.
         """
         value = self._value(place)
-        if value is not None:
+        # A place being valued is not filled: it would take the alias of its context.
+        if place in self._busy or value is not None and place not in self._wrapping:
             return value
         seen.add(place)
         found: Chain | None = None
         for edge in place.out:
-            if edge.target in seen:
+            if edge.target in seen or not self._counts(edge):
                 continue
             below = self._filled(edge.target, seen)
             if below is not None:
                 chain = strip_alias_wrappers(edge.strip + below, edge.add)
                 found = chain if found is None else _common_suffix((found, chain), self._agreed)
-        return found
+        if value is None:
+            return found
+        # What the unknown inside a wrapping value takes comes after its wrappers.
+        return value if found is None else value + strip_alias_wrappers(found, value)
 
     def _agreed(self, args: Sequence[Type]) -> Type | None:
         """The join of alias arguments as they stand, or ``None`` if they differ."""
@@ -909,37 +998,49 @@ class AliasFlow:
     def _read_chain(
         self,
         chain: Chain,
-        owners: frozenset[InferenceVarType],
+        reading: frozenset[_Place],
         hidden: _Hidden | None = None,
-        *,
-        at: _Place | None = None,
     ) -> Chain:
-        """*chain* with its arguments read, without entries mentioning an owner.
+        """*chain* with its arguments read, without entries mentioning a place in *reading*.
 
-        A leaf argument naming another place than *at* is only equal to an owner, and stays.
+        That ends the reading of every graph: in ``U -> Tag[U]`` the alias of ``U`` may
+        mention ``U``. A variable merely equal to one being read is read like any other: in
+        ``[res, res]`` the position of the elements' result is not the place of ``V``.
         """
         read: list[AliasRef] = []
         for ref in chain:
             if not ref.type_args:
                 read.append(ref)
                 continue
-            args: list[Type] = []
-            for argument in ref.type_args:
-                if not (owners and self._engine.mentions(owners, argument)):
-                    args.append(self._read_type(argument, owners, hidden))
-                elif (
-                    isinstance(argument, InferenceVarType)
-                    and self._variables.get(with_aliases(argument, ())) is not at
-                    and not type_children(self._engine.structure(argument))
-                ):
-                    args.append(self._read_shallow(argument, owners))
-                else:
-                    break
-            if len(args) < len(ref.type_args):
+            if reading and any(self._mentions(reading, argument) for argument in ref.type_args):
                 self._dropped += 1
                 continue
-            read.append(replace(ref, type_args=tuple(args)))
+            args = tuple(self._read_type(arg, reading, hidden) for arg in ref.type_args)
+            read.append(replace(ref, type_args=args))
         return tuple(read)
+
+    def _mentions(self, places: frozenset[_Place], typ: Type) -> bool:
+        """Whether *typ* is spelled with a variable whose place is one of *places*."""
+        if isinstance(typ, InferenceVarType):
+            return self._variables.get(with_aliases(typ, ())) in places
+        return any(self._mentions(places, child) for child in type_children(typ))
+
+
+def _variables_of(typ: Type) -> Iterator[InferenceVarType]:
+    """The variables *typ* is spelled with."""
+    if isinstance(typ, InferenceVarType):
+        yield typ
+    for child in type_children(typ):
+        yield from _variables_of(child)
+
+
+def _of(places: tuple[_Place, ...]) -> _Offer:
+    return lambda: places
+
+
+def _parameters(function: _Place) -> _Offer:
+    """The parameters of *function*, which may be found only later."""
+    return lambda: tuple(child for child in function.children.values() if child.param)
 
 
 @dataclass(frozen=True, slots=True)

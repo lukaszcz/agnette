@@ -878,6 +878,9 @@ arguments: `array[Branch]` converts to `array[text]`, not to `array[Ref]`.
   an `array[text]`, `[branch, name]` an `array[Name]`. The result does not
   depend on the order. Numbers of two differently aliased types, or an `int`
   and an aliased `decimal`, join to `decimal`.
+- **Inferred and written.** An argument converts to the parameter type with the
+  inferred type arguments written into it: with `type Id[T] = T` and
+  `f(a: Id[T], b: T)`, `f(name, name)` is accepted and `f(name, ref)` is not.
 - **Order.** The order of arguments, elements, and branches changes neither what
   is accepted nor what is inferred. Aliases flow from a value into the call
   around it, never back: a generic call used as an argument keeps the type, and

@@ -907,3 +907,106 @@ def test_a_hinted_constructor_of_a_generic_function_in_every_order(tmp_path: Pat
         typed.add(_types(tmp_path / str(index), definitions, body))
     assert len(typed) == 1, typed
     assert None not in typed
+
+
+_SIBLING_TEXTS = """
+type Name = text
+type Ref = text
+type Key[T] = text
+record Fun[A, B]
+  run: A -> B
+enum Fe[A, B]
+  | Mk(f: A -> B)
+  | Kn(g: B -> A)
+  | Both(f: A -> B, g: B -> A)
+def res[V](x: V) -> Id[V] = x
+def frr(x: R) -> R = x
+def fpp(x: P) -> P = x
+def same[T](x: T) -> T = x
+def pk2[T](a: T, b: T) -> T = a
+def cmpo[A, B, C](f: A -> B, g: B -> C) -> A -> C = fn(x) => g(f(x))
+def apply[A, B](x: A, f: A -> B) -> B = f(x)
+def up[A, B](f: A -> B) -> A -> Id[B] = f
+def dn[A, B](f: Id[A] -> B) -> A -> B = f
+def tagged[A](x: A, f: A -> Tag[A]) -> Tag[A] = f(x)
+def key[T](x: T) -> Key[T] = "k"
+def show-key[T](k: Key[T]) -> unit = ()
+def need(f: P -> P) -> unit = ()
+def run-on(f: Name -> Name) -> unit = ()
+def open-ref(x: Ref) -> unit = ()
+def settle-on[A](value: A, repair: Checked[A] -> A) -> A = value
+"""
+
+
+def _in_both_orders(
+    tmp_path: Path, result: str, arguments: Sequence[tuple[str, str]], body: str = ""
+) -> set[str | None]:
+    """The types of a call passing each (parameter type, argument), over all parameter orders."""
+    typed = set()
+    spelled = result + " ".join(slot for slot, _ in arguments)
+    variables = ", ".join(name for name in ("U", "V") if name in spelled)
+    for index, order in enumerate(permutations(arguments)):
+        parameters = ", ".join(f"x{i}: {slot}" for i, (slot, _) in enumerate(order))
+        definitions = (
+            f"{_SIBLING_TEXTS}def call[{variables}]({parameters}) -> {result} = "
+            'raise Abort(message = "")\n'
+        )
+        call = f"call({', '.join(argument for _, argument in order)})"
+        typed.add(_types(tmp_path / str(index), definitions, f"{body}  let joined = {call}\n"))
+    return typed
+
+
+def test_a_cycle_being_valued_does_not_take_the_alias_of_its_context(tmp_path: Path) -> None:
+    body = '  let name: Name = "n"\n  let joined = apply(settle-on(check(name), same), open-ref)\n'
+    assert _types(tmp_path, _SIBLING_TEXTS, body) is None
+
+
+def test_the_order_does_not_decide_how_often_an_alias_wraps_a_result(tmp_path: Path) -> None:
+    typed = _in_both_orders(
+        tmp_path, "Box[V]", (("U -> V", "up(res)"), ("U", "p"), ("V -> unit", "fn(k) => ()"))
+    )
+    assert len(typed) == 1, typed
+
+
+def test_an_enum_of_several_members_is_typed_alike_in_every_order(tmp_path: Path) -> None:
+    typed = _in_both_orders(tmp_path, "Box[U]", (("Fe[U, V]", "Fe::Mk(gid)"), ("V", "r")))
+    assert typed == {"Box[R]"}
+
+
+def test_a_function_composed_of_the_slot_it_must_feed_is_read_to_an_end(tmp_path: Path) -> None:
+    typed = _in_both_orders(
+        tmp_path, "Box[U]", (("U -> Tag[U]", "gid"), ("V -> U", "cmpo(tagof, res)"))
+    )
+    assert len(typed) == 1, typed
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "run-on(same(check))",
+        "need(pk2(res, gid))",
+        "need(dn(res))",
+        "need(cmpo(gid, res))",
+        "need(cmpo(res, gid))",
+        "show-key(same(key(name)))",
+    ],
+)
+def test_the_expected_type_fills_through_an_inner_call(tmp_path: Path, call: str) -> None:
+    body = f'  let name: Name = "n"\n  {call}\n  let joined = p\n'
+    assert _types(tmp_path, _SIBLING_TEXTS, body) == "P"
+
+
+@pytest.mark.parametrize(
+    ("argument", "accepted"),
+    [
+        pytest.param("gid", True, id="generic"),
+        pytest.param("gid(frr)", False, id="instantiated"),
+        pytest.param("pk2(frr, frr)", False, id="joined"),
+        pytest.param("Fun(frr).run", False, id="field"),
+    ],
+)
+def test_a_stated_result_is_not_offered_to_a_sibling(
+    tmp_path: Path, argument: str, accepted: bool
+) -> None:
+    typed = _in_both_orders(tmp_path, "Box[U]", (("U -> P", argument), ("U", "r")))
+    assert typed == ({"Box[R]"} if accepted else {None})
