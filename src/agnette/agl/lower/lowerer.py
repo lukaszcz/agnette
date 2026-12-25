@@ -971,7 +971,7 @@ class _Lowerer:
         # call) instead of lowering the evidence again. ``None`` marks an entry still to lower.
         self._lowered_evidence_irs: dict[int, tuple[IrExpr | None, ...]] = {}
         # The static of each closed block-instance term met so far, in creation order
-        # (``_lower_instance_evidence``), and, by function, the terms whose statics its body
+        # (``_instance_key``), and, by function, the terms whose statics its body
         # loads outside nested closures: building a term runs the instance functions of its
         # construction closure, which load those.
         self._instance_shapes: dict[_InstanceShape, int] = {}

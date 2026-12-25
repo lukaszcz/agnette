@@ -1887,7 +1887,7 @@ class _Resolver(ModuleSources):
 
         An entry applies a trait (builtin or user) to type expressions over
         *type_params*, *decl*'s in scope (for a method they include its receiver's, see
-        ``_receiver_type_params`` in the parser; for a trait member, the trait's; for an
+        ``receiver_head_slots`` in the syntax; for a trait member, the trait's; for an
         instance member, the instance's). Only an entry whose evidence source may supply
         (:func:`~agnette.agl.semantics.evidence.source_names_evidence`) may be named, and on
         an ``extern def``/``builtin def`` every entry must be a builtin trait. An instance

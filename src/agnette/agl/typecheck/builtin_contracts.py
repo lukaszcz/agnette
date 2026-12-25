@@ -204,7 +204,7 @@ def rerooted_signature(sig: FunctionSignature, prefix: tuple[str, ...]) -> Funct
     is always written at scope path ``()``. Re-rooting *sig* onto that same
     frame before :func:`signature_matches` compares it lets a scoped
     ``builtin def`` validate against, and dispatch with, the canonical
-    nominal — mirroring ``_TypeBuilder._reroot_typedef``.
+    nominal.
     """
     if not prefix:
         return sig
