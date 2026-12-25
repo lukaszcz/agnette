@@ -5,16 +5,29 @@ from __future__ import annotations
 import ctypes
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from agnette.core import process
 from agnette.core.process import killing_descendants
+from tests.agl.isolated_runner import run_callable
 
 _SLEEPER = ["sleep", "60"]
 
 
-def test_every_child_is_killed() -> None:
+def test_every_child_is_killed(tmp_path: Path) -> None:
+    # The cleanup must not reach pytest's own children, including its zygote.
+    unrelated = subprocess.Popen(_SLEEPER)
+    try:
+        run_callable(_every_child_is_killed, tmp_path)
+        assert unrelated.poll() is None
+    finally:
+        unrelated.kill()
+        unrelated.wait()
+
+
+def _every_child_is_killed(tmp_path: Path) -> None:
     before = subprocess.Popen(_SLEEPER)
     with killing_descendants():
         inside = subprocess.Popen(_SLEEPER, start_new_session=True)
@@ -26,7 +39,11 @@ def test_every_child_is_killed() -> None:
         child.wait()
 
 
-def test_the_adopting_of_orphans_is_left_as_it_was() -> None:
+def test_the_adopting_of_orphans_is_left_as_it_was(tmp_path: Path) -> None:
+    run_callable(_the_adopting_of_orphans_is_left_as_it_was, tmp_path)
+
+
+def _the_adopting_of_orphans_is_left_as_it_was(tmp_path: Path) -> None:
     with killing_descendants():
         with killing_descendants():
             pass
@@ -42,16 +59,22 @@ def _adopts_orphans() -> bool:
     return bool(flag.value)
 
 
-def test_giving_up_on_a_process_that_cannot_be_killed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_giving_up_on_a_process_that_cannot_be_killed(tmp_path: Path) -> None:
+    run_callable(_giving_up_on_a_process_that_cannot_be_killed, tmp_path)
+
+
+def _giving_up_on_a_process_that_cannot_be_killed(tmp_path: Path) -> None:
     def refuse(pid: int, signal_number: int) -> None:
         raise PermissionError(pid)
 
-    monkeypatch.setattr(process, "_DESCENDANT_KILL_WAIT", 0.05)
-    with monkeypatch.context() as patched:
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(process, "_DESCENDANT_KILL_WAIT", 0.05)
         with killing_descendants():
             survivor = subprocess.Popen(_SLEEPER)
             patched.setattr(os, "kill", refuse)
 
-    assert survivor.poll() is None
-    survivor.kill()
-    survivor.wait()
+    try:
+        assert survivor.poll() is None
+    finally:
+        survivor.kill()
+        survivor.wait()
