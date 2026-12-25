@@ -73,6 +73,14 @@ def test_referenced_enum_member_aliases_match_in_patterns_and_is_tests() -> None
     )
 
 
+def test_sibling_aliases_of_record_match_in_constructor_pattern() -> None:
+    resolve_and_check_inline_entry(
+        "record Point\n  x: int\n"
+        "type P = Point\ntype Q = Point\n"
+        "def get(p: P) -> int = case p of | Q(x) => x\n()"
+    )
+
+
 def test_applied_enum_owner_does_not_select_a_referenced_member() -> None:
     source = (
         "record R[T]\n"

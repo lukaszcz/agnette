@@ -8411,10 +8411,10 @@ class _Checker:
             and template.template.decl_id == record_type.decl_id
         ):
             return False
-        match = match_nominal_owner_template(template, record_type)
-        return match is not None and convertible(
-            substitute(template.template, dict(match.bindings)), record_type
-        )
+        owner = with_aliases(template.template, ())
+        target = with_aliases(record_type, ())
+        match = match_nominal_owner_template(replace(template, template=owner), target)
+        return match is not None and convertible(substitute(owner, dict(match.bindings)), target)
 
     def _enum_member_for_constructor_candidate(
         self, enum_type: EnumType, candidate: ConstructorRef
