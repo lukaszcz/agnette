@@ -73,3 +73,45 @@ def test_closed_standard_descriptors_are_opened_on_the_null_device(tmp_path: Pat
     result = run_callable(_closed_streams, tmp_path, timeout=30.0)
 
     assert result.value == ["", True, True, True]
+
+
+@pytest.mark.parametrize(
+    ("completing", "expected"), [(True, SystemExit), (False, KeyboardInterrupt)]
+)
+def test_an_interrupted_completion_ends_quietly_even_while_importing(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    completing: bool,
+    expected: type[BaseException],
+) -> None:
+    class _Interrupted:
+        def __getattr__(self, name: str) -> object:
+            raise KeyboardInterrupt
+
+    monkeypatch.setitem(sys.modules, "agnette.agm.cli", _Interrupted())
+    monkeypatch.delenv("_AGM_COMPLETE", raising=False)
+    if completing:
+        monkeypatch.setenv("_AGM_COMPLETE", "complete_zsh")
+
+    with pytest.raises(expected) as ended:
+        main()
+
+    assert capsys.readouterr() == ("", "")
+    if isinstance(ended.value, SystemExit):
+        assert ended.value.code == 130
+
+
+def test_an_interrupted_completion_ends_quietly_while_running(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def interrupted(*args: object) -> object:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("agnette.agm.cli_support.command_tree.for_command_line", interrupted)
+    monkeypatch.setenv("_AGM_COMPLETE", "complete_zsh")
+
+    with pytest.raises(SystemExit) as ended:
+        main()
+
+    assert ended.value.code == 130
+    assert capsys.readouterr() == ("", "")

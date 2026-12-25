@@ -163,7 +163,7 @@ def print_registered_command_help(command_path: Sequence[str], ctx: object) -> b
         return True
     from agnette.agm.cli_support.program_discovery import registered_program_command
 
-    program, command = registered_program_command(registration.program, registration.package)
+    program, command, _ = registered_program_command(registration.program, registration.package)
     print(
         registered_command_help(
             path_name,

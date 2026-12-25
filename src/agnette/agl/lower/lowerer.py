@@ -1256,13 +1256,15 @@ class _Lowerer:
                 raise AssertionError(unreachable)
 
     def lower_host_evidence(self, terms: HostEvidenceTerms, span: SourceSpan) -> HostEvidence:
-        """Lower what the host reads a parameter declared at *span* with."""
+        """Lower what the host uses a parameter declared at *span* with."""
         location = self._loc(span)
 
-        def operand(term: HostTerm) -> HostOperand:
+        def operand(term: HostTerm | None) -> HostOperand | None:
+            if term is None:
+                return None
             return HostOperand(self._evidence_operand(term.evidence, location), term.wraps)
 
-        return HostEvidence(parse=None if terms.parse is None else operand(terms.parse))
+        return HostEvidence(parse=operand(terms.parse), complete=operand(terms.complete))
 
     def _evidence_operands(self, node_id: int, span: SourceSpan) -> tuple[IrExpr, ...]:
         """Lower the evidence recorded for the occurrence *node_id*; empty if it takes none."""

@@ -444,13 +444,14 @@ class HostOperand:
 
 @dataclass(frozen=True, slots=True)
 class HostEvidence:
-    """What the host reads a parameter with, one optional entry per trait."""
+    """What the host uses a parameter with, one optional entry per trait."""
 
     parse: HostOperand | None = None
+    complete: HostOperand | None = None
 
     def entries(self) -> tuple[HostOperand, ...]:
         """The entries it has."""
-        return tuple(entry for entry in (self.parse,) if entry is not None)
+        return tuple(entry for entry in (self.parse, self.complete) if entry is not None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -547,7 +548,8 @@ class ExecutableProgram:
       ``param_decoders`` — every ``@param`` identity (binding or ``def`` parameter)
         -> its host-value decoder, compiled alongside program parameter signatures.
       ``host_evidence`` — each host parameter (``@param`` or program argument) the host reads
-        with a custom ``Parse`` -> its ``HostEvidence``.
+        with a custom ``Parse`` or completes with a custom ``Complete`` -> its
+        ``HostEvidence``.
       ``param_spans`` — every ``@param`` identity -> declaration span,
         retained to anchor host-value decode diagnostics in their source file.
       ``type_descriptors`` — one ``TypeDescriptor`` per closed type the program uses as an

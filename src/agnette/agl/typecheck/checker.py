@@ -2408,6 +2408,25 @@ class _Checker:
             raise AglTypeError(
                 f"Parameter type '{typ!r}' contains free type variables: {names}.", span=span
             )
+        self._record_host_evidence(typ, span, node_id)
+
+    def _record_host_evidence(self, typ: Type, span: SourceSpan, node_id: int) -> None:
+        """Record how the host reads text as *typ* and completes it, where either reaches a
+        custom ``Parse`` or ``Complete``.
+        """
+        terms = HostEvidenceTerms(
+            parse=self._host_parse_term(typ, span, node_id),
+            complete=self._host_complete_term(typ),
+        )
+        if terms.entries():
+            self._host_evidence[node_id] = terms
+
+    def _host_parse_term(self, typ: Type, span: SourceSpan, node_id: int) -> HostTerm | None:
+        """Return the custom ``Parse`` the host reads a *typ* with, if it reaches one.
+
+        An ``Option`` or ``Optional`` reads its value type, unless an instance reads it whole.
+        Raises for a *typ* the host cannot read.
+        """
         table = self._env.type_table
         decodable = isinstance(typ, TextType) or satisfies(
             typ, BuiltinTrait.DECODABLE, table, no_builtin_given
@@ -2433,8 +2452,7 @@ class _Checker:
                 ),
             )
             if any(instance_decls((term,))):
-                self._host_evidence[node_id] = HostEvidenceTerms(parse=HostTerm(term, wraps))
-                return
+                return HostTerm(term, wraps)
         if not isinstance(typ, TextType):
             # Only a type's own ``parse`` reads it without a finite schema.
             self._reject_unbounded_extern_type(typ, span=span, use="a parameter type")
@@ -2462,6 +2480,18 @@ class _Checker:
                 "or declare an instance.",
                 span=span,
             )
+        return None
+
+    def _host_complete_term(self, typ: Type) -> HostTerm | None:
+        """Return the custom ``Complete`` the host completes a *typ* with, if it reaches one."""
+        table = self._env.type_table
+        goal = table.builtin_trait(BuiltinTrait.COMPLETE, (typ,))
+        # Every type has ``Complete``, and only one of a goal's aliases can head its match.
+        result = cast(Solved, solve_goal(goal, table, NO_GIVENS))
+        # A closed type: no bare type variable asks for hidden evidence.
+        term = evidence_term(goal, result, table, NO_GIVENS, partial(self._implied_evidence, None))
+        term = cast(EvidenceTerm, term)
+        return HostTerm(term, wraps=False) if any(instance_decls((term,))) else None
 
     def _check_named_binding(self, stmt: LetDecl | VarDecl) -> Type:
         """Check an intentionally single-name binding form."""

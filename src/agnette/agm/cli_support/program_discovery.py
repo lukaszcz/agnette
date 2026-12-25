@@ -276,8 +276,10 @@ def registered_program_command(
     *,
     context: "ConfigContext | None" = None,
     warning_policy: "WarningPolicy | None" = None,
-) -> "tuple[ProgramDeclInfo | None, ProgramCommand | None]":
+) -> "tuple[ProgramDeclInfo | None, ProgramCommand | None, ProgramDiscoveryArtifacts | None]":
     """Discover a registered command's program declaration and project its command.
+
+    The discovery's artifacts come with them, for completion.
 
     For the surfaces that only describe a registered command; the dispatching
     command keeps its own discovery, whose artifacts it reuses to execute.
@@ -297,7 +299,8 @@ def registered_program_command(
             advisory_warning_policy(context=context) if warning_policy is None else warning_policy
         ),
     )
-    return declaration, registered_command_for(declaration, artifacts[0] if artifacts else None)
+    found = artifacts[0] if artifacts else None
+    return declaration, registered_command_for(declaration, found), found
 
 
 def unmatched_program_message(

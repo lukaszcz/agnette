@@ -836,7 +836,14 @@ class IrInterpreter:
         """
         return arithmetic_signal_raise(exc, nominals=self._program.builtin_nominals)
 
-    def _completions(self, complete: TraitValue, prefix: TextValue, location: Location) -> Value:
+    def run_completions(self, complete: TraitValue, prefix: str) -> list[str]:
+        """Return the candidates the ``Complete`` value *complete* offers for *prefix*."""
+        found = cast(ArrayValue, self._completions(complete, TextValue(prefix), None))
+        return [cast(TextValue, candidate).value for candidate in found.elements]
+
+    def _completions(
+        self, complete: TraitValue, prefix: TextValue, location: Location | None
+    ) -> Value:
         """Return ``completions(prefix)`` of the ``Complete`` value *complete*."""
         member = complete.fields.get("completions")
         if member is not None:

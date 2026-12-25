@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.nodes import IrExpr
     from agnette.agl.ir.program import (
         ExecutableProgram,
+        HostOperand,
         IrTest,
         NominalDescriptor,
         SourceFile,
@@ -1604,6 +1605,41 @@ class PipelineDriver:
             )
         return result, executable, checked
 
+    def lower_selected(
+        self,
+        prepared: PreparedProgram,
+        program: ProgramDeclInfo,
+        *,
+        compiled: "MatchCompiledProgram",
+    ) -> "ExecutableProgram | None":
+        """Lower *compiled* for host calls into *program*; ``None`` if it cannot be lowered."""
+        return self._lower_and_record(prepared, program, compiled=compiled)[1]
+
+    def complete_value(
+        self,
+        prepared: PreparedProgram,
+        checked: "CheckedProgram",
+        executable: "ExecutableProgram",
+        complete: "HostOperand",
+        prefix: str,
+        *,
+        process_environment: "Mapping[str, str]",
+    ) -> list[str]:
+        """Run the ``completions`` of *complete* for *prefix*, on *executable* in this process.
+
+        It imports the companions, so a host that must not run program code calls it in a
+        process of its own. Raises if the program cannot be run or the completion fails.
+        """
+        with self._open_host_interpreter(
+            prepared,
+            checked,
+            executable,
+            use="completing a value",
+            builtin_host_settings={},
+            process_environment=process_environment,
+        ) as host:
+            return host.complete(complete, prefix)
+
     def preflight_arguments(
         self,
         prepared: PreparedProgram,
@@ -2193,7 +2229,7 @@ class _HostParamPresentation(TypedDict):
 class _ModulePresenter:
     """Presents the host parameters of one checked module (candidates, owner)."""
 
-    __slots__ = ("_owner", "_type_table")
+    __slots__ = ("_module", "_owner", "_type_table")
 
     def __init__(
         self,
@@ -2201,8 +2237,15 @@ class _ModulePresenter:
         graph: "ModuleGraph",
         module_id: "ModuleId",
     ) -> None:
-        self._type_table = checked.modules[module_id].type_env.type_table
+        self._module = checked.modules[module_id]
+        self._type_table = self._module.type_env.type_table
         self._owner = graph.owner_of(module_id)
+
+    def completing(self, node_id: int, info: HostParamInfo) -> HostParamInfo:
+        """Return *info*, of the parameter at *node_id*, marked if it is completed by code."""
+        if not _completes_by_code(self._module, node_id):
+            return info
+        return replace(info, completion_key=info.key)
 
     def __call__(self, type_: "Type") -> _HostParamPresentation:
         """Return the presentation of a parameter checked as *type_*."""
@@ -2243,7 +2286,7 @@ def _module_param_infos(
     ) -> Iterator[HostParamInfo]:
         for binding in checked_module.resolved.param_bindings():
             binding_type = checked_module.type_env.binding_type_of(binding.node_id)
-            yield HostParamInfo.module_param(
+            info = HostParamInfo.module_param(
                 module_id,
                 binding.scope_path,
                 static_binding_name(binding.item),
@@ -2252,6 +2295,7 @@ def _module_param_infos(
                 inherit=binding.inherit,
                 **present(binding_type),
             )
+            yield present.completing(binding.node_id, info)
 
     return _per_module_param_infos(checked, graph, collect)
 
@@ -2268,7 +2312,7 @@ def _function_param_infos(
         for binding in checked_module.resolved.function_param_bindings():
             signature = checked_module.type_env.function_signature_of(binding.function.node_id)
             param_type = signature.params[binding.index].type
-            yield HostParamInfo.function_param(
+            info = HostParamInfo.function_param(
                 module_id,
                 binding.scope_path,
                 binding.function.name,
@@ -2278,6 +2322,7 @@ def _function_param_infos(
                 inherit=binding.inherit,
                 **present(param_type),
             )
+            yield present.completing(binding.param.node_id, info)
 
     return _per_module_param_infos(checked, graph, collect)
 
@@ -2303,7 +2348,9 @@ def _program_param_infos(
     ``ParamSpec`` (for its zone, type, and default) positionally — the two
     describe the same parameter list, in the same declaration order.
     """
+    from agnette.agl.ir.static_keys import FunctionParamKey
     from agnette.agl.semantics.completion import derived_candidates
+    from agnette.agl.syntax.nodes import scope_names
 
     checked_module = checked.modules[module_id]
     type_table = checked_module.type_env.type_table
@@ -2321,9 +2368,22 @@ def _program_param_infos(
             ),
             candidates=derived_candidates(param_spec.type, type_table),
             inherit=checked_module.resolved.attributes.inherits.get(ast_param.node_id, ()),
+            completion_key=(
+                FunctionParamKey(
+                    module_id, scope_names(funcdef.scope_path), funcdef.name, param_spec.name
+                )
+                if _completes_by_code(checked_module, ast_param.node_id)
+                else None
+            ),
         )
         for ast_param, param_spec in zip(funcdef.params, signature.params, strict=True)
     )
+
+
+def _completes_by_code(module: "CheckedModule", node_id: int) -> bool:
+    """Whether completing the host parameter at *node_id* of *module* runs program code."""
+    terms = module.host_evidence.get(node_id)
+    return terms is not None and terms.complete is not None
 
 
 def _typed_option_spec(spec: "ProgramOptionSpec", type_: "Type") -> "ProgramOptionSpec":

@@ -87,6 +87,8 @@ class ProgramParamInfo:
                         attributes add to it.
     ``candidates``   — the derived completion candidates of a value of the type.
     ``inherit``      — the ``@inherit`` addresses, in written order.
+    ``completion_key`` — the parameter's identity if completing its value runs program code
+                        (a custom ``Complete``), else ``None``.
     """
 
     name: str
@@ -97,6 +99,7 @@ class ProgramParamInfo:
     cli: "ProgramOptionSpec"
     candidates: tuple[str, ...] = ()
     inherit: tuple[str, ...] = ()
+    completion_key: "HostParamKey | None" = None
 
 
 class HostParamKind(Enum):
@@ -129,6 +132,8 @@ class HostParamInfo:
                         (:func:`~agnette.core.parse.normalize_option_text`): a blank string or
                         non-positive number is none, a positive number its text; set for the
                         optional engine settings.
+    ``completion_key`` — ``key`` if completing its value runs program code (a custom
+                        ``Complete``), else ``None``.
 
     Built only by the per-kind factories, which derive ``key`` from the
     identity fields; a new kind adds its own factory.
@@ -145,6 +150,7 @@ class HostParamInfo:
     owner: "Path | None" = None
     inherit: tuple[str, ...] = ()
     config_option_text: bool = False
+    completion_key: "HostParamKey | None" = None
 
     @classmethod
     def module_param(

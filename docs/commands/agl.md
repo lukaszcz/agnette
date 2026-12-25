@@ -294,6 +294,10 @@ A name-addressable parameter's type selects its flag form; every value-taking fl
 Completion works alike under `agm exec FILE`, a registered package command, and for engine
 settings (`--agent`, `--sandbox`, …).
 
+A type with its own `Complete` instance is completed by running its `completions` function, for
+at most 2 seconds; see
+[completion](../agl/reference/host-environment.md#completion).
+
 Path completion, here and for AgM's own path arguments, lists the entries of the typed
 directory and keeps it as typed; directories end in `/`. `~/` lists the home directory. Names
 starting with `.` appear only once a `.` is typed. A directory that is missing or unreadable

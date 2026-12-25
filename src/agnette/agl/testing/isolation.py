@@ -6,7 +6,6 @@ import io
 import os
 import pickle
 import signal
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -21,6 +20,7 @@ from agnette.agl.runtime.processes import Disposition, ProcessHost
 from agnette.core.cleanup import preserve_primary_error
 from agnette.core.process import terminating_signals_exit
 from agnette.core.signals import held_signals
+from agnette.core.std_streams import redirect_output
 
 __all__ = ["OpenShow", "isolate_process", "show_isolated", "temporary_tree"]
 
@@ -38,23 +38,12 @@ def isolate_process(output: Path, *, tmp: Path, cwd: Path) -> None:
 
     The environment names *cwd* as the working directory; changing to it is the caller's.
     """
-    sink = os.open(output, os.O_WRONLY | os.O_APPEND)
-    os.dup2(sink, 1)
-    os.dup2(sink, 2)
-    os.close(sink)
-    sys.stdout = _write_through(1, "strict")
-    sys.stderr = _write_through(2, "backslashreplace")
+    redirect_output(output)
     # Python caches the temporary directory, so set its cache along with ``TMPDIR``.
     tempfile.tempdir = str(tmp)
     os.environ["TMPDIR"] = tempfile.tempdir
     os.environ["PWD"] = str(cwd)
     os.environ.pop("OLDPWD", None)
-
-
-def _write_through(fd: int, errors: str) -> io.TextIOWrapper:
-    """A text stream that holds nothing back: it keeps order with subprocesses, and survives."""
-    raw = io.FileIO(fd, "w", closefd=False)
-    return io.TextIOWrapper(raw, encoding="utf-8", errors=errors, write_through=True)
 
 
 @contextmanager

@@ -658,7 +658,8 @@ class CheckedModule(_Record):
         entries extend. Lowering numbers that evidence from here.
     ``host_evidence``
         Maps the node id of each host parameter (the ``def`` parameter or static binding)
-        read with a custom ``Parse`` → what the host reads it with.
+        read with a custom ``Parse`` or completed with a custom ``Complete`` → what the host
+        uses it with.
     ``program_config_targets``
         Resolved ``@config`` targets, keyed by each entry's key expression node
         id. Lowering reads this instead of re-resolving

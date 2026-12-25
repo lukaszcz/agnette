@@ -8,6 +8,7 @@ import os
 import subprocess
 from collections.abc import Callable, Sequence
 from copy import copy
+from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, ParamSpec, Protocol, TypeVar, cast
@@ -24,9 +25,13 @@ from agnette.core.parse import duration_candidates
 from agnette.core.path import path_candidates
 
 if TYPE_CHECKING:
+    from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo, ProgramParamInfo
     from agnette.agm.cli_dispatch import RegisteredCommandResolution
-    from agnette.agm.cli_support.program_discovery import ExecProgramDiscovery
+    from agnette.agm.cli_support.program_discovery import (
+        ExecProgramDiscovery,
+        ProgramDiscoveryArtifacts,
+    )
     from agnette.agm.cli_support.program_options import ExecTail, OptionValueMap, ProgramCommand
     from agnette.config.context import ConfigContext
     from agnette.packages.activation import ActivationIndex
@@ -42,6 +47,18 @@ from agnette.agm.project.layout import (
 
 _P = ParamSpec("_P")
 _CandidateT = TypeVar("_CandidateT")
+
+
+# Completes, for a prefix, the parameter of that key with the program's own code.
+type _InstanceCompleter = Callable[[HostParamKey, str], list[str]]
+
+
+@dataclass(frozen=True, slots=True)
+class _ProgramSlots:
+    """The command a selected program projects and the completer of its own instances."""
+
+    command: ProgramCommand | None = None
+    instances: _InstanceCompleter | None = None
 
 
 class _ContextWithMetadata(Protocol):
@@ -64,6 +81,10 @@ def _advisory[T](compute: Callable[[], T], fallback: T) -> T:
         with contextlib.redirect_stderr(io.StringIO()):
             return compute()
     except (Exception, SystemExit) as error:
+        from agnette.core.process import TerminationExit
+
+        if isinstance(error, TerminationExit):
+            raise
         from agnette.agl.self_validation import self_validation_enabled
 
         if not isinstance(error, SystemExit) and self_validation_enabled():
@@ -299,9 +320,38 @@ def registered_command_completion(
 _REGISTERED_PROGRAM_META_KEY = "registered_completion_program"
 
 
+def _instance_completer(
+    artifacts: ProgramDiscoveryArtifacts | None,
+    program: ProgramDeclInfo | None,
+    context: ConfigContext,
+) -> _InstanceCompleter | None:
+    """Return the completer of *program*, discovered as *artifacts*, run in *context*."""
+    if artifacts is None or program is None:
+        return None
+    compiled = artifacts.discovery.compiled
+    assert compiled is not None
+
+    def complete(key: HostParamKey, prefix: str) -> list[str]:
+        # Only a slot completed by the program's code pays for lowering and running it.
+        from agnette.agl.completion import complete_value
+        from agnette.sandbox.prepare import lazy_sandbox_context
+
+        return complete_value(
+            artifacts.prepared,
+            compiled,
+            program,
+            key,
+            prefix,
+            warning_policy=artifacts.warning_policy,
+            get_sandbox_context=lazy_sandbox_context(context),
+        )
+
+    return complete
+
+
 def _registered_program(
     command_path: Sequence[str], ctx: click.Context
-) -> tuple[RegisteredCommandResolution, ProgramCommand | None] | None:
+) -> tuple[RegisteredCommandResolution, _ProgramSlots] | None:
     """Resolve *command_path* to its registration and, for a program, its command.
 
     ``None`` when no registered command path starts *command_path*. Resolved
@@ -313,24 +363,24 @@ def _registered_program(
     meta = cast(_ContextWithMetadata, ctx).meta
     key = tuple(command_path)
     cached = cast(
-        "tuple[tuple[str, ...], tuple[RegisteredCommandResolution, ProgramCommand | None] | None]"
-        " | None",
+        "tuple[tuple[str, ...], tuple[RegisteredCommandResolution, _ProgramSlots] | None] | None",
         meta.get(_REGISTERED_PROGRAM_META_KEY),
     )
     if cached is not None and cached[0] == key:
         return cached[1]
     context, index = _registered_index(ctx)
     resolution = resolve_registered_command(command_path, index.commands)
-    result: tuple[RegisteredCommandResolution, ProgramCommand | None] | None = None
+    result: tuple[RegisteredCommandResolution, _ProgramSlots] | None = None
     if resolution is not None:
-        program_command = None
+        slots = _ProgramSlots()
         if resolution.registration.program is not None:
-            program_command = registered_program_command(
+            program, command, artifacts = registered_program_command(
                 resolution.registration.program,
                 resolution.registration.package,
                 context=context,
-            )[1]
-        result = (resolution, program_command)
+            )
+            slots = _ProgramSlots(command, _instance_completer(artifacts, program, context))
+        result = (resolution, slots)
     meta[_REGISTERED_PROGRAM_META_KEY] = (key, result)
     return result
 
@@ -344,7 +394,11 @@ def registered_command_value_options(
     See :func:`program_value_completion_options`.
     """
     resolved = _registered_program(command_path, ctx)
-    return [] if resolved is None else program_value_completion_options(resolved[1])
+    return (
+        []
+        if resolved is None
+        else program_value_completion_options(resolved[1].command, resolved[1].instances)
+    )
 
 
 @_completes_quietly
@@ -362,14 +416,14 @@ def registered_command_positional_completion(
     resolved = _registered_program(command_path, ctx)
     if resolved is None:
         return []
-    resolution, program_command = resolved
-    if program_command is None:
+    resolution, slots = resolved
+    if slots.command is None:
         return []
     host_options = option_value_map(registered_run_options(ctx))
     return [
         CompletionItem(candidate)
         for candidate in _positional_candidates(
-            program_command, resolution.trailing_args, incomplete, host_options
+            slots.command, resolution.trailing_args, incomplete, slots.instances, host_options
         )
     ]
 
@@ -390,7 +444,8 @@ def registered_command_param_completion(
     resolved = _registered_program(command_path, ctx)
     if resolved is None:
         return []
-    resolution, program_command = resolved
+    resolution, slots = resolved
+    program_command = slots.command
     if resolution.registration.program is None:
         return [CompletionItem("--help")] if "--help".startswith(incomplete) else []
     flags = (
@@ -616,24 +671,36 @@ def _engine_setting_completion_items(incomplete: str) -> list[CompletionItem[str
 
 
 def _program_value_completer(
-    param: ProgramParamInfo | HostParamInfo,
+    param: ProgramParamInfo | HostParamInfo, instances: _InstanceCompleter | None
 ) -> Callable[[click.Context, list[str], str], list[str]]:
     """Return the value completer for one program parameter's flag."""
 
     @_completes_quietly
     def complete(ctx: click.Context, args: list[str], incomplete: str) -> list[str]:
         del ctx, args
-        return _value_candidates(param, incomplete)
+        return _value_candidates(param, incomplete, instances)
 
     return complete
 
 
-def _value_candidates(param: ProgramParamInfo | HostParamInfo, incomplete: str) -> list[str]:
-    """Complete *incomplete* as a value of *param*: paths, setting durations, candidates."""
+def _value_candidates(
+    param: ProgramParamInfo | HostParamInfo,
+    incomplete: str,
+    instances: _InstanceCompleter | None,
+) -> list[str]:
+    """Complete *incomplete* as a value of *param*.
+
+    By its custom ``Complete`` through *instances*, else paths, setting durations or the
+    candidates of its type.
+    """
     from agnette.agl.runtime.types import HostParamInfo, HostParamKind
     from agnette.agl.semantics.types import is_duration_type, is_path_type
     from agnette.util.text import matching_candidates
 
+    if param.completion_key is not None and instances is not None:
+        found = instances(param.completion_key, incomplete)
+        unique = {candidate: candidate for candidate in found}
+        return list(matching_candidates(tuple(unique), incomplete))
     if is_path_type(param.type):
         return path_candidates(incomplete)
     setting = isinstance(param, HostParamInfo) and param.kind is HostParamKind.ENGINE
@@ -642,14 +709,15 @@ def _value_candidates(param: ProgramParamInfo | HostParamInfo, incomplete: str) 
     return list(matching_candidates(param.candidates, incomplete))
 
 
-def program_value_completion_options(program_command: ProgramCommand | None) -> list[TyperOption]:
+def program_value_completion_options(
+    program_command: ProgramCommand | None, instances: _InstanceCompleter | None = None
+) -> list[TyperOption]:
     """Return hidden, completion-only options mirroring a program's value-taking flags.
 
     Click decides which parameter an incomplete value belongs to — after
     ``--flag``, ``-x``, or as ``--flag=`` — from the completing command's own
-    parameters, so each program flag that takes a value is mirrored by one. A
-    ``path`` parameter completes filesystem paths, a ``duration`` setting its
-    units; any other parameter completes the candidates of its type.
+    parameters, so each program flag that takes a value is mirrored by one.
+    *instances* is the selected program's completer; see :func:`_value_candidates`.
     """
     if program_command is None:
         return []
@@ -657,7 +725,7 @@ def program_value_completion_options(program_command: ProgramCommand | None) -> 
         TyperOption(
             param_decls=[f"agm_program_value_{index}", *spellings],
             hidden=True,
-            autocompletion=_program_value_completer(param),
+            autocompletion=_program_value_completer(param, instances),
         )
         for index, (param, spellings) in enumerate(program_command.value_options())
     ]
@@ -667,16 +735,16 @@ def _positional_candidates(
     program_command: ProgramCommand,
     tokens: Sequence[str],
     incomplete: str,
+    instances: _InstanceCompleter | None,
     host_options: OptionValueMap = frozenset(),
 ) -> list[str]:
     """Complete the positional slot *incomplete* fills after the program's *tokens*.
 
-    Filesystem paths for a ``path`` parameter, the candidates of its type for any
-    other; nothing past the last slot, or when
-    *incomplete* is an option's value.
+    As :func:`_value_candidates` completes it through *instances*; nothing past the last
+    slot, or when *incomplete* is an option's value.
     """
     slot = program_command.next_positional(tokens, incomplete, host_options=host_options)
-    return _value_candidates(slot, incomplete) if slot is not None else []
+    return _value_candidates(slot, incomplete, instances) if slot is not None else []
 
 
 _EXEC_PROGRAM_META_KEY = "exec_completion_program"
@@ -720,13 +788,19 @@ def _exec_selection_inputs(ctx: click.Context) -> tuple[ExecProgramDiscovery, Ex
     return discovery, tail
 
 
-def _exec_program_command(ctx: click.Context) -> tuple[ExecTail, ProgramCommand | None]:
-    """Return ``agm exec``'s split tail and its selected program's command, once per completion."""
+def _exec_program_command(ctx: click.Context) -> tuple[ExecTail, _ProgramSlots]:
+    """Return ``agm exec``'s split tail and its selected program's slots, once per completion."""
     meta = cast(_ContextWithMetadata, ctx).meta
-    cached = cast("tuple[ExecTail, ProgramCommand | None] | None", meta.get(_EXEC_PROGRAM_META_KEY))
+    cached = cast("tuple[ExecTail, _ProgramSlots] | None", meta.get(_EXEC_PROGRAM_META_KEY))
     if cached is None:
         discovery, tail = _exec_selection_inputs(ctx)
-        cached = (tail, discovery.command_for_file(tail.file))
+        command = discovery.command_for_file(tail.file)
+        instances = _instance_completer(
+            discovery.cached_artifacts(tail.file),
+            discovery.selection(tail.file).selected,
+            current_config_context(),
+        )
+        cached = (tail, _ProgramSlots(command, instances))
         meta[_EXEC_PROGRAM_META_KEY] = cached
     return cached
 
@@ -739,19 +813,20 @@ def _exec_value_options(ctx: click.Context) -> list[TyperOption]:
     """
     from agnette.agm.cli_support.program_options import engine_command
 
-    return program_value_completion_options(_exec_program_command(ctx)[1] or engine_command())
+    slots = _exec_program_command(ctx)[1]
+    return program_value_completion_options(slots.command or engine_command(), slots.instances)
 
 
 @_completes_quietly
 def complete_exec_tail(ctx: click.Context, args: list[str], incomplete: str) -> list[str]:
     """Complete ``agm exec``'s tail: the FILE, then the selected program's positional slots."""
     del args
-    tail, program_command = _exec_program_command(ctx)
+    tail, slots = _exec_program_command(ctx)
     if tail.file is None and not isinstance(cast(dict[str, object], ctx.params).get("code"), str):
         return complete_agl_file(ctx, [], incomplete)
-    if program_command is None:
+    if slots.command is None:
         return []
-    return _positional_candidates(program_command, tail.tokens, incomplete)
+    return _positional_candidates(slots.command, tail.tokens, incomplete, slots.instances)
 
 
 def _string_list(value: object) -> list[str]:

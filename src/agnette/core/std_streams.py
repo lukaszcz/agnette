@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import os
 import sys
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def open_closed_standard_streams() -> None:
@@ -27,3 +31,19 @@ def open_closed_standard_streams() -> None:
             os.open(os.devnull, os.O_RDWR)
             os.set_inheritable(descriptor, True)
             setattr(sys, name, open(descriptor, mode, errors="replace", closefd=False))
+
+
+def redirect_output(path: str | Path) -> None:
+    """Send descriptors 1 and 2, and Python's streams over them, to the end of *path*."""
+    sink = os.open(path, os.O_WRONLY | os.O_APPEND)
+    os.dup2(sink, 1)
+    os.dup2(sink, 2)
+    os.close(sink)
+    sys.stdout = _write_through(1, "strict")
+    sys.stderr = _write_through(2, "backslashreplace")
+
+
+def _write_through(fd: int, errors: str) -> io.TextIOWrapper:
+    """A text stream that holds nothing back: it keeps order with subprocesses, and survives."""
+    raw = io.FileIO(fd, "w", closefd=False)
+    return io.TextIOWrapper(raw, encoding="utf-8", errors=errors, write_through=True)

@@ -375,6 +375,18 @@ A command line completes the value of a parameter or engine setting with the
 [derived candidates](traits.md#complete) of its type, after `--x`, `--x=` and a short
 spelling, and in a positional slot; a `path` completes filesystem entries.
 
+Where the candidates of a parameter's type come from a written
+[`Complete`](traits.md#complete) instance, its `completions` function runs while the command
+line is completed:
+
+- Nothing typed on the command line is read: module bindings have their initial values, and
+  `@param` values and engine settings their declared defaults. The environment and working
+  directory are those of the shell.
+- `exec` runs; agent calls and HTTP requests are refused. Output is discarded.
+- A completion that fails, or takes longer than 2 seconds, offers nothing. No process it
+  started outlives it on Linux; elsewhere one that started a session of its own may.
+- The candidates offered are those starting with the typed text that hold no line break.
+
 ### Presentation attributes
 
 `@opt-name`, `@opt-short`, `@opt-env`, `@opt-metavar`, `@opt-hidden`, and

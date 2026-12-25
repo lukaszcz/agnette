@@ -44,6 +44,7 @@ from agnette.agm.cli_support.args import (
     WorktreeRemoveArgs,
 )
 from agnette.agm.cli_support.execution_options import execution_option_spec
+from agnette.agm.main import completing
 from agnette.agm.parser import (
     command_path_named_by,
     exit_with_usage_error,
@@ -1718,6 +1719,8 @@ def main() -> None:
     try:
         status = for_command_line(app, sys.argv[1:])(standalone_mode=False)
     except (Exception, KeyboardInterrupt) as exc:
+        if isinstance(exc, KeyboardInterrupt) and completing():
+            raise
         from agnette.agm.cli_support.agl_errors import exit_for_agl_exception
 
         exit_for_agl_exception(exc)

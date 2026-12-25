@@ -232,13 +232,14 @@ class HostTerm:
 
 @dataclass(frozen=True, slots=True)
 class HostEvidenceTerms:
-    """What the host reads a parameter with, one optional entry per trait."""
+    """What the host uses a parameter with, one optional entry per trait."""
 
     parse: HostTerm | None = None
+    complete: HostTerm | None = None
 
     def entries(self) -> tuple[HostTerm, ...]:
         """The entries it has."""
-        return tuple(entry for entry in (self.parse,) if entry is not None)
+        return tuple(entry for entry in (self.parse, self.complete) if entry is not None)
 
 
 def term_evidence(typ: Type, leaf: Callable[[str], EvidenceTerm]) -> EvidenceTerm:

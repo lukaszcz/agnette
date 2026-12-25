@@ -4,7 +4,7 @@ Two shared foundation packages serve both `agnette.agm` and `agnette.agl`. `agne
 
 ## Process Execution
 
-Subprocess work goes through `core/process.py`: terminal-inheriting, foreground, and captured runs, require-success variants that exit with an `error:` line, and process-group teardown so an interruption takes descendants down with it.
+Subprocess work goes through `core/process.py`: terminal-inheriting, foreground, and captured runs, require-success variants that exit with an `error:` line, and process-group teardown so an interruption takes descendants down with it; `killing_descendants` also ends those that left the group (Linux).
 
 - Captured output is held as bytes and decoded once: strictly for AgL-facing captures (invalid UTF-8 is a typed error), leniently for display and internal plumbing.
 - A caller may register best-effort cleanup for a resource it owns but does not contain (`agm run`'s systemd scope).
@@ -52,6 +52,6 @@ Package companions run in AgM's own interpreter. `core/pyenv.py` classifies PEP 
 - `src/agnette/core/fs.py`, `toml.py`, `dotenv.py`, `path.py`, `parse.py` — dry-run-aware filesystem, TOML, dotenv writing, path (completion candidates, `~` expansion and configured-path anchoring included) and string-parsing helpers; `origin.py` — where a host value was written; `record_log.py` — logs shared by processes.
 - `src/agnette/core/http.py` — the HTTP transport seam; `pyenv.py` — interpreter requirements.
 - `src/agnette/core/dry_run.py`, `log.py` — dry-run state and output; trace-log files.
-- `src/agnette/core/std_streams.py`, `dataclass_code.py`, `heap.py`, `cache.py` — closed standard streams; startup caches and GC policy; the disposable cache directory.
+- `src/agnette/core/std_streams.py`, `dataclass_code.py`, `heap.py`, `cache.py` — closed standard streams and output redirection; startup caches and GC policy; the disposable cache directory.
 - `src/agnette/__init__.py` — lifts Python's int digit limit process-wide, since AgL ints are unbounded.
 - `src/agnette/util/` — the pure helpers.

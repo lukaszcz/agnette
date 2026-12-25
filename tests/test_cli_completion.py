@@ -1369,7 +1369,7 @@ record Branch
   name: text
 
 instance Complete[Branch]
-  def completions(prefix) = ["never-offered-to-the-shell"]
+  def completions(prefix) = ["main"]
 
 program def main(
   @arg-pos flag: bool,
@@ -1425,7 +1425,7 @@ class TestDerivedValueCompletion:
     def test_an_optional_boolean(self, program: str) -> None:
         assert _completion_values(["exec", program, "--force"], "") == ["true", "false"]
 
-    @pytest.mark.parametrize("flag", ["--nested", "--branch", "--count"])
+    @pytest.mark.parametrize("flag", ["--nested", "--count"])
     def test_a_value_with_no_derived_candidates(self, program: str, flag: str) -> None:
         assert _completion_values(["exec", program, flag], "") == []
 

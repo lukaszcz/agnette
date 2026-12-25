@@ -7,7 +7,7 @@ own such state, over one host session. The caller wires the program's extern com
 
 :class:`HostReading` reads host parameters with their ``Parse`` on such an interpreter,
 opening it only when a text needs one. :meth:`HostInterpreter.show` renders values for host
-messages the same way.
+messages and :meth:`HostInterpreter.complete` completes them the same way.
 """
 
 from __future__ import annotations
@@ -77,12 +77,10 @@ class HostInterpreter:
         if no reading accepts the text, a plain one for a refused effect.
         """
         self._describe(use)
-        interpreter = self._take()
         try:
-            with interpreter.evaluating(own=False):
-                evidence = interpreter.evaluate_constant(parse.expr)
+            with self._calling(parse) as (interpreter, evidence):
                 return interpreter.run_parse(
-                    cast("TraitValue", evidence),
+                    evidence,
                     text,
                     parse_origin_value(
                         origin.kind, origin.config_dir, nominals=self._program.builtin_nominals
@@ -108,6 +106,18 @@ class HostInterpreter:
         return interpreter.show_field_for_host(
             cast("RecordValue", value), field, evidence, type_label=type_label
         )
+
+    def complete(self, complete: "HostOperand", prefix: str) -> list[str]:
+        """Return the candidates for *prefix* of *complete*'s trait value."""
+        with self._calling(complete) as (interpreter, evidence):
+            return interpreter.run_completions(evidence, prefix)
+
+    @contextmanager
+    def _calling(self, operand: "HostOperand") -> "Iterator[tuple[IrInterpreter, TraitValue]]":
+        """Yield the interpreter of one call and the value of *operand* on it, evaluating."""
+        interpreter = self._take()
+        with interpreter.evaluating(own=False):
+            yield interpreter, cast("TraitValue", interpreter.evaluate_constant(operand.expr))
 
     def _take(self) -> IrInterpreter:
         """The interpreter of the next call."""

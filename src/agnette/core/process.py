@@ -155,6 +155,70 @@ def kill_group(pgid: int, number: int = signal.SIGKILL) -> bool:
     return True
 
 
+# ``prctl`` options setting and reading whether a process adopts orphaned descendants (Linux).
+_PR_SET_CHILD_SUBREAPER = 36
+_PR_GET_CHILD_SUBREAPER = 37
+# How long killed processes may take to be gone.
+_DESCENDANT_KILL_WAIT = 1.0
+
+
+@contextlib.contextmanager
+def killing_descendants() -> Iterator[None]:
+    """On leaving, kill and reap every child of this process and all they started.
+
+    Those in process groups or sessions of their own, and orphaned ones, are included: for the
+    block, this process adopts its orphaned descendants. Signals with handlers wait until the
+    killing is done. Only on Linux is anything killed. Meant for a process whose children are
+    all started inside the block.
+    """
+    adopted = _adopt_orphans(True)
+    try:
+        yield
+    finally:
+        try:
+            with held_signals():
+                _kill_children()
+        finally:
+            _adopt_orphans(adopted)
+
+
+def _adopt_orphans(adopt: bool) -> bool:
+    """Set whether this process adopts its orphaned descendants; return whether it did."""
+    import ctypes
+
+    adopted = ctypes.c_int()
+    with contextlib.suppress(AttributeError):
+        libc = ctypes.CDLL(None)
+        libc.prctl(_PR_GET_CHILD_SUBREAPER, ctypes.byref(adopted), 0, 0, 0)
+        libc.prctl(_PR_SET_CHILD_SUBREAPER, int(adopt), 0, 0, 0)
+    return bool(adopted.value)
+
+
+def _own_children() -> list[int]:
+    """Return the ids of this process's children, the unreaped included, as ``/proc`` has them."""
+    own = os.getpid()
+    children: list[int] = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):
+            # The parent follows the state, after the parenthesised command name.
+            if int(stat.read_bytes().rpartition(b")")[2].split()[1]) == own:
+                children.append(int(stat.parent.name))
+    return children
+
+
+def _kill_children() -> None:
+    """SIGKILL and reap this process's children until it has none, adopted ones included."""
+    deadline = time.monotonic() + _DESCENDANT_KILL_WAIT
+    while (children := _own_children()) and time.monotonic() < deadline:
+        for pid in children:
+            # Another user's. No id is reused before its process is reaped, here.
+            with contextlib.suppress(PermissionError):
+                os.kill(pid, signal.SIGKILL)
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+        time.sleep(0.005)
+
+
 def kill_process_group(process: subprocess.Popen[bytes]) -> None:
     """Tear down *process* and every other member of its process group.
 
