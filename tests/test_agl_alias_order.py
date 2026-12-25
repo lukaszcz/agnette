@@ -1111,3 +1111,13 @@ def use-name(n: Name) -> unit = ()
 """
     body = "  let joined = start(marked, use-name, r)\n"
     assert _types(tmp_path, definitions, body) == "Marked[Marked[Name, R], R] -> unit"
+
+
+@pytest.mark.parametrize("uses", ["use-checked, use-name", "use-name, use-checked"])
+def test_alias_arguments_asked_by_two_functions_are_joined(tmp_path: Path, uses: str) -> None:
+    definitions = f"""{_SIBLING_TEXTS}def start[T](f: T -> unit, g: T -> unit) -> T -> unit = f
+def use-name(x: Checked[Name]) -> unit = ()
+def use-checked(x: Checked[Checked[Name]]) -> unit = ()
+"""
+    body = f"  let joined = start({uses})\n"
+    assert _types(tmp_path, definitions, body) == "Checked[Name] -> unit"

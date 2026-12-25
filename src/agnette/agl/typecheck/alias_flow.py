@@ -805,10 +805,10 @@ class AliasFlow:
             for edge in place.into:
                 if edge.exact or edge.fill or is_join and not edge.strip or not self._counts(edge):
                     continue
-                source = self._filled(edge.source, set())
-                if source is not None:
-                    # As with the type argument written: ``Id[U]`` around what ``U`` takes.
-                    checks.append((edge.add + source, edge.strip + value, False, edge.constraint))
+                # An unknown source is filled from the targets, this one among them.
+                source = self._filled(edge.source, set()) or ()
+                # As with the type argument written: ``Id[U]`` around what ``U`` takes.
+                checks.append((edge.add + source, edge.strip + value, False, edge.constraint))
         for check in checks:
             if check[0] or check[1]:
                 self._compare(*check)
