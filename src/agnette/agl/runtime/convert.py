@@ -553,6 +553,6 @@ def _decode_scalar(kind: ScalarKind, obj: object) -> Value:
                 return BoolValue(obj)
             raise _mismatch("boolean", obj)
         case ScalarKind.JSON:
-            return JsonValue(obj)
+            return JsonValue(str(obj) if isinstance(obj, RefusedText) else obj)
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)

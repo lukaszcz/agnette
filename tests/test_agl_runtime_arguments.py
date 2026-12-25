@@ -53,6 +53,7 @@ from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import TypeTable, create_seeded_type_table
 from agnette.agl.semantics.types import (
     BUILTIN_PRELUDE_TYPES,
+    ArrayType,
     BoolType,
     DecimalType,
     EnumType,
@@ -63,6 +64,7 @@ from agnette.agl.semantics.types import (
 )
 from agnette.agl.semantics.types import Type as AglType
 from agnette.agl.semantics.values import (
+    ArrayValue,
     BoolValue,
     DecimalValue,
     IntValue,
@@ -155,6 +157,26 @@ def test_optional_payload_refusal_uses_derived_reading() -> None:
 
     assert isinstance(value, RecordValue)
     assert value.fields["value"] == IntValue(7)
+
+
+def test_refused_json_slot_does_not_leak_marker() -> None:
+    slot = create_autospec(Slot, instance=True)
+    slot.read.return_value = RefusedText("7", "refused")
+    cursor = create_autospec(PlanCursor, instance=True)
+    cursor.structure.return_value = cursor
+    cursor.element.return_value = cursor
+    cursor.mark.return_value = SlotText("7", slot)
+    reader = TextReader(
+        read=lambda *_: JsonValue(None), planned=lambda: nullcontext(cursor), wraps=False
+    )
+
+    value = decode_param_value(_decoder(ArrayType(JsonType())), ["7"], reader=reader)
+
+    assert isinstance(value, ArrayValue)
+    item = value.elements[0]
+    assert isinstance(item, JsonValue)
+    assert type(item.raw) is str
+    assert item.raw == "7"
 
 
 def test_optional_envelope_rejects_non_string_tag() -> None:
