@@ -32,6 +32,7 @@ from typer._completion_classes import (
 )
 from typer.core import TyperOption
 
+from agnette.core.path import expand_home
 from agnette.util.unicode import surrogate_index
 
 # Characters bash splits words at that a candidate or a ``--flag=value`` word may hold.
@@ -158,7 +159,7 @@ def _word_completions(
 
 
 def _is_directory(word: str) -> bool:
-    return word.endswith("/") and os.path.isdir(os.path.expanduser(word))
+    return word.endswith("/") and os.path.isdir(expand_home(word))
 
 
 def _typed_args(line: str) -> tuple[list[str], str]:

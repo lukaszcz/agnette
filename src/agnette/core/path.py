@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from agnette.util.text import matching_candidates
 from agnette.util.unicode import surrogate_index
 
 
@@ -71,12 +72,11 @@ def path_candidates(incomplete: str) -> list[str]:
         ]
     except (OSError, ValueError):
         return []
-    return sorted(filter(_shell_takes, candidates))
-
-
-def _shell_takes(candidate: str) -> bool:
-    """Whether *candidate* survives the line-based, UTF-8 completion protocol."""
-    return "\n" not in candidate and "\r" not in candidate and surrogate_index(candidate) is None
+    return sorted(
+        candidate
+        for candidate in matching_candidates(candidates, incomplete)
+        if surrogate_index(candidate) is None
+    )
 
 
 def expand_home(text: str) -> str:

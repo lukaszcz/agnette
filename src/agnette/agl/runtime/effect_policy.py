@@ -154,10 +154,10 @@ class EffectPolicy:
             self.refuse(kind, self._blocked[kind], location)
         return None if isinstance(state, EffectState) else state
 
-    def require_real(self, kind: EffectKind, location: Location | None = None) -> None:
+    def require_real(self, kind: EffectKind) -> None:
         """Refuse an effect of *kind* unless it is real, for a performer no handler can fake."""
         if not self.allows(kind):
-            self.refuse_unanswered(kind, location)
+            self.refuse_unanswered(kind)
 
     def call_handler(
         self, handler: FunctionValue, args: tuple[Value, ...], location: Location | None = None
