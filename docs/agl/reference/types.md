@@ -1372,7 +1372,10 @@ Casts from `json`, and agent and `exec` output, use no `Parse` instance.
 `==` the result is an equivalent value, and for an alias of `text` the law
 holds of the values `parse` produces. The derived behaviours satisfy it, and a
 type's own `Show` and `Parse` instances are required to keep it; nothing checks
-it.
+it. A `Show` which hides content cannot satisfy the law. A `Parse` may accept
+further notations beside what `show` gives, as long as shown text keeps its
+meaning. For an alias of `text` within a container, text which was never parsed
+comes back parsed.
 
 #### `text as json` — embedding, not parsing
 

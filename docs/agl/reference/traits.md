@@ -862,6 +862,24 @@ functions, [trait members](#members), [default bodies](#default-bodies) and
 `T` is rendered by the `Show` of the type each use picks for `T`
 ([omitted constraints](generics.md#omitted-show-and-complete-constraints)).
 
+Inside `show`, rendering `self`, as `"%{self}"` or `print(self)` does, calls the
+same `show` again and ends in `RecursionError`; cast to the underlying type
+instead. Likewise, `parse::[temp]` inside the `parse` of `temp` calls that
+`parse` again, down to the call-depth limit; read with `parse::[decimal]`:
+
+```agl
+type temp = decimal
+
+instance Show[temp]
+  def show(self) = "%{self as decimal}°C"
+
+instance Parse[temp]
+  def parse(source, origin) = parse::[decimal](source.replace("°C", ""))
+
+program def main() -> unit =
+  print(parse::[temp]("21°C"))
+```
+
 The host's own messages use instances too: the report and [trace](ffi.md#trace-hook) of an
 uncaught exception, [REPL](../../commands/agl.md#agm-repl) echo, `:bindings` and `:info`, and
 the case labels of [`agm test`](../../commands/agl.md#agm-test). Where `show` raises there,
