@@ -172,9 +172,12 @@ def host_interpreter(
 
     def build() -> IrInterpreter:
         # One copy of both, so a value they share stays shared.
-        inputs: dict[str | BuiltinVarKey | FunctionParamKey, Value] = dict(settings)
+        inputs: dict[str | BuiltinVarKey | FunctionParamKey, Value] = {
+            key: value for key, value in settings.items()
+        }
         if function_param_seeds is not None:
-            inputs.update(function_param_seeds)
+            for key, value in function_param_seeds.items():
+                inputs[key] = value
         frame, copied = copy_bindings({} if base_frame is None else base_frame, inputs)
         values = {
             key: value for key, value in copied.items() if not isinstance(key, FunctionParamKey)
