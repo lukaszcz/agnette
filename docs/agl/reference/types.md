@@ -836,9 +836,10 @@ type Issues = array[text]
 type Metadata = dict[text, json]
 ```
 
-An alias has the values, fields, methods, patterns, operators, equality, and
-JSON forms of its target, and is a type of its own only in which types
-[convert](#conversion-between-aliases) to it.
+An alias is a type of its own with the values, fields, methods, patterns,
+operators, equality, and JSON forms of its target. It differs from the target in
+its name, in which types [convert](#conversion-between-aliases) to it, and in
+the [trait instances](traits.md#instances) it may have.
 
 - **Resolution.** The target is resolved where the alias is declared, through
   that site's own declarations, imports, and `use` declarations, and means that
@@ -864,7 +865,9 @@ every position, one chain contains the other's type. So `Branch` converts to
 and from `Name` and `text`, but `Name` and `Ref`, which are siblings, do not
 convert. The rule applies inside containers, function types, and type
 arguments: `array[Branch]` converts to `array[text]`, not to `array[Ref]`.
-[Trait types](traits.md#trait-types) are exact.
+[Trait types](traits.md#trait-types) are exact. Converting does nothing to the
+value and never copies it: an `array[text]` bound as an `array[Name]` is the
+same array.
 
 - **Widening.** `int` widens to `decimal` through an alias on one side at most:
   with `type Cents = int` and `type Span = decimal`, an `int` is accepted as a
@@ -1042,7 +1045,7 @@ Two rules cover aliases with type parameters of their own:
 
 ### Aliases of enums
 
-An alias of an enum also owns its members. With
+An alias of an enum owns the enum's members too. With
 `enum Reply[T] = Silent | Answer(value: T)`, `type Texts = Reply[text]`, and
 `type Rows[A] = Reply[array[A]]`:
 
@@ -1082,9 +1085,9 @@ prelude forwards:
 | `builtin type duration = decimal` | `std/time` | A length of time in seconds. |
 
 Each is an ordinary alias of its target: it
-[converts](#conversion-between-aliases) to it, as `Box[path]` and `Box[text]`
-do, and is a sibling of every other alias of it, such as your own
-`type Span = decimal` for `duration`.
+[converts](#conversion-between-aliases) to and from it, also as a type argument
+(`Box[path]` and `Box[text]`), and is a sibling of every other alias of it, such
+as your own `type Span = decimal` for `duration`.
 `std/time` declares `Parse[duration]`, so reading a `duration` from text also
 takes a number with unit `s`, `m` or `h`, such as `30s`. Both aliases have their own
 [`Complete`](traits.md#complete) instances
@@ -1247,7 +1250,7 @@ independent snapshot.
 
 | Target type | Permitted source types | Outcome |
 | ----------- | ---------------------- | ------- |
-| `text` | any type but `unit`, a function type, or a trait type (`text`, `json`, `bool`, `int`, `decimal`, `array[E]`, `dict[K,V]` for any `K`, record, enum, exception, type parameter), whatever it contains | total — renders the value as AgL-form text |
+| `text` | any type but `unit`, a function type, or a trait type (`text`, `json`, `bool`, `int`, `decimal`, `array[E]`, `dict[K,V]` for any `K`, record, enum, exception, type parameter), whatever it contains | total — the value is [shown](traits.md#show) |
 | `json` | any type with a JSON representation — see [Convertibility to `json`](#convertibility-to-json) | total — canonicalizes the value to `json` |
 | `bool` | `bool` | total (no-op) |
 | `bool` | `text`, `json` | fallible — value must be a JSON boolean |
@@ -1359,8 +1362,7 @@ program def main() -> unit =
   print(show(waits))  # ["5s", "90s"]
 ```
 
-Casts from `json`, and agent and `exec` output, use no `Parse` instance for
-nested values.
+Casts from `json`, and agent and `exec` output, use no `Parse` instance.
 
 **Round trip.** For every type `T` with `Parse` and every value `t`,
 `parse::[T](show(t)) == t` at the default origin, `Program`; for a type without
