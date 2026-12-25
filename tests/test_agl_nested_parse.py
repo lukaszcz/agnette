@@ -2254,3 +2254,19 @@ def test_growing_and_composed_types_are_read(
     body: str, printed: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert _run(body, capsys) == printed
+
+
+def test_nested_parse_keeps_shared_values(capsys: pytest.CaptureFixture[str]) -> None:
+    body = """\
+record Box
+  items: array[int]
+
+let shared = [1]
+instance Parse[Box]
+  def parse(source: text, origin) = Box(items = shared)
+
+let result = parse::[array[Box]]('["first", "second"]')
+result[0].items.push(2)
+print(result[1].items.size())
+print(shared.size())"""
+    assert _run(body, capsys) == "2\n2\n"

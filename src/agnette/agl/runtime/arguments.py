@@ -364,7 +364,7 @@ def _decode_data(
     from agnette.agl.runtime.accepted_values import record_accepted, was_accepted
     from agnette.agl.runtime.convert import decode_value, parse_json_strict, validator_for_schema
     from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
-    from agnette.agl.runtime.slot_reading import RefusedText
+    from agnette.agl.runtime.slot_reading import RefusedText, wire_value
     from agnette.agl.runtime.value_decode import (
         host_data_to_json,
         host_param_text_to_json,
@@ -437,8 +437,9 @@ def _decode_data(
             obj = host_param_text_to_json(require_scalar_text(raw), schema, defs, cursor=cursor)
         else:
             obj = native_to_json(raw, schema, cursor)
-    if not trusted and not was_accepted(decoder.json_schema, obj):
-        validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(obj))
+    wire = wire_value(obj)
+    if not trusted and not was_accepted(decoder.json_schema, wire):
+        validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(wire))
         if validation_errors:
             # On the failure path only: the codec's JSON-recovery dependency is costly to import.
             from agnette.agl.runtime.codec import classify_violations, violations_summary
@@ -446,7 +447,7 @@ def _decode_data(
             raise ValueError(
                 violations_summary(classify_violations(validation_errors, schema, defs))
             )
-        record_accepted(decoder.json_schema, obj)
+        record_accepted(decoder.json_schema, wire)
     return decode_value(schema, obj, defs, default_resolver=default_resolver)
 
 

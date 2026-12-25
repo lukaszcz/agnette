@@ -53,7 +53,7 @@ from agnette.agl.runtime.convert import (
     resolve_decode,
 )
 from agnette.agl.runtime.serialize import JsonShaped, dumps_exact, stringified_key_text
-from agnette.agl.runtime.slot_reading import PlanCursor, SlotText, UnreadText
+from agnette.agl.runtime.slot_reading import PlanCursor, SlotText, UnreadText, wire_value
 from agnette.agl.semantics.arguments import (
     ArgumentBindingError,
     ArgumentBindingErrorKind,
@@ -250,7 +250,7 @@ def _dict_wire(key_form: DictKeyForm, pairs: Iterable[tuple[object, object, int 
                     # An unread slot text is stringified once read.
                     cast(str, key)
                     if isinstance(key, SlotText)
-                    else stringified_key_text(cast(JsonShaped, key)),
+                    else stringified_key_text(cast(JsonShaped, wire_value(key))),
                     value,
                     at,
                 )
@@ -565,7 +565,7 @@ def _resolve_marks(obj: object, resolve: Callable[[SlotText], object]) -> object
     result: dict[str, object] = {}
     for key, item in cast("dict[str | SlotText, object]", obj).items():
         name = (
-            stringified_key_text(cast(JsonShaped, resolve(key)))
+            stringified_key_text(cast(JsonShaped, wire_value(resolve(key))))
             if isinstance(key, SlotText)
             else key
         )

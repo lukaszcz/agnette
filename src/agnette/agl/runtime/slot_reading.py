@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, cast
 
 from agnette.agl.ir.contracts import EncodePlan, TypeDescriptor
 from agnette.agl.ir.ids import NominalId
@@ -48,6 +48,25 @@ class RefusedText(str):
         refused = super().__new__(cls, text)
         refused.reason = reason
         return refused
+
+
+@dataclass(frozen=True, slots=True)
+class ReadValue:
+    """A typed slot result and its wire form for validation."""
+
+    value: Value
+    wire: object
+
+
+def wire_value(obj: object) -> object:
+    """Replace typed slot results with their wire forms for validation."""
+    if isinstance(obj, ReadValue):
+        return obj.wire
+    if isinstance(obj, list):
+        return [wire_value(item) for item in obj]
+    if isinstance(obj, dict):
+        return {key: wire_value(value) for key, value in cast(dict[str, object], obj).items()}
+    return obj
 
 
 class UnreadText(str):

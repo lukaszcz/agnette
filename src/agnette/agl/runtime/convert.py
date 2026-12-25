@@ -51,7 +51,7 @@ from agnette.agl.ir.contracts import (
 )
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
-from agnette.agl.runtime.slot_reading import RefusedText, SlotText
+from agnette.agl.runtime.slot_reading import ReadValue, RefusedText, SlotText
 from agnette.agl.semantics.arithmetic import checked_decimal
 from agnette.agl.semantics.values import (
     ArrayValue,
@@ -323,6 +323,8 @@ def decode_value(
     always match its own ``RefDecode`` occurrences one-to-one and always name
     real, eventually non-ref bodies.
     """
+    if isinstance(obj, ReadValue):
+        return obj.value
     if isinstance(obj, SlotText):
         # A shape check: a planned slot accepts any text (see ``runtime.slot_reading``).
         return TextValue(obj.text)

@@ -204,7 +204,7 @@ from agnette.agl.runtime.serialize import (
     report_exception_fields,
 )
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
-from agnette.agl.runtime.slot_reading import PlanCursor, RefusedText, SlotEncoder
+from agnette.agl.runtime.slot_reading import PlanCursor, ReadValue, RefusedText, SlotEncoder
 from agnette.agl.runtime.trace import TraceStore, noop_trace
 from agnette.agl.semantics.arithmetic import (
     AglArithmeticSignal,
@@ -443,7 +443,10 @@ class _ParseSlotReader:
         descriptor = self._target(value).descriptor
         if derived_text is None and descriptor.term == ScalarTerm(ScalarKind.JSON):
             derived_text = dumps_exact(text, indent=None)
-        encode = partial(interpreter.encode_slot, descriptor=descriptor)
+
+        def encode(value: Value) -> ReadValue:
+            return ReadValue(value, interpreter.encode_slot(value, descriptor))
+
         try:
             return interpreter.read_parse(
                 value, text, at.origin, at.location, encode, derived_text, derive
