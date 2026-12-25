@@ -1376,7 +1376,9 @@ class EntryPipeline:
         The session's live settings stand in for decoded engine settings.
         """
         from agnette.agl.host_interpreter import host_interpreter
+        from agnette.agl.ir.static_keys import split_host_param_values
 
+        _, function_param_seeds = split_host_param_values(self._ctx._param_seed_values)
         return host_interpreter(
             program,
             use="reading a parameter",
@@ -1386,6 +1388,7 @@ class EntryPipeline:
             process_environment=self._ctx._process_environment,
             max_call_depth=self._ctx._default_call_depth_limit,
             base_frame=self._ctx._ir_base_frame,
+            function_param_seeds=function_param_seeds,
         )
 
     def builtin_host_settings(self) -> dict[str | BuiltinVarKey, Value]:

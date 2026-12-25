@@ -68,6 +68,20 @@ def test_a_seed_is_read_by_the_parse_of_an_imported_module(tmp_path: Path) -> No
     assert _value(session, "settings::shown()") == TextValue("parsed w")
 
 
+def test_reading_uses_retained_function_parameter_seeds(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        helpers='def prefix(@param n: int = 1) -> text = "%{n}"\n',
+        settings="import helpers\nrecord Tag\n  text: text\n"
+        "instance Parse[Tag]\n  def parse(source, origin) = Tag(helpers::prefix() ++ source)\n"
+        '@param let wanted: Tag = Tag("")\n',
+    )
+    session = _session(tmp_path, {"n": 7, "wanted": "x"})
+    assert session.eval_entry("import helpers").ok
+    assert session.eval_entry("import settings").ok
+    assert _value(session, "settings::wanted.text") == TextValue("7x")
+
+
 def test_reading_sees_the_session_and_changes_nothing_in_it(tmp_path: Path) -> None:
     _write(
         tmp_path,
