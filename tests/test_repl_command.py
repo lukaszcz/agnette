@@ -1542,12 +1542,13 @@ class TestReplModuleParameterConfig:
             tmp_path,
             fake_plain_console,
             config='[A.logging]\nhome = "~/x"\nbeside = "config.toml"\n'
-            'missing = "absent.txt"\noptional = "~/y"\n',
+            'missing = "absent.txt"\noptional = "~/y"\nmany = ["~/a", "config.toml"]\n',
             module_source='@param let home: path = ""\n'
             '@param let beside: path = ""\n'
             '@param let missing: path = ""\n'
             "@param let optional: Option[path] = None\n"
-            '@param let unset: path = "~/default"\n',
+            '@param let unset: path = "~/default"\n'
+            "@param let many: array[path] = []\n",
             no_stdlib=False,
         )
         entry = "import A/logging"
@@ -1576,6 +1577,14 @@ class TestReplModuleParameterConfig:
             TextValue("~/default"),
             TextValue("~/z"),
             TextValue("~/w"),
+        ]
+
+        many = session.eval_entry("A/logging::many")
+
+        assert isinstance(many.value, ArrayValue)
+        assert many.value.elements == [
+            TextValue(str(home / "a")),
+            TextValue(str(project / "config" / "config.toml")),
         ]
 
     def test_scope_region_table_seeds_an_imported_parameter(

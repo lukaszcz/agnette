@@ -152,6 +152,23 @@ class TestTargetLookup:
 
         assert out == f"config set in {(tmp_path / file).parent.resolve()}\n"
 
+    def test_strings_within_an_inherited_value_are_read_by_their_own_parse(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        config_home: Callable[[str], None],
+    ) -> None:
+        config_home('[tools]\nlimit = ["set"]\n')
+        main = ORIGIN_TAG + (
+            '@command("alpha run")\n'
+            'program def main(@inherit("tools.review.limit") limit: array[Tag]) =\n'
+            '  print(limit[0].text.starts-with("config set"))\n'
+        )
+
+        out, _ = _printed(capsys, _packages(tmp_path, main))
+
+        assert out == "true\n"
+
     def test_an_inherited_duration_takes_the_notation(
         self,
         tmp_path: Path,

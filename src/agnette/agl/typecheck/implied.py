@@ -36,9 +36,9 @@ from agnette.agl.semantics.evidence import (
     goal_parts,
     implied_order,
     implied_request,
-    instance_decls,
     leaf_needs,
     reading_sites,
+    reads_by_parts,
     renders_custom,
     takes_evidence,
 )
@@ -363,7 +363,7 @@ def build_host_evidence(
         if wanted is None:
             return None
         built = builder.build(wanted.request, NO_GIVENS)
-        return HostTerm(built, wanted.wraps) if any(instance_decls((built,))) else None
+        return HostTerm(built, wanted.wraps) if reads_by_parts(built) else None
 
     evidence: dict[int, HostEvidenceTerms] = {}
     for node_id, site in module.host_sites.items():

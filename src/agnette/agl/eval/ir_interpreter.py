@@ -1409,9 +1409,7 @@ class IrInterpreter:
 
     def reading_cursor(self, evidence: TraitValue, origin: Value) -> PlanCursor | None:
         """The cursor over the parse plan of what *evidence* reads, for data at *origin*."""
-        target = evidence.fields[_PARSE_TARGET_SLOT]
-        if not isinstance(target, DescriptorValue):
-            return None
+        target = cast(DescriptorValue, evidence.fields[_PARSE_TARGET_SLOT])
         return self._plan_cursor(target, origin, None)
 
     def _plan_cursor(
@@ -2646,7 +2644,7 @@ class IrInterpreter:
                     return DescriptorValue(self._program.type_descriptors[descriptor_id])
 
                 case IrComposeDescriptor(
-                    template_id=template_id, args=arg_exprs, otherwise=otherwise
+                    template_id=template_id, args=arg_exprs, labelled=labelled
                 ):
                     arguments = [
                         cast(DescriptorValue, self._eval(arg)).descriptor for arg in arg_exprs
@@ -2656,8 +2654,10 @@ class IrInterpreter:
                             self._descriptor_composer.compose(template_id, arguments)
                         )
                     except NoWireFormError as error:
-                        if otherwise is not None:
-                            return TextValue(otherwise)
+                        if labelled:
+                            return TextValue(
+                                self._descriptor_composer.label(template_id, arguments)
+                            )
                         raise AglRaise(
                             _make_exc_value(
                                 "TypeError", str(error), nominals=self._program.builtin_nominals

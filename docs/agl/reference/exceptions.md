@@ -570,7 +570,8 @@ Raised in three cases:
 - a decoding target with no wire form at a `Decodable` instantiation:
   `ask::[array[T]]` in a function constrained by `Decodable[T]`, called at
   `T = unit` ([Decodable type
-  parameters](generics.md#decodable-type-parameters)).
+  parameters](generics.md#decodable-type-parameters)). `parse` raises
+  [`ValueParseError`](#valueparseerror) for such a target instead.
 
 Other type errors are static. Carries only `message`.
 
@@ -651,8 +652,10 @@ and it is neither strict JSON nor an AgL
 [value-syntax](host-environment.md#value-syntax) literal of the target type.
 The message gives the reason of each reading tried. A lone surrogate
 escape, in either syntax, is malformed; an adjacent high and low escape pair
-denotes one character. `ValueParseError` is distinct from `CastError`: `catch
-CastError` does not catch it.
+denotes one character. It is also raised for a target composed from type
+parameters that turns out to have no JSON form, such as `array[T]` called at
+`T = unit`, when no instance reads the text. `ValueParseError` is distinct from
+`CastError`: `catch CastError` does not catch it.
 
 ```text
 source-type: text   # always "text"
@@ -728,7 +731,7 @@ an HTTP request in a test. The effect does not take place. Carries only
 | Division by zero; decimal result or `int`-to-`decimal` conversion outside the decimal range | `ArithmeticError` |
 | Engine-setting write the host rejects (non-positive or too long `timeout`, blank `trace-file`); such an `exec` `timeout` option; a `Decodable` instantiation whose composed target has no wire form | `TypeError` |
 | Fallible `as` cast — source does not conform to the target type | `CastError` |
-| `parse` — input is not JSON or AgL value syntax, or does not conform to the target type | `ValueParseError` |
+| `parse` — input is not JSON or AgL value syntax, or does not conform to the target type; a composed target with no JSON form | `ValueParseError` |
 | `std/json` parsing — input is not well-formed JSON | `JsonParseError` |
 | Rendering or conversion meets a reference cycle, or an initializer re-enters itself | `CyclicValueError` |
 | An effect the host forbids | `BlockedEffectError` |

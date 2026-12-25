@@ -139,7 +139,7 @@ class ShapeBuilder:
         def of(part: Type) -> TypeTerm:
             return self._term(part, leaves, display=display)
 
-        if display and typ.aliases:
+        if display and typ.aliases and typ.aliases[0].name:
             alias = typ.aliases[0]
             return AliasTerm(
                 self._display(alias).qualified_name,

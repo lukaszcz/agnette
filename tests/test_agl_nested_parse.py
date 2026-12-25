@@ -1753,3 +1753,148 @@ def test_nested_readers_receive_what_their_bodies_need(
     read: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert _run(_PROBE + read, capsys) == _PROBES + "\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "printed"),
+    [
+        # An alias of a type on the growing cycle keeps its own instance.
+        (
+            """\
+record Grow[T]
+  inner: array[AG[array[T]]]
+  n: int
+
+type AG[T] = Grow[T]
+
+instance[T] Parse[Grow[T]]
+  def parse(source, origin) = raise bad-text("derived", source)
+
+instance[T] Parse[AG[T]]
+  def parse(source, origin) = Grow([], 2)
+
+print(parse::[Grow[int]]('Grow(["x"], 0)').inner[0].n)""",
+            "2\n",
+        ),
+        # An argument growing only within a phantom one is still read by its own type.
+        (
+            """\
+record Ref[T]
+  id: text
+
+type issue = text
+
+instance Parse[issue]
+  def parse(source, origin) = "#" ++ source
+
+record Level[A, B]
+  items: array[A]
+  below: array[Level[B, Ref[A]]]
+
+let read = parse::[Level[issue, issue]]('Level(["1"], [Level(["2"], [])])')
+print(read.items[0])
+print(read.below[0].items[0])""",
+            "#1\n#2\n",
+        ),
+        # A given for a growing component reads it.
+        (
+            """\
+record Grow[T]
+  inner: array[Grow[array[T]]]
+  n: int
+
+def nine(source: text, origin: ParseOrigin) -> Grow[array[int]] = Grow([], 7)
+
+def read[T]{Decodable[T], Parse[Grow[array[T]]]}(source: text) -> Grow[T] =
+  parse::[Grow[T]](source)
+
+print(read::[int]::{_, Parse(parse = nine)}('Grow(["x"], 0)').inner[0].n)""",
+            "7\n",
+        ),
+        # An argument growing only through an alias argument.
+        (
+            """\
+type Id[T] = T
+
+record Grow[T]
+  inner: array[Grow[Id[T]]]
+  length: Secs
+
+print(parse::[Grow[int]]('Grow([Grow([], "2s")], "1s")').inner[0].length.total)""",
+            "2\n",
+        ),
+        (
+            """\
+type Id[T] = int
+
+record Grow[T]
+  inner: array[Grow[Id[T]]]
+  length: Secs
+
+print(parse::[Grow[text]]('Grow([Grow([], "2s")], "1s")').inner[0].length.total)""",
+            "2\n",
+        ),
+        # A parameter taking the types of a growing one.
+        (
+            """\
+record Grow[A, B]
+  inner: array[Grow[array[A], A]]
+  length: Secs
+
+let read = parse::[Grow[int, int]]('Grow([Grow([], "2s")], "1s")')
+print(read.inner[0].length.total)""",
+            "2\n",
+        ),
+        # The instance chosen at a growing component needs nothing, though another would.
+        (
+            """\
+trait Marker[A]
+  def mark() -> text
+
+record Grow[T]
+  inner: array[AT[T]]
+
+record Turn[T]
+  back: array[Grow[array[T]]]
+  n: int
+
+type AT[T] = Turn[array[T]]
+
+instance[T]{Marker[T]} Parse[Turn[T]]
+  def parse(source, origin) = Turn([], 1)
+
+instance[T] Parse[AT[T]]
+  def parse(source, origin) = Turn([], 2)
+
+print(parse::[Grow[int]]('Grow(["x"])').inner[0].n)""",
+            "2\n",
+        ),
+        # A composed target with no JSON form is named as it actually is.
+        (
+            """\
+def read[T]{Decodable[T]}(source: text) -> unit =
+  try
+    let _ = parse::[array[T]](source)
+  catch ValueParseError as error =>
+    print(error.target-type)
+    print(error.message.contains("array[unit]"))
+
+read::[unit]("[]")""",
+            "array[unit]\ntrue\n",
+        ),
+    ],
+    ids=[
+        "alias_instance",
+        "phantom_growth",
+        "growing_given",
+        "alias_growth",
+        "phantom_alias_growth",
+        "growth_passed_on",
+        "chosen_instance",
+        "composed_label",
+    ],
+)
+def test_growing_and_composed_types_are_read(
+    body: str, printed: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(body, capsys) == printed

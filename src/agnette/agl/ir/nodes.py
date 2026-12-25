@@ -1304,14 +1304,14 @@ class IrComposeDescriptor:
     ``len(args)``; ``args[i]`` evaluates to the descriptor of its parameter ``i``.
     Evaluates to an opaque ``DescriptorValue`` of the composed (closed) descriptor, usable
     wherever :class:`IrTypeDescriptor` is.  A composition with no wire form (``unit`` in a
-    wire position) evaluates to the text ``otherwise`` where given, and else raises the AgL
-    ``TypeError``.
+    wire position) evaluates, where ``labelled``, to the text of the composed type's label, and
+    else raises the AgL ``TypeError``.
     """
 
     location: Location
     template_id: DescriptorId
     args: "tuple[IrExpr, ...]"
-    otherwise: str | None = None
+    labelled: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -106,8 +106,8 @@ from agnette.agl.semantics.evidence import (
     Unreadable,
     UnreadableType,
     implied_order,
-    instance_decls,
     member_implied,
+    reads_by_parts,
     source_names_evidence,
     takes_evidence,
 )
@@ -2463,7 +2463,7 @@ class _Checker:
                 span=span,
             )
             request = TraitRequest(goal, result)
-            if result.instance is not None or self._reaches_instance(node_id, request):
+            if result.instance is not None or self._reads_by_parts(node_id, request):
                 return HostRequest(request, wraps)
         if not isinstance(typ, TextType):
             # Only a type's own ``parse`` reads it without a finite schema.
@@ -2494,8 +2494,9 @@ class _Checker:
             )
         return None
 
-    def _reaches_instance(self, node_id: int, request: TraitRequest) -> bool:
-        """Whether the derived reading that *request* asks for, at *node_id*, uses an instance.
+    def _reads_by_parts(self, node_id: int, request: TraitRequest) -> bool:
+        """Whether the derived reading that *request* asks for, at *node_id*, is one the host
+        must be given (:func:`reads_by_parts`).
 
         Raises where it is impossible.
         """
@@ -2505,7 +2506,7 @@ class _Checker:
             raise self._unreadable[node_id](error.component) from error
         except UnboundedShow:
             return True  # An instance's: building the parameter's evidence reports it.
-        return any(instance_decls((term,)))
+        return reads_by_parts(term)
 
     def _host_complete_request(self, typ: Type) -> HostRequest:
         """Return what the host completes a *typ* with."""

@@ -692,6 +692,88 @@ record Job
         assert "no unit" in capsys.readouterr().err
 
 
+def test_a_parameter_of_a_type_growing_through_an_alias_argument_is_read(run: Run) -> None:
+    source = (
+        "type Id[T] = T\n"
+        "record Grow[T]\n  inner: array[Grow[Id[T]]]\n  s: int\n"
+        "program def main(p: Grow[int]) = print(p.inner[0].s)\n"
+    )
+
+    assert run(source, '{"inner": [{"inner": [], "s": 2}], "s": 1}') == "2\n"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "",
+        "record Unrelated\n  n: int\ninstance Parse[Unrelated]\n"
+        "  def parse(source, origin) = Unrelated(1)\n",
+    ],
+    ids=["alone", "beside_a_parse"],
+)
+def test_a_string_of_a_component_with_only_its_own_show_is_read(run: Run, extra: str) -> None:
+    source = (
+        "type cents = int\n"
+        'instance Show[cents]\n  def show(self) = "%{self as int}c"\n'
+        + extra
+        + "program def main(@arg-named p: array[cents]) = print(p)\n"
+    )
+
+    assert run(source, "--p", '["5"]') == '["5c"]\n'
+
+
+_SECS = (
+    "record Secs\n  total: int\n"
+    "instance Parse[Secs]\n"
+    '  def parse(source, origin) = Secs(parse::[int](source.replace("s", "")))\n'
+)
+
+
+def test_nested_readers_read_environment_values(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WAITS", '["1s", "2s"]')
+    source = _SECS + (
+        'program def main(@opt-env("WAITS") waits: array[Secs]) =\n  print(waits.map(.total))\n'
+    )
+
+    assert run(source) == "[1, 2]\n"
+
+
+def test_structured_configuration_of_a_type_only_its_parse_reads_is_refused(
+    run: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_home_config(tmp_path, monkeypatch, "[prog.main]\nstep = [1]\n")
+    source = (
+        "record Step\n  apply: (int) -> int\n"
+        "instance Parse[Step]\n  def parse(source, origin) = Step(fn(x) => x)\n"
+        "program def main(step: Step) = print(step.apply(1))\n"
+    )
+
+    with pytest.raises(SystemExit):
+        run(source)
+
+    assert "step" in capsys.readouterr().err
+
+
+def test_a_refused_invocation_reads_no_structured_value_by_the_programs_parse(
+    run: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_home_config(tmp_path, monkeypatch, '[prog.main]\nwaits = ["x"]\n')
+    source = _SECS + "program def main(waits: array[Secs], other: int) = print(waits)\n"
+
+    with pytest.raises(SystemExit):
+        run(source)
+
+    error = capsys.readouterr().err
+    assert "other" in error
+    assert "could not parse" not in error
+
+
 @pytest.mark.parametrize(
     ("config", "tokens"),
     [("", ['["5s"]']), ('[prog.main]\nvalues = ["5s"]\n', [])],

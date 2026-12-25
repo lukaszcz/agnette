@@ -1322,7 +1322,7 @@ class _Lowerer:
         )
         # A composed type may turn out to have no derived reading.
         if isinstance(descriptor, IrComposeDescriptor) and descriptor.args:
-            descriptor = replace(descriptor, otherwise=runtime_label(reading.type))
+            descriptor = replace(descriptor, labelled=True)
         found = self._parse_readings.get(self._type_pool.exact_key(reading.type))
         if found is None:
             return descriptor
@@ -4456,7 +4456,7 @@ class _Lowerer:
         match evidence:
             case IrParseValue(value=IrDerivedEvidence(), target=target) if not (
                 isinstance(target, IrParseReading)
-                or (isinstance(target, IrComposeDescriptor) and target.otherwise is not None)
+                or (isinstance(target, IrComposeDescriptor) and target.labelled)
             ):
                 return target
             case _:

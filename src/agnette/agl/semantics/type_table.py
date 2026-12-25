@@ -127,6 +127,7 @@ from agnette.agl.semantics.types import (
     is_assignable,
     is_scalar_json_shaped,
     iter_displayed_types,
+    iter_distinct_types,
     match_nominal_owner_template,
     spell_bounded,
     spell_nominal,
@@ -830,17 +831,22 @@ class AliasDef:
         return (self.module_id, self.scope_path, self.name)
 
 
+# Aliases no source can write, marking the parts of types canonicalized as unboundedly many.
+_GROWN_ALIAS = AliasRef("_", RESERVED_ID, (), NO_DECL_ID)
+#: Marks a type whose aliases with arguments were dropped; it is not spelled.
+_DROPPED_ALIAS = AliasRef("", RESERVED_ID, (), NO_DECL_ID)
+
 #: Stands for a type argument nothing depends on, taking unboundedly many types: ``unit``,
-#: told apart from it by an alias no source can write.
-GROWN: Type = with_aliases(UnitType(), (AliasRef("_", RESERVED_ID, (), NO_DECL_ID),))
+#: told apart from it by its alias.
+GROWN: Type = with_aliases(UnitType(), (_GROWN_ALIAS,))
 
 
 def mentions_grown(typ: Type) -> bool:
-    """Whether *typ* holds :data:`GROWN`."""
+    """Whether *typ* holds a part canonicalized as taking unboundedly many types."""
     pending = [typ]
     while pending:
         node = pending.pop()
-        if isinstance(node, UnitType) and node.aliases == GROWN.aliases:
+        if any(ref in (_GROWN_ALIAS, _DROPPED_ALIAS) for ref in node.aliases):
             return True
         pending.extend(type_children(node))
     return False
@@ -2903,31 +2909,58 @@ class TypeTable:
         """Whether *decl_id* is, or reaches, a declaration without a finite closure."""
         return decl_id in self._finite_closure_result().reaching_infinite
 
-    def erase_grown(self, outer: Type, component: Type) -> Type:
-        """Return *component*, met within the declaration of *outer*, as a reading refers to it.
-
-        On a cycle nesting itself at ever larger type arguments, a finite schema leaves those
-        arguments phantom: they read as :data:`GROWN`, so the types reached are finitely many.
-        """
+    def on_growing_cycle(self, outer: Type, component: Type) -> bool:
+        """Whether *component* mentions a type of the growing cycle that *outer* lies on."""
         if not isinstance(outer, (RecordType, EnumType)):
-            return component
+            return False
         growth = self._growth_result()
         if (cycle := growth.get(outer.decl_id)) is None:
-            return component
+            return False
+        return any(
+            isinstance(node, (RecordType, EnumType))
+            and (found := growth.get(node.decl_id)) is not None
+            and found.cycle == cycle.cycle
+            for node in iter_distinct_types(component)
+        )
 
-        def erase(node: Type) -> Type:
-            if not isinstance(node, (RecordType, EnumType)):
-                return node
-            found = growth.get(node.decl_id)
-            if found is None or found.cycle != cycle.cycle:
-                return node
-            params = self._defs[node.decl_id].type_params
-            args = tuple(
-                GROWN if name in found.params else arg for name, arg in zip(params, node.type_args)
-            )
-            return replace(node, type_args=args)
+    def canonical_arguments(self, typ: Type) -> Type:
+        """Return *typ* with each argument taking unboundedly many types made canonical.
 
-        return transform_type(component, erase)
+        A cycle nesting itself at ever larger arguments grows them only where no schema
+        depends on them, or in their aliases. Those parts are erased, so the types that the
+        fields of canonical types reach are finitely many.
+        """
+        if not isinstance(typ, (RecordType, EnumType)):
+            return typ
+        if (growth := self._growth_result().get(typ.decl_id)) is None:
+            return typ
+        params = self._defs[typ.decl_id].type_params
+        relevant = self.relevant_params_by_decl()
+
+        def canonical(node: Type) -> Type:
+            if isinstance(node, (RecordType, EnumType)):
+                kept = relevant[node.decl_id]
+                declared = self._defs[node.decl_id].type_params
+                args = tuple(
+                    arg if name in kept else GROWN for name, arg in zip(declared, node.type_args)
+                )
+                node = replace(node, type_args=args)
+            if any(ref.type_args for ref in node.aliases):
+                unaliased = tuple(
+                    ref for ref in node.aliases if not ref.type_args and ref != _DROPPED_ALIAS
+                )
+                node = with_aliases(node, (*unaliased, _DROPPED_ALIAS))
+            return node
+
+        args = tuple(
+            arg
+            if name not in growth.params
+            else transform_type(arg, canonical)
+            if name in relevant[typ.decl_id]
+            else GROWN
+            for name, arg in zip(params, typ.type_args)
+        )
+        return replace(typ, aliases=(), type_args=args)
 
     def _growth_result(self) -> "Mapping[DeclId, Growth]":
         if self._growth is None:

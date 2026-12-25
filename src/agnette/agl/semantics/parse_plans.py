@@ -2,6 +2,8 @@
 
 A definition is read off its type alone: a component that *is_slot* accepts is a slot, any
 record or enum refers to its own definition, and the rest is derived from its structure.
+Within a type nesting itself at ever larger arguments, the components mentioning its cycle
+are read off the type with canonical arguments, so that the definitions are finitely many.
 """
 
 from __future__ import annotations
@@ -50,48 +52,65 @@ class ParseStructure:
 
 
 class _Builder:
-    def __init__(self, outer: Type, table: TypeTable, is_slot: Callable[[Type], bool]) -> None:
+    def __init__(
+        self,
+        outer: Type,
+        table: TypeTable,
+        is_slot: Callable[[Type], bool],
+        is_given: Callable[[Type], bool],
+    ) -> None:
         self._outer = outer
         self._table = table
         self._is_slot = is_slot
+        self._is_given = is_given
         self._pool = TypePool()
         self._indices: dict[object, int] = {}
         self.refs: list[ParseReference] = []
 
-    def node(self, typ: Type, path: str) -> ParseNode | None:
-        """The node of the component type *typ*, met at *path*."""
-        typ = self._table.erase_grown(self._outer, typ)
-        if self._is_slot(typ):
-            return ParseSlot(self._ref(typ, path, slot=True))
-        if isinstance(typ, (RecordType, EnumType)):
-            return ParseRef(self._ref(typ, path, slot=False))
-        return self.container(typ, path)
+    def node(self, typ: Type, canonical: Type, path: str) -> ParseNode | None:
+        """The node of the component type *typ*, met at *path*.
 
-    def container(self, typ: Type, path: str) -> ParseNode | None:
-        match typ:
-            case ArrayType():
-                element = self.node(typ.elem, f"{path}[]")
+        *canonical* is the component within the type with canonical arguments. A given reads
+        the component as written.
+        """
+        if self._is_given(typ):
+            return ParseSlot(self._ref(typ, path, slot=True))
+        chosen = canonical if self._table.on_growing_cycle(self._outer, typ) else typ
+        if self._is_slot(chosen):
+            return ParseSlot(self._ref(chosen, path, slot=True))
+        if isinstance(chosen, (RecordType, EnumType)):
+            return ParseRef(self._ref(chosen, path, slot=False))
+        return self.container(typ, canonical, path)
+
+    def container(self, typ: Type, canonical: Type, path: str) -> ParseNode | None:
+        match typ, canonical:
+            case ArrayType(), ArrayType():
+                element = self.node(typ.elem, canonical.elem, f"{path}[]")
                 return None if element is None else ParseArray(element)
-            case DictType():
-                key = self.node(typ.key, f"{path}{{key}}")
-                value = self.node(typ.value, f"{path}{{}}")
+            case DictType(), DictType():
+                key = self.node(typ.key, canonical.key, f"{path}{{key}}")
+                value = self.node(typ.value, canonical.value, f"{path}{{}}")
                 return None if key is None and value is None else ParseDict(key, value)
             case _:
                 return None
 
     def structure(self, typ: Type) -> ParseNode | None:
-        match typ:
-            case RecordType():
-                return self._fields(typ)
-            case EnumType():
+        canonical = self._table.canonical_arguments(typ)
+        match typ, canonical:
+            case RecordType(), RecordType():
+                return self._fields(typ, canonical)
+            case EnumType(), EnumType():
+                members = zip(
+                    self._table.enum_members(typ), self._table.enum_members(canonical), strict=True
+                )
                 return ParseVariants(
                     tuple(
-                        (NominalId(member.decl_id), self._fields(member))
-                        for member in self._table.enum_members(typ)
+                        (NominalId(member.decl_id), self._fields(member, other))
+                        for member, other in members
                     )
                 )
             case _:
-                return self.container(typ, "")
+                return self.container(typ, typ, "")
 
     def _ref(self, typ: Type, path: str, *, slot: bool) -> int:
         key = self._pool.exact_key(typ)
@@ -100,23 +119,30 @@ class _Builder:
             self.refs.append(ParseReference(typ, path, slot))
         return index
 
-    def _fields(self, record: RecordType) -> ParseFields:
+    def _fields(self, record: RecordType, canonical: RecordType) -> ParseFields:
+        others = self._table.record_fields(canonical)
         return ParseFields(
             tuple(
                 (name, node)
                 for name, field_type in self._table.record_fields(record).items()
-                if (node := self.node(field_type, f".{name}")) is not None
+                if (node := self.node(field_type, others[name], f".{name}")) is not None
             )
         )
 
 
-def parse_structure(typ: Type, table: TypeTable, is_slot: Callable[[Type], bool]) -> ParseStructure:
-    """Return the structure of *typ*'s derived reading.
+def parse_structure(
+    typ: Type,
+    table: TypeTable,
+    is_slot: Callable[[Type], bool],
+    is_given: Callable[[Type], bool],
+) -> ParseStructure:
+    """Return the structure of *typ*'s derived reading, *is_given* accepting the components
+    that a given reads.
 
     A path extends that of *typ* by ``.field``, ``[]``, ``{key}`` and ``{}``. The type itself
     is never a slot, its reading being the one planned.
     """
-    builder = _Builder(typ, table, is_slot)
+    builder = _Builder(typ, table, is_slot, is_given)
     return ParseStructure(builder.structure(typ), tuple(builder.refs))
 
 

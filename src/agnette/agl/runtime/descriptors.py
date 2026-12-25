@@ -20,6 +20,7 @@ from agnette.agl.ir.type_terms import (
     DescriptorTemplate,
     NominalShape,
     TypeTerm,
+    render_term,
     substitute_params,
 )
 from agnette.agl.type_derivation import (
@@ -64,6 +65,12 @@ class DescriptorComposer:
             )
             self._memo[key] = descriptor
         return descriptor
+
+    def label(self, template_id: DescriptorId, args: Sequence[TypeDescriptor]) -> str:
+        """Return the label of the type that :meth:`compose` would describe."""
+        template = self._templates[template_id]
+        display = substitute_params(template.display, tuple(arg.display for arg in args))
+        return render_term(display, self._shapes)
 
 
 class TermDescriptors:

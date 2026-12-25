@@ -130,6 +130,7 @@ __all__ = [
     "leaf_needs",
     "member_implied",
     "reading_sites",
+    "reads_by_parts",
     "source_names_evidence",
     "takes_evidence",
     "term_operands",
@@ -520,6 +521,16 @@ def _evaluated_instances(term: EvidenceTerm) -> Iterator[int]:
                 pending.extend(current.args)
             case _:
                 pass
+
+
+def reads_by_parts(term: EvidenceTerm) -> bool:
+    """Whether the ``Parse`` or ``Complete`` evidence *term* uses an instance, or reads some
+    component by its own value.
+    """
+    return any(instance_decls((term,))) or any(
+        isinstance(node, ParseDefinitionEv) and node.node is not None
+        for node in walk_evidence((term,))
+    )
 
 
 def renders_custom(term: EvidenceTerm) -> bool:
@@ -915,19 +926,25 @@ class _Group:
                 self._structure_later(component, met)
                 continue
             required = self._table.builtin_trait(BuiltinTrait.PARSE, (ref.type,))
-            if mentions_grown(ref.type):
-                self._check_bounded(required, met.owner)
             solved = solve_goal(required, self._table, self._givens)
+            if mentions_grown(ref.type):
+                self._check_bounded(required, solved, met.owner)
             if not isinstance(solved, Solved):
                 raise UnreadableType(UnmetComponent(required, solved, met.path, met.owner))
             self._value(required, solved, met, component=True)
             component.decodable = self._descriptor(ref.type, known=True)
 
-    def _check_bounded(self, goal: TraitType, owner: Type) -> None:
-        """Refuse an instance of *goal*, met within a growing type, that needs evidence for
-        the growing arguments: it would need it for unboundedly many types.
+    def _check_bounded(self, goal: TraitType, solved: Solved | Unsolved, owner: Type) -> None:
+        """Refuse the instance of *goal*, met within a growing type and solved as *solved*,
+        that needs evidence for the growing arguments: it would need it for unboundedly many
+        types. Where none was chosen, any candidate is.
         """
-        for instance in self._table.instances_matching(goal.decl_id, goal.type_args[0]):
+        chosen: Iterable[InstanceDef]
+        if isinstance(solved, Unsolved):
+            chosen = self._table.instances_matching(goal.decl_id, goal.type_args[0])
+        else:
+            chosen = () if solved.instance is None else (solved.instance.instance,)
+        for instance in chosen:
             bindings = match_head(instance.head, instance.type_params, goal)
             if bindings is None:
                 continue
@@ -972,9 +989,17 @@ class _Group:
                 )
             return found
 
-        if givens.entries:
-            return parse_structure(typ, table, is_slot)
-        return table.cached_parse_structure(typ, lambda: parse_structure(typ, table, is_slot))
+        def is_given(component: Type) -> bool:
+            if not givens.entries:
+                return False
+            parse = table.builtin_trait(BuiltinTrait.PARSE, (component,))
+            solved = solve_goal(parse, table, givens)
+            return isinstance(solved, Solved) and solved.given is not None
+
+        def structure() -> ParseStructure:
+            return parse_structure(typ, table, is_slot, is_given)
+
+        return structure() if givens.entries else table.cached_parse_structure(typ, structure)
 
     def _is_shown(self, typ: Type) -> bool:
         """Whether a ``Show`` instance matches *typ*."""

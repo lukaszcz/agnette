@@ -814,17 +814,18 @@ program def main() -> unit =
   # instantiations never close, so it has no finite JSON schema.
 ```
 
-A cast `source as Perfect[int]` reports the same unsolved `Decodable` goal.
-The last needs that evidence for every type rendered or read, so it is
-rejected only where a type nesting itself at growing arguments, as `Perfect`
-does, reaches such an instance at a type made of its parameters. That holds even
-where the evidence would be the same at every level, or the growing argument is
-never shown or read. The error is at the rendering or reading, or at the call that
-supplies the type argument. A field of an
-exception, which renders by the exception's run-time type, and a value in a
-host message (such as a REPL echo) are then written as `<TypeName>`. So is
-evidence that would contain itself: a `Show` needing a `Complete` that needs
-that same `Show`.
+A cast `source as Perfect[int]` reports the same unsolved `Decodable` goal. The
+last needs that evidence for every type rendered or read, so it is rejected only
+where a type nesting itself at growing arguments, as `Perfect` does, reaches
+such an instance at a type made of its parameters. That holds even where the
+evidence would be the same at every level, or the growing argument is never
+shown or read. Arguments that grow only as written, through a type alias
+(`Node[Same[T]]` within `Node[T]`, for `type Same[T] = T`), count too. The error
+is at the rendering or reading, or at the call that supplies the type argument.
+A field of an exception, which renders by the exception's run-time type, and a
+value in a host message (such as a REPL echo) are then written as `<TypeName>`.
+So is evidence that would contain itself: a `Show` needing a `Complete` that
+needs that same `Show`.
 
 Nothing else about `Perfect[int]` is restricted: it can be constructed,
 matched, compared, passed, returned, rendered (subject to the last case), and

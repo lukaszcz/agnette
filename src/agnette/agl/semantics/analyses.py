@@ -899,7 +899,7 @@ def compute_growth(table: TypeTable) -> Mapping[DeclId, Growth]:
     found: dict[DeclId, Growth] = {}
     for component in sccs(adjacency, key=lambda decl_id: decl_id_sort_key(defs, decl_id)):
         members = frozenset(component)
-        unbounded = _unbounded_parameters(members, edges, defs, params)
+        unbounded = _unbounded_parameters(members, edges, defs, params, exact_aliases=True)
         if unbounded:
             for decl_id in members:
                 own = frozenset(name for owner, name in unbounded if owner == decl_id)
@@ -961,13 +961,16 @@ def compute_show_closure(
     edges = _reference_edges(
         defs, every, through_functions=False, unexpanded=unexpanded, shown=aliases
     )
-    return replace(_closure(defs, every, edges), relevant_params=relevant)
+    closure = _closure(defs, every, edges, exact_aliases=True)
+    return replace(closure, relevant_params=relevant)
 
 
 def _closure(
     defs: Mapping[DeclId, TypeDef],
     relevant: Mapping[DeclId, frozenset[str]],
     edges: Mapping[DeclId, tuple[_RefEdge, ...]],
+    *,
+    exact_aliases: bool = False,
 ) -> FiniteClosure:
     successors: dict[DeclId, frozenset[DeclId]] = {
         decl_id: frozenset(edge.target for edge in refs) for decl_id, refs in edges.items()
@@ -979,7 +982,7 @@ def _closure(
     infinite: set[DeclId] = set()
     for component in components:
         members = frozenset(component)
-        if _unbounded_parameters(members, edges, defs, relevant):
+        if _unbounded_parameters(members, edges, defs, relevant, exact_aliases=exact_aliases):
             infinite.update(members)
     return FiniteClosure(
         infinite=frozenset(infinite),
@@ -1205,9 +1208,14 @@ def _unbounded_parameters(
     edges: Mapping[DeclId, tuple[_RefEdge, ...]],
     defs: Mapping[DeclId, TypeDef],
     relevant_params: Mapping[DeclId, AbstractSet[str]],
+    *,
+    exact_aliases: bool = False,
 ) -> set[ParamKey]:
     """Return the parameters of *members* on a growing cycle of their parameter-dependency
     graph, or taking the types of one.
+
+    With *exact_aliases*, for analyses keyed by types with their aliases, every variable of an
+    argument written through an alias with arguments grows.
     """
     adjacency: dict[ParamKey, list[ParamKey]] = {}
     growing_edges: set[tuple[ParamKey, ParamKey]] = set()
@@ -1222,11 +1230,15 @@ def _unbounded_parameters(
             for param_name, arg_template in zip(target_def.type_params, ref_edge.arg_templates):
                 if param_name not in target_relevant:
                     continue
-                occurrences = _param_occurrences(
-                    arg_template,
-                    growing=False,
-                    defs=defs,
-                    relevant_params=relevant_params,
+                occurrences = (
+                    _aliased_occurrences(arg_template)
+                    if exact_aliases and _has_alias_arguments(arg_template)
+                    else _param_occurrences(
+                        arg_template,
+                        growing=False,
+                        defs=defs,
+                        relevant_params=relevant_params,
+                    )
                 )
                 for source_param, growing in occurrences.items():
                     if source_param not in source_def.type_params:
@@ -1254,6 +1266,22 @@ def _unbounded_parameters(
                 unbounded.add(reached)
                 pending.append(reached)
     return unbounded
+
+
+def _has_alias_arguments(t: Type) -> bool:
+    """Whether *t* holds an alias with type arguments."""
+    return any(
+        ref.type_args for node in iter_distinct_types(t, alias_args=True) for ref in node.aliases
+    )
+
+
+def _aliased_occurrences(t: Type) -> dict[str, bool]:
+    """Every type variable *t* mentions, alias arguments included, as growing."""
+    return {
+        node.name: True
+        for node in iter_distinct_types(t, alias_args=True)
+        if isinstance(node, TypeVarType)
+    }
 
 
 def _param_occurrences(

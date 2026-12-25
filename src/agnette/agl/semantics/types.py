@@ -108,7 +108,8 @@ class _Aliased:
 
     def __repr__(self) -> str:
         """Spell the type by its outermost alias, else by its structure."""
-        if not self.aliases:
+        # An alias with no name only marks the type.
+        if not self.aliases or not self.aliases[0].name:
             return self._spell()
         ref = self.aliases[0]
         name = spell_nominal(ref.module_id, ref.scope_path, ref.name, ref.decl_id)
