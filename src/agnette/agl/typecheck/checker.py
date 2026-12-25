@@ -104,6 +104,8 @@ from agnette.agl.semantics.evidence import (
     TermRequest,
     TraitRequest,
     UnboundedComponent,
+    UnmetComponent,
+    UnmetNeed,
     Unreadable,
     UnreadableType,
     implied_order,
@@ -3266,6 +3268,9 @@ class _Checker:
         provenance: frozenset[int] = frozenset(),
     ) -> AglTypeError:
         """The error that reading needs *component*, whose instance does not apply."""
+        if isinstance(component, UnmetNeed):
+            subject = f"{subject}, for its '{{Decodable[{component.type_var}]}}',"
+            site = _GoalSite.RENDER  # No source writes a hidden entry.
         if isinstance(component, UnboundedComponent):
             message = _unbounded_message(
                 "read", component.owner, component.instance, component.needed
@@ -3283,8 +3288,10 @@ class _Checker:
             spell_types=partial(self._env.spell_types_at, node_id=node_id),
             within=self._env.instance_modules,
         )
+        if isinstance(component, UnmetComponent):
+            message = f"{message} It is read at '${component.path}' of '{component.owner}'."
         error = AglTypeError(
-            f"{message} It is read at '${component.path}' of '{component.owner}'.",
+            message,
             span=span,
             related=self._declaration_related(component.failure.candidates),
         )

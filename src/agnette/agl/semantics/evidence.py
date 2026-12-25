@@ -115,6 +115,7 @@ __all__ = [
     "TypeNeed",
     "UnboundedComponent",
     "UnmetComponent",
+    "UnmetNeed",
     "Unreadable",
     "UnreadableType",
     "complete_instance",
@@ -339,7 +340,18 @@ class UnmetComponent:
     owner: Type
 
 
-Unreadable = UnboundedComponent | UnmetComponent
+@dataclass(frozen=True, slots=True)
+class UnmetNeed:
+    """A hidden entry for the ``Decodable`` type parameter *type_var*, which asks for the
+    ``Parse`` goal *goal*, failing as *failure*.
+    """
+
+    goal: TraitType
+    failure: Unsolved
+    type_var: str
+
+
+Unreadable = UnboundedComponent | UnmetComponent | UnmetNeed
 
 
 class UnreadableType(Exception):
@@ -422,14 +434,17 @@ def member_implied(
 ) -> tuple[ImpliedEv, ...]:
     """The hidden entries of a trait member with *own_type_params* under *constraints*.
 
-    Instances written later may need them, so they are fixed: every kind implied for each.
+    Instances written later may need them, so they are fixed: every kind implied for each,
+    but no ``Parse`` that *constraints* provide.
     """
     oracle = given_oracle(givens_of(constraints, table), table)
     return tuple(
         ImpliedEv(kind, name)
         for name in own_type_params
         for kind in _NEED_KINDS
-        if isinstance(kind, TypeNeed) or implied_for(kind, TypeVarType(name), oracle)
+        if isinstance(kind, TypeNeed)
+        or implied_for(kind, TypeVarType(name), oracle)
+        and not (kind is BuiltinTrait.PARSE and oracle(TypeVarType(name), kind))
     )
 
 
@@ -700,6 +715,11 @@ class EvidenceBuilder:
         self._planning: set[tuple[tuple[object, ...], object]] = set()
         self._types = TypePool()
         self._terms: dict[_Key, EvidenceTerm] = {}
+
+    @property
+    def table(self) -> TypeTable:
+        """The types the builder's goals are solved against."""
+        return self._table
 
     def build(self, request: Request, givens: Givens) -> EvidenceTerm:
         """Return the evidence for *request*, which takes some, under *givens*."""

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.semantics.values import IntValue
+from agnette.agl.semantics.values import IntValue, TextValue
 from agnette.agl.typecheck.env import AglTypeError
 from tests.agl.ir_harness import evaluate_ir, evaluate_ir_with_externs, lower_inline_ir
 
@@ -74,11 +74,65 @@ def test_extern_defaults_read_parameters(tmp_path: Path, call: str) -> None:
     assert result["result"] == IntValue(8 if call == "f()" else 14)
 
 
+# ``Secs`` reads its own notation.
+_SECS = """\
+record Secs
+  total: int
+
+instance Parse[Secs]
+  def parse(source: text, origin) = Secs(total = parse::[int](source.replace("s", "")))
+
+"""
+
+
 def test_extern_default_reads_decodable_evidence(tmp_path: Path) -> None:
     source = 'extern def f[T]{Decodable[T]}(x: T = parse("42")) -> T\nlet result = f::[int]()\n()\n'
     companion = "def f(contract, x):\n    assert contract.label == 'int'\n    return x\n"
     result, _ = evaluate_ir_with_externs(source, companion, tmp_path)
     assert result["result"] == IntValue(42)
+
+
+@pytest.mark.parametrize(
+    ("declarations", "call", "value"),
+    [
+        ("extern def f[T](x: T, s: text = show([x])) -> text", "f(1)", "[1]"),
+        ("extern def f[T]{Show[T]}(x: T, s: text = show([x])) -> text", "f(1)", "[1]"),
+        (
+            'extern def f[T]{Decodable[T]}(x: T = parse("3s")) -> text',
+            "f::[Secs]()",
+            "Secs(total = 3)",
+        ),
+        (
+            'extern def f[T]{Decodable[T]}(x: array[T] = parse("[\\"3s\\"]")) -> text\n'
+            "def g[U]{Decodable[U]}() -> text = f::[U]()",
+            "g::[Secs]()",
+            "[Secs(total = 3)]",
+        ),
+        (
+            "extern def f[T]{Decodable[T]}(s: text, x: T = parse(s)) -> text\n"
+            "let value: (text) -> text = fn(s: text) => f::[Secs](s)",
+            'value("4s")',
+            "Secs(total = 4)",
+        ),
+    ],
+    ids=["inferred show", "written show", "own parse", "forwarded", "in a lambda"],
+)
+def test_an_extern_default_takes_what_it_needs_from_the_call(
+    declarations: str, call: str, value: str, tmp_path: Path
+) -> None:
+    source = f"{_SECS}{declarations}\nlet result = {call}\n()\n"
+    # The companion receives the written entries and the parameters only.
+    companion = (
+        "def f(*args):\n"
+        "    value = args[-1]\n"
+        "    return value if isinstance(value, str) else repr_value(value)\n"
+        "def repr_value(value):\n"
+        "    if not hasattr(value, 'total'):\n"
+        "        return '[' + ', '.join(map(repr_value, value)) + ']'\n"
+        "    return f'Secs(total = {value.total})'\n"
+    )
+    result, _ = evaluate_ir_with_externs(source, companion, tmp_path)
+    assert result["result"] == TextValue(value)
 
 
 def test_default_closure_captures_the_earlier_argument() -> None:

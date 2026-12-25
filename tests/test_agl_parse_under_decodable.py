@@ -216,7 +216,7 @@ print(got.item.kids[0].wait == Secs(total = 2))"""
 
 
 # ``Wrap`` is ``Decodable``, but its ``Parse`` instance asks for one its items have not.
-_UNREADABLE = """\
+_UNREADABLE_TYPE = """\
 trait Marked[A]
 
 record Wrap[T]
@@ -226,6 +226,11 @@ instance[T]{Marked[T]} Parse[Wrap[T]]
   def parse(source: text, origin) = raise CastError(
     message = "no", source-type = "text", target-type = "Wrap", raw = source)
 
+"""
+
+_UNREADABLE = (
+    _UNREADABLE_TYPE
+    + """\
 trait Stored[A] extends Decodable[A]
   def restore(self: A, s: text) -> A = parse(s)
 
@@ -236,6 +241,7 @@ instance Source[Plain]
   def read[U]{Decodable[U]}(self) = parse("")
 
 """
+)
 
 
 @pytest.mark.parametrize(
@@ -254,7 +260,12 @@ def test_a_type_argument_that_cannot_be_read_is_rejected(body: str) -> None:
 
     result = run_inline_code(runtime, _HEADER + _UNREADABLE + body + "\n")
 
-    assert any("Parse[Wrap[" in diagnostic.message for diagnostic in result.diagnostics)
+    [diagnostic] = result.diagnostics
+    assert "Parse[Wrap[" in diagnostic.message
+    assert "Marked[" in diagnostic.message
+    # Neither explicit evidence nor a reading can be pointed at.
+    assert "::{" not in diagnostic.message
+    assert "'$" not in diagnostic.message
 
 
 _LOADER = """\
@@ -304,3 +315,110 @@ def test_a_later_repl_instance_reaches_an_earlier_generic_function() -> None:
     result = eval_ok(session, 'load::[Secs]("3s").total + load-all::[Secs](\'["4s"]\')[0].total')
 
     assert result.value == IntValue(7)
+
+
+# ``Gx`` is read by an instance that shows an ``Option`` of its argument.
+_DEFAULTS = """\
+record Pair[T]
+  left: T
+
+record Gx[T]
+  item: T
+
+instance[T] Show[Gx[T]]
+  def show(self) = "Gx"
+
+instance[T]{Decodable[T]} Parse[Gx[T]]
+  def parse(source: text, origin) = Gx(item = parse::[T](show(Some(parse::[T](source)))
+    .replace("Option::Some(value = \\"", "").replace("\\")", "")))
+
+trait St[T] extends Decodable[T]
+  def st(self: T, s: text) -> array[T] = parse(s)
+  def opt(self: T, s: text) -> Option[T] = parse(s)
+  def paired(self: T, s: text) -> Pair[T] = parse(s)
+  def nested(self: T, s: text) -> T =
+    let read = fn() => fn(i: int) => parse::[array[T]](s)[i]
+    read()(0)
+  def later(self: T) -> (text) -> array[T] = fn(s: text) => parse(s)
+  def looped(self: T, s: text) -> array[T] =
+    var found: array[T] = []
+    for i in [1, 2] do
+      found := parse::[array[T]](s)
+    done
+    found
+  def shown-gx(self: T, s: text) -> array[Gx[T]] = parse(s)
+
+trait Sub[T] extends St[T]
+  def again(self: T, s: text) -> array[T] = St::st(self, s)
+  def own(self: T, s: text) -> array[T] = parse(s)
+
+instance St[Secs]
+instance Sub[Secs]
+
+instance[T]{St[T]} St[array[T]]
+
+"""
+
+
+@pytest.mark.parametrize(
+    ("call", "printed"),
+    [
+        ("Secs(1).st('[\"3s\"]')", '["3s"]'),
+        ("Secs(1).opt('Some(\"3s\")')", 'Option::Some(value = "3s")'),
+        ("Secs(1).paired('Pair(\"3s\")')", 'Pair(left = "3s")'),
+        ("Secs(1).nested('[\"3s\"]')", "3s"),
+        ("Secs(1).later()('[\"3s\"]')", '["3s"]'),
+        ("Secs(1).looped('[\"3s\"]')", '["3s"]'),
+        ("Secs(1).shown-gx('[\"3s\"]')", '["Gx"]'),
+        ("Secs(1).again('[\"3s\"]')", '["3s"]'),
+        ("Secs(1).own('[\"3s\"]')", '["3s"]'),
+        ("[Secs(1)].st('[[\"3s\"]]')", '[["3s"]]'),
+    ],
+)
+def test_a_default_body_reads_types_built_from_the_trait_s_parameter(
+    call: str, printed: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(f"{_DEFAULTS}print({call})", capsys) == printed + "\n"
+
+
+def test_a_parse_passed_for_a_written_entry_needs_no_other(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    body = """\
+trait Q[A]
+  def q[U]{Decodable[U], Parse[U]}(self: A, s: text) -> U
+
+instance Q[Plain]
+  def q[U]{Decodable[U], Parse[U]}(self, s) = parse(s)
+
+let got: Wrap[int] = Plain(1).q::{_, _, Parse(parse = fn(s, origin) => Wrap(item = 4))}("")
+print(got.item)"""
+
+    assert _run(_UNREADABLE_TYPE + body, capsys) == "4\n"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'def f[A]{Agentic[A]}(a: A) -> Wrap[int] = a.ask("")',
+        """\
+record Mine
+  n: int
+
+instance Agentic[Mine]
+  def ask[T]{Decodable[T]}(self, prompt, format, strict-json, parse-error-retries) =
+    raise CastError(message = "no", source-type = "text", target-type = "T", raw = prompt)
+  def chat(self, prompt) = ()
+
+def f() -> Wrap[int] = Mine(1).ask("")""",
+    ],
+    ids=["constraint", "instance"],
+)
+def test_a_member_takes_its_parse_even_if_its_body_reads_nothing(body: str) -> None:
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+    result = run_inline_code(
+        runtime, "import std/agent::Agentic\n" + _HEADER + _UNREADABLE_TYPE + body + "\n"
+    )
+
+    assert any("Marked[int]" in diagnostic.message for diagnostic in result.diagnostics)

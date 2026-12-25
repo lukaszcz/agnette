@@ -1039,14 +1039,22 @@ class _Lowerer:
         finally:
             self._slot_evidence = None
 
+    def _evidence_symbol(self, read: _EvidenceKey) -> SymbolId:
+        """The symbol that reading the evidence *read* loads: that of its parameter, else that
+        of the trait value whose slot holds it.
+        """
+        symbol = self._evidence_env.get(read)
+        return self._evidence_env[0] if symbol is None else symbol
+
     def _load_implied(self, need: ImpliedEv, location: Location) -> IrExpr:
         """Load the hidden evidence *need*: a parameter, or a slot of the trait value."""
-        if (symbol := self._evidence_env.get(need)) is not None:
-            return IrLoad(location=location, symbol=symbol)
+        loaded = IrLoad(location=location, symbol=self._evidence_symbol(need))
+        if need in self._evidence_env:
+            return loaded
         assert self._slot_evidence is not None
         return IrField(
             location=location,
-            value=IrLoad(location=location, symbol=self._evidence_env[0]),
+            value=loaded,
             nominal=self._slot_evidence[0],
             field=implied_slot_name(need),
         )
@@ -1416,9 +1424,7 @@ class _Lowerer:
             reads = evidence_reads(
                 part for key in opened for part in term_operands(definitions[key])
             )
-            symbols_read: dict[SymbolId, None] = dict.fromkeys(
-                self._evidence_env[read] for read in reads
-            )
+            symbols_read: dict[SymbolId, None] = dict.fromkeys(map(self._evidence_symbol, reads))
             captures = tuple(symbols_read)
         refs: dict[ParseRefEv, IrParseComponent] = {}
         for key, definition in definitions.items():

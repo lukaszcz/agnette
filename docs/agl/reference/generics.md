@@ -670,12 +670,18 @@ A cast that needs no types, such as `as text` or an upcast, takes none.
 ### `Parse` and `Decodable` in generic code
 
 `Decodable[T]` says that `T` has a data form; [`Parse[T]`](traits.md#parse)
-says that `T` can be read from text. Every `Decodable` type has a `Parse`: its
-own instance, or else the derived one. So where `Decodable[T]` is given,
-`Parse[T]` always exists and is passed along without being written:
-`{Decodable[T]}` also allows `parse` and `try-parse`, which read `T` by that
-`Parse`, also within types built from `T`. The converse does not hold: a type
-with its own `Parse` need not be `Decodable`.
+says that `T` can be read from text. Every `Decodable` type has a `Parse`, its
+own instance or else the derived one, with one exception: a type whose own
+instance has a context that does not hold has none. So where `Decodable[T]` is
+given, `Parse[T]` is passed along without being written: `{Decodable[T]}` also
+allows `parse` and `try-parse`, which read `T` by that `Parse`, also within
+types built from `T`. The converse does not hold: a type with its own `Parse`
+need not be `Decodable`.
+
+A function takes the `Parse[T]` only where it reads with it, so a type of the
+exception can be given to one which does not. Instances of a trait may be
+written later, so a member with `{Decodable[U]}` always takes the `Parse[U]`:
+calling it at a type of the exception is a static error.
 
 ```agl
 record Matcher
@@ -696,7 +702,7 @@ program def main() -> unit =
 
 | Written | Allowed for `T` | Types accepted |
 | --- | --- | --- |
-| `{Decodable[T]}` | `parse`, `try-parse`, casts to `T` from any source, `ask`, `exec`; also for types built from `T`, such as `array[T]` | every `Decodable` type |
+| `{Decodable[T]}` | `parse`, `try-parse`, casts to `T` from any source, `ask`, `exec`; also for types built from `T`, such as `array[T]` | every `Decodable` type, except, for a trait member, one whose own `Parse` instance has an unmet context |
 | `{Parse[T]}` | `parse`, `try-parse`, casts from `text` to `T`, for `T` itself only | every `Decodable` type, and every type with its own `Parse` |
 | neither | none of these | every type |
 

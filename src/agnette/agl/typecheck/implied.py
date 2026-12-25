@@ -31,6 +31,8 @@ from agnette.agl.semantics.evidence import (
     Request,
     TermRequest,
     TraitRequest,
+    UnmetComponent,
+    UnmetNeed,
     UnreadableType,
     context_key,
     goal_parts,
@@ -351,17 +353,31 @@ def build_evidence(
     for node_id, use in module.generic_uses.items():
         with _at(node_id):
             hidden = tuple(
-                builder.build(
-                    implied_request(need, use.type_args, module.type_table, use.givens),
-                    use.givens,
-                )
-                for need in constraints.get(use.callee, ())
+                _hidden_entry(builder, need, use) for need in constraints.get(use.callee, ())
             )
         if hidden:
             evidence[node_id] = (*evidence.get(node_id, ()), *hidden)
     for node_id, reading in readings.items():
         evidence[node_id] = (*evidence.get(node_id, ()), reading)
     return evidence
+
+
+def _hidden_entry(builder: EvidenceBuilder, need: ImpliedEv, use: GenericUse) -> EvidenceTerm:
+    """Return the evidence of the hidden entry *need* at *use*.
+
+    Raises :class:`UnreadableType`, naming the need where a ``Parse`` goal fails.
+    """
+    try:
+        request = implied_request(need, use.type_args, builder.table, use.givens)
+        return builder.build(request, use.givens)
+    except UnreadableType as error:
+        component = error.component
+        unmet = (
+            UnmetNeed(component.goal, component.failure, need.type_var)
+            if isinstance(component, UnmetComponent)
+            else component
+        )
+        raise UnreadableType(unmet) from error
 
 
 def build_host_evidence(

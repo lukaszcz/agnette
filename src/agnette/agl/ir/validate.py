@@ -33,7 +33,7 @@ Two tiers (validate_ir runs ONLY when explicitly called):
        (registered nominals, type-variable positions matching their declared
        type parameters). A direct call to an extern leads with one
        ``IrTypeDescriptor``, ``IrComposeDescriptor``, or a load or ``IrField`` projection of
-       evidence per ``Decodable`` entry, a direct call to an evidence-taking function leads
+       evidence per written ``Decodable`` entry, a direct call to an evidence-taking function leads
        with one operand of any kind per ``evidence_count``, and no
        ``IrLoad`` reads the function symbol of a function taking leading operands (an extern
        with ``Decodable`` entries, an evidence-taking function). Every
@@ -869,15 +869,19 @@ def _leading_operand_count(
             f"IrDirectCall to function_id={fn_id!r} has {len(arguments)}"
             f" arguments but the function has {len(fn_desc.params)} parameters"
         )
-    if isinstance(impl, ExternFunctionBody) and not all(
-        isinstance(arg, operands)
-        for index, arg in enumerate(arguments[:evidence])
-        if all(adapted.operand != index for adapted in impl.callables)
-    ):
-        raise InvalidIrError(
-            f"IrDirectCall to function_id={fn_id!r}: each of its {evidence}"
-            " leading operands must be a descriptor operand or a load or projection of evidence"
-        )
+    if isinstance(impl, ExternFunctionBody):
+        # The hidden entries, the last ones, are never passed to the companion.
+        written = evidence - impl.hidden_count
+        if not all(
+            isinstance(arg, operands)
+            for index, arg in enumerate(arguments[:written])
+            if all(adapted.operand != index for adapted in impl.callables)
+        ):
+            raise InvalidIrError(
+                f"IrDirectCall to function_id={fn_id!r}: each of its {written} written"
+                " leading operands must be a descriptor operand or a load or projection of"
+                " evidence"
+            )
     return evidence
 
 
