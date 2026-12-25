@@ -1,0 +1,6 @@
+# Qualifying tells an imported `parse` and `Parse`'s member apart.
+import std/json::parse
+
+program def main() -> unit =
+  print(json::parse("[1]"))
+  print(Parse::parse::[int]("2"))

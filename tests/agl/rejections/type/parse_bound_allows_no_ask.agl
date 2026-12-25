@@ -1,0 +1,4 @@
+# `{Parse[T]}` reads `text` only: an agent's reply needs `Decodable[T]`.
+def fetch[T]{Parse[T]}() -> T = ask("A value?")
+
+program def main() -> unit = ()

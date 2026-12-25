@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "options_lay_out_and_quote_as_stated",
+     "expect": {"stdout": "true\ntrue\nPlain(items = [1, 2])\nPlain(items = [1, 2])\nPlain(items = [1, 2])\nPlain(\n  items = [\n    1,\n    2\n  ]\n)\nPlain(\n  items = [\n    1,\n    2\n  ]\n)\ntrue\ntrue\nNested(wait = \"5\\ns\", text = \"note:\\na\")\nNested(wait = \"5\\ns\", text = \"note:\\na\")\nNested(wait = \"5\\ns\", text = \"note:\\na\")\nNested(\n  wait = \"5\\ns\",\n  text = \"note:\\na\"\n)\nNested(\n  wait = \"5\\ns\",\n  text = \"note:\\na\"\n)\ntrue\ntrue\nouter\n(5\ns)\nouter\n(5\ns)\nouter\n(5\ns)\nouter\n(5\ns)\nouter\n(5\ns)\ntrue\ntrue\n5\ns\n5\ns\n5\ns\n5\ns\n5\ns\ntrue\ntrue\nnote:\na\nnote:\na\n\"note:\\na\"\nnote:\na\n\"note:\\na\"\ntrue\ntrue\n[\"note:\\na\"]\n[\"note:\\na\"]\n[\"note:\\na\"]\n[\n  \"note:\\na\"\n]\n[\n  \"note:\\na\"\n]\n"}}
+  ]
+}

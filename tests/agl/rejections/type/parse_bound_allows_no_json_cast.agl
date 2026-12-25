@@ -1,0 +1,4 @@
+# `{Parse[T]}` reads `text` only: decoding `json` needs `Decodable[T]`.
+def decode[T]{Parse[T]}(data: json) -> T = data as T
+
+program def main() -> unit = ()

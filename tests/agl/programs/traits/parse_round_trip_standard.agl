@@ -1,0 +1,72 @@
+# The round-trip law through `parse` and through a cast from `text`: for the standard types,
+# for every kind of dict key, for referenced and scoped records, and for a type whose own
+# `Parse` reverses its own `Show`.
+import std/git::ref
+import std/time::duration
+
+enum Color | Red | Green
+
+record Point
+  x: int
+  y: int
+
+record Saved
+  id: text
+
+enum Stored
+  | ::Saved
+  | Missing
+
+scope Geo
+  record At
+    @name("lat") latitude: decimal
+end Geo
+
+record Job
+  where-: path
+  branch: ref
+  wait: duration
+  extra: json
+
+type celsius = decimal
+
+instance Show[celsius]
+  def show(self) = "%{self as decimal}°C"
+
+instance Parse[celsius]
+  def parse(source, origin) = source.replace("°C", "") as decimal
+
+def trips[T]{Eq[T], Decodable[T]}(value: T) -> bool =
+  parse::[T](show(value)) == value and (value as text) as T == value
+
+program def main() -> unit =
+  let colors: dict[Color, int] = {Red: 1, Green: 2}
+  print(trips(colors))
+  print(trips({true: "a", false: "b"}))
+  print(trips({Point(1, 2): "p"}))
+  let numbers: dict[decimal, array[Option[Color]]] = {1.5: [Some(Red)], -2.0: [None]}
+  print(trips(numbers))
+  let s: Stored = Saved("a")
+  print(trips(s))
+  let stored: array[Stored] = [s, Missing]
+  print(trips(stored))
+  print(trips(Geo::At(latitude = 1.5)))
+  let w: duration = 90
+  print(trips(w))
+  print(trips([w, 0.5]))
+  let p: path = "~/a b"
+  print(trips(p))
+  let r: ref = "origin/main"
+  print(trips(r))
+  let extra = parse::[json]("[1, {\"k\": null}]")
+  print(trips(Job("~/x", "#1", w, extra)))
+  print(trips({p: r}))
+  print(trips([p, ""]))
+  print(trips(Some(p)))
+  print(trips("42"))
+  print(trips(1000.0))
+  print(parse::[json](show(extra)) == extra)
+  print(trips(Some(Some(None as Option[int]))))
+  let t: celsius = 21.5
+  print(show(t))
+  print(parse::[celsius](show(t)) == t)

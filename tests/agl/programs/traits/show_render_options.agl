@@ -1,0 +1,45 @@
+# `show`, `print` and holes agree with `render(pretty = false, quote-strings = false)`, and
+# `render`'s options lay out derived structure and quote a top-level `text`, never the result of
+# a nested or outermost custom `Show`.
+type note = text
+
+instance Show[note]
+  def show(self) = "note:\n" ++ (self as text)
+
+record Seconds
+  count: int
+
+instance Show[Seconds]
+  def show(self) = "%{self.count}\ns"
+
+record Plain
+  items: array[int]
+
+record Nested
+  wait: Seconds
+  text: note
+
+record Outer
+  inner: Seconds
+
+instance Show[Outer]
+  def show(self) = "outer\n(%{self.inner})"
+
+def check[T](value: T) -> unit =
+  let shown = show(value)
+  print(shown == render(value, pretty = false, quote-strings = false))
+  print(shown == "%{value}")
+  print(value)
+  print(render(value, pretty = false, quote-strings = false))
+  print(render(value, pretty = false, quote-strings = true))
+  print(render(value, pretty = true, quote-strings = false))
+  print(render(value, pretty = true, quote-strings = true))
+
+program def main() -> unit =
+  check(Plain([1, 2]))
+  check(Nested(Seconds(5), "a" as note))
+  check(Outer(Seconds(5)))
+  check(Seconds(5))
+  let single: note = "a"
+  check(single)
+  check([single])

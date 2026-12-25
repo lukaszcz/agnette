@@ -1,0 +1,5 @@
+# Importing another `parse` by its bare name clashes with `Parse`'s member.
+import std/json::parse
+
+program def main() -> unit =
+  print(parse("1"))

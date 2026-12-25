@@ -81,6 +81,7 @@ def test_an_instance_entered_after_a_generic_function_applies_to_later_calls() -
         "record R\n  n: int",
         "def shown[T](x: T) -> text = show(x)",
         "def outer[T](x: T) -> text = shown(x)",
+        "def named() -> text = show(R(0))",
     ):
         assert session.eval_entry(entry).ok, entry
 
@@ -89,6 +90,7 @@ def test_an_instance_entered_after_a_generic_function_applies_to_later_calls() -
     first = session.eval_entry("outer(R(2))")
     assert session.eval_entry('instance Show[R]\n  def show(self) = "second %{self.n}"').ok
     second = session.eval_entry("outer(R(3))")
+    compiled = session.eval_entry("named()")
     assert session.eval_entry('def shown[T](x: T) -> text = "redefined"').ok
     kept = session.eval_entry("outer(R(4))")
     replaced = session.eval_entry("shown(R(5))")
@@ -96,6 +98,7 @@ def test_an_instance_entered_after_a_generic_function_applies_to_later_calls() -
     assert derived.value == TextValue("R(n = 1)")
     assert first.value == TextValue("first 2")
     assert second.value == TextValue("second 3")
+    assert compiled.value == TextValue("R(n = 0)")  # keeps what it was compiled with
     assert kept.value == TextValue("second 4")
     assert replaced.value == TextValue("redefined")
 

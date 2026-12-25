@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "standard_types_read_back_what_they_show",
+     "expect": {"stdout": "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n21.5°C\ntrue\n"}}
+  ]
+}
