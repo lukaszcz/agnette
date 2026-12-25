@@ -1166,6 +1166,23 @@ def fail() -> unit =
     assert report == "AgL exception: Oops(grown = <Sprouting[bool]>, code = 1): m"
 
 
+def test_nested_unrenderable_exception_field_is_not_reported_as_raw_json() -> None:
+    declarations = f"""\
+{_SPROUTING}
+exception Inner extends Exception
+  grown: Sprouting[bool]
+exception Oops extends Exception
+  inner: Exception
+"""
+    report = _report(
+        _raise(
+            declarations, f'Oops(message = "m", inner = Inner(message = "i", grown = {_SPROUT}))'
+        )
+    )
+    assert "<Sprouting[bool]>" in report
+    assert '"item"' not in report
+
+
 def test_the_repl_names_the_type_of_a_value_with_no_finite_plan() -> None:
     session = _session(_SPROUTING)
 

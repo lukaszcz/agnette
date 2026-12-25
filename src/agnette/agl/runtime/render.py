@@ -76,6 +76,9 @@ class Shows(Protocol):
     def custom_text(self, position: ShowPosition, value: Value) -> str:
         """Run the custom instance at *position* on *value*."""
 
+    def marker_text(self, position: ShowPosition) -> str:
+        """Render a placeholder at *position*."""
+
 
 def _indent(level: int) -> str:
     return "  " * level
@@ -103,7 +106,8 @@ def _render_child(
     if position is not None:
         position = position.resolve()
         if position is not None and isinstance(position.node, ShowMarker):
-            return position.node.text
+            assert shows is not None
+            return shows.marker_text(position)
         if position is not None and isinstance(position.node, (ShowCustom, ShowGiven)):
             assert shows is not None
             return quote_text(shows.custom_text(position, value))

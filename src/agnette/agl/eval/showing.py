@@ -109,8 +109,6 @@ class ShowRenderer:
         exceptions = self._exceptions
         field = exceptions.fields.get(nominal, {}).get(name) if exceptions is not None else None
         position = self._position(exceptions.trait, *field) if exceptions and field else None
-        if position is not None and isinstance(position.node, ShowMarker):
-            self.ran = True
         return render_nested(
             value,
             self._descriptors,
@@ -186,6 +184,11 @@ class _Rendering:
 
     def exception_fields(self, nominal: NominalId) -> Mapping[str, ShowPosition]:
         return self._renderer._exception_fields(nominal)
+
+    def marker_text(self, position: ShowPosition) -> str:
+        self._renderer.ran = True
+        assert isinstance(position.node, ShowMarker)
+        return position.node.text
 
     def custom_text(self, position: ShowPosition, value: Value) -> str:
         trait = self._renderer._instance(position, self._location)
