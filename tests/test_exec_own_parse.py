@@ -675,6 +675,27 @@ record Job
 
         assert out == 'Option::Some(value = ["9s argument"])\n'
 
+    @pytest.mark.parametrize(
+        ("token", "expected"),
+        [("hello", "tag-hello"), ('"hello"', 'tag-\\"hello\\"'), ("refused", "refused")],
+    )
+    def test_whole_option_refusal_reads_payload_token_first(
+        self, run: Run, token: str, expected: str
+    ) -> None:
+        source = (
+            "type Tag = text\n"
+            "type Tags = Option[Tag]\n"
+            "instance Parse[Tag]\n"
+            "  def parse(source, origin) =\n"
+            '    if source == "refused" => raise Abort(message = "not payload")\n'
+            '    else => "tag-" ++ source\n'
+            "instance Parse[Tags]\n"
+            '  def parse(source, origin) = raise Abort(message = "not whole")\n'
+            "program def main(@arg-named value: Tags) = print(value)\n"
+        )
+
+        assert run(source, "--value", token) == f'Option::Some(value = "{expected}")\n'
+
     def test_a_string_of_native_data_its_component_refuses_is_reported(
         self,
         run: Run,

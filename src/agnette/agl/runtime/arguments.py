@@ -323,7 +323,7 @@ def decode_param_value(
             if not whole or schema is None:
                 raise
             try:
-                return decode(raw if encoded is None else OptionSome(encoded))
+                return decode(raw if encoded is None else OptionSome(encoded), payload_text=text)
             except ValueError as derived:
                 raise ValueError(f"{exc}; {derived}") from derived
         if not reader.wraps:
@@ -341,11 +341,13 @@ def _decode_data(
     reader: TextReader | None,
     default_resolver: "DefaultResolver | None",
     trusted: bool,
+    payload_text: str | None = None,
 ) -> "Value":
     """Decode *raw* against *decoder*'s decode plan (see :func:`decode_param_value`)."""
     from agnette.agl.runtime.accepted_values import record_accepted, was_accepted
     from agnette.agl.runtime.convert import decode_value, parse_json_strict, validator_for_schema
     from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
+    from agnette.agl.runtime.slot_reading import RefusedText
     from agnette.agl.runtime.value_decode import (
         host_data_to_json,
         host_param_text_to_json,
@@ -388,9 +390,24 @@ def _decode_data(
             field_schema = option_some_field_schema(schema, defs)
             # A plan of the whole ``Option`` leads to its value through ``Some``.
             if cursor is not None and reader is not None and not reader.wraps:
-                some = cursor.member(option_some_nominal(schema, defs))
+                structure = cursor.structure()
+                some = structure and structure.member(option_some_nominal(schema, defs))
                 cursor = some and some.field("value")
-            if isinstance(inner, str):
+            marked = (
+                cursor.mark(payload_text)
+                if cursor is not None and payload_text is not None
+                else None
+            )
+            if marked is not None:
+                inner_obj = marked.slot.read(marked.text)
+                if isinstance(inner_obj, RefusedText):
+                    inner_obj = host_param_text_to_json(
+                        require_scalar_text(cast(str, inner)),
+                        field_schema,
+                        defs,
+                        cursor=cursor and cursor.structure(),
+                    )
+            elif isinstance(inner, str):
                 inner_obj = host_param_text_to_json(
                     require_scalar_text(inner), field_schema, defs, cursor=cursor
                 )
