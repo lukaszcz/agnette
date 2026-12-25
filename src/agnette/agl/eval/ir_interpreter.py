@@ -239,6 +239,7 @@ from agnette.agl.semantics.values import (
     JsonValue,
     ParseScopeValue,
     RecordValue,
+    Slot,
     TextValue,
     TraitValue,
     TypeTermValue,
@@ -795,6 +796,17 @@ class IrInterpreter:
     @property
     def _frame(self) -> Frame:
         return self._frames[-1]
+
+    def _visible_slot(self, sym: SymbolId) -> Slot | None:
+        """The slot of *sym* in the innermost frame holding it, ``None`` if none does.
+
+        Kept out of ``_eval``: a closure over ``sym`` there would make every call
+        allocate a cell for it.
+        """
+        for frame in reversed(self._frames):
+            if sym in frame:
+                return frame[sym]
+        return None
 
     # ------------------------------------------------------------------
     # Post-run engine-setting accessors
@@ -1528,11 +1540,7 @@ class IrInterpreter:
     def _get_closure_for(self, fn_id: FunctionId) -> IrClosureValue:
         """Look up a direct-call closure in its lexical evaluation frame."""
         desc = self._program.functions[fn_id]
-        slot = next(
-            frame[desc.function_symbol]
-            for frame in reversed(self._frames)
-            if desc.function_symbol in frame
-        )
+        slot = self._visible_slot(desc.function_symbol)
         val = slot.value if isinstance(slot, Cell) else slot
         return cast(IrClosureValue, val)
 
@@ -2285,12 +2293,10 @@ class IrInterpreter:
                     return JsonValue(json_result)
 
                 case IrLoad(symbol=sym):
-                    slot = next(
-                        (frame[sym] for frame in reversed(self._frames) if sym in frame), None
-                    )
+                    slot = self._visible_slot(sym)
                     if slot is None:
                         self._initialize_pending_binding(sym)
-                        slot = next(frame[sym] for frame in reversed(self._frames) if sym in frame)
+                        slot = cast(Slot, self._visible_slot(sym))
                     if isinstance(slot, Cell):
                         return slot.value
                     return slot
@@ -2750,7 +2756,9 @@ class IrInterpreter:
                     return derived
 
                 case IrShowEvidence(nominal=nominal, plan=plan, instances=instances, givens=givens):
-                    values = tuple(self._eval(value) for value in (*instances, *givens))
+                    # A list, not a generator: a closure over ``self`` here would make every
+                    # ``_eval`` call allocate a cell for it.
+                    values = tuple([self._eval(value) for value in (*instances, *givens)])
                     return TraitValue(
                         nominal=nominal, position=root_position(nominal, plan, values)
                     )
