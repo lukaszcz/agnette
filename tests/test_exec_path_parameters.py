@@ -136,6 +136,17 @@ def test_a_configured_path_belongs_to_its_config_file(
 
 
 @pytest.mark.parametrize("type_", ["path", "Option[path]"])
+def test_configured_path_rejects_nul(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], type_: str
+) -> None:
+    _home(tmp_path, monkeypatch, '[prog.main]\np = "bad\\u0000path"\n')
+    with pytest.raises(SystemExit) as exc:
+        _printed(capsys, tmp_path, _PARAMETER.format(type=type_, default=""))
+    assert exc.value.code != 0
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("type_", ["path", "Option[path]"])
 def test_configured_path_rejects_non_unicode_canonical_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], type_: str
 ) -> None:

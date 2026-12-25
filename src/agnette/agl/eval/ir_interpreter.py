@@ -1457,7 +1457,6 @@ class IrInterpreter:
                 reasons.append("its 'parse' returned a cyclic value")
             except AglRaise as raised:
                 nominal = raised.exc.nominal
-                error_type = self._program.nominals[nominal]
                 if (
                     isinstance(parse, IrClosureValue)
                     and self._program.functions[parse.function_id].module_id.segments
@@ -1465,8 +1464,6 @@ class IrInterpreter:
                     and self._program.functions[parse.function_id].result_label == "path"
                     and isinstance(origin, RecordValue)
                     and origin.nominal == nominals.resolve_member("ParseOrigin", "Config")
-                    and error_type.module_id.segments == ("std", "errors")
-                    and error_type.declared_name == "EncodingError"
                 ):
                     # A derived text fallback would silently select a different file from cwd.
                     raise
