@@ -309,7 +309,7 @@ def decode_param_value(
     parsed_whole = reader is not None and not reader.wraps and isinstance(text, str)
     if decoder.envelopes and not wrapped and not parsed_whole:
         if isinstance(raw, dict) and raw.keys() == {"$case"}:
-            tag = raw["$case"]
+            tag = cast("dict[str, object]", raw)["$case"]
             nominal = dict(decoder.envelopes).get(tag) if isinstance(tag, str) else None
             if nominal is not None and tag != "Some":
                 return RecordValue(nominal=nominal, fields={})

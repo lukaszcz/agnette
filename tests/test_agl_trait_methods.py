@@ -168,6 +168,15 @@ def test_a_supertrait_method_is_selected_through_a_subtrait_given() -> None:
     assert _selection(checked, "display").scope_path == ("Display",)
 
 
+def test_supertrait_method_tracks_phantom_alias_arguments() -> None:
+    _checked(
+        "type Tag[T] = text\n"
+        "trait Label[A]\n  def label(self) -> text\n"
+        "trait Super[T] extends Label[Tag[T]]\n"
+        "def go[U]{Super[U]}(x: Tag[U]) -> text = x.label()\n"
+    )
+
+
 @pytest.mark.parametrize(
     "source",
     ["def Convert::f(self) -> int = 1\n", "def Convert::f[B, _](self) -> int = 1\n"],

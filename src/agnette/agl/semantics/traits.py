@@ -321,7 +321,10 @@ def _argument_dependencies(
         if not edges:
             return None
         used = {
-            name for edge, args in edges for i in args for name in free_type_vars(edge.type_args[i])
+            name
+            for edge, args in edges
+            for i in args
+            for name in free_type_vars(edge.type_args[i], alias_args=True)
         }
         return tuple(i for i, name in enumerate(definition.type_params) if name in used)
 
