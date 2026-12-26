@@ -155,6 +155,15 @@ def test_registered_positional_after_separator(
         assert shell.words(line) == ["agm", "pick", "--", "-draft"], line
 
 
+@pytest.mark.parametrize("typed", ['agm exec "--sandbox=nat', 'agm exec "--sandbox=nat"'])
+def test_zsh_completes_quoted_attached_option(
+    typed: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    with CompletionShell("zsh", tmp_path, work, env) as shell:
+        line = shell.tab(typed)
+        assert shell.words(line) == ["agm", "exec", "--sandbox=native"], line
+
+
 def test_bash_completion_does_not_insert_partial_quoting(
     tmp_path: Path, work: Path, env: dict[str, str]
 ) -> None:

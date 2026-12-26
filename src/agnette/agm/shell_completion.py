@@ -381,7 +381,7 @@ class SafeZshComplete(ZshComplete):
         groups: dict[str, list[str]] = {}
         for item in items:
             unsuffixed = bool(prefix) and _is_directory(item.value[len(prefix) :])
-            options = " -S ''" if unsuffixed else ""
+            options = " -S ''" if unsuffixed else ' "${quote_opts[@]}"'
             groups.setdefault(options, []).append(self._spec(item.value[cut:], item.help))
         arrays = " ".join(
             f"ws{index}=({' '.join(specs)});" for index, specs in enumerate(groups.values())
@@ -391,7 +391,10 @@ class SafeZshComplete(ZshComplete):
             for index, options in enumerate(groups)
         )
         steps.append(f"_describe -t argument-rest $'\\x20' {sets}")
-        return f"local -a ws0 ws1; {arrays} {' && '.join(steps)}"
+        return (
+            f"local -a ws0 ws1 quote_opts; [[ -n $QISUFFIX ]] && quote_opts=(-S ''); "
+            f"{arrays} {' && '.join(steps)}"
+        )
 
     def _spec(self, value: str, help_text: str | None) -> str:
         """Return the quoted ``_describe`` entry offering *value*."""
