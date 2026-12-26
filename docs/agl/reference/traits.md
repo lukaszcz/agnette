@@ -340,18 +340,16 @@ A goal for a user trait `Display[T]`, or for [`Show`](#show), [`Complete`](#comp
 trait constructor or an instance needs the evidence of a trait application: a call
 of a function with `{Display[T]}` or of a member (`display(x)`), a construction of a
 trait with supertraits, the context of an instance, and a `_` in explicit evidence
-`::{_}`. It is solved in order:
+`::{_}`. It is solved as follows:
 
-1. By the enclosing declaration's givens, when one provides it. A goal reached through two
-   supertrait paths is ambiguous.
-2. By an instance whose head the goal matches, among all instances of the program. A goal
-   matches a head when substituting the instance's type parameters makes them equal, after
-   expanding aliases of the goal where the head does not write them
-   ([aliases](#aliases-in-goals)); the goal's own type variables are constants, so the goal
-   `Display[T]` for a parameter `T` matches only `instance[A] Display[A]`, not
-   `Display[int]`. The match that expands least is applied, and the entries of its context
-   are goals solved the same way.
-3. By derivation, for a [`Show`](#show) or [`Complete`](#complete) goal, or a
+1. The enclosing declaration's givens and the program's instances compete by least alias
+   expansion; a given wins a tie ([aliases](#aliases-in-goals)). A goal reached through
+   two supertrait paths is ambiguous. An instance matches when substituting its type
+   parameters makes its head equal to the goal, expanding aliases of the goal where the head
+   does not write them. The goal's own type variables are constants, so `Display[T]` for a
+   parameter `T` matches `instance[A] Display[A]`, not `Display[int]`. The selected
+   instance's context entries are goals solved the same way.
+2. By derivation, for a [`Show`](#show) or [`Complete`](#complete) goal, or a
    [`Parse`](#parse) goal of a `Decodable` type, that no instance head matches. A matching
    instance whose context fails is an error. A function's own unconstrained `T` is not
    derived: its caller supplies it

@@ -475,16 +475,13 @@ and it cannot repeat a parameter's or another entry's name. A
 
 #### Givens and goals
 
-Inside a declaration with a constraint block, a goal is solved in this order:
+Inside a declaration with a constraint block, a goal is solved as follows:
 
-1. **By a given.** A bare call of a trait's member (`display(x)`) or a reference
-   to it (`xs.map(display)`) resolves through the givens, and a call of a generic
-   function whose own entries a given spells passes the given on (`describe(x)`
-   in `twice` above). A given also provides its trait's supertraits.
-2. **By an instance**, for a user-trait, `Show`, `Complete` or `Parse` goal no
-   given provides
-   ([instance resolution](traits.md#instance-resolution)).
-3. **By derivation**, for a builtin trait: from the type, using the givens for
+1. **By a given or an instance.** Both compete by least alias expansion; a given
+   wins a tie ([instance resolution](traits.md#instance-resolution)). For example,
+   `describe(x)` in `twice` above forwards the given. A given also provides its trait's
+   supertraits. Member calls and references resolve by the same rules.
+2. **By derivation**, for a builtin trait: from the type, using the givens for
    the type parameters it mentions. A [`Show`](traits.md#show) or
    [`Complete`](traits.md#complete) goal that no instance matches is always derived, except
    on a function's own unconstrained `T`, which its caller supplies
