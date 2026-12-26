@@ -158,9 +158,12 @@ def _show_from(open_show: OpenShow, start: int, count: int, tree: Path, report: 
         _write_record(out, [cast("dict[str, object]", asdict(d)) for d in diagnostics])
         if not diagnostics:
             for index in range(start, count):
-                tree.mkdir(exist_ok=True)
-                os.chdir(tree)
-                os.environ["PWD"] = str(tree)
+                scratch = tree.parent / f"label-{index}"
+                scratch.mkdir(exist_ok=True)
+                tempfile.tempdir = str(scratch)
+                os.environ["TMPDIR"] = str(scratch)
+                os.chdir(scratch)
+                os.environ["PWD"] = str(scratch)
                 _write_record(out, show(index))
     return b""
 

@@ -16,7 +16,28 @@ import pytest
 from agnette.agl.diagnostics import Diagnostic, RelatedDiagnostic
 from agnette.agl.testing import isolation
 from agnette.agl.testing.isolation import show_isolated
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.isolated_runner import run_callable
+
+
+def test_labels_do_not_share_scratch_files(tmp_path: Path) -> None:
+    run_callable(_labels_do_not_share_scratch_files, tmp_path)
+
+
+def _labels_do_not_share_scratch_files(tmp_path: Path) -> None:
+    @contextmanager
+    def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
+        def show(index: int) -> str:
+            marker = Path("marker")
+            if index == 0:
+                marker.touch()
+            return str(marker.exists())
+
+        yield [], show
+
+    texts, diagnostics = show_isolated(open_show, 2, DEADLOCK_TIMEOUT)
+    assert texts == ("True", "False")
+    assert not diagnostics
 
 
 def test_label_report_does_not_execute_pickle(tmp_path: Path) -> None:
@@ -137,7 +158,7 @@ def _successful_label_can_remove_working_directory(tmp_path: Path) -> None:
         yield [], show
 
     texts, diagnostics = show_isolated(open_show, 2, 1)
-    assert texts == ("first", "work-0")
+    assert texts == ("first", "label-1")
     assert not diagnostics
 
 
