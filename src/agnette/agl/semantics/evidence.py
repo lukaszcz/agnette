@@ -120,6 +120,7 @@ __all__ = [
     "TypeNeed",
     "UnboundedComponent",
     "UnmetComponent",
+    "UnmetContext",
     "UnmetNeed",
     "Unreadable",
     "UnreadableType",
@@ -353,7 +354,15 @@ class UnmetNeed:
     type_var: str
 
 
-Unreadable = UnboundedComponent | UnmetComponent | UnmetNeed
+@dataclass(frozen=True, slots=True)
+class UnmetContext:
+    """An instance context goal that cannot be solved while planning evidence."""
+
+    goal: TraitType
+    failure: Unsolved
+
+
+Unreadable = UnboundedComponent | UnmetComponent | UnmetContext | UnmetNeed
 
 
 class UnreadableType(Exception):
@@ -807,7 +816,8 @@ class EvidenceBuilder:
             for goal, _ in use.context:  # ``Show`` or ``Complete``: each takes evidence
                 typ = goal.type_args[0]
                 solved = solve_goal(goal, self._table, givens)
-                assert isinstance(solved, Solved)
+                if isinstance(solved, Unsolved):
+                    raise UnreadableType(UnmetContext(goal, solved))
                 if (
                     self._table.builtin_trait_kind(goal) is BuiltinTrait.SHOW
                     and solved.given is None
