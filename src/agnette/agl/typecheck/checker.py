@@ -4106,10 +4106,9 @@ class _Checker:
     ) -> N:
         """Resolve a nominal owner before a constructor-side TypeTable lookup."""
         owner = self._active_inference_engine().zonk(owner)
-        if self_validation_enabled() and contains_inference_var(owner):
-            raise AssertionError(
-                "TypeTable received a constructor owner with flexible type arguments"
-            )
+        assert not (self_validation_enabled() and contains_inference_var(owner)), (
+            "TypeTable received a constructor owner with flexible type arguments"
+        )
         return owner
 
     def _instance_value_type(self, node: VarRef, ref: BindingRef, expected: Type | None) -> Type:

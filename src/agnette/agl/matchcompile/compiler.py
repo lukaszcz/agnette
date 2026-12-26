@@ -658,28 +658,22 @@ def _validate_occurrence_ledger(
     by_id: dict[OccurrenceId, Occurrence] = {}
     groups: dict[tuple[OccurrenceId, Constructor], dict[int, Occurrence]] = {}
     for index, occurrence in enumerate(occurrences):
-        if occurrence.id.value != index or occurrence.creation_order != index:
-            raise MatchCompileInvariantError(
-                "compiled occurrence ledger must retain stable contiguous allocation order"
-            )
+        assert occurrence.id.value == index and occurrence.creation_order == index, (
+            "compiled occurrence ledger must retain stable contiguous allocation order"
+        )
         by_id[occurrence.id] = occurrence
         if occurrence is normalized.root:
             continue
         provenance = occurrence.provenance
-        if not isinstance(provenance, FieldOccurrenceProvenance):
-            raise MatchCompileInvariantError(
-                "only the normalized root may have root occurrence provenance"
-            )
+        assert isinstance(provenance, FieldOccurrenceProvenance), (
+            "only the normalized root may have root occurrence provenance"
+        )
         parent = by_id.get(provenance.parent)
-        if parent is None:
-            raise MatchCompileInvariantError(
-                "field occurrence is not dominated by an earlier ledger parent"
-            )
+        assert parent is not None, "field occurrence is not dominated by an earlier ledger parent"
         signature = signature_for_type(parent.type, normalized.type_table)
-        if not isinstance(signature, ClosedSignature):
-            raise MatchCompileInvariantError(
-                "field occurrence decomposes an occurrence with an open signature"
-            )
+        assert isinstance(signature, ClosedSignature), (
+            "field occurrence decomposes an occurrence with an open signature"
+        )
         canonical = next(
             (
                 constructor
@@ -688,32 +682,29 @@ def _validate_occurrence_ledger(
             ),
             None,
         )
-        if not isinstance(canonical, NominalConstructor):
-            raise MatchCompileInvariantError(
-                "field occurrence constructor does not match its parent's checked signature"
-            )
-        if not 0 <= provenance.field_index < len(canonical.fields):
-            raise MatchCompileInvariantError("field occurrence index is outside constructor arity")
+        assert isinstance(canonical, NominalConstructor), (
+            "field occurrence constructor does not match its parent's checked signature"
+        )
+        assert 0 <= provenance.field_index < len(canonical.fields), (
+            "field occurrence index is outside constructor arity"
+        )
         field = canonical.fields[provenance.field_index]
-        if provenance.field_name != field.name or occurrence.type != field.type:
-            raise MatchCompileInvariantError(
-                "field occurrence does not match its declaration-order field"
-            )
+        assert provenance.field_name == field.name and occurrence.type == field.type, (
+            "field occurrence does not match its declaration-order field"
+        )
         group = groups.setdefault((parent.id, canonical), {})
-        if provenance.field_index in group:
-            raise MatchCompileInvariantError(
-                "compiled occurrence ledger duplicates a constructor field identity"
-            )
+        assert provenance.field_index not in group, (
+            "compiled occurrence ledger duplicates a constructor field identity"
+        )
         group[provenance.field_index] = occurrence
 
     complete_groups: dict[tuple[OccurrenceId, Constructor], tuple[Occurrence, ...]] = {}
     for key, indexed_children in groups.items():
         constructor = cast(NominalConstructor, key[1])
         expected_indices = set(range(constructor.arity))
-        if set(indexed_children) != expected_indices:
-            raise MatchCompileInvariantError(
-                "compiled occurrence ledger contains an incomplete constructor field group"
-            )
+        assert set(indexed_children) == expected_indices, (
+            "compiled occurrence ledger contains an incomplete constructor field group"
+        )
         complete_groups[key] = tuple(indexed_children[index] for index in range(constructor.arity))
     return by_id, complete_groups
 
@@ -723,10 +714,9 @@ def _canonical_switch_constructor(
     occurrence: Occurrence,
     type_table: TypeTable,
 ) -> Constructor:
-    if not constructor_inhabits_type(constructor, occurrence.type, type_table):
-        raise MatchCompileInvariantError(
-            "decision switch key is incompatible with its tested occurrence"
-        )
+    assert constructor_inhabits_type(constructor, occurrence.type, type_table), (
+        "decision switch key is incompatible with its tested occurrence"
+    )
     signature = signature_for_type(occurrence.type, type_table)
     if isinstance(signature, OpenSignature):
         return constructor
@@ -734,8 +724,7 @@ def _canonical_switch_constructor(
         (candidate for candidate in signature.constructors if candidate == constructor),
         None,
     )
-    if canonical is None:
-        raise MatchCompileInvariantError("decision switch key is absent from its checked signature")
+    assert canonical is not None, "decision switch key is absent from its checked signature"
     return canonical
 
 
@@ -792,10 +781,10 @@ def _validate_decision_dataflow(
             merge(decision.default, available, next_tested)
 
     for decision, available, tested in states.values():
-        if occurrence_groups is not None and not set(decision.free_occurrences).issubset(available):
-            raise MatchCompileInvariantError(
-                "decision free occurrence interface is unavailable on an incoming path"
-            )
+        assert not (
+            occurrence_groups is not None
+            and (not set(decision.free_occurrences).issubset(available))
+        ), "decision free occurrence interface is unavailable on an incoming path"
         if (
             isinstance(decision, (DecisionSwitch, DecisionDecompose))
             and decision.occurrence.id in tested
@@ -852,63 +841,50 @@ class _DecisionValidator:
             actual_binders: dict[int, BinderAssignment] = {}
             for assignment in decision.binder_assignments:
                 occurrence = self.occurrences_by_id.get(assignment.occurrence)
-                if occurrence is None:
-                    raise MatchCompileInvariantError(
-                        "decision leaf binder names an unknown occurrence"
-                    )
-                if assignment.binder.node_id in actual_binders:
-                    raise MatchCompileInvariantError(
-                        "decision leaf assigns the same source binder more than once"
-                    )
-                expected = expected_binders.get(assignment.binder.node_id)
-                if expected is None or assignment.binder != expected[0]:
-                    raise MatchCompileInvariantError(
-                        "decision leaf contains foreign source binder provenance"
-                    )
-                if occurrence is not self.resolve_binder_path(expected[1]):
-                    raise MatchCompileInvariantError(
-                        "decision leaf binder targets an incompatible occurrence identity"
-                    )
-                actual_binders[assignment.binder.node_id] = assignment
-            if set(actual_binders) != set(expected_binders):
-                raise MatchCompileInvariantError(
-                    "decision leaf does not assign exactly its source action binders"
+                assert occurrence is not None, "decision leaf binder names an unknown occurrence"
+                assert assignment.binder.node_id not in actual_binders, (
+                    "decision leaf assigns the same source binder more than once"
                 )
+                expected = expected_binders.get(assignment.binder.node_id)
+                assert expected is not None and assignment.binder == expected[0], (
+                    "decision leaf contains foreign source binder provenance"
+                )
+                assert occurrence is self.resolve_binder_path(expected[1]), (
+                    "decision leaf binder targets an incompatible occurrence identity"
+                )
+                actual_binders[assignment.binder.node_id] = assignment
+            assert set(actual_binders) == set(expected_binders), (
+                "decision leaf does not assign exactly its source action binders"
+            )
 
             def assignment_order(item: BinderAssignment) -> tuple[int, int, int]:
                 return _binder_assignment_sort_key(item, self.occurrences_by_id)
 
             expected_assignments = tuple(sorted(actual_binders.values(), key=assignment_order))
-            if decision.binder_assignments != expected_assignments:
-                raise MatchCompileInvariantError(
-                    "decision leaf binder assignments are not in stable occurrence order"
-                )
+            assert decision.binder_assignments == expected_assignments, (
+                "decision leaf binder assignments are not in stable occurrence order"
+            )
             expected_free = decision.free_occurrences
         elif isinstance(decision, DecisionDecompose):
             ledger_occurrence = self.occurrences_by_id.get(decision.occurrence.id)
-            if ledger_occurrence is not decision.occurrence:
-                raise MatchCompileInvariantError(
-                    "decision decomposition does not reference its exact ledger occurrence"
-                )
+            assert ledger_occurrence is decision.occurrence, (
+                "decision decomposition does not reference its exact ledger occurrence"
+            )
             canonical = _canonical_switch_constructor(
                 decision.constructor,
                 decision.occurrence,
                 normalized.type_table,
             )
             signature = signature_for_type(decision.occurrence.type, normalized.type_table)
-            if (
-                not isinstance(signature, ClosedSignature)
-                or signature.constructors != (canonical,)
-                or not isinstance(canonical, NominalConstructor)
-            ):
-                raise MatchCompileInvariantError(
-                    "decision decomposition requires an exactly singleton nominal signature"
-                )
+            assert (
+                isinstance(signature, ClosedSignature)
+                and signature.constructors == (canonical,)
+                and isinstance(canonical, NominalConstructor)
+            ), "decision decomposition requires an exactly singleton nominal signature"
             children = self.occurrence_groups.get((decision.occurrence.id, canonical), ())
-            if decision.children != children:
-                raise MatchCompileInvariantError(
-                    "decision decomposition children do not match the occurrence ledger"
-                )
+            assert decision.children == children, (
+                "decision decomposition children do not match the occurrence ledger"
+            )
             if canonical.arity:
                 self.referenced_groups.add((decision.occurrence.id, canonical))
             self.validate_free_interface(decision.child)
@@ -923,16 +899,14 @@ class _DecisionValidator:
                 children,
                 self.occurrence_index,
             )
-            if decision.free_occurrences != expected_free:
-                raise MatchCompileInvariantError(
-                    "decision decomposition carries a forged free occurrence interface"
-                )
+            assert decision.free_occurrences == expected_free, (
+                "decision decomposition carries a forged free occurrence interface"
+            )
         else:
             ledger_occurrence = self.occurrences_by_id.get(decision.occurrence.id)
-            if ledger_occurrence is not decision.occurrence:
-                raise MatchCompileInvariantError(
-                    "decision switch does not reference its exact ledger occurrence"
-                )
+            assert ledger_occurrence is decision.occurrence, (
+                "decision switch does not reference its exact ledger occurrence"
+            )
             signature = signature_for_type(decision.occurrence.type, normalized.type_table)
             canonical_keys = tuple(
                 _canonical_switch_constructor(
@@ -948,27 +922,24 @@ class _DecisionValidator:
                     for constructor in signature.constructors
                     if constructor in canonical_keys
                 )
-                if canonical_keys != expected_order:
-                    raise MatchCompileInvariantError(
-                        "closed decision switch keys are not in signature order"
-                    )
+                assert canonical_keys == expected_order, (
+                    "closed decision switch keys are not in signature order"
+                )
                 complete = len(canonical_keys) == len(signature.constructors)
-                if (decision.default is None) != complete:
-                    raise MatchCompileInvariantError(
-                        "closed decision switch default does not match signature coverage"
-                    )
-            elif decision.default is None:
-                raise MatchCompileInvariantError(
+                assert (decision.default is None) == complete, (
+                    "closed decision switch default does not match signature coverage"
+                )
+            else:
+                assert decision.default is not None, (
                     "open-domain decision switch must retain a default"
                 )
 
             for branch, canonical in zip(decision.keyed_children, canonical_keys, strict=True):
                 if isinstance(canonical, NominalConstructor) and canonical.arity:
                     group_key = (decision.occurrence.id, canonical)
-                    if group_key not in self.occurrence_groups:
-                        raise MatchCompileInvariantError(
-                            "enum decision branch lacks its complete occurrence field group"
-                        )
+                    assert group_key in self.occurrence_groups, (
+                        "enum decision branch lacks its complete occurrence field group"
+                    )
                     self.referenced_groups.add(group_key)
                 self.validate_free_interface(branch.decision)
             if decision.default is not None:
@@ -979,10 +950,9 @@ class _DecisionValidator:
                 decision.default,
                 self.occurrence_index,
             )
-            if decision.free_occurrences != expected_free:
-                raise MatchCompileInvariantError(
-                    "decision switch carries a forged free occurrence interface"
-                )
+            assert decision.free_occurrences == expected_free, (
+                "decision switch carries a forged free occurrence interface"
+            )
         self.free_memo[identifier] = expected_free
         return expected_free
 
@@ -995,10 +965,9 @@ def _validate_compiled_decisions(
     validator = _DecisionValidator(compiled, occurrences_by_id, occurrence_groups)
     _validate_decision_shape(compiled.root)
     validator.validate_free_interface(compiled.root)
-    if set(occurrence_groups) != validator.referenced_groups:
-        raise MatchCompileInvariantError(
-            "compiled occurrence ledger does not exactly match decision decompositions"
-        )
+    assert set(occurrence_groups) == validator.referenced_groups, (
+        "compiled occurrence ledger does not exactly match decision decompositions"
+    )
 
     # The ledger-aware dataflow subsumes the occurrence-free variant run by
     # ``validate_decision_dag``: it re-checks the one-test-per-occurrence-per-path
@@ -1025,10 +994,9 @@ class _SemanticReplay:
 
     def remember_rule(self, decision: Decision, rule: _ReplayRule) -> None:
         previous = self.node_rules.get(id(decision))
-        if previous is not None and previous != rule:
-            raise MatchCompileInvariantError(
-                "semantic replay found one decision identity reused for incompatible states"
-            )
+        assert not (previous is not None and previous != rule), (
+            "semantic replay found one decision identity reused for incompatible states"
+        )
         self.node_rules[id(decision)] = rule
 
     def replay(
@@ -1039,21 +1007,19 @@ class _SemanticReplay:
     ) -> OccurrenceAllocator:
         state_key = _compile_state_key(matrix)
         if state_key in self.state_nodes:
-            if self.state_nodes[state_key] is not decision:
-                raise MatchCompileInvariantError(
-                    "semantic replay found one canonical matrix state mapped to divergent "
-                    "decision identities"
-                )
+            assert self.state_nodes[state_key] is decision, (
+                "semantic replay found one canonical matrix state mapped to divergent "
+                "decision identities"
+            )
             return allocator
         self.state_nodes[state_key] = decision
 
         if not matrix.rows:
             rule: _ReplayRule = _ReplayFailRule()
             self.remember_rule(decision, rule)
-            if not isinstance(decision, DecisionFail):
-                raise MatchCompileInvariantError(
-                    "semantic replay requires an empty matrix to map to DecisionFail"
-                )
+            assert isinstance(decision, DecisionFail), (
+                "semantic replay requires an empty matrix to map to DecisionFail"
+            )
             return allocator
 
         first = matrix.rows[0]
@@ -1081,27 +1047,22 @@ class _SemanticReplay:
             singleton_constructor = cast(NominalConstructor, signature.constructors[0])
             rule = _ReplayDecomposeRule(selection.occurrence, singleton_constructor)
             self.remember_rule(decision, rule)
-            if not isinstance(decision, DecisionDecompose):
-                raise MatchCompileInvariantError(
-                    "semantic replay requires a singleton nominal state to map to DecisionDecompose"
-                )
+            assert isinstance(decision, DecisionDecompose), (
+                "semantic replay requires a singleton nominal state to map to DecisionDecompose"
+            )
             specialized = specialize(matrix, selection.index, singleton_constructor, allocator)
             children = specialized.matrix.occurrences[
                 selection.index : selection.index + singleton_constructor.arity
             ]
-            if (
-                decision.occurrence != selection.occurrence
-                or decision.constructor != singleton_constructor
-                or decision.children != children
-            ):
-                raise MatchCompileInvariantError(
-                    "semantic replay found an incompatible singleton decomposition"
-                )
+            assert (
+                decision.occurrence == selection.occurrence
+                and decision.constructor == singleton_constructor
+                and (decision.children == children)
+            ), "semantic replay found an incompatible singleton decomposition"
             next_allocator = self.replay(specialized.matrix, decision.child, specialized.allocator)
-            if decision.demanded_occurrences != _demanded_occurrences(decision.child, children):
-                raise MatchCompileInvariantError(
-                    "semantic replay found forged decomposition demands"
-                )
+            assert decision.demanded_occurrences == _demanded_occurrences(
+                decision.child, children
+            ), "semantic replay found forged decomposition demands"
             return next_allocator
 
         needs_default = isinstance(signature, OpenSignature) or not _signature_is_complete(
@@ -1109,23 +1070,20 @@ class _SemanticReplay:
         )
         rule = _ReplaySwitchRule(selection.occurrence, heads, needs_default)
         self.remember_rule(decision, rule)
-        if not isinstance(decision, DecisionSwitch):
-            raise MatchCompileInvariantError(
-                "semantic replay requires a refutable matrix to map to DecisionSwitch"
-            )
-        if decision.occurrence != selection.occurrence:
-            raise MatchCompileInvariantError(
-                "semantic replay found a switch on the wrong qba-selected occurrence"
-            )
+        assert isinstance(decision, DecisionSwitch), (
+            "semantic replay requires a refutable matrix to map to DecisionSwitch"
+        )
+        assert decision.occurrence == selection.occurrence, (
+            "semantic replay found a switch on the wrong qba-selected occurrence"
+        )
         actual_heads = tuple(branch.constructor for branch in decision.keyed_children)
         if actual_heads != heads:
             raise MatchCompileInvariantError(
                 "semantic replay found switch heads that differ from the observed matrix heads"
             )
-        if (decision.default is not None) != needs_default:
-            raise MatchCompileInvariantError(
-                "semantic replay found a switch default inconsistent with its signature state"
-            )
+        assert (decision.default is not None) == needs_default, (
+            "semantic replay found a switch default inconsistent with its signature state"
+        )
         current_allocator = allocator
         for branch, constructor in zip(decision.keyed_children, heads, strict=True):
             specialized = specialize(
@@ -1155,10 +1113,9 @@ def _validate_semantic_replay(compiled: CompiledMatchSite) -> None:
         compiled.root,
         OccurrenceAllocator.for_case(compiled.normalized),
     )
-    if final_allocator.occurrences != compiled.occurrences:
-        raise MatchCompileInvariantError(
-            "semantic replay occurrence allocation does not match the compiled ledger"
-        )
+    assert final_allocator.occurrences == compiled.occurrences, (
+        "semantic replay occurrence allocation does not match the compiled ledger"
+    )
 
 
 def validate_compiled_case(
@@ -1175,23 +1132,18 @@ def validate_compiled_case(
     """
     normalized = compiled.normalized
     if expected_normalized is not None:
-        if normalized != expected_normalized:
-            raise MatchCompileInvariantError(
-                "compiled case does not match its checked normalized source case"
-            )
-        if normalized.type_table is not expected_normalized.type_table:
-            raise MatchCompileInvariantError(
-                "compiled case belongs to a different checked type context"
-            )
+        assert normalized == expected_normalized, (
+            "compiled case does not match its checked normalized source case"
+        )
+        assert normalized.type_table is expected_normalized.type_table, (
+            "compiled case belongs to a different checked type context"
+        )
         actual_context = normalized.case_context
         expected_context = expected_normalized.case_context
-        if (
-            actual_context != expected_context
-            or actual_context.owner_program is not expected_context.owner_program
-        ):
-            raise MatchCompileInvariantError(
-                "compiled case belongs to a different checked source context"
-            )
+        assert (
+            actual_context == expected_context
+            and actual_context.owner_program is expected_context.owner_program
+        ), "compiled case belongs to a different checked source context"
 
     matrix_from_normalized(normalized)
     occurrences_by_id, occurrence_groups = _validate_occurrence_ledger(
@@ -1204,14 +1156,12 @@ def validate_compiled_case(
         raise MatchCompileInvariantError(
             "compiled case reachable action ids do not match its decision DAG"
         )
-    if compiled.issues != issues:
-        raise MatchCompileInvariantError(
-            "compiled case issues do not match authoritative decision-DAG analysis"
-        )
-    if require_success and issues:
-        raise MatchCompileInvariantError(
-            "successful match artifact contains issues from failure or redundant actions"
-        )
+    assert compiled.issues == issues, (
+        "compiled case issues do not match authoritative decision-DAG analysis"
+    )
+    assert not (require_success and issues), (
+        "successful match artifact contains issues from failure or redundant actions"
+    )
 
 
 def _validate_decision_shape(root: Decision) -> None:
@@ -1227,18 +1177,15 @@ def _validate_decision_shape(root: Decision) -> None:
             return
         visiting.add(identifier)
         if isinstance(decision, DecisionDecompose):
-            if len(set(decision.free_occurrences)) != len(decision.free_occurrences):
-                raise MatchCompileInvariantError(
-                    "decision free occurrence interface has duplicates"
-                )
-            if len(set(decision.demanded_occurrences)) != len(decision.demanded_occurrences):
-                raise MatchCompileInvariantError(
-                    "decision decomposition demands duplicate occurrences"
-                )
-            if decision.occurrence.id not in decision.free_occurrences:
-                raise MatchCompileInvariantError(
-                    "decision decomposition omits its processed free occurrence"
-                )
+            assert len(set(decision.free_occurrences)) == len(decision.free_occurrences), (
+                "decision free occurrence interface has duplicates"
+            )
+            assert len(set(decision.demanded_occurrences)) == len(decision.demanded_occurrences), (
+                "decision decomposition demands duplicate occurrences"
+            )
+            assert decision.occurrence.id in decision.free_occurrences, (
+                "decision decomposition omits its processed free occurrence"
+            )
             acyclic(decision.child)
         elif isinstance(decision, DecisionSwitch):
             constructors = tuple(branch.constructor for branch in decision.keyed_children)

@@ -208,39 +208,29 @@ def _validate_sites(
     expected_ids = set(expected)
     missing = expected_ids - actual_ids
     extra = actual_ids - expected_ids
-    if missing:
-        raise MatchCompileInvariantError(
-            f"match-compiled artifact is missing match-site ids {sorted(missing)}"
-        )
-    if extra:
-        raise MatchCompileInvariantError(
-            f"match-compiled artifact has extra match-site ids {sorted(extra)}"
-        )
+    assert not missing, f"match-compiled artifact is missing match-site ids {sorted(missing)}"
+    assert not extra, f"match-compiled artifact has extra match-site ids {sorted(extra)}"
     for site_id, compiled in sites.items():
         source = expected[site_id]
         normalized = compiled.normalized
-        if compiled.site_node_id != site_id or normalized.site_node_id != source.node_id:
-            raise MatchCompileInvariantError(
-                f"compiled match-site mapping key {site_id} does not match its source"
-            )
-        if not isinstance(normalized.source, CaseSite):
-            raise MatchCompileInvariantError(
-                f"compiled match site {site_id} carries the wrong source payload"
-            )
-        if normalized.span != source.span:
-            raise MatchCompileInvariantError(
-                f"compiled match site {site_id} carries mismatched source provenance"
-            )
+        assert compiled.site_node_id == site_id and normalized.site_node_id == source.node_id, (
+            f"compiled match-site mapping key {site_id} does not match its source"
+        )
+        assert isinstance(normalized.source, CaseSite), (
+            f"compiled match site {site_id} carries the wrong source payload"
+        )
+        assert normalized.span == source.span, (
+            f"compiled match site {site_id} carries mismatched source provenance"
+        )
         context = normalized.case_context
         if context.module_id != module_id:
             raise MatchCompileInvariantError(
                 f"compiled match site {site_id} belongs to module {context.module_id.path_str()}, "
                 f"not {module_id.path_str()}"
             )
-        if context.owner_program is not program:
-            raise MatchCompileInvariantError(
-                f"compiled match site {site_id} belongs to a different checked program"
-            )
+        assert context.owner_program is program, (
+            f"compiled match site {site_id} belongs to a different checked program"
+        )
         validate_compiled_case(
             compiled,
             expected_normalized=_normalize_source_site(source, owner, case_context),
