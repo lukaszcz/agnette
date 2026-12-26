@@ -209,7 +209,8 @@ class EntryPipeline:
         rechecked = {
             module_id: module
             for module_id, module in graph.modules.items()
-            if module_id != graph.entry_id and module_id not in current
+            if module_id != graph.entry_id
+            and (module_id in new_modules or module_id not in current)
         }
         raw_param_values = self._resolve_new_module_params(checked_program, graph, rechecked)
         self._retain_module_artifacts(resolved_program, checked_program)
