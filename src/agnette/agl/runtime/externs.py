@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from types import CodeType, MappingProxyType, ModuleType
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 
 from agnette.agl.artifact_storage import artifact_entry, read_payload, write_payload
 from agnette.agl.diagnostics import AglError, Diagnostic, format_diagnostic_location
@@ -636,6 +636,15 @@ def _comparable_shape(descriptor: NominalDescriptor) -> tuple[object, tuple[bool
     )
 
 
+class _Companion(NamedTuple):
+    """One import of a companion file."""
+
+    path: Path
+    stamp: fs.IdentityStamp
+    module: ModuleType
+    nominals: dict[tuple[str, ...], NominalId]  # those the import could name
+
+
 class ExternRegistry:
     """Imports extern companions, resolves their callables, and invokes them.
 
@@ -643,20 +652,22 @@ class ExternRegistry:
     module: :meth:`load_companion` imports a module's companion once per
     version of the file (cached per canonical path, so re-importing an
     unchanged file — even for a different module id sharing it — is a no-op,
-    while an edited one is imported again); :meth:`resolve` then looks
+    while an edited one is imported again, as is one for a module linked anew
+    with new types); :meth:`resolve` then looks
     up one already-loaded companion's callable by name, caching each
-    successful lookup by ``(module_id, name)`` so repeated invocations of the
-    same extern skip the attribute lookup.  If a module id is later remapped to
-    a different companion module, cached callables for that module id are
+    successful lookup so repeated invocations of the
+    same extern skip the attribute lookup.  Each linking of a module, its
+    *generation*, is bound to a companion of its own.  If one is later remapped to
+    a different companion module, its cached callables are
     discarded.  :meth:`invoke` is the single chokepoint that turns every runtime
     failure crossing the boundary into a catchable ``ExternError``, mirroring
     the agent value dispatcher.
     """
 
     def __init__(self) -> None:
-        self._by_path: dict[Path, tuple[fs.IdentityStamp, ModuleType]] = {}
-        self._by_module: dict[ModuleId, ModuleType] = {}
-        self._resolved: dict[tuple[ModuleId, str], ExternCallable] = {}
+        self._by_path: dict[Path, _Companion] = {}
+        self._by_module: dict[tuple[ModuleId, int], _Companion] = {}
+        self._resolved: dict[tuple[ModuleId, int], dict[str, ExternCallable]] = {}
         self._nominal_classes: dict[NominalId, type[object]] = {}
         self._nominal_by_id: dict[NominalId, NominalDescriptor] = {}
         self._function_by_id: dict[FunctionId, FunctionDescriptor] = {}
@@ -737,8 +748,8 @@ class ExternRegistry:
             exception_field_encodes=self._exception_field_encodes,
         )
 
-    def _agl_module(self) -> ModuleType:
-        """Build the temporary ``agl`` module exposed while importing a companion.
+    def _nameable_nominals(self) -> dict[tuple[str, ...], NominalId]:
+        """The nominals a companion import can name now, by identity path.
 
         Only identities that currently bear their own name path
         (``NominalDescriptor.bears_name_path``) are exposed: a superseded
@@ -755,6 +766,18 @@ class ExternRegistry:
         addresses a real declaration instead, which the module it belongs to
         imports.
         """
+        return {
+            _nominal_identity_path(descriptor): nominal
+            for nominal in self._nominal_classes
+            if (descriptor := self._nominal_by_id[nominal]).bears_name_path
+            and not descriptor.module_id.is_reserved
+        }
+
+    def _agl_module(self, nameable: Mapping[tuple[str, ...], NominalId]) -> ModuleType:
+        """Build the temporary ``agl`` module exposed while importing a companion.
+
+        *nameable* is :meth:`_nameable_nominals`.
+        """
         module = ModuleType("agl")
         setattr(module, "array", _array)
         setattr(module, "dict", _dict)
@@ -767,11 +790,7 @@ class ExternRegistry:
         setattr(module, "runtime", _COMPANION_RUNTIME)
         nominals = ModuleType("agl.nominals")
         setattr(module, "nominals", nominals)
-        leaves: dict[tuple[str, ...], type[object]] = {}
-        for nominal, cls in self._nominal_classes.items():
-            descriptor = self._nominal_by_id[nominal]
-            if descriptor.bears_name_path and not descriptor.module_id.is_reserved:
-                leaves[_nominal_identity_path(descriptor)] = cls
+        leaves = {path: self._nominal_classes[nominal] for path, nominal in nameable.items()}
         option_cls = leaves.get(("std", "option", "Option"))
         if option_cls is not None:
             setattr(module, "option_none", functools.partial(_option_none, option_cls))
@@ -787,18 +806,20 @@ class ExternRegistry:
         return module
 
     def holds_current(self, companion_path: Path) -> bool:
-        """Whether :meth:`load_companion` of *companion_path* would reuse an import."""
+        """Whether *companion_path* was imported at its current version."""
         canonical = companion_path.resolve()
         cached = self._by_path.get(canonical)
         if cached is None:
             return False
         try:
-            return cached[0] == fs.identity_stamp(canonical)
+            return cached.stamp == fs.identity_stamp(canonical)
         except OSError:
             return False
 
-    def load_companion(self, module_id: ModuleId, companion_path: Path) -> ModuleType:
-        """Import *companion_path* for *module_id*, executing it once per version.
+    def load_companion(
+        self, module_id: ModuleId, companion_path: Path, generation: int = 0
+    ) -> ModuleType:
+        """Import *companion_path* for *generation* of *module_id*, executing it once per version.
 
         Registered in ``sys.modules`` under a synthetic name for the duration
         of the import only (no ``sys.path`` manipulation — the companion may
@@ -814,6 +835,10 @@ class ExternRegistry:
         old one; a value already handed out keeps denoting the version it was
         taken from, as a superseded declaration does.
 
+        A generation keeps its companion while the file is unchanged. A new one
+        reuses an import only if every nominal that import could name is still
+        the one bearing its name: the companion may have captured any of them.
+
         Runs the companion's top-level code under :meth:`_program_descriptors`,
         so a view or record it builds at module level -- e.g. ``agl.array``
         over synthesized nominal instances -- renders correctly by ``repr``
@@ -828,10 +853,18 @@ class ExternRegistry:
             # have been removed or made unreadable; that reads as a failure to
             # import it, which callers already turn into a diagnostic.
             raise self._import_error(module_id, canonical, exc) from exc
+        key = (module_id, generation)
+        bound = self._by_module.get(key)
+        if bound is not None and (bound.path, bound.stamp) == (canonical, stamp):
+            return bound.module
+        nameable = self._nameable_nominals()
         cached = self._by_path.get(canonical)
-        if cached is not None and cached[0] == stamp:
-            self._bind_module(module_id, cached[1])
-            return cached[1]
+        if (
+            cached is not None
+            and cached.stamp == stamp
+            and cached.nominals.items() <= nameable.items()
+        ):
+            return self._bind_companion(key, cached)
 
         synthetic_name = (
             f"agm_agl_extern_companion__{module_id.synthetic_name_component()}"
@@ -846,7 +879,7 @@ class ExternRegistry:
         module = importlib.util.module_from_spec(spec)
         sys.modules[synthetic_name] = module
         previous_agl = sys.modules.get("agl")
-        sys.modules["agl"] = self._agl_module()
+        sys.modules["agl"] = self._agl_module(nameable)
         try:
             with active_descriptors(self._program_descriptors()):
                 loader.exec_module(module)
@@ -859,32 +892,37 @@ class ExternRegistry:
             else:
                 sys.modules["agl"] = previous_agl
 
-        self._by_path[canonical] = (stamp, module)
-        self._bind_module(module_id, module)
-        return module
+        imported = _Companion(canonical, stamp, module, nameable)
+        self._by_path[canonical] = imported
+        return self._bind_companion(key, imported)
 
     @staticmethod
     def _import_error(module_id: ModuleId, canonical: Path, cause: Exception) -> ExternImportError:
         reason = _python_error_text(cause, visible_text(str(cause)))
         return ExternImportError(module_id, f"companion {canonical} failed to import: {reason}")
 
-    def _bind_module(self, module_id: ModuleId, module: ModuleType) -> None:
-        """Bind *module_id* to *module*, dropping stale resolved callables."""
-        previous = self._by_module.get(module_id)
-        if previous is not None and previous is not module:
-            stale_keys = [key for key in self._resolved if key[0] == module_id]
-            for key in stale_keys:
-                del self._resolved[key]
-        self._by_module[module_id] = module
+    def _bind_companion(self, key: tuple[ModuleId, int], companion: _Companion) -> ModuleType:
+        """Bind a module generation to *companion*, dropping its resolved callables."""
+        self._by_module[key] = companion
+        self._resolved[key] = {}
+        return companion.module
 
     def loaded_companion(self, module_id: ModuleId) -> ModuleType | None:
-        return self._by_module.get(module_id)
+        """The companion of the latest generation of *module_id*, if any is loaded."""
+        return next(
+            (
+                bound.module
+                for (mid, _), bound in reversed(self._by_module.items())
+                if mid == module_id
+            ),
+            None,
+        )
 
-    def resolve(self, module_id: ModuleId, name: str) -> ExternCallable:
-        """Return *module_id*'s companion callable named *name*.
+    def resolve(self, module_id: ModuleId, name: str, generation: int = 0) -> ExternCallable:
+        """Return the callable named *name* of the companion of *generation* of *module_id*.
 
-        :meth:`load_companion` must have been called for *module_id* first.
-        Resolution happens once per ``(module_id, name)`` pair — the effects
+        :meth:`load_companion` must have been called for that generation first.
+        Resolution happens once per generation and name — the effects
         layer calls this on every extern invocation, so a successful lookup
         is cached and returned on subsequent calls without re-consulting the
         companion module.  Failures are load-time (surfaced once, before any
@@ -893,18 +931,19 @@ class ExternRegistry:
         :raises ExternResolutionError: when the companion has no attribute
             named *name*, or that attribute is not callable.
         """
-        cache_key = (module_id, name)
-        cached = self._resolved.get(cache_key)
+        # load_companion is always called for the generation before resolve.
+        key = (module_id, generation)
+        resolved = self._resolved[key]
+        cached = resolved.get(name)
         if cached is not None:
             return cached
 
-        # load_companion is always called for module_id before resolve.
-        module = self._by_module[module_id]
+        module = self._by_module[key].module
         value: object = cast(object, getattr(module, name, None))
         if not callable(value):
             # A companion is always loaded from a file.
             raise ExternResolutionError(module_id, name, str(module.__file__))
-        self._resolved[cache_key] = value
+        resolved[name] = value
         return value
 
     def invoke(

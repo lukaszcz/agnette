@@ -2428,6 +2428,7 @@ class _Lowerer:
             impl=ExternFunctionBody(
                 name=funcdef.name,
                 companion_name=self._checked.resolved.attributes.extern_names[funcdef.node_id],
+                generation=self._checked.resolved.program.node_id,
                 evidence_count=len(evidence_env),
                 hidden_count=len(implied),
                 result=result,

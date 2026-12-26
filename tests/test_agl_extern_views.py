@@ -358,6 +358,7 @@ def test_two_programs_reusing_a_function_id_render_each_views_own_spelling() -> 
             impl=ExternFunctionBody(
                 name="fn",
                 companion_name="fn",
+                generation=0,
                 evidence_count=0,
                 result=UnknownTerm(),
                 result_display=UnknownTerm(),

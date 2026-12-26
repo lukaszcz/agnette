@@ -27,7 +27,7 @@ from agnette.agl.semantics.values import (
     RecordValue,
     TextValue,
 )
-from tests._agl_helpers import repl_session_with_root
+from tests._agl_helpers import eval_ok, repl_session_with_root
 
 _IDENTITY_LIB_AGL = "extern def identity[T](x: T) -> T\n"
 _IDENTITY_LIB_PY = "def identity(x):\n    return x\n"
@@ -458,3 +458,67 @@ class TestRejectedCompanionImportReleasesNoStaleIdentity:
 
         assert r.ok, r.diagnostics
         assert r.value == TextValue("b")
+
+
+class TestRelinkedLibrary:
+    """A library linked anew has new types, which its companion must build."""
+
+    @staticmethod
+    def _library(root: Path) -> Path:
+        deps = root / "deps"
+        deps.mkdir()
+        (deps / "old.agl").write_text("def unused() -> int = 0\n")
+        _write_extern_lib(
+            root,
+            "lib",
+            "import deps/* as dep\nrecord Box\n  value: int\n"
+            "extern def make() -> Box\nextern def calls() -> int\n",
+            "from agl import Box\ncount = 0\n"
+            "def make():\n    return Box(value=1)\n"
+            "def calls():\n    global count\n    count += 1\n    return count\n",
+        )
+        return deps
+
+    @staticmethod
+    def _relink(deps: Path) -> None:
+        (deps / "old.agl").rename(deps / "unused.agl")
+        (deps / "new.agl").write_text("def added() -> int = 0\n")
+
+    def test_companion_builds_the_current_type(self, tmp_path: Path) -> None:
+        deps = self._library(tmp_path)
+        s = repl_session_with_root(tmp_path)
+        assert eval_ok(s, "import lib\nlib::make() == lib::Box(1)").value == BoolValue(True)
+
+        self._relink(deps)
+
+        assert eval_ok(s, "lib::make() == lib::Box(1)").value == BoolValue(True)
+
+    def test_a_retained_function_keeps_its_companion(self, tmp_path: Path) -> None:
+        deps = self._library(tmp_path)
+        s = repl_session_with_root(tmp_path)
+        eval_ok(s, "import lib\nlet make = lib::make\nlet calls = lib::calls\nlet box = make()")
+        assert eval_ok(s, "calls()").value == IntValue(1)
+
+        self._relink(deps)
+
+        assert eval_ok(s, "lib::calls()").value == IntValue(1)
+        assert eval_ok(s, "calls()").value == IntValue(2)
+        assert eval_ok(s, "make() == box").value == BoolValue(True)
+
+    def test_a_failed_relinking_entry_leaves_the_next_one_consistent(self, tmp_path: Path) -> None:
+        deps = self._library(tmp_path)
+        s = repl_session_with_root(tmp_path)
+        eval_ok(s, "import lib\nlet make = lib::make\nlet box = make()")
+
+        self._relink(deps)
+        assert not s.eval_entry('lib::make()\nraise Abort(message = "no")').ok
+
+        assert eval_ok(s, "lib::make() == lib::Box(1)").value == BoolValue(True)
+        assert eval_ok(s, "make() == box").value == BoolValue(True)
+
+    def test_an_unaffected_entry_does_not_import_again(self, tmp_path: Path) -> None:
+        self._library(tmp_path)
+        s = repl_session_with_root(tmp_path)
+        assert eval_ok(s, "import lib\nlib::calls()").value == IntValue(1)
+        eval_ok(s, "record Box\n  other: text")
+        assert eval_ok(s, "lib::calls()").value == IntValue(2)

@@ -25,7 +25,7 @@ from agnette.agl.semantics.values import (
     IntValue,
     IrClosureValue,
 )
-from tests.agl.ir_harness import lower_extern_program, lower_inline_ir
+from tests.agl.ir_harness import load_linked_companion, lower_extern_program, lower_inline_ir
 
 pytestmark = pytest.mark.usefixtures("no_cyclic_gc")
 
@@ -169,7 +169,7 @@ def test_returned_closure_keeps_captures_without_retaining_run_scratch(tmp_path:
         tmp_path,
     )
     registry = ExternRegistry()
-    companion = registry.load_companion(ENTRY_ID, tmp_path / "entry.py")
+    companion = load_linked_companion(registry, executable, ENTRY_ID, tmp_path / "entry.py")
     trace = TraceStore(None)
     trace_ref = ref(trace)
     interpreter = IrInterpreter(executable, trace=trace, extern_registry=registry)

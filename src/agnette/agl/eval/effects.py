@@ -341,7 +341,7 @@ class EffectHandlers:
         via the interpreter's bound resolver, only when a companion actually
         reads it (a trace record is written), never unconditionally by this call.
         """
-        fn = self._ctx._extern_registry.resolve(module_id, extern.companion_name)
+        fn = self._ctx._extern_registry.resolve(module_id, extern.companion_name, extern.generation)
         if extern.callables:
             args = list(args)
             for adapted in extern.callables:

@@ -1412,7 +1412,9 @@ again.
 
 - An imported module's `extern def` companion ([Python FFI](../agl/reference/ffi.md)) is
   imported once per session, so its module globals last for the session; `:reset` discards the
-  cached companion and a later import creates new globals.
+  cached companion and a later import creates new globals. It is also imported again when its file
+  changes, or when a wildcard import of its module matches other modules, which gives the module's
+  types new identities; functions kept from before keep the earlier companion.
 - A value from `runtime.state(...)` instead belongs to the session: it survives across entries
   and is closed at `:reset` or exit, so `std/fs` temporary paths stay usable until then (or are
   kept, with `std/config::debug` set).

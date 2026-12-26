@@ -295,6 +295,8 @@ class ExternFunctionBody:
                           ``runtime.externs.ExternRegistry`` resolves it in the owning
                           module's companion, then the boundary walkers pass encoded
                           arguments positionally.
+    ``generation``      — the node id of the linking of the owning module that declares it: a
+                          module a REPL links anew has a companion of its own.
     ``evidence_count``  — number of evidence operands, one per non-erased constraint entry
                           and inferred constraint; every direct call leads with that many
                           (descriptor operands or loads of evidence) before the declared
@@ -317,6 +319,7 @@ class ExternFunctionBody:
 
     name: str
     companion_name: str
+    generation: int
     evidence_count: int
     result: TypeTerm
     result_display: TypeTerm

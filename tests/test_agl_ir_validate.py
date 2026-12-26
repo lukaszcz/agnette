@@ -183,6 +183,7 @@ def _extern_body(
     return ExternFunctionBody(
         name=name,
         companion_name=name,
+        generation=0,
         evidence_count=evidence_count,
         hidden_count=hidden_count,
         result=result,

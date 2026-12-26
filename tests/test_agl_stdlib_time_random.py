@@ -21,7 +21,7 @@ from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.semantics.values import IntValue
 from tests._timeouts import DEADLOCK_TIMEOUT
-from tests.agl.ir_harness import lower_ir
+from tests.agl.ir_harness import load_linked_companion, lower_ir
 
 _STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
 _RANDOM_MODULE = ModuleId(("std", "random"))
@@ -138,8 +138,8 @@ def _load_program(tmp_path: Path, source: str, companion_source: str) -> _Loaded
     executable = lower_ir(source, origin_path=entry_path)
     registry = ExternRegistry()
     registry.set_nominals(executable.nominals)
-    registry.load_companion(_RANDOM_MODULE, _STDLIB_ROOT / "src" / "random.py")
-    companion = registry.load_companion(ENTRY_ID, entry_path.with_suffix(".py"))
+    load_linked_companion(registry, executable, _RANDOM_MODULE, _STDLIB_ROOT / "src" / "random.py")
+    companion = load_linked_companion(registry, executable, ENTRY_ID, entry_path.with_suffix(".py"))
     [entry] = executable.program_functions.values()
     return _LoadedProgram(executable, registry, companion, entry)
 

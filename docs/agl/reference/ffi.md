@@ -74,7 +74,9 @@ may resolve to the same companion name.
 
 - An extern is allowed only in a file-backed module.
 - A module with externs needs a `.py` sibling, imported once before evaluation
-  begins. In a REPL session a companion is imported once until `:reset`.
+  begins. In a REPL session a companion is imported once until `:reset`, unless its
+  file changes or its module is linked again with new declarations; functions of the
+  earlier module keep the companion they had.
 - Missing companions, missing callables, import failures, and unsatisfied
   [`[python]` requirements](packages.md#resources-and-companions) of the owning
   package (for a [test module](packages.md#test-modules)'s companion, its

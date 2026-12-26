@@ -10,6 +10,7 @@ import unittest.mock
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, TypeVar
 
 from agnette.agl.ir.contracts import (
@@ -33,7 +34,7 @@ from agnette.agl.ir.nodes import (
     IrLoad,
     IrTypeDescriptor,
 )
-from agnette.agl.ir.program import ExecutableProgram, IrFunctionBody
+from agnette.agl.ir.program import ExecutableProgram, ExternFunctionBody, IrFunctionBody
 from agnette.agl.ir.type_terms import ScalarTerm, UnitTerm
 from agnette.agl.lexer import spaced_qualifier_collector
 from agnette.agl.lower.program import lower_program
@@ -49,6 +50,7 @@ from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser import parse_program_seeded
 from agnette.agl.pipeline import PipelineDriver, RunError, RunResult
 from agnette.agl.runtime.agents import AgentFn
+from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import ScopeNode
@@ -398,6 +400,18 @@ def lower_extern_program(source: str, companion_source: str, tmp_path: Path) -> 
     """Lower an extern-declaring *source* at its real entry path without running it."""
     entry_path = _write_extern_entry(source, companion_source, tmp_path)
     return lower_inline_ir(source, origin_path=entry_path)
+
+
+def load_linked_companion(
+    registry: ExternRegistry, executable: ExecutableProgram, module_id: ModuleId, path: Path
+) -> ModuleType:
+    """Load the companion that the externs of *module_id* in *executable* call."""
+    (generation,) = {
+        function.impl.generation
+        for function in executable.functions.values()
+        if function.module_id == module_id and isinstance(function.impl, ExternFunctionBody)
+    }
+    return registry.load_companion(module_id, path, generation)
 
 
 def evaluate_ir_with_externs(

@@ -2529,16 +2529,18 @@ def check_resolved_statically(resolved: "ResolvedProgram") -> "tuple[Diagnostic,
     return _run_matchcompile_program(checked, resolved)[1]
 
 
-def _extern_declaration_sort_key(pair: "tuple[ModuleId, str]") -> "tuple[tuple[str, ...], str]":
+def _extern_declaration_sort_key(
+    declaration: "tuple[ModuleId, FuncDef, str]",
+) -> "tuple[tuple[str, ...], str]":
     """Sort key for deterministic ``(module_id, name)`` diagnostic ordering."""
-    return (pair[0].segments, pair[1])
+    return (declaration[0].segments, declaration[2])
 
 
 def _extern_declarations(
     checked: "CheckedProgram",
     module_ids: "set[ModuleId] | None" = None,
-) -> list[tuple["ModuleId", str]]:
-    """Return ``(module_id, companion_name)`` for every declared extern.
+) -> "list[tuple[ModuleId, FuncDef, str]]":
+    """Return every declared extern with its module and its companion name.
 
     An extern resolves in its declaring module's companion under the name
     scope recorded for it — its ``@extern-name`` argument, or its declared
@@ -2557,7 +2559,7 @@ def _extern_declarations(
         return declarations
 
     declarations = [
-        (mid, mod.resolved.attributes.extern_names[funcdef.node_id])
+        (mid, funcdef, mod.resolved.attributes.extern_names[funcdef.node_id])
         for mid, mod in checked.modules.items()
         if module_ids is None or mid in module_ids
         for funcdef in collect(mod.resolved.program.body.items)
@@ -2609,7 +2611,8 @@ def _wire_extern_registry(
     # installed distributions can change between runs.
     requirement_verdicts: dict[tuple[Path, bool], bool] = {}
     overlays: dict[Path, Path | None] = {}
-    for mid, name in declarations:
+    for mid, funcdef, name in declarations:
+        generation = checked.modules[mid].resolved.program.node_id
         if mid in failed_modules:
             # This module's companion already failed to import; every extern
             # it declares was already reported by that one diagnostic.
@@ -2630,14 +2633,14 @@ def _wire_extern_registry(
                 continue
             _expose_overlay(overlay)
             try:
-                registry.load_companion(mid, companion_path)
+                registry.load_companion(mid, companion_path, generation)
             except ExternImportError as exc:
                 diagnostics.append(exc.to_diagnostic())
                 failed_modules.add(mid)
                 continue
             loaded_modules.add(mid)
         try:
-            registry.resolve(mid, name)
+            registry.resolve(mid, name, generation)
         except ExternResolutionError as exc:
             diagnostics.append(exc.to_diagnostic())
     return diagnostics
