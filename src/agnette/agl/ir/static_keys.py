@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import TypeAlias
+from typing import NamedTuple, TypeAlias
 
+from agnette.agl.ir.ids import FunctionId
 from agnette.agl.modules.ids import ModuleId
 
 StaticBindingKey: TypeAlias = tuple[ModuleId, tuple[str, ...], str]
@@ -28,6 +29,13 @@ class FunctionParamKey:
     def declaration_key(self) -> StaticBindingKey:
         """Return the declaration key of the function this parameter belongs to."""
         return self.module, self.scope_path, self.function
+
+
+class FunctionParamSlot(NamedTuple):
+    """One linked function's parameter, which its key names only until the module is relinked."""
+
+    function_id: FunctionId
+    param_index: int
 
 
 HostParamKey: TypeAlias = StaticBindingKey | FunctionParamKey

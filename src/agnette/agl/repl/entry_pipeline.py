@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from agnette.agl.host_interpreter import HostInterpreter
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
     from agnette.agl.ir.program import ExecutableProgram
-    from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
+    from agnette.agl.ir.static_keys import FunctionParamSlot, HostParamKey, StaticBindingKey
     from agnette.agl.matchcompile import MatchCompiledProgram
     from agnette.agl.matchcompile.stage import MatchCompilationResult
     from agnette.agl.modules.loader import LoadedModule, ModuleGraph
@@ -797,7 +797,11 @@ class EntryPipeline:
             self._ctx._link_image.restore_state(link_snapshot)
             diagnostic = diagnostic_from_span(str(exc), exc.span)
             return self._ctx._fail([diagnostic], warnings)
-        from agnette.agl.ir.static_keys import host_param_module, split_host_param_values
+        from agnette.agl.ir.static_keys import (
+            FunctionParamSlot,
+            host_param_module,
+            split_host_param_values,
+        )
         from agnette.agl.runtime.arguments import (
             ParamTier,
             diagnose_process_environment,
@@ -895,10 +899,19 @@ class EntryPipeline:
             return raised(raised_to_run_error(exc, lowered.program))
         except KeyboardInterrupt:
             return reject([Diagnostic(message="Entry interrupted — entry aborted.")])
-        decoded_param_seeds = {key: value for key, (_tier, value) in decoded_params.values.items()}
-        decoded_param_seeds_by_module: dict[ModuleId, dict[HostParamKey, Value]] = {}
-        for key, seed in decoded_param_seeds.items():
-            decoded_param_seeds_by_module.setdefault(host_param_module(key), {})[key] = seed
+        decoded_binding_seeds, decoded_function_seeds = split_host_param_values(
+            {key: value for key, (_tier, value) in decoded_params.values.items()}
+        )
+        function_slots = {
+            key: FunctionParamSlot(*lowered.program.function_param_bindings[key])
+            for key in decoded_function_seeds
+        }
+        # A module linked anew takes only what the host now gives its bindings.
+        param_seeds = {
+            key: seed
+            for key, seed in self._ctx._param_seed_values.items()
+            if host_param_module(key) not in new_modules
+        } | decoded_binding_seeds
         trace = TraceStore(
             path=self._ctx._trace_path,
             sources=lowered.program.sources,
@@ -914,9 +927,6 @@ class EntryPipeline:
             )
         else:
             reconfigurer = None
-        param_seeds, function_param_seeds = split_host_param_values(
-            {**self._ctx._param_seed_values, **decoded_param_seeds}
-        )
         try:
             interp = self.interpreter(
                 lowered.program,
@@ -924,7 +934,8 @@ class EntryPipeline:
                 trace=trace,
                 host_reconfigurer=reconfigurer,
                 param_seeds=param_seeds,
-                function_param_seeds=function_param_seeds,
+                function_param_seeds=self._ctx._function_seed_values
+                | {slot: decoded_function_seeds[key] for key, slot in function_slots.items()},
             )
             self._ctx._evaluated_program = lowered.program
             self._ctx._evaluated_implied = checked_program.implied_constraints
@@ -979,10 +990,25 @@ class EntryPipeline:
             )
             self._ctx._link_image.mark_linked(module_ids, sources)
             self._retain_module_artifacts(resolved_program, checked_program, module_ids)
-            for module_id in module_ids:
-                for key, seed in decoded_param_seeds_by_module.get(module_id, {}).items():
-                    self._ctx._param_seed_values[key] = seed
-                    self._ctx._pending_param_raw_values.pop(key, None)
+            self._ctx._param_seed_values = {
+                key: seed
+                for key, seed in self._ctx._param_seed_values.items()
+                if host_param_module(key) not in module_ids
+            } | {
+                key: seed
+                for key, seed in param_seeds.items()
+                if host_param_module(key) in module_ids
+            }
+            self._ctx._function_seed_values |= {
+                slot: decoded_function_seeds[key]
+                for key, slot in function_slots.items()
+                if key.module in module_ids
+            }
+            self._ctx._pending_param_raw_values = {
+                key: raw
+                for key, raw in self._ctx._pending_param_raw_values.items()
+                if host_param_module(key) not in module_ids
+            }
 
         def completed_library_module_ids() -> frozenset[ModuleId]:
             """Return fully initialized library modules retained by this entry.
@@ -1434,9 +1460,7 @@ class EntryPipeline:
         The session's live settings stand in for decoded engine settings.
         """
         from agnette.agl.host_interpreter import host_interpreter
-        from agnette.agl.ir.static_keys import split_host_param_values
 
-        _, function_param_seeds = split_host_param_values(self._ctx._param_seed_values)
         return host_interpreter(
             program,
             use="reading a parameter",
@@ -1446,7 +1470,7 @@ class EntryPipeline:
             process_environment=self._ctx._process_environment,
             max_call_depth=self._ctx._default_call_depth_limit,
             base_frame=self._ctx._ir_base_frame,
-            function_param_seeds=function_param_seeds,
+            function_param_seeds=self._ctx._function_seed_values,
         )
 
     def builtin_host_settings(self) -> dict[str | BuiltinVarKey, Value]:
@@ -1466,7 +1490,7 @@ class EntryPipeline:
         trace: "TraceStore | None" = None,
         host_reconfigurer: "HostSettingsReconfigurer | None" = None,
         param_seeds: "Mapping[StaticBindingKey, Value] | None" = None,
-        function_param_seeds: "Mapping[FunctionParamKey, Value] | None" = None,
+        function_param_seeds: "Mapping[FunctionParamSlot, Value] | None" = None,
     ) -> "IrInterpreter":
         """An interpreter over *program*, the session's values and its real host."""
         from agnette.agl.eval.ir_interpreter import IrInterpreter

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Self, cast
 
 from agnette.agl.eval.conversions import AglCastConversion, AglFinalCastConversion
 from agnette.agl.eval.ir_interpreter import IrInterpreter
-from agnette.agl.ir.static_keys import FunctionParamKey
+from agnette.agl.ir.static_keys import FunctionParamSlot
 from agnette.agl.runtime.arguments import TextReader, Unparsed
 from agnette.agl.runtime.effect_policy import PolicySessionHost, blocked_policy
 from agnette.agl.runtime.host_session import HostSession
@@ -269,7 +269,7 @@ def host_interpreter(
     process_environment: "Mapping[str, str] | None",
     max_call_depth: int,
     base_frame: "Frame | None" = None,
-    function_param_seeds: "Mapping[FunctionParamKey, Value] | None" = None,
+    function_param_seeds: "Mapping[FunctionParamSlot, Value] | None" = None,
 ) -> "Iterator[HostInterpreter]":
     """Yield an interpreter over *program* for the host's calls made while *use*.
 
@@ -284,7 +284,7 @@ def host_interpreter(
 
     def build() -> IrInterpreter:
         # One copy of both, so a value they share stays shared.
-        inputs: dict[str | BuiltinVarKey | FunctionParamKey, Value] = {
+        inputs: dict[str | BuiltinVarKey | FunctionParamSlot, Value] = {
             key: value for key, value in settings.items()
         }
         if function_param_seeds is not None:
@@ -292,9 +292,9 @@ def host_interpreter(
                 inputs[key] = value
         frame, copied = copy_bindings({} if base_frame is None else base_frame, inputs)
         values = {
-            key: value for key, value in copied.items() if not isinstance(key, FunctionParamKey)
+            key: value for key, value in copied.items() if not isinstance(key, FunctionParamSlot)
         }
-        seeds = {key: value for key, value in copied.items() if isinstance(key, FunctionParamKey)}
+        seeds = {key: value for key, value in copied.items() if isinstance(key, FunctionParamSlot)}
         return IrInterpreter(
             program,
             host=host,

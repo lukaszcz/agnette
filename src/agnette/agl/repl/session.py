@@ -66,7 +66,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.contracts import ParamDecoder
     from agnette.agl.ir.ids import SymbolId
     from agnette.agl.ir.program import ExecutableProgram, ValueDescriptors
-    from agnette.agl.ir.static_keys import HostParamKey
+    from agnette.agl.ir.static_keys import FunctionParamSlot, HostParamKey, StaticBindingKey
     from agnette.agl.lexer import LexedSource
     from agnette.agl.matchcompile import MatchCompiledProgram
     from agnette.agl.modules.ids import ModuleId
@@ -465,7 +465,9 @@ class ReplSession:
         # Decoded parameter values survive in the session alongside host-backed
         # builtin values. They are passed to each fresh interpreter, which only
         # consumes a seed while its static initializer first runs.
-        self._param_seed_values: dict[HostParamKey, Value] = {}
+        self._param_seed_values: dict[StaticBindingKey, Value] = {}
+        # By slot: a function linked before its module changed keeps the values it had.
+        self._function_seed_values: dict[FunctionParamSlot, Value] = {}
         # ``open()`` checks modules before an entry lowers them. Keep its raw
         # resolver output until the first executable that initializes those
         # modules can decode it with its own parameter decoder table.
@@ -2258,16 +2260,13 @@ class ReplSession:
 
         It uses the session's real host: rendering here is like the echo of an entry.
         """
-        from agnette.agl.ir.static_keys import split_host_param_values
-
-        param_seeds, function_param_seeds = split_host_param_values(self._param_seed_values)
         return self._entry_pipeline.interpreter(
             program,
             self._runtime.host_environment(),
             trace=trace,
             host_reconfigurer=reconfigurer,
-            param_seeds=param_seeds,
-            function_param_seeds=function_param_seeds,
+            param_seeds=self._param_seed_values,
+            function_param_seeds=self._function_seed_values,
         )
 
     def bindings(self) -> list[tuple[str, "Type", "Value"]]:
@@ -2844,6 +2843,7 @@ class ReplSession:
         self._trace_path = self._initial_trace_path
         self._builtin_var_values = dict(self._builtin_var_seed)
         self._param_seed_values = {}
+        self._function_seed_values = {}
         self._pending_param_raw_values = {}
         # Clear module state.
         self._roots = None

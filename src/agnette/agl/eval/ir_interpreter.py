@@ -161,7 +161,7 @@ from agnette.agl.ir.program import (
     ValueDescriptors,
     nominal_conforms,
 )
-from agnette.agl.ir.static_keys import FunctionParamKey, StaticBindingKey
+from agnette.agl.ir.static_keys import FunctionParamKey, FunctionParamSlot, StaticBindingKey
 from agnette.agl.ir.type_terms import (
     NominalWorld,
     ScalarKind,
@@ -587,7 +587,9 @@ class IrInterpreter:
         host_reconfigurer: "HostSettingsReconfigurer | None" = None,
         builtin_host_settings: Mapping[str | BuiltinVarKey, Value] | None = None,
         param_seeds: Mapping[StaticBindingKey, Value] | None = None,
-        function_param_seeds: Mapping[FunctionParamKey, Value] | None = None,
+        function_param_seeds: Mapping[FunctionParamKey, Value]
+        | Mapping[FunctionParamSlot, Value]
+        | None = None,
         process_environment: Mapping[str, str] | None = None,
         host: HostSession | None = None,
     ) -> None:
@@ -684,7 +686,12 @@ class IrInterpreter:
         self._seeded_defaults: dict[tuple[FunctionId, int], Value] = {
             slot: value
             for key, value in (function_param_seeds or {}).items()
-            if (slot := self._program.function_param_bindings.get(key)) is not None
+            if (
+                slot := key
+                if isinstance(key, FunctionParamSlot)
+                else self._program.function_param_bindings.get(key)
+            )
+            is not None
         }
         self._host_reconfigurer = host_reconfigurer
         self._install_function_closures()

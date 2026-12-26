@@ -93,6 +93,59 @@ def test_relinked_parameter_is_read_again_with_new_type(tmp_path: Path) -> None:
         session.close()
 
 
+@pytest.mark.parametrize("new_seed", [None, 15], ids=["source-default", "new-seed"])
+def test_relinked_function_retains_each_generations_parameter_seed(
+    tmp_path: Path, new_seed: int | None
+) -> None:
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    old = deps / "old.agl"
+    old.write_text("def offset() -> int = 0\n")
+    _write(
+        tmp_path,
+        helpers="import deps/* as dep\ndef value(@param n: int = 1) -> int = n + dep::offset()\n",
+    )
+    seeds: dict[str, object] = {"n": 42}
+    session = _session(tmp_path, seeds)
+    try:
+        assert _value(
+            session, "import helpers\ndef previous() -> int = helpers::value()\nprevious()"
+        ) == IntValue(42)
+        old.unlink()
+        (deps / "new.agl").write_text("def offset() -> int = 5\n")
+        if new_seed is None:
+            seeds.clear()
+        else:
+            seeds["n"] = new_seed
+
+        expected = IntValue(5 + (1 if new_seed is None else new_seed))
+        assert _value(session, "helpers::value()") == expected
+        assert _value(session, "previous()") == IntValue(42)
+        assert _value(session, "helpers::value()") == expected
+    finally:
+        session.close()
+
+
+def test_relinked_binding_forgets_a_seed_the_host_no_longer_gives(tmp_path: Path) -> None:
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    old = deps / "old.agl"
+    old.write_text("def offset() -> int = 0\n")
+    _write(tmp_path, settings="import deps/* as dep\n@param let limit: int = 1\n")
+    seeds: dict[str, object] = {"limit": 42}
+    session = _session(tmp_path, seeds)
+    try:
+        assert _value(session, "import settings\nsettings::limit") == IntValue(42)
+        old.unlink()
+        (deps / "new.agl").write_text("def offset() -> int = 5\n")
+        seeds.clear()
+
+        assert _value(session, "settings::limit") == IntValue(1)
+        assert _value(session, "settings::limit") == IntValue(1)
+    finally:
+        session.close()
+
+
 def test_reading_uses_retained_function_parameter_seeds(tmp_path: Path) -> None:
     _write(
         tmp_path,
