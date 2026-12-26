@@ -4362,7 +4362,8 @@ class _Checker:
         renders_source = kind is CastKind.TOTAL_RENDER or (
             not node.test_only
             and (
-                kind in {CastKind.TOTAL_JSON, CastKind.NOMINAL_DOWNCAST}
+                kind is CastKind.NOMINAL_DOWNCAST
+                or (kind is CastKind.TOTAL_JSON and self._reaches_exception(source_type))
                 or (kind is CastKind.FALLIBLE and decode_source_of(source_type) is None)
             )
         )
@@ -4377,6 +4378,15 @@ class _Checker:
         if not node.test_only:
             return target_type
         return self._env.type_table.option_handle(target_type)
+
+    def _reaches_exception(self, source: Type) -> bool:
+        """Whether *source*, which converts to ``json``, may hold an exception.
+
+        One declared where this module cannot see it may have a field without a JSON form.
+        Of the types converting to ``json``, just those reaching an exception fail the
+        structure of ``Decodable``.
+        """
+        return not satisfies(source, BuiltinTrait.DECODABLE, self._env.type_table, None)
 
     def _has_own_parse(self, source: Type, target: Type) -> bool:
         """Whether ``source as target``, mentioning type variables, may read ``text`` by a
