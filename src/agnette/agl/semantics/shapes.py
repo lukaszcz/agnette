@@ -125,7 +125,7 @@ class ShapeBuilder:
         A type variable becomes the parameter leaf *leaves* maps its name to; a name not
         yet in *leaves* is numbered next, so leaves number in order of first occurrence.
         """
-        return self._term(typ, leaves, display=False)
+        return self._term(typ, leaves, {}, display=False)
 
     def display_term(self, typ: Type, leaves: dict[str, int] | None = None) -> TypeTerm:
         """Return *typ* as a display term, naming the outermost alias of every aliased part.
@@ -133,11 +133,22 @@ class ShapeBuilder:
         A type variable *leaves* numbers, as :meth:`term` fills it, is that parameter leaf.
         Any other, which only alias arguments mention, spells by its name.
         """
-        return self._term(typ, leaves, display=True)
+        return self._term(typ, leaves, {}, display=True)
 
-    def _term(self, typ: Type, leaves: dict[str, int] | None, *, display: bool) -> TypeTerm:
+    def _term(
+        self, typ: Type, leaves: dict[str, int] | None, memo: dict[int, TypeTerm], *, display: bool
+    ) -> TypeTerm:
+        key = id(typ)
+        result = memo.get(key)
+        if result is None:
+            result = memo[key] = self._convert_term(typ, leaves, memo, display=display)
+        return result
+
+    def _convert_term(
+        self, typ: Type, leaves: dict[str, int] | None, memo: dict[int, TypeTerm], *, display: bool
+    ) -> TypeTerm:
         def of(part: Type) -> TypeTerm:
-            return self._term(part, leaves, display=display)
+            return self._term(part, leaves, memo, display=display)
 
         if display:
             alias = next((ref for ref in typ.aliases if ref.name), None)
