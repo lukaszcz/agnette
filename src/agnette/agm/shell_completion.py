@@ -182,6 +182,7 @@ def _word_completions(
     if prefix and len(prefix) == 3 and not prefix.startswith("--"):
         return [], prefix
     # After the separator even option-like words are arguments.
+    ctx.meta["completion_after_separator"] = "--" in words
     if "--" in words:
         target = next(
             (param for param in ctx.command.get_params(ctx) if _is_incomplete_argument(ctx, param)),

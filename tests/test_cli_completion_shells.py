@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from agnette.packages.layout import MODULE_TREE_DIRNAME
+from tests._package_helpers import install_directory
 from tests._shell_completion_helpers import OFFERING_AGM, SHELLS, CompletionShell, offering
 
 # Every command substitution here would create ``ran`` in the completion directory.
@@ -131,6 +133,26 @@ def test_attached_value_starting_with_dash_is_completed(
     with CompletionShell(name, tmp_path, work, env) as shell:
         line = shell.tab("agm exec p.agl --branch=-dr")
         assert shell.words(line)[-1] == "--branch=-draft", line
+
+
+@pytest.mark.parametrize("name", SHELLS)
+def test_registered_positional_after_separator(
+    name: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    package = work / "tools"
+    (package / MODULE_TREE_DIRNAME).mkdir(parents=True)
+    (package / "package.toml").write_text(
+        '[package]\nname = "tools"\nversion = "1.0.0"\n'
+        '[commands]\npick = { program = "tools/pick::main" }\n'
+    )
+    (package / MODULE_TREE_DIRNAME / "pick.agl").write_text(
+        'record Branch\ninstance Complete[Branch]\n  def completions(prefix) = ["-draft"]\n'
+        'program def main(@arg-pos branch: Branch) -> unit = ()\n'
+    )
+    install_directory(package, home=Path(env["HOME"]), env=env)
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        line = shell.tab("agm pick -- -dr")
+        assert shell.words(line) == ["agm", "pick", "--", "-draft"], line
 
 
 def test_bash_completion_does_not_insert_partial_quoting(
