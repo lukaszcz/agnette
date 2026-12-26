@@ -6,6 +6,23 @@ from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import IntValue, TextValue
 
 
+def test_unrelated_builtin_import_preserves_library_state(tmp_path: Path) -> None:
+    (tmp_path / "lib.agl").write_text("var n: int = 0\n")
+    (tmp_path / "other.agl").write_text(
+        "scope Custom\n  builtin record ShellResult\n    stdout: text\n"
+        "    exit-code: int\n    stderr: text\nend Custom\n"
+    )
+    session = ReplSession(cwd=tmp_path)
+    assert session.open() == ()
+    try:
+        assert session.eval_entry("import lib\nlib::n := 7").ok
+        result = session.eval_entry("import other\nlib::n")
+        assert result.ok, result.diagnostics
+        assert result.value == IntValue(7)
+    finally:
+        session.close()
+
+
 def test_library_relinks_when_wildcard_dependency_is_replaced(tmp_path: Path) -> None:
     deps = tmp_path / "deps"
     deps.mkdir()
