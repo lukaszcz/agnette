@@ -58,6 +58,7 @@ from agnette.agl.semantics.values import (
 
 __all__ = [
     "AglCastConversion",
+    "AglFinalCastConversion",
     "decode_wire",
     "narrow_decimal",
     "read_derived",
@@ -82,6 +83,10 @@ class AglCastConversion(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+class AglFinalCastConversion(AglCastConversion):
+    """A failed reading that no other reading of the same text may replace."""
 
 
 def run_convert(

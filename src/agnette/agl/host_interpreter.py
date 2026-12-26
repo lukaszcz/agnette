@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Self, cast
 
-from agnette.agl.eval.conversions import AglCastConversion
+from agnette.agl.eval.conversions import AglCastConversion, AglFinalCastConversion
 from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.ir.static_keys import FunctionParamKey
 from agnette.agl.runtime.arguments import TextReader, Unparsed
@@ -169,7 +169,7 @@ class HostInterpreter:
 
         Its derived reading takes *derived_text* if given, and applies only if *derive*.
         Raises ``ValueError`` with the reason: :class:`~agnette.agl.runtime.arguments.Unparsed`
-        if no reading accepts the text, a plain one for a refused effect.
+        if no reading accepts the text, a plain one for a refused effect or configured path.
         """
 
         @contextmanager
@@ -219,6 +219,8 @@ class HostInterpreter:
                         origin.kind, origin.config_dir, nominals=self._program.builtin_nominals
                     ),
                 )
+        except AglFinalCastConversion as exc:
+            raise ValueError(exc.message) from exc
         except AglCastConversion as exc:
             raise Unparsed(exc.message) from exc
         except AglRaise as raised:

@@ -32,6 +32,7 @@ from agnette.agl.eval.arith import (
 )
 from agnette.agl.eval.conversions import (
     AglCastConversion,
+    AglFinalCastConversion,
     decode_wire,
     narrow_decimal,
     read_derived,
@@ -458,6 +459,8 @@ class _ParseSlotReader:
             return interpreter.read_parse(
                 value, text, at.origin, at.location, encode, derived_text, derive, wrap_cursor
             )
+        except AglFinalCastConversion:
+            raise
         except AglCastConversion as refused:
             # Then the text itself, as the JSON string it is.
             return RefusedText(text, refused.message)
@@ -1418,11 +1421,11 @@ class IrInterpreter:
 
         The one way ``parse`` is called, casts included. The value's own ``parse`` runs first.
         Where it raises, or the value has none, the derived reading of its ``Decodable`` type
-        applies, to *derived_source* if given, unless not *derive*. Effect refusals and configured
-        paths that cannot be encoded propagate instead. *origin* is a ``ParseOrigin``, ``None``
-        for ``Program``.
+        applies, to *derived_source* if given, unless not *derive*. Effect refusals propagate
+        instead. *origin* is a ``ParseOrigin``, ``None`` for ``Program``.
 
-        Raises ``AglCastConversion`` when no reading succeeds.
+        Raises ``AglCastConversion`` when no reading succeeds, an ``AglFinalCastConversion`` for a
+        configured path that cannot be anchored, which has no derived reading.
         """
         return self.read_parse(
             evidence, source, origin, location, _unchanged, derived_source, derive, wrap_cursor
@@ -1466,6 +1469,11 @@ class IrInterpreter:
                 reasons.append("its 'parse' returned a cyclic value")
             except AglRaise as raised:
                 nominal = raised.exc.nominal
+                if nominal_conforms(
+                    self._program.nominals, nominal, (nominals.resolve("BlockedEffectError"),)
+                ):
+                    raise
+                reason = exception_message(raised.exc)
                 if (
                     isinstance(parse, IrClosureValue)
                     and self._program.functions[parse.function_id].module_id.segments
@@ -1475,12 +1483,7 @@ class IrInterpreter:
                     and origin.nominal == nominals.resolve_member("ParseOrigin", "Config")
                 ):
                     # A derived text fallback would silently select a different file from cwd.
-                    raise
-                if nominal_conforms(
-                    self._program.nominals, nominal, (nominals.resolve("BlockedEffectError"),)
-                ):
-                    raise
-                reason = exception_message(raised.exc)
+                    raise AglFinalCastConversion(reason) from raised
                 reasons.append(
                     reason if reason.strip() else self._program.nominals[nominal].display_name
                 )
@@ -1499,6 +1502,8 @@ class IrInterpreter:
                         cursor=cursor,
                     )
                 )
+            except AglFinalCastConversion:
+                raise
             except AglCastConversion as exc:
                 reasons.append(exc.message)
         if parse is None and planned is None:

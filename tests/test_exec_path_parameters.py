@@ -223,6 +223,31 @@ program def main() -> unit =
     )
 
 
+@pytest.mark.parametrize(
+    ("target", "source"),
+    [("path", r'"bad\u0000path"'), ("array[path]", r"'[\"bad\u0000path\"]'")],
+)
+def test_parse_reports_a_configured_path_failure_as_a_parse_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    target: str,
+    source: str,
+) -> None:
+    _home(tmp_path, monkeypatch)
+    code = f"""\
+import std/value::ParseOrigin
+
+program def main() -> unit =
+  try
+    let _ = parse::[{target}]({source}, ParseOrigin::Config("."))
+  catch ValueParseError =>
+    print("caught")
+"""
+
+    assert _printed(capsys, tmp_path, code) == "caught\n"
+
+
 def test_a_path_reads_what_it_shows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
