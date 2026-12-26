@@ -593,7 +593,7 @@ class AliasFlow:
                 target = edge.target
                 if edge.fill or target.stated is not None or target in answers:
                     continue
-                if target.param or target not in fed:
+                if target.param or not fed(target):
                     yield target
 
         for component in _components(start, needs):
@@ -604,7 +604,7 @@ class AliasFlow:
     def _answer(
         self,
         component: list[_Place],
-        fed: set[_Place],
+        fed: Callable[[_Place], bool],
         answers: dict[_Place, Chain | None],
     ) -> None:
         """Lower the *answers* of *component*, from nothing asked, until none changes."""
@@ -624,7 +624,7 @@ class AliasFlow:
                 if target.stated is not None:
                     below = target.stated if target.param else None
                 else:
-                    below = answers.get(target) if target.param or target not in fed else None
+                    below = answers.get(target) if target.param or not fed(target) else None
                 if below is not None:
                     found.append(edge.asks(below))
             old = answers[place]
@@ -639,22 +639,28 @@ class AliasFlow:
                     if edge.source in members:
                         pending[edge.source] = None
 
-    def _fed(self, blocked: frozenset[_Place]) -> set[_Place]:
+    def _fed(self, blocked: frozenset[_Place]) -> Callable[[_Place], bool]:
         """The places a known value reaches without passing *blocked*, offers left out.
 
         What is asked of any other is asked of the value of a blocked parameter, over
         however many edges it arrives: in ``compose(res, fp)`` the result of ``res`` holds
         nothing else.
         """
-        fed = {place for place in self._places if place.stated is not None} - blocked
-        reached = list(fed)
-        while reached:
-            for edge in reached.pop().out:
-                target = edge.target
-                if edge.carries and edge.offer is None:
-                    if target not in blocked and target not in fed:
-                        fed.add(target)
-                        reached.append(target)
+
+        def fed(target: _Place) -> bool:
+            reached = {target} | blocked
+            pending = [] if target in blocked else [target]
+            while pending:
+                place = pending.pop()
+                if place.stated is not None:
+                    return True
+                for edge in place.into:
+                    source = edge.source
+                    if edge.carries and edge.offer is None and source not in reached:
+                        reached.add(source)
+                        pending.append(source)
+            return False
+
         return fed
 
     def _counts(self, edge: _Edge) -> bool:
@@ -664,7 +670,7 @@ class AliasFlow:
         common ancestor of what it is passed and ``Name``. Not one whose result known values
         reach past its parameters: ``gid(frr)`` returns a ``Ref``.
         """
-        return edge.offer is None or edge.target not in self._fed(frozenset(edge.offer()))
+        return edge.offer is None or not self._fed(frozenset(edge.offer()))(edge.target)
 
     def _joins_inflows(self, place: _Place) -> bool:
         return place.stated is None and not (place.param and self._asked(place) is not None)
