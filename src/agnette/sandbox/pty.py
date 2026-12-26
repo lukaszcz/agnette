@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
 import os
@@ -29,23 +30,22 @@ def copy_terminal_size(source_fd: int, target_fd: int) -> None:
 
 
 def _relay(master_fd: int) -> None:
+    """Pass data between the user's terminal and the command's until either is gone."""
     sources = [master_fd]
     if os.isatty(0):
         sources.append(0)
-    while master_fd in sources:
-        readable, _writable, _exceptional = select.select(sources, [], [])
-        for source_fd in readable:
-            try:
+    try:
+        while master_fd in sources:
+            readable, _writable, _exceptional = select.select(sources, [], [])
+            for source_fd in readable:
                 data = os.read(source_fd, 65_536)
-            except OSError as error:
-                if source_fd == master_fd and error.errno == errno.EIO:
-                    sources.remove(master_fd)
+                if not data:
+                    sources.remove(source_fd)
                     continue
-                raise
-            if not data:
-                sources.remove(source_fd)
-                continue
-            write_all(1 if source_fd == master_fd else master_fd, data)
+                write_all(1 if source_fd == master_fd else master_fd, data)
+    except OSError as error:
+        if error.errno != errno.EIO:
+            raise
 
 
 def _wait_exit_code(pid: int) -> int:
@@ -94,7 +94,8 @@ def run(command: Sequence[str]) -> int:
         _relay(master_fd)
     finally:
         if terminal_attributes is not None:
-            termios.tcsetattr(0, termios.TCSAFLUSH, terminal_attributes)
+            with contextlib.suppress(termios.error):  # The terminal may be gone.
+                termios.tcsetattr(0, termios.TCSAFLUSH, terminal_attributes)
         signal.signal(signal.SIGWINCH, previous_winch)
         for number, handler in previous_termination_handlers.items():
             signal.signal(number, handler)

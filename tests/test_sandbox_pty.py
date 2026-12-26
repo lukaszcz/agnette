@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import fcntl
 import os
+import pty
 import runpy
 import signal
 import socket
@@ -18,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from agnette.sandbox import pty as sandbox_pty
+from tests._timeouts import OUTLIVES_DEADLOCK
 
 
 def test_relay_gives_child_a_controlling_terminal() -> None:
@@ -234,6 +236,29 @@ def test_run_executes_child_branch(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(Executed):
         sandbox_pty.run(["echo"])
+
+
+def test_closing_the_terminal_keeps_the_exit_status(tmp_path: Path) -> None:
+    program = (
+        "import signal, sys, time\n"
+        "signal.signal(signal.SIGHUP, lambda *_: sys.exit(5))\n"
+        f"print('ready', flush=True)\ntime.sleep({OUTLIVES_DEADLOCK})\n"
+    )
+    errors = tmp_path / "errors"
+    pid, terminal = pty.fork()
+    if pid == 0:
+        os.dup2(os.open(errors, os.O_WRONLY | os.O_CREAT), 2)
+        python = sys.executable
+        os.execv(python, [python, "-m", "agnette.sandbox.pty", "--", python, "-c", program])
+    shown = b""
+    while b"ready" not in shown:
+        shown += os.read(terminal, 1024)
+    os.close(terminal)
+
+    _, status = os.waitpid(pid, 0)
+
+    assert errors.read_text() == ""
+    assert os.waitstatus_to_exitcode(status) == 5
 
 
 def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
