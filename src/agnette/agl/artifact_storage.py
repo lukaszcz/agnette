@@ -175,8 +175,7 @@ def _evict(directory: Path, now: float) -> None:
                 files.append((status.st_mtime, status.st_size, Path(item.path)))
     total = sum(size for _modified, size, _path in files)
     for modified, size, path in sorted(files):
-        if now - modified < _MAX_ENTRY_AGE_SECONDS and total <= _MAX_CACHE_BYTES:
-            break
-        with suppress(OSError):
-            path.unlink(missing_ok=True)
-            total -= size
+        if now - modified >= _MAX_ENTRY_AGE_SECONDS or total > _MAX_CACHE_BYTES:
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
+                total -= size

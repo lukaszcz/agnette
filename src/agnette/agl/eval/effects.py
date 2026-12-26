@@ -164,8 +164,6 @@ class EffectCtx(Protocol):
 
     def _make_extern_callable_proxy(self, function: FunctionValue) -> object: ...
 
-    def _shown_by_own(self, exc: ExceptionValue) -> str | None: ...
-
     def _extern_call_window(self) -> ContextManager[None]: ...
 
     def _parse_host_output(
@@ -381,7 +379,6 @@ class EffectHandlers:
                     location=location,
                     resolve_span=self._ctx._user_site,
                     effect_policy=self._ctx._host.policy,
-                    shown_exception=self._ctx._shown_by_own,
                 ),
                 accepts_descriptors=received > 0,
                 returns=self._expected_return(extern, args) if self_validation_enabled() else None,

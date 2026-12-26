@@ -8,14 +8,12 @@ from typing import Protocol, cast
 
 import pytest
 
-from agnette.agl.ir.ids import NominalId
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.runtime.externs import (
     ExternRegistry,
     ExternRuntimeState,
-    _CompanionRuntime,
     active_call_location,
     active_call_site,
     close_detached_state,
@@ -47,12 +45,8 @@ def test_companion_accesses_active_runtime_services(tmp_path: Path) -> None:
     companion = (
         "from agl import runtime\n"
         "from agnette.agl.runtime.externs import active_call_site\n"
-        "from agnette.agl.ir.ids import NominalId\n"
-        "from agnette.agl.semantics.values import ExceptionValue\n"
         "def probe():\n"
-        "    value = ExceptionValue(nominal=NominalId(999999), fields={})\n"
-        "    return runtime.processes is not None and active_call_site() is not None "
-        "and runtime.shown_exception(value) is None\n"
+        "    return runtime.processes is not None and active_call_site() is not None\n"
     )
     result, _ = evaluate_ir_with_externs(source, companion, tmp_path)
     assert result["result"] == BoolValue(True)
@@ -426,12 +420,6 @@ class _DetachedCompanion(Protocol):
     closed: list[object]
 
     def register(self) -> None: ...
-
-
-def test_a_companion_has_no_show_outside_an_extern_call() -> None:
-    value = ExceptionValue(nominal=NominalId(1), fields={})
-
-    assert _CompanionRuntime().shown_exception(value) is None
 
 
 def _counting_state_companion(created_log: Path, closed_log: Path) -> str:

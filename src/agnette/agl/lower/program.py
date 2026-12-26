@@ -610,8 +610,7 @@ def lower_program(
         for mid in component
         if mid != checked.entry_id and mid not in _already_linked
     ]
-    if checked.entry_id not in _already_linked:
-        ordered_mids.append(checked.entry_id)
+    ordered_mids.append(checked.entry_id)
 
     executable_modules: dict[ModuleId, ExecutableModule] = {
         mid: ExecutableModule(module_id=mid, initializers=()) for mid in _already_linked

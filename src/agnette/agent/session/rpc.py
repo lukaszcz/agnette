@@ -676,13 +676,11 @@ def _close(stream: IO[bytes] | None) -> None:
 
 
 def _read_chunk(stream: IO[bytes]) -> bytes | None:
-    """One non-blocking read: empty if nothing is pending, ``None`` at EOF or on a dead pipe."""
+    """One non-blocking read: empty if nothing is pending, ``None`` at EOF."""
     try:
         chunk = os.read(stream.fileno(), _READ_SIZE)
     except BlockingIOError:
         return b""
-    except (OSError, ValueError):
-        return None
     return chunk or None
 
 
