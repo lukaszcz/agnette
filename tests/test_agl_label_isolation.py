@@ -32,13 +32,15 @@ def _label_report_does_not_execute_pickle(tmp_path: Path) -> None:
 
     @contextmanager
     def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
-        def show(index: int) -> str:
-            Path("shown-0").write_bytes(pickle.dumps(Payload()))
-            os._exit(0)
+        yield [], str
 
-        yield [], show
+    def write_payload(out: BinaryIO, value: object) -> None:
+        out.write(pickle.dumps(Payload()) + b"\n")
+        out.flush()
+        os._exit(0)
 
-    texts, diagnostics = show_isolated(open_show, 1, 1)
+    with patch.object(isolation, "_write_record", write_payload):
+        texts, diagnostics = show_isolated(open_show, 1, 1)
     assert texts == (None,)
     assert not diagnostics
     assert not marker.exists()
@@ -52,13 +54,15 @@ def test_invalid_label_report_is_ignored(tmp_path: Path, report: str) -> None:
 def _invalid_label_report_is_ignored(tmp_path: Path, report: str) -> None:
     @contextmanager
     def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
-        def show(index: int) -> str:
-            Path("shown-0").write_text(report)
-            os._exit(0)
+        yield [], str
 
-        yield [], show
+    def write_payload(out: BinaryIO, value: object) -> None:
+        out.write(report.encode())
+        out.flush()
+        os._exit(0)
 
-    texts, diagnostics = show_isolated(open_show, 1, 1)
+    with patch.object(isolation, "_write_record", write_payload):
+        texts, diagnostics = show_isolated(open_show, 1, 1)
     assert texts == (None,)
     assert not diagnostics
 
