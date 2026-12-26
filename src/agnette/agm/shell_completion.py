@@ -85,6 +85,27 @@ _BASH_SCRIPT = rf"""
 complete -o default -F %(complete_func)s %(prog_name)s
 """
 
+# Fish checks the condition before asking for the candidates. Reuse that reply.
+_FISH_SCRIPT = r"""
+function %(complete_func)s
+    set -g %(complete_func)s_items (env %(autocomplete_var)s=complete_fish \
+        _TYPER_COMPLETE_FISH_ACTION=get-args-if-any _TYPER_COMPLETE_ARGS=(commandline -cp) \
+        %(prog_name)s)
+    or begin
+        set -eg %(complete_func)s_items
+        return 1
+    end
+end
+
+function %(complete_func)s_candidates
+    printf '%%s\n' $%(complete_func)s_items
+    set -eg %(complete_func)s_items
+end
+
+complete --command %(prog_name)s --no-files --condition %(complete_func)s \
+    --arguments '(%(complete_func)s_candidates)'
+"""
+
 
 def zsh_quote(text: str) -> str:
     """Return *text* as one zsh word holding no blank, which ``eval $(...)`` would rewrite."""
@@ -351,8 +372,9 @@ def _bash_command_line(line: str, words: list[str], cword: int) -> tuple[list[st
 
 
 def install_script() -> None:
-    """Install the Bash script that speaks AgM's completion protocol."""
+    """Install scripts that speak AgM's completion protocols."""
     _completion_shared._completion_scripts["bash"] = SafeBashComplete.source_template
+    _completion_shared._completion_scripts["fish"] = SafeFishComplete.source_template
 
 
 class SafeBashComplete(BashComplete):
@@ -456,6 +478,19 @@ class SafeZshComplete(ZshComplete):
 
 
 class SafeFishComplete(FishComplete):
+    source_template = _FISH_SCRIPT
+
+    def complete(self) -> str:
+        action = os.getenv("_TYPER_COMPLETE_FISH_ACTION")
+        items = self.get_completions(*self.get_completion_args())
+        if action == "is-args":  # Older installed scripts check separately.
+            raise SystemExit(0 if items else 1)
+        if action == "get-args-if-any" and not items:
+            raise SystemExit(1)
+        if action in ("get-args", "get-args-if-any"):
+            return "\n".join(map(self.format_completion, items))
+        return ""
+
     def get_completion_args(self) -> tuple[list[str], str]:
         return _typed_args(os.getenv("_TYPER_COMPLETE_ARGS", ""))
 

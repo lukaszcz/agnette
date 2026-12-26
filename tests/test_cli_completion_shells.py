@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._package_helpers import install_directory
-from tests._shell_completion_helpers import OFFERING_AGM, SHELLS, CompletionShell, offering
+from tests._shell_completion_helpers import (
+    OFFERING_AGM,
+    SHELLS,
+    CompletionShell,
+    offering,
+    shell_setup,
+)
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 # Every command substitution here would create ``ran`` in the completion directory.
 _HOSTILE = (
@@ -190,6 +199,43 @@ def test_registered_positional_after_separator(
         line = shell.tab("agm pick -- -dr")
         assert shell.words(line) == ["agm", "pick", "--", "-draft"], line
         assert shell.tab("agm pick -- unrel") == "agm pick -- unrel"
+
+
+def test_fish_runs_a_program_completer_once_per_request(
+    tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    fish = shutil.which("fish")
+    if fish is None:
+        pytest.skip("no fish")
+    script, env = shell_setup("fish", tmp_path / "shell-home", env)
+    (work / "p.agl").write_text(
+        "record Token\ninstance Complete[Token]\n"
+        "  def completions(prefix) =\n"
+        '    let _: unit = exec("echo run >> calls")\n'
+        '    ["sample value"]\n'
+        "program def main(@arg-named token: Token, @arg-named plain: text) -> unit = ()\n"
+    )
+    (work / "sample-file").touch()
+    result = subprocess.run(
+        [
+            fish,
+            "--no-config",
+            "-c",
+            'source "$argv[1]"; for line in $argv[2..-1]; complete --do-complete="$line"; end',
+            str(script),
+            "agm exec p.agl --token sam",
+            "agm exec p.agl --plain sam",
+            "agm exec p.agl --token sam",
+        ],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=DEADLOCK_TIMEOUT,
+        check=True,
+    )
+    assert result.stdout.splitlines() == ["sample value", "sample-file", "sample value"]
+    assert (work / "calls").read_text().splitlines() == ["run", "run"]
 
 
 @pytest.mark.parametrize("typed", ['agm exec "--sandbox=nat', 'agm exec "--sandbox=nat"'])

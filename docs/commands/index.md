@@ -226,6 +226,7 @@ agm <command> [options] [args]
 - `agm --install-completion` installs shell completion for the current shell, and
   `agm --show-completion` prints the completion script. Reinstall an existing Bash
   script to use the current command line and cursor and honor empty `Complete` results.
+  Reinstall an existing Fish script so each completion request runs `Complete` only once.
 
 | Chapter | Commands |
 | ------- | -------- |

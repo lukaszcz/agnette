@@ -77,6 +77,28 @@ def offering_main() -> None:
     get_command(app).main(prog_name="agm")
 
 
+def shell_setup(
+    shell: str, home: Path, env: Mapping[str, str], program: str = AGM_WITH_AN_AMPLE_LIMIT
+) -> tuple[Path, dict[str, str]]:
+    """Install the completion script and its test executable for a shell."""
+    bin_dir = home / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    agm = bin_dir / "agm"
+    agm.write_text(f"#!{sys.executable}\n{program}", encoding="utf-8")
+    agm.chmod(0o755)
+    script = home / f"agm.{shell}"
+    install_script()
+    script.write_text(
+        get_completion_script(prog_name="agm", complete_var="_AGM_COMPLETE", shell=shell),
+        encoding="utf-8",
+    )
+    return script, {
+        **env,
+        "PATH": os.pathsep.join([str(bin_dir), env.get("PATH", os.defpath)]),
+        "PYTHONPATH": str(Path(__file__).parents[1]),
+    }
+
+
 class CompletionShell:
     """An interactive *shell* completing ``agm`` in *cwd* with Typer's installed script.
 
@@ -96,17 +118,7 @@ class CompletionShell:
         executable = shutil.which(shell)
         assert executable is not None
         home = root / "shell-home"
-        bin_dir = home / "bin"
-        bin_dir.mkdir(parents=True, exist_ok=True)
-        agm = bin_dir / "agm"
-        agm.write_text(f"#!{sys.executable}\n{program}", encoding="utf-8")
-        agm.chmod(0o755)
-        script = home / f"agm.{shell}"
-        install_script()
-        script.write_text(
-            get_completion_script(prog_name="agm", complete_var="_AGM_COMPLETE", shell=shell),
-            encoding="utf-8",
-        )
+        script, env = shell_setup(shell, home, env, program)
         self._out = home / "line"
         template = _BASH_RC if shell == "bash" else _ZSH_RC
         rc = home / (".bashrc" if shell == "bash" else ".zshrc")
@@ -120,8 +132,6 @@ class CompletionShell:
         )
         self.env = {
             **env,
-            "PATH": os.pathsep.join([str(bin_dir), env.get("PATH", os.defpath)]),
-            "PYTHONPATH": str(Path(__file__).parents[1]),
             "ZDOTDIR": str(home),
             "INPUTRC": os.devnull,
             "TERM": "dumb",

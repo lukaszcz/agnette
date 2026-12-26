@@ -544,16 +544,30 @@ def test_double_dash_preserves_positional_value_with_equals(complete: Complete) 
     assert complete("bash", _bash("agm", "run", "--", "--foo", "=", "ba"), _option_main) == "bar"
 
 
-def test_fish_receives_one_line_per_candidate(complete: Complete) -> None:
+@pytest.mark.parametrize("action", ["get-args", "get-args-if-any"])
+def test_fish_receives_one_line_per_candidate(complete: Complete, action: str) -> None:
     items = [("v$(x) y", "two\nlines\t(x)"), ("v2", ""), ("v\nsplit", ""), ("v\tsplit", "")]
     variables = {**_zsh("agm go v"), **offering(items)}
 
-    listed = complete(
-        "fish", {**variables, "_TYPER_COMPLETE_FISH_ACTION": "get-args"}, offering_main
-    )
-    complete("fish", {**variables, "_TYPER_COMPLETE_FISH_ACTION": "is-args"}, offering_main)
+    listed = complete("fish", {**variables, "_TYPER_COMPLETE_FISH_ACTION": action}, offering_main)
 
     assert listed == "v$(x) y\ttwo lines (x)\nv2"
+
+
+@pytest.mark.parametrize(
+    ("action", "items", "status"),
+    [
+        ("get-args-if-any", [], 1),
+        ("is-args", [], 1),
+        ("is-args", [("value", "")], 0),
+        ("", [], 0),
+    ],
+)
+def test_fish_reports_when_to_fall_back_to_files(
+    complete: Complete, action: str, items: list[tuple[str, str]], status: int
+) -> None:
+    variables = {**_zsh("agm go v"), **offering(items), "_TYPER_COMPLETE_FISH_ACTION": action}
+    assert complete("fish", variables, offering_main, status=status) == ""
 
 
 def test_fish_offers_an_attached_value_with_its_flag(complete: Complete) -> None:
