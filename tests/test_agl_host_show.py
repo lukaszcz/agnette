@@ -346,7 +346,7 @@ def _discover(workdir: Path, source: str, timeout: float) -> dict[str, list[str]
 class _Discovered:
     """:func:`_discover` in a process that can fork, with what it printed."""
 
-    def __init__(self, workdir: Path, source: str, timeout: float = 1.0) -> None:
+    def __init__(self, workdir: Path, source: str, timeout: float = DEADLOCK_TIMEOUT) -> None:
         args = {"source": source, "timeout": timeout}
         run = run_callable(_discover, workdir, args)
         self.labels: tuple[str, ...] = tuple(run.value["labels"])
@@ -354,7 +354,7 @@ class _Discovered:
         self.stdout = run.stdout
 
 
-def _labels(workdir: Path, source: str, timeout: float = 1.0) -> tuple[str, ...]:
+def _labels(workdir: Path, source: str, timeout: float = DEADLOCK_TIMEOUT) -> tuple[str, ...]:
     found = _Discovered(workdir, source, timeout)
     assert found.diagnostics == []
     return found.labels
@@ -437,37 +437,49 @@ _SHOWN_TEST = (
 
 
 @pytest.mark.parametrize(
-    ("companion", "expected"),
+    ("companion", "expected", "timeout"),
     [
-        ("return value.upper()", ("A", "B", "C")),
-        ("print(value)\n    return value", ("a", "b", "c")),
+        ("return value.upper()", ("A", "B", "C"), DEADLOCK_TIMEOUT),
+        ("print(value)\n    return value", ("a", "b", "c"), DEADLOCK_TIMEOUT),
         (
             "if value == 'b':\n"
             "        pathlib.Path(__file__).with_name('hanging').touch()\n"
             f"        time.sleep({OUTLIVES_DEADLOCK})\n"
             "    return value",
             ("a", "<shown::Secret>", "c"),
+            1.0,
         ),
         (
             "if value == 'b':\n        __import__('os')._exit(3)\n    return value",
             ("a", "<shown::Secret>", "c"),
+            DEADLOCK_TIMEOUT,
         ),
     ],
     ids=["companion", "printing", "hanging", "exiting"],
 )
 def test_a_case_label_of_a_show_is_made_apart(
-    tmp_path: Path, companion: str, expected: tuple[str, ...]
+    tmp_path: Path, companion: str, expected: tuple[str, ...], timeout: float
 ) -> None:
     (tmp_path / "shown.agl").write_text(_SHOWN)
     (tmp_path / "shown.py").write_text(
         f"import pathlib, time\n\ndef mask(value: str) -> str:\n    {companion}\n"
     )
 
-    found = _Discovered(tmp_path, _SHOWN_TEST)
+    found = _Discovered(tmp_path, _SHOWN_TEST, timeout=timeout)
 
     assert found.labels == expected
     assert found.diagnostics == []
     assert found.stdout == ""
+
+
+def test_a_slow_case_label_is_shown(tmp_path: Path) -> None:
+    (tmp_path / "shown.agl").write_text(_SHOWN)
+    (tmp_path / "shown.py").write_text(
+        "import time\n\ndef mask(value):\n"
+        "    if value == 'b':\n        time.sleep(1.1)\n    return value\n"
+    )
+
+    assert _labels(tmp_path, _SHOWN_TEST) == ("a", "b", "c")
 
 
 def test_case_label_cleanup_stops_detached_descendants(tmp_path: Path) -> None:
@@ -508,7 +520,7 @@ def test_a_hanging_label_is_not_retried_after_earlier_labels(tmp_path: Path) -> 
         "    return value\n"
     )
 
-    assert _labels(tmp_path, _SHOWN_TEST) == ("a", "<shown::Secret>", "c")
+    assert _labels(tmp_path, _SHOWN_TEST, timeout=1.0) == ("a", "<shown::Secret>", "c")
     assert (tmp_path / "attempts").read_text() == "x"
 
 
