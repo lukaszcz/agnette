@@ -170,61 +170,6 @@ def _write_record(out: BinaryIO, value: object) -> None:
     out.flush()
 
 
-def _diagnostic(value: object) -> Diagnostic:
-    if not isinstance(value, dict):
-        raise ValueError
-    fields = cast("dict[str, object]", value)
-    if set(fields) != {
-        "message",
-        "line",
-        "column",
-        "end_line",
-        "end_column",
-        "severity",
-        "source_label",
-        "related",
-        "warning_name",
-    }:
-        raise ValueError
-    if not isinstance(fields["message"], str) or fields["severity"] not in ("error", "warning"):
-        raise ValueError
-    for name in ("line", "column", "end_line", "end_column"):
-        if fields[name] is not None and type(fields[name]) is not int:
-            raise ValueError
-    for name in ("source_label", "warning_name"):
-        if fields[name] is not None and not isinstance(fields[name], str):
-            raise ValueError
-    related = fields["related"]
-    if not isinstance(related, list):
-        raise ValueError
-    notes = []
-    for item in cast("list[object]", related):
-        if not isinstance(item, dict):
-            raise ValueError
-        note = cast("dict[str, object]", item)
-        if set(note) != {
-            "message",
-            "line",
-            "column",
-            "end_line",
-            "end_column",
-            "source_label",
-        }:
-            raise ValueError
-        if not isinstance(note["message"], str) or type(note["line"]) is not int:
-            raise ValueError
-        if any(
-            note[n] is not None and type(note[n]) is not int
-            for n in ("column", "end_line", "end_column")
-        ):
-            raise ValueError
-        if note["source_label"] is not None and not isinstance(note["source_label"], str):
-            raise ValueError
-        notes.append(RelatedDiagnostic(**cast(_NoteFields, note)))
-    fields["related"] = tuple(notes)
-    return Diagnostic(**cast(_DiagnosticFields, fields))
-
-
 class _RecordReader:
     """Consume complete records once, retaining a partial line between polls.
 
@@ -239,31 +184,24 @@ class _RecordReader:
         self.diagnostics: tuple[Diagnostic, ...] | None = None
         self.shown: list[str] = []
         self.partial = bytearray()
-        self.invalid = False
 
     def read(self, report: BinaryIO) -> None:
-        while not self.invalid and len(self.shown) < self.limit:
-            chunk = report.readline()
-            self.partial.extend(chunk)
-            if not chunk.endswith(b"\n"):
+        while len(self.shown) < self.limit:
+            self.partial.extend(report.readline())
+            if not self.partial.endswith(b"\n"):
                 break
-            line = bytes(self.partial)
+            ready, value = cast("tuple[float, object]", json.loads(self.partial))
             self.partial.clear()
-            try:
-                ready, value = cast("list[object]", json.loads(line))
-                # Not a number is never in time.
-                if not isinstance(ready, (int, float)) or not ready <= self.deadline:
-                    self.invalid = True
-                    break
-                self.deadline = ready + self.timeout
-                if self.diagnostics is None:
-                    if not isinstance(value, list):
-                        self.invalid = True
-                    else:
-                        self.diagnostics = tuple(_diagnostic(item) for item in value)
-                elif isinstance(value, str):
-                    self.shown.append(value)
-                else:
-                    self.invalid = True
-            except (TypeError, ValueError, UnicodeDecodeError, RecursionError):
-                self.invalid = True
+            if ready > self.deadline:
+                break
+            self.deadline = ready + self.timeout
+            if self.diagnostics is None:
+                self.diagnostics = tuple(map(_diagnostic, cast("list[_DiagnosticFields]", value)))
+            else:
+                self.shown.append(cast(str, value))
+
+
+def _diagnostic(fields: _DiagnosticFields) -> Diagnostic:
+    notes = cast("list[object]", fields["related"])
+    fields["related"] = tuple(RelatedDiagnostic(**cast(_NoteFields, note)) for note in notes)
+    return Diagnostic(**fields)

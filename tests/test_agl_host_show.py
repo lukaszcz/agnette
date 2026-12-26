@@ -8,10 +8,8 @@ import json
 import os
 import select
 import signal
-import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -26,10 +24,8 @@ from agnette.agl.repl import ReplSession
 from agnette.agl.repl.loop import run_repl_loop
 from agnette.agl.repl.meta import MetaContext, dispatch_meta
 from agnette.agl.repl.render import render_entry_result
-from agnette.agl.runtime import processes
 from agnette.agl.runtime.types import HostParamInfo
 from agnette.agl.semantics.values import ShowPosition
-from agnette.agl.testing import isolation
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.commands import exec as exec_command
 from agnette.core.origin import HostValue
@@ -37,11 +33,11 @@ from agnette.core.process import terminating_signals_exit
 from tests._agl_helpers import (
     agl_roots,
     declared_value,
-    prepare_inline_code,
     repl_session_with_root,
     run_inline_code,
 )
 from tests._agl_testing_helpers import run_the_test
+from tests._case_label_listing import list_cases
 from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
 from tests.test_agl_repl_session import open_session
@@ -389,80 +385,10 @@ def check() -> unit =
     assert error.to_message().startswith("AgL exception: oops 7 at ")
 
 
-def _discover(
-    workdir: Path, source: str, timeout: float, advance: float = 0
-) -> dict[str, list[str]]:
-    """The case labels and diagnostics of *source*, importing modules of *workdir*."""
-    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    prepared = prepare_inline_code(source, roots=agl_roots(workdir))
-    with pytest.MonkeyPatch.context() as patch:
-        if advance:
-            # Allow one poll to record earlier labels before advancing their successor's clock.
-            phase = 0
-            polls = 0
-            offset = 0.0
-            settle_any = processes.ProcessHost.settle_any
-
-            def settle(
-                host: processes.ProcessHost, ids: Sequence[str], deadline: float | None = None
-            ) -> int | None:
-                nonlocal phase, polls
-                result = settle_any(host, ids, deadline)
-                if phase == 0 and (workdir / "ready").exists():
-                    polls += 1
-                    if polls == 2:
-                        phase = 1
-                return result
-
-            def monotonic() -> float:
-                nonlocal phase, offset
-                if phase == 1:
-                    phase = 2
-                elif phase == 2:
-                    phase = 3
-                    offset = advance
-                    (workdir / "release").touch()
-                return time.monotonic() + offset
-
-            clock = SimpleNamespace(monotonic=monotonic)
-            patch.setattr(isolation, "time", clock)
-            patch.setattr(processes, "time", clock)
-            patch.setattr(processes.ProcessHost, "settle_any", settle)
-        suite = driver.discover_tests(prepared, label_timeout=timeout)
-    return {
-        "labels": [label for test in suite.tests for label in test.case_labels or ()],
-        "diagnostics": [diagnostic.message for diagnostic in suite.diagnostics],
-    }
-
-
-class _Discovered:
-    """:func:`_discover` in a process that can fork, with what it printed."""
-
-    def __init__(
-        self,
-        workdir: Path,
-        source: str,
-        timeout: float = DEADLOCK_TIMEOUT,
-        *,
-        advance: float = 0,
-    ) -> None:
-        args = {"source": source, "timeout": timeout, "advance": advance}
-        run = run_callable(_discover, workdir, args)
-        self.labels: tuple[str, ...] = tuple(run.value["labels"])
-        self.diagnostics: list[str] = run.value["diagnostics"]
-        self.stdout = run.stdout
-
-
-def _labels(
-    workdir: Path,
-    source: str,
-    timeout: float = DEADLOCK_TIMEOUT,
-    *,
-    advance: float = 0,
-) -> tuple[str, ...]:
-    found = _Discovered(workdir, source, timeout, advance=advance)
-    assert found.diagnostics == []
-    return found.labels
+def _labels(workdir: Path, source: str, **companions: tuple[str, str]) -> tuple[str, ...]:
+    listing = list_cases(workdir, source, **companions)
+    assert (listing.code, listing.err) == (0, "")
+    return listing.labels
 
 
 def _table(declarations: str, type_name: str, cases: str) -> str:
@@ -541,64 +467,112 @@ _SHOWN_TEST = (
 )
 
 
+def _shown_labels(tmp_path: Path, companion: str) -> tuple[str, ...]:
+    return _labels(tmp_path, _SHOWN_TEST, shown=(_SHOWN, companion))
+
+
 @pytest.mark.parametrize(
-    ("companion", "expected", "advance"),
+    ("companion", "expected"),
     [
-        ("return value.upper()", ("A", "B", "C"), 0),
-        ("print(value)\n    return value", ("a", "b", "c"), 0),
+        ("return value.upper()", ("A", "B", "C")),
+        ("print(value)\n    return value", ("a", "b", "c")),
         (
             "if value == 'b':\n"
-            "        pathlib.Path(__file__).with_name('ready').touch()\n"
+            f"        pass_time({2 * DEADLOCK_TIMEOUT})\n"
             f"        time.sleep({OUTLIVES_DEADLOCK})\n"
             "    return value",
             ("a", "<shown::Secret>", "c"),
-            2 * DEADLOCK_TIMEOUT,
         ),
         (
-            "if value == 'b':\n        __import__('os')._exit(3)\n    return value",
+            "if value == 'b':\n        os._exit(3)\n    return value",
             ("a", "<shown::Secret>", "c"),
-            0,
         ),
     ],
     ids=["companion", "printing", "hanging", "exiting"],
 )
 def test_a_case_label_of_a_show_is_made_apart(
-    tmp_path: Path, companion: str, expected: tuple[str, ...], advance: float
+    tmp_path: Path, companion: str, expected: tuple[str, ...]
 ) -> None:
-    (tmp_path / "shown.agl").write_text(_SHOWN)
-    (tmp_path / "shown.py").write_text(
-        f"import pathlib, time\n\ndef mask(value: str) -> str:\n    {companion}\n"
+    source = (
+        "import os, time\nfrom tests._case_label_listing import pass_time\n\n"
+        f"def mask(value: str) -> str:\n    {companion}\n"
     )
 
-    found = _Discovered(tmp_path, _SHOWN_TEST, advance=advance)
-
-    assert found.labels == expected
-    assert found.diagnostics == []
-    assert found.stdout == ""
+    assert _shown_labels(tmp_path, source) == expected
 
 
-def test_a_slow_case_label_is_shown(tmp_path: Path) -> None:
-    (tmp_path / "shown.agl").write_text(_SHOWN)
-    (tmp_path / "shown.py").write_text(
-        "import pathlib, time\n\ndef mask(value):\n"
-        "    if value == 'b':\n"
-        "        pathlib.Path(__file__).with_name('ready').touch()\n"
-        "        while not pathlib.Path(__file__).with_name('release').exists(): time.sleep(0.01)\n"
-        "    return value\n"
+@pytest.mark.parametrize(
+    ("taken", "expected"),
+    [
+        pytest.param((0.75, 0.75, 0.75), ("a", "b", "c"), id="each-in-time"),
+        pytest.param((0.75, 1.25, 0.75), ("a", "<shown::Secret>", "c"), id="late-second"),
+        pytest.param((1.25, 0.75, 0.75), ("<shown::Secret>", "b", "c"), id="late-first"),
+    ],
+)
+def test_each_case_label_has_the_whole_limit_to_itself(
+    tmp_path: Path, taken: tuple[float, ...], expected: tuple[str, ...]
+) -> None:
+    limits = dict(zip("abc", taken, strict=True))
+    companion = (
+        "from tests._case_label_listing import pass_time\n\ndef mask(value):\n"
+        f"    pass_time({limits!r}[value] * {DEADLOCK_TIMEOUT})\n    return value\n"
     )
 
-    assert _labels(tmp_path, _SHOWN_TEST, advance=1.1) == ("a", "b", "c")
+    assert _shown_labels(tmp_path, companion) == expected
+
+
+def test_case_labels_share_no_files(tmp_path: Path) -> None:
+    companion = (
+        "import pathlib\n\ndef mask(value):\n"
+        "    marker = pathlib.Path('marker')\n    seen = marker.exists()\n    marker.touch()\n"
+        "    return f'{value} {seen}'\n"
+    )
+
+    assert _shown_labels(tmp_path, companion) == ("a False", "b False", "c False")
+
+
+def test_a_case_label_may_remove_its_working_directory(tmp_path: Path) -> None:
+    companion = (
+        "import os, shutil\n\ndef mask(value):\n    shutil.rmtree(os.getcwd())\n"
+        "    if value == 'b':\n        os._exit(0)\n    return value\n"
+    )
+
+    assert _shown_labels(tmp_path, companion) == ("a", "<shown::Secret>", "c")
+
+
+def test_case_label_companions_load_in_the_invocation_directory(tmp_path: Path) -> None:
+    (tmp_path / "fixture").write_text("loaded")
+    companion = (
+        "import pathlib\n\nFIXTURE = pathlib.Path('fixture').read_text()\n\n"
+        "def mask(value):\n    return f'{FIXTURE} {value}'\n"
+    )
+
+    assert _shown_labels(tmp_path, companion) == ("loaded a", "loaded b", "loaded c")
+
+
+def test_the_state_of_a_case_label_is_closed(tmp_path: Path) -> None:
+    companion = (
+        "import pathlib, time\nfrom agl import runtime\n\n"
+        "CLOSED = pathlib.Path(__file__).with_name('closed')\n\n"
+        "def close(value):\n"
+        # Long enough for the listing to have read the label.
+        "    time.sleep(0.1)\n"
+        "    with CLOSED.open('a') as closed:\n        closed.write(value)\n\n"
+        "def mask(value):\n    return runtime.state('mask', lambda: value, close=close)\n"
+    )
+
+    assert _shown_labels(tmp_path, companion) == ("a", "b", "c")
+    assert (tmp_path / "closed").read_text() == "abc"
 
 
 def test_case_label_cleanup_stops_detached_descendants(tmp_path: Path) -> None:
-    (tmp_path / "shown.agl").write_text(_SHOWN)
     fifo = tmp_path / "lifetime"
     os.mkfifo(fifo)
     child = (
         f"import os, time; fd = os.open({str(fifo)!r}, os.O_WRONLY); "
         f"print('ready', flush=True); time.sleep({OUTLIVES_DEADLOCK})"
     )
-    (tmp_path / "shown.py").write_text(
+    companion = (
         "import subprocess, sys\n\ndef mask(value):\n"
         f"    child = subprocess.Popen([sys.executable, '-c', {child!r}], "
         "start_new_session=True, stdout=subprocess.PIPE)\n"
@@ -608,7 +582,7 @@ def test_case_label_cleanup_stops_detached_descendants(tmp_path: Path) -> None:
 
     fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     try:
-        assert _labels(tmp_path, _SHOWN_TEST, timeout=DEADLOCK_TIMEOUT) == ("a", "b", "c")
+        assert _shown_labels(tmp_path, companion) == ("a", "b", "c")
         readable, _, _ = select.select([fd], [], [], DEADLOCK_TIMEOUT)
         assert readable == [fd]
         assert os.read(fd, 1) == b""
@@ -617,44 +591,77 @@ def test_case_label_cleanup_stops_detached_descendants(tmp_path: Path) -> None:
 
 
 def test_a_hanging_label_is_not_retried_after_earlier_labels(tmp_path: Path) -> None:
-    (tmp_path / "shown.agl").write_text(_SHOWN)
-    (tmp_path / "shown.py").write_text(
-        "import pathlib, time\n\ndef mask(value):\n"
+    companion = (
+        "import pathlib, time\nfrom tests._case_label_listing import pass_time\n\n"
+        "def mask(value):\n"
         "    if value == 'b':\n"
-        "        p = pathlib.Path(__file__).with_name('attempts')\n"
-        "        p.write_text(p.read_text() + 'x' if p.exists() else 'x')\n"
-        "        pathlib.Path(__file__).with_name('ready').touch()\n"
+        "        with pathlib.Path(__file__).with_name('attempts').open('a') as attempts:\n"
+        "            attempts.write('x')\n"
+        f"        pass_time({2 * DEADLOCK_TIMEOUT})\n"
         f"        time.sleep({OUTLIVES_DEADLOCK})\n"
         "    return value\n"
     )
 
-    assert _labels(tmp_path, _SHOWN_TEST, advance=2 * DEADLOCK_TIMEOUT) == (
-        "a",
-        "<shown::Secret>",
-        "c",
-    )
+    assert _shown_labels(tmp_path, companion) == ("a", "<shown::Secret>", "c")
     assert (tmp_path / "attempts").read_text() == "x"
 
 
-def test_a_companion_that_cannot_load_is_a_diagnostic_of_the_file(tmp_path: Path) -> None:
-    (tmp_path / "shown.agl").write_text(_SHOWN)
-    (tmp_path / "shown.py").write_text("raise RuntimeError('broken companion')\n")
+def test_a_companion_that_cannot_load_fails_the_file(tmp_path: Path) -> None:
+    companion = "raise RuntimeError('broken companion')\n"
 
-    found = _Discovered(tmp_path, _SHOWN_TEST)
+    listing = list_cases(tmp_path, _SHOWN_TEST, shown=(_SHOWN, companion))
 
-    assert found.labels == ()
-    assert any("broken companion" in message for message in found.diagnostics)
+    assert listing.code == 1
+    assert "broken companion" in listing.out
+
+
+@pytest.mark.parametrize(
+    ("shown", "expected"), [("names::name(self.key)", ("item a",)), ("other()", None)]
+)
+def test_a_case_label_loads_only_the_companions_its_show_reaches(
+    tmp_path: Path, shown: str, expected: tuple[str, ...] | None
+) -> None:
+    source = f"""\
+import broken
+import names
+
+record Item
+  key: text
+
+instance Show[Item]
+  def show(self) = {shown}
+
+def other() -> text = broken::unused()
+
+@test
+@cases([Item("a")])
+def check(item: Item) -> unit = ()
+"""
+
+    listing = list_cases(
+        tmp_path,
+        source,
+        broken=("extern def unused() -> text\n", 'raise ImportError("no such library")\n'),
+        names=(
+            'extern def prefix() -> text\ndef name(key: text) -> text = "%{prefix()} %{key}"\n',
+            'def prefix():\n    return "item"\n',
+        ),
+    )
+
+    if expected is None:
+        assert listing.code == 1
+        assert "no such library" in listing.out
+    else:
+        assert (listing.code, listing.labels) == (0, expected)
 
 
 def test_labels_are_type_names_when_loading_a_companion_does_not_end(tmp_path: Path) -> None:
-    (tmp_path / "shown.agl").write_text(_SHOWN)
-    (tmp_path / "shown.py").write_text(
-        "import pathlib, time\n"
-        "pathlib.Path(__file__).with_name('ready').touch()\n"
-        f"time.sleep({OUTLIVES_DEADLOCK})\n"
+    companion = (
+        "import time\nfrom tests._case_label_listing import pass_time\n"
+        f"pass_time({2 * DEADLOCK_TIMEOUT})\ntime.sleep({OUTLIVES_DEADLOCK})\n"
     )
 
-    labels = _labels(tmp_path, _SHOWN_TEST, advance=2 * DEADLOCK_TIMEOUT)
+    labels = _shown_labels(tmp_path, companion)
 
     assert labels == tuple(f"<shown::Secret>#{position}" for position in (1, 2, 3))
 
