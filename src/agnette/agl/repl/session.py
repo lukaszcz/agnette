@@ -814,6 +814,9 @@ class ReplSession:
             if outcome.denied:
                 return outcome.denied
 
+            self._entry_pipeline._retain_module_artifacts(
+                loaded.resolved_program, loaded.checked_program
+            )
             self._loaded_lib_modules.update(loaded.new_modules)
             self._pending_param_raw_values.update(loaded.raw_param_values)
             self._next_node_id = loaded.new_next_id

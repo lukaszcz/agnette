@@ -69,3 +69,27 @@ def test_library_relinks_when_wildcard_dependency_is_replaced(tmp_path: Path) ->
         assert repeated.value == TextValue("hello?")
     finally:
         session.close()
+
+
+def test_rechecked_library_warnings_are_governed(tmp_path: Path) -> None:
+    from agnette.agl.warning_policy import WarningPolicy
+
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    old = deps / "old.agl"
+    old.write_text("def value() -> int = 42\n")
+    (tmp_path / "lib.agl").write_text(
+        "import deps/* as dep\ndef run() -> unit =\n  exec $ echo %{dep::value()}\n"
+    )
+    session = ReplSession(
+        cwd=tmp_path, warning_policy=WarningPolicy({"unquoted-exec-hole": "deny"})
+    )
+    assert session.open() == ()
+    try:
+        assert session.eval_entry("import lib").ok
+        old.unlink()
+        (deps / "new.agl").write_text('def value() -> text = "hello"\n')
+        assert not session.eval_entry("lib::run").ok
+        assert not session.eval_entry("lib::run").ok
+    finally:
+        session.close()

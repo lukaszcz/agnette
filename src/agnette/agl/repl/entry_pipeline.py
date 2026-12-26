@@ -58,6 +58,7 @@ class LoadedCheckedProgram:
     resolved_program: "ResolvedProgram"
     checked_program: "CheckedProgram"
     new_modules: "dict[ModuleId, LoadedModule]"
+    rechecked_modules: "frozenset[ModuleId]"
     module_adjacency: "dict[ModuleId, tuple[ModuleId, ...]]"
     new_next_id: int
     entry_imports: "tuple[ImportDecl, ...]"
@@ -213,11 +214,11 @@ class EntryPipeline:
             and (module_id in new_modules or module_id not in current)
         }
         raw_param_values = self._resolve_new_module_params(checked_program, graph, rechecked)
-        self._retain_module_artifacts(resolved_program, checked_program)
         return LoadedCheckedProgram(
             resolved_program=resolved_program,
             checked_program=checked_program,
             new_modules=new_modules,
+            rechecked_modules=frozenset(rechecked),
             module_adjacency=graph.adjacency,
             new_next_id=new_next_id,
             entry_imports=entry_imports,
@@ -309,13 +310,12 @@ class EntryPipeline:
             retired_member_scopes = loaded.retired_member_scopes
             entry_cm = checked_program.modules[checked_program.entry_id]
 
-            # Collect warnings from all passes, then apply the session's warning policy. A
-            # session-cached library module was reported when it first loaded, so only the
-            # entry's and the newly loaded modules' checker warnings are raised again.
+            # Reused library warnings were already governed; rechecked modules may
+            # produce different warnings even when their own source did not change.
             checker_warnings = [
                 warning
                 for module_id, module in checked_program.modules.items()
-                if module_id == checked_program.entry_id or module_id in new_modules
+                if module_id == checked_program.entry_id or module_id in loaded.rechecked_modules
                 for warning in module.warnings
             ]
             outcome = self._ctx._govern_warnings(
@@ -331,6 +331,7 @@ class EntryPipeline:
             warnings: list[Diagnostic] = list(outcome.reported)
             if outcome.denied:
                 return self._ctx._fail(list(outcome.denied), warnings)
+            self._retain_module_artifacts(resolved_program, checked_program)
 
             downgrade = _hashability_downgrade(
                 self._ctx._type_env.type_table, entry_cm.type_env.type_table
