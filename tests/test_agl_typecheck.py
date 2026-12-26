@@ -13011,6 +13011,24 @@ class TestCast:
             repr(checked.node_types[checked.resolved.program.body.items[-1].node_id]) == "Wide[int]"
         )
 
+    def test_enum_widening_with_repeated_member_arguments(self) -> None:
+        checked = resolve_and_check_repl_entry(
+            "type P = text\n"
+            "record Pair[A, B]\n"
+            "  first: A\n"
+            "  second: B\n"
+            "enum Narrow[T] = ::Pair[T, T]\n"
+            "enum Wide[T] = ::Pair[T, T] | Other\n"
+            "def widen[T](value: Wide[T], other: T) -> Wide[T] = value\n"
+            "def use(narrow: Narrow[P], p: P) = widen(narrow, p)\n"
+            'let p: P = "p"\n'
+            "let narrow: Narrow[P] = Pair(first = p, second = p)\n"
+            "use(narrow, p)"
+        )
+        assert (
+            repr(checked.node_types[checked.resolved.program.body.items[-1].node_id]) == "Wide[P]"
+        )
+
     def test_generic_call_rejects_enum_narrowing(self) -> None:
         reject_at(
             "enum Narrow[T]\n"

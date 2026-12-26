@@ -15,10 +15,10 @@ record Box[T]
 type Count = int
 instance[T]{Complete[T]} Show[Box[T]]
   def show(self) = "box"
-def showbox[T]{Complete[Triple[Count, int, T]], Complete[Triple[int, Count, T]]}(x: Box[Triple[Count, Count, T]]) -> text =
-  show([x])
-()
-'''
+''' + (
+        'def showbox[T]{Complete[Triple[Count, int, T]], Complete[Triple[int, Count, T]]}'
+        '(x: Box[Triple[Count, Count, T]]) -> text =\n  show([x])\n()\n'
+    )
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     result = run_inline_code(runtime, source)
     assert not result.ok

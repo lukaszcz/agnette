@@ -316,7 +316,11 @@ class AliasFlow:
             self._relate_arguments(value.aliases, slot.aliases, exact, constraint)
             self._checks.append((value.aliases, slot.aliases, exact, constraint))
         inner = exact or exact_arguments(slot)
-        params = [not fill and self._engine.contravariant(slot, i) for i in range(len(pairs))]
+        # Widened pairs are member arguments, not positions in the enum's parameters.
+        params = [
+            widened is None and not fill and self._engine.contravariant(slot, i)
+            for i in range(len(pairs))
+        ]
         for index, ((a, b), param) in enumerate(zip(pairs, params)):
             if param:
                 # A function's parameter takes what the slot passes in.
