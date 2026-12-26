@@ -5,15 +5,12 @@ each journaled mutator's typed fact. ``TestFactScenarios`` parametrizes one
 scenario per mutator: set up whatever state the mutator acts on, record one
 fact, replay it onto an identically set-up environment, and check the queries
 that mutator's fact drives agree with the source and differ from an
-environment that was never replayed. One test drives a real module through
-the pipeline's module path to confirm ``check_program`` never starts a
-journal there.
+environment that was never replayed.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import inspect
 import os
 from collections.abc import Callable
 
@@ -44,7 +41,6 @@ from agnette.agl.typecheck.env import (
     TypeFact,
 )
 from tests._agl_helpers import dummy_span
-from tests.agl.module_graph import check_resolved, resolve_inline_entry
 
 # ---------------------------------------------------------------------------
 # Fact scenarios: one per journaled mutator, record + query
@@ -341,7 +337,7 @@ class TestFactScenarios:
 
 
 # ---------------------------------------------------------------------------
-# Fact-to-mutator forwarding contract
+# Every kind of fact is replayed
 # ---------------------------------------------------------------------------
 
 
@@ -356,33 +352,16 @@ def _fact_classes() -> list[type[EnvironmentFact]]:
     ]
 
 
-class TestFactForwarding:
-    def test_each_fact_supplies_its_mutator_by_parameter_name(self) -> None:
-        """A fact replays as a keyword call, so its fields are that method's parameters.
+def test_every_fact_has_a_replay_scenario() -> None:
+    """The scenarios replay every kind of fact, so a new one needs a scenario of its own."""
+    replayed = set()
+    for scenario in _SCENARIOS:
+        env = _prepared(scenario)
+        env.begin_facts()
+        scenario.record(env)
+        replayed |= {type(fact) for fact in env.own_facts().entries}
 
-        Renaming a mutator, a parameter, or a fact field, or giving a mutator
-        a new required parameter, breaks replay without a type error --
-        ``_MUTATOR`` names the method as text.
-        """
-        facts = _fact_classes()
-        assert len(facts) == len({fact.__name__ for fact in facts}) > 0
-        for fact in facts:
-            mutator = getattr(TypeEnvironment, fact._MUTATOR)
-            parameters = inspect.signature(mutator).parameters
-            for name in fact.__match_args__:
-                assert parameters[name].kind in (
-                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    inspect.Parameter.KEYWORD_ONLY,
-                ), (fact.__name__, name)
-            required = {
-                name
-                for name, parameter in parameters.items()
-                if name != "self" and parameter.default is inspect.Parameter.empty
-            }
-            assert required <= set(fact.__match_args__), fact.__name__
-
-    def test_every_fact_has_a_replay_scenario(self) -> None:
-        assert {fact._MUTATOR for fact in _fact_classes()} <= set(_SCENARIO_IDS)
+    assert replayed == set(_fact_classes())
 
 
 # ---------------------------------------------------------------------------
@@ -546,15 +525,3 @@ class TestArtifactSerialization:
         restored = artifact_serialization.load(key, "test-environment-facts-round-trip")
 
         assert restored == facts
-
-
-# ---------------------------------------------------------------------------
-# Module path
-# ---------------------------------------------------------------------------
-
-
-class TestModulePathNeverJournals:
-    def test_module_path_checking_never_starts_a_journal(self) -> None:
-        """A real single-module check never opens the journal window."""
-        checked = check_resolved(resolve_inline_entry("def value() -> int = 1"))
-        assert checked.type_env.own_facts() == EnvironmentFacts()

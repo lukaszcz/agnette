@@ -119,9 +119,6 @@ from agnette.agl.semantics.types import (
     UnitType,
 )
 from agnette.agl.semantics.values import ArrayValue, IntValue, RecordValue, TextValue
-from agnette.agl.syntax.nodes import (
-    FuncDef,
-)
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import check_program
 from agnette.agl.zones import ParamZone
@@ -2526,65 +2523,6 @@ class TestLowerGraph:
         # lowering; call validate_ir explicitly so the test pins it regardless.
         validate_ir(prog, deep=True)
 
-    def test_lower_program_keeps_module_initializer_origins_and_already_linked_modules(
-        self, tmp_path: Path
-    ) -> None:
-        import os
-
-        from agnette.agl.lower.lowerer import _LinkState
-        from agnette.agl.lower.program import lower_program
-        from agnette.agl.modules.ids import ModuleId
-        from agnette.agl.scope.program import resolve_program
-        from agnette.agl.typecheck.program import check_program
-        from tests.agl.module_graph import load_graph
-
-        lib_source = "let retained = 1\ndef first() -> int = 1\ndef second() -> int = 2\n"
-        entry_source = "import lib\nprogram def main() -> unit =\n  let value = lib::first()\n"
-        root = tmp_path / "root"
-        root.mkdir()
-        lib_mid = ModuleId.from_path("lib")
-        lib_path = root / lib_mid.relpath().replace("/", os.sep)
-        lib_path.parent.mkdir(parents=True, exist_ok=True)
-        lib_path.write_text(lib_source)
-
-        graph = load_graph(
-            entry_source,
-            entry_path=None,
-            roots=agl_roots(root),
-        )
-        checked = check_program(resolve_program(graph))
-        link = _LinkState()
-        program = lower_program(_compiled_checked(checked), _link=link)
-
-        for mid, executable_module in program.modules.items():
-            if mid != lib_mid:
-                continue
-            items = checked.modules[mid].resolved.program.body.items
-            origins = link.initializer_origins[mid]
-            assert len(origins) == len(executable_module.initializers)
-            for origin, _initializer in zip(origins, executable_module.initializers, strict=True):
-                item = items[origin.source_index]
-                assert origin.is_function == (isinstance(item, FuncDef) and not item.is_builtin)
-
-        library_origins = link.initializer_origins[lib_mid]
-        assert len(library_origins) == 3
-        sentinel = tuple(reversed(library_origins))
-        link.initializer_origins[lib_mid] = sentinel
-        relinked = lower_program(
-            _compiled_checked(checked),
-            _link=link,
-            _already_linked=frozenset({lib_mid}),
-        )
-        assert link.initializer_origins[lib_mid] == sentinel
-        assert relinked.modules[lib_mid].initializers == ()
-
-        entry_relinked = lower_program(
-            _compiled_checked(checked),
-            _link=link,
-            _already_linked=frozenset({checked.entry_id}),
-        )
-        assert entry_relinked.modules[checked.entry_id].initializers == ()
-
     def test_lower_program_type_alias_no_spurious_nominal(self, tmp_path: Path) -> None:
         """Type alias does not register a spurious NominalId in lower_program.
 
@@ -4010,8 +3948,7 @@ class TestRangeForDesugar:
         """Range bounds/step from an enclosing function scope are captured in a nested lambda.
 
         When a lambda contains a range ``for`` whose bounds/step reference parameters
-        of the enclosing function, ``_scan_captures`` must walk ``for_range_to`` and
-        ``for_range_step`` to detect those free variables.  The resulting
+        of the enclosing function, those are free variables of the lambda: the resulting
         ``IrMakeClosure.captures`` must contain entries for both outer parameters.
         """
         source = (

@@ -84,13 +84,6 @@ def _named(
     )
 
 
-def _walk_tags_for(*named_nominals: NominalDescriptor) -> WalkTags:
-    """Build :class:`WalkTags` from real descriptors, the way a program's own table would."""
-    from agnette.agl.runtime.serialize import _walk_tags
-
-    return _walk_tags({d.nominal: d for d in named_nominals})
-
-
 def _descriptors(*named_nominals: NominalDescriptor) -> ValueDescriptors:
     """A ValueDescriptors view over the given nominal descriptors, no functions."""
     return ValueDescriptors(
@@ -717,8 +710,7 @@ class TestDecimalSerialization:
         # form regardless of how far the coefficient's zeros are from the
         # decimal point, so a huge exponent-0 coefficient like this one would
         # otherwise force a huge fixed-point expansion. Exercised through the
-        # public `json` rendering path (`print` on a `json`-typed decimal),
-        # not the private `_decimal_text` helper.
+        # public `json` rendering path (`print` on a `json`-typed decimal).
         rt = PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None)
         result = run_inline_code(rt, "let x: json = (10.pow(20000) as decimal) as json\nprint x")
         assert result.ok is True
@@ -1469,100 +1461,66 @@ class TestSerialize:
         result = value_to_json_obj(DictValue(entries={"a": IntValue(1)}), tags=_NO_WALK_TAGS)
         assert result == {"a": 1}
 
-    def test_record_value_serialized(self) -> None:
-        from agnette.agl.runtime.serialize import value_to_json_obj
-        from agnette.agl.semantics.values import IntValue, RecordValue
+    def test_an_uncaught_exception_reports_fields_whose_types_hold_functions(self) -> None:
+        source = """\
+record Held
+  @json-name("size") amount: int
+  hook: Option[() -> int] = None
 
-        tags = _walk_tags_for(_named(NominalId(1), "R", fields=("x",), field_json_names=("x",)))
-        result = value_to_json_obj(
-            RecordValue(nominal=NominalId(1), fields={"x": IntValue(5)}), tags=tags
-        )
-        assert result == {"x": 5}
+record Pair
+  left: Held
+  right: Held
 
-    def test_enum_value_serialized(self) -> None:
-        from agnette.agl.runtime.serialize import value_to_json_obj
-        from agnette.agl.semantics.values import RecordValue, TextValue
+record Node
+  hook: Option[() -> int] = None
+  var next: Option[Node] = None
 
-        tags = _walk_tags_for(
-            _named(NominalId(1), "E::V", fields=("msg",), field_json_names=("msg",))
-        )
-        result = value_to_json_obj(
-            RecordValue(nominal=NominalId(1), fields={"msg": TextValue("hi")}), tags=tags
-        )
-        assert result == {"msg": "hi"}
+enum Step
+  | Go(hook: Option[() -> int])
+  | Stop
 
-    def test_enum_nullary_value_serialized(self) -> None:
-        from agnette.agl.runtime.serialize import value_to_json_obj
-        from agnette.agl.semantics.values import RecordValue
+exception Inner extends Exception
+  held: Held
 
-        tags = _walk_tags_for(_named(NominalId(1), "E::V"))
-        result = value_to_json_obj(RecordValue(nominal=NominalId(1), fields={}), tags=tags)
-        assert result == {}
+exception Boom extends Exception
+  held: Held
+  pair: Pair
+  steps: array[Step]
+  inner: Inner
+  live: Held
+  node: Node
 
-    def test_exception_value_serialized(self) -> None:
-        from agnette.agl.runtime.serialize import value_to_json_obj
-        from agnette.agl.semantics.values import ExceptionValue, TextValue
+let held = Held(5)
+let node = Node()
+node.next := Some(node)
+raise Boom(
+  message = "m",
+  held = held,
+  pair = Pair(held, held),
+  steps = [Go(None), Stop],
+  inner = Inner(message = "i", held = held),
+  live = Held(1, hook = Some(fn() => 1)),
+  node = node
+)
+"""
 
-        tags = _walk_tags_for(
-            _named(
-                NominalId(1),
-                "Boom",
-                kind=NominalKind.EXCEPTION,
-                fields=("message",),
-                field_json_names=("message",),
-            )
-        )
-        result = value_to_json_obj(
-            ExceptionValue(
-                nominal=NominalId(1),
-                fields={"message": TextValue("oops")},
-            ),
-            tags=tags,
-        )
-        assert result == {"message": "oops"}
+        driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        error = run_inline_code(driver, source).error
 
-    def test_record_and_exception_cycles_raise_the_walk_sentinel(self) -> None:
-        from agnette.agl.runtime.serialize import value_to_json_obj
-        from agnette.agl.semantics.cycles import AglCyclicValue
-        from agnette.agl.semantics.values import ExceptionValue, RecordValue
-
-        record = RecordValue(NominalId(1), {})
-        record.fields["next"] = record
-        exception = ExceptionValue(NominalId(2), {})
-        exception.fields["cause"] = exception
-        tags = _walk_tags_for(
-            _named(NominalId(1), "Node", fields=("next",), field_json_names=("next",)),
-            _named(
-                NominalId(2),
-                "Problem",
-                kind=NominalKind.EXCEPTION,
-                fields=("cause",),
-                field_json_names=("cause",),
-            ),
-        )
-
-        with pytest.raises(AglCyclicValue):
-            value_to_json_obj(record, tags=tags)
-        with pytest.raises(AglCyclicValue):
-            value_to_json_obj(exception, tags=tags)
-
-    def test_record_diamond_serializes_each_shared_child(self) -> None:
-        from agnette.agl.runtime.serialize import value_to_json_obj
-        from agnette.agl.semantics.values import IntValue, RecordValue
-
-        shared = RecordValue(NominalId(1), {"value": IntValue(1)})
-        pair = RecordValue(NominalId(2), {"left": shared, "right": shared})
-        tags = _walk_tags_for(
-            _named(NominalId(1), "Leaf", fields=("value",), field_json_names=("value",)),
-            _named(
-                NominalId(2), "Pair", fields=("left", "right"), field_json_names=("left", "right")
-            ),
-        )
-
-        assert value_to_json_obj(pair, tags=tags) == {
-            "left": {"value": 1},
-            "right": {"value": 1},
+        assert error is not None
+        none = {"$case": "None"}
+        held = {"size": 5, "hook": none}
+        live, node = error.fields.pop("live"), error.fields.pop("node")
+        assert error.fields == {
+            "message": "m",
+            "held": held,
+            "pair": {"left": held, "right": held},
+            "steps": [{"$case": "Go", "hook": none}, {"$case": "Stop"}],
+            "inner": {"message": "i", "held": held},
         }
+        # A function and a cycle have no JSON form: a marker stands for each such field.
+        assert isinstance(live, str) and isinstance(node, str)
+        assert live != node
 
     @pytest.mark.parametrize(
         ("obj", "indent", "expected"),

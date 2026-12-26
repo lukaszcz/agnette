@@ -8,7 +8,7 @@ import os
 import time
 import unittest.mock
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
@@ -42,7 +42,6 @@ from agnette.agl.matchcompile import (
     MatchCompiledProgram,
     compile_program_matches,
 )
-from agnette.agl.matchcompile.stage import _compile_owner_sites, _validate_sites
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.loader import ModuleGraph, build_repl_graph, parse_entry_module
 from agnette.agl.modules.roots import RootSet
@@ -52,7 +51,6 @@ from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import ScopeNode
-from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.values import Value
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import CheckedProgram, check_program
@@ -75,7 +73,7 @@ def _checked_program(
 ) -> CheckedProgram:
     """Resolve and check *source* through a real module graph.
 
-    Reuses :func:`tests.agl.module_graph._build_graph` (entry plus a
+    Reuses :func:`tests.agl.module_graph.build_module_graph` (entry plus a
     process-cached ``std/prelude`` unless *default_stdlib* is ``False``) so this
     pays the same one-parse-per-process cost as the scope/typecheck unit
     helpers, then runs the real whole-program passes -- the configuration
@@ -146,18 +144,10 @@ def _compiled_checked(checked: CheckedProgram) -> MatchCompiledProgram:
 
 @dataclass(frozen=True, slots=True)
 class MatchCompiledModule:
-    """A checked module plus its compiled match sites, for per-module tests.
-
-    Production compiles only whole programs; this wraps one module's sites and
-    runs the stage's own site validation when self-validation is enabled.
-    """
+    """A checked module plus its compiled match sites, for per-module tests."""
 
     checked: CheckedModule
     sites: Mapping[int, CompiledMatchSite]
-
-    def __post_init__(self) -> None:
-        if self_validation_enabled():
-            _validate_sites(owner=self.checked, module_id=self.checked.module_id, sites=self.sites)
 
 
 def single_module_program(checked: CheckedModule) -> CheckedProgram:
@@ -177,16 +167,11 @@ def compile_checked_module(checked: CheckedModule) -> MatchCompiledModule:
     """Match-compile one ``CheckedModule`` that has no real module graph behind it.
 
     For a hand-resolved or virtual-path module (see
-    :func:`~tests.agl.module_graph.resolve_and_check_program_ast`). Production
-    compiles a whole program
-    (:func:`~agnette.agl.matchcompile.compile_program_matches`); this runs the same
-    per-module ``_compile_owner_sites`` step and asserts every site compiled
-    cleanly. Callers that need a rejected (non-exhaustive/refutable) result
-    call :func:`~agnette.agl.matchcompile.stage._compile_owner_sites` directly.
+    :func:`~tests.agl.module_graph.resolve_and_check_program_ast`), compiled as
+    a one-module program whose every site must compile cleanly.
     """
-    sites, issues = _compile_owner_sites(checked)
-    assert not issues
-    return MatchCompiledModule(checked=checked, sites=sites)
+    program = _compiled_checked(single_module_program(checked))
+    return MatchCompiledModule(checked=checked, sites=program.sites_by_module[ENTRY_ID])
 
 
 def lower_compiled_module(compiled: MatchCompiledModule, *, source_text: str) -> ExecutableProgram:
@@ -198,10 +183,10 @@ def lower_compiled_module(compiled: MatchCompiledModule, *, source_text: str) ->
     second lowering entry point.
     """
     program = MatchCompiledProgram(
-        checked=single_module_program(compiled.checked),
+        checked=single_module_program(replace(compiled.checked, source_text=source_text)),
         sites_by_module={ENTRY_ID: compiled.sites},
     )
-    return lower_program(program, _entry_source_text=source_text)
+    return lower_program(program)
 
 
 def inline_main_items(program: ExecutableProgram) -> tuple[IrExpr, ...]:
@@ -264,7 +249,7 @@ def lower_ir(
     this is what a source-level IR test should lower through too.
     """
     compiled = _compiled_program(source, default_stdlib=default_stdlib, origin_path=origin_path)
-    return lower_program(compiled, _entry_source_text=source)
+    return lower_program(compiled)
 
 
 def lower_inline_ir(
@@ -274,8 +259,7 @@ def lower_inline_ir(
     origin_path: Path | None = None,
 ) -> ExecutableProgram:
     return lower_program(
-        _compiled_inline_program(source, default_stdlib=default_stdlib, origin_path=origin_path),
-        _entry_source_text=source,
+        _compiled_inline_program(source, default_stdlib=default_stdlib, origin_path=origin_path)
     )
 
 

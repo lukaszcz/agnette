@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from agnette.agl.eval.ir_interpreter import _apply_coercion
 from agnette.agl.ir import contracts
 from agnette.agl.ir.contracts import (
     ArrayEncode,
@@ -27,7 +26,6 @@ from agnette.agl.ir.contracts import (
     VariantEncode,
 )
 from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.operations import ToJson
 from agnette.agl.ir.reserved_nominals import (
     require_reserved_enum_member_id,
     require_reserved_nominal_id,
@@ -36,10 +34,8 @@ from agnette.agl.ir.type_terms import NominalTerm, ScalarTerm, TypeTerm
 from agnette.agl.modules.ids import ENTRY_ID, RESERVED_ID
 from agnette.agl.runtime.arguments import decode_param_value
 from agnette.agl.runtime.serialize import (
-    WalkTags,
     dumps_exact,
     encode_value,
-    value_to_json_obj,
 )
 from agnette.agl.semantics.external_names import ExternalName
 from agnette.agl.semantics.shapes import ShapeBuilder
@@ -78,6 +74,7 @@ from tests._agl_helpers import (
     enum_typedef,
     next_decl_id,
     record_type,
+    repl_session,
     type_table_for,
 )
 from tests.agl.ir_harness import (
@@ -88,27 +85,6 @@ from tests.agl.ir_harness import (
 
 #: The exception field-encode table of a program declaring no exceptions.
 _NO_EXCEPTIONS: dict[NominalId, tuple[ExceptionFieldEncode, ...]] = {}
-
-
-def _walk_tags_from(type_table: TypeTable, *handles: "RecordType | ExceptionType") -> WalkTags:
-    """Build :class:`WalkTags` from *handles*' real fields/JSON-names, read off *type_table*."""
-    from agnette.agl.lower.nominal_descriptors import exception_descriptor, record_descriptor
-    from agnette.agl.runtime.serialize import _walk_tags
-
-    nominals = {}
-    for handle in handles:
-        typedef = type_table.typedef_of(handle.decl_id)
-        descriptor = (
-            exception_descriptor(
-                typedef, handle, type_table, bears_name_path=False, field_defaults={}
-            )
-            if isinstance(handle, ExceptionType)
-            else record_descriptor(
-                typedef, handle, type_table, bears_name_path=False, field_defaults={}
-            )
-        )
-        nominals[descriptor.nominal] = descriptor
-    return _walk_tags(nominals)
 
 
 def _template_encode_plan(typ: Type, table: TypeTable) -> EncodePlan:
@@ -200,8 +176,6 @@ def test_encode_plan_preserves_enum_tags_for_member_records() -> None:
     )
     problem_value = ExceptionValue(NominalId(problem.decl_id), {"choice": choice_value})
 
-    tags = _walk_tags_from(table, item, choice_def.members[1])
-    assert value_to_json_obj(choice_value, tags=tags) == {"items": [{"value": 7}]}
     assert encode_value(
         build_encode_plan(choice, ShapeBuilder(table)), choice_value, _NO_EXCEPTIONS
     ) == {
@@ -248,10 +222,6 @@ def test_encode_plan_executes_all_shapes_and_member_identity() -> None:
     assert (
         encode_value(enum, RecordValue(nominal=NominalId(2), fields={}), _NO_EXCEPTIONS) == "Member"
     )
-
-
-def test_to_json_coercion_uses_the_static_scalar_encoder() -> None:
-    assert _apply_coercion(IntValue(1), ToJson()) == JsonValue(1)
 
 
 def test_encode_plan_binds_definition_parameters_at_each_reference() -> None:
@@ -1177,31 +1147,41 @@ def test_encode_plan_handles_recursive_containers() -> None:
     plan = build_encode_plan(recursive, ShapeBuilder(table))
 
     assert isinstance(plan.root, RefEncode)
-    tags = _walk_tags_from(table, recursive)
-    assert encode_value(plan, value, _NO_EXCEPTIONS) == value_to_json_obj(value, tags=tags)
+    assert encode_value(plan, value, _NO_EXCEPTIONS) == {"children": [{"children": []}]}
 
 
-def test_encode_plan_and_untyped_walk_agree_on_effective_json_name() -> None:
-    """A renamed field's effective JSON key is the same whether encoded or walked untyped."""
-    decl_id = next_decl_id()
-    renamed = RecordType(name="Renamed", decl_id=decl_id)
-    renamed_def = TypeDef(
-        kind="record",
-        name="Renamed",
-        module_id=ENTRY_ID,
-        fields=(("value", IntType()),),
-        field_kinds=(ParamZone.STANDARD,),
-        field_external_names=(("value", ExternalName(json_name="val")),),
-        decl_node_id=decl_id,
+def test_an_uncaught_exception_reports_a_payload_without_a_json_form_as_a_cast_encodes_it() -> None:
+    """One member holding a function leaves the enum no JSON form, yet its other values report."""
+    kept = "Kept(3, [Kept(4, [], Item(1))], Item(2))"
+    declarations = (
+        "record Item\n"
+        '  @json-name("n") number: int\n'
+        "enum {name}\n"
+        '  | @json-name("kept") '
+        'Kept(@json-name("val") value: int, rest: array[{name}], item: Item)\n'
     )
-    value = RecordValue(NominalId(decl_id), {"value": IntValue(3)})
+    data = evaluate_ir(
+        declarations.format(name="Data")
+        + f"let kept: Data = {kept}\nlet encoded = kept as json\n()\n"
+    )
 
-    table = type_table_for(renamed_def)
-    plan = build_encode_plan(renamed, ShapeBuilder(table))
-    tags = _walk_tags_from(table, renamed)
+    session = repl_session()
+    raised = session.eval_entry(
+        declarations.format(name="Payload")
+        + "  | Run(f: () -> int)\n"
+        + "exception Broken\n  payload: Payload\n"
+        + f'raise Broken(payload = {kept}, message = "x")'
+    )
 
-    assert encode_value(plan, value, _NO_EXCEPTIONS) == {"val": 3}
-    assert value_to_json_obj(value, tags=tags) == {"val": 3}
+    expected = {
+        "$case": "kept",
+        "val": 3,
+        "rest": [{"$case": "kept", "val": 4, "rest": [], "item": {"n": 1}}],
+        "item": {"n": 2},
+    }
+    assert data["encoded"] == JsonValue(expected)
+    assert raised.error is not None
+    assert raised.error.fields["payload"] == expected
 
 
 def test_encode_plan_uses_member_external_name_as_tag() -> None:

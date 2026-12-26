@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.runtime.request import AgentResponse
@@ -25,8 +24,7 @@ from agnette.agl.semantics.types import (
 )
 from agnette.agl.semantics.values import BoolValue, IntValue
 from agnette.agl.syntax.nodes import EnumDef, ExceptionDef, FuncDef, RecordDef
-from agnette.agl.typecheck.checker import _builtin_function_signature
-from agnette.agl.typecheck.env import AglTypeError, FunctionSignature
+from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.typecheck.program import check_program
 from tests._agl_helpers import agl_roots, run_inline_code
 from tests._process_helpers import FakeShell
@@ -94,43 +92,30 @@ def test_ask_requires_a_prompt() -> None:
         _check('let n: int = ask(agent = AgentCommand("x"))\n')
 
 
-def _shipped_signature(module: str, name: str) -> FunctionSignature:
-    graph = load_graph(
-        "program def main() = ()\n", entry_path=None, roots=_ROOTS, default_stdlib=True
-    )
-    checked = check_program(resolve_program(graph))
-    return checked.modules[ModuleId.from_path(module)].function_signatures[name]
+_COMMAND_OPTIONS = (
+    'env = std/env::environ, cwd = Some("/"), timeout = Some(1), sandbox = Some(Sandbox())'
+)
+_READING_OPTIONS = 'format = "json", strict-json = true, parse-error-retries = 1'
+_ASK_OPTIONS = f'agent = AgentCommand("x"), {_READING_OPTIONS}, sandbox = Disabled'
 
 
 @pytest.mark.parametrize(
-    ("module", "name"),
+    ("type_", "function", "subject", "options"),
     [
-        ("std/agent", "ask"),
-        ("std/agent", "ask-request"),
-        ("std/value", "render"),
-        ("std/exec", "exec"),
+        ("text", "render", "1", "pretty = false, quote-strings = false"),
+        ("int", "ask", '"p"', f"{_ASK_OPTIONS}, env = std/env::environ"),
+        ("AgentRequest", "ask-request::[int]", '"p"', _ASK_OPTIONS),
+        ("int", "exec", '"echo 1"', f"{_COMMAND_OPTIONS}, {_READING_OPTIONS}"),
+        ("ShellResult", "shell", '"echo 1"', _COMMAND_OPTIONS),
     ],
 )
-def test_shipped_builtin_declares_the_options_of_its_canonical_signature(
-    module: str, name: str
+def test_a_shipped_builtin_takes_all_its_options_or_none(
+    type_: str, function: str, subject: str, options: str
 ) -> None:
-    """A built-in's named options are the defaulted parameters of its resolved declaration."""
-    canonical = _builtin_function_signature(name)
-    assert canonical is not None
-    declared = _shipped_signature(module, name)
-    assert declared.type_params == canonical.type_params
-
-    def options(signature: FunctionSignature) -> set[str]:
-        return {param.name for param in signature.params if param.has_default}
-
-    assert options(declared) == options(canonical)
-
-
-def test_shipped_render_and_exec_accept_their_named_options() -> None:
     _check(
-        "let r: text = render(1, pretty = false, quote-strings = false)\n"
-        'let n: int = exec("echo 1", format = "json", strict-json = true,'
-        " parse-error-retries = 1)\n"
+        "import std/env\nimport std/sandbox::*\n"
+        f"let given: {type_} = {function}({subject}, {options})\n"
+        f"let omitted: {type_} = {function}({subject})\n"
         "()\n"
     )
 

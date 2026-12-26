@@ -6,13 +6,11 @@ import decimal
 from collections.abc import Mapping, MutableMapping
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import cast
 
 import pytest
 
 import agnette.agl.matchcompile as matchcompile
-import agnette.agl.matchcompile.compiler as compiler_module
 import agnette.agl.matchcompile.stage as stage_module
 from agnette.agl.matchcompile import (
     CachedModuleSites,
@@ -28,10 +26,8 @@ from agnette.agl.matchcompile.diagnostics import (
     RedundantArmIssue,
     issue_sort_key,
 )
-from agnette.agl.matchcompile.matrix import OccurrenceAllocator, PatternMatrix, Specialization
 from agnette.agl.matchcompile.model import (
     CaseSite,
-    Constructor,
     DecisionBranch,
     DecisionDecompose,
     DecisionFail,
@@ -287,30 +283,6 @@ def test_compiles_nested_cases_as_sealed_source_payloads() -> None:
         mutable_sites[999] = next(iter(sites.values()))
 
 
-def test_artifact_validation_skips_lets_but_requires_cases() -> None:
-    simple = _compiled("let value = true\nvalue")
-    MatchCompiledModule(simple.checked, {})
-
-    case = _compiled("case true of | true => 1 | false => 0")
-    with pytest.raises(MatchCompileInvariantError):
-        MatchCompiledModule(case.checked, {})
-
-
-def test_artifact_rejects_a_match_site_with_the_wrong_source_payload() -> None:
-    compiled = _compiled("case true of | true => 1 | false => 0")
-    site_id, site = next(iter(compiled.sites.items()))
-    wrong_payload = replace(
-        site,
-        normalized=replace(
-            site.normalized,
-            source=cast(CaseSite, SimpleNamespace(actions=site.source.actions)),
-        ),
-    )
-
-    with pytest.raises(MatchCompileInvariantError):
-        MatchCompiledModule(compiled.checked, {site_id: wrong_payload})
-
-
 def test_source_issues_are_all_sorted_adapted_and_prevent_artifact() -> None:
     checked = resolve_and_check_inline_entry(
         "let _ = case true of\n  | true => 1\n  | true => 2\ncase false of\n  | false => 3\n"
@@ -435,168 +407,6 @@ def test_graph_issues_are_aggregated_and_sorted_across_module_sources(tmp_path: 
     ]
 
 
-def test_program_artifact_rejects_missing_extra_mismatched_and_cross_program_cases() -> None:
-    first = _compiled("case true of | true => 1 | false => 2")
-    case_id, compiled_case = next(iter(case_sites(first.sites).items()))
-
-    with pytest.raises(MatchCompileInvariantError):
-        MatchCompiledModule(first.checked, {})
-    with pytest.raises(MatchCompileInvariantError):
-        MatchCompiledModule(first.checked, {case_id: compiled_case, 999: compiled_case})
-
-    mismatched = replace(
-        compiled_case,
-        normalized=replace(compiled_case.normalized, site_node_id=case_id + 1),
-    )
-    with pytest.raises(MatchCompileInvariantError):
-        MatchCompiledModule(first.checked, {case_id: mismatched})
-
-    wrong_span = replace(
-        compiled_case,
-        normalized=replace(
-            compiled_case.normalized,
-            span=replace(
-                compiled_case.normalized.span,
-                end_col=compiled_case.normalized.span.end_col + 1,
-            ),
-        ),
-    )
-    with pytest.raises(MatchCompileInvariantError):
-        MatchCompiledModule(first.checked, {case_id: wrong_span})
-
-    second_checked = resolve_and_check_inline_entry("case true of | true => 1 | false => 2")
-    with pytest.raises(MatchCompileInvariantError):
-        MatchCompiledModule(second_checked, first.sites)
-
-    invalid_checked = resolve_and_check_inline_entry("case true of | true => 1")
-    invalid_case = _first_case(invalid_checked)
-    invalid_compiled = compile_match_site(normalize_case(invalid_case, invalid_checked))
-    with pytest.raises(MatchCompileInvariantError):
-        MatchCompiledModule(invalid_checked, {invalid_case.node_id: invalid_compiled})
-
-
-def test_program_artifact_rejects_compiled_case_semantic_corruption() -> None:
-    compiled = _compiled(
-        "let _ = case true of | true => 1 | false => 2\ncase false of | true => 3 | false => 4"
-    )
-    first_id, second_id = tuple(case_sites(compiled.sites))
-    first = case_sites(compiled.sites)[first_id]
-    second = case_sites(compiled.sites)[second_id]
-    first_root = cast(DecisionSwitch, first.root)
-
-    corruptions = (
-        replace(first, root=second.root, occurrences=second.occurrences),
-        replace(
-            first,
-            root=DecisionLeaf(999, ()),
-            reachable_action_ids=(999,),
-        ),
-        replace(first, reachable_action_ids=tuple(reversed(first.reachable_action_ids))),
-        replace(first, reachable_action_ids=()),
-        replace(
-            first,
-            root=replace(
-                first_root,
-                keyed_children=(
-                    DecisionBranch(
-                        first_root.keyed_children[0].constructor,
-                        DecisionFail(),
-                    ),
-                    *first_root.keyed_children[1:],
-                ),
-            ),
-        ),
-    )
-    for corrupted in corruptions:
-        cases = dict(case_sites(compiled.sites))
-        cases[first_id] = corrupted
-        with pytest.raises(MatchCompileInvariantError):
-            MatchCompiledModule(compiled.checked, cases)
-
-    invalid_checked = resolve_and_check_inline_entry("case true of | true => 1")
-    invalid_case = _first_case(invalid_checked)
-    invalid_compiled = compile_match_site(normalize_case(invalid_case, invalid_checked))
-    stripped = replace(invalid_compiled, issues=())
-    with pytest.raises(MatchCompileInvariantError):
-        MatchCompiledModule(invalid_checked, {invalid_case.node_id: stripped})
-
-
-def test_program_artifact_replays_source_semantics_against_every_decision_edge() -> None:
-    compiled = _compiled(_SEMANTIC_REPLAY_SOURCE)
-    case_ids = tuple(case_sites(compiled.sites))
-    cases = tuple(case_sites(compiled.sites).values())
-
-    MatchCompiledModule(compiled.checked, compiled.sites)
-    for _, case_index, corrupted_case in _semantic_replay_corruptions(cases):
-        corrupted_sites = dict(compiled.sites)
-        corrupted_sites[case_ids[case_index]] = corrupted_case
-        with pytest.raises(MatchCompileInvariantError):
-            MatchCompiledModule(compiled.checked, corrupted_sites)
-
-
-def test_semantic_replay_rejects_terminal_and_ledger_rule_corruption() -> None:
-    compiled = _compiled(_SEMANTIC_REPLAY_SOURCE)
-    bool_case, _, pair_case = tuple(case_sites(compiled.sites).values())
-    bool_root = cast(DecisionSwitch, bool_case.root)
-    leaf = cast(DecisionLeaf, bool_root.keyed_children[0].decision)
-    empty_case = compile_match_site(replace(bool_case.normalized, rows=()))
-
-    corruptions = (
-        replace(empty_case, root=leaf),
-        replace(bool_case, root=leaf),
-        replace(bool_case, root=replace(bool_root, default=leaf)),
-        replace(pair_case, occurrences=pair_case.occurrences[:-1]),
-    )
-    for corrupted in corruptions:
-        with pytest.raises(MatchCompileInvariantError):
-            compiler_module._validate_semantic_replay(corrupted)
-
-
-def test_semantic_replay_rejects_incompatible_shared_decision_identity() -> None:
-    compiled = _compiled("case true of | true => 1 | false => 2")
-    compiled_case = next(iter(case_sites(compiled.sites).values()))
-    root = cast(DecisionSwitch, compiled_case.root)
-    shared_leaf = root.keyed_children[0].decision
-    forged_root = replace(
-        root,
-        keyed_children=(
-            root.keyed_children[0],
-            replace(root.keyed_children[1], decision=shared_leaf),
-        ),
-    )
-
-    with pytest.raises(MatchCompileInvariantError):
-        compiler_module._validate_semantic_replay(replace(compiled_case, root=forged_root))
-
-
-def test_semantic_replay_memo_rejects_divergent_node_for_one_state(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    compiled = _compiled("case true of | true => 1 | false => 2")
-    compiled_case = next(iter(case_sites(compiled.sites).values()))
-    root = cast(DecisionSwitch, compiled_case.root)
-
-    def same_state_specialize(
-        matrix: PatternMatrix,
-        column: int,
-        constructor: Constructor,
-        allocator: OccurrenceAllocator,
-    ) -> Specialization:
-        del column, constructor
-        return Specialization(matrix, allocator)
-
-    monkeypatch.setattr(compiler_module, "specialize", same_state_specialize)
-    with pytest.raises(MatchCompileInvariantError):
-        compiler_module._validate_semantic_replay(compiled_case)
-
-    first_branch = replace(root.keyed_children[0])
-    second_branch = replace(root.keyed_children[1])
-    cyclic_root = replace(root, keyed_children=(first_branch, second_branch))
-    object.__setattr__(first_branch, "decision", cyclic_root)
-    object.__setattr__(second_branch, "decision", cyclic_root)
-    compiler_module._validate_semantic_replay(replace(compiled_case, root=cyclic_root))
-
-
 def test_valid_shared_dag_passes_strong_compiled_case_validation() -> None:
     compiled = _compiled(
         "enum Pair\n"
@@ -611,7 +421,6 @@ def test_valid_shared_dag_passes_strong_compiled_case_validation() -> None:
 
     assert right.default is left.default
     validate_compiled_case(compiled_case)
-    MatchCompiledModule(compiled.checked, compiled.sites)
 
 
 def test_valid_shared_dag_passes_graph_semantic_replay_validation(tmp_path: Path) -> None:

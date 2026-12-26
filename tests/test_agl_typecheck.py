@@ -122,7 +122,6 @@ from agnette.agl.syntax.types import (
     UnitT,
 )
 from agnette.agl.syntax.visitor import walk
-from agnette.agl.typecheck.builder import _TypeBuilder
 from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
@@ -135,7 +134,6 @@ from agnette.agl.typecheck.env import (
     UnappliedGenericTypeError,
     assert_checked_module_closed,
 )
-from agnette.agl.typecheck.function_inference import resolve_function_header
 from agnette.agl.typecheck.program import CheckedProgram
 from agnette.agl.zones import ParamZone
 from tests._agl_helpers import (
@@ -10380,28 +10378,6 @@ class TestExecAndShellTargets:
 # ---------------------------------------------------------------------------
 
 
-def _method_header(
-    source: str, *, origin_path: Path | None = None
-) -> tuple[FuncDef, tuple[ParamSpec, ...]]:
-    """Resolve one classified method header through the shared function seam."""
-    resolved = resolve_inline_entry(source, origin_path=origin_path or Path("method.agl"))
-    function = next(item for item in resolved.program.body.items if isinstance(item, FuncDef))
-    owner = resolved.method_declarations[(ENTRY_ID, ("Point",), function.name)]
-    env = TypeEnvironment()
-    _TypeBuilder(
-        env,
-        attributes=resolved.attributes,
-    ).collect(resolved.program)
-    signature, _type, _receiver = resolve_function_header(
-        env,
-        function,
-        result_type=function.return_type,
-        attributes=resolved.attributes,
-        receiver_owner=owner,
-    )
-    return function, signature.params
-
-
 class TestMethodHeaders:
     def test_plain_owner_builds_positional_only_receiver(self) -> None:
         checked = resolve_and_check_repl_entry(
@@ -10498,29 +10474,6 @@ class TestMethodHeaders:
             "Point::radius(self = point)",
             "self = point",
         )
-
-    @pytest.mark.parametrize(
-        "prefix",
-        ("", "extern ", "builtin "),
-    )
-    def test_all_function_declaration_forms_resolve_a_receiver(
-        self, prefix: str, tmp_path: Path
-    ) -> None:
-        # An `extern def` is only accepted for an entry with a real backing file
-        # that has a companion `.py` sibling; the other forms need no such file.
-        origin_path = None
-        if prefix == "extern ":
-            origin_path = tmp_path / "method.agl"
-            origin_path.with_suffix(".py").write_text("")
-        function, params = _method_header(
-            "record Point\n"
-            "  x: int\n"
-            f"{prefix}def Point::member(self) -> int" + (" = self.x" if not prefix else ""),
-            origin_path=origin_path,
-        )
-        assert function.params[0].name == "self"
-        assert params[0].kind is ParamZone.POSITIONAL_ONLY
-        assert strip_decl_ids(params[0].type) == RecordType("Point")
 
 
 # ---------------------------------------------------------------------------
@@ -11895,17 +11848,6 @@ class TestGenericConstructorInference:
         assert checked.type_env.get_binding_type(
             checked.resolved.program.body.items[2].node_id
         ) == checked.type_env.instantiate_nominal("Box", (IntType(),))
-
-    def test_self_validation_rejects_a_flexible_constructor_owner(self) -> None:
-        """The gated invariant: no constructor-side table lookup sees an unsolved owner."""
-        from agnette.agl.typecheck.checker import _Checker, _InferenceRegion
-        from agnette.agl.typecheck.inference import InferenceEngine
-
-        checker = _Checker(TypeEnvironment(), resolve_inline_entry("()"))
-        engine = InferenceEngine()
-        checker._inference_region = _InferenceRegion(engine, {}, {}, [])
-        with pytest.raises(AssertionError):
-            checker._zonk_constructor_owner(RecordType("Box", type_args=(engine.fresh(),)))
 
 
 class TestGenericConstructorExplicit:

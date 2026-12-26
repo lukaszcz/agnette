@@ -12,7 +12,6 @@ from typing import cast
 
 import pytest
 
-import agnette.agl.matchcompile.compiler as compiler_module
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.matchcompile.compiler import (
     CompiledMatchSite,
@@ -47,8 +46,6 @@ from agnette.agl.matchcompile.model import (
     LiteralKind,
     NominalConstructor,
     Occurrence,
-    OccurrenceId,
-    Signature,
 )
 from agnette.agl.matchcompile.normalize import (
     MatchCompileInvariantError,
@@ -56,14 +53,16 @@ from agnette.agl.matchcompile.normalize import (
     signature_for_type,
 )
 from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID
+from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.semantics.type_table import DeclKey, TypeTable
-from agnette.agl.semantics.types import EnumType, IntType, RecordType, Type
+from agnette.agl.semantics.types import EnumType, IntType, RecordType
 from agnette.agl.semantics.values import BoolValue, RecordValue, Value
 from agnette.agl.syntax.nodes import Case
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import check_program
+from tests._agl_helpers import run_inline_code
 from tests.agl.ir_harness import make_graph_from_files
 from tests.agl.match_reference import enum_variant_members, reference_action
 from tests.agl.module_graph import resolve_and_check_inline_entry
@@ -123,28 +122,6 @@ def _matrix_batch_source(declarations: str, matrices: Sequence[Sequence[str]]) -
         for patterns in matrices
     ]
     return declarations + "\n".join(blocks) + "\n"
-
-
-def test_compiler_validation_rejects_malformed_decisions() -> None:
-    _checked, ((_, irrefutable), (_, decomposed)) = _compiled_cases(
-        "record Pair\n  left: int\n  right: int\nlet value = Pair(left = 1, right = 2)\n"
-        "let _ = case true of | _ => 1\n"
-        "let _ = case value of | Pair(left = _, right = _) => 1\n"
-    )
-    with pytest.raises(MatchCompileInvariantError, match="begin with"):
-        compiler_module._validate_occurrence_ledger(irrefutable.normalized, ())
-    ledger, groups = compiler_module._validate_occurrence_ledger(
-        irrefutable.normalized, irrefutable.occurrences
-    )
-    with pytest.raises(MatchCompileInvariantError, match="does not belong"):
-        compiler_module._validate_compiled_decisions(
-            replace(irrefutable, root=DecisionLeaf(999, ())), ledger, groups
-        )
-    with pytest.raises(MatchCompileInvariantError, match="irrefutable"):
-        compiler_module._validate_semantic_replay(replace(irrefutable, root=DecisionFail()))
-    root = cast(DecisionDecompose, decomposed.root)
-    assert root.constructor.arity == 2
-    assert isinstance(root.child, DecisionLeaf)
 
 
 def test_case_source_payload_selects_non_exhaustive_issue() -> None:
@@ -284,25 +261,6 @@ def _decision_references(root: Decision) -> tuple[int, int]:
     return len(unique), references
 
 
-def _unique_decision_ids(root: Decision) -> frozenset[int]:
-    unique: set[int] = set()
-
-    def visit(decision: Decision) -> None:
-        if id(decision) in unique:
-            return
-        unique.add(id(decision))
-        if isinstance(decision, DecisionDecompose):
-            visit(decision.child)
-        elif isinstance(decision, DecisionSwitch):
-            for branch in decision.keyed_children:
-                visit(branch.decision)
-            if decision.default is not None:
-                visit(decision.default)
-
-    visit(root)
-    return frozenset(unique)
-
-
 def _wide_enum_source(size: int) -> str:
     variants = "".join(f"  | item{index}\n" for index in range(size))
     branches = "".join(f"  | item{index} => {index}\n" for index in range(size))
@@ -394,114 +352,6 @@ def test_singleton_nominals_decompose_without_a_discriminant_and_demand_only_use
     assert [occurrence.provenance.field_name for occurrence in root.children] == ["payload", "note"]
     assert root.demanded_occurrences == (root.children[0].id,)
     validate_decision_dag(compiled.root)
-
-
-def test_decomposition_self_validation_rejects_forged_interfaces_and_replay_nodes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _, _, compiled = _compile(
-        "enum Pair\n"
-        "  | pair(left: bool, right: bool)\n"
-        "let value = pair(left = true, right = false)\n"
-        "case value of | pair(left = true) => 1 | pair(left = false) => 0"
-    )
-    root = cast(DecisionDecompose, compiled.root)
-    ledger, groups = compiler_module._validate_occurrence_ledger(
-        compiled.normalized, compiled.occurrences
-    )
-
-    with pytest.raises(MatchCompileInvariantError, match="exact ledger occurrence"):
-        compiler_module._validate_compiled_decisions(
-            replace(compiled, root=replace(root, occurrence=replace(root.occurrence))),
-            ledger,
-            groups,
-        )
-    with pytest.raises(MatchCompileInvariantError, match="forged free"):
-        compiler_module._validate_compiled_decisions(
-            replace(
-                compiled,
-                root=replace(root, free_occurrences=(root.occurrence.id, root.children[0].id)),
-            ),
-            ledger,
-            groups,
-        )
-
-    original_signature = compiler_module.signature_for_type
-    signature_calls = 0
-
-    def invalid_singleton_signature(subject_type: Type, table: TypeTable) -> Signature:
-        nonlocal signature_calls
-        signature_calls += 1
-        if signature_calls == 1:
-            return original_signature(subject_type, table)
-        return ClosedSignature((BoolConstructor(False),))
-
-    monkeypatch.setattr(compiler_module, "signature_for_type", invalid_singleton_signature)
-    with pytest.raises(MatchCompileInvariantError, match="exactly singleton nominal"):
-        compiler_module._validate_compiled_decisions(compiled, ledger, groups)
-    monkeypatch.setattr(compiler_module, "signature_for_type", original_signature)
-
-    for malformed, message in (
-        (replace(root, free_occurrences=(root.occurrence.id, root.occurrence.id)), "duplicates"),
-        (
-            replace(root, demanded_occurrences=(root.children[0].id, root.children[0].id)),
-            "duplicate occurrences",
-        ),
-        (replace(root, free_occurrences=()), "omits"),
-    ):
-        with pytest.raises(MatchCompileInvariantError, match=message):
-            validate_decision_dag(malformed)
-
-    with pytest.raises(MatchCompileInvariantError, match="requires a singleton nominal"):
-        compiler_module._validate_semantic_replay(replace(compiled, root=root.child))
-    with pytest.raises(MatchCompileInvariantError, match="incompatible singleton"):
-        compiler_module._validate_semantic_replay(
-            replace(compiled, root=replace(root, children=()))
-        )
-    with pytest.raises(MatchCompileInvariantError, match="forged decomposition demands"):
-        compiler_module._validate_semantic_replay(
-            replace(compiled, root=replace(root, demanded_occurrences=()))
-        )
-
-    missing_group_switch = DecisionSwitch(
-        root.occurrence,
-        (DecisionBranch(root.constructor, root.child),),
-        None,
-        (root.occurrence.id,),
-    )
-    with pytest.raises(MatchCompileInvariantError, match="field group"):
-        compiler_module._validate_compiled_decisions(
-            replace(compiled, root=missing_group_switch), ledger, {}
-        )
-
-    _, _, open_compiled = _compile("case 1 of | 1 => 1 | _ => 2")
-    open_root = cast(DecisionSwitch, open_compiled.root)
-    open_ledger, open_groups = compiler_module._validate_occurrence_ledger(
-        open_compiled.normalized, open_compiled.occurrences
-    )
-    with pytest.raises(MatchCompileInvariantError, match="retain a default"):
-        compiler_module._validate_compiled_decisions(
-            replace(open_compiled, root=replace(open_root, default=None)),
-            open_ledger,
-            open_groups,
-        )
-
-    _, _, bool_compiled = _compile("case true of | true => 1 | false => 2")
-    bool_root = cast(DecisionSwitch, bool_compiled.root)
-    with pytest.raises(MatchCompileInvariantError, match="wrong qba-selected occurrence"):
-        compiler_module._validate_semantic_replay(
-            replace(
-                bool_compiled,
-                root=replace(
-                    bool_root,
-                    occurrence=replace(
-                        bool_root.occurrence,
-                        id=OccurrenceId(99),
-                        creation_order=99,
-                    ),
-                ),
-            )
-        )
 
 
 def test_true_single_variant_enum_decomposes_before_its_refutable_payload() -> None:
@@ -950,31 +800,20 @@ def test_wide_enum_match_does_not_rebuild_its_signature_per_matrix_cell(
 
 
 @pytest.mark.parametrize("exhaustive", [False, True])
-def test_failure_analysis_memoizes_paper_diagonal_dag_by_identity(
-    exhaustive: bool, monkeypatch: pytest.MonkeyPatch
+def test_checking_a_case_with_exponentially_many_decision_paths_completes(
+    exhaustive: bool,
 ) -> None:
-    _, _, compiled = _compile(_diagonal_source(10, exhaustive=exhaustive))
-    unique = _unique_decision_ids(compiled.root)
-    signature_calls = 0
-    original = compiler_module.signature_for_type
-
-    def counted_signature_for_type(subject_type: Type, table: TypeTable) -> Signature:
-        nonlocal signature_calls
-        signature_calls += 1
-        return original(subject_type, table)
-
-    monkeypatch.setattr(compiler_module, "signature_for_type", counted_signature_for_type)
-
-    constraints = compiler_module._first_failure_constraints(
-        compiled.root, compiled.normalized.type_table
+    """The matched paths double with each row: a check following every one would never end."""
+    result = run_inline_code(
+        PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
+        _diagonal_source(40, exhaustive=exhaustive),
+        check_only=True,
     )
 
-    # Each analyzed switch resolves its signature once, plus once more for a
-    # default edge, so bounded signature work over a DAG with an order of
-    # magnitude more paths than nodes means every node was analyzed once.
-    assert signature_calls <= 2 * len(unique)
-    assert len(_path_test_counts(compiled.root)) > len(unique) * 10
-    assert (constraints is None) is exhaustive
+    assert result.ok is exhaustive
+    assert [diagnostic.severity for diagnostic in result.diagnostics] == (
+        [] if exhaustive else ["error"]
+    )
 
 
 def test_decisions_do_not_share_between_source_cases() -> None:
@@ -1384,324 +1223,6 @@ def test_leaf_free_interface_deduplicates_an_occurrence() -> None:
     assert DecisionLeaf(leaf.action_id, (first, duplicate_occurrence)).free_occurrences == (
         first.occurrence,
     )
-
-
-def test_decision_interning_does_not_recursively_hash_shared_children() -> None:
-    _, _, compiled = _compile("let value = false\ncase value of | false => 0 | true => 1")
-    root = cast(DecisionSwitch, compiled.root)
-    compiler = compiler_module._CaseCompiler()
-    decision: Decision = DecisionFail()
-    for _ in range(2_000):
-        decision = DecisionSwitch(
-            root.occurrence,
-            (DecisionBranch(BoolConstructor(False), decision),),
-            None,
-        )
-
-    assert compiler.intern(decision) is decision
-
-
-def test_strong_compiled_case_validator_rejects_internal_corruption() -> None:
-    _checked, sites = _compiled_cases(
-        "enum Pair\n"
-        "  | pair(left: bool, right: bool)\n"
-        "enum Box\n"
-        "  | box(value: int)\n"
-        "  | empty\n"
-        "enum IntPair\n"
-        "  | intpair(left: int, right: int)\n"
-        "let pair-value = pair(left = false, right = false)\n"
-        "let int-value = 1\n"
-        "let box-value: Box = box(value = 1)\n"
-        "let int-pair-value = intpair(left = 1, right = 2)\n"
-        "let _ = case pair-value of | pair(left = false, right = false) => 1 | _ => 2\n"
-        "let _ = case int-value of | _ as captured => captured\n"
-        "let _ = case box-value of | box(value = _ as captured) => captured\n"
-        "let _ = case int-pair-value of | intpair(left = left, right = right) => left\n"
-        "let _ = case true of | true => 1 | false => 2\n"
-        "let _ = case 1 of | 1 => 1 | _ => 2\n"
-    )
-    (
-        (_, pair_compiled),
-        (_, binder_compiled),
-        (_, nested_binder_compiled),
-        (_, two_binder_compiled),
-        (_, bool_compiled),
-        (_, open_compiled),
-    ) = sites
-    normalized = pair_compiled.normalized
-    root_occurrence, left_occurrence, right_occurrence = pair_compiled.occurrences
-    left_provenance = cast(FieldOccurrenceProvenance, left_occurrence.provenance)
-    right_provenance = cast(FieldOccurrenceProvenance, right_occurrence.provenance)
-    pair_constructor = left_provenance.constructor
-
-    ledger_corruptions = (
-        (
-            root_occurrence,
-            replace(left_occurrence, id=OccurrenceId(9)),
-            right_occurrence,
-        ),
-        (
-            root_occurrence,
-            replace(left_occurrence, provenance=root_occurrence.provenance),
-            right_occurrence,
-        ),
-        (
-            root_occurrence,
-            replace(
-                left_occurrence,
-                provenance=replace(left_provenance, parent=OccurrenceId(999)),
-            ),
-            right_occurrence,
-        ),
-        (
-            root_occurrence,
-            replace(
-                left_occurrence,
-                provenance=replace(
-                    left_provenance,
-                    constructor=BoolConstructor(False),
-                ),
-            ),
-            right_occurrence,
-        ),
-        (
-            root_occurrence,
-            replace(
-                left_occurrence,
-                provenance=replace(left_provenance, field_index=99),
-            ),
-            right_occurrence,
-        ),
-        (
-            root_occurrence,
-            replace(
-                left_occurrence,
-                provenance=replace(left_provenance, field_name="wrong"),
-            ),
-            right_occurrence,
-        ),
-        (
-            root_occurrence,
-            left_occurrence,
-            replace(
-                right_occurrence,
-                type=left_occurrence.type,
-                provenance=replace(
-                    right_provenance,
-                    field_index=0,
-                    field_name=left_provenance.field_name,
-                ),
-            ),
-        ),
-        (root_occurrence, left_occurrence),
-    )
-    for occurrences in ledger_corruptions:
-        with pytest.raises(MatchCompileInvariantError):
-            compiler_module._validate_occurrence_ledger(normalized, occurrences)
-
-    open_root = replace(root_occurrence, type=IntType())
-    open_normalized = replace(normalized, root=open_root, occurrences=(open_root,))
-    with pytest.raises(MatchCompileInvariantError):
-        compiler_module._validate_occurrence_ledger(
-            open_normalized,
-            (open_root, left_occurrence),
-        )
-
-    with pytest.raises(MatchCompileInvariantError, match="incompatible"):
-        compiler_module._canonical_switch_constructor(
-            BoolConstructor(False),
-            root_occurrence,
-            normalized.type_table,
-        )
-    foreign_constructor = NominalConstructor(
-        replace(pair_constructor.record_type, name="foreign"), ()
-    )
-    with pytest.raises(MatchCompileInvariantError, match="incompatible"):
-        compiler_module._canonical_switch_constructor(
-            foreign_constructor,
-            root_occurrence,
-            normalized.type_table,
-        )
-    with pytest.raises(MatchCompileInvariantError, match="absent"):
-        compiler_module._canonical_switch_constructor(
-            replace(pair_constructor, fields=pair_constructor.fields[:1]),
-            root_occurrence,
-            normalized.type_table,
-        )
-
-    binder_leaf = cast(DecisionLeaf, binder_compiled.root)
-    binder_assignment = binder_leaf.binder_assignments[0]
-    binder_ledger, binder_groups = compiler_module._validate_occurrence_ledger(
-        binder_compiled.normalized,
-        binder_compiled.occurrences,
-    )
-    leaf_corruptions = (
-        DecisionLeaf(
-            binder_leaf.action_id,
-            (replace(binder_assignment, occurrence=OccurrenceId(999)),),
-        ),
-        DecisionLeaf(
-            binder_leaf.action_id,
-            (binder_assignment, binder_assignment),
-        ),
-        DecisionLeaf(
-            binder_leaf.action_id,
-            (
-                replace(
-                    binder_assignment,
-                    binder=replace(
-                        binder_assignment.binder,
-                        node_id=binder_assignment.binder.node_id + 1,
-                    ),
-                ),
-            ),
-        ),
-        DecisionLeaf(binder_leaf.action_id, ()),
-    )
-    for leaf in leaf_corruptions:
-        with pytest.raises(MatchCompileInvariantError):
-            compiler_module._validate_compiled_decisions(
-                replace(binder_compiled, root=leaf),
-                binder_ledger,
-                binder_groups,
-            )
-
-    nested_root = cast(DecisionSwitch, nested_binder_compiled.root)
-    nested_leaf = cast(DecisionLeaf, nested_root.keyed_children[0].decision)
-    nested_assignment = nested_leaf.binder_assignments[0]
-    nested_ledger, nested_groups = compiler_module._validate_occurrence_ledger(
-        nested_binder_compiled.normalized,
-        nested_binder_compiled.occurrences,
-    )
-    wrong_target = DecisionLeaf(
-        nested_leaf.action_id,
-        (
-            replace(
-                nested_assignment,
-                occurrence=nested_binder_compiled.normalized.root.id,
-            ),
-        ),
-    )
-    with pytest.raises(MatchCompileInvariantError, match="incompatible occurrence"):
-        compiler_module._validate_compiled_decisions(
-            replace(nested_binder_compiled, root=wrong_target),
-            nested_ledger,
-            nested_groups,
-        )
-
-    two_root = cast(DecisionDecompose, two_binder_compiled.root)
-    two_leaf = cast(DecisionLeaf, two_root.child)
-    two_ledger, two_groups = compiler_module._validate_occurrence_ledger(
-        two_binder_compiled.normalized,
-        two_binder_compiled.occurrences,
-    )
-    reversed_leaf = replace(
-        two_leaf,
-        binder_assignments=tuple(reversed(two_leaf.binder_assignments)),
-    )
-    with pytest.raises(MatchCompileInvariantError, match="stable occurrence order"):
-        compiler_module._validate_compiled_decisions(
-            replace(two_binder_compiled, root=reversed_leaf),
-            two_ledger,
-            two_groups,
-        )
-
-    bool_root = cast(DecisionSwitch, bool_compiled.root)
-    forged_occurrence = replace(bool_root.occurrence)
-    switch_corruptions = (
-        replace(bool_root, occurrence=forged_occurrence),
-        replace(bool_root, keyed_children=tuple(reversed(bool_root.keyed_children))),
-        replace(bool_root, keyed_children=bool_root.keyed_children[:1]),
-    )
-    bool_ledger, bool_groups = compiler_module._validate_occurrence_ledger(
-        bool_compiled.normalized,
-        bool_compiled.occurrences,
-    )
-    for switch in switch_corruptions:
-        with pytest.raises(MatchCompileInvariantError):
-            compiler_module._validate_compiled_decisions(
-                replace(bool_compiled, root=switch),
-                bool_ledger,
-                bool_groups,
-            )
-
-    open_switch = cast(DecisionSwitch, open_compiled.root)
-    open_ledger, open_groups = compiler_module._validate_occurrence_ledger(
-        open_compiled.normalized,
-        open_compiled.occurrences,
-    )
-    with pytest.raises(MatchCompileInvariantError, match="retain a default"):
-        compiler_module._validate_compiled_decisions(
-            replace(open_compiled, root=replace(open_switch, default=None)),
-            open_ledger,
-            open_groups,
-        )
-
-    pair_ledger, pair_groups = compiler_module._validate_occurrence_ledger(
-        normalized,
-        pair_compiled.occurrences,
-    )
-    with pytest.raises(MatchCompileInvariantError, match="children.*ledger"):
-        compiler_module._validate_compiled_decisions(pair_compiled, pair_ledger, {})
-    pair_root = cast(DecisionDecompose, pair_compiled.root)
-    nested_switch = cast(DecisionSwitch, pair_root.child)
-    forged_nested = replace(
-        nested_switch,
-        free_occurrences=(
-            nested_switch.occurrence.id,
-            normalized.root.id,
-        ),
-    )
-    forged_root = replace(pair_root, child=forged_nested)
-    with pytest.raises(MatchCompileInvariantError, match="forged free"):
-        compiler_module._validate_compiled_decisions(
-            replace(pair_compiled, root=forged_root),
-            pair_ledger,
-            pair_groups,
-        )
-    extra_groups = dict(pair_groups)
-    extra_groups[(left_occurrence.id, pair_constructor)] = ()
-    with pytest.raises(MatchCompileInvariantError, match="exactly match"):
-        compiler_module._validate_compiled_decisions(
-            pair_compiled,
-            pair_ledger,
-            extra_groups,
-        )
-
-    unavailable_root = replace(
-        nested_root,
-        default=nested_leaf,
-        free_occurrences=(
-            nested_binder_compiled.normalized.root.id,
-            nested_assignment.occurrence,
-        ),
-    )
-    with pytest.raises(MatchCompileInvariantError, match="unavailable"):
-        compiler_module._validate_compiled_decisions(
-            replace(nested_binder_compiled, root=unavailable_root),
-            nested_ledger,
-            nested_groups,
-        )
-
-    with pytest.raises(MatchCompileInvariantError, match="normalized source"):
-        compiler_module.validate_compiled_case(
-            pair_compiled,
-            expected_normalized=replace(normalized, site_node_id=normalized.site_node_id + 1),
-        )
-    with pytest.raises(MatchCompileInvariantError, match="type context"):
-        compiler_module.validate_compiled_case(
-            pair_compiled,
-            expected_normalized=replace(normalized, type_table=TypeTable()),
-        )
-    with pytest.raises(MatchCompileInvariantError, match="source context"):
-        compiler_module.validate_compiled_case(
-            pair_compiled,
-            expected_normalized=replace(
-                normalized,
-                case_context=replace(normalized.case_context, module_id=STD_PRELUDE_ID),
-            ),
-        )
 
 
 def test_normalization_uses_checked_pattern_metadata_without_scope_provenance() -> None:

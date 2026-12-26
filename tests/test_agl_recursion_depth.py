@@ -17,14 +17,13 @@ REPL drive.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
 
 import pytest
 
 from agnette.agl.diagnostics import AglError, Diagnostic, format_diagnostic
-from agnette.agl.eval import ir_interpreter
 from agnette.agl.pipeline import PipelineDriver, RunResult
 from agnette.agl.recursion import NestingTooDeepError, frontend_recursion_boundary
 from agnette.agl.repl.meta import MetaContext, dispatch_meta
@@ -133,14 +132,15 @@ program def main() -> unit =
 class TestPythonRecursionErrorBackstop:
     """When Python's (capped) limit is hit before the guard, it is still catchable.
 
-    The cap is lowered so ``run`` cannot raise Python's limit high enough for the
-    guard to be reached, forcing the deep recursion to hit Python's limit first —
-    the pathological case the backstop exists for — at a shallow, fast depth.
+    Python refuses a limit high enough for the guard to be reached, forcing the deep
+    recursion to hit Python's limit first — the pathological case the backstop exists
+    for — at a shallow, fast depth.
     """
 
     @pytest.fixture(autouse=True)
     def _cap_recursion_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(ir_interpreter, "_MAX_PYTHON_RECURSION_LIMIT", 1500)
+        set_limit = sys.setrecursionlimit
+        monkeypatch.setattr(sys, "setrecursionlimit", lambda limit: set_limit(min(limit, 1500)))
 
     def test_backstop_recursion_error_is_catchable(self) -> None:
         result = _run("guarded(depth)", depth=1_000_000, max_call_depth=1_000_000)
@@ -188,22 +188,20 @@ class TestPythonRecursionErrorBackstop:
         assert run[0].ok
         assert capsys.readouterr().out.split() == ["body", "handler"]
 
-    def test_a_pending_termination_survives_a_failing_finally_recursion_error(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        "cleanup",
+        [
+            pytest.param("let _ = sum-to(1000000)", id="uncaught"),
+            pytest.param(
+                "try\n      let _ = sum-to(1000000)\n    catch Abort =>\n      ()", id="reraised"
+            ),
+        ],
+    )
+    def test_a_pending_termination_survives_a_finally_that_recurses_too_deeply(
+        self, cleanup: str
     ) -> None:
-        """Even when building the AgL ``RecursionError`` itself overflows, no catch intercepts.
-
-        Patching the builder is the only deterministic way to overflow at that exact
-        point: real stack depth there varies with the host's frames.
-        """
-
-        def overflow(self: object) -> NoReturn:
-            raise RecursionError
-
-        monkeypatch.setattr(ir_interpreter.IrInterpreter, "_recursion_error", overflow)
         source = (
-            f'{_PRELUDE}try\n  try\n    let _ = ask """x"""\n  finally =>\n'
-            "    let _ = sum-to(1000000)\n"
+            f'{_PRELUDE}try\n  try\n    let _ = ask """x"""\n  finally =>\n    {cleanup}\n'
             "catch _ =>\n  print(1)\n"
         )
         with pytest.raises(AgentCancelled):

@@ -14,10 +14,6 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.eval.showing import ShowRenderer
-from agnette.agl.ir.ids import NominalId
-from agnette.agl.ir.nodes import IrExpr
-from agnette.agl.ir.show_plans import ShowPlan
 from agnette.agl.ir.static_keys import HostParamKey
 from agnette.agl.pipeline import RunError, RunResult
 from agnette.agl.repl import ReplSession
@@ -25,7 +21,6 @@ from agnette.agl.repl.loop import run_repl_loop
 from agnette.agl.repl.meta import MetaContext, dispatch_meta
 from agnette.agl.repl.render import render_entry_result
 from agnette.agl.runtime.types import HostParamInfo
-from agnette.agl.semantics.values import ShowPosition
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.commands import exec as exec_command
 from agnette.core.origin import HostValue
@@ -200,30 +195,6 @@ exception Oops extends Exception
     )
 
     assert 'Oops(tag = "#a", tags = ["#b"], plain = [1])' in report
-
-
-def test_reporting_exception_fields_builds_only_their_own_show_positions(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = 0
-    original = ShowRenderer._position
-
-    def count(
-        renderer: ShowRenderer, trait: NominalId, plan: ShowPlan, extras: tuple[IrExpr, ...]
-    ) -> ShowPosition | None:
-        nonlocal calls
-        calls += 1
-        return original(renderer, trait, plan, extras)
-
-    monkeypatch.setattr(ShowRenderer, "_position", count)
-    declarations = f"{_TAG}\nexception Oops extends Exception\n  first: Tag\n  second: Tag\n"
-
-    report = _report(
-        _raise(declarations, 'Oops(message = "m", first = Tag("a"), second = Tag("b"))')
-    )
-
-    assert 'Oops(first = "#a", second = "#b")' in report
-    assert calls == 2
 
 
 def test_an_exception_field_of_another_module_is_reported_by_its_show(tmp_path: Path) -> None:

@@ -8,32 +8,8 @@ import pytest
 
 from agnette.agl.diagnostics import AglError
 from agnette.agl.repl.session import ReplSession
-from agnette.agl.scope import lookup, sources
-
-
-def _measure(
-    owner: type,
-    methods: tuple[str, ...],
-    weigh: Callable[[tuple[object, ...]], int],
-    run: Callable[[], object],
-    monkeypatch: pytest.MonkeyPatch,
-) -> int:
-    """Sum *weigh* of the positional arguments of every call *run* makes to *owner*'s *methods*."""
-    total = 0
-
-    def counting[**P, R](method: Callable[P, R]) -> Callable[P, R]:
-        def counted(*args: P.args, **kwargs: P.kwargs) -> R:
-            nonlocal total
-            total += weigh(tuple(args))
-            return method(*args, **kwargs)
-
-        return counted
-
-    with monkeypatch.context() as patch:
-        for name in methods:
-            patch.setattr(owner, name, counting(getattr(owner, name)))
-        run()
-    return total
+from agnette.agl.scope import sources
+from tests.agl.loop_steps import assert_linear
 
 
 def _info(session: ReplSession, chain: str) -> None:
@@ -54,24 +30,10 @@ def _session() -> ReplSession:
 @pytest.mark.parametrize("segment", ["a", "zz"])
 @pytest.mark.parametrize("resolve", [_info, _entry])
 def test_unknown_chain_cost_is_linear(
-    segment: str,
-    resolve: Callable[[ReplSession, str], None],
-    monkeypatch: pytest.MonkeyPatch,
+    segment: str, resolve: Callable[[ReplSession, str], None]
 ) -> None:
-    """Every owner lookup, cache hit or miss, and every full-path reading is counted."""
     session = _session()
-
-    def work(length: int) -> int:
-        chain = "::".join([segment] * length)
-        return _measure(
-            lookup._Walk,
-            ("_owners", "_reading"),
-            lambda _args: 1,
-            lambda: resolve(session, chain),
-            monkeypatch,
-        )
-
-    assert work(60) < 3 * work(30)
+    assert_linear(lambda length: resolve(session, "::".join([segment] * length)), 50)
 
 
 @pytest.mark.parametrize("segment", ["a", "zz"])
@@ -80,23 +42,31 @@ def test_unknown_chain_path_reads_are_linear_in_its_length(
 ) -> None:
     """A prefix reaching nothing is not read at every longer length, each read copying the path."""
     session = _session()
-    reads = (
+    segments = 0
+
+    def counting[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+        def counted(*args: P.args, **kwargs: P.kwargs) -> R:
+            nonlocal segments
+            segments += sum(len(arg) for arg in args if isinstance(arg, tuple))
+            return method(*args, **kwargs)
+
+        return counted
+
+    for name in (
         "own_at",
         "contributed_at",
         "routed_at",
         "own_origins",
         "contributed_origins",
         "routed_origins",
-    )
+    ):
+        method = getattr(sources.ModuleSources, name)
+        monkeypatch.setattr(sources.ModuleSources, name, counting(method))
 
     def work(length: int) -> int:
-        chain = "::".join([segment] * length)
-        return _measure(
-            sources.ModuleSources,
-            reads,
-            lambda args: sum(len(arg) for arg in args if isinstance(arg, tuple)),
-            lambda: _entry(session, chain),
-            monkeypatch,
-        )
+        nonlocal segments
+        segments = 0
+        _entry(session, "::".join([segment] * length))
+        return segments
 
     assert work(200) < 3 * work(100)

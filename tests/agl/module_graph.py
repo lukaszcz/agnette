@@ -82,16 +82,8 @@ from agnette.agl.syntax.nodes import (
     Program,
     static_items,
 )
-from agnette.agl.typecheck.checker import _check_module_bodies, _finalize_import_scc
 from agnette.agl.typecheck.env import CheckedModule, TypeEnvironment
-from agnette.agl.typecheck.instances import validate_instances
-from agnette.agl.typecheck.program import (
-    _declaration_spans,
-    _infer_component,
-    _prepare_headers,
-    _reject_module_member_name_clashes,
-    check_program,
-)
+from agnette.agl.typecheck.program import check_program
 from agnette.util.text import normalize_newlines
 from tests._agl_helpers import agl_roots
 
@@ -480,50 +472,29 @@ def check_resolved(
     *,
     seed_env: TypeEnvironment | None = None,
 ) -> CheckedModule:
-    """Type-check an already-built ``ModuleResolution`` through the module test seam.
+    """Type-check an already-built ``ModuleResolution`` as a one-module program.
 
-    For a test that hand-builds (or ``dataclasses.replace``-mutates) a
-    ``ModuleResolution`` directly — because the property under test is a
-    defensive checker guard unreachable from real source, exercises
-    deliberately corrupted resolver output, or needs the intermediate
-    ``ModuleResolution`` object itself (asserting on it before checking, or
-    re-checking it more than once) — there is no source text to hand to
-    :func:`resolve_and_check_entry`. This prepares the environment and checks
-    the module as a one-module import SCC, sharing the program driver's body
-    checker. *seed_env* seeds the
-    environment before checking, mirroring ``resolve_and_check_entry``'s
-    ``seed_env``.
+    For a test that needs the intermediate ``ModuleResolution`` itself:
+    asserting on it before checking, or checking it more than once. *seed_env*
+    seeds the environment before checking, mirroring
+    ``resolve_and_check_entry``'s ``seed_env``.
 
-    ``check_program`` validates declaration collisions
-    (``validate_builtin_declaration_uniqueness`` /
-    ``validate_method_declaration_collisions``) once, over the whole program,
-    outside of any single module's body check — this
-    per-module seam never runs that validation, exactly like production. A
-    test exercising either validator needs a real module graph and belongs
-    behind :func:`resolve_and_check_entry`, not this seam.
+    The program holds no other module, so spelling a declaration in a
+    diagnostic sees none of *resolved*'s imports.
     """
-    env = TypeEnvironment(owner_declarations=resolved.owner_declarations)
-    if seed_env is not None:
-        env.seed_from(seed_env)
-    modules = {ENTRY_ID: resolved}
-    envs = {ENTRY_ID: env}
-    spans = _declaration_spans(modules)
-    _prepare_headers(modules, envs, (ENTRY_ID,), None)
-    _reject_module_member_name_clashes(modules, env.type_table)
-    validate_instances(modules, envs, env.type_table, spans)
-    records = _infer_component(modules, envs, (ENTRY_ID,), (env,), spans)
-    with env.module_spelling():
-        bodies = _check_module_bodies(
-            resolved,
-            env=env,
-            module_id=ENTRY_ID,
-            candidate_records=records,
-            declaration_spans=spans,
-        )
-    implied = {} if seed_env is None else dict(seed_env.implied_constraints)
-    (checked,) = _finalize_import_scc((bodies,), implied)
-    checked.type_env.assert_shared_tables_closed()
-    return checked
+    empty = resolve_program(
+        _single_module_graph(_parse_repl_entry("()")[0], origin_path=None),
+        entry_repl_session_scope=ScopeNode(node_id=-1, parent=None, scope_path=()),
+    )
+    module = dataclasses.replace(
+        empty.modules[ENTRY_ID], resolved=resolved, source=resolved.program
+    )
+    program = dataclasses.replace(
+        empty,
+        modules={ENTRY_ID: module},
+        graph=_single_module_graph(resolved.program, origin_path=resolved.origin_path),
+    )
+    return check_program(program, entry_seed_env=seed_env).modules[ENTRY_ID]
 
 
 def _single_module_graph(program: Program, *, origin_path: Path | None) -> ModuleGraph:

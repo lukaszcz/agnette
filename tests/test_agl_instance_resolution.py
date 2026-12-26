@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from itertools import count
 
 import pytest
 
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
-from agnette.agl.semantics import instances
 from agnette.agl.semantics.evidence import (
     DecodableEv,
     DerivedEv,
@@ -372,9 +370,8 @@ def _head(argument: Type) -> TraitType:
 
 
 @pytest.mark.parametrize("mode", ["exists", "ambiguous", "given", "partial-given", "wrapped"])
-def test_independent_alias_choices_do_not_multiply(
-    mode: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_independent_alias_choices_do_not_multiply(mode: str) -> None:
+    """Trying every combination of the choices would never end."""
     table = TypeTable()
     trait = _trait(table, "Pick")
     first = _named("Name", TextType())
@@ -387,7 +384,7 @@ def test_independent_alias_choices_do_not_multiply(
     pattern: Type = TextType()
     actual: Type = TextType()
     expanded: Type = TextType()
-    for i in range(10):
+    for i in range(40):
         x, y = TypeVarType(f"X{i}"), TypeVarType(f"Y{i}")
         parameters.extend((x.name, y.name))
         pattern = DictType(DictType(tagged(x, y), y), pattern)
@@ -402,18 +399,6 @@ def test_independent_alias_choices_do_not_multiply(
         expanded = DictType(TextType(), expanded)
     instance = _instance(table, trait, pattern, params=tuple(parameters))
     goal = trait.handle((actual,))
-    runs = instances._runs
-    calls = 0
-
-    def counted_runs(
-        chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]
-    ) -> Iterator[tuple[int, list[tuple[Type, Type]]]]:
-        nonlocal calls
-        calls += 1
-        assert calls < 120, "independent matches were combined during search"
-        return runs(chain, aliases)
-
-    monkeypatch.setattr(instances, "_runs", counted_runs)
     if mode == "exists":
         assert matches_goal(goal, table, NO_GIVENS)
         assert head_covers_receiver(instance.head, instance.type_params, actual)
@@ -552,70 +537,28 @@ class TestAliasHeads:
         assert not head_covers_receiver(_head(name), (), IntType())
         assert head_covers_receiver(_head(name), (), _named("Other", name))
 
-    def test_fixed_mismatch_is_rejected_before_alias_run_combinations(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        parameters = tuple(f"T{i}" for i in range(12))
+    def test_fixed_mismatch_is_rejected_before_alias_run_combinations(self) -> None:
+        parameters = tuple(f"T{i}" for i in range(40))
         patterns = tuple(_id(TypeVarType(name)) for name in parameters)
         actuals = tuple(_id(_id(IntType())) for _ in parameters)
         head = TraitType("Tr", (*patterns, _named("Name", IntType())))
         goal = TraitType("Tr", (*actuals, _named("Other", IntType())))
-        runs = instances._runs
-        calls = 0
-
-        def counted_runs(
-            chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]
-        ) -> Iterator[tuple[int, list[tuple[Type, Type]]]]:
-            nonlocal calls
-            calls += 1
-            assert calls < 100
-            return runs(chain, aliases)
-
-        monkeypatch.setattr(instances, "_runs", counted_runs)
         assert match_head(head, parameters, goal) is None
 
-    def test_repeated_variable_mismatch_precedes_distinct_alias_run_choices(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        parameters = tuple(f"T{i}" for i in range(12))
+    def test_repeated_variable_mismatch_precedes_distinct_alias_run_choices(self) -> None:
+        parameters = tuple(f"T{i}" for i in range(40))
         patterns = tuple(_id(TypeVarType(name)) for name in parameters)
         actuals = tuple(_id(_id(IntType())) for _ in parameters)
         head = TraitType("Tr", (*patterns, TypeVarType(parameters[0])))
         goal = TraitType("Tr", (*actuals, TextType()))
-        runs = instances._runs
-        calls = 0
-
-        def counted_runs(
-            chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]
-        ) -> Iterator[tuple[int, list[tuple[Type, Type]]]]:
-            nonlocal calls
-            calls += 1
-            assert calls < 200
-            return runs(chain, aliases)
-
-        monkeypatch.setattr(instances, "_runs", counted_runs)
         assert match_head(head, parameters, goal) is None
 
-    def test_shared_repeated_variables_are_matched_once(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_shared_repeated_variables_are_matched_once(self) -> None:
         pattern: Type = _id(A)
         actual: Type = _id(IntType())
-        for _ in range(12):
+        for _ in range(40):
             pattern = DictType(pattern, pattern)
             actual = DictType(actual, actual)
-        runs = instances._runs
-        calls = 0
-
-        def counted_runs(
-            chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]
-        ) -> Iterator[tuple[int, list[tuple[Type, Type]]]]:
-            nonlocal calls
-            calls += 1
-            assert calls < 100
-            return runs(chain, aliases)
-
-        monkeypatch.setattr(instances, "_runs", counted_runs)
         assert match_head(_head(pattern), ("A",), _head(actual)) == {"A": IntType()}
 
     def test_fixed_precheck_preserves_expansion_and_alias_argument_bindings(self) -> None:

@@ -4277,14 +4277,42 @@ class TestLarkErrorMapping:
 
         assert "; expected" not in str(exc_info.value)
 
-    def test_every_terminal_has_a_display_name(self) -> None:
-        """The expected list names any terminal the parser can accept."""
-        from agnette.agl.parser import errors, parser
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "record R ",
+            "record R[",
+            "builtin ",
+            "trait T[A] ",
+            "instance S[int] ",
+            "infixl <+> ",
+            "infixr <<< at prio <+> ",
+            "import lib ",
+            "import lib::{ ",
+            "scope S\n  let x = 1\nend S\n",
+            "let x = fn(x) ",
+            "f(1, ",
+            "{1: 2 ",
+            "if true => 1 ",
+            "case x ",
+            "try 1 ",
+            "for x ",
+            "for x in 1 ",
+            "for x in 1 to 2 ",
+            "do ",
+            "do 1 ",
+            "def f() =\n  1\n  ",
+            "raise Abort(message = ",
+        ],
+    )
+    def test_a_construct_broken_off_by_a_stray_closer_is_reported_at_the_closer(
+        self, source: str
+    ) -> None:
+        with pytest.raises(AglSyntaxError) as exc_info:
+            parse_program(source + "]")
 
-        states = parser._PARSER.parser.parser._parse_table.states
-        terminals = {name for actions in states.values() for name in actions if name.isupper()}
-
-        assert terminals <= errors._TERMINAL_DISPLAY.keys()
+        span = exc_info.value.span
+        assert (span.start_offset, span.end_offset) == (len(source), len(source) + 1)
 
     @pytest.mark.parametrize(
         "source",

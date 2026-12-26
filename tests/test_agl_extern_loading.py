@@ -15,11 +15,12 @@ import os
 import py_compile
 import sys
 import time
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from agnette.agl import artifact_storage
 from agnette.agl.modules.errors import MissingExternCompanion
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.roots import RootSet
@@ -29,11 +30,12 @@ from agnette.agl.runtime.externs import (
     ExternImportError,
     ExternRegistry,
     ExternResolutionError,
-    _CompanionBytecodeLoader,
 )
 from agnette.core import fs
 from tests._agl_helpers import agl_roots, file_program, prepare_inline_code
+from tests._compiler_cache_helpers import exec_output, exec_with_cache
 from tests.agl.ir_harness import age_file, run_inline_ir, write_companion_file, write_module_file
+from tests.agl.isolated_runner import run_callable
 from tests.agl.module_graph import load_graph
 
 
@@ -457,6 +459,17 @@ def _edit_keeping_the_stamp(py_path: Path) -> None:
     assert fs.identity_stamp(py_path) == stamp_before
 
 
+def _exec_under_another_python_version(workdir: Path) -> None:
+    setattr(sys, "version", f"{sys.version} (another)")
+    exec_with_cache(workdir, "main.agl")
+
+
+def _set_optimize_level(monkeypatch: pytest.MonkeyPatch, level: int) -> None:
+    """Make this process look started with *level* ``-O`` options."""
+    flags = {name: getattr(sys.flags, name) for name in dir(sys.flags) if name[0] != "_"}
+    monkeypatch.setattr(sys, "flags", SimpleNamespace(**{**flags, "optimize": level}))
+
+
 class TestCompanionBytecodeCache:
     def test_companion_changed_after_cache_read_is_compiled_from_current_source(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -583,22 +596,20 @@ class TestCompanionBytecodeCache:
         registry.load_companion(mid, py_path)
         assert registry.resolve(mid, "f")(1) == 2
 
-    def test_entry_written_under_a_different_compiler_digest_is_a_miss(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_bytecode_cached_under_one_python_version_is_not_served_under_another(
+        self, tmp_path: Path
     ) -> None:
-        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-        py_path = tmp_path / "mod.py"
+        (tmp_path / "main.agl").write_text(
+            "extern def f(x: int) -> int\nprogram def main() -> unit = print(f(1))\n"
+        )
+        py_path = tmp_path / "main.py"
         py_path.write_text("def f(x):\n    return x + 1\n")
         age_file(py_path)
-        mid = ModuleId.from_path("lib/mod")
-        ExternRegistry().load_companion(mid, py_path)
+        assert exec_output(tmp_path, "main.agl") == "2\n"
         _edit_keeping_the_stamp(py_path)
+        assert exec_output(tmp_path, "main.agl") == "2\n"
 
-        monkeypatch.setattr(artifact_storage, "_COMPILER_DIGEST", b"\x00" * 32)
-
-        registry = ExternRegistry()
-        registry.load_companion(mid, py_path)
-        assert registry.resolve(mid, "f")(1) == 10
+        assert run_callable(_exec_under_another_python_version, tmp_path).stdout == "10\n"
 
     def test_bytecode_cached_at_one_optimize_level_is_not_served_at_another(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -610,11 +621,11 @@ class TestCompanionBytecodeCache:
         age_file(py_path)
         mid = ModuleId.from_path("lib/mod")
 
-        monkeypatch.setattr(externs, "_optimize_level", lambda: 0)
+        _set_optimize_level(monkeypatch, 0)
         ExternRegistry().load_companion(mid, py_path)
         _edit_keeping_the_stamp(py_path)
 
-        monkeypatch.setattr(externs, "_optimize_level", lambda: 2)
+        _set_optimize_level(monkeypatch, 2)
         registry = ExternRegistry()
         registry.load_companion(mid, py_path)
 
@@ -681,14 +692,15 @@ class TestCompanionBytecodeCache:
         age_file(py_path)
         mid = ModuleId.from_path("lib/mod")
 
-        original_get_data = _CompanionBytecodeLoader.get_data
+        original_get_data = SourceFileLoader.get_data
 
-        def _mutate_before_read(loader: _CompanionBytecodeLoader, path: str) -> bytes:
-            py_path.write_text("def f(x):\n    return x + 999\n")
-            age_file(py_path)
+        def _mutate_before_read(loader: SourceFileLoader, path: str) -> bytes:
+            if path == str(py_path):
+                py_path.write_text("def f(x):\n    return x + 999\n")
+                age_file(py_path)
             return original_get_data(loader, path)
 
-        monkeypatch.setattr(_CompanionBytecodeLoader, "get_data", _mutate_before_read)
+        monkeypatch.setattr(SourceFileLoader, "get_data", _mutate_before_read)
 
         registry = ExternRegistry()
         registry.load_companion(mid, py_path)
@@ -711,14 +723,15 @@ class TestCompanionBytecodeCache:
         age_file(py_path)
         mid = ModuleId.from_path("lib/mod")
 
-        original_get_data = _CompanionBytecodeLoader.get_data
+        original_get_data = SourceFileLoader.get_data
 
-        def _vanish_after_read(loader: _CompanionBytecodeLoader, path: str) -> bytes:
+        def _vanish_after_read(loader: SourceFileLoader, path: str) -> bytes:
             data = original_get_data(loader, path)
-            py_path.unlink()
+            if path == str(py_path):
+                py_path.unlink()
             return data
 
-        monkeypatch.setattr(_CompanionBytecodeLoader, "get_data", _vanish_after_read)
+        monkeypatch.setattr(SourceFileLoader, "get_data", _vanish_after_read)
 
         registry = ExternRegistry()
         registry.load_companion(mid, py_path)

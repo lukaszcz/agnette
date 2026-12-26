@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import pytest
 
 from agnette.agl import artifact_serialization
-from agnette.agl.ir import cast_plans, type_terms
+from agnette.agl.ir import type_terms
 from agnette.agl.ir.cast_plans import CastAction, CastPlan, cast_plan, is_decodable
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.type_terms import (
@@ -23,6 +23,7 @@ from agnette.agl.ir.type_terms import (
     shape_nominals,
 )
 from agnette.agl.modules.ids import ENTRY_ID
+from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import (
     TypeDef,
@@ -30,6 +31,7 @@ from agnette.agl.semantics.type_table import (
     cast_classification,
 )
 from agnette.agl.semantics.types import BottomType, CastKind, Type, UnitType
+from tests._agl_helpers import run_inline_code
 from tests.agl.ir_harness import _checked_program
 
 _DECLARATIONS = """
@@ -232,26 +234,24 @@ def test_json_cast_checks_shared_type_terms_once(
     assert visits < 100
 
 
-def test_json_cast_checks_shared_nominal_properties_once(
-    matrix: _Matrix, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    term = matrix.term("int")
-    pair = matrix.nominal("Pair[int, int]")
-    for _ in range(12):
-        term = NominalTerm(pair, (term, term))
-    visits = 0
-    original = cast_plans._nominal_has
+def test_rejecting_a_json_cast_of_a_type_repeating_its_arguments_completes() -> None:
+    """The deepest alias expands to 2**60 arguments: checking each one would never end."""
+    depth = 60
+    aliases = "\n".join(
+        f"type A{i} = Pair[A{i - 1}, A{i - 1}]" if i else "type A0 = int" for i in range(depth + 1)
+    )
+    source = f"""\
+record Pair[A, B]
+  left: A
+  right: B
+{aliases}
+def encoded(x: Pair[A{depth}, (int) -> int]) -> json = x as json
+"""
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    result = run_inline_code(runtime, source, check_only=True)
 
-    def counted(*args: object, **kwargs: object) -> bool:
-        nonlocal visits
-        visits += 1
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(cast_plans, "_nominal_has", counted)
-    builder = matrix.builder()
-    builder.term(matrix.types["Pair[int, int]"])
-    assert cast_plan(term, matrix.term("json"), builder.world).action is CastAction.ENCODE
-    assert visits < 100
+    assert not result.ok
+    assert [diagnostic.line for diagnostic in result.diagnostics] == [source.count("\n")]
 
 
 def test_shared_dictionary_key_is_encodable_and_decodable(matrix: _Matrix) -> None:

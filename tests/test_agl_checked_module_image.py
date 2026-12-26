@@ -1,14 +1,12 @@
-"""Tests for ``CheckedModuleImage``: image/rehydrate parity and journal scope.
+"""Tests for ``CheckedModuleImage``: what it carries, and its round trip through the disk cache.
 
 Builds one multi-module program (generics, aliases, an enum with a method, a
 scoped record and function, extern declarations (one type-directed), a self-method, a
 parameter with its own ``Parse``, a
 cross-module candidate-function dependency, and a static ``let``/``var`` pair with
-an unannotated ``let``), compiles it once, then checks that turning each
-non-entry module into a ``CheckedModuleImage``
-and rehydrating it onto a freshly prepared environment reproduces every query
-answer the original module gives -- and that a program reassembled from
-rehydrated modules lowers to the identical ``ExecutableProgram``.
+an unannotated ``let``) and takes the image of each non-entry module. That programs
+use a library restored from its image as one compiled from source is tested in
+``test_agl_cached_library_use.py``.
 """
 
 from __future__ import annotations
@@ -20,20 +18,9 @@ import pytest
 
 from agnette.agl import artifact_serialization
 from agnette.agl.artifact_cache import clear_retained_artifacts
-from agnette.agl.lower.program import lower_program
-from agnette.agl.matchcompile import compile_program_matches
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
 from agnette.agl.semantics.types import Type
-from agnette.agl.syntax.nodes import (
-    LetDecl,
-    VarDecl,
-    static_binding_node_id,
-    static_function_items,
-    static_items,
-    static_type_items,
-)
-from agnette.agl.typecheck import env as env_module
 from agnette.agl.typecheck.env import (
     ArgumentBindings,
     CheckedModule,
@@ -44,7 +31,7 @@ from agnette.agl.typecheck.env import (
     TypeEnvironment,
 )
 from agnette.agl.typecheck.function_inference import FunctionSignatureRecord
-from agnette.agl.typecheck.program import CheckedProgram, _prepare_program, check_program
+from agnette.agl.typecheck.program import CheckedProgram, check_program
 from tests.agl.ir_harness import (
     make_file_graph_from_files,
     write_companion_file,
@@ -260,24 +247,6 @@ def compiled(tmp_path_factory: pytest.TempPathFactory) -> _Compiled:
     return _Compiled(resolved=resolved, checked=checked)
 
 
-@pytest.fixture(scope="module")
-def rehydrated(compiled: _Compiled) -> dict[ModuleId, CheckedModule]:
-    """Rehydrate every non-entry module onto a second, freshly prepared pass.
-
-    ``_prepare_program`` is called with no cached modules, so every returned
-    environment is exactly what a cache-free compilation would have prepared
-    -- the seam :meth:`CheckedModuleImage.rehydrate` is meant to be used from.
-    """
-    prepared = _prepare_program(compiled.resolved)
-    result: dict[ModuleId, CheckedModule] = {}
-    for mid, rmod in compiled.resolved.modules.items():
-        if mid == compiled.resolved.entry_id:
-            continue
-        image = compiled.checked.modules[mid].image()
-        result[mid] = image.rehydrate(rmod, prepared.module_envs[mid])
-    return result
-
-
 _FIXTURE_LIB_IDS = {ModuleId.from_path(name) for name in _MODULES if name != "entry"}
 
 
@@ -290,133 +259,6 @@ def _non_entry_module_ids(compiled: _Compiled) -> list[ModuleId]:
     decoupled from unrelated stdlib content.
     """
     return [mid for mid in compiled.resolved.modules if mid in _FIXTURE_LIB_IDS]
-
-
-def _opaque_names(module: CheckedModule, mid: ModuleId) -> set[str]:
-    """Names of the module's declarations its table reports as opaque."""
-    table = module.type_env.type_table
-    opaque = table.opaque_declaration_ids()
-    return {
-        typedef.name
-        for typedef in table.entries()
-        if typedef.module_id == mid and typedef.decl_node_id in opaque
-    }
-
-
-class TestRehydrationParity:
-    """Every declaration query a rehydrated module answers matches the original."""
-
-    def test_function_signature_queries_match(
-        self, compiled: _Compiled, rehydrated: dict[ModuleId, CheckedModule]
-    ) -> None:
-        for mid in _non_entry_module_ids(compiled):
-            rehydrated_module = rehydrated[mid]
-            cm = compiled.checked.modules[mid]
-            for item in static_function_items(cm.resolved.program.body.items):
-                assert rehydrated_module.type_env.get_function_signature_by_node_id(
-                    item.node_id
-                ) == cm.type_env.get_function_signature_by_node_id(item.node_id)
-                for param in item.params:
-                    assert rehydrated_module.type_env.get_binding_type(
-                        param.node_id
-                    ) == cm.type_env.get_binding_type(param.node_id)
-
-    def test_warning_signature_facts_survive_rehydration(
-        self, compiled: _Compiled, rehydrated: dict[ModuleId, CheckedModule]
-    ) -> None:
-        mid = ModuleId.from_path("lib_methods")
-        exempt = frozenset({"unquoted-exec-hole"})
-        for module in (compiled.checked.modules[mid], rehydrated[mid]):
-            signatures = {
-                item.name: module.type_env.function_signature_of(item.node_id)
-                for item in static_function_items(module.resolved.program.body.items)
-            }
-            assert {name: signature.exempts for name, signature in signatures.items()} == {
-                "sum": frozenset(),
-                "sum-of-origin": frozenset(),
-                "vetted": exempt,
-                "label": exempt,
-                "quoted": frozenset(),
-            }
-            assert {name for name, signature in signatures.items() if signature.shell_quoted} == {
-                "quoted"
-            }
-
-    def test_opaque_flag_survives_rehydration(
-        self, compiled: _Compiled, rehydrated: dict[ModuleId, CheckedModule]
-    ) -> None:
-        mid = ModuleId.from_path("lib_opaque")
-        for module in (compiled.checked.modules[mid], rehydrated[mid]):
-            assert _opaque_names(module, mid) == {"Handle", "Token"}
-
-    def test_declared_type_template_queries_match(
-        self, compiled: _Compiled, rehydrated: dict[ModuleId, CheckedModule]
-    ) -> None:
-        for mid in _non_entry_module_ids(compiled):
-            rehydrated_module = rehydrated[mid]
-            cm = compiled.checked.modules[mid]
-            for item in static_type_items(cm.resolved.program.body.items):
-                scope_path = tuple(segment.name for segment in item.scope_path)
-                assert rehydrated_module.type_env.declared_type_template(
-                    mid, item.name, scope_path=scope_path
-                ) == cm.type_env.declared_type_template(mid, item.name, scope_path=scope_path)
-
-    def test_static_let_and_var_binding_types_match(
-        self, compiled: _Compiled, rehydrated: dict[ModuleId, CheckedModule]
-    ) -> None:
-        for mid in _non_entry_module_ids(compiled):
-            rehydrated_module = rehydrated[mid]
-            cm = compiled.checked.modules[mid]
-            for item in static_items(cm.resolved.program.body.items):
-                if not isinstance(item, (LetDecl, VarDecl)):
-                    continue
-                node_id = static_binding_node_id(item)
-                assert rehydrated_module.type_env.get_binding_type(
-                    node_id
-                ) == cm.type_env.get_binding_type(node_id)
-
-    def test_enum_and_generic_whole_environment_queries_match(
-        self, compiled: _Compiled, rehydrated: dict[ModuleId, CheckedModule]
-    ) -> None:
-        for mid in _non_entry_module_ids(compiled):
-            rehydrated_module = rehydrated[mid]
-            cm = compiled.checked.modules[mid]
-            assert rehydrated_module.type_env.all_generic_types() == cm.type_env.all_generic_types()
-
-    def test_rehydrated_module_reproduces_its_image(
-        self, compiled: _Compiled, rehydrated: dict[ModuleId, CheckedModule]
-    ) -> None:
-        """A rehydrated module's own image equals the original.
-
-        A further ``image()`` call on the rehydrated module -- covering every
-        field, including ``interface`` -- reproduces the image it was built
-        from.
-        """
-        for mid in _non_entry_module_ids(compiled):
-            rehydrated_module = rehydrated[mid]
-            cm = compiled.checked.modules[mid]
-            assert rehydrated_module.image() == cm.image()
-
-
-class TestRehydratedProgramLowering:
-    def test_program_assembled_from_rehydrated_modules_lowers_identically(
-        self, compiled: _Compiled, rehydrated: dict[ModuleId, CheckedModule]
-    ) -> None:
-        """Lowering is deterministic over its checked input, and every field on
-        the reassembled program besides ``modules`` is untouched, so comparing
-        the linked ``ExecutableProgram``s with plain dataclass ``==`` is exact:
-        node ids, ``NominalId`` values, and every table are drawn from the same
-        underlying ``resolved`` AST objects on both sides (rehydration keeps
-        ``resolved`` identical), so no identity-sensitive field can differ.
-        """
-        original_executable = lower_program(compile_program_matches(compiled.checked).compiled)
-
-        reassembled_modules = dict(compiled.checked.modules)
-        reassembled_modules.update(rehydrated)
-        reassembled = dataclasses.replace(compiled.checked, modules=reassembled_modules)
-        rehydrated_executable = lower_program(compile_program_matches(reassembled).compiled)
-
-        assert rehydrated_executable == original_executable
 
 
 class TestImageArtifactSerialization:
@@ -503,8 +345,7 @@ class TestImageFieldsAreNonVacuous:
         """No ``CheckedModuleImage`` field is vacuous across the whole fixture.
 
         Drops a field silently (a missing keyword in ``CheckedModule.image``)
-        would otherwise pass every other test here, since a rehydrated
-        module's non-env fields are the same objects the image carried.
+        would otherwise pass every other test here.
         Iterating ``dataclasses.fields`` picks up a newly added field for
         free; the failure names the vacuous one.
         """
@@ -512,24 +353,6 @@ class TestImageFieldsAreNonVacuous:
         for image_field in dataclasses.fields(CheckedModuleImage):
             assert any(not _is_vacuous(getattr(image, image_field.name)) for image in images), (
                 image_field.name
-            )
-
-
-class TestRecordsPickleByName:
-    """Every record this module persists restores through its field names."""
-
-    def test_every_record_declares_its_fields_as_match_args(self) -> None:
-        """``__match_args__`` is the state both pickling and ``image`` read.
-
-        A record whose fields it does not name -- one declared ``kw_only``,
-        or with an ``init=False`` field -- would silently lose that field on
-        a round trip.
-        """
-        records = _env_records()
-        assert CheckedModuleImage in records
-        for record in records:
-            assert record.__match_args__ == tuple(f.name for f in dataclasses.fields(record)), (
-                record.__name__
             )
 
 
@@ -545,17 +368,6 @@ class TestImageMirrorsItsModule:
             "type_env",
             "source_text",
         }
-
-
-def _env_records() -> list[type[object]]:
-    """Every frozen data record ``typecheck.env`` declares."""
-    return [
-        value
-        for value in vars(env_module).values()
-        if isinstance(value, type)
-        and issubclass(value, env_module._Record)
-        and dataclasses.is_dataclass(value)
-    ]
 
 
 def _published_surface(

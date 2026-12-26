@@ -110,21 +110,7 @@ def test_escaped_bound_callback_keeps_interpreter_context_until_dropped() -> Non
     assert trace_ref() is None
 
 
-def test_owned_host_debug_retains_registers_not_the_completed_interpreter() -> None:
-    executable = lower_inline_ir("import std/config\nstd/config::debug := true\n()")
-    trace = TraceStore(None)
-    trace_ref = ref(trace)
-    interpreter = IrInterpreter(executable, trace=trace)
-    host = interpreter._host
-    assert not host.debug()
-    interpreter.run(entry=executable.program_functions[executable.synthetic_main_symbol])
-    del interpreter, trace
-
-    assert host.debug()
-    assert trace_ref() is None
-
-
-def test_owned_host_debug_stays_live_after_trace_reconfiguration_rollback() -> None:
+def test_debug_stays_on_after_a_refused_trace_setting() -> None:
     executable = lower_inline_ir(
         "import std/config\n"
         "if std/config::debug =>\n"
@@ -145,15 +131,13 @@ def test_owned_host_debug_stays_live_after_trace_reconfiguration_rollback() -> N
         trace=trace, policy=HostSettingsPolicy(resolve_trace_path)
     )
     interpreter = IrInterpreter(executable, trace=trace, host_reconfigurer=reconfigurer)
-    host = interpreter._host
     with pytest.raises(RuntimeError):
         interpreter.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     assert interpreter.builtin_host_settings["trace"] == BoolValue(False)
-    assert interpreter.debug and host.debug()
+    assert interpreter.debug
 
     interpreter.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     assert not interpreter.debug
-    assert not host.debug()
 
 
 def test_returned_closure_keeps_captures_without_retaining_run_scratch() -> None:

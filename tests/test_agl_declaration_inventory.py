@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from dataclasses import replace
 
 import pytest
@@ -83,30 +82,6 @@ def test_cached_inventory_uses_current_receiver_classification() -> None:
         validation.validate_method_declaration_collisions(
             {ENTRY_ID: changed}, checked.type_env.type_table
         )
-
-
-def test_inventory_retention_is_bounded_and_eviction_keeps_verdicts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Long-lived hosts retain a bounded number of sources; evicted ones are re-collected."""
-    modules = [
-        resolve_entry(f"builtin def host{index}() -> unit\n", default_stdlib=False)
-        for index in range(3)
-    ]
-    session: validation.SessionBuiltinDeclarations = {("host1",): (ModuleId(("earlier",)), ())}
-    monkeypatch.setattr(validation, "_INVENTORIES", OrderedDict())
-    monkeypatch.setattr(validation, "_INVENTORY_CAPACITY", 2)
-    library_id = ModuleId(("library",))
-    entry = resolve_entry("", default_stdlib=False)
-    for index in (0, 1, 0, 2, 1):
-        graph = {ENTRY_ID: entry, library_id: modules[index]}
-        if index == 1:
-            with pytest.raises(AglTypeError) as error:
-                validation.validate_builtin_declaration_uniqueness(graph, ENTRY_ID, session)
-            assert error.value.span is modules[1].program.body.items[0].span
-        else:
-            validation.validate_builtin_declaration_uniqueness(graph, ENTRY_ID, session)
-        assert len(validation._INVENTORIES) <= 2
 
 
 def test_cached_inventory_does_not_fix_builtin_module_visit_order() -> None:

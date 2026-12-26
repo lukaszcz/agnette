@@ -248,9 +248,9 @@ def compiler_gc_policy(
     """Keep compiler state for the whole session and its heap out of cyclic collection.
 
     A worker preloads the standard library. Parsed modules, retained artifacts and the REPL
-    bootstrap image then persist across its tests and are discarded only when the session
-    ends, so a test that needs a cold compilation, or that mutates compiled state, clears
-    them itself (``clear_retained_artifacts``). The heap built so far is frozen, so
+    bootstrap image then persist across its tests (the first two are discarded when the
+    session ends), so a test that needs a cold compilation, or that mutates compiled state,
+    clears them itself (``clear_retained_artifacts``). The heap built so far is frozen, so
     compiler-heavy tests do not rescan it; a serial session unfreezes it at its end, and the
     GC thresholds are restored either way.
     """
@@ -263,11 +263,9 @@ def compiler_gc_policy(
     finally:
         from agnette.agl.artifact_cache import clear_retained_artifacts
         from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
-        from agnette.agl.repl import session as repl_session_module
 
         clear_retained_artifacts()
         clear_parsed_module_cache()
-        repl_session_module._bootstrap_cache.clear()
         # Workers exit after this session; keep metadata frozen through shutdown.
         # In-process pytest callers must regain ordinary process GC behavior.
         if not hasattr(pytestconfig, "workerinput"):

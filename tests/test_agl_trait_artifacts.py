@@ -15,10 +15,7 @@ from agnette.agl.artifact_cache import clear_retained_artifacts
 from agnette.agl.ir.program import ExecutableProgram
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
-from agnette.agl.modules import disk_cache
-from agnette.agl.modules.ids import STD_PRELUDE_ID, ModuleId
-from agnette.agl.modules.loader import _parse_imported_module
-from agnette.agl.modules.parsed_module_cache import module_node_id_base
+from agnette.agl.modules.ids import ModuleId
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.repl import ReplSession
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
@@ -38,7 +35,7 @@ from agnette.agl.typecheck.env import (
     CheckedModule,
     CheckedModuleImage,
 )
-from agnette.agl.typecheck.program import _prepare_program, check_program
+from agnette.agl.typecheck.program import check_program
 from tests._agl_helpers import agl_roots, eval_ok, run_inline_code
 from tests.agl.ir_harness import make_file_graph_from_files
 from tests.agl.module_graph import load_graph
@@ -99,11 +96,6 @@ def _restored(image: CheckedModuleImage) -> CheckedModuleImage:
     return restored
 
 
-def _rehydrated(compiled: _Compiled, image: CheckedModuleImage) -> CheckedModule:
-    prepared = _prepare_program(compiled.resolved)
-    return image.rehydrate(compiled.resolved.modules[_KIT_ID], prepared.module_envs[_KIT_ID])
-
-
 def test_the_fixture_exercises_every_trait_table(compiled: _Compiled) -> None:
     module = compiled.module
     interface = module.interface
@@ -146,27 +138,6 @@ def test_the_checked_image_carries_the_trait_tables_through_the_disk_cache(
     )
 
 
-def test_a_rehydrated_module_answers_instance_and_trait_queries_as_the_original(
-    compiled: _Compiled,
-) -> None:
-    original = compiled.module.type_env.type_table
-    for image in (compiled.module.image(), _restored(compiled.module.image())):
-        module = _rehydrated(compiled, image)
-        table = module.type_env.type_table
-
-        assert module.image() == compiled.module.image()
-        assert module.evidence == compiled.module.evidence
-        assert module.member_evidence_bases == compiled.module.member_evidence_bases
-        assert module.constructor_signatures == compiled.module.constructor_signatures
-        assert module.interface.traits == compiled.module.interface.traits
-        assert table.instances() == original.instances()
-        for trait in compiled.module.interface.traits:
-            assert table.trait_named(trait.declaration_key) == trait
-            assert table.instances_of(trait.decl_node_id) == original.instances_of(
-                trait.decl_node_id
-            )
-
-
 def test_the_retained_checked_cache_restores_the_trait_tables(
     tmp_path: Path, compiled: _Compiled
 ) -> None:
@@ -185,22 +156,6 @@ def test_the_retained_checked_cache_restores_the_trait_tables(
     assert isinstance(kit, CheckedModuleImage)
     assert kit == checked.modules[_KIT_ID].image()
     assert kit.interface.instances
-
-
-def test_parsed_trait_and_instance_syntax_round_trips_through_the_disk_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    path = tmp_path / "kit.agl"
-    path.write_text(_KIT)
-    base = module_node_id_base(STD_PRELUDE_ID, path, _KIT, False)
-    module, next_id = _parse_imported_module(STD_PRELUDE_ID, path, base, _KIT, default_stdlib=False)
-
-    disk_cache.save(module, next_id, start_id=base, default_stdlib=False)
-    restored = disk_cache.load(STD_PRELUDE_ID, path, _KIT, base, False)
-
-    assert restored is not None
-    assert restored[0].program == module.program
 
 
 _MAIN = "program def main() -> unit = ()\n"

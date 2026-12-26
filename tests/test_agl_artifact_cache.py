@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import os
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -13,13 +14,12 @@ from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
 from agnette.agl.matchcompile.diagnostics import NonExhaustiveIssue, render_witness
 from agnette.agl.modules.ids import ModuleId
-from agnette.agl.modules.loader import ModuleGraph, build_repl_graph, parse_entry_module
+from agnette.agl.modules.loader import ModuleGraph
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.types import TypeVarType
-from agnette.agl.syntax.nodes import static_function_items, static_type_items
 from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
@@ -27,8 +27,8 @@ from agnette.agl.typecheck.env import (
     EnvironmentFacts,
     TypeEnvironment,
 )
-from agnette.agl.typecheck.program import _prepare_program, _PreparedProgram, check_program
-from tests._agl_helpers import agl_roots, all_node_ids, prepare_inline_code, run_inline_code
+from agnette.agl.typecheck.program import check_program
+from tests._agl_helpers import agl_roots, run_inline_code
 from tests.agl.ir_harness import (
     make_file_graph_from_files,
     make_inline_graph_from_files,
@@ -177,50 +177,6 @@ def test_imported_exec_inference_follows_the_current_builtin_override(
         result = run_inline_code(runtime, source, roots=roots)
         assert result.ok, result.diagnostics
         assert capsys.readouterr().out == "hello\n"
-
-
-def test_rehydrated_checked_modules_execute_their_matches_correctly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    (tmp_path / "lib.agl").write_text(
-        "enum Choice\n"
-        "  | First\n"
-        "  | Second\n"
-        "def choose(value: Choice) -> int =\n"
-        "  case value of\n"
-        "    | First => 10\n"
-        "    | Second => 20\n"
-    )
-    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    roots = agl_roots(tmp_path)
-    source = "import lib::*\nprint(choose(First))\nprint(choose(Second))\n"
-    prepared = prepare_inline_code(source, roots=roots)
-    original = runtime.discover_programs(prepared)
-    assert original.compiled is not None
-    assert runtime.run_prepared(
-        prepared, compiled=original.compiled, select_default_program=True
-    ).ok
-    assert capsys.readouterr().out == "10\n20\n"
-
-    # Evict only the checked and lowered stores, as their bounds can: checked bodies are
-    # rehydrated from disk while match sites stay retained, and lowering runs afresh.
-    artifact_cache._CHECKED.clear()
-    artifact_cache._LOWERED.clear()
-    load_artifact = artifact_serialization.load
-
-    def without_persisted_ir(key: bytes, kind: str, anchors: tuple[object, ...] = ()) -> object:
-        return None if kind == "ir" else load_artifact(key, kind, anchors)
-
-    monkeypatch.setattr(artifact_serialization, "load", without_persisted_ir)
-    prepared = prepare_inline_code(source, roots=roots)
-    restored = runtime.discover_programs(prepared)
-    assert restored.compiled is not None
-    assert ModuleId.from_path("lib") in restored.compiled.reused_modules
-    assert runtime.run_prepared(
-        prepared, compiled=restored.compiled, select_default_program=True
-    ).ok
-    assert capsys.readouterr().out == "10\n20\n"
 
 
 def _library_witnesses(root: Path, library: str) -> list[str]:
@@ -671,233 +627,38 @@ def test_a_params_flip_invalidates_a_warm_checked_module_cache(tmp_path: Path) -
     _round_trip("@param let value: int = 1\n")
 
 
-def _persisted_checked_entry_size(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str, imports: tuple[str, ...]
-) -> int:
-    """Compile a library importing *imports* stdlib modules and size its ``checked`` entry."""
-    root = tmp_path / scenario / "root"
-    root.mkdir(parents=True)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / scenario / "cache"))
-    library_source = "".join(f"import std/{name}::*\n" for name in imports) + (
-        'def greet() -> text = "hi"\n'
-    )
-    write_module_file(root, "library", library_source)
-    clear_parsed_module_cache()
-    artifact_cache.clear_retained_artifacts()
-    parsed = parse_entry_module("import library::*\ngreet()", entry_path=None, inline_code=True)
-    graph, _next_id, _new_modules = build_repl_graph(
-        parsed.program,
-        parsed.next_id,
-        path=None,
-        cached={},
-        roots=agl_roots(root, include_stdlib=True),
-        default_stdlib=False,
-        source_text="import library::*\ngreet()",
-    )
-    resolved = resolve_program(graph)
-    check_program(resolved)
-    library_id = next(mid for mid in graph.modules if mid.path_str() == "library")
-    retainable = artifact_cache.retained_module_sources(graph)
-    key = artifact_cache._disk_key(retainable[library_id])
-    path, _identity = artifact_storage.artifact_entry(key, "checked")
-    return path.stat().st_size
+def test_the_size_of_a_cached_library_does_not_grow_with_its_imports(tmp_path: Path) -> None:
+    """Its files hold what it declares, not every declaration it can see."""
+    names = "text array dict math option pair either result time random json toml".split()
+    imports = {"one": names[:1], "twelve": names}
+    for name, modules in imports.items():
+        (tmp_path / f"{name}.agl").write_text(
+            "".join(f"import std/{module}\n" for module in modules) + 'def greet() -> text = "hi"\n'
+        )
+    roots = agl_roots(tmp_path)
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
 
+    def added(source: str) -> dict[str, int]:
+        """Run *source*; return the size of each kind of file it adds to the session's cache."""
+        cache = Path(os.environ["XDG_CACHE_HOME"])
+        before = {path for path in cache.rglob("*") if path.is_file()}
+        result = run_inline_code(runtime, source, roots=roots)
+        assert result.ok, result.diagnostics
+        artifact_storage.finish_prune()
+        sizes: Counter[str] = Counter()
+        for path in cache.rglob("*"):
+            if path.is_file() and path not in before:
+                sizes[path.suffix] += path.stat().st_size
+        return sizes
 
-def test_a_persisted_checked_entry_stays_small_regardless_of_import_count(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The disk artifact holds only a module's own facts, not the program's type environment.
+    # The standard library's own files are not counted below.
+    added("".join(f"import std/{name}\n" for name in names) + "()")
+    one, twelve = (added(f"import {name}\nprint({name}::greet())") for name in imports)
 
-    Before rehydration, a persisted ``checked`` entry embedded a copy of the
-    whole-program type environment, so its size scaled with everything the
-    module could see -- not with what it declares. ``assert one < budget`` is
-    the assertion with real teeth: importing even one stdlib module used to
-    pull that module's whole-program environment onto disk, well past this
-    budget. The other two assertions only tighten the bound: importing twelve
-    stdlib modules must not cost dramatically more to persist than one.
-    """
-    twelve_modules = (
-        "text",
-        "array",
-        "dict",
-        "math",
-        "option",
-        "pair",
-        "either",
-        "result",
-        "time",
-        "random",
-        "json",
-        "toml",
-    )
-    one = _persisted_checked_entry_size(tmp_path, monkeypatch, "one", ("text",))
-    twelve = _persisted_checked_entry_size(tmp_path, monkeypatch, "twelve", twelve_modules)
-
-    # This fixture is a single-member dependency group (one library, one
-    # entry importing it): a multi-member group's shared entry can legitimately
-    # persist larger, since all members' facts share one disk entry.
-    budget = 32 * 1024
-    assert one < budget
-    assert twelve < budget
-    assert twelve < one * 4
-
-
-def test_rehydration_onto_a_cached_preparation_matches_a_cache_free_compile(
-    tmp_path: Path,
-) -> None:
-    """Rehydrating onto an environment prepared with ``cached_checked_modules`` still
-    reproduces every declaration query the spec enumerates for a checked module.
-
-    ``cached_checked_modules`` short-circuits per-module body checking for the
-    library, so its own preparation (the method-header registration loop) must
-    read the unannotated method's and function's inferred signature -- recorded
-    only via candidate inference, never journaled -- identically whether the
-    library is a live object or a disk-served image. This reproduces a real
-    regression where that loop read ``.resolved`` off the image and crashed
-    with an ``AttributeError``, because a ``CheckedModuleImage`` carries no
-    ``resolved``. Beyond function signatures and binding types, this also
-    checks the whole-module queries (own-facts journal, closed interface,
-    named-type/template resolution, enum forms, generic types) that a
-    body-check-skipping preparation could equally leave stale.
-    """
-    graph = make_inline_graph_from_files(
-        tmp_path,
-        {
-            "entry": "import lib::*\nincrement(Box(value = 1).double())",
-            "lib": (
-                "record Box\n"
-                "  value: int\n"
-                "def Box::double(self) = self.value * 2\n"
-                "def increment(x: int) = x + 1\n"
-                "def triple(x: int) = x * 3\n"
-                "record Pair[A, B]\n"
-                "  first: A\n"
-                "  second: B\n"
-                "enum Shape\n"
-                "  | circle(radius: int)\n"
-                "  | square(side: int)\n"
-            ),
-        },
-        default_stdlib=False,
-    )
-    resolved = resolve_program(graph)
-    checked = check_program(resolved)
-    lib_id = next(mid for mid in resolved.modules if mid.path_str() == "lib")
-    cm = checked.modules[lib_id]
-    image = cm.image()
-
-    prepared = _prepare_program(resolved, cached_checked_modules={lib_id: image})
-    rehydrated = image.rehydrate(resolved.modules[lib_id], prepared.module_envs[lib_id])
-
-    for item in static_function_items(cm.resolved.program.body.items):
-        assert rehydrated.type_env.get_function_signature_by_node_id(
-            item.node_id
-        ) == cm.type_env.get_function_signature_by_node_id(item.node_id)
-        for param in item.params:
-            assert rehydrated.type_env.get_binding_type(
-                param.node_id
-            ) == cm.type_env.get_binding_type(param.node_id)
-
-    # own_facts / interface: whole-environment summaries a stale header loop
-    # could leave desynchronized from the image they were meant to reproduce.
-    assert rehydrated.type_env.own_facts() == image.environment_facts
-    assert rehydrated.interface == image.interface
-
-    for item in static_type_items(cm.resolved.program.body.items):
-        scope_path = tuple(segment.name for segment in item.scope_path)
-        assert rehydrated.type_env.declared_type_template(
-            lib_id, item.name, scope_path=scope_path
-        ) == cm.type_env.declared_type_template(lib_id, item.name, scope_path=scope_path)
-
-    # generic types: a registry populated by the same header loop.
-    assert rehydrated.type_env.all_generic_types() == cm.type_env.all_generic_types()
-
-
-_CANDIDATE_CALLEE_SRC = "def factorial(n: int) = if n <= 1 => 1 else => n * factorial(n - 1)\n"
-_CANDIDATE_CONSUMER_SRC = (
-    "import lib_candidate_callee::*\ndef increment-factorial(n: int) -> int = factorial(n) + 1\n"
-)
-_UNRELATED_SRC = "def unrelated-value() -> int = 5\n"
-_ENTRY_SRC = (
-    "import lib_candidate_consumer::*\n"
-    "import lib_unrelated::*\n"
-    "def summarize() -> int = increment-factorial(3) + unrelated-value()\n"
-)
-
-
-def _environment_view(env: TypeEnvironment, node_ids: frozenset[int]) -> dict[str, object]:
-    """Everything a module's checking reads from *env*, through its public queries."""
-    return {
-        "facts": env.own_facts(),
-        "functions": env.all_function_signatures(),
-        "types": env.all_declared_type_names(),
-        "generics": env.all_generic_types(),
-        "table": sorted(repr(entry) for entry in env.type_table.entries()),
-        "signatures": {n: env.get_function_signature_by_node_id(n) for n in node_ids},
-        "bindings": {n: env.get_binding_type(n) for n in node_ids},
-    }
-
-
-def _program_node_ids(resolved: ResolvedProgram) -> frozenset[int]:
-    return frozenset(
-        node_id
-        for module in resolved.modules.values()
-        for node_id in all_node_ids(module.resolved.program)
-    )
-
-
-def _diverging_environments(
-    expected: _PreparedProgram, actual: _PreparedProgram, resolved: ResolvedProgram
-) -> list[str]:
-    """Queries on which *actual*'s prepared modules diverge from the same modules in *expected*."""
-    node_ids = _program_node_ids(resolved)
-    return [
-        f"{mid.path_str()}.{name}"
-        for mid, actual_env in actual.module_envs.items()
-        for name, value in _environment_view(actual_env, node_ids).items()
-        if _environment_view(expected.module_envs[mid], node_ids)[name] != value
-    ]
-
-
-def test_prepared_environments_match_cache_free_across_every_module(tmp_path: Path) -> None:
-    """A cached preparation must reproduce a cache-free one for EVERY module's
-    ``TypeEnvironment``, not just the cached module's own declarations.
-
-    Regression test: ``_prepare_module_environment``'s bulk seeding step used
-    to seed the whole ``program_func_sig_table`` -- including candidate
-    (unannotated-function) records restored from ``cached_checked_modules``
-    -- into every module environment, name-keyed as well as node-id-keyed. A
-    freshly inferred candidate is published far more narrowly (by
-    ``function_inference._register_signature``): by name only into its own
-    declaring module, by node id only into its own import SCC and later ones.
-    So supplying a cache-served image for ``lib_candidate_callee`` (whose
-    ``factorial`` is unannotated, hence a candidate) used to leak
-    ``factorial`` into ``lib_unrelated``'s environment, even though
-    ``lib_unrelated`` neither imports nor is imported by it.
-
-    Every module is compared, the entry included, through the environments'
-    public queries (every node id's signature and binding type included).
-    """
-    graph = make_inline_graph_from_files(
-        tmp_path,
-        {
-            "entry": _ENTRY_SRC,
-            "lib_candidate_callee": _CANDIDATE_CALLEE_SRC,
-            "lib_candidate_consumer": _CANDIDATE_CONSUMER_SRC,
-            "lib_unrelated": _UNRELATED_SRC,
-        },
-        default_stdlib=False,
-    )
-    resolved = resolve_program(graph)
-    checked = check_program(resolved)
-    callee_id = next(mid for mid in resolved.modules if mid.path_str() == "lib_candidate_callee")
-    image = checked.modules[callee_id].image()
-
-    fresh = _prepare_program(resolved)
-    cached = _prepare_program(resolved, cached_checked_modules={callee_id: image})
-
-    assert set(cached.module_envs) == set(fresh.module_envs)
-    assert _diverging_environments(fresh, cached, resolved) == []
+    assert 0 < sum(twelve.values()) < 4 * sum(one.values())
+    # A copy of the declarations in sight would not fit, even those of the prelude alone.
+    assert 0 < one[".checked"] < 32 * 1024
+    assert 0 < twelve[".checked"] < 32 * 1024
 
 
 def test_check_program_lowers_identically_after_rehydrating_disk_checked_images(
@@ -1064,7 +825,7 @@ _SHARED_LIBRARY_SRC = (
     "  value: int\n"
     "def Box::doubled(self) = self.value * 2\n"
     "def increment(x: int) = x + 1\n"
-    "record Pair[A, B]\n"
+    "record Duo[A, B]\n"
     "  first: A\n"
     "  second: B\n"
     "type Count = int\n"
@@ -1082,10 +843,10 @@ _SHARED_ENTRY_SRC = (
     "import shapes::*\n"
     "record Local\n"
     "  box: Box\n"
-    "  pair: Pair[Count, Shape]\n"
+    "  pair: Duo[Count, Shape]\n"
     "def Local::sum(self) = twice(self.box) + increment(limit) + self.pair.first\n"
     "def Box::tripled(self) = self.value * 3\n"
-    "let local = Local(box = Box(value = 1), pair = Pair(first = 2, second = Circle(radius = 1)))\n"
+    "let local = Local(box = Box(value = 1), pair = Duo(first = 2, second = Circle(radius = 1)))\n"
     "local.sum() + Box(value = 2).tripled()\n"
 )
 
@@ -1103,55 +864,20 @@ def _resolved_over(root: Path, entry: str) -> ResolvedProgram:
     )
 
 
-def test_programs_importing_the_same_checked_libraries_prepare_them_once(
-    shared_libraries: Path, monkeypatch: pytest.MonkeyPatch
+def test_programs_importing_the_same_libraries_each_get_their_own_result(
+    shared_libraries: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from agnette.agl.typecheck import program as program_module
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    *declarations, value = _SHARED_ENTRY_SRC.splitlines()
+    program = "\n".join((*declarations, f"print({value}@@)"))
+    entries = [program.replace("@@", addend) for addend in ("", " + 1", " + 2")]
+    artifact_cache.clear_retained_artifacts()
 
-    prepared: list[set[str]] = []
-    original = program_module._build_program_type_table
+    for entry in (*entries, "import shapes::*\nprint(limit)", entries[0]):
+        result = run_inline_code(runtime, entry, roots=agl_roots(shared_libraries))
+        assert result.ok, result.diagnostics
 
-    def spied(resolved: ResolvedProgram, **kwargs: Any) -> Any:
-        prepared.append(
-            {"entry" if mid == resolved.entry_id else mid.path_str() for mid in resolved.modules}
-        )
-        return original(resolved, **kwargs)
-
-    monkeypatch.setattr(program_module, "_build_program_type_table", spied)
-    for entry in (
-        _SHARED_ENTRY_SRC,
-        _SHARED_ENTRY_SRC.replace("tripled()", "tripled() + 1"),
-        _SHARED_ENTRY_SRC.replace("tripled()", "tripled() + 2"),
-        "import shapes::*\nlimit\n",
-    ):
-        check_program(_resolved_over(shared_libraries, entry))
-
-    libraries = {"shapes", "util"}
-    assert prepared == [
-        {"entry", *libraries},  # nothing checked yet: one preparation of everything
-        libraries,  # the libraries' preparation, shared from here on
-        {"entry"},
-        {"entry"},
-        {"shapes"},  # another set of libraries
-        {"entry"},
-    ]
-
-
-def test_a_shared_library_preparation_matches_a_cache_free_one(shared_libraries: Path) -> None:
-    resolved = _resolved_over(shared_libraries, _SHARED_ENTRY_SRC)
-    checked = check_program(resolved)
-    retainable = artifact_cache.retained_module_sources(resolved.graph)
-    libraries = {mid: cm for mid, cm in checked.modules.items() if mid != resolved.entry_id}
-
-    cache_free = _prepare_program(resolved)
-    # The first preparation builds the shared libraries' state, the second reuses it.
-    for _ in range(2):
-        shared = _prepare_program(resolved, cached_checked_modules=libraries, retainable=retainable)
-        assert set(shared.module_envs) == {resolved.entry_id}
-        assert _diverging_environments(cache_free, shared, resolved) == []
-        assert shared.program_func_sig_table == cache_free.program_func_sig_table
-        assert shared.candidate_records == cache_free.candidate_records
-        assert shared.declaration_spans == cache_free.declaration_spans
+    assert capsys.readouterr().out == "23\n24\n25\n10\n23\n"
 
 
 def _first_type_error(root: Path, entry: str) -> tuple[str, object, object]:
@@ -1245,31 +971,6 @@ def test_an_entry_declaring_a_builtin_type_is_among_its_libraries_sources(
     assert all(entry in sources.modules for sources in retained.values())
 
 
-def test_programs_importing_the_same_libraries_merge_their_scope_tables_once(
-    shared_libraries: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from agnette.agl.scope import program as program_module
-
-    merged: list[set[str]] = []
-    original = program_module._module_share
-
-    def spied(module_id: ModuleId, *args: Any) -> Any:
-        merged[-1].add("entry" if module_id.is_entry else module_id.path_str())
-        return original(module_id, *args)
-
-    monkeypatch.setattr(program_module, "_module_share", spied)
-    for entry in (
-        _SHARED_ENTRY_SRC,
-        _SHARED_ENTRY_SRC.replace("tripled()", "tripled() + 1"),
-        "import shapes::*\nlimit\n",
-        "import shapes::*\nlimit + 1\n",
-    ):
-        merged.append(set())
-        _resolved_over(shared_libraries, entry)
-
-    assert merged == [{"entry", "shapes", "util"}, {"entry"}, {"entry", "shapes"}, {"entry"}]
-
-
 _STDLIB_ENTRY_SRC = (
     "let session = Session::open(AgentPi())\nlet xs = [1, 2].map(fn(n: int) -> int => n * 2)\n"
 )
@@ -1352,129 +1053,23 @@ def test_shared_cycle_source_groups_restore_each_members_artifacts(
         assert restored_resolved[mid].source is graph.modules[mid].program
 
 
-@pytest.mark.parametrize("change", ["equal-replacement", "order", "length"])
-def test_artifact_source_identity_includes_each_object_and_its_position(
-    tmp_path: Path, change: str
+def test_a_long_lived_process_keeps_many_libraries_apart(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    graph = make_file_graph_from_files(
-        tmp_path, {"entry": "import helper\n()", "helper": "()"}, default_stdlib=False
-    )
-    modules = tuple(graph.modules.values())
-    sources = artifact_cache.Sources(modules)
-    store: artifact_cache._ArtifactStore[str, str] = artifact_cache._ArtifactStore()
-    store.put("artifact", sources, "retained")
-    assert store.get("artifact", artifact_cache.Sources(modules)) == "retained"
-    if change == "equal-replacement":
-        changed = (replace(modules[0]), *modules[1:])
-    elif change == "order":
-        changed = tuple(reversed(modules))
-    else:
-        changed = modules[:-1]
-    assert store.get("artifact", artifact_cache.Sources(changed)) is None
-    assert store.get("artifact", sources) == "retained"
+    """More libraries of one name, and more libraries in all, than a process keeps compiled."""
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    count = 70
+    for index in range(count):
+        write_module_file(tmp_path / str(index), "helper", f"def helper() -> int = {index}\n")
 
+    def run(index: int) -> None:
+        source = "import helper::*\nprint(helper())\n"
+        result = run_inline_code(runtime, source, roots=agl_roots(tmp_path / str(index)))
+        assert result.ok, result.diagnostics
+        assert capsys.readouterr().out == f"{index}\n"
 
-def test_a_store_keeps_the_recent_source_versions_of_each_artifact(tmp_path: Path) -> None:
-    """Compilations alternating between copies of one library each keep their own artifacts."""
-    graph = make_file_graph_from_files(tmp_path, {"entry": "()"}, default_stdlib=False)
-    module = next(iter(graph.modules.values()))
-    count = artifact_cache._VERSIONS + 1
-    versions = [artifact_cache.Sources((replace(module),)) for _ in range(count)]
-    store: artifact_cache._ArtifactStore[int, str] = artifact_cache._ArtifactStore(capacity=1)
-    for index, sources in enumerate(versions):
-        store.put("artifact", sources, index)
-    assert store.get("artifact", versions[1]) == 1
-
-    store.put("artifact", versions[0], 0)
-
-    served = [store.get("artifact", sources) for sources in versions]
-    assert served == [0, 1, None, *range(3, count)]
-
-
-def test_the_image_is_bounded_and_evicts_the_least_recently_used() -> None:
-    """Retention is capped, so a long-lived process cannot grow without limit.
-
-    The store is exercised directly: filling the production cap through real
-    compilations would mean building hundreds of distinct standard libraries.
-    """
-    store: artifact_cache._ArtifactStore[str] = artifact_cache._ArtifactStore(capacity=2)
-    sources = artifact_cache.Sources()
-    store.put(("a",), sources, "first")
-    store.put(("b",), sources, "second")
-    assert store.get(("a",), sources) == "first"
-
-    store.put(("c",), sources, "third")
-
-    assert store.get(("b",), sources) is None
-    assert store.get(("a",), sources) == "first"
-    assert store.get(("c",), sources) == "third"
-
-
-_HEADER_LIB_SRC = (
-    "type Count = int\n"
-    "record Box\n"
-    "  value: Count\n"
-    "record Pair[A, B]\n"
-    "  first: A\n"
-    "  second: B\n"
-    "enum Shape\n"
-    "  | circle(radius: int)\n"
-    "  | square(side: int)\n"
-    "exception Broken\n"
-    "  reason: text\n"
-    "def Box::doubled(self) -> int = self.value * 2\n"
-    "def Shape::sides(self) -> int = case self of | circle => 0 | square => 4\n"
-    "def int::tripled(self) -> int = self * 3\n"
-    "def widen(n: Count) -> int = n\n"
-)
-_HEADER_ENTRY_SRC = (
-    "import lib_headers::*\n"
-    "Box(value = 1).doubled() + circle(radius = 2).sides() + 5.tripled() + widen(1)\n"
-)
-
-
-def test_replayed_module_headers_reproduce_a_from_source_preparation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Serving a module's headers from the memo must leave every environment
-    exactly as preparing them from source would.
-
-    Header preparation resolves each declaration's body and each declared
-    function header, writing name-keyed types, generic templates, alias
-    targets and frozen templates, constructor signatures and field kinds, and
-    function signatures -- and, into the program-wide shared table,
-    declaration identities and method headers. The memo replays a journal of
-    those writes instead, so this drives a library declaring one of each and
-    compares the WHOLE of every prepared ``TypeEnvironment`` (the entry
-    module, which is never memoized, included) against a preparation that
-    never consulted the memo. A spy on the lookup rules out a vacuous pass in
-    which the second preparation silently re-prepared everything from source.
-    """
-    graph = make_inline_graph_from_files(
-        tmp_path,
-        {"entry": _HEADER_ENTRY_SRC, "lib_headers": _HEADER_LIB_SRC},
-        default_stdlib=False,
-    )
-    resolved = resolve_program(graph)
-    retainable = artifact_cache.retained_module_sources(resolved.graph)
-    lib_id = next(mid for mid in resolved.modules if mid.path_str() == "lib_headers")
-
-    from_source = _prepare_program(resolved)
-    _prepare_program(resolved, retainable=retainable)
-
-    served: list[dict[ModuleId, EnvironmentFacts]] = []
-    lookup = artifact_cache.retained_module_headers
-    monkeypatch.setattr(
-        "agnette.agl.typecheck.program.retained_module_headers",
-        lambda *args: served.append(lookup(*args)) or served[-1],
-    )
-    replayed = _prepare_program(resolved, retainable=retainable)
-
-    assert served == [{lib_id: served[0][lib_id]}], "the library's headers were not served"
-    assert served[0][lib_id].entries, "an empty journal would make the comparison vacuous"
-
-    assert set(replayed.module_envs) == set(from_source.module_envs)
-    assert _diverging_environments(from_source, replayed, resolved) == []
+    for index in (*range(count), 0, count - 1):
+        run(index)
 
 
 @pytest.mark.parametrize("cold", [False, True], ids=["memory", "disk"])

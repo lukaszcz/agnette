@@ -135,17 +135,36 @@ def test_mutable_record_view_round_trips_its_underlying_value_and_constructs_fre
     assert decoded is not original
 
 
-def test_mutable_record_view_storage_shadows_a_field_that_collides_with_it() -> None:
-    """Ordinary attribute lookup wins in both directions, as for a snapshot."""
-    nominal, _, descriptors = _record_class(mutable=True, fields=("_agl_value",))
-    value = RecordValue(nominal, {"_agl_value": IntValue(1)})
-    view = encode_boundary_value(value, descriptors)
+def test_an_attribute_every_python_object_has_hides_a_record_field_of_its_name(
+    tmp_path: Path,
+) -> None:
+    """Ordinary attribute lookup wins, for a write as for a read."""
+    source = (
+        "record Page\n"
+        "  var __doc__: text\n"
+        "  var title: text\n"
+        "extern def edit(page: Page) -> bool\n"
+        'let page = Page(__doc__ = "kept", title = "old")\n'
+        "let refused = edit(page)\n"
+        "let doc = page.__doc__\n"
+        "let title = page.title\n"
+        "()\n"
+    )
+    companion = (
+        "def edit(page):\n"
+        "    page.title = 'new'\n"
+        "    try:\n"
+        "        page.__doc__ = 'changed'\n"
+        "    except AttributeError:\n"
+        "        return page.__doc__ != 'kept'\n"
+        "    return False\n"
+    )
 
-    with pytest.raises(AttributeError):
-        setattr(view, "_agl_value", 3)
+    result, _ = evaluate_ir_with_externs(source, companion, tmp_path)
 
-    # The field itself stays reachable, just not by dot access.
-    assert decode_boundary_value(view).fields["_agl_value"] == IntValue(1)
+    assert result["refused"] == BoolValue(True)
+    assert result["doc"] == TextValue("kept")
+    assert result["title"] == TextValue("new")
 
 
 def _callback_box_class() -> tuple[NominalId, type[_RecordCompanion]]:

@@ -1,21 +1,19 @@
-"""Instance headers: the type table's instance index, the journal and the module interface."""
+"""Instance declarations: their programs, their reuse, and the conditions on their heads."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from agnette.agl import artifact_cache
-from agnette.agl.modules.ids import ENTRY_ID, ModuleId
-from agnette.agl.scope.program import ResolvedProgram, resolve_program
+from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.semantics.instances import (
     first_paterson_violation,
     heads_equivalent,
     heads_overlap,
 )
-from agnette.agl.semantics.type_table import ConstraintSpec, InstanceDef, TraitDef
+from agnette.agl.semantics.type_table import ConstraintSpec
 from agnette.agl.semantics.types import (
     ArrayType,
     BoolType,
@@ -27,131 +25,93 @@ from agnette.agl.semantics.types import (
     Type,
     TypeVarType,
 )
-from agnette.agl.typecheck.env import TypeEnvironment
-from agnette.agl.typecheck.program import _prepare_program, check_program
-from tests.agl.ir_harness import make_inline_graph_from_files
+from tests._agl_helpers import agl_roots, run_inline_code
+from tests.agl.ir_harness import age_file, write_module_file
 
-_LIB_ID = ModuleId.from_path("lib")
 _LIB = """\
-trait Show[A]
-  def show(x: A) -> text
+trait Display[A]
+  def display(x: A) -> text
 
 record Box[T]
   value: T
 
-instance Show[int]
-instance[A]{Show[A]} Show[array[A]]
-instance show-box[B]{b: Show[B]}: Show[Box[B]]
-instance def show-text: Show[text] = Show(show = fn (x: text) => x)
+instance Display[int]
+  def display(x) = "int"
+
+instance[A]{Display[A]} Display[array[A]]
+  def display(x) = "array of " ++ display(x[0])
+
+instance display-box[B]{b: Display[B]}: Display[Box[B]]
+  def display(x) = "box of " ++ b.display(x.value)
+
+instance def display-text: Display[text] = Display(display = fn(x: text) => "text")
 
 scope Kit
-  instance Show[bool]
+  instance Display[bool]
+    def display(x) = "bool"
 end Kit
 """
-_ENTRY = "import lib\n()"
+_MIDDLE = """\
+import lib::*
+record Tag
+instance Display[Tag]
+  def display(x) = "tag beside " ++ display(1)
+"""
 
 
-def _resolved(tmp_path: Path) -> ResolvedProgram:
-    graph = make_inline_graph_from_files(
-        tmp_path, {"entry": _ENTRY, "lib": _LIB}, default_stdlib=False
-    )
-    return resolve_program(graph)
+def _driver() -> PipelineDriver:
+    return PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
 
 
-def _show(env: TypeEnvironment) -> TraitDef:
-    show = env.type_table.trait_named((_LIB_ID, (), "Show"))
-    assert show is not None
-    return show
-
-
-def _instances(env: TypeEnvironment) -> dict[str, InstanceDef]:
-    return {
-        instance.name: instance for instance in env.type_table.instances_of(_show(env).decl_node_id)
+def test_every_instance_of_a_library_applies_in_each_program_importing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Whether the library is checked afresh, kept in memory, or read back from the disk cache."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    root = tmp_path / "root"
+    for name, source in (("lib", _LIB), ("middle", _MIDDLE)):
+        age_file(write_module_file(root, name, source))  # only a settled file is cached on disk
+    shown = {
+        "1": "int",
+        "[true]": "array of bool",
+        'Box(["a"])': "box of array of text",
+        "Tag()": "tag beside int",
     }
 
+    def run(first: str) -> None:
+        calls = "\n".join(f"print(display({value}))" for value in (first, *shown))
+        source = f"import lib::*\nimport middle::*\n{calls}\n"
+        result = run_inline_code(_driver(), source, roots=agl_roots(root))
+        assert result.ok, result.diagnostics
+        assert capsys.readouterr().out.splitlines() == [shown[first], *shown.values()]
 
-def test_headers_register_each_instance_under_the_trait_it_provides(tmp_path: Path) -> None:
-    env = _prepare_program(_resolved(tmp_path)).module_envs[ENTRY_ID]
-    show = _show(env)
-    found = _instances(env)
-    assert set(found) == {
-        "instance Show[int]",
-        "instance Show[array[#0]]",
-        "show-box",
-        "show-text",
-        "instance Show[bool]",
-    }
-    unnamed = found["instance Show[array[#0]]"]
-    assert (unnamed.is_named, unnamed.type_params) == (False, ("A",))
-    assert unnamed.head == show.handle((ArrayType(TypeVarType("A")),))
-    assert unnamed.context == (ConstraintSpec(show.handle((TypeVarType("A"),)), None),)
-    named = found["show-box"]
-    assert named.is_named
-    assert [spec.name for spec in named.context] == ["b"]
-    assert found["show-text"].context == () and found["show-text"].type_params == ()
-    assert found["instance Show[bool]"].scope_path == ("Kit",)
-    assert all(instance.module_id == _LIB_ID for instance in found.values())
-    assert env.type_table.instances_of(show.decl_node_id + 1_000_000) == ()
-    assert set(instance.name for instance in env.type_table.instances()) == set(found)
+    artifact_cache.clear_retained_artifacts()
+    run("1")
+    run("[true]")
+    artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
+    run("Tag()")
 
 
-def test_the_module_interface_carries_only_its_own_instances(tmp_path: Path) -> None:
-    prepared = _prepare_program(_resolved(tmp_path))
-    assert {i.name for i in prepared.module_envs[_LIB_ID].module_interface().instances} == set(
-        _instances(prepared.module_envs[_LIB_ID])
-    )
-    assert prepared.module_envs[ENTRY_ID].module_interface().instances == ()
+@pytest.mark.parametrize(("head", "accepted"), [("int", True), ("text", False)])
+def test_a_reference_to_a_named_instance_is_typed_by_its_head(
+    head: str, accepted: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = f"""\
+trait Display[A]
+  def display(x: A) -> text
+instance display-int: Display[int]
+  def display(x) = "int"
+def inferred() = display-int
+let instance-value: Display[{head}] = inferred()
+print(instance-value.display(3))
+"""
+    result = run_inline_code(_driver(), source)
 
-
-def test_retained_headers_replay_every_instance(tmp_path: Path) -> None:
-    resolved = _resolved(tmp_path)
-    retainable = artifact_cache.retained_module_sources(resolved.graph)
-    from_source = _prepare_program(resolved)
-    _prepare_program(resolved, retainable=retainable)
-    replayed = _prepare_program(resolved, retainable=retainable)
-
-    for module_id in (_LIB_ID, ENTRY_ID):
-        assert _instances(replayed.module_envs[module_id]) == _instances(
-            from_source.module_envs[module_id]
-        )
-
-
-def test_a_cached_interface_republishes_its_instances(tmp_path: Path) -> None:
-    resolved = _resolved(tmp_path)
-    prepared = _prepare_program(resolved)
-    checked = check_program(
-        resolve_program(
-            make_inline_graph_from_files(
-                tmp_path, {"entry": _ENTRY, "lib": "def one() -> int = 1\n"}, default_stdlib=False
-            )
-        )
-    )
-    show = _show(prepared.module_envs[ENTRY_ID])
-    instance = InstanceDef(
-        "instance Show[thunk]",
-        _LIB_ID,
-        (),
-        7,
-        (),
-        (),
-        show.handle((FunctionType((), IntType()),)),
-        False,
-        "instance Show[thunk]",
-        True,
-    )
-    cached = checked.modules[_LIB_ID]
-    cached = replace(cached, interface=replace(cached.interface, instances=(instance,)))
-    reloaded = _prepare_program(resolved, cached_checked_modules={_LIB_ID: cached})
-    assert instance in reloaded.module_envs[ENTRY_ID].type_table.instances()
-
-
-def test_forking_and_merging_a_type_table_keeps_its_instances(tmp_path: Path) -> None:
-    table = _prepare_program(_resolved(tmp_path)).module_envs[ENTRY_ID].type_table
-    names = {i.name for i in table.instances()}
-    assert {i.name for i in table.fork().instances()} == names
-    merged = TypeEnvironment().type_table
-    merged.merge_from(table)
-    assert {i.name for i in merged.instances()} == names
+    assert result.ok is accepted
+    if accepted:
+        assert capsys.readouterr().out == "int\n"
+    else:
+        assert [diagnostic.line for diagnostic in result.diagnostics] == [6]
 
 
 # --- Paterson conditions and overlap over trait applications ---
@@ -238,18 +198,3 @@ def test_heads_are_equivalent_exactly_when_they_differ_only_in_parameter_names(
 ) -> None:
     assert heads_equivalent(left, left_params, right, right_params) is equivalent
     assert heads_equivalent(right, right_params, left, left_params) is equivalent
-
-
-def test_a_reference_to_a_named_instance_is_typed_by_its_head(tmp_path: Path) -> None:
-    source = (
-        "trait Show[A]\n  def show(x: A) -> text\n\n"
-        "instance si: Show[int]\ninstance sp[A]{Show[A]}: Show[array[A]]\n\n"
-        "def f() = si\n"
-    )
-    graph = make_inline_graph_from_files(tmp_path, {"entry": source}, default_stdlib=False)
-    prepared = _prepare_program(resolve_program(graph))
-    env = prepared.module_envs[ENTRY_ID]
-    show = env.type_table.trait_named((ENTRY_ID, (), "Show"))
-    assert show is not None
-    (record,) = (r for r in prepared.candidate_records.values() if r.name == "f")
-    assert record.signature.result == show.handle((IntType(),))

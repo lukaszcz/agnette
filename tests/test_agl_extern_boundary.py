@@ -804,7 +804,7 @@ def test_array_contains_returns_false_for_an_undecodable_probe() -> None:
 
 
 #: Identity generator for this module's registry-level tests. The synthesized
-#: class registry (``boundary._NOMINAL_CLASSES``) is process-global, keyed by
+#: class registry is process-global, keyed by
 #: ``NominalId``, and never drops an entry -- and a ``NominalId`` is opaque, so
 #: it carries no module or name to keep two nominals apart. Every identity
 #: minted here is therefore distinct from every other one AND far above the
@@ -1023,28 +1023,20 @@ def test_synthesized_enum_variant_class_is_not_a_subclass_of_the_enum_class() ->
     assert not isinstance(some, choice_cls)
 
 
-def test_synthesized_enum_variant_round_trips_through_decode() -> None:
+@pytest.mark.parametrize(("name", "fields"), [("Some", {"value": 2}), ("None", {})])
+def test_synthesized_enum_variant_round_trips_through_the_boundary(
+    name: str, fields: dict[str, object]
+) -> None:
     _, choice_cls = _synthesize_choice_classes()
-    some = choice_cls.Some(value=2)
+    variant_cls = getattr(choice_cls, name)
 
-    assert decode_boundary_value(some) == RecordValue(
-        nominal=choice_cls.Some._agl_descriptor.nominal,
-        fields={"value": IntValue(2)},
-    )
+    decoded = decode_boundary_value(variant_cls(**fields))
 
-
-def test_encoding_an_enum_value_produces_the_matching_variant_class() -> None:
-    _, choice_cls = _synthesize_choice_classes()
-
-    encoded = encode_boundary_value(
-        RecordValue(
-            nominal=getattr(choice_cls, "None")._agl_descriptor.nominal,
-            fields={},
-        ),
-        _NO_DESCRIPTORS,
-    )
-
-    assert isinstance(encoded, getattr(choice_cls, "None"))
+    assert isinstance(decoded, RecordValue)
+    assert decoded.fields == {field: IntValue(2) for field in fields}
+    encoded = encode_boundary_value(decoded, _NO_DESCRIPTORS)
+    assert type(encoded) is variant_cls
+    assert encoded == variant_cls(**fields)
 
 
 def test_synthesized_exception_round_trips_through_decode() -> None:
@@ -1226,12 +1218,8 @@ def test_referenced_record_keeps_one_class_across_multiple_enums() -> None:
     assert classes[record] is classes[right].Shared
 
 
-def test_referenced_member_decodes_with_its_own_scope_and_display_name() -> None:
-    """A referenced member decodes through its own descriptor, not the enum's:
-
-    its ``NominalId`` and display name come from where it was declared, even
-    though an enum also lists it as a member.
-    """
+def test_referenced_member_decodes_with_its_own_identity() -> None:
+    """A referenced member decodes as the record it was declared as, not as the enum's own."""
     record = _fresh_nominal()
     enum = _fresh_nominal()
     descriptors = (
@@ -1259,16 +1247,9 @@ def test_referenced_member_decodes_with_its_own_scope_and_display_name() -> None
     assert classes[record] is classes[enum].Go
     assert not issubclass(classes[enum].Go, classes[enum])
     assert decode_boundary_value(instance) == RecordValue(record, {"amount": IntValue(5)})
-    assert getattr(classes[enum].Go, "_agl_descriptor").display_name == "M::Go"
 
 
-def test_enum_variant_built_without_its_own_descriptor_gets_a_scoped_display_name() -> None:
-    """The fallback path :func:`synthesize_nominal_classes` takes when a
-    member's own descriptor is reachable in neither the current synthesis
-    batch nor the existing class table (an inline member whose descriptor was
-    never separately supplied) derives one that names the member below its
-    enum's scope, matching what a real lowering would have produced for it.
-    """
+def test_enum_variant_synthesized_without_its_own_descriptor_decodes_as_its_member() -> None:
     nominal = _fresh_nominal()
     some = _fresh_nominal()
     descriptor = NominalDescriptor(
@@ -1283,9 +1264,6 @@ def test_enum_variant_built_without_its_own_descriptor_gets_a_scoped_display_nam
     instance = classes[nominal].Some(value=1)
 
     assert decode_boundary_value(instance) == RecordValue(some, {"value": IntValue(1)})
-    member_descriptor = getattr(classes[nominal].Some, "_agl_descriptor")
-    assert member_descriptor.display_name == "Choice::Some"
-    assert member_descriptor.field_json_names == ("val",)
 
 
 def test_stashed_view_with_nominal_elements_decodes_outside_any_call(tmp_path: Path) -> None:

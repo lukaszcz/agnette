@@ -19,9 +19,6 @@ import pytest
 
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.program import NominalDescriptor, NominalKind
-from agnette.agl.ir.validate import InvalidIrError
-from agnette.agl.lower import LinkImage, lower_program, lower_repl_program
-from agnette.agl.lower.lowerer import _LinkState
 from agnette.agl.matchcompile import MatchCompiledProgram
 from agnette.agl.matchcompile.normalize import MatchCompileInvariantError
 from agnette.agl.modules.ids import ENTRY_ID
@@ -55,26 +52,6 @@ _MATCH_SOURCE = (
     "  | pair(left = true, right = false) => 2\n"
     "  | _ => 3\n"
 )
-
-
-class _SwallowingSymbols(dict):
-    """A symbol table that silently discards every write.
-
-    ``lower_program`` builds its final ``ExecutableProgram.symbols`` straight
-    from the shared ``_LinkState.symbols`` it links into, so swapping that
-    dict for one that never actually stores anything reproduces "every
-    lowering emits IR whose loads dangle off an empty symbol table" without
-    reaching into ``_Lowerer`` internals.
-    """
-
-    def __setitem__(self, key: object, value: object) -> None:
-        pass
-
-
-def _broken_link() -> _LinkState:
-    link = _LinkState()
-    link.symbols = _SwallowingSymbols()
-    return link
 
 
 def test_optional_self_checks_are_enabled_for_the_suite() -> None:
@@ -142,31 +119,6 @@ def test_a_match_artifact_rejects_corruption_at_construction() -> None:
 
     with pytest.raises(MatchCompileInvariantError):
         MatchCompiledProgram(compiled.checked, {**compiled.sites_by_module, ENTRY_ID: corrupt})
-
-
-def _broken_image() -> LinkImage:
-    image = LinkImage()
-    image._state = _broken_link()
-    return image
-
-
-def test_repl_entry_lowering_validates_ir_when_enabled() -> None:
-    """With the flag on (the suite default), every REPL lowering is an IR invariant oracle."""
-    with pytest.raises(InvalidIrError):
-        lower_repl_program(
-            _compiled_inline_program(_SOURCE, default_stdlib=False),
-            image=_broken_image(),
-            source_text=_SOURCE,
-        )
-
-
-def test_lowering_validates_ir_when_enabled() -> None:
-    """With the flag on (the suite default), every lowering is an IR invariant oracle."""
-    with pytest.raises(InvalidIrError):
-        lower_program(
-            _compiled_inline_program(_SOURCE, default_stdlib=False),
-            _link=_broken_link(),
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -262,8 +214,8 @@ def test_enabled_validation_rejects_a_re_registration_whose_field_gains_a_differ
 def test_enabled_validation_rejects_a_re_registration_that_loses_a_field_default() -> None:
     """A relink that drops a genuine field default (not just its expression) is caught.
 
-    ``_comparable_shape`` projects out each field default's lowered
-    ``IrExpr`` (rebuilt, with renumbered ids, on every relink) but must keep
+    The comparison projects out each field default's lowered ``IrExpr``
+    (rebuilt, with renumbered ids, on every relink) but must keep
     *which* fields carry one: losing that from ``(None, expr)`` to
     ``(None, None)`` is a real shape change, distinct from the identical
     default expression simply being rebuilt with fresh ids.

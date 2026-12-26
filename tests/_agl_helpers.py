@@ -173,8 +173,6 @@ from tests._config_helpers import MEMORY_DIR
 if TYPE_CHECKING:
     import pytest
 
-    from agnette.agl.diagnostics import Diagnostic
-    from agnette.agl.scope.program import ResolvedProgram
     from agnette.packages.model import PackageInfo
 
 # Declaration identities for ad-hoc test TypeDefs, distinct from real AST node
@@ -515,20 +513,18 @@ def function_param_values(
 
 
 def count_typechecks(monkeypatch: pytest.MonkeyPatch) -> Callable[[], int]:
-    """Count the pipeline's type-checking passes from now on; the result reads the count."""
-    import agnette.agl.pipeline as pipeline
+    """Count the programs type-checked from now on; the result reads the count."""
+    from agnette.agl.typecheck import program as typecheck
 
-    real_typecheck = pipeline._run_typecheck_program
+    check_program = typecheck.check_program
     count = 0
 
-    def counting_typecheck(
-        resolved: ResolvedProgram,
-    ) -> tuple[CheckedProgram | None, tuple[Diagnostic, ...]]:
+    def counting(*args: Any, **kwargs: Any) -> CheckedProgram:
         nonlocal count
         count += 1
-        return real_typecheck(resolved)
+        return check_program(*args, **kwargs)
 
-    monkeypatch.setattr(pipeline, "_run_typecheck_program", counting_typecheck)
+    monkeypatch.setattr(typecheck, "check_program", counting)
     return lambda: count
 
 

@@ -9,7 +9,7 @@ Covers:
    non-integral Decimal and bool, caches by schema string, and loads
    ``jsonschema`` only when something is validated.
 4. validation_message / json_path: expected-then-got wording free of Python reprs.
-5. decode_value / _decode_scalar: all ScalarKind branches, array/dict/record/enum
+5. decode_value: all ScalarKind branches, array/dict/record/enum
    happy-path and every ValueError branch for 100% coverage.
 """
 
@@ -38,7 +38,6 @@ from agnette.agl.ir.contracts import (
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.runtime.convert import (
     StrictJsonParseError,
-    _decode_scalar,
     decode_value,
     json_excerpt,
     json_path,
@@ -350,7 +349,7 @@ class TestValidationMessage:
 
 
 # ---------------------------------------------------------------------------
-# 5. decode_value / _decode_scalar — happy paths
+# 5. decode_value — happy paths
 # ---------------------------------------------------------------------------
 
 
@@ -362,11 +361,6 @@ class TestDecodeValueHappy:
     def test_scalar_int(self) -> None:
         result = decode_value(ScalarDecode(kind=ScalarKind.INT), 42)
         assert result == IntValue(42)
-
-    def test_scalar_int_from_integral_decimal(self) -> None:
-        # _decode_scalar has a special branch for integral Decimal → IntValue
-        result = _decode_scalar(ScalarKind.INT, Decimal("3.0"))
-        assert result == IntValue(3)
 
     def test_scalar_decimal_from_decimal(self) -> None:
         result = decode_value(ScalarDecode(kind=ScalarKind.DECIMAL), Decimal("1.5"))
@@ -531,7 +525,7 @@ class TestDecodeValueHappy:
 
 
 # ---------------------------------------------------------------------------
-# 6. decode_value / _decode_scalar — error branches (100% coverage)
+# 6. decode_value — error branches (100% coverage)
 # ---------------------------------------------------------------------------
 
 
