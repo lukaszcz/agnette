@@ -40,6 +40,7 @@ from agnette.agl.semantics.analyses import (
 from agnette.agl.semantics.traits import Solved, solve_goal
 from agnette.agl.semantics.type_table import (
     BUILTIN_PRELUDE_TYPE_DEFS,
+    AliasDef,
     BadDictKey,
     BadDictKeyField,
     BadKeyArgument,
@@ -128,6 +129,22 @@ def test_orphaned_declaration_releases_its_current_name() -> None:
     table.orphan(typedef.decl_node_id)
 
     assert table.get(ENTRY_ID, "Point") is None
+
+
+def test_forgetting_module_records_preserves_alias_generations() -> None:
+    table = TypeTable()
+    record = TypeDef(kind="record", name="Item", module_id=_LIB_ID, decl_node_id=700201)
+    alias = AliasDef(name="Item", module_id=_LIB_ID, scope_path=(), decl_node_id=700202)
+    table.register(record)
+    table.register_alias(alias)
+
+    table.forget_module_definitions({_LIB_ID})
+
+    assert table.declaration_by_id(record.decl_node_id) is None
+    assert table.declaration_by_id(alias.decl_node_id) == alias
+    table.register(replace(record, decl_node_id=700203))
+    assert table.declaration_by_id(alias.decl_node_id) == alias
+    assert table.spelling_labels(alias.decl_node_id).name == "#1"
 
 
 def test_record_matches_enum_member_rejects_a_different_named_member() -> None:

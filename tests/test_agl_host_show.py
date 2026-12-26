@@ -140,6 +140,21 @@ instance Show[Oops]
     assert error.fields == {"message": "m", "code": 7}
 
 
+def test_exception_ignores_show_instance_for_its_alias() -> None:
+    declarations = """\
+exception Oops extends Exception
+  code: int
+
+type NamedOops = Oops
+instance Show[NamedOops]
+  def show(self) = "alias"
+"""
+
+    report = _report(_raise(declarations, 'Oops(message = "m", code = 7)'))
+
+    assert report == "AgL exception: Oops(code = 7): m"
+
+
 def test_a_field_with_a_custom_show_is_reported_by_it() -> None:
     declarations = f"""\
 {_TAG}
