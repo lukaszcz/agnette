@@ -1,11 +1,13 @@
 """Case-label discovery isolates untrusted reports."""
 
+import json
 import os
 import pickle
 import shutil
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import BinaryIO
@@ -188,6 +190,51 @@ def test_label_progress_renews_expired_deadline(monkeypatch: pytest.MonkeyPatch)
     texts, diagnostics = show_isolated(open_show, 2, 1)
     assert texts == ("first", "second")
     assert not diagnostics
+
+
+@pytest.mark.parametrize("failed_setup", [False, True])
+def test_complete_label_report_does_not_wait_for_child_exit(
+    monkeypatch: pytest.MonkeyPatch, failed_setup: bool
+) -> None:
+    report = json.dumps([asdict(Diagnostic("bad"))]) + "\n" if failed_setup else '[]\n"label"\n'
+    clock = 0.0
+
+    class Host:
+        def __init__(self, *, grace: float) -> None:
+            self.report = Path()
+
+        def register(self, participant: object) -> None:
+            pass
+
+        def fork(self, child: object, args: object) -> object:
+            from functools import partial
+
+            assert isinstance(child, partial)
+            self.report = child.args[-1]
+            return SimpleNamespace(id=1)
+
+        def settle_any(self, ids: object, deadline: float) -> None:
+            nonlocal clock
+            clock = deadline
+            self.report.write_text(report)
+
+        def terminate(self, id: int) -> None:
+            pass
+
+        def end(self, disposition: object) -> None:
+            pass
+
+    monkeypatch.setattr(isolation, "ProcessHost", Host)
+    monkeypatch.setattr(isolation.time, "monotonic", lambda: clock)
+
+    @contextmanager
+    def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
+        yield [], str
+
+    texts, diagnostics = show_isolated(open_show, 1, 1)
+    expected = ((None,), True) if failed_setup else (("label",), False)
+    assert (texts, bool(diagnostics)) == expected
+    assert clock < 1
 
 
 def test_label_setup_uses_invocation_directory(tmp_path: Path) -> None:

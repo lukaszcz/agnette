@@ -119,7 +119,12 @@ def show_isolated(
                         if progress > seen:
                             seen = progress
                             deadline = now + timeout
-                        if settled is not None or now >= deadline:
+                        if (
+                            settled is not None
+                            or now >= deadline
+                            or bool(diagnostics_record)
+                            or len(shown) == count - len(texts)
+                        ):
                             break
                     # Read before terminating: what a terminated process still shows is no result.
                     host.terminate(info.id)
