@@ -1082,8 +1082,8 @@ An alias of an enum owns the enum's members too. With
 ### Builtin aliases
 
 The standard library declares two builtin aliases, which the prelude forwards:
-[`path`](../../../packages/stdlib/src/path.agl) for filesystem locations, an alias of
-`text`, and [`duration`](../../../packages/stdlib/src/time.agl) for lengths of time in
+[`path`](https://github.com/lukaszcz/agm/blob/main/packages/stdlib/src/path.agl) for filesystem locations, an alias of
+`text`, and [`duration`](https://github.com/lukaszcz/agm/blob/main/packages/stdlib/src/time.agl) for lengths of time in
 seconds, an alias of `decimal`. See their declarations for library instances.
 
 Each is an ordinary alias of its target: it
@@ -1102,7 +1102,7 @@ as your own `type Span = decimal` for `duration`.
 
 #### Reading paths
 
-The library's [`path` declaration](../../../packages/stdlib/src/path.agl) describes its
+The library's [`path` declaration](https://github.com/lukaszcz/agm/blob/main/packages/stdlib/src/path.agl) describes its
 origin-sensitive reading rules. Engine path settings such as `trace-file` use those rules
 even under `--no-stdlib`, where a `path` parameter is plain text.
 
