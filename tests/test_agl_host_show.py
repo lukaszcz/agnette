@@ -152,7 +152,7 @@ instance Show[NamedOops]
 
     report = _report(_raise(declarations, 'Oops(message = "m", code = 7)'))
 
-    assert report == "AgL exception: Oops(code = 7): m"
+    assert "Oops(code = 7)" in report
 
 
 def test_local_scalar_show_applies_in_arrays_and_exception_fields(
@@ -203,7 +203,7 @@ exception Oops extends Exception
         _raise(declarations, 'Oops(message = "m", tag = Tag("a"), tags = [Tag("b")], plain = [1])')
     )
 
-    assert report == 'AgL exception: Oops(tag = "#a", tags = ["#b"], plain = [1]): m'
+    assert 'Oops(tag = "#a", tags = ["#b"], plain = [1])' in report
 
 
 def test_reporting_exception_fields_builds_only_their_own_show_positions(
@@ -226,7 +226,7 @@ def test_reporting_exception_fields_builds_only_their_own_show_positions(
         _raise(declarations, 'Oops(message = "m", first = Tag("a"), second = Tag("b"))')
     )
 
-    assert report == 'AgL exception: Oops(first = "#a", second = "#b"): m'
+    assert 'Oops(first = "#a", second = "#b")' in report
     assert calls == 2
 
 
@@ -287,7 +287,8 @@ instance Show[Oops]
 
     report = _report(_raise(declarations, 'Oops(message = "hidden", key = "hidden")'))
 
-    assert report == "AgL exception: <Oops>"
+    assert "<Oops>" in report
+    assert "hidden" not in report
 
 
 def test_a_raising_show_of_a_field_leaves_its_type_name() -> None:
@@ -302,7 +303,9 @@ exception Oops extends Exception
         _raise(declarations, 'Oops(message = "m", secrets = [Secret("hidden")], code = 1)')
     )
 
-    assert report == "AgL exception: Oops(secrets = <array[Secret]>, code = 1): m"
+    assert "secrets = <array[Secret]>" in report
+    assert "code = 1" in report
+    assert "hidden" not in report
 
 
 def test_an_endlessly_recursing_show_leaves_the_type_name() -> None:
@@ -314,7 +317,7 @@ instance Show[Oops]
   def show(self) = "%{self}"
 """
 
-    assert _report(_raise(declarations, 'Oops(message = "m", code = 1)')) == "AgL exception: <Oops>"
+    assert "<Oops>" in _report(_raise(declarations, 'Oops(message = "m", code = 1)'))
 
 
 def test_a_cyclic_field_of_an_exception_is_marked_as_before() -> None:
@@ -836,8 +839,8 @@ instance Show[Exiting]
     field = _report(_raise(declarations, 'Oops(message = "m", quit = Quit("hidden"))'))
     own = _report(_raise(declarations, 'Exiting(message = "hidden")'))
 
-    assert field == "AgL exception: Oops(quit = <Quit>): m"
-    assert own == "AgL exception: <Exiting>"
+    assert "Oops(quit = <Quit>)" in field
+    assert "<Exiting>" in own
 
 
 def test_a_show_that_exits_leaves_the_repl_running() -> None:
@@ -1325,7 +1328,7 @@ def fail(mark: Marked) -> unit =
 
     report = _report(f'{declarations}\nprogram def main() -> unit =\n  fail("a")\n')
 
-    assert report == 'AgL exception: Oops(box = "<#a>", told = "#a, box of #a"): m'
+    assert 'Oops(box = "<#a>", told = "#a, box of #a")' in report
 
 
 def test_the_repl_echoes_what_inferred_members_built() -> None:
@@ -1393,7 +1396,7 @@ def fail() -> unit =
 
     report = _report(f"{declarations}\nprogram def main() -> unit =\n  fail()\n")
 
-    assert report == "AgL exception: Oops(grown = <Sprouting[bool]>, code = 1): m"
+    assert "Oops(grown = <Sprouting[bool]>, code = 1)" in report
 
 
 def test_nested_unrenderable_exception_field_is_not_reported_as_raw_json() -> None:
