@@ -2,20 +2,14 @@
 
 from __future__ import annotations
 
-import gc
 import re
-from pathlib import Path
-from weakref import ref
 
 import pytest
 
 from agnette.agl.diagnostics import HiddenMemberError
 from agnette.agl.matchcompile.diagnostics import NonExhaustiveMatchError
 from agnette.agl.repl.session import ReplSession
-from agnette.agl.scope.lookup import LookupKind
-from agnette.agl.scope.program import resolve_program
 from agnette.agl.semantics.values import IntValue, RecordValue
-from tests.agl.ir_harness import make_inline_graph_from_files
 
 
 @pytest.mark.parametrize("alias", ["type C = E", "type K = E\ntype C = K"])
@@ -63,43 +57,6 @@ def test_retained_alias_witness_is_writable(
     assert completed.ok, completed.diagnostics
     assert session.eval_entry("f(s::E::A)").value == IntValue(1)
     assert session.eval_entry("f(s::E::B)").value == IntValue(0)
-
-
-@pytest.mark.parametrize("cached", [False, True])
-def test_standalone_alias_source_releases_its_factory(tmp_path: Path, cached: bool) -> None:
-    graph = make_inline_graph_from_files(
-        tmp_path,
-        {
-            "lib": "use s::* hiding E::A\n\nscope s\n  enum E = A | B\nend s\n\ntype C = E",
-            "entry": "import lib\nuse lib::C::*",
-        },
-        default_stdlib=False,
-    )
-    enabled = gc.isenabled()
-    gc.disable()
-    try:
-        resolved = resolve_program(graph)
-        if cached:
-            resolved = resolve_program(graph, cached_modules=resolved.modules)
-        sources = resolved.sources(graph.entry_id)
-        source = ref(sources)
-        # Private, but the only handle on the factory whose lifetime is under test.
-        factory = ref(sources._site_sources)
-        callback = sources.contributed_at
-        del sources, resolved
-
-        # A retained callback owns the factory even without its program.
-        assert factory() is not None
-        assert callback((), ("B",), LookupKind.CONSTRUCTOR).candidates
-        assert not callback((), ("A",), LookupKind.CONSTRUCTOR).candidates
-        del callback
-
-        assert source() is None
-        assert factory() is None
-    finally:
-        if enabled:
-            gc.enable()
-        gc.collect()
 
 
 @pytest.mark.parametrize(

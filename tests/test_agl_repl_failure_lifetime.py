@@ -2,31 +2,29 @@
 
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 from weakref import ref
 
 import pytest
 
-from agnette.agl.diagnostics import AglError, AglSyntaxError, AglTypeError
 from agnette.agl.repl import ReplSession
-from agnette.agl.repl.session import _static_verdict
 from agnette.agl.semantics.values import IntValue
-from tests._agl_helpers import dummy_span
 
 pytestmark = pytest.mark.usefixtures("no_cyclic_gc")
 
 
-class _Payload:
-    pass
-
-
-def _raised[T: BaseException](error: T, payload: _Payload) -> T:
-    try:
-        raise error
-    except BaseException:
-        return error
-
-
-@pytest.mark.parametrize("text", ["missing_name", 'let value: int = "text"', "let ="])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "missing_name",
+        'let value: int = "text"',
+        "let =",
+        "def same[T](x: T) -> T = x\nsame()",
+        "(" * 3000 + "1" + ")" * 3000,
+    ],
+    ids=["scope", "type", "syntax", "binding", "nesting"],
+)
 def test_static_failure_data_does_not_keep_a_closed_session_alive(text: str) -> None:
     session = ReplSession(default_stdlib=False)
     owner = ref(session)
@@ -73,74 +71,30 @@ def test_retained_public_session_callback_keeps_its_context_alive() -> None:
     assert owner() is None
 
 
-def test_host_debug_callback_retains_only_the_live_register_across_reset() -> None:
-    # The host outlives entries (interpreters keep it), so it must reach the debug
-    # register without keeping the session alive; nothing public exposes it.
+def test_reset_restores_debug_and_keeps_only_the_temp_paths_made_under_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    os_temp = tmp_path / "os-temp"
+    os_temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(os_temp))
     session = ReplSession()
     owner = ref(session)
-    assert not session.open()
-    assert session.eval_entry("import std/config").ok
-    assert session.eval_entry("std/config::debug := true").ok
-    host = session._host
-    assert host.debug()
-    session.reset()
-    assert host.debug() == session._host.debug()
-    assert session.eval_entry("import std/config").ok
-    assert session.eval_entry("std/config::debug := false").ok
-    assert not host.debug()
-    session.close()
+    assert session.open() == ()
+    try:
+        assert session.eval_entry("import std/config\nstd/config::debug := true").ok
+        assert session.eval_entry("import std/fs\nfs::temp-file()").ok
+        (kept,) = os_temp.iterdir()
+
+        session.reset()
+        assert list(os_temp.iterdir()) == [kept]
+        assert session.eval_entry("import std/fs\nfs::temp-file()").ok
+        assert len(list(os_temp.iterdir())) == 2
+    finally:
+        session.close()
     del session
 
+    assert list(os_temp.iterdir()) == [kept]
     assert owner() is None
-    assert not host.debug()
-
-
-def test_static_verdict_preserves_diagnostics_and_causal_objects_without_frames() -> None:
-    payload = _Payload()
-    owner = ref(payload)
-    cause = _raised(ValueError("cause"), payload)
-    context = _raised(RuntimeError("context"), payload)
-    failure = AglTypeError("rejected")
-    failure.__cause__ = cause
-    failure.__context__ = context
-    failure.add_note("semantic note")
-    diagnostics = failure.diagnostics()
-
-    def reject() -> None:
-        raise failure
-
-    verdict = _static_verdict(reject)
-    del payload
-    assert verdict is failure
-    assert verdict.diagnostics() == diagnostics
-    assert verdict.__cause__ is cause and verdict.__context__ is context
-    assert verdict.__notes__ == ["semantic note"]
-    assert verdict.__traceback__ is cause.__traceback__ is context.__traceback__ is None
-    assert owner() is None
-
-
-def test_static_verdict_handles_shared_and_cyclic_causal_links() -> None:
-    failure = AglSyntaxError("rejected", span=dummy_span())
-    cause = AglError("cause")
-    failure.__cause__ = failure.__context__ = cause
-    cause.__cause__ = failure
-
-    def reject() -> None:
-        raise failure
-
-    assert _static_verdict(reject) is failure
-    assert failure.__cause__ is failure.__context__ is cause
-    assert cause.__cause__ is failure
-    assert failure.__traceback__ is None
-
-
-def test_unexpected_probe_exception_keeps_its_traceback() -> None:
-    def reject() -> None:
-        raise RuntimeError("unexpected")
-
-    with pytest.raises(RuntimeError) as caught:
-        _static_verdict(reject)
-    assert caught.value.__traceback__ is not None
 
 
 def test_static_failure_does_not_prevent_later_evaluation() -> None:

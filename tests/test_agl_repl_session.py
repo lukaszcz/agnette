@@ -79,6 +79,7 @@ from agnette.core.origin import HostValue
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.store import global_store
 from tests._agl_helpers import REPO_STDLIB_ROOT, agent_value, declared_value, repl_session_with_root
+from tests._agl_interrupted_import import SLOW_PARAMETER, session_after_interrupted_import
 from tests._process_helpers import FakeShell
 from tests.agl.qualifier_support import (
     accepted,
@@ -7716,35 +7717,6 @@ class _InterruptAgent:
         raise KeyboardInterrupt
 
 
-def _write_interrupted_cycle(root: Path) -> None:
-    """Modules ``a`` and ``b`` importing each other; ``b`` has two initializers."""
-    (root / "a.agl").write_text("import b\ndef a-val() -> int = 1\n")
-    (root / "b.agl").write_text("import a\nlet x = 1\nlet y = 2\ndef b-val() -> int = 2\n")
-
-
-def _interrupt_initializer(patcher: pytest.MonkeyPatch, module_id: ModuleId, *, at: int) -> None:
-    """Deliver Ctrl-C at *module_id*'s *at*-th initializer.
-
-    Module initializers are constant expressions that reach no external
-    boundary, so the interrupt is injected where the interpreter runs them.
-    """
-    from agnette.agl.eval.ir_interpreter import IrInterpreter
-    from agnette.agl.ir.nodes import IrExpr
-
-    original = IrInterpreter._eval_and_record_initializer
-    seen = 0
-
-    def interrupt(interp: IrInterpreter, initialized: ModuleId, node: IrExpr) -> None:
-        nonlocal seen
-        if initialized == module_id:
-            seen += 1
-            if seen == at:
-                raise KeyboardInterrupt
-        original(interp, initialized, node)
-
-    patcher.setattr(IrInterpreter, "_eval_and_record_initializer", interrupt)
-
-
 class TestAgentCancellation:
     def test_interrupted_command_and_cancelled_agent_abort_the_entry_distinctly(self) -> None:
         session = open_session(agent_dispatcher=_InterruptAgent())
@@ -9516,58 +9488,36 @@ class TestImports:
         assert r2.ok, r2.diagnostics
         assert _int(r2.value) == 42
 
-    def test_repl_prunes_both_import_cycle_members_when_one_is_interrupted(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Regression: an interrupt partway through an import cycle must not
-        # retain one cycle member while dropping the other. ``a`` imports
-        # ``b`` and vice versa; ``a`` completes trivially (it has no
-        # initializers of its own) while an interrupt lands between ``b``'s
-        # two initializers, so ``b`` never completes. The module-adjacency
-        # fixpoint must prune ``a`` too, so a retry links both afresh.
-        _write_interrupted_cycle(tmp_path)
-        s = repl_session_with_root(tmp_path)
-        with monkeypatch.context() as interrupted:
-            _interrupt_initializer(interrupted, ModuleId(("b",)), at=2)
-            assert not s.eval_entry("import a::*\na-val()").ok
-
-        # The wildcard import is retained only by a fully successful entry.
-        later = s.eval_entry("a-val()")
-        assert [d.line for d in later.diagnostics] == [1]
-        retried = s.eval_entry("import a::*\nimport b\nb::y + a-val()")
-        assert retried.ok, retried.diagnostics
-        assert _int(retried.value) == 3
-
-    def test_ordinary_entry_after_pruned_import_cycle_still_evaluates(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Regression: the symbols and functions allocated for a dropped
-        # import-cycle member must not linger in the persistent link image, so
-        # an entry that does NOT reference the dropped modules still lowers
-        # and evaluates.
-        _write_interrupted_cycle(tmp_path)
-        s = repl_session_with_root(tmp_path)
-        with monkeypatch.context() as interrupted:
-            _interrupt_initializer(interrupted, ModuleId(("b",)), at=2)
-            assert not s.eval_entry("import a::*\na-val()").ok
+    def test_an_interrupted_import_cycle_can_be_imported_again(self, tmp_path: Path) -> None:
+        # ``a`` and ``b`` import each other; the interrupt lands while ``b``'s
+        # parameter is read, and neither may stay loaded without the other.
+        (tmp_path / "a.agl").write_text("import b\ndef a-val() -> int = 1\n")
+        (tmp_path / "b.agl").write_text(
+            "import a\nimport slow\nlet y = 2\ndef b-val() -> int = 2\n" + SLOW_PARAMETER
+        )
+        s = session_after_interrupted_import(tmp_path, "import a::*\na-val()")
 
         ordinary = s.eval_entry("1 + 1")
         assert ordinary.ok, ordinary.diagnostics
         assert _int(ordinary.value) == 2
+        # The wildcard import is retained only by a fully successful entry.
+        later = s.eval_entry("a-val()")
+        assert [d.line for d in later.diagnostics] == [1]
+
+        retried = s.eval_entry("import a::*\nimport b\nb::y + a-val()")
+        assert retried.ok, retried.diagnostics
+        assert _int(retried.value) == 3
 
     def test_interrupted_import_can_be_edited_retried_and_reimported_after_reset(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path
     ) -> None:
         library = tmp_path / "worker.agl"
         library.write_text(
-            "record Old\n  value: int = 1\ndef answer() -> int = Old().value\nlet pending = 0\n"
+            "import slow\nrecord Old\n  value: int = 1\ndef answer() -> int = Old().value\n"
+            + SLOW_PARAMETER
         )
-        session = ReplSession(cwd=tmp_path)
-        assert session.open() == ()
+        session = session_after_interrupted_import(tmp_path, "import worker")
         try:
-            with monkeypatch.context() as interrupted:
-                _interrupt_initializer(interrupted, ModuleId(("worker",)), at=1)
-                assert not session.eval_entry("import worker").ok
             library.write_text("record Box\n  value: int = 42\ndef answer() -> int = Box().value\n")
             source = "import worker\nworker::answer()"
             retried = session.eval_entry(source)
@@ -11077,12 +11027,10 @@ class TestBareTypeEntry:
         assert any("nope" in d.message and "not defined" in d.message for d in r.diagnostics)
 
     def test_type_entry_does_not_mutate_session_state(self) -> None:
-        # Like ``:type``, a bare type entry must not promote, advance node ids,
-        # or install any binding.
+        # Like ``:type``, a bare type entry must not promote anything or
+        # install any binding.
         s = open_session()
-        before = s._next_node_id
         s.eval_entry("int")
-        assert s._next_node_id == before
         assert s.bindings() == []
         assert s.type_names() == frozenset()
 
@@ -11674,7 +11622,7 @@ class TestDeferredStdlibResolution:
 
         Mirrors how ``commands/repl.py`` resolves this session's stdlib root
         (``current_config_context(...).home``): the deferred resolution in
-        ``_ensure_roots`` must use the same seam, not a hardcoded
+        the session must use the same seam, not a hardcoded
         ``Path.home()``, so a relocated ``AGM_HOME`` is honored here exactly
         as it is for every other AgM home lookup.
         """
@@ -11689,9 +11637,10 @@ class TestDeferredStdlibResolution:
         s = ReplSession()
         assert s.open() == ()
 
-        # The store copy equals the shipped files, so only the selected root tells them apart.
-        assert s._roots is not None
-        assert stdlib_root.resolve() in s._roots.stdlib_roots
+        # The store copy equals the shipped files, so only its location tells them apart:
+        # a module it lacks is reported at the path it was looked for.
+        (missing,) = s.eval_entry("import std/absent").diagnostics
+        assert str(stdlib_root.resolve() / MODULE_TREE_DIRNAME / "absent.agl") in missing.message
 
 
 class TestExceptionRootAcrossEntries:

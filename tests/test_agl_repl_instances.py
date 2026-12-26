@@ -6,12 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.eval.ir_interpreter import IrInterpreter
-from agnette.agl.ir.nodes import IrExpr
-from agnette.agl.modules.ids import ModuleId
 from agnette.agl.repl import ReplSession
-from agnette.agl.semantics.values import IntValue, TextValue
+from agnette.agl.semantics.values import ArrayValue, IntValue, TextValue
 from tests._agl_helpers import repl_session_with_root
+from tests._agl_interrupted_import import SLOW_PARAMETER, session_after_interrupted_import
 from tests.test_agl_repl_session import open_session
 
 _SHOW = "trait Show[A]\n  def show(x: A) -> text"
@@ -159,36 +157,17 @@ def test_a_contextual_block_instance_survives_an_earlier_runtime_failure(constra
     assert s.eval_entry("show([1])").value == TextValue("array")
 
 
-def test_an_interrupted_import_can_replace_an_overlapping_instance(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_an_interrupted_import_can_replace_an_overlapping_instance(tmp_path: Path) -> None:
     (tmp_path / "kit.agl").write_text(
         "trait Display[A]\n  def display(x: A) -> text\n"
         'instance Display[int]\n  def display(x) = "i%{x}"\n'
     )
     worker = tmp_path / "worker.agl"
-    record = "import kit::*\nrecord Box[T]\n  value: T\n"
+    record = "import kit::*\nimport slow\nrecord Box[T]\n  value: T\n"
     worker.write_text(
-        record + 'instance[A] Display[Box[A]]\n  def display(x) = "old"\nlet pending = 0\n'
+        record + 'instance[A] Display[Box[A]]\n  def display(x) = "old"\n' + SLOW_PARAMETER
     )
-    s = repl_session_with_root(tmp_path)
-    original = IrInterpreter._eval_and_record_initializer
-    worker_id = ModuleId(("worker",))
-    interrupted = False
-
-    # Module initializers are constant expressions, so no external boundary
-    # runs inside one: simulate Ctrl-C at the worker's initializer directly.
-    def interrupt(interp: IrInterpreter, module_id: ModuleId, node: IrExpr) -> None:
-        nonlocal interrupted
-        if module_id == worker_id:
-            interrupted = True
-            raise KeyboardInterrupt
-        original(interp, module_id, node)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(IrInterpreter, "_eval_and_record_initializer", interrupt)
-        assert not s.eval_entry("import worker").ok
-    assert interrupted
+    s = session_after_interrupted_import(tmp_path, "import worker")
 
     worker.write_text(record + 'instance Display[Box[int]]\n  def display(x) = "new"\n')
     retried = s.eval_entry(
@@ -199,31 +178,21 @@ def test_an_interrupted_import_can_replace_an_overlapping_instance(
     assert retried.value == TextValue("i1new")
 
 
-def test_interrupted_import_does_not_leave_parse_definitions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_an_interrupted_import_of_a_parse_instance_leaves_the_session_usable(
+    tmp_path: Path,
 ) -> None:
     (tmp_path / "worker.agl").write_text(
+        "import slow\n"
         "record Node\n  children: array[Node]\n"
         "instance Parse[Node]\n  def parse(source: text, origin) = Node(children = [])\n"
-        'def read() -> array[Node] = parse::[array[Node]]("[]")\n'
-        "let pending = 0\n"
+        'def read() -> array[Node] = parse::[array[Node]]("[]")\n' + SLOW_PARAMETER
     )
-    s = repl_session_with_root(tmp_path)
-    original = IrInterpreter._eval_and_record_initializer
-    interrupted = False
+    s = session_after_interrupted_import(tmp_path, "import worker")
 
-    def interrupt(interp: IrInterpreter, module_id: ModuleId, node: IrExpr) -> None:
-        nonlocal interrupted
-        if module_id == ModuleId(("worker",)):
-            interrupted = True
-            raise KeyboardInterrupt
-        original(interp, module_id, node)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(IrInterpreter, "_eval_and_record_initializer", interrupt)
-        assert not s.eval_entry("import worker").ok
-    assert interrupted
-    assert s.eval_entry("1").ok
+    assert s.eval_entry("1").value == IntValue(1)
+    retried = s.eval_entry("import worker\nworker::read()")
+    assert retried.ok, retried.diagnostics
+    assert retried.value == ArrayValue([])
 
 
 def test_a_later_instance_of_one_head_replaces_an_earlier_one_in_any_scope() -> None:

@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import itertools
-from typing import Any
 
 import pytest
-from lark.lexer import Token
 
 from agnette.agl.highlight.categories import Category, Span
 from agnette.agl.highlight.lexical import (
-    _attribute_styles,
     declared_names,
     lexical_spans,
 )
@@ -89,24 +86,14 @@ def test_construct_categories(source: str, word: str, category: Category) -> Non
     assert any(a <= start < b and c == category for a, b, c in spans)
 
 
-def test_unclosed_attribute_arguments_are_scanned_linearly() -> None:
-    class CountingToken(Token):
-        type_reads = 0
+def test_very_many_unclosed_attributes_are_all_highlighted() -> None:
+    """Looking for each one's closer afresh would overrun the suite's CPU ceiling."""
+    count = 20_000
+    source = "@doc(" * count
+    spans = lexical_spans(source)
 
-        def __getattribute__(self, name: str) -> Any:
-            if name == "type":
-                type(self).type_reads += 1
-            return super().__getattribute__(name)
-
-    tokens = [
-        CountingToken(token_type, text)
-        for _ in range(512)
-        for token_type, text in (("AT", "@"), ("NAME", "doc"), ("LPAR", "("))
-    ]
-
-    _attribute_styles(tokens)
-
-    assert CountingToken.type_reads <= len(tokens) * 8
+    names = [category for start, end, category in spans if source[start:end] == "doc"]
+    assert names == [Category.ATTRIBUTE] * count
 
 
 @pytest.mark.parametrize(

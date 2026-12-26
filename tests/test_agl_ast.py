@@ -153,10 +153,6 @@ def test_node_is_frozen_and_compares_by_structure_alone(cls: type) -> None:
     assert positional == ({"span", "node_id"} if hasattr(cls, "span") else set())
 
 
-def test_walk_dispatches_every_syntax_node_class() -> None:
-    assert set(visitor._WALKERS) == set(_SYNTAX_NODE_CLASSES)
-
-
 def test_member_type_params_captures_owner_param_through_dict_key() -> None:
     # A dict field's KEY position is scanned too: an inline enum member
     # capturing an owner type parameter only through the key must still

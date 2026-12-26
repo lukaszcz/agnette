@@ -1,19 +1,21 @@
 """AgL grammar parity against exact lexical recognition, not semantic resolution."""
 
+import itertools
 import re
 from dataclasses import dataclass
 
 import pytest
+from lark.lexer import Token
 
 from agnette.agl.diagnostics import sentence
 from agnette.agl.highlight.agl_grammar import AGL_GRAMMAR
 from agnette.agl.highlight.categories import Category, Span
 from agnette.agl.highlight.grammar_eval import evaluate
-from agnette.agl.highlight.lexical import _token_spans, lexical_spans
+from agnette.agl.highlight.lexical import lexical_spans
 from agnette.agl.keywords import KEYWORDS, OPERATOR_SOFT_KEYWORDS, SOFT_KEYWORDS
-from agnette.agl.lexer import tokenize_recover
+from agnette.agl.lexer import lex_comment_spans, tokenize_recover
 from agnette.agl.lexer.scanner import scan
-from agnette.agl.lexer.token_stream import _RecoveryResult, _tokenize_recover
+from agnette.agl.lexer.tokens import ENV_HOLE_TOKENS, HOLE_START_TOKENS, LAYOUT_TOKENS
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.scope.symbols import BUILTIN_CALL_NAMES
 from agnette.agl.syntax import BUILTIN_TYPE_NAMES, Call
@@ -237,6 +239,89 @@ class Comparison:
     allowed: dict[int, str]
 
 
+_LITERAL_BACKGROUNDS = {
+    "TEMPLATE": Category.STRING,
+    "VERBATIM": Category.VERBATIM,
+    "INTERP": Category.TEXT,
+}
+_LITERAL_TOKENS = {
+    "TEMPLATE": Category.STRING,
+    "STRING": Category.STRING,
+    "VERBATIM": Category.VERBATIM,
+    "INTERP": Category.INTERPOLATION,
+}
+_VERBATIM_PAYLOAD = {"STRING_FRAGMENT", "VERBATIM_END", "VERBATIM_TAIL"} | HOLE_START_TOKENS
+
+
+def _token_color(token: Token, spelling: str, following: str | None) -> Category:
+    """Classify one recovered token by its type, or by its spelling standing alone."""
+    if token.type == "ERROR":
+        return Category.ERROR
+    if token.type in ENV_HOLE_TOKENS:
+        return Category.ENV_HOLE
+    if token.type in {"NAME", "OP_NAME"}:
+        return _plain_name(spelling, following)
+    literal = _LITERAL_TOKENS.get(token.type.partition("_")[0])
+    return literal or lexical_spans(spelling)[0][2]
+
+
+def _recovered_spans(text: str, tokens: list[Token]) -> list[Span]:
+    """Partition *text* by its recovered *tokens*, whichever diagnostics the caller left out.
+
+    A token starting later owns an overlap; literals lie beneath their holes.
+    """
+    painted: list[Span] = []
+    literals: list[tuple[int, Category]] = []
+    for token, after in itertools.zip_longest(tokens, tokens[1:]):
+        kind, _, edge = token.type.partition("_")
+        if token.type == "ERROR":
+            rejected = [at for at, _ in literals]
+            if token.start_pos in rejected:
+                owner = rejected.index(token.start_pos)
+                painted.extend((at, token.end_pos, color) for at, color in literals[owner:])
+                del literals[owner:]
+        elif kind not in _LITERAL_BACKGROUNDS:
+            continue
+        elif edge == "END" and literals:
+            at, color = literals.pop()
+            painted.append((at, token.end_pos, color))
+        # A dollar deferred by its bracket has no payload.
+        elif edge == "START" and (
+            kind != "VERBATIM" or (after is not None and after.type in _VERBATIM_PAYLOAD)
+        ):
+            literals.append((token.start_pos, _LITERAL_BACKGROUNDS[kind]))
+    painted.extend((at, len(text), color) for at, color in literals)
+    painted.extend((start, end, Category.COMMENT) for start, end in lex_comment_spans(text))
+    significant = [token for token in tokens if token.type not in LAYOUT_TOKENS]
+    for token, after in itertools.zip_longest(significant, significant[1:]):
+        spelling = text[token.start_pos : token.end_pos]
+        # A loop's implicit terminator spells nothing of its own.
+        implicit = token.type == "done" and spelling != "done"
+        if spelling and token.type != "STRING_FRAGMENT" and not implicit:
+            color = _token_color(token, spelling, after.type if after is not None else None)
+            painted.append((token.start_pos, token.end_pos, color))
+
+    colors = [Category.TEXT] * len(text)
+    for start, end, color in sorted(painted, key=lambda span: span[0]):
+        colors[start:end] = [color] * (end - start)
+    position = text.find("\\")
+    while position >= 0:
+        stop = position + 1
+        if colors[position] == Category.STRING:
+            color = Category.STRING_ESCAPE
+            try:
+                _, stop = decode_escape(text, position)
+            except ValueSyntaxError as invalid:
+                stop = invalid.end
+                color = Category.ERROR
+            colors[position:stop] = [color] * (stop - position)
+        position = text.find("\\", stop)
+
+    cuts = {0, len(text), *(edge for start, end, _ in painted for edge in (start, end))}
+    cuts.update(index for index in range(1, len(text)) if colors[index] != colors[index - 1])
+    return [(start, end, colors[start]) for start, end in itertools.pairwise(sorted(cuts))]
+
+
 def _buffered_holes(source: str, start: int, end: int) -> list[int]:
     """Locate candidates only; the recovery lexer validates ownership and closure."""
     return [index for index in range(start, end - 1) if source.startswith(("%{", "%!{"), index)]
@@ -262,8 +347,7 @@ def _buffered_code_evidence(source: str, start: int, end: int) -> dict[int, Cate
             continue
         fragment = '"' + source[opening:end]
         text, offsets = _normalized_offsets(fragment)
-        recovery = _tokenize_recover(text)
-        tokens = recovery.tokens
+        tokens, _ = tokenize_recover(text)
         depth = 0
         stop = len(fragment)
         for part in tokens:
@@ -274,12 +358,8 @@ def _buffered_code_evidence(source: str, start: int, end: int) -> dict[int, Cate
                 break
         spans = [
             (offsets[a], offsets[b], category)
-            for a, b, category in _token_spans(
-                text,
-                [part for part in tokens if part.type != "ERROR" or part.start_pos != 0],
-                recovery.comments,
-                frozenset(),
-                frozenset(),
+            for a, b, category in _recovered_spans(
+                text, [part for part in tokens if part.type != "ERROR" or part.start_pos != 0]
             )
         ]
         for index, category in enumerate(_project(fragment, spans)[1:stop], opening):
@@ -309,13 +389,9 @@ def _verbatim_evidence(source: str, start: int, end: int) -> list[Category]:
                 probe += " " + line[margin:]
                 positions.append(None)
                 positions.extend(range(opening + margin, opening + len(line)))
-    recovery = _tokenize_recover(probe)
-    spans = _token_spans(
-        probe,
-        [part for part in recovery.tokens if part.type != "ERROR" or part.start_pos != 0],
-        recovery.comments,
-        frozenset(),
-        frozenset(),
+    tokens, _ = tokenize_recover(probe)
+    spans = _recovered_spans(
+        probe, [part for part in tokens if part.type != "ERROR" or part.start_pos != 0]
     )
     # Removed block margins remain literal background, not code evidence.
     evidence = [Category.VERBATIM] * len(fragment)
@@ -336,14 +412,14 @@ def _native_owner_evidence(text: str, tail: int, delimiter: str) -> dict[int, Ca
     evidence: dict[int, Category] = {}
     while tail < len(text):
         probe = prefix + text[tail:]
-        scanned = _tokenize_recover(probe)
+        tokens, errors = tokenize_recover(probe)
         rejected = next(
-            (part for part in scanned.tokens if part.type == "ERROR" and part.start_pos == 0),
+            (part for part in tokens if part.type == "ERROR" and part.start_pos == 0),
             None,
         )
         failures = [
             error.span.start_offset
-            for error in scanned.errors
+            for error in errors
             if rejected is not None
             and len(prefix) <= error.span.start_offset <= rejected.end_pos
             and probe[error.span.start_offset : error.span.start_offset + 1] in {"\\", "\n"}
@@ -354,7 +430,7 @@ def _native_owner_evidence(text: str, tail: int, delimiter: str) -> dict[int, Ca
         stop = newline + 1 if newline >= 0 else len(probe)
         if not failures:
             depth = 0
-            for part in scanned.tokens:
+            for part in tokens:
                 if part.type == opening:
                     depth += 1
                 elif part.type == ending:
@@ -365,24 +441,18 @@ def _native_owner_evidence(text: str, tail: int, delimiter: str) -> dict[int, Ca
             if verbatim and rejected is not None:
                 # An empty reopened block has already dedented; it owns no tail.
                 stop = len(prefix)
-        spans = _token_spans(
-            probe,
-            [part for part in scanned.tokens if part.type != "ERROR"],
-            scanned.comments,
-            frozenset(),
-            frozenset(),
-        )
+        spans = _recovered_spans(probe, [part for part in tokens if part.type != "ERROR"])
         colors = _project(probe, spans)
         if not verbatim and (
             rejected is not None
-            or any(part.type == "STRING_TAIL" and part.start_pos == 0 for part in scanned.tokens)
+            or any(part.type == "STRING_TAIL" and part.start_pos == 0 for part in tokens)
         ):
             # This window contains at most one failing physical line. Earlier
             # failed holes never enter the ownership probe for its later holes.
             for position, category in _buffered_code_evidence(probe, 0, min(failure, stop)).items():
                 colors[position] = category
         # Only independent invalid-escape diagnostics own an ERROR suffix.
-        for error in scanned.errors:
+        for error in errors:
             position = error.span.start_offset
             if position >= stop or not probe.startswith("\\", position):
                 continue
@@ -402,14 +472,12 @@ def _native_owner_evidence(text: str, tail: int, delimiter: str) -> dict[int, Ca
     return evidence
 
 
-def _native_tail_evidence(
-    source: str, recovery: _RecoveryResult | None = None
-) -> dict[int, Category]:
+def _native_tail_evidence(source: str) -> dict[int, Category]:
     """Resume a known multiline owner after each independently diagnosed child failure."""
     text, offsets = _normalized_offsets(source)
-    recovery = recovery or _tokenize_recover(text)
+    tokens, errors = tokenize_recover(text)
     evidence: dict[int, Category] = {}
-    for token in recovery.tokens:
+    for token in tokens:
         if token.type != "ERROR":
             continue
         start = token.start_pos
@@ -422,12 +490,12 @@ def _native_tail_evidence(
         if delimiter is None or not any(
             part.start_pos == start
             and part.type == ("VERBATIM_START" if header else "TEMPLATE_START")
-            for part in recovery.tokens
+            for part in tokens
         ):
             continue
         failures = [
             error.span.start_offset
-            for error in recovery.errors
+            for error in errors
             if start <= error.span.start_offset <= token.end_pos
             and text[error.span.start_offset : error.span.start_offset + 1] in {"\\", "\n"}
         ]
@@ -466,8 +534,7 @@ def _allowed_differences(
         if actual[index] == Category.TEXT and expected[index] == Category.VERBATIM:
             allowed[index] = "verbatim-blank-indentation"
     text, offsets = _normalized_offsets(source)
-    recovery = _tokenize_recover(text)
-    tokens, errors = recovery.tokens, recovery.errors
+    tokens, errors = tokenize_recover(text)
     quote_stack: list[int] = []
     closing_owners: dict[int, int] = {}
     for token_index, token in enumerate(tokens):
@@ -588,12 +655,8 @@ def _allowed_differences(
                         source,
                         [
                             (offsets[a], offsets[b], category)
-                            for a, b, category in _token_spans(
-                                text,
-                                [part for part in tokens if part.type != "ERROR"],
-                                recovery.comments,
-                                frozenset(),
-                                frozenset(),
+                            for a, b, category in _recovered_spans(
+                                text, [part for part in tokens if part.type != "ERROR"]
                             )
                         ],
                     )
@@ -646,7 +709,7 @@ def _allowed_differences(
                         )
                     ):
                         allowed[index] = "rejected-verbatim-structure"
-    for index, category in _native_tail_evidence(source, recovery).items():
+    for index, category in _native_tail_evidence(source).items():
         if actual[index] == category and actual[index] != expected[index]:
             allowed[index] = "native-multiline-recovery-tail"
     return allowed

@@ -17,7 +17,6 @@ from agnette.agl.lexer import (
     tokenize,
     tokenize_recover,
 )
-from agnette.agl.lexer.token_stream import _tokenize_recover
 from agnette.agl.lexer.tokens import ERROR
 from agnette.util.text import normalize_newlines
 from tests._agl_corpus import lexical_corpus_batches
@@ -46,7 +45,6 @@ def test_recovery_reports_comments_outside_literals_and_error_lines(newline: str
     """Highlighting reads comments from the recovery pass: none in a `$` literal or error line."""
     source = newline.join(["# before", '"bad\\q" # after', "$ # literal", "# end"])
     expected = [(0, 8), (37, 42)]
-    assert _tokenize_recover(source).comments == expected
     assert lex_comment_spans(source) == expected
 
 

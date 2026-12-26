@@ -13,7 +13,6 @@ from agnette.agl.ir.program import ExecutableProgram
 from agnette.agl.ir.type_terms import free_nominals
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.lower import LinkImage, lower_repl_program
-from agnette.agl.lower import module as module_cache
 from agnette.agl.lower import program as lowering
 from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
 from agnette.agl.modules.ids import ModuleId
@@ -366,18 +365,26 @@ def test_link_failure_rolls_back_allocations_before_a_retry(tmp_path: Path) -> N
         session.close()
 
 
-def test_bounded_session_cache_eviction_is_safe(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(module_cache, "_SESSION_CAPACITY", 1)
-    (tmp_path / "worker.agl").write_text("def answer() -> int = 42\n")
-    source = "import worker\nworker::answer()"
-    compiled = _compiled(tmp_path, source)
-    for _ in range(2):
-        program = lower_repl_program(compiled, image=LinkImage(), source_text=source).program
-        interp = IrInterpreter(program)
-        interp.run()
-        assert interp.module_initializer_values[program.entry_module][-1] == IntValue(42)
+def test_a_session_importing_very_many_modules_evaluates_them_all(tmp_path: Path) -> None:
+    """More modules than lowered ones are kept for reuse, so the first are dropped again."""
+    count = 520
+    for number in range(count):
+        (tmp_path / f"m{number}.agl").write_text(f"def f() -> int = {number}\n")
+    session = ReplSession(cwd=tmp_path, default_stdlib=False)
+    assert session.open() == ()
+    try:
+        imports = "\n".join(f"import m{number}" for number in range(count))
+        total = " + ".join(f"m{number}::f()" for number in range(0, count, 40))
+        result = session.eval_entry(f"{imports}\n{total}")
+        assert result.ok, result.diagnostics
+        assert result.value == IntValue(sum(range(0, count, 40)))
+
+        session.reset()
+        again = session.eval_entry("import m0\nimport m519\nm0::f() + m519::f()")
+        assert again.ok, again.diagnostics
+        assert again.value == IntValue(519)
+    finally:
+        session.close()
 
 
 def test_new_import_after_entries_and_reset_does_not_share_library_values(

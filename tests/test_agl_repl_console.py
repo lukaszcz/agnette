@@ -27,6 +27,7 @@ import pytest
 from prompt_toolkit.application.current import create_app_session, get_app_session
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
+from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.input import PipeInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
@@ -34,7 +35,6 @@ from agnette.agl.repl import ReplSession as _ReplSession
 from agnette.agl.repl.console import (
     AglCompleter,
     AglPromptLexer,
-    _highlighted_agl_fragments,
     build_prompt_session,
     run_console,
 )
@@ -132,6 +132,13 @@ def drive(
                 output=DummyOutput(),
             )
     return out.getvalue()
+
+
+class _Terminal(io.StringIO):
+    """A stdout stand-in that is a terminal, so styled output keeps its colors."""
+
+    def isatty(self) -> bool:
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -339,42 +346,50 @@ class TestMultiline:
 
 
 class TestLexer:
-    def test_info_output_is_highlighted_as_agl(self) -> None:
+    def test_info_highlights_its_agl_but_not_its_prose(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("TERM", "xterm-256color")
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.delenv("PROMPT_TOOLKIT_COLOR_DEPTH", raising=False)
         session = ReplSession()
-        assert session.eval_entry("record Issue").ok
-        text = "Issue is a record type.\nType:\n  record Issue"
-        fragments = _highlighted_agl_fragments(
-            text, session, ((0, len("Issue")), (len("Issue is a record type.\nType:\n"), len(text)))
-        )
-        styles = {style for style, _text in fragments}
+        assert session.open() == ()
+        assert session.eval_entry("record Issue\n  is-open: bool\n  title: text").ok
+        described = session.info_of("Issue")
+        assert described is not None
 
-        assert "class:agl.keyword" in styles
-        assert "class:agl.type" in styles
-        assert fragments[0] == ("class:agl.type", "Issue")
-        assert ("class:agl.keyword", "is") not in fragments
+        terminal = _Terminal()
+        with _scripted_input(":info Issue\r\x04") as pipe, contextlib.redirect_stdout(terminal):
+            run_console(session, history_path=None, theme="dark", input=pipe, output=DummyOutput())
 
-    def test_info_type_is_highlighted_without_lexing_its_prose(self) -> None:
-        text = "1 is a value.\nType:\n  int"
-        type_start = len("1 is a value.\nType:\n")
-        fragments = _highlighted_agl_fragments(text, agl_ranges=((0, 1), (type_start, len(text))))
+        printed = to_formatted_text(ANSI(terminal.getvalue().replace("\r\n", "\n")))
+        text = "".join(character for _style, character, *_ in printed)
+        start = text.index(described)
+        styles = [style for style, *_ in printed]
 
-        assert ("class:agl.number", "1") in fragments
-        assert ("class:agl.type", "int") in fragments
-        assert ("class:agl.keyword", "is") not in fragments
+        def styles_of(spelling: str, after: str = "") -> set[str]:
+            position = start + described.index(spelling, described.index(after))
+            return set(styles[position : position + len(spelling)])
 
-    def test_highlighted_fragment_preserves_newlines_and_trailing_prose(self) -> None:
-        source = "let x = 1\nx"
-        trailing = "\nLocation: <repl>:1:5"
-        fragments = _highlighted_agl_fragments(source + trailing, agl_ranges=((0, len(source)),))
-
-        assert ("", "\n") in fragments
-        assert fragments[-1] == ("", trailing)
+        plain = styles_of("is a record type.")
+        assert len(plain) == 1
+        assert plain == styles_of("Location: <repl>:1:1")
+        (type_style,) = styles_of("Issue")
+        assert type_style not in plain
+        assert styles_of("Issue", after="Type:") == styles_of("bool") == {type_style}
+        assert styles_of("record", after="Type:").isdisjoint(plain | {type_style})
 
     def test_info_command_uses_the_highlighted_writer(self) -> None:
         output = drive("let count = 1\r:info count\r\x04")
 
         assert "count is a binding" in output
         assert "let count" in output
+
+    def test_info_on_a_builtin_type_prints_its_declaration_last(self) -> None:
+        output = drive(":info int\r\x04")
+
+        assert "int is a builtin type." in output
+        assert "builtin type int" in output
 
     def test_info_output_survives_a_warmed_global_output(self) -> None:
         # Left to itself prompt_toolkit resolves a process-global output that
@@ -1079,26 +1094,3 @@ class TestThemeThroughLoop:
                 ReplSession(), theme="light", input=pipe, output=DummyOutput()
             )
         assert ps.style is LIGHT_THEME
-
-
-class TestEntryClassifier:
-    """The prompt hands the loop the lex of the buffer its Enter key classified."""
-
-    def test_the_classified_buffer_is_returned_as_its_lex_once(self) -> None:
-        from agnette.agl.lexer import LexedSource
-        from agnette.agl.repl.console import _EntryClassifier
-
-        classifier = _EntryClassifier()
-        assert not classifier.is_incomplete("1 + 2")
-
-        entry = classifier.entry("1 + 2")
-        assert isinstance(entry, LexedSource) and entry.text == "1 + 2"
-        assert classifier.entry("1 + 2") == "1 + 2"
-
-    def test_a_buffer_other_than_the_classified_one_is_returned_as_text(self) -> None:
-        from agnette.agl.repl.console import _EntryClassifier
-
-        classifier = _EntryClassifier()
-        classifier.is_incomplete("1 + 2")
-
-        assert classifier.entry("3") == "3"

@@ -10,8 +10,6 @@ from pygments.token import Keyword, Name
 
 from agnette.agl.highlight.markdown_ext import (
     ContextPreprocessor,
-    _has_code_span_closer,
-    _scan_comments,
     formatter,
     validator,
 )
@@ -160,24 +158,20 @@ def test_literal_comment_delimiters_do_not_disable_context(prose: str) -> None:
     assert '<span class="kt">Point</span>' in html
 
 
-def test_unmatched_backtick_run_is_scanned_once() -> None:
-    with patch(
-        "agnette.agl.highlight.markdown_ext._has_code_span_closer", return_value=False
-    ) as has_closer:
-        assert _scan_comments(["`" * 128], 0, 0, None) == (0, None)
+@pytest.mark.parametrize(
+    "lines",
+    [["Use " + "`" * 300_000], ["`code`"] * 200_000],
+    ids=["unmatched-run", "spans"],
+)
+def test_very_many_backticks_do_not_hide_a_later_context(lines: list[str]) -> None:
+    """Rescanning a run, or copying the lines after each span, would overrun the CPU ceiling."""
+    fence = ["```agl", "Point", "```"]
+    context = "<!-- agl-context: record Point -->"
 
-    assert has_closer.call_count == 1
+    processed = ContextPreprocessor(_markdown()).run([*lines, "", context, *fence])
 
-
-def test_inline_code_closer_scan_does_not_slice_remaining_lines() -> None:
-    class SliceCheckingLines(list[str]):
-        def __getitem__(self, index: int | slice) -> str | list[str]:
-            if isinstance(index, slice):
-                pytest.fail("inline-code scan copied a slice of the document")
-            return super().__getitem__(index)
-
-    lines = SliceCheckingLines(["`code`", *["tail"] * 1000])
-    assert _has_code_span_closer(lines, 0, 1, 1)
+    assert processed[: len(lines)] == lines
+    assert context not in processed
 
 
 def test_unmatched_inline_code_delimiter_does_not_hide_markdown_comments() -> None:

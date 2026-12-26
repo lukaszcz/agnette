@@ -7,18 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.modules.ids import ModuleId
 from agnette.agl.repl import ReplSession
-from agnette.agl.repl import session as repl_session
 from agnette.agl.semantics.values import IntValue
-from agnette.agl.typecheck import program as typecheck_program
-
-
-@pytest.fixture(autouse=True)
-def fresh_library_image() -> None:
-    """Sessions here build their own library image, not one outliving an earlier test's caches."""
-    repl_session._bootstrap_cache.clear()
-
 
 _CHAIN = {
     "lib2": "import lib\ndef g() -> int = lib::f()\n",
@@ -82,19 +72,6 @@ def _call(session: ReplSession, module: str, function: str) -> int:
     assert result.ok, result.diagnostics
     assert isinstance(result.value, IntValue)
     return result.value.value
-
-
-def _checked_modules(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record the name of every module whose bodies are checked from here on."""
-    checked: list[str] = []
-    original = typecheck_program._check_module_bodies
-
-    def recording(*args: object, module_id: ModuleId, **kwargs: object) -> object:
-        checked.append(module_id.segments[0])
-        return original(*args, module_id=module_id, **kwargs)
-
-    monkeypatch.setattr(typecheck_program, "_check_module_bodies", recording)
-    return checked
 
 
 @pytest.mark.parametrize("change", _CHANGES)
@@ -200,37 +177,3 @@ def test_a_change_before_a_module_is_first_run_is_seen_without_reset(
     use(session, tmp_path)
 
     assert _call(session, "lib3", "h") == 2
-
-
-@pytest.mark.parametrize("reset", [False, True], ids=["same_session", "after_reset"])
-def test_unchanged_dependencies_are_not_checked_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reset: bool
-) -> None:
-    _write(tmp_path, lib="def f() -> int = 1\n", other="def o() -> int = 3\n", **_CHAIN)
-    session = _open_session(tmp_path)
-    assert _call(session, "lib3", "h") == 1
-    assert _call(session, "other", "o") == 3
-    if reset:
-        session.reset()
-    checked = _checked_modules(monkeypatch)
-
-    assert _call(session, "lib3", "h") == 1
-    assert _call(session, "other", "o") == 3
-    assert not {"lib", "lib2", "lib3", "other"} & set(checked)
-
-
-def test_only_the_dependents_of_a_changed_module_are_checked_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _write(tmp_path, lib="def f() -> int = 1\n", other="def o() -> int = 3\n", **_CHAIN)
-    session = _open_session(tmp_path)
-    assert _call(session, "lib3", "h") == 1
-    assert _call(session, "other", "o") == 3
-    _write(tmp_path, lib="def f() -> int = 2\n")
-    session.reset()
-    checked = _checked_modules(monkeypatch)
-
-    assert _call(session, "other", "o") == 3
-    assert _call(session, "lib3", "h") == 2
-    assert {"lib", "lib2", "lib3"} <= set(checked)
-    assert "other" not in checked

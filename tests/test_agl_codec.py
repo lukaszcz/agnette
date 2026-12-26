@@ -62,7 +62,7 @@ from agnette.agl.runtime.codec import (
     parse_contract_output,
 )
 from agnette.agl.runtime.render import render_value
-from agnette.agl.runtime.request import AgentRequest
+from agnette.agl.runtime.request import AgentRequest, AgentResponse
 from agnette.agl.semantics.exceptions import AglRaise
 from agnette.agl.semantics.external_names import ExternalName
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
@@ -105,6 +105,7 @@ from tests._agl_helpers import (
     enum_typedef,
     next_decl_id,
     record_type,
+    repl_session,
     run_inline_code,
     type_table_for,
 )
@@ -1059,41 +1060,46 @@ class TestRecursiveSchemaDerivation:
             },
         }
 
-    def test_assign_defs_keys_breaks_residual_collision_with_numeric_suffix(self) -> None:
-        # Three handles whose bare display forms all sanitize to the
-        # identical string despite being genuinely distinct instantiations
-        # (`X[A_B]`, `X[A, B]`, and the plain type `X_A_B` all sanitize to
-        # `X_A_B`), all in the entry module (so module-qualification cannot
-        # disambiguate them): the numeric suffix is the final,
-        # always-available disambiguator, tried incrementally until free.
-        from agnette.agl.ir.ids import NominalId
-        from agnette.agl.ir.type_terms import NominalDisplay, NominalTerm, RecordShape
-        from agnette.agl.type_derivation import _assign_defs_keys, _World
+    def test_types_whose_names_collide_once_sanitized_keep_schemas_of_their_own(self) -> None:
+        # `X[A_B]`, `X_A[B]` and `X_A_B` are distinct types of one module whose
+        # names all sanitize to `X_A_B`, so each needs a `$defs` entry of its own.
+        requests: list[AgentRequest] = []
 
-        def shape(name: str, params: int) -> RecordShape:
-            return RecordShape(
-                display=NominalDisplay(name, ENTRY_ID, (), True),
-                param_count=params,
-                relevant=tuple(range(params)),
-                fields=(),
-                alias=None,
-                aliases=(),
-                json_tag=name,
-                doc=None,
+        def reply(request: AgentRequest) -> AgentResponse:
+            requests.append(request)
+            fields = {"at": {"at": {"p": 1}}, "under": {"under": {"q": 2}}, "plain": {"plain": 3}}
+            return AgentResponse(
+                content=json.dumps(
+                    fields | {f"{name}-again": body for name, body in fields.items()}
+                )
             )
 
-        x, a_b, a, b, x_a_b = (NominalId(i) for i in range(1, 6))
-        world = _World(
-            {x: shape("X", 1), a_b: shape("A_B", 0), a: shape("A", 0), b: shape("B", 0)}
-            | {NominalId(6): shape("X", 2), x_a_b: shape("X_A_B", 0)}
+        result = repl_session(agent_dispatcher=reply).eval_entry(
+            "record A_B\n  p: int\n"
+            "record B\n  q: int\n"
+            "record X[T]\n  at: T\n"
+            "record X_A[T]\n  under: T\n"
+            "record X_A_B\n  plain: int\n"
+            "record Hub\n"
+            "  at: X[A_B]\n  at-again: X[A_B]\n"
+            "  under: X_A[B]\n  under-again: X_A[B]\n"
+            "  plain: X_A_B\n  plain-again: X_A_B\n"
+            'let hub: Hub = ask("go")\n'
+            "[hub.at.at.p, hub.under-again.under.q, hub.plain.plain]"
         )
-        h1 = NominalTerm(x, (NominalTerm(a_b),))
-        h2 = NominalTerm(NominalId(6), (NominalTerm(a), NominalTerm(b)))
-        h3 = NominalTerm(x_a_b)
-        keys = _assign_defs_keys((h1, h2, h3), world)
-        assert keys[h1] == "X_A_B"
-        assert keys[h2] == "X_A_B_2"
-        assert keys[h3] == "X_A_B_3"
+
+        assert result.value == ArrayValue([IntValue(1), IntValue(2), IntValue(3)])
+        (request,) = requests
+        _, fence, rest = request.prompt.partition("```json\n")
+        assert fence
+        schema = json.loads(rest.partition("```")[0])
+        references = {}
+        for name in ("at", "under", "plain"):
+            reference = schema["properties"][name]["$ref"]
+            assert schema["properties"][f"{name}-again"]["$ref"] == reference
+            assert schema["$defs"][reference.removeprefix("#/$defs/")]["required"] == [name]
+            references[name] = reference
+        assert len(set(references.values())) == 3
 
     def test_defs_key_order_is_deterministic_for_mutually_recursive_hub(self) -> None:
         # Hub has three direct neighbours (Alpha, Mike, Zulu) discovered off
@@ -3244,16 +3250,22 @@ class TestLenientParseAfterRepair:
         assert result.ok is False
         assert "Schema validation" in result.error_msg
 
-    def test_validate_and_decode_core_value_conversion_failure(self) -> None:
-        """_validate_and_decode_core: schema passes (permissive) but decode_value raises."""
-        from agnette.agl.ir.contracts import ScalarDecode, ScalarKind
-        from agnette.agl.runtime.codec import _validate_and_decode_core
+    def test_a_reply_spelling_one_dict_key_twice_is_invalid(self) -> None:
+        """Both keys satisfy the schema, yet they name the same ``int``."""
+        replies = iter(['{"2": "a", "2.0": "b"}', '{"2": "a", "3.0": "b"}'])
+        requests: list[AgentRequest] = []
 
-        # Permissive schema {} accepts anything; ScalarDecode(TEXT) rejects non-strings.
-        decode = ScalarDecode(ScalarKind.TEXT)
-        result = _validate_and_decode_core("42", 42, {}, decode)
-        assert result.ok is False
-        assert "Value conversion" in result.error_msg
+        def reply(request: AgentRequest) -> AgentResponse:
+            requests.append(request)
+            return AgentResponse(content=next(replies))
+
+        result = repl_session(agent_dispatcher=reply).eval_entry(
+            'let names: dict[int, text] = ask("name them")\n[names[2], names[3]]'
+        )
+
+        assert result.ok, result.error
+        assert result.value == ArrayValue([TextValue("a"), TextValue("b")])
+        assert [request.attempt for request in requests] == [0, 1]
 
 
 class TestFencedRepairFallback:
@@ -3268,18 +3280,6 @@ class TestFencedRepairFallback:
         assert result.ok
         assert result.value == IntValue(42)
         assert result.normalized_raw == "42"
-
-    def test_lenient_json_decode_error_after_extraction(self) -> None:
-        """_parse_lenient: _extract_json_text returns a string that json.loads still rejects."""
-        from unittest.mock import patch
-
-        from agnette.agl.runtime import codec as codec_module
-
-        # Patch _extract_json_text to return a string that is NOT valid JSON.
-        with patch.object(codec_module, "_extract_json_text", return_value="{broken"):
-            result = _parse_typed("anything", IntType(), strict_json=False)
-        assert result.ok is False
-        assert "repair" in result.error_msg
 
 
 # ---------------------------------------------------------------------------

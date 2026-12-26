@@ -1431,25 +1431,20 @@ class TestInfo:
         assert described is not None
         assert described.endswith("\nLocation: <repl>:2:1")
 
-    def test_info_formats_full_function_parameter_metadata(self) -> None:
-        from agnette.agl.repl.session import _format_repl_signature
-        from agnette.agl.semantics.types import BoolType, IntType, TextType
-        from agnette.agl.typecheck.env import FunctionSignature, ParamSpec
-        from agnette.agl.zones import ParamZone
+    def test_info_shows_a_generic_function_with_all_its_parameters(self) -> None:
+        session = _open_session()
+        assert session.eval_entry(
+            "def pick[T](@arg-pos first: int, second: T, @arg-named third: bool = true) -> T"
+            " = second"
+        ).ok
 
-        signature = FunctionSignature(
-            params=(
-                ParamSpec("first", IntType(), ParamZone.POSITIONAL_ONLY, False),
-                ParamSpec("second", TextType(), ParamZone.STANDARD, True),
-                ParamSpec("third", BoolType(), ParamZone.NAMED_ONLY, False),
-            ),
-            result=IntType(),
-            type_params=("T",),
+        described = session.info_of("pick")
+
+        assert described is not None
+        assert described.startswith(
+            "pick is a function.\nSignature:\n"
+            "  def pick[T](first: int, second: T, third: bool) -> T\n"
         )
-
-        rendered = _format_repl_signature(signature)
-
-        assert rendered == "[T](first: int, second: text, third: bool) -> int"
 
 
 class TestInfoDocs:

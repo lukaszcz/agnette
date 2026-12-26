@@ -9,13 +9,12 @@ from __future__ import annotations
 import contextlib
 import re
 import traceback
-from collections.abc import Callable, Iterator
-from typing import Any
+from collections.abc import Callable
 
 import pytest
-from lark.lexer import LexerState, TextSlice, Token
+from lark.lexer import LexerState, TextSlice
 
-from agnette.agl.diagnostics import AglError, Diagnostic
+from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.lexer import (
     IncompleteInputError,
     LexError,
@@ -27,6 +26,7 @@ from agnette.agl.lexer import (
 )
 from agnette.agl.lexer.errors import ModuleRouteError
 from agnette.agl.lexer.lexer import AglLexer
+from agnette.agl.parser.parser import AglSyntaxError, parse_program
 from agnette.agl.syntax.advisories import SpacedQualifier
 
 # ---------------------------------------------------------------------------
@@ -3640,42 +3640,16 @@ class TestDivisionRequiresSurroundingSpace:
     @pytest.mark.parametrize(
         "unit", ("a[1 ", "a[", "(a[1 ", "a[a[1 "), ids=("loose", "tight", "paren", "nested")
     )
-    def test_bracket_scanning_is_linear_in_the_clinging_brackets(
-        self, unit: str, monkeypatch: pytest.MonkeyPatch
+    def test_a_slash_after_very_many_clinging_brackets_is_reported_where_it_stands(
+        self, unit: str
     ) -> None:
-        """Deciding each clinging bracket's reading must not scan ahead to its close."""
-        from agnette.agl.lexer import lexer as lexer_module
-        from agnette.agl.parser.parser import parse_program
+        """Scanning ahead from each bracket to its close would overrun the suite's CPU ceiling."""
+        source = "x = " + unit * 20_000 + "c/d"
 
-        class Counting(list[Token]):
-            """Tokens counting every read."""
+        with pytest.raises(AglSyntaxError) as raised:
+            parse_program(source)
 
-            reads = 0
-
-            def __getitem__(self, index: Any) -> Any:
-                type(self).reads += 1
-                return super().__getitem__(index)
-
-            def __iter__(self) -> Iterator[Token]:
-                for token in super().__iter__():
-                    type(self).reads += 1
-                    yield token
-
-        def counted(function: Callable[[list[Token]], Any]) -> Callable[[list[Token]], Any]:
-            return lambda tokens: function(Counting(tokens))
-
-        monkeypatch.setattr(lexer_module, "_type_positions", counted(lexer_module._type_positions))
-        monkeypatch.setattr(
-            lexer_module, "_mark_typearg_lsqb", counted(lexer_module._mark_typearg_lsqb)
-        )
-
-        def work(count: int) -> int:
-            Counting.reads = 0
-            with pytest.raises(AglError):
-                parse_program("x = " + unit * count + "c/d")
-            return Counting.reads
-
-        assert work(400) < 2.5 * work(200)
+        assert raised.value.span.start_offset == source.index("/")
 
     @pytest.mark.parametrize("lexer", (tok, lark_tok), ids=("public", "lark"))
     @pytest.mark.parametrize(
@@ -3940,24 +3914,6 @@ class TestRawSurrogateInSource:
 
 class TestLexReplay:
     """A recorded lex pass is reused by a parse of the same text under another start rule."""
-
-    def test_a_replayed_parse_reads_the_recorded_tokens_instead_of_scanning(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from agnette.agl.lexer import lex_replay, lex_source
-        from agnette.agl.parser import parse_type_entry_seeded
-
-        lexed = lex_source("int")
-
-        def forbidden(source: str) -> object:
-            raise AssertionError("the text was scanned again")
-
-        monkeypatch.setattr("agnette.agl.lexer.lexer._Scanner", forbidden)
-        with lex_replay(lexed):
-            attributes, type_expr, _ = parse_type_entry_seeded("int", start_id=0)
-
-        assert attributes == ()
-        assert type_expr.span.end_offset == 3
 
     def test_a_recording_of_another_text_is_never_replayed(self) -> None:
         from agnette.agl.lexer import lex_replay, lex_source

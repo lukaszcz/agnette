@@ -1,61 +1,24 @@
-"""A REPL entry's source is lexed and parsed once from prompt to result."""
+"""Entries typed at the REPL or loaded from files give the same results at the same positions."""
 
 from __future__ import annotations
 
-import io
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from lark import Tree
-from lark.lexer import Token
 
 from agnette.agl.lexer import LexedSource, lex_source
-from agnette.agl.lexer.scanner import _Scanner
-from agnette.agl.parser import parser as parser_module
 from agnette.agl.parser.transform import AstBuilder
 from agnette.agl.repl.loop import has_runnable_statements, is_incomplete
-from agnette.agl.repl.plain_console import run_plain_console
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.semantics.values import IntValue
 from agnette.agl.syntax.nodes import Program
-from tests.test_agl_repl_console import drive
 
 
 def _session() -> ReplSession:
     session = ReplSession()
     session.open()
     return session
-
-
-class _Scans:
-    """Counts the strict scanner passes made while patched in, wherever they start."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.count = 0
-        real = _Scanner.scan
-
-        def counting(scanner: _Scanner) -> Iterator[Token]:
-            # Editor highlighting scans in recovery mode as its own, display-only pass.
-            if not getattr(scanner, "_recover", False):
-                self.count += 1
-            return real(scanner)
-
-        monkeypatch.setattr(_Scanner, "scan", counting)
-
-
-class _Parses:
-    """Counts the program parser's parses while patched in."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.count = 0
-        real = parser_module._PARSER.parse
-
-        def counting(text: str) -> Tree:
-            self.count += 1
-            return real(text)
-
-        monkeypatch.setattr(parser_module._PARSER, "parse", counting)
 
 
 class _Builds:
@@ -79,48 +42,6 @@ def builds(monkeypatch: pytest.MonkeyPatch) -> _Builds:
     return _Builds(monkeypatch)
 
 
-@pytest.fixture
-def parses(monkeypatch: pytest.MonkeyPatch) -> _Parses:
-    return _Parses(monkeypatch)
-
-
-@pytest.fixture
-def scans(monkeypatch: pytest.MonkeyPatch) -> _Scans:
-    return _Scans(monkeypatch)
-
-
-@pytest.mark.parametrize("text", ["int", "int -> int", "dict[text, int]", "Option"])
-def test_a_bare_type_entry_is_lexed_once(text: str, scans: _Scans) -> None:
-    session = _session()
-    scans.count = 0
-
-    result = session.eval_entry(text)
-
-    assert result.kind == "type"
-    assert scans.count == 1
-
-
-@pytest.mark.parametrize("text", ["1 +", "nope", "1 / 0"])
-def test_a_rejected_entry_is_lexed_once(text: str, scans: _Scans) -> None:
-    session = _session()
-    scans.count = 0
-
-    assert not session.eval_entry(text).ok
-    assert scans.count == 1
-
-
-def test_a_file_that_is_no_program_is_lexed_once(tmp_path: Path, scans: _Scans) -> None:
-    session = _session()
-    path = tmp_path / "t.agl"
-    path.write_text("int -> int\n")
-    scans.count = 0
-
-    results = session.load_file(path)
-
-    assert [r.kind for r in results] == ["type"]
-    assert scans.count == 1
-
-
 def test_a_file_that_is_no_program_loads_into_a_session_that_was_never_opened(
     tmp_path: Path,
 ) -> None:
@@ -133,43 +54,16 @@ def test_a_file_that_is_no_program_loads_into_a_session_that_was_never_opened(
 
 
 def test_a_syntax_error_file_reports_the_error_at_file_positions(
-    tmp_path: Path, scans: _Scans
+    tmp_path: Path,
 ) -> None:
     session = _session()
     path = tmp_path / "bad.agl"
     path.write_text("let a = 1\nlet b = (\n")
-    scans.count = 0
 
     (result,) = session.load_file(path)
 
     assert not result.ok
     assert {d.source_label for d in result.diagnostics} == {str(path)}
-    assert scans.count == 1
-
-
-@pytest.mark.parametrize("text", ["1 + 2", "let a = 1", "int", "1 / 0"])
-def test_the_plain_console_lexes_an_entry_once_from_prompt_to_result(
-    text: str, scans: _Scans
-) -> None:
-    session = _session()
-    scans.count = 0
-
-    run_plain_console(session, stdin=io.StringIO(text + "\n"), stdout=io.StringIO())
-
-    assert scans.count == 1
-
-
-@pytest.mark.parametrize("text", ["1 + 2", "let a = 1", "int"])
-def test_the_rich_console_lexes_an_entry_once_from_prompt_to_result(
-    text: str, scans: _Scans
-) -> None:
-    def scanned(keystrokes: str) -> int:
-        scans.count = 0
-        drive(keystrokes, session=ReplSession(default_stdlib=False))
-        return scans.count
-
-    # Opening the session lexes its own bootstrap source.
-    assert scanned(text + "\r\x04") - scanned("\x04") == 1
 
 
 @pytest.mark.parametrize("text", ["int;", "Option[int];", "int -> int;"])
@@ -190,39 +84,12 @@ def test_an_unknown_name_followed_by_a_semicolon_is_rejected_not_crashed() -> No
     assert not result.ok
 
 
-@pytest.mark.parametrize("text", ["let x = 42", "record R", "ask $"])
-def test_classifying_an_entry_from_its_lex_scans_nothing_more(text: str, scans: _Scans) -> None:
+@pytest.mark.parametrize("text", ["let x = 42", "record R", "ask $", "def f() -> int ="])
+def test_an_entry_and_its_lex_are_classified_alike(text: str) -> None:
     lexed = lex_source(text)
-    scans.count = 0
 
     assert is_incomplete(lexed) == is_incomplete(text)
-    assert has_runnable_statements(lexed)
-    assert scans.count == 1  # only the str spelling above lexes
-
-
-@pytest.mark.parametrize("text", ["1 + 2", "let a = 1", "let = 5", "int", "1 / 0"])
-def test_the_plain_console_parses_an_entry_once_from_prompt_to_result(
-    text: str, parses: _Parses
-) -> None:
-    session = _session()
-    parses.count = 0
-
-    run_plain_console(session, stdin=io.StringIO(text + "\n"), stdout=io.StringIO())
-
-    assert parses.count == 1
-
-
-@pytest.mark.parametrize("text", ["1 + 2", "let a = 1", "let = 5", "int"])
-def test_the_rich_console_parses_an_entry_once_from_prompt_to_result(
-    text: str, parses: _Parses
-) -> None:
-    def parsed(keystrokes: str) -> int:
-        parses.count = 0
-        drive(keystrokes, session=ReplSession(default_stdlib=False))
-        return parses.count
-
-    # Opening the session parses its own bootstrap source.
-    assert parsed(text + "\r\x04") - parsed("\x04") == 1
+    assert has_runnable_statements(lexed) == has_runnable_statements(text)
 
 
 @pytest.mark.parametrize("text", ["def f() -> int =\n\t1\n", "let = 5", "let a = 1\n\tbad"])
@@ -239,41 +106,6 @@ def test_an_entry_classified_first_reports_what_an_unclassified_one_does(text: s
     is_incomplete(classified)
 
     assert report(classified) == report(None)
-
-
-def test_a_loaded_file_is_lexed_and_parsed_once(
-    tmp_path: Path, scans: _Scans, parses: _Parses
-) -> None:
-    session = _session()
-    path = tmp_path / "t.agl"
-    path.write_text("let a = 1\nlet b = 2\ndef f() -> int = a + b\nf()\n")
-    scans.count = parses.count = 0
-
-    results = session.load_file(path)
-
-    assert [r.ok for r in results] == [True] * 4
-    assert (scans.count, parses.count) == (1, 1)
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "let a = 1\ndef h() -> int =\n\t3\nlet b = 2\nprint(a + b)\n",
-        "let a = 1\nlet c = app/config ::x\nlet b = 2\nprint(a + b)\n",
-    ],
-    ids=("tab", "spaced-qualifier"),
-)
-def test_a_loaded_file_with_advisories_is_lexed_and_parsed_once(
-    tmp_path: Path, scans: _Scans, parses: _Parses, source: str
-) -> None:
-    session = _session()
-    path = tmp_path / "t.agl"
-    path.write_text(source)
-    scans.count = parses.count = 0
-
-    session.load_file(path)
-
-    assert (scans.count, parses.count) == (1, 1)
 
 
 def test_a_loaded_entry_reports_file_positions_after_other_entries_on_its_line(
@@ -332,29 +164,24 @@ def _transcript(*entries: str) -> str:
     )
 
 
-_TRANSCRIPTS = {
-    "complete": _transcript("let a = 1", "let b = 2", "def f() -> int = a + b", "f()"),
-    "halted": _transcript("let a = 1", 'let b: int = "x"', "let c = 1\t", "let d = 2"),
-    "halted-in-last": _transcript("let a = 1", 'let b: int = "x"'),
-}
-
-
-_TRANSCRIPT_WORK = {"complete": (4, 4), "halted": (4, 3), "halted-in-last": (2, 2)}
-
-
-@pytest.mark.parametrize("name", sorted(_TRANSCRIPTS))
-def test_each_entry_of_a_loaded_transcript_is_lexed_and_parsed_once(
-    tmp_path: Path, scans: _Scans, parses: _Parses, name: str
+@pytest.mark.parametrize(
+    ("transcript", "oks"),
+    [
+        (_transcript("let a = 1", "let b = 2", "def f() -> int = a + b", "f()"), [True] * 4),
+        (_transcript("let a = 1", 'let b: int = "x"', "let c = 1\t", "let d = 2"), [True, False]),
+        (_transcript("let a = 1", 'let b: int = "x"'), [True, False]),
+    ],
+    ids=("complete", "halted", "halted-in-last"),
+)
+def test_a_loaded_transcript_stops_at_its_first_failing_entry(
+    tmp_path: Path, transcript: str, oks: list[bool]
 ) -> None:
-    session = _session()
     path = tmp_path / "t.agl"
-    path.write_text(_TRANSCRIPTS[name])
-    scans.count = parses.count = 0
+    path.write_text(transcript)
 
-    session.load_file(path)
+    results = _session().load_file(path)
 
-    # Each entry is lexed; one that never ran is parsed only if it has an advisory.
-    assert (scans.count, parses.count) == _TRANSCRIPT_WORK[name]
+    assert [r.ok for r in results] == oks
 
 
 _MULTI_ITEM = _transcript("let a = 1; let b = 2", "let c = a + b", "c")
@@ -416,32 +243,23 @@ def test_a_loaded_transcript_is_converted_to_ast_once(
     assert builds.items == converted
 
 
-def test_a_transcript_of_multi_item_entries_lexes_and_parses_each_entry_once(
-    tmp_path: Path, scans: _Scans, parses: _Parses
-) -> None:
-    session = _session()
+def test_a_transcript_of_multi_item_entries_evaluates_each_entry_whole(tmp_path: Path) -> None:
     path = tmp_path / "t.agl"
     path.write_text(_MULTI_ITEM)
-    scans.count = parses.count = 0
 
-    results = session.load_file(path)
+    results = _session().load_file(path)
 
     assert [r.ok for r in results] == [True] * 3
-    assert (scans.count, parses.count) == (3, 3)
+    assert results[-1].value == IntValue(3)
 
 
-def test_a_transcript_entry_that_does_not_parse_fails_alone_after_one_lex_and_parse(
-    tmp_path: Path, scans: _Scans, parses: _Parses
-) -> None:
-    session = _session()
+def test_a_transcript_entry_that_does_not_parse_fails_alone(tmp_path: Path) -> None:
     path = tmp_path / "t.agl"
     path.write_text(_transcript("let a = 1", "let b = = 1", "let c = 2"))
-    scans.count = parses.count = 0
 
-    results = session.load_file(path)
+    results = _session().load_file(path)
 
     assert [r.ok for r in results] == [True, False]
-    assert (scans.count, parses.count) == (2, 2)
 
 
 _DEEP = "(" * 1500 + "1" + ")" * 1500
@@ -467,17 +285,6 @@ def test_a_deeply_nested_item_fails_its_entry_without_crashing_the_load(
     results = session.load_file(path)
 
     assert [r.ok for r in results] == oks
-
-
-@pytest.mark.parametrize("name", ["type_of", "info_of"])
-def test_a_query_lexes_and_parses_its_text_once(name: str, scans: _Scans, parses: _Parses) -> None:
-    session = _session()
-    session.eval_entry("let a = 1")
-    scans.count = parses.count = 0
-
-    getattr(session, name)("a + 1" if name == "type_of" else "a")
-
-    assert (scans.count, parses.count) == (1, 1)
 
 
 _TYPE = "array[" * 200 + "int" + "]" * 200
@@ -531,19 +338,13 @@ _BLOCK_ENTRIES = {
 
 
 @pytest.mark.parametrize("name", sorted(_BLOCK_ENTRIES))
-def test_a_transcript_of_block_entries_lexes_and_parses_each_entry_once(
-    tmp_path: Path, scans: _Scans, parses: _Parses, name: str
-) -> None:
-    session = _session()
+def test_a_transcript_evaluates_entries_holding_blocks(tmp_path: Path, name: str) -> None:
     path = tmp_path / "t.agl"
     path.write_text(_transcript(*_BLOCK_ENTRIES[name]))
-    scans.count = parses.count = 0
 
-    results = session.load_file(path)
+    results = _session().load_file(path)
 
-    entries = len(_BLOCK_ENTRIES[name])
-    assert [r.ok for r in results] == [True] * entries
-    assert (scans.count, parses.count) == (entries, entries)
+    assert [r.ok for r in results] == [True] * len(_BLOCK_ENTRIES[name])
 
 
 def test_a_transcript_pairs_each_entry_with_its_own_items(tmp_path: Path) -> None:

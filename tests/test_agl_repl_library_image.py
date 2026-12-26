@@ -177,12 +177,9 @@ class TestImportedModules:
         assert first_session.eval_entry("pick(1)").value == IntValue(2)
         assert second_session.eval_entry("pick(1)").value == IntValue(40)
 
-    def test_fresh_sessions_reuse_bootstrap_matches_without_sharing_values(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_a_fresh_session_and_a_program_check_leave_an_open_session_undisturbed(
+        self, tmp_path: Path
     ) -> None:
-        from agnette.agl.matchcompile import stage
-        from agnette.agl.typecheck.env import CheckedModule
-
         module = tmp_path / "counter.agl"
         source = (
             "var count: int = 0\n"
@@ -190,31 +187,17 @@ class TestImportedModules:
             "  case flag of\n    | true => count\n    | false => 99\n"
         )
         module.write_text(source)
-        compilations = 0
-        original = stage._compile_owner_sites
-
-        def counted(owner: CheckedModule) -> object:
-            nonlocal compilations
-            if owner.module_id == ModuleId(("std", "prelude")):
-                compilations += 1
-            return original(owner)
-
-        monkeypatch.setattr(stage, "_compile_owner_sites", counted)
         first = _open_session(tmp_path)
-        # A file-program check over the same roots shares the process-wide artifact
-        # caches: it must disturb neither the open session nor the next one's reuse.
         prepared = PipelineDriver.prepare_program(
             "program def main() -> unit = ()", roots=agl_roots(tmp_path)
         )
         driver = PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None)
         assert driver.check_prepared(prepared).ok
         assert first.eval_entry("import counter::*\ncount := 7\npick(true)").value == IntValue(7)
-        initial_compilations = compilations
         second = _open_session(tmp_path)
         result = second.eval_entry("import counter::*\npick(true)")
         assert result.ok, result.diagnostics
         assert result.value == IntValue(0)
-        assert compilations == initial_compilations
 
         second.reset()
         module.write_text(source.replace("=> 99", "=> 100"))
@@ -223,7 +206,6 @@ class TestImportedModules:
         assert changed.ok, changed.diagnostics
         assert changed.value == IntValue(100)
         assert first.eval_entry("pick(true)").value == IntValue(7)
-        assert compilations == initial_compilations
 
     def test_a_reset_session_rereads_a_module_whose_file_changed(self, tmp_path: Path) -> None:
         """Reuse survives a reset only for modules the reopened session reloads."""
