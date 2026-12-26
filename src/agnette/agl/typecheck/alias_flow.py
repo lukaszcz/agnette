@@ -30,6 +30,7 @@ from agnette.agl.semantics.types import (
     chains_identical,
     child_pairs,
     contains_inference_var,
+    convertible,
     exact_arguments,
     expand_aliases,
     join_aliases,
@@ -160,7 +161,7 @@ def _join_types(args: Sequence[Type]) -> Type | None:
         if expand_aliases(other) != expand_aliases(joined):
             return None
         joined = join_aliases(joined, other)
-    return joined
+    return joined if all(convertible(arg, joined) for arg in args) else None
 
 
 def _components(
