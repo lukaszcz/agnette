@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from agnette.agl.ir.program import ExecutableProgram
     from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
     from agnette.agl.matchcompile import MatchCompiledProgram
+    from agnette.agl.matchcompile.stage import MatchCompilationResult
     from agnette.agl.modules.loader import LoadedModule, ModuleGraph
     from agnette.agl.modules.roots import RootSet
     from agnette.agl.pipeline import RunError
@@ -334,11 +335,8 @@ class EntryPipeline:
                 diagnostics_from_match_issues,
                 match_issue_error,
             )
-            from agnette.agl.pipeline import compile_retained_matches
 
-            match_result = compile_retained_matches(
-                checked_program, resolved_program.graph, self._ctx._last_match_compilation
-            )
+            match_result = self.compile_matches(checked_program, resolved_program.graph)
             if match_result.compiled is None:
                 # Match compilation reports structured issues, not a raised
                 # ``AglError``; the first (already deterministically ordered)
@@ -495,17 +493,42 @@ class EntryPipeline:
         Each is kept with its module's dependency closure, which decides whether
         a later entry may reuse it (see :meth:`_current_artifacts`).
         """
-        from agnette.agl.artifact_cache import dependency_sources
+        from agnette.agl.artifact_cache import dependency_sources, retained_module_sources
 
         sources = dependency_sources(resolved_program.graph)
+        checked_from = retained_module_sources(resolved_program.graph)
         for module_id, checked in checked_program.modules.items():
             if module_id == checked_program.entry_id or (
                 module_ids is not None and module_id not in module_ids
             ):
                 continue
             self._ctx._retained_resolved_modules[module_id] = resolved_program.modules[module_id]
+            if self._ctx._retained_checked_modules.get(module_id) is not checked:
+                self._ctx._checked_from[module_id] = checked_from[module_id]
             self._ctx._retained_checked_modules[module_id] = checked
             self._ctx._retained_closures[module_id] = sources[module_id]
+
+    def compile_matches(
+        self, checked_program: "CheckedProgram", graph: "ModuleGraph"
+    ) -> "MatchCompilationResult":
+        """Compile the matches of *checked_program*, reusing the session's and shared sites.
+
+        A module retained since before *graph* changed the built-in types it could name
+        keeps its checking, so its sites are not those of its sources in *graph*.
+        """
+        from agnette.agl.artifact_cache import retained_module_sources
+        from agnette.agl.pipeline import compile_retained_matches
+
+        retained = self._ctx._retained_checked_modules
+        detached = frozenset(
+            module_id
+            for module_id, sources in retained_module_sources(graph).items()
+            if checked_program.modules[module_id] is retained.get(module_id)
+            and sources.version != self._ctx._checked_from[module_id].version
+        )
+        return compile_retained_matches(
+            checked_program, graph, self._ctx._last_match_compilation, detached
+        )
 
     def _current_artifacts[A](
         self, artifacts: Mapping[ModuleId, A], graph: "ModuleGraph"

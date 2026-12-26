@@ -13,7 +13,7 @@ types).  This module is the top-of-stack host façade that depends on both
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -2474,12 +2474,14 @@ def compile_retained_matches(
     checked: CheckedProgram,
     graph: ModuleGraph,
     previous: MatchCompiledProgram | None = None,
+    detached: "Collection[ModuleId]" = (),
 ) -> MatchCompilationResult:
     """Share library match sites across hosts, keeping entries and failures fresh.
 
     Sites of *previous*, an earlier compilation, serve the checked modules it
     holds. Retained sites are exchanged only if *checked*'s built-in names follow
-    its sources, which alone identify them.
+    its sources, which alone identify them, and never for the *detached* modules:
+    those *checked* holds as other sources than *graph*'s had them checked.
     """
     from agnette.agl.artifact_cache import (
         retain_match_sites,
@@ -2489,6 +2491,8 @@ def compile_retained_matches(
     from agnette.agl.matchcompile import cached_module_sites, compile_program_matches
 
     retainable = retained_module_sources(graph)
+    if detached:
+        retainable = {mid: found for mid, found in retainable.items() if mid not in detached}
     shared = checked.builtins_follow_sources
     cached = retained_match_sites(retainable, checked.modules) if shared else {}
     for module_id, sites in cached_module_sites(previous).items():

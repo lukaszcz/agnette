@@ -187,6 +187,7 @@ class _BootstrapSnapshot:
     resolved_modules: dict["ModuleId", "ResolvedModule"]
     checked_modules: dict["ModuleId", "CheckedModule"]
     closures: dict["ModuleId", "Sources"]
+    checked_from: dict["ModuleId", "Sources"]
 
 
 class DiagnosedError(AglError):
@@ -617,6 +618,8 @@ class ReplSession:
         self._retained_resolved_modules: dict[ModuleId, ResolvedModule] = {}
         self._retained_checked_modules: dict[ModuleId, CheckedModule] = {}
         self._retained_closures: dict[ModuleId, Sources] = {}
+        # Everything checking each retained checked module could read, built-in types included.
+        self._checked_from: dict[ModuleId, Sources] = {}
         self._last_match_compilation: MatchCompiledProgram | None = None
         # ``@doc`` prose of promoted entry declarations by node id, and the
         # promoted entry scope regions with their ``@!doc`` prose: what
@@ -838,6 +841,7 @@ class ReplSession:
                     resolved_modules=dict(self._retained_resolved_modules),
                     checked_modules=dict(self._retained_checked_modules),
                     closures=dict(self._retained_closures),
+                    checked_from=dict(self._checked_from),
                 )
                 _bootstrap_cache.move_to_end(cache_key)
                 while len(_bootstrap_cache) > BOOTSTRAP_CACHE_MAX_ENTRIES:
@@ -950,6 +954,7 @@ class ReplSession:
         self._retained_resolved_modules = dict(snapshot.resolved_modules)
         self._retained_checked_modules = dict(snapshot.checked_modules)
         self._retained_closures = dict(snapshot.closures)
+        self._checked_from = dict(snapshot.checked_from)
 
     # ------------------------------------------------------------------
     # Core evaluation
@@ -2102,7 +2107,6 @@ class ReplSession:
                 "':type' expects a single expression, not a binding, declaration, or statement."
             )
         from agnette.agl.matchcompile import match_issue_error
-        from agnette.agl.pipeline import compile_retained_matches
         from agnette.agl.repl.type_display import format_type_for_repl
 
         with self.spelling_superseded_apart():
@@ -2110,8 +2114,8 @@ class ReplSession:
                 program, next_node_id, source_text=text, spaced_qualifiers=spaced_qualifiers
             )
             checked = checked_program.modules[checked_program.entry_id]
-            match_result = compile_retained_matches(
-                checked_program, resolved_program.graph, self._last_match_compilation
+            match_result = self._entry_pipeline.compile_matches(
+                checked_program, resolved_program.graph
             )
             if match_result.compiled is None:
                 raise match_issue_error(match_result.issues[0], resolved_program.speller)
