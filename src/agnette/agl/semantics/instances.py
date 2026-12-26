@@ -10,7 +10,7 @@ expanded (:func:`~agnette.agl.semantics.types.expands_to`).
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 
@@ -33,9 +33,11 @@ from agnette.agl.semantics.types import (
 )
 
 __all__ = [
+    "HeadMatches",
     "PatersonViolation",
     "first_paterson_violation",
     "head_covers_receiver",
+    "head_matches",
     "heads_equivalent",
     "heads_overlap",
     "match_head",
@@ -109,9 +111,8 @@ def heads_equivalent(
     right_parameters: Collection[str],
 ) -> bool:
     """Whether *left* and *right* are the same trait application up to renaming their parameters."""
-    return (
-        match_head(left, left_parameters, right) is not None
-        and match_head(right, right_parameters, left) is not None
+    return head_matches(left, left_parameters, right) and head_matches(
+        right, right_parameters, left
     )
 
 
@@ -138,9 +139,27 @@ def _runs(
             )
 
 
+type _Parts = list[tuple[Type, Type]]
+type _Bindings = dict[str, Type]
+type _Choice = tuple[tuple[Type, ...], _Bindings]
+
+
+def _alias_pairs(pattern: Type, actual: Type, *, covering: bool = False) -> _Parts | None:
+    """Align fixed alias chains at the target end and pair their arguments."""
+    source, expansion = (pattern, actual) if covering else (actual, pattern)
+    if len(expansion.aliases) > len(source.aliases):
+        return None
+    pairs: _Parts = []
+    for written, met in zip(reversed(pattern.aliases), reversed(actual.aliases)):
+        if alias_declaration(written) != alias_declaration(met):
+            return None
+        pairs.extend(zip(written.type_args, met.type_args))
+    return pairs
+
+
 def _match(
-    patterns: Sequence[Type], actuals: Sequence[Type], parameters: Collection[str]
-) -> list[dict[str, Type]]:
+    patterns: tuple[Type, ...], actuals: tuple[Type, ...], parameters: Collection[str]
+) -> Iterator[_Bindings]:
     """Bind *parameters* so that each pattern is its actual type with some aliases expanded.
 
     A variable of an actual type is a constant. A parameter stands for the type as written;
@@ -148,10 +167,8 @@ def _match(
     """
 
     # No alias choice can reconcile incompatible structural uses of a parameter.
-    if not types_can_unify(
-        TraitType("", tuple(patterns)), TraitType("", tuple(actuals)), left_params=parameters
-    ):
-        return []
+    if not types_can_unify(TraitType("", patterns), TraitType("", actuals), left_params=parameters):
+        return
 
     # Fixed arguments cannot be changed by any choice of alias run.
     if any(
@@ -159,7 +176,7 @@ def _match(
         and not expands_to(actual, pattern)
         for pattern, actual in zip(patterns, actuals)
     ):
-        return []
+        return
 
     def solve(
         pending: list[tuple[Type, Type]],
@@ -191,19 +208,16 @@ def _match(
                     return
             else:
                 children = child_pairs(pattern, actual)
-                if children is None:
+                aliases = _alias_pairs(pattern, actual)
+                if children is None or aliases is None:
                     return
-                pairs = children
-                for written, met in zip(reversed(pattern.aliases), reversed(actual.aliases)):
-                    if alias_declaration(written) == alias_declaration(met):
-                        pairs.extend(zip(written.type_args, met.type_args))
+                pairs = [*children, *aliases]
             pending.extend(reversed(pairs))
         # A join may leave fewer aliases than one occurrence wrote: check the instantiation.
-        if all(
-            expands_to(actual, substitute(pattern, bindings))
-            for pattern, actual in zip(patterns, actuals)
-        ):
-            yield bindings
+        for pattern, actual in zip(patterns, actuals):
+            if not expands_to(actual, substitute(pattern, bindings)):
+                return
+        yield bindings
 
     def meet(bindings: dict[str, Type], name: str, actual: Type, depth: int) -> bool:
         bound = with_aliases(actual, actual.aliases[depth:])
@@ -213,8 +227,14 @@ def _match(
         bindings[name] = join_aliases(previous, bound)
         return True
 
-    best: list[tuple[tuple[Type, ...], dict[str, Type]]] = []
-    for found in solve(list(reversed(list(zip(patterns, actuals)))), {}, set()):
+    yield from solve(list(reversed(list(zip(patterns, actuals)))), {}, set())
+
+
+def _least_matches(
+    patterns: tuple[Type, ...], actuals: tuple[Type, ...], parameters: Collection[str]
+) -> list[_Choice]:
+    best: list[_Choice] = []
+    for found in _match(patterns, actuals, parameters):
         instantiated = tuple(substitute(part, found) for part in patterns)
         if any(all(map(expands_to, head, instantiated)) for head, _ in best):
             continue
@@ -226,27 +246,143 @@ def _match(
         best.append((instantiated, found))
         if all(map(expands_to, instantiated, actuals)):
             break
-    return [binding for _, binding in best]
+    return best
+
+
+def _parts(
+    patterns: tuple[Type, ...], actuals: tuple[Type, ...], *, covering: bool = False
+) -> _Parts | None:
+    """Split fixed positions, keeping alias run choices and exact trait arguments intact."""
+    if len(patterns) != len(actuals):
+        return None
+    pending = list(reversed(list(zip(patterns, actuals))))
+    seen: set[tuple[int, int]] = set()
+    parts: _Parts = []
+    while pending:
+        pattern, actual = pending.pop()
+        key = id(pattern), id(actual)
+        if key in seen:
+            continue
+        seen.add(key)
+        if isinstance(pattern, (TypeVarType, TraitType)):
+            parts.append((pattern, actual))
+        else:
+            children = child_pairs(pattern, actual)
+            aliases = _alias_pairs(pattern, actual, covering=covering)
+            if children is None or aliases is None:
+                return None
+            pending.extend(reversed([*children, *aliases]))
+    return parts
+
+
+def _groups(
+    patterns: tuple[Type, ...], actuals: tuple[Type, ...], parameters: Collection[str]
+) -> list[_Parts] | None:
+    """Only parts sharing a parameter can constrain each other's matches."""
+    parts = _parts(patterns, actuals)
+    if parts is None:
+        return None
+    params = set(parameters)
+    groups: list[tuple[set[str], list[int]]] = []
+    for index, (pattern, _) in enumerate(parts):
+        names = params.intersection(free_type_vars(pattern, alias_args=True))
+        combined = [index]
+        independent = []
+        for used, indices in groups:
+            if names.isdisjoint(used):
+                independent.append((used, indices))
+            else:
+                names.update(used)
+                combined.extend(indices)
+        groups = [*independent, (names, combined)]
+    return [[parts[index] for index in group] for group in sorted(sorted(g) for _, g in groups)]
+
+
+def _columns(parts: _Parts) -> tuple[tuple[Type, ...], tuple[Type, ...]]:
+    return tuple(pattern for pattern, _ in parts), tuple(actual for _, actual in parts)
+
+
+@dataclass(slots=True)
+class HeadMatches:
+    """The least-expanded matches, factored into independent groups of choices."""
+
+    patterns: tuple[Type, ...]
+    groups: list[tuple[tuple[Type, ...], list[_Choice]]]
+
+    def witnesses(self) -> Iterator[_Bindings]:
+        """Vary one group at a time: a head dominates these iff it dominates every match."""
+        first = {name: typ for _, choices in self.groups for name, typ in choices[0][1].items()}
+        yield first
+        for _, choices in self.groups:
+            for _, bindings in choices[1:]:
+                yield first | bindings
+
+    def covering(self, minimum: tuple[Type, ...]) -> _Bindings | None:
+        """Find a least-expanded match that keeps at least the aliases of *minimum*."""
+        parts = _parts(self.patterns, minimum, covering=True)
+        if parts is None:
+            return None
+        lower: dict[int, list[Type]] = defaultdict(list)
+        for pattern, actual in parts:
+            lower[id(pattern)].append(actual)
+        result: _Bindings = {}
+        for patterns, choices in self.groups:
+            for instantiated, bindings in choices:
+                if all(
+                    expands_to(value, floor)
+                    for pattern, value in zip(patterns, instantiated)
+                    for floor in lower[id(pattern)]
+                ):
+                    result.update(bindings)
+                    break
+            else:
+                return None
+        return result
+
+
+def _has_match(
+    patterns: tuple[Type, ...], actuals: tuple[Type, ...], parameters: Collection[str]
+) -> bool:
+    groups = _groups(patterns, actuals, parameters)
+    return groups is not None and all(
+        next(_match(*_columns(group), parameters), None) is not None for group in groups
+    )
+
+
+def head_matches(head: TraitType, parameters: Collection[str], goal: TraitType) -> bool:
+    """Whether *head* matches *goal*, without ranking the successful substitutions."""
+    return _has_match(head.type_args, goal.type_args, parameters)
 
 
 def match_head(
     head: TraitType, parameters: Collection[str], goal: TraitType
 ) -> dict[str, Type] | None:
-    """Return what *parameters* stand for when *head* applies to *goal*, of the same trait.
+    """Return one least-expanded binding of *parameters* for a goal of the same trait.
 
     One-way matching: a variable of *goal* is a constant, equal only to itself, so
     ``Show[A]`` for a rigid ``A`` matches ``instance[B] Show[B]`` but not ``Show[int]``.
     The instantiated head is *goal* with none, some or all of its aliases expanded; an
     alias of the whole application is ignored.
     """
-    return next(iter(match_heads(head, parameters, goal)), None)
+    matches = match_heads(head, parameters, goal)
+    return next(matches.witnesses()) if matches is not None else None
 
 
 def match_heads(
     head: TraitType, parameters: Collection[str], goal: TraitType
-) -> list[dict[str, Type]]:
-    """Return the incomparable least-expanded matches of a head against a goal."""
-    return _match(head.type_args, goal.type_args, parameters)
+) -> HeadMatches | None:
+    """Match a head against a goal without combining independent alias choices."""
+    groups = _groups(head.type_args, goal.type_args, parameters)
+    if groups is None:
+        return None
+    found = []
+    for group in groups:
+        patterns, actuals = _columns(group)
+        choices = _least_matches(patterns, actuals, parameters)
+        if not choices:
+            return None
+        found.append((patterns, choices))
+    return HeadMatches(head.type_args, found)
 
 
 def head_covers_receiver(
@@ -263,20 +399,16 @@ def head_covers_receiver(
         return types_can_unify(template, receiver, left_params=parameters) and _known_aliases_match(
             template, receiver, parameters
         )
-    return bool(_match((template,), (receiver,), parameters))
+    return _has_match((template,), (receiver,), parameters)
 
 
 def _known_aliases_match(pattern: Type, actual: Type, parameters: Collection[str]) -> bool:
     """Prune incompatible known aliases while leaving unknown subtrees open."""
     if isinstance(actual, InferenceVarType):
         return True
-    if len(pattern.aliases) > len(actual.aliases):
+    aliases = _alias_pairs(pattern, actual)
+    if aliases is None or not all(_known_aliases_match(a, b, parameters) for a, b in aliases):
         return False
-    for written, met in zip(reversed(pattern.aliases), reversed(actual.aliases)):
-        if alias_declaration(written) != alias_declaration(met) or not all(
-            _known_aliases_match(a, b, parameters) for a, b in zip(written.type_args, met.type_args)
-        ):
-            return False
     if isinstance(pattern, TypeVarType) and pattern.name in parameters:
         return True
     pairs = child_pairs(pattern, actual)

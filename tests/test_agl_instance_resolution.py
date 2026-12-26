@@ -36,6 +36,7 @@ from agnette.agl.semantics.traits import (
     Solved,
     Unsolved,
     givens_of,
+    matches_goal,
     solve_goal,
 )
 from agnette.agl.semantics.type_table import (
@@ -228,6 +229,21 @@ class TestSolvingByInstance:
         assert isinstance(solved, Solved)
         assert solved.given is not None and solved.instance is None
 
+    @pytest.mark.parametrize("copies", [1, 2])
+    def test_only_the_least_expanded_givens_can_tie_an_instance(self, copies: int) -> None:
+        table = TypeTable()
+        trait = _trait(table, "Pick")
+        _instance(table, trait, A, params=("A",))
+        plain = trait.handle((TextType(),))
+        named = trait.handle((_named("Name", TextType()),))
+        givens = givens_of([ConstraintSpec(plain), *([ConstraintSpec(named)] * copies)], table)
+        solved = solve_goal(named, table, givens)
+        if copies == 1:
+            assert isinstance(solved, Solved) and solved.given == givens.entries[1]
+        else:
+            assert isinstance(solved, Unsolved) and solved.failure is GoalFailure.AMBIGUOUS
+            assert len(solved.constraints) == 2 and not solved.candidates
+
     def test_a_rigid_variable_is_solved_only_by_a_general_instance(self) -> None:
         table = TypeTable()
         show = _trait(table, "Show")
@@ -355,6 +371,65 @@ def _head(argument: Type) -> TraitType:
     return TraitType("Tr", (argument,))
 
 
+@pytest.mark.parametrize("mode", ["exists", "ambiguous", "given", "partial-given", "wrapped"])
+def test_independent_alias_choices_do_not_multiply(
+    mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table = TypeTable()
+    trait = _trait(table, "Pick")
+    first = _named("Name", TextType())
+    second = _named("Other", TextType())
+
+    def tagged(carrier: Type, tag: Type) -> Type:
+        return with_aliases(carrier, (_ref("Id", carrier, tag), *carrier.aliases))
+
+    parameters: list[str] = []
+    pattern: Type = TextType()
+    actual: Type = TextType()
+    expanded: Type = TextType()
+    for i in range(10):
+        x, y = TypeVarType(f"X{i}"), TypeVarType(f"Y{i}")
+        parameters.extend((x.name, y.name))
+        pattern = DictType(DictType(tagged(x, y), y), pattern)
+        inner = tagged(TextType(), first)
+        actual = DictType(DictType(tagged(inner, second), first), actual)
+        expanded = DictType(DictType(inner, first), expanded)
+    if mode == "wrapped":
+        pattern = with_aliases(ArrayType(pattern), (_ref("Name", pattern),))
+        actual = with_aliases(ArrayType(actual), (_ref("Name", actual),))
+    elif mode == "partial-given":
+        pattern, actual = DictType(first, pattern), DictType(first, actual)
+        expanded = DictType(TextType(), expanded)
+    instance = _instance(table, trait, pattern, params=tuple(parameters))
+    goal = trait.handle((actual,))
+    runs = instances._runs
+    calls = 0
+
+    def counted_runs(
+        chain: tuple[AliasRef, ...], aliases: tuple[AliasRef, ...]
+    ) -> Iterator[tuple[int, list[tuple[Type, Type]]]]:
+        nonlocal calls
+        calls += 1
+        assert calls < 120, "independent matches were combined during search"
+        return runs(chain, aliases)
+
+    monkeypatch.setattr(instances, "_runs", counted_runs)
+    if mode == "exists":
+        assert matches_goal(goal, table, NO_GIVENS)
+        assert head_covers_receiver(instance.head, instance.type_params, actual)
+    elif mode == "given":
+        givens = givens_of([ConstraintSpec(goal)], table)
+        result = solve_goal(goal, table, givens)
+        assert isinstance(result, Solved) and result.given is not None
+    else:
+        constraints = [ConstraintSpec(trait.handle((expanded,)))] if mode == "partial-given" else []
+        result = solve_goal(goal, table, givens_of(constraints, table))
+        assert isinstance(result, Unsolved) and result.failure is GoalFailure.AMBIGUOUS
+        assert result.candidates == (instance,)
+        assert not result.constraints
+        assert len(result.instance_matches) == 2
+
+
 def test_paterson_conditions_reject_non_decreasing_or_extra_variables() -> None:
     head = _head(DictType(A, IntType()))
     assert first_paterson_violation(head, ()) is None
@@ -367,6 +442,7 @@ def test_head_equivalence_requires_matching_in_both_directions() -> None:
     assert heads_equivalent(_head(A), ("A",), _head(B), ("B",))
     assert not heads_equivalent(_head(A), ("A",), _head(IntType()), ())
     assert not heads_equivalent(_head(IntType()), (), _head(A), ("A",))
+    assert not heads_equivalent(TraitType("Tr", (A, B)), ("A", "B"), _head(A), ("A",))
 
 
 def test_receiver_unknowns_respect_known_aliases() -> None:
@@ -415,17 +491,20 @@ class TestAliasHeads:
         assert match_head(head, ("A",), _head(_named("Name", _id(IntType())))) == {"A": IntType()}
         assert match_head(head, ("A",), _head(IntType())) is None
 
-    def test_matching_repeated_alias_runs_prefers_the_unexpanded_goal(self) -> None:
+    @pytest.mark.parametrize("wrapped", [False, True])
+    def test_matching_repeated_alias_runs_prefers_the_unexpanded_goal(self, wrapped: bool) -> None:
         goal = _id(_id(IntType()))
+        if wrapped:
+            goal = _named("Name", goal)
         bindings = match_head(_head(_id(A)), ("A",), _head(goal))
         assert bindings is not None and same_identity(bindings["A"], _id(IntType()))
 
     def test_alias_arguments_must_agree_with_later_repeated_variable_runs(self) -> None:
-        pattern = with_aliases(IntType(), (_ref("Id", A),))
-        actual = with_aliases(IntType(), (_ref("Id", TextType()),))
+        pattern = with_aliases(B, (_ref("Id", B, A),))
+        actual = with_aliases(IntType(), (_ref("Id", IntType(), TextType()),))
         head = TraitType("Tr", (pattern, _id(A)))
         goal = TraitType("Tr", (actual, _id(_id(IntType()))))
-        assert match_head(head, ("A",), goal) is None
+        assert match_head(head, ("A", "B"), goal) is None
 
     def test_alias_arguments_must_have_matching_constructors(self) -> None:
         pattern = with_aliases(IntType(), (_ref("Id", ArrayType(A)),))
@@ -552,6 +631,8 @@ class TestAliasHeads:
         assert _head(name) != _head(IntType())
         assert _head(name) != IntType()
         assert match_head(_head(_head(IntType())), (), _head(_head(name))) is None
+        pair = _head(DictType(_head(name), IntType()))
+        assert match_head(_head(DictType(_head(A), A)), ("A",), pair) is None
 
 
 def test_evidence_naming_a_type_is_distinguished_by_its_aliases() -> None:

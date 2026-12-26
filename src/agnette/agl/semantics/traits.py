@@ -48,7 +48,7 @@ from typing import cast
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.semantics.completion import optional_value_type
-from agnette.agl.semantics.instances import head_covers_receiver, match_head, match_heads
+from agnette.agl.semantics.instances import head_covers_receiver, head_matches, match_heads
 from agnette.agl.semantics.type_table import (
     BuiltinGiven,
     ConstraintSpec,
@@ -552,7 +552,7 @@ class Unsolved:
     @property
     def candidates(self) -> tuple[InstanceDef, ...]:
         """The distinct instance declarations among the matches."""
-        return tuple(dict.fromkeys(instance for instance, _ in self.instance_matches))
+        return tuple({instance: None for instance, _ in self.instance_matches})
 
 
 #: What a derived goal resolves to.
@@ -713,7 +713,7 @@ def solve_goal(goal: TraitType, table: TypeTable, givens: Givens) -> Solved | Un
 def matches_goal(goal: TraitType, table: TypeTable, givens: Givens) -> bool:
     """Whether a given provides *goal* or an instance head matches it, whatever its context."""
     return bool(_providing(goal, givens, table)) or any(
-        match_head(instance.head, instance.type_params, goal) is not None
+        head_matches(instance.head, instance.type_params, goal)
         for instance in table.instances_matching(goal.decl_id, goal.type_args[0])
     )
 
@@ -806,15 +806,8 @@ def _derived_solution(
 type _Candidate = tuple[tuple[Type, ...], Given | _InstanceMatch]
 
 
-def _least_expanded(candidates: Sequence[_Candidate]) -> list[_Candidate]:
-    """Return the candidates than which no other needs strictly less expansion of the goal."""
-    return [
-        (arguments, found)
-        for arguments, found in candidates
-        if not any(
-            _expands(other, arguments) and not _expands(arguments, other) for other, _ in candidates
-        )
-    ]
+def _strictly_less_expanded(other: tuple[Type, ...], arguments: tuple[Type, ...]) -> bool:
+    return _expands(other, arguments) and not _expands(arguments, other)
 
 
 def _best_candidate(
@@ -824,18 +817,59 @@ def _best_candidate(
 
     A given solves the goal outright; an instance comes with the head's bindings.
     """
-    candidates: list[_Candidate] = [
-        (given.trait.type_args, given) for given in _providing(goal, givens, table)
-    ]
-    candidates.extend(
-        (substitute(instance.head, bindings).type_args, (instance, bindings))
+    supplied = _providing(goal, givens, table)
+    matching = [
+        (instance, matches)
         for instance in table.instances_matching(goal.decl_id, goal.type_args[0])
         if within is None or instance.module_id in within
-        for bindings in match_heads(instance.head, instance.type_params, goal)
-    )
-    if not candidates:
+        if (matches := match_heads(instance.head, instance.type_params, goal)) is not None
+    ]
+
+    def witnesses() -> Iterator[_Candidate]:
+        for given in supplied:
+            yield given.trait.type_args, given
+        for instance, matches in matching:
+            for bindings in matches.witnesses():
+                yield substitute(instance.head, bindings).type_args, (instance, bindings)
+
+    def improve(candidate: _Candidate) -> _Candidate:
+        # Improvement is transitive, so a source that cannot improve the current match
+        # cannot improve a later one either. Each source offers a locally maximal match.
+        arguments, found = candidate
+        for given in supplied:
+            if _strictly_less_expanded(given.trait.type_args, arguments):
+                arguments, found = given.trait.type_args, given
+        for instance, matches in matching:
+            if not isinstance(found, Given) and found[0] == instance:
+                continue
+            if (bindings := matches.covering(arguments)) is not None:
+                better = substitute(instance.head, bindings).type_args
+                if not _expands(arguments, better):
+                    arguments, found = better, (instance, bindings)
+        return arguments, found
+
+    # Keep globally maximal witnesses; two distinct matches per instance suffice to diagnose it.
+    least: list[_Candidate] = []
+    pool = TypePool()
+    known: set[tuple[tuple[Type | InternedTypeId, ...], Given | InstanceDef]] = set()
+    counts: dict[InstanceDef, int] = {}
+    for witness in witnesses():
+        if any(_strictly_less_expanded(other, witness[0]) for other, _ in least):
+            continue
+        arguments, found = improve(witness)
+        source = found if isinstance(found, Given) else found[0]
+        key = tuple(map(pool.exact_key, arguments)), source
+        if key in known:
+            continue
+        known.add(key)
+        if isinstance(source, InstanceDef):
+            count = counts.get(source, 0)
+            if count == 2:
+                continue
+            counts[source] = count + 1
+        least.append((arguments, found))
+    if not least:
         return None
-    least = _least_expanded(candidates)
     provided = [found for _, found in least if isinstance(found, Given)]
     instances = [found for _, found in least if not isinstance(found, Given)]
     # Several left standing may agree on the expansion, or be incomparable.
