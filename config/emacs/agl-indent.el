@@ -1321,8 +1321,9 @@ all: a bare modifier, a `builtin def', an `extern def', and a record or
 enum whose members are written inline own nothing that follows them."
   (and (string-match agl--block-header-re code)
        (let ((end (match-end 0)))
-         (or (= end (length code))
-             (memq (aref code end) agl--ident-stop-char-list)))
+         (and (or (= end (length code))
+                  (memq (aref code end) agl--ident-stop-char-list))
+              (not (string-match-p "\\`[ \t]*:" (substring code end)))))
        (not (string-match-p "=[ \t]*[^ \t]" code))
        (not (string-match-p "\\`\\(?:for\\|while\\)\\_>.*\\_<do\\_>.+\\_<done\\_>[ \t]*\\'" code))
        (not (string-match-p agl--modifier-only-re code))
