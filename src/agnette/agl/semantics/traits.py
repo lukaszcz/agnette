@@ -780,7 +780,11 @@ def _derived_solution(
         wanted = tuple(
             replace(goal, type_args=(TypeVarType(name),)) for name in type_var_leaves(argument)
         )
-    elif kind is BuiltinTrait.COMPLETE and (value := optional_value_type(argument)) is not None:
+    elif (
+        kind is BuiltinTrait.COMPLETE
+        and (value := optional_value_type(argument)) is not None
+        and optional_value_type(value) is None
+    ):
         wanted = (replace(goal, type_args=(value,)),)
     parts: list[tuple[TraitType, Solved]] = []
     for part in wanted:

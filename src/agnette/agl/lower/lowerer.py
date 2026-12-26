@@ -404,8 +404,8 @@ def _derived_evidence(
         return IrDerivedEvidence(
             location=location,
             nominal=nominal,
-            candidates=completion.own,
-            payload=None if completion.payload is None else args[0],
+            candidates=completion.own if completion.payload is None or args else (),
+            payload=args[0] if args else None,
         )
     return IrDerivedEvidence(location=location, nominal=nominal)
 
