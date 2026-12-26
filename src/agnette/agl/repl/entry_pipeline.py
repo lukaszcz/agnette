@@ -176,7 +176,7 @@ class EntryPipeline:
         configuration failure — callers adapt it to their own failure-reporting
         shape.
         """
-        from agnette.agl.modules.loader import build_repl_graph, reparse_loaded_module
+        from agnette.agl.modules.loader import build_repl_graph, refresh_loaded_module
         from agnette.agl.recursion import frontend_recursion_boundary
         from agnette.agl.typecheck.program import check_program
         from agnette.util.text import normalize_newlines
@@ -198,33 +198,14 @@ class EntryPipeline:
                 source_text=normalize_newlines(source_text),
             )
             current = self._current_artifacts(self._ctx._retained_checked_modules, graph)
-            stale = {
-                mid: module
-                for mid, module in graph.modules.items()
-                if mid != graph.entry_id
-                and mid in self._ctx._retained_checked_modules
-                and mid not in current
-            }
-            if stale:
-                # Rechecked declarations need new identities when their shapes change.
-                refreshed = dict(graph.modules)
-                refreshed.pop(graph.entry_id)
-                for mid, module in stale.items():
-                    refreshed[mid], new_next_id = reparse_loaded_module(
-                        module, new_next_id, default_stdlib=self._ctx._default_stdlib
-                    )
-                graph, new_next_id, extra = build_repl_graph(
-                    entry_program,
-                    new_next_id,
-                    path=None,
-                    cached=refreshed,
-                    roots=roots,
-                    default_stdlib=self._ctx._default_stdlib,
-                    spaced_qualifiers=spaced_qualifiers,
-                    source_text=normalize_newlines(source_text),
-                )
-                new_modules.update({mid: refreshed[mid] for mid in stale})
-                new_modules.update(extra)
+            refreshed = {}
+            for mid, module in graph.modules.items():
+                if mid in self._ctx._retained_checked_modules and mid not in current:
+                    # Relinking can change declaration shapes, not imports or syntax.
+                    refreshed[mid], new_next_id = refresh_loaded_module(module, new_next_id)
+            if refreshed:
+                graph = replace(graph, modules=graph.modules | refreshed)
+                new_modules.update(refreshed)
             resolved_program = self._resolve_program(graph, resolutions)
             checked_program = check_program(
                 resolved_program,

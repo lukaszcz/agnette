@@ -2,8 +2,11 @@
 
 from pathlib import Path
 
+import pytest
+
 from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import IntValue, TextValue
+from agnette.agl.warnings import TAB_INDENTATION
 
 
 def test_unrelated_builtin_import_preserves_library_state(tmp_path: Path) -> None:
@@ -90,6 +93,43 @@ def test_library_relinks_when_wildcard_dependency_is_replaced(tmp_path: Path) ->
         repeated = session.eval_entry('lib::f() ++ "?"')
         assert repeated.ok, repeated.diagnostics
         assert repeated.value == TextValue("hello?")
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("reset", [False, True], ids=["same-session", "after-reset"])
+def test_relink_does_not_repeat_lexical_warnings(tmp_path: Path, reset: bool) -> None:
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    old = deps / "old.agl"
+    old.write_text("def value() -> int = 1\n")
+    lib = tmp_path / "lib.agl"
+    lib.write_text(
+        "import deps/* as dep\n"
+        "infixl <+> at 5\n"
+        "def <+>(a: int, b: int) -> int = a + b\n"
+        "def f() -> int =\n\tdep::value() <+> 1\n"
+    )
+    session = ReplSession(cwd=tmp_path, default_stdlib=False)
+    try:
+        entry = "import lib\nlib::f()"
+        first = session.eval_entry(entry)
+        assert first.ok, first.diagnostics
+        assert first.value == IntValue(2)
+        assert [w.warning_name for w in first.warnings] == [TAB_INDENTATION.name]
+
+        old.unlink()
+        (deps / "new.agl").write_text("def value() -> int = 2\n")
+        if reset:
+            session.reset()
+
+        current = session.eval_entry(entry)
+        assert current.ok, current.diagnostics
+        assert current.value == IntValue(3)
+        # A reset loads the file once; an in-session relink does not load it at all.
+        assert [w.warning_name for w in current.warnings] == (
+            [TAB_INDENTATION.name] if reset else []
+        )
     finally:
         session.close()
 

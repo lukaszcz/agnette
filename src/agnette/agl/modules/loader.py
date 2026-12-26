@@ -503,14 +503,17 @@ def load_parsed_module(module_id: ModuleId, path: Path) -> LoadedModule:
     return cached_parsed_module(module_id, path, default_stdlib=True, build=build)
 
 
-def reparse_loaded_module(
-    module: LoadedModule, start_id: int, *, default_stdlib: bool
-) -> tuple[LoadedModule, int]:
-    """Give a retained module fresh identities without rereading its source."""
-    assert module.path is not None
-    return _parse_imported_module(
-        module.module_id, module.path, start_id, module.source_text, default_stdlib=default_stdlib
-    )
+def refresh_loaded_module(module: LoadedModule, start_id: int) -> tuple[LoadedModule, int]:
+    """Give a parsed module fresh identities without reloading its source."""
+    from agnette.agl.syntax.rewrite import refresh_node_ids
+
+    program, next_id = refresh_node_ids(module.program, start_id)
+    return replace(
+        module,
+        program=program,
+        imports=_extract_imports(program),
+        export_decls=_extract_exports(program),
+    ), next_id
 
 
 def _parse_imported_module(

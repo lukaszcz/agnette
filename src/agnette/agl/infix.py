@@ -12,8 +12,7 @@ one rewrite (:func:`replace_infix_chains`).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import Field, fields, is_dataclass, replace
-from typing import TYPE_CHECKING, TypeGuard, cast
+from typing import cast
 
 from agnette.agl.diagnostics import AglSyntaxError
 from agnette.agl.syntax.nodes import (
@@ -30,10 +29,8 @@ from agnette.agl.syntax.nodes import (
     UnaryNot,
     VarRef,
 )
+from agnette.agl.syntax.rewrite import rewrite_children
 from agnette.agl.syntax.spans import span_covering
-
-if TYPE_CHECKING:
-    from _typeshed import DataclassInstance
 
 Fixity = tuple[int, InfixAssoc]
 """An operator's priority and associativity."""
@@ -178,22 +175,6 @@ def replace_infix_chains(program: Program, grouped: Mapping[int, Expr]) -> Progr
         if isinstance(node, RawInfixChain):
             grouping = grouped.get(node.node_id)
             return node if grouping is None else rewrite(grouping)
-        if isinstance(node, tuple):
-            written = cast("tuple[object, ...]", node)
-            items = tuple(rewrite(item) for item in written)
-            return node if all(new is old for new, old in zip(items, written)) else items
-        if not _is_dataclass_instance(node):
-            return node
-        changes: dict[str, object] = {}
-        for spec in cast(tuple[Field[object], ...], fields(node)):
-            old = cast(object, getattr(node, spec.name))
-            new = rewrite(old)
-            if new is not old:
-                changes[spec.name] = new
-        return replace(node, **changes) if changes else node
+        return rewrite_children(node, rewrite)
 
     return cast(Program, rewrite(program))
-
-
-def _is_dataclass_instance(node: object) -> TypeGuard[DataclassInstance]:
-    return is_dataclass(type(node))
