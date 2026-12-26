@@ -10,16 +10,16 @@ from agnette.agl.typecheck.program import CheckedProgram
 from agnette.agl.typecheck.references import FieldDefaultKey
 
 
-def reachable_from(checked: CheckedProgram, root: DeclarationKey) -> Reachable:
-    """Breadth-first walk of the reference summaries from *root*.
+def reachable_from(checked: CheckedProgram, *roots: DeclarationKey) -> Reachable:
+    """Breadth-first walk of the reference summaries from *roots*.
 
     Follows callable bodies, parameter and field defaults, and static initializers.
     """
-    functions = {root}
+    functions = set(roots)
     params: set[StaticBindingKey] = set()
     bindings: set[StaticBindingKey] = set()
     field_defaults: set[FieldDefaultKey] = set()
-    pending = deque([checked.modules[root[0]].declaration_references[root]])
+    pending = deque(checked.modules[root[0]].declaration_references[root] for root in functions)
     while pending:
         refs = pending.popleft()
         for function in refs.functions - functions:

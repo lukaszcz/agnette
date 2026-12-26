@@ -1313,8 +1313,11 @@ class PipelineDriver:
         @contextmanager
         def open_show(
             cases: "Sequence[_ShownCase]",
+            module_ids: "set[ModuleId]",
         ) -> "Iterator[tuple[list[Diagnostic], Callable[[int], str]]]":
-            """Show *cases*, with every companion loaded and agents and HTTP refused."""
+            """Show *cases*, with the companions of *module_ids* loaded and agents and HTTP
+            refused.
+            """
             try:
                 with self._open_host_interpreter(
                     prepared,
@@ -1323,6 +1326,7 @@ class PipelineDriver:
                     use="naming a test case",
                     builtin_host_settings={},
                     process_environment=None,
+                    module_ids=module_ids,
                 ):
 
                     def show(index: int) -> str:
@@ -1334,6 +1338,7 @@ class PipelineDriver:
                             use="naming a test case",
                             builtin_host_settings={},
                             process_environment=None,
+                            module_ids=module_ids,
                         ) as host:
                             return host.show(value, evidence, field, type_label=label)
 
@@ -2087,7 +2092,7 @@ type _OpenedShow = "AbstractContextManager[tuple[list[Diagnostic], Callable[[int
 def _declared_tests(
     checked: "CheckedProgram",
     executable: "ExecutableProgram",
-    open_show: "Callable[[Sequence[_ShownCase]], _OpenedShow]",
+    open_show: "Callable[[Sequence[_ShownCase], set[ModuleId]], _OpenedShow]",
     label_timeout: float,
     label_test: Callable[[tuple[str, ...]], bool] | None,
 ) -> tuple[tuple[DiscoveredTest, ...], tuple[Diagnostic, ...]]:
@@ -2120,6 +2125,10 @@ def _declared_tests(
             )
         declared.append((item, test, values))
 
+    # What an exception shows by depends on its type at run time.
+    shows = executable.exception_shows
+    exceptions = frozenset() if shows is None else shows.uses
+
     # Isolate tables from each other so skipping one cannot change another's labels.
     shown: "list[list[str | None] | None]" = []
     for item, test, values in declared:
@@ -2142,7 +2151,13 @@ def _declared_tests(
             cases.append((evidence, value, label, field))
             slots.append(index)
         if cases:
-            found, unwired = show_isolated(partial(open_show, cases), len(cases), label_timeout)
+            found, unwired = show_isolated(
+                partial(
+                    open_show, cases, _extern_modules(checked, {*test.case_instances, *exceptions})
+                ),
+                len(cases),
+                label_timeout,
+            )
             if unwired:
                 return (), (*diagnostics, *unwired)
             for text, index in zip(found, slots, strict=True):
@@ -2159,6 +2174,25 @@ def _declared_tests(
         for (item, test, values), texts in zip(declared, shown, strict=True)
     )
     return tests, tuple(diagnostics)
+
+
+def _extern_modules(checked: "CheckedProgram", instances: Iterable[int]) -> "set[ModuleId]":
+    """The modules of the externs reachable from the *instances* declared at those nodes."""
+    from agnette.agl.syntax.nodes import scope_names
+    from agnette.agl.typecheck.reachability import reachable_from
+
+    table = checked.modules[checked.entry_id].type_env.type_table
+    roots = [
+        instance.declaration_key
+        for node_id in instances
+        if (instance := table.instance_declared_at(node_id)) is not None
+    ]
+    reached = reachable_from(checked, *roots).functions
+    return {
+        mid
+        for mid, funcdef, _ in _extern_declarations(checked)
+        if (mid, scope_names(funcdef.scope_path), funcdef.name) in reached
+    }
 
 
 def _select_program_inventory(

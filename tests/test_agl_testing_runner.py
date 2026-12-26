@@ -70,6 +70,44 @@ def selected() -> unit = ()
     assert [test.test.path for test in compilation.selection.tests] == [("selected",)]
 
 
+def test_a_label_loads_only_the_companions_its_show_reaches(tmp_path: Path) -> None:
+    run_callable(_label_loads_only_reached_companions, tmp_path)
+
+
+def _label_loads_only_reached_companions(tmp_path: Path) -> None:
+    (tmp_path / "broken.agl").write_text("extern def unused() -> text\n")
+    (tmp_path / "broken.py").write_text('raise ImportError("broken")\n')
+    (tmp_path / "names.agl").write_text(
+        'extern def prefix() -> text\ndef name(n: int) -> text = "%{prefix()}%{n}"\n'
+    )
+    (tmp_path / "names.py").write_text('def prefix():\n    return "item "\n')
+    source = """import broken
+import names
+
+record Item
+  value: int
+
+instance Show[Item]
+  def show(self) = {shown}
+
+def other() -> text = broken::unused()
+
+@test
+@cases([Item(1)])
+def table(item: Item) -> unit = ()
+"""
+    (tmp_path / "suite.agl").write_text(source.format(shown="names::name(self.value)"))
+    (tmp_path / "failing.agl").write_text(source.format(shown="other()"))
+    [suite, failing] = (
+        compile_tests(resolve_targets([name], cwd=tmp_path, package_root=None), _load)
+        for name in ("suite.agl", "failing.agl")
+    )
+
+    assert not suite.failures
+    assert [test.test.case_labels for test in suite.selection.tests] == [("item 1",)]
+    assert failing.failures
+
+
 # Every test's limit. A test meant to overrun it does so by the clock jumping past it.
 _LIMIT = 60.0
 

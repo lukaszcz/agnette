@@ -1181,15 +1181,16 @@ class _Lowerer:
             deferred,
         )
 
-    def case_show(self, typ: Type) -> IrExpr | None:
-        """The evidence naming the cases of a test taking *typ*.
+    def case_show(self, typ: Type) -> tuple[IrExpr | None, tuple[int, ...]]:
+        """The evidence naming the cases of a test taking *typ*, and the instances it uses.
 
-        ``None`` where showing *typ* runs no instance.
+        ``None`` and no instances where showing *typ* runs none.
         """
         term = host_show_term(typ, self._type_table, self._implied)
         if not renders_custom(term):
-            return None
-        return self._evidence_operand(term, _HOST_CONSTANT_LOCATION)
+            return None, ()
+        instances = tuple(sorted(set(instance_decls((term,)))))
+        return self._evidence_operand(term, _HOST_CONSTANT_LOCATION), instances
 
     def _show_operand(self, node_id: int, span: SourceSpan) -> IrExpr | None:
         """Lower the ``Show`` evidence recorded for the rendering at *node_id*, if any."""

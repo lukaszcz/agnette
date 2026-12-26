@@ -215,6 +215,7 @@ def exception_shows(
     planned: dict[NominalId, dict[str, tuple[ShowPlan, tuple[IrExpr, ...]]]] = {}
     own: dict[NominalId, IrExpr] = {}
     labels: dict[NominalId, dict[str, str]] = {}
+    uses: set[int] = set()
     for nominal, descriptor in nominals.items():
         if descriptor.kind is not NominalKind.EXCEPTION or not type_table.has_typedef(
             nominal.value
@@ -226,6 +227,7 @@ def exception_shows(
             term = host_show_term(handle, type_table, implied)
             if isinstance(term, InstanceEv):
                 own[nominal] = lowered(term)
+                uses.update(instance_decls((term,)))
         declared = type_table.exception_fields(handle)
         labels[nominal] = {name: runtime_label(typ) for name, typ in declared.items()}
         fields: dict[str, tuple[ShowPlan, tuple[IrExpr, ...]]] = {}
@@ -236,6 +238,7 @@ def exception_shows(
                 plan, requests = show_plan(typ, type_table, builder.show_context(NO_GIVENS))
                 terms = tuple(builder.build(request, NO_GIVENS) for request in requests)
                 extras = tuple(map(lowered, terms))
+                uses.update(plan.instances, instance_decls(terms))
             except UnboundedShow:
                 plan, extras = marker_plan(typ), ()
             fields[name] = (plan, extras)
@@ -254,6 +257,7 @@ def exception_shows(
             for plan, _ in fields.values()
             for decl in plan.instances
         },
+        uses=frozenset(uses),
     )
 
 
@@ -432,7 +436,7 @@ def _lower_tests(
         lowered[item.node_id] = IrTest(
             fn_node_to_id[item.node_id],
             lowerer.lower_array_items(cases, param_type),
-            lowerer.case_show(param_type),
+            *lowerer.case_show(param_type),
         )
     return lowered
 

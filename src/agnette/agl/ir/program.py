@@ -466,12 +466,14 @@ class IrTest:
 
     ``cases`` is the checked, constant array of the values its parameter takes,
     one run each, or ``None`` for a test taking no parameter. ``case_show`` is the
-    ``Show`` evidence of the parameter type, ``None`` where showing it runs no instance.
+    ``Show`` evidence of the parameter type, ``None`` where showing it runs no instance, and
+    ``case_instances`` the declarations of the instances that evidence uses.
     """
 
     function_id: FunctionId
     cases: IrExpr | None
     case_show: IrExpr | None = None
+    case_instances: tuple[int, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -504,7 +506,7 @@ class ExceptionShows:
     need one, each with the operands of the evidence its :class:`ShowEvidence` nodes read,
     ``instances`` the binding of every instance those plans name, ``own`` the ``Show``
     evidence of each exception having an instance, and ``labels`` the declared type of
-    every field.
+    every field. ``uses`` are the declarations of all instances these use.
     """
 
     trait: NominalId
@@ -512,6 +514,7 @@ class ExceptionShows:
     own: Mapping[NominalId, IrExpr]
     labels: Mapping[NominalId, Mapping[str, str]]
     instances: Mapping[int, SymbolId]
+    uses: frozenset[int]
 
 
 @dataclass(frozen=True, slots=True)

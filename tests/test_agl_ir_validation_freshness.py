@@ -79,7 +79,12 @@ def test_exception_field_show_references_are_validated(missing: str | None) -> N
         {} if missing == "instance" else {42: SymbolId(99) if missing == "binding" else symbol}
     )
     shows = ExceptionShows(
-        NominalId(0), {NominalId(1): {"field": (plan, (operand,))}}, {}, {}, instances
+        NominalId(0),
+        {NominalId(1): {"field": (plan, (operand,))}},
+        {},
+        {},
+        instances,
+        frozenset({42}),
     )
     program = replace(program, exception_shows=shows)
     if missing is None:
