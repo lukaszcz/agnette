@@ -547,7 +547,8 @@ def _decode_scalar(kind: ScalarKind, obj: object) -> Value:
     match kind:
         case ScalarKind.TEXT:
             if isinstance(obj, str):
-                return TextValue(obj)
+                # Without the subclass marking how a slot's text was read.
+                return TextValue(str(obj))
             raise _mismatch("string", obj)
         case ScalarKind.INT:
             if isinstance(obj, bool):

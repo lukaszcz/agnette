@@ -1431,6 +1431,27 @@ print(later::[Leaf]('[{"item": "1*", "subtrees": [{"item": "2*", "subtrees": []}
     assert run.stdout == "1\n"
 
 
+def test_text_kept_after_a_nested_parse_refusal_crosses_from_a_child(tmp_path: Path) -> None:
+    source = """\
+import std/ps
+import std/value::ParseOrigin
+
+exception Refusal extends Exception
+
+def refusing(source: text, origin: ParseOrigin) -> text = raise Refusal(message = "use plain text")
+
+def read[T]{Parse[T], Decodable[T]}(source: text) -> array[T] = parse::[array[T]](source)
+
+let child = ps::fork(fn() => read::[text]::{Parse(parse = refusing), _}('["plain text"]'))
+print(ps::wait(child)[0])
+"""
+
+    run = run_callable(_run_source, tmp_path, {"source": source})
+
+    assert run.value
+    assert run.stdout == "plain text\n"
+
+
 @pytest.mark.parametrize(
     "declarations",
     [
