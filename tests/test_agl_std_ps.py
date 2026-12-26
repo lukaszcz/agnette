@@ -44,10 +44,10 @@ import std/ps
 import std/os
 
 exception Oops extends Exception
-  code: int
+  private: text
 
 instance Show[Oops]
-  def show(self) = "oops %{self.code}"
+  def show(self) = "oops %{self.private}"
 
 exception Quitting extends Exception
 
@@ -56,9 +56,9 @@ instance Show[Quitting]
     os::exit(0)
     "never"
 
-def failing() -> int = raise Oops(message = "raw secret", code = 1)
+def failing() -> int = raise Oops(message = "failure message", private = "private payload")
 
-def quitting() -> int = raise Quitting(message = "raw secret")
+def quitting() -> int = raise Quitting(message = "quit message")
 
 program def main() -> unit =
   let first = ps::fork(failing)
@@ -116,6 +116,6 @@ def test_an_unconsumed_child_failure_is_reported_without_running_show(tmp_path: 
     run = run_callable(_run_with_failing_children, tmp_path)
 
     for report in run.value:
-        assert "<Oops>" in report
-        assert "<Quitting>" in report
-        assert "raw secret" not in report
+        assert "<Oops>: failure message" in report
+        assert "<Quitting>: quit message" in report
+        assert "private payload" not in report
