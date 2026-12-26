@@ -1143,6 +1143,19 @@ class TypeTable:
         )
         return result
 
+    def forget_module_definitions(self, modules: set[ModuleId]) -> None:
+        """Discard definitions to be rebuilt after their import environment changes."""
+        for decl_id, definition in tuple(self._defs.items()):
+            if definition.module_id not in modules:
+                continue
+            del self._defs[decl_id]
+            generations = self._type_generations[definition.declaration_key]
+            generations.remove(decl_id)
+            if not generations:
+                del self._type_generations[definition.declaration_key]
+            self._invalidate_cache_for(decl_id)
+        self._invalidate_table_analyses()
+
     def register(self, typedef: TypeDef) -> None:
         """Register *typedef* under its own declaration identity.
 

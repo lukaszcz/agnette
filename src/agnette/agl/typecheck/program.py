@@ -1493,6 +1493,10 @@ def _prepare_modules(
         shared_type_table = entry_seed_env.type_table.fork()
     else:
         shared_type_table = create_seeded_type_table()
+    if entry_seed_env is not None:
+        shared_type_table.forget_module_definitions(
+            set(program.modules) - set(cached_checked_modules) - {program.entry_id}
+        )
     rebind_diagnostic_spelling(shared_type_table.spelling_labels)
 
     # Phase 1: build the program-wide type table with all module types stamped

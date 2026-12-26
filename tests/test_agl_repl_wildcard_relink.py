@@ -23,6 +23,26 @@ def test_unrelated_builtin_import_preserves_library_state(tmp_path: Path) -> Non
         session.close()
 
 
+def test_relinked_record_uses_new_dependency_type(tmp_path: Path) -> None:
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    old = deps / "old.agl"
+    old.write_text("record R\n  x: int\n")
+    (tmp_path / "lib.agl").write_text("import deps/* as dep\nrecord Box\n  value: dep::R\n")
+    session = ReplSession(cwd=tmp_path)
+    assert session.open() == ()
+    try:
+        result = session.eval_entry("import lib\nimport deps/* as dep\nlib::Box(dep::R(1))")
+        assert result.ok, result.diagnostics
+        old.unlink()
+        (deps / "new.agl").write_text("record R\n  x: int\n  y: int\n")
+        result = session.eval_entry("lib::Box(dep::R(1, 2)).value.y")
+        assert result.ok, result.diagnostics
+        assert result.value == IntValue(2)
+    finally:
+        session.close()
+
+
 def test_library_relinks_when_wildcard_dependency_is_replaced(tmp_path: Path) -> None:
     deps = tmp_path / "deps"
     deps.mkdir()
