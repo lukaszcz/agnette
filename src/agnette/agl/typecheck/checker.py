@@ -189,6 +189,7 @@ from agnette.agl.semantics.types import (
     iter_type,
     join_aliases,
     match_nominal_owner_template,
+    same_identity,
     spell_nominal,
     standard_option_type,
     substitute,
@@ -3863,6 +3864,8 @@ class _Checker:
                 engine.unify(type_arg, expected, origin)
         except InferenceError as exc:
             raise non_uniform_recursion_error(caller.name, callee.name, span) from exc
+        if not all(map(same_identity, map(engine.zonk, type_args), rigid)):
+            raise non_uniform_recursion_error(caller.name, callee.name, span)
 
     def _constrain_argument(
         self,

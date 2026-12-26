@@ -42,6 +42,7 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     contains_inference_var,
     has_aliases,
+    same_identity,
     substitute,
 )
 from agnette.agl.syntax.nodes import (
@@ -717,7 +718,9 @@ def _close_generic_candidate_edges(
         callee, _, _ = functions[edge.callee_declaration_id]
         caller_vector = tuple(TypeVarType(name) for name in caller_signature.type_params)
         type_args = tuple(engine.zonk(arg) for arg in edge.type_args)
-        if len(type_args) != len(caller_vector) or type_args != caller_vector:
+        if len(type_args) != len(caller_vector) or not all(
+            map(same_identity, type_args, caller_vector)
+        ):
             raise non_uniform_recursion_error(caller.name, callee.name, edge.span)
 
     for edge in session.generic_edges:
