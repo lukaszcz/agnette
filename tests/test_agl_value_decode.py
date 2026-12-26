@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -16,6 +17,7 @@ from agnette.agl.ir.contracts import (
 )
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.runtime.convert import decode_value
+from agnette.agl.runtime.slot_reading import PlanCursor, ReadValue, Slot, SlotText
 from agnette.agl.runtime.value_decode import (
     ValueDecodeError,
     host_data_to_json,
@@ -28,11 +30,24 @@ from agnette.agl.runtime.value_decode import (
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.type_table import create_seeded_type_table
 from agnette.agl.semantics.types import BoolType, DecimalType, IntType, JsonType, TextType, Type
-from agnette.agl.semantics.values import DictValue, IntValue, RecordValue
+from agnette.agl.semantics.values import DictValue, IntValue, RecordValue, TextValue
 from agnette.agl.type_schema import build_param_decoder, derive_schema_and_decode
 from agnette.agl.value_syntax.reader import read_value
 from tests._agl_helpers import build_decode_schema, record_type, type_table_for
 from tests.agl.module_graph import resolve_and_check_repl_entry
+
+def test_native_text_dict_keys_use_their_parsed_wire_value() -> None:
+    schema, defs = _dict_plan("text")
+    slot = create_autospec(Slot, instance=True)
+    slot.read.return_value = ReadValue(TextValue("parsed"), "parsed")
+    cursor = create_autospec(PlanCursor, instance=True)
+    cursor.structure.return_value = cursor
+    cursor.key.return_value = cursor
+    cursor.value.return_value = None
+    cursor.mark.return_value = SlotText("raw", slot)
+
+    assert host_data_to_json({"raw": 1}, schema, defs, cursor=cursor) == {"parsed": 1}
+
 
 # ---------------------------------------------------------------------------
 # Test support: real typechecked source -> DecodeSchema

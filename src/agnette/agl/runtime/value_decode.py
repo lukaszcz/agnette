@@ -243,7 +243,7 @@ def _dict_wire(key_form: DictKeyForm, pairs: Iterable[tuple[object, object, int 
     """Lay converted ``(key, value, offset)`` *pairs* out in the wire shape *key_form* names."""
     match key_form:
         case DictKeyForm.OBJECT_TEXT:
-            return _object_of((cast(str, key), value, at) for key, value, at in pairs)
+            return _object_of((cast(str, wire_value(key)), value, at) for key, value, at in pairs)
         case DictKeyForm.OBJECT_STRINGIFIED:
             return _object_of(
                 (
