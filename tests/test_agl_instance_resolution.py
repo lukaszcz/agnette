@@ -171,6 +171,32 @@ class TestSolvingByInstance:
         assert result.failure is GoalFailure.AMBIGUOUS
         assert result.candidates == (first, second)
 
+    def test_incomparable_expansions_of_one_instance_are_ambiguous(self) -> None:
+        table = TypeTable()
+        pick = _trait(table, "Pick")
+        x, y = TypeVarType("X"), TypeVarType("Y")
+
+        def k(first: Type, second: Type) -> Type:
+            return with_aliases(first, (_ref("Id", first, second), *first.aliases))
+
+        a, b = _named("Name", TextType()), _named("Other", TextType())
+        instance = InstanceDef(
+            name="pick",
+            module_id=ENTRY_ID,
+            scope_path=(),
+            decl_node_id=next(_IDS),
+            type_params=("X", "Y"),
+            context=(),
+            head=pick.handle((k(x, y), y)),
+            is_named=False,
+            display_name="pick",
+            is_block=True,
+        )
+        table.register_instance(instance)
+        result = solve_goal(pick.handle((k(k(TextType(), a), b), a)), table, NO_GIVENS)
+        assert isinstance(result, Unsolved)
+        assert result.failure is GoalFailure.AMBIGUOUS
+
     def test_a_context_goal_is_solved_recursively(self) -> None:
         table = TypeTable()
         show = _trait(table, "Show")

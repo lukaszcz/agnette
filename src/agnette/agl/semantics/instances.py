@@ -39,6 +39,7 @@ __all__ = [
     "heads_equivalent",
     "heads_overlap",
     "match_head",
+    "match_heads",
 ]
 
 
@@ -139,7 +140,7 @@ def _runs(
 
 def _match(
     patterns: Sequence[Type], actuals: Sequence[Type], parameters: Collection[str]
-) -> dict[str, Type] | None:
+) -> list[dict[str, Type]]:
     """Bind *parameters* so that each pattern is its actual type with some aliases expanded.
 
     A variable of an actual type is a constant. A parameter stands for the type as written;
@@ -150,7 +151,7 @@ def _match(
     if not types_can_unify(
         TraitType("", tuple(patterns)), TraitType("", tuple(actuals)), left_params=parameters
     ):
-        return None
+        return []
 
     # Fixed arguments cannot be changed by any choice of alias run.
     if any(
@@ -158,13 +159,13 @@ def _match(
         and not expands_to(actual, pattern)
         for pattern, actual in zip(patterns, actuals)
     ):
-        return None
+        return []
 
     def solve(
         pending: list[tuple[Type, Type]],
         bindings: dict[str, Type],
         seen: set[tuple[int, int]],
-    ) -> dict[str, Type] | None:
+    ) -> Iterator[dict[str, Type]]:
         while pending:
             pattern, actual = pending.pop()
             # Repeated pairs impose the same constraints; keep choices local to each branch.
@@ -177,34 +178,21 @@ def _match(
                 # its arguments and the rest of the match, so each run is tried in turn.
                 runs = list(_runs(pattern.aliases, actual.aliases))
                 if not runs:
-                    return None
+                    return
                 if len(runs) > 1:
-                    best: dict[str, Type] | None = None
-                    best_head: tuple[Type, ...] = ()
                     for depth, arguments in runs:
                         trial = dict(bindings)
-                        if not meet(trial, pattern.name, actual, depth):
-                            continue
-                        rest = [*pending, *reversed(arguments)]
-                        found = solve(rest, trial, seen.copy())
-                        if found is None:
-                            continue
-                        instantiated = tuple(substitute(part, found) for part in patterns)
-                        if best is None or (
-                            all(map(expands_to, instantiated, best_head))
-                            and not all(map(expands_to, best_head, instantiated))
-                        ):
-                            best, best_head = found, instantiated
-                        if all(map(expands_to, instantiated, actuals)):
-                            break
-                    return best
+                        if meet(trial, pattern.name, actual, depth):
+                            rest = [*pending, *reversed(arguments)]
+                            yield from solve(rest, trial, seen.copy())
+                    return
                 depth, pairs = runs[0]
                 if not meet(bindings, pattern.name, actual, depth):
-                    return None
+                    return
             else:
                 children = child_pairs(pattern, actual)
                 if children is None:
-                    return None
+                    return
                 pairs = children
                 for written, met in zip(reversed(pattern.aliases), reversed(actual.aliases)):
                     if alias_declaration(written) == alias_declaration(met):
@@ -215,8 +203,7 @@ def _match(
             expands_to(actual, substitute(pattern, bindings))
             for pattern, actual in zip(patterns, actuals)
         ):
-            return bindings
-        return None
+            yield bindings
 
     def meet(bindings: dict[str, Type], name: str, actual: Type, depth: int) -> bool:
         bound = with_aliases(actual, actual.aliases[depth:])
@@ -226,7 +213,20 @@ def _match(
         bindings[name] = join_aliases(previous, bound)
         return True
 
-    return solve(list(reversed(list(zip(patterns, actuals)))), {}, set())
+    best: list[tuple[tuple[Type, ...], dict[str, Type]]] = []
+    for found in solve(list(reversed(list(zip(patterns, actuals)))), {}, set()):
+        instantiated = tuple(substitute(part, found) for part in patterns)
+        if any(all(map(expands_to, head, instantiated)) for head, _ in best):
+            continue
+        best = [
+            (head, binding)
+            for head, binding in best
+            if not all(map(expands_to, instantiated, head))
+        ]
+        best.append((instantiated, found))
+        if all(map(expands_to, instantiated, actuals)):
+            break
+    return [binding for _, binding in best]
 
 
 def match_head(
@@ -239,6 +239,13 @@ def match_head(
     The instantiated head is *goal* with none, some or all of its aliases expanded; an
     alias of the whole application is ignored.
     """
+    return next(iter(match_heads(head, parameters, goal)), None)
+
+
+def match_heads(
+    head: TraitType, parameters: Collection[str], goal: TraitType
+) -> list[dict[str, Type]]:
+    """Return the incomparable least-expanded matches of a head against a goal."""
     return _match(head.type_args, goal.type_args, parameters)
 
 
@@ -256,7 +263,7 @@ def head_covers_receiver(
         return types_can_unify(template, receiver, left_params=parameters) and _known_aliases_match(
             template, receiver, parameters
         )
-    return _match((template,), (receiver,), parameters) is not None
+    return bool(_match((template,), (receiver,), parameters))
 
 
 def _known_aliases_match(pattern: Type, actual: Type, parameters: Collection[str]) -> bool:

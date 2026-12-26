@@ -48,7 +48,7 @@ from typing import cast
 from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.semantics.completion import optional_value_type
-from agnette.agl.semantics.instances import head_covers_receiver, match_head
+from agnette.agl.semantics.instances import head_covers_receiver, match_head, match_heads
 from agnette.agl.semantics.type_table import (
     BuiltinGiven,
     ConstraintSpec,
@@ -822,8 +822,8 @@ def _best_candidate(
     candidates.extend(
         (substitute(instance.head, bindings).type_args, (instance, bindings))
         for instance in table.instances_matching(goal.decl_id, goal.type_args[0])
-        if (within is None or instance.module_id in within)
-        and (bindings := match_head(instance.head, instance.type_params, goal)) is not None
+        if within is None or instance.module_id in within
+        for bindings in match_heads(instance.head, instance.type_params, goal)
     )
     if not candidates:
         return None
