@@ -102,15 +102,16 @@ class TermDescriptors:
 
 
 class EncodePlans:
-    """The ``json`` encode plans of a run's types, derived once per type term."""
+    """The ``json`` encode plans of a run's type terms."""
 
     def __init__(self, shapes: Mapping[NominalId, NominalShape]) -> None:
         self._shapes = shapes
-        self._memo: dict[TypeTerm, EncodePlan] = {}
+        self._memo: dict[int, tuple[TypeTerm, EncodePlan]] = {}
 
     def of(self, term: TypeTerm) -> EncodePlan:
         """Return the plan encoding values of the closed, json-convertible type *term*."""
-        plan = self._memo.get(term)
-        if plan is None:
-            plan = self._memo[term] = derive_template_encode_plan(term, self._shapes)
-        return plan
+        cached = self._memo.get(id(term))
+        if cached is None:
+            cached = (term, derive_template_encode_plan(term, self._shapes))
+            self._memo[id(term)] = cached
+        return cached[1]

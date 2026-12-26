@@ -32,6 +32,7 @@ from agnette.agl.ir.reserved_nominals import (
     require_reserved_enum_member_id,
     require_reserved_nominal_id,
 )
+from agnette.agl.ir.type_terms import NominalTerm, ScalarTerm, TypeTerm
 from agnette.agl.modules.ids import ENTRY_ID, RESERVED_ID
 from agnette.agl.runtime.arguments import decode_param_value
 from agnette.agl.runtime.serialize import (
@@ -115,6 +116,32 @@ def _template_encode_plan(typ: Type, table: TypeTable) -> EncodePlan:
     builder = ShapeBuilder(table)
     term = builder.term(typ)
     return derive_template_encode_plan(term, builder.closure([term]))
+
+
+def test_runtime_encode_plan_shares_nested_type_arguments() -> None:
+    from agnette.agl.runtime.descriptors import EncodePlans
+
+    pair, pair_def = record_type(
+        "Pair",
+        {"first": TypeVarType("A"), "second": TypeVarType("B")},
+        type_args=(IntType(), IntType()),
+        type_params=("A", "B"),
+    )
+    builder = ShapeBuilder(type_table_for(pair_def))
+    shapes = builder.closure([builder.term(pair)])
+    term: TypeTerm = ScalarTerm(ScalarKind.INT)
+    for _ in range(15):
+        term = NominalTerm(NominalId(pair_def.decl_node_id), (term, term))
+
+    plans = EncodePlans(shapes)
+    plan = plans.of(term)
+    assert plans.of(term) is plan
+    schema = plan.root
+    for _ in range(15):
+        assert isinstance(schema, RefEncode)
+        assert schema.arguments[0] is schema.arguments[1]
+        schema = schema.arguments[0]
+    assert isinstance(schema, ScalarEncode)
 
 
 def test_contracts_exports_array_encode() -> None:

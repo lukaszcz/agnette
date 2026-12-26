@@ -999,8 +999,19 @@ def derive_template_encode_plan(
     world = _World(shapes)
     definitions: dict[NominalId, EncodeDefinition] = {}
     in_progress: set[NominalId] = set()
+    memos: dict[int, tuple[Mapping[int, int], dict[int, tuple[TypeTerm, EncodeSchema]]]] = {}
 
     def emit(current: TypeTerm, parameters: Mapping[int, int]) -> EncodeSchema:
+        # Identity keys avoid recursively hashing shared term DAGs; retain keys to prevent id reuse.
+        memo = memos.setdefault(id(parameters), (parameters, {}))[1]
+        cached = memo.get(id(current))
+        if cached is not None:
+            return cached[1]
+        result = emit_uncached(current, parameters)
+        memo[id(current)] = (current, result)
+        return result
+
+    def emit_uncached(current: TypeTerm, parameters: Mapping[int, int]) -> EncodeSchema:
         if isinstance(current, ScalarTerm):
             return ScalarEncode(current.kind)
         if isinstance(current, ArrayTerm):
