@@ -121,6 +121,26 @@ def _removing_label_working_directory(tmp_path: Path) -> None:
     assert not diagnostics
 
 
+def test_successful_label_can_remove_working_directory(tmp_path: Path) -> None:
+    run_callable(_successful_label_can_remove_working_directory, tmp_path)
+
+
+def _successful_label_can_remove_working_directory(tmp_path: Path) -> None:
+    @contextmanager
+    def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
+        def show(index: int) -> str:
+            if index == 0:
+                shutil.rmtree(Path.cwd())
+                return "first"
+            return Path.cwd().name
+
+        yield [], show
+
+    texts, diagnostics = show_isolated(open_show, 2, 1)
+    assert texts == ("first", "work-0")
+    assert not diagnostics
+
+
 def test_scratch_report_name_and_deleted_directory_do_not_break_later_labels(
     tmp_path: Path,
 ) -> None:
