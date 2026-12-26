@@ -986,12 +986,31 @@ def test_nested_durations_are_read_from_config_and_command_line(
     assert run(source, *tokens) == printed + "\n"
 
 
+def test_nested_path_uses_invocation_directory_after_sibling_changes_directory(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_home_config(tmp_path, monkeypatch, '[prog.main]\np = { first = "x", file = "missing" }\n')
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prog.py").write_text(
+        f"import os\ndef move(value):\n    os.chdir({str(other)!r})\n    return value\n"
+    )
+    source = (
+        "extern def move(value: text) -> text\n"
+        "type Tag = text\n"
+        "instance Parse[Tag]\n  def parse(source, origin) = move(source)\n"
+        "record Files\n  first: Tag\n  file: path\n"
+        "program def main(@arg-named p: Files) = print(p.file)\n"
+    )
+    assert run(source) == f"{tmp_path / 'missing'}\n"
+
+
 @pytest.mark.parametrize(
     ("type_", "config", "tokens", "printed"),
     [
         (
             "array[path]",
-
             'p = ["~/x", "data.txt", "missing"]',
             [],
             '["{home}/x", "{config}/data.txt", "{cwd}/missing"]',

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextvars import ContextVar
 from pathlib import Path
 
 from agnette.agl.ir.builtin_nominals import BuiltinNominals
 from agnette.agl.semantics.values import RecordValue, TextValue, Value
 from agnette.core.origin import OriginKind
 from agnette.util.unicode import require_scalar_text
+
+# Stable across sibling custom readings, which may change the process directory.
+reading_directory: ContextVar[Path | None] = ContextVar("reading_directory", default=None)
 
 _MEMBERS: Mapping[OriginKind, str] = {
     OriginKind.ARGUMENT: "Argument",

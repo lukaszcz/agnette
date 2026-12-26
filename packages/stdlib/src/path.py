@@ -8,6 +8,7 @@ from pathlib import Path, PurePath
 from agl import AglException, array, nominals, option_none, option_some
 
 from agnette.agl.runtime.host_text import scalar_host_text
+from agnette.agl.runtime.parse_origin import reading_directory
 from agnette.core.path import anchor_path, expand_home, path_candidates
 from agnette.util.text import quoted
 
@@ -100,7 +101,9 @@ def expand_user(path: str) -> str:
 
 def anchor(path: str, base: str) -> str:
     """Read the configured *path* of a file in *base*, as :func:`anchor_path` does."""
-    return scalar_host_text(anchor_path(path, Path(base), Path.cwd()), EncodingError)
+    return scalar_host_text(
+        anchor_path(path, Path(base), reading_directory.get() or Path.cwd()), EncodingError
+    )
 
 
 def common_prefix(paths: list[str]) -> object:

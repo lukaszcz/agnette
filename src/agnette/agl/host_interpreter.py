@@ -14,6 +14,7 @@ messages and :meth:`HostInterpreter.complete` completes them the same way.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING, Self, cast
 
 from agnette.agl.eval.conversions import AglCastConversion
@@ -22,13 +23,14 @@ from agnette.agl.ir.static_keys import FunctionParamKey
 from agnette.agl.runtime.arguments import TextReader, Unparsed
 from agnette.agl.runtime.effect_policy import PolicySessionHost, blocked_policy
 from agnette.agl.runtime.host_session import HostSession
-from agnette.agl.runtime.parse_origin import parse_origin_value
+from agnette.agl.runtime.parse_origin import parse_origin_value, reading_directory
 from agnette.agl.runtime.transfer import copy_bindings
 from agnette.agl.semantics.exceptions import AglRaise, exception_message
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
     from contextlib import AbstractContextManager
+    from contextvars import Token
     from types import TracebackType
 
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
@@ -217,8 +219,10 @@ class HostReading:
     ) -> None:
         self._evidence = evidence
         self._open = open
+        self._directory_token: Token[Path | None]
 
     def __enter__(self) -> Self:
+        self._directory_token = reading_directory.set(Path.cwd())
         return self
 
     def __exit__(
@@ -227,7 +231,7 @@ class HostReading:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        pass
+        reading_directory.reset(self._directory_token)
 
     def __call__(
         self, key: "HostParamKey", subject: str, origin: "ValueOrigin", engine: "EngineSettings"
