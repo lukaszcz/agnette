@@ -1168,7 +1168,11 @@ class ReplSession:
         self._note_header(probe)
         resolved = _static_verdict(
             lambda: self._entry_pipeline.resolve_program(
-                probe, next_node_id, source_text=text, spaced_qualifiers=spaced_qualifiers
+                probe,
+                next_node_id,
+                source_text=text,
+                spaced_qualifiers=spaced_qualifiers,
+                refresh_libraries=True,
             )
         )
         checked = (

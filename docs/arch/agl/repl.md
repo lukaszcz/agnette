@@ -25,7 +25,7 @@ The UI-free `repl/loop.py` owns the loop, parameterized by a reader and writer. 
 - **One lex and parse per entry.** The front end lexes the buffer to classify it and hands the result through the loop to evaluation, so classification and evaluation share one lex and one parse. A statically rejected entry is re-read as a bare type off the same lex.
 - **`:load`** runs a file as a sequence of entries placed at their file positions. A plain file is lexed and parsed once and split into entries; a saved transcript is split textually at its entry marks, each entry lexed and parsed alone, as typed. A file's leading `@!allow` governs every entry, and a transcript records the names each entry ran under, so a replay keeps its governance.
 - **Rendering.** Entry results carry the compiled program's `ValueDescriptors`, so `repl/render.py` renders without a global registry; echo is decided from the checked static type. Values that a `Show` instance can take part in are rendered by an interpreter — the entry's only when echo is enabled for it, a fresh one over the latest program for `:bindings`/`:info`.
-- **`:info`** resolves a spelling through scope's ordinary lookup and the checker's constructor selection, so it reports exactly what an entry would see, with docs from retained `@doc` and `@!doc` attributes (`repl/info_docs.py`).
+- **`:type`** checks against the same refreshed library graph as evaluation, without promoting it. **`:info`** resolves a spelling through ordinary scope lookup and describes retained declarations, including their `@doc` and `@!doc` attributes (`repl/info_docs.py`).
 
 ## Setting Persistence
 

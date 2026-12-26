@@ -176,45 +176,18 @@ class EntryPipeline:
         configuration failure — callers adapt it to their own failure-reporting
         shape.
         """
-        from agnette.agl.modules.loader import build_repl_graph, refresh_loaded_module
         from agnette.agl.recursion import frontend_recursion_boundary
-        from agnette.agl.typecheck.program import check_program
-        from agnette.util.text import normalize_newlines
 
-        roots = self._ctx._ensure_roots()
-
-        entry_program, next_start_id, entry_imports, entry_uses = self._prepare_entry_program(
-            pipeline_program, next_start_id, roots
-        )
         with frontend_recursion_boundary():
-            graph, new_next_id, new_modules = build_repl_graph(
-                entry_program,
+            graph, new_next_id, new_modules, entry_imports, entry_uses = self._build_graph(
+                pipeline_program,
                 next_start_id,
-                path=None,
-                cached=self._ctx._loaded_lib_modules,
-                roots=roots,
-                default_stdlib=self._ctx._default_stdlib,
+                source_text=source_text,
                 spaced_qualifiers=spaced_qualifiers,
-                source_text=normalize_newlines(source_text),
+                refresh_libraries=True,
             )
-            current = self._current_artifacts(self._ctx._retained_checked_modules, graph)
-            refreshed = {}
-            for mid, module in graph.modules.items():
-                if mid in self._ctx._retained_checked_modules and mid not in current:
-                    # Relinking can change declaration shapes, not imports or syntax.
-                    refreshed[mid], new_next_id = refresh_loaded_module(module, new_next_id)
-            if refreshed:
-                graph = replace(graph, modules=graph.modules | refreshed)
-                new_modules.update(refreshed)
             resolved_program = self._resolve_program(graph, resolutions)
-            checked_program = check_program(
-                resolved_program,
-                entry_seed_env=self._ctx._type_env,
-                cached_checked_modules=self._current_artifacts(
-                    self._ctx._retained_checked_modules, graph
-                ),
-                session_builtin_declarations=self._ctx._session_builtin_declarations,
-            )
+            checked_program = self.check_resolved_program(resolved_program)
         current = self._current_artifacts(self._ctx._retained_checked_modules, graph)
         rechecked = {
             module_id: module
@@ -424,7 +397,11 @@ class EntryPipeline:
         on failure.
         """
         resolved_program = self.resolve_program(
-            program, next_start_id, source_text=source_text, spaced_qualifiers=spaced_qualifiers
+            program,
+            next_start_id,
+            source_text=source_text,
+            spaced_qualifiers=spaced_qualifiers,
+            refresh_libraries=True,
         )
         return resolved_program, self.check_resolved_program(resolved_program)
 
@@ -448,23 +425,45 @@ class EntryPipeline:
         *,
         source_text: str,
         spaced_qualifiers: tuple[SpacedQualifier, ...] = (),
+        refresh_libraries: bool = False,
     ) -> ResolvedProgram:
-        """Resolve *program*, parsed from *source_text*, against the retained REPL session.
+        """Resolve a probe without evaluation; use fresh library identities if checking follows.
 
-        The program is not checked.
-
-        The REPL's introspection commands use this phase to identify one name
-        exactly as a subsequent entry would, without evaluating source or
-        requiring a generic function value to infer its type arguments.
+        Scope-only ``:info`` looks up descriptions in the retained type environment.
         """
-        from agnette.agl.modules.loader import build_repl_graph
+        graph, _, _, _, _ = self._build_graph(
+            program,
+            next_start_id,
+            source_text=source_text,
+            spaced_qualifiers=spaced_qualifiers,
+            refresh_libraries=refresh_libraries,
+        )
+        return self._resolve_program(graph)
+
+    def _build_graph(
+        self,
+        program: Program,
+        next_start_id: int,
+        *,
+        source_text: str,
+        spaced_qualifiers: tuple[SpacedQualifier, ...],
+        refresh_libraries: bool,
+    ) -> tuple[
+        ModuleGraph,
+        int,
+        dict[ModuleId, LoadedModule],
+        tuple[ImportDecl, ...],
+        tuple[ImportDecl | ScopeRegion, ...],
+    ]:
+        """Load an entry and give invalidated libraries fresh declaration identities."""
+        from agnette.agl.modules.loader import build_repl_graph, refresh_loaded_module
         from agnette.util.text import normalize_newlines
 
         roots = self._ctx._ensure_roots()
-        entry_program, next_start_id, _entry_imports, _entry_uses = self._prepare_entry_program(
+        entry_program, next_start_id, entry_imports, entry_uses = self._prepare_entry_program(
             program, next_start_id, roots
         )
-        graph, _next_start_id, _new_modules = build_repl_graph(
+        graph, next_start_id, new_modules = build_repl_graph(
             entry_program,
             next_start_id,
             path=None,
@@ -474,7 +473,16 @@ class EntryPipeline:
             spaced_qualifiers=spaced_qualifiers,
             source_text=normalize_newlines(source_text),
         )
-        return self._resolve_program(graph)
+        if refresh_libraries:
+            current = self._current_artifacts(self._ctx._retained_checked_modules, graph)
+            refreshed = {}
+            for mid, module in graph.modules.items():
+                if mid in self._ctx._retained_checked_modules and mid not in current:
+                    refreshed[mid], next_start_id = refresh_loaded_module(module, next_start_id)
+            if refreshed:
+                graph = replace(graph, modules=graph.modules | refreshed)
+                new_modules.update(refreshed)
+        return graph, next_start_id, new_modules, entry_imports, entry_uses
 
     def _retain_module_artifacts(
         self,

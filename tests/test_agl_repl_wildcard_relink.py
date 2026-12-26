@@ -47,6 +47,26 @@ def test_relinked_record_uses_new_dependency_type(tmp_path: Path) -> None:
         session.close()
 
 
+def test_type_of_checks_relinked_shapes_before_evaluation(tmp_path: Path) -> None:
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    old = deps / "old.agl"
+    old.write_text("record R\n  x: int\n")
+    (tmp_path / "lib.agl").write_text("import deps/* as dep\nrecord Box\n  value: dep::R\n")
+    session = ReplSession(cwd=tmp_path, default_stdlib=False)
+    try:
+        eval_ok(session, "import lib\nimport deps/* as dep\nlet previous = lib::Box(dep::R(1))")
+        old.unlink()
+        (deps / "new.agl").write_text("record R\n  x: int\n  y: text\n")
+        expression = 'lib::Box(dep::R(1, "new")).value.y'
+
+        assert session.type_of(expression) == "text"
+        assert session.type_of("previous.value.x") == "int"
+        assert eval_ok(session, expression).value == TextValue("new")
+    finally:
+        session.close()
+
+
 def test_old_record_keeps_its_dependency_type_after_relink(tmp_path: Path) -> None:
     deps = tmp_path / "deps"
     deps.mkdir()
