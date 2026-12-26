@@ -409,8 +409,12 @@ class InferenceEngine:
             parts = (*[part for _, part in typedef.fields], *typedef.members)
             bodies[key] = (TypeVarType(typedef.type_params[key[1]]), parts)
             types = list(parts)
+            visited: set[int] = set()
             while types:
                 typ = types.pop()
+                if id(typ) in visited:
+                    continue
+                visited.add(id(typ))
                 if isinstance(typ, (RecordType, EnumType)):
                     pending.extend((typ.decl_id, i) for i in range(len(typ.type_args)))
                 types.extend(type_children(typ))
@@ -421,8 +425,12 @@ class InferenceEngine:
             for key, (parameter, parts) in bodies.items():
                 found: set[bool] = set()
                 positions = [(part, False) for part in parts]
+                visited_positions: set[tuple[int, bool]] = set()
                 while positions:
                     typ, taken = positions.pop()
+                    if (id(typ), taken) in visited_positions:
+                        continue
+                    visited_positions.add((id(typ), taken))
                     if typ == parameter:
                         found.add(taken)
                     elif isinstance(typ, FunctionType):
