@@ -1757,8 +1757,13 @@ def check_program(
     # An earlier compilation in this process already checked the modules behind
     # this program; a caller-supplied image (a REPL session's) wins over it.
     retainable = retained_module_sources(resolved.graph)
-    reusable: dict[ModuleId, CheckedModule | CheckedModuleImage] = dict(
-        retained_checked_modules(retainable)
+    # Session-owned builtin types are absent from this graph's source keys.
+    source_builtins = entry_seed_env is None or all(
+        declaration.module_id != resolved.entry_id and declaration.module_id in resolved.modules
+        for declaration in entry_seed_env.type_table.builtin_declarations().values()
+    )
+    reusable: dict[ModuleId, CheckedModule | CheckedModuleImage] = (
+        dict(retained_checked_modules(retainable)) if source_builtins else {}
     )
     if cached_checked_modules is not None:
         # A REPL full object supersedes an artifact-cache image by design: if

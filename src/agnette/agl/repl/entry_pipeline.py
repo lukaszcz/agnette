@@ -200,9 +200,7 @@ class EntryPipeline:
             checked_program = check_program(
                 resolved_program,
                 entry_seed_env=self._ctx._type_env,
-                cached_checked_modules=self._current_artifacts(
-                    self._ctx._retained_checked_modules, graph
-                ),
+                cached_checked_modules=self._current_checked_artifacts(graph),
                 session_builtin_declarations=self._ctx._session_builtin_declarations,
             )
         self._retain_module_artifacts(resolved_program, checked_program)
@@ -419,9 +417,7 @@ class EntryPipeline:
         return check_program(
             resolved_program,
             entry_seed_env=self._ctx._type_env,
-            cached_checked_modules=self._current_artifacts(
-                self._ctx._retained_checked_modules, resolved_program.graph
-            ),
+            cached_checked_modules=self._current_checked_artifacts(resolved_program.graph),
             session_builtin_declarations=self._ctx._session_builtin_declarations,
         )
 
@@ -465,16 +461,46 @@ class EntryPipeline:
     ) -> None:
         """Retain every non-entry module of this compilation for later entries.
 
-        Each is kept with its module's dependency closure, which decides whether
-        a later entry may reuse it (see :meth:`_current_artifacts`).
+        Resolution follows dependency closures; checking also follows builtin context.
         """
+        from agnette.agl.artifact_cache import retained_module_sources
+
         closures = resolved_program.graph.dependency_closures()
+        sources = retained_module_sources(resolved_program.graph)
+        builtins = self._session_builtin_types()
         for module_id, checked in checked_program.modules.items():
             if module_id == checked_program.entry_id:
                 continue
             self._ctx._retained_resolved_modules[module_id] = resolved_program.modules[module_id]
             self._ctx._retained_checked_modules[module_id] = checked
             self._ctx._retained_closures[module_id] = closures[module_id]
+            if module_id in sources:
+                self._ctx._retained_checked_contexts[module_id] = (sources[module_id], builtins)
+
+    def _session_builtin_types(self) -> tuple[object, ...]:
+        """Keep session-owned builtin identities alive alongside checked artifacts."""
+        return tuple(
+            declaration
+            for declaration in self._ctx._type_env.type_table.builtin_declarations().values()
+            if declaration.module_id == ENTRY_ID
+        )
+
+    def _current_checked_artifacts(self, graph: "ModuleGraph") -> dict[ModuleId, CheckedModule]:
+        from agnette.agl.artifact_cache import retained_module_sources
+
+        sources = retained_module_sources(graph)
+        builtins = self._session_builtin_types()
+        contexts = self._ctx._retained_checked_contexts
+        return {
+            mid: checked
+            for mid, checked in self._current_artifacts(
+                self._ctx._retained_checked_modules, graph
+            ).items()
+            if mid in sources
+            and mid in contexts
+            and sources[mid].version == contexts[mid][0].version
+            and tuple(map(id, builtins)) == tuple(map(id, contexts[mid][1]))
+        }
 
     def _current_artifacts[A](
         self, artifacts: Mapping[ModuleId, A], graph: "ModuleGraph"

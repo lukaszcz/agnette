@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agnette.agent.spec_defaults import AgentSpecResolver
+    from agnette.agl.artifact_cache import Sources
     from agnette.agl.eval.ir_interpreter import IrInterpreter
     from agnette.agl.infix import Fixity
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
@@ -186,6 +187,7 @@ class _BootstrapSnapshot:
     resolved_modules: dict["ModuleId", "ResolvedModule"]
     checked_modules: dict["ModuleId", "CheckedModule"]
     closures: dict["ModuleId", tuple["LoadedModule", ...]]
+    checked_contexts: dict["ModuleId", tuple["Sources", tuple[object, ...]]]
 
 
 class DiagnosedError(AglError):
@@ -616,6 +618,7 @@ class ReplSession:
         self._retained_resolved_modules: dict[ModuleId, ResolvedModule] = {}
         self._retained_checked_modules: dict[ModuleId, CheckedModule] = {}
         self._retained_closures: dict[ModuleId, tuple[LoadedModule, ...]] = {}
+        self._retained_checked_contexts: dict[ModuleId, tuple[Sources, tuple[object, ...]]] = {}
         self._last_match_compilation: MatchCompiledProgram | None = None
         # ``@doc`` prose of promoted entry declarations by node id, and the
         # promoted entry scope regions with their ``@!doc`` prose: what
@@ -834,6 +837,7 @@ class ReplSession:
                     resolved_modules=dict(self._retained_resolved_modules),
                     checked_modules=dict(self._retained_checked_modules),
                     closures=dict(self._retained_closures),
+                    checked_contexts=dict(self._retained_checked_contexts),
                 )
                 _bootstrap_cache.move_to_end(cache_key)
                 while len(_bootstrap_cache) > BOOTSTRAP_CACHE_MAX_ENTRIES:
@@ -946,6 +950,7 @@ class ReplSession:
         self._retained_resolved_modules = dict(snapshot.resolved_modules)
         self._retained_checked_modules = dict(snapshot.checked_modules)
         self._retained_closures = dict(snapshot.closures)
+        self._retained_checked_contexts = dict(snapshot.checked_contexts)
 
     # ------------------------------------------------------------------
     # Core evaluation

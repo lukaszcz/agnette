@@ -143,3 +143,36 @@ def test_a_session_declaring_a_builtin_shares_no_library_match_sites(
     _match_artifact_sizes(tmp_path / "cache", monkeypatch, hosts[1])
 
     assert ModuleId.from_path("lib") in compiled
+
+
+def test_reset_publishes_matches_under_the_restored_builtin_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "lib.agl").write_text(_LIBRARY)
+    _as_new_process()
+    session = ReplSession(cwd=tmp_path)
+    assert session.open() == ()
+    assert session.eval_entry("import lib").ok
+    assert session.eval_entry(_OWN_BUILTIN).ok
+    assert session.eval_entry("import lib").ok
+    session.reset()
+    assert session.eval_entry("import lib").ok
+
+    _as_new_process()
+    compiled: list[ModuleId] = []
+    original = stage.compile_match_site
+
+    def counted(site: NormalizedMatchSite) -> CompiledMatchSite:
+        compiled.append(site.case_context.module_id)
+        return original(site)
+
+    monkeypatch.setattr(stage, "compile_match_site", counted)
+    driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    result = driver.run(
+        "import lib\nprogram def main() -> unit = ()\n",
+        check_only=True,
+        entry_path=tmp_path / "main.agl",
+    )
+    assert result.ok, result.diagnostics
+    assert ModuleId.from_path("lib") not in compiled
