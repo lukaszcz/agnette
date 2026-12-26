@@ -791,12 +791,15 @@ class EvidenceBuilder:
             found: list[tuple[Type, Request | None]] = []
             for goal, _ in use.context:  # ``Show`` or ``Complete``: each takes evidence
                 typ = goal.type_args[0]
-                if self._table.builtin_trait_kind(goal) is BuiltinTrait.SHOW:
-                    found.append((typ, None))
-                    continue
                 solved = solve_goal(goal, self._table, givens)
                 assert isinstance(solved, Solved)
-                found.append((typ, TraitRequest(goal, solved)))
+                if (
+                    self._table.builtin_trait_kind(goal) is BuiltinTrait.SHOW
+                    and solved.given is None
+                ):
+                    found.append((typ, None))
+                else:
+                    found.append((typ, TraitRequest(goal, solved)))
             type_args = dict(use.type_args)
             for need in self._implied.get(use.instance.decl_node_id, ()):
                 typ = type_args[need.type_var]
