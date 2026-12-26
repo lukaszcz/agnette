@@ -163,7 +163,9 @@ print(read is Err)"""
     assert _run(body, capsys) == "true\n"
 
 
-def test_duplicate_text_keys_rejected_before_custom_reading(capsys: pytest.CaptureFixture[str]) -> None:
+def test_duplicate_text_keys_rejected_before_custom_reading(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     body = """\
 type Key = text
 instance Parse[Key]
