@@ -352,7 +352,7 @@ def _bash_command_line(line: str, words: list[str], cword: int) -> tuple[list[st
 
 def install_script() -> None:
     """Install the Bash script that speaks AgM's completion protocol."""
-    _completion_shared._completion_scripts["bash"] = _BASH_SCRIPT
+    _completion_shared._completion_scripts["bash"] = SafeBashComplete.source_template
 
 
 class SafeBashComplete(BashComplete):
