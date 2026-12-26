@@ -24,7 +24,6 @@ from agnette.agl.semantics.types import (
     JsonType,
     RecordType,
     Type,
-    TypeVarType,
     alias_declaration,
     chains_convertible,
     chains_identical,
@@ -65,7 +64,9 @@ class Structure(Protocol):
 
     def structure(self, typ: Type) -> Type: ...
 
-    def solve(self, left: Type, right: Type, constraint: Constraint) -> None: ...
+    def solve(
+        self, left: Type, right: Type, constraint: Constraint, *, fill: bool = False
+    ) -> None: ...
 
     def widened_args(self, value: Type, slot: Type) -> list[tuple[Type, Type]] | None: ...
 
@@ -267,18 +268,20 @@ class AliasFlow:
         """:meth:`flow` down two types until one is a variable, whose place is then linked."""
         if isinstance(value, BottomType) or isinstance(slot, BottomType):
             return
+        if fill and not exact:
+            self._relate_arguments(value.aliases, slot.aliases, exact, constraint, fill=True)
+        widened = None
+        if isinstance(value, InferenceVarType) or isinstance(slot, InferenceVarType):
+            enum = self._engine.structure(slot)
+            if isinstance(enum, EnumType):
+                member = self._engine.structure(value)
+                if self._engine.widened_args(member, enum) is not None:
+                    value = self._project(value, member, exact, constraint)
+                    slot = self._project(slot, enum, exact, constraint)
+                    widened = self._engine.widened_args(value, slot)
+        else:
+            widened = self._engine.widened_args(value, slot)
         if isinstance(slot, InferenceVarType):
-            structure = self._engine.structure(slot)
-            widened = (
-                None
-                if isinstance(value, InferenceVarType)
-                else self._engine.widened_args(value, structure)
-            )
-            if widened is not None:
-                self._widen(
-                    value, widened, structure, slot, constraint, pin=pin, exact=exact, fill=fill
-                )
-                return
             source = self._node(value, True, exact or exact_arguments(value), constraint)
             add = value.aliases if isinstance(value, InferenceVarType) else ()
             self._link(
@@ -308,7 +311,6 @@ class AliasFlow:
                 offer,
             )
             return
-        widened = self._engine.widened_args(value, slot)
         pairs = child_pairs(value, slot) if widened is None else widened
         if pairs is None:
             return
@@ -353,39 +355,19 @@ class AliasFlow:
         """
         return isinstance(member, RecordType) and self._engine.contravariant(member, index)
 
-    def _widen(
-        self,
-        value: Type,
-        widened: list[tuple[Type, Type]],
-        structure: Type,
-        slot: InferenceVarType,
-        constraint: Constraint,
-        *,
-        pin: bool,
-        exact: bool,
-        fill: bool,
-    ) -> None:
-        """Flow a widened member's arguments into those of the enum they instantiate."""
-        place = self._place(slot)
-        arguments = type_children(structure)
-        # Distinguish positions before substitution: equal resolved arguments are not
-        # necessarily the same enum parameter. NUL cannot occur in an AgL identifier.
-        markers = tuple(TypeVarType(f"\x00widen{index}") for index in range(len(arguments)))
-        marked = replace_type_children(structure, markers)
-        marked_pairs = self._engine.widened_args(value, marked)
-        assert marked_pairs is not None
-        for index, ((a, b), (_, marker)) in enumerate(zip(widened, marked_pairs, strict=True)):
-            if marker not in markers:
-                # An argument the member declares itself.
-                self._flow(a, b, constraint, pin=pin, exact=exact, fill=fill)
-                continue
-            child = self._child(place, markers.index(marker), exact, False)
-            source = self._node(a, True, child.exact, constraint)
-            add = a.aliases if isinstance(a, InferenceVarType) else ()
-            self._link(source, child, add, (), child.exact, pin, constraint, fill)
-            if not fill and self._takes(value, index):
-                self._take(a)
-                self._link(child, source, (), add, child.exact, pin, constraint, fill)
+    def _project(self, typ: Type, structure: Type, exact: bool, constraint: Constraint) -> Type:
+        """Expose a variable's argument places for substitution through an enum member."""
+        if not isinstance(typ, InferenceVarType):
+            return typ
+        place = self._place(typ)
+        parts = []
+        for index, part in enumerate(type_children(structure)):
+            child = self._child(place, index, exact, self._engine.contravariant(structure, index))
+            variable = self._engine.fresh()
+            self._variables[variable] = child
+            self._engine.solve(variable, part, constraint)
+            parts.append(variable)
+        return replace_type_children(structure, tuple(parts))
 
     def _node(self, typ: Type, as_value: bool, exact: bool, constraint: Constraint) -> _Place:
         """The place of *typ*: a variable's own, else stated places for what it spells.
@@ -563,14 +545,20 @@ class AliasFlow:
             )
 
     def _relate_arguments(
-        self, chain: Chain, stated: Chain, exact: bool, constraint: Constraint
+        self,
+        chain: Chain,
+        stated: Chain,
+        exact: bool,
+        constraint: Constraint,
+        *,
+        fill: bool = False,
     ) -> None:
         """Relate the alias arguments of two chains that are to agree, while still open."""
         for x, y in matching_alias_refs(chain, stated):
             for a, b in zip(x.type_args, y.type_args, strict=True):
                 if contains_inference_var(a) or contains_inference_var(b):
-                    self._engine.solve(a, b, constraint)
-                    self._flow(a, b, constraint, pin=False, exact=exact, fill=False)
+                    self._engine.solve(a, b, constraint, fill=fill)
+                    self._flow(a, b, constraint, pin=False, exact=exact, fill=fill)
 
     # -- values -----------------------------------------------------------
 

@@ -373,9 +373,13 @@ class InferenceEngine:
         """The solution of *variable*, if it has one."""
         return self._solution.get(self._find(variable))
 
-    def solve(self, left: Type, right: Type, constraint: Constraint) -> None:
-        """Unify the structures of two alias arguments *constraint* relates."""
-        self._unify(left, right, cast(ConstraintOrigin, constraint.token), {})
+    def solve(self, left: Type, right: Type, constraint: Constraint, *, fill: bool = False) -> None:
+        """Unify two alias arguments, or just complete the first from the second with *fill*."""
+        origin = cast(ConstraintOrigin, constraint.token)
+        if fill:
+            self._complete(left, right, origin)
+        else:
+            self._unify(left, right, origin, {})
 
     def takes(self, node: Type, index: int) -> bool:
         """Whether child *index* of *node* is, somewhere, what a function takes."""
