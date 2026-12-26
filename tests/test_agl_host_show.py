@@ -155,6 +155,41 @@ instance Show[NamedOops]
     assert report == "AgL exception: Oops(code = 7): m"
 
 
+def test_local_scalar_show_applies_in_arrays_and_exception_fields(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    declarations = """\
+builtin trait Show[A]
+  def show(self) -> text
+
+builtin def print[T](@arg-pos value: T) -> unit
+
+instance Show[text]
+  def show(self) = "redacted"
+
+exception Oops extends Exception
+  secret: text
+  secrets: array[text]
+"""
+    source = (
+        declarations
+        + """\
+program def main() -> unit =
+  print("secret")
+  print(["secret"])
+  raise Oops(message = "failure", secret = "secret", secrets = ["secret"])
+"""
+    )
+    result = _run(source, default_stdlib=False)
+    assert result.diagnostics == [], result.diagnostics
+    assert capsys.readouterr().out.splitlines() == ["redacted", '["redacted"]']
+    assert result.error is not None
+    message = result.error.to_message()
+    assert 'secret = "redacted"' in message
+    assert 'secrets = ["redacted"]' in message
+    assert '"secret"' not in message
+
+
 def test_a_field_with_a_custom_show_is_reported_by_it() -> None:
     declarations = f"""\
 {_TAG}

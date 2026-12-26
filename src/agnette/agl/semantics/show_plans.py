@@ -80,9 +80,6 @@ class _Summary:
 _NOTHING = _Summary()
 
 
-_STRUCTURED = (ArrayType, DictType, RecordType, EnumType, ExceptionType)
-
-
 _OPEN = ShowParam(-1)
 """The node of an exception, whose ``Show`` is not known."""
 
@@ -168,8 +165,7 @@ class _Builder[E]:
             index = len(self._type_vars) + len(self.extras)
             self.extras.append(request)
             return ShowGiven(index)
-        # An instance may be of an alias of any type, else only of a nominal or container one.
-        if (typ.aliases or isinstance(typ, _STRUCTURED)) and (
+        if (typ.aliases or not isinstance(typ, TypeVarType)) and (
             use := self._instance(typ)
         ) is not None:
             return self._custom(use, slots)
