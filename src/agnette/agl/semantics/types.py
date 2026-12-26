@@ -694,7 +694,12 @@ def match_type_template(
             return True
         if isinstance(left, TypeVarType) and left.name in params:
             previous = inferred.setdefault(left.name, right)
-            return allow_unknown_actual or previous == right
+            if allow_unknown_actual:
+                return True
+            if previous != right:
+                return False
+            inferred[left.name] = join_aliases(previous, right)
+            return True
         pairs = child_pairs(left, right)
         return pairs is not None and all(visit(a, b) for a, b in pairs)
 

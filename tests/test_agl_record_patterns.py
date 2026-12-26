@@ -89,6 +89,14 @@ def test_qualified_sibling_record_alias_pattern() -> None:
     )
 
 
+def test_repeated_record_alias_parameter_joins_sibling_aliases() -> None:
+    resolve_and_check_inline_entry(
+        "record Pair[A, B]\n  first: A\n  second: B\n"
+        "type Left = text\ntype Right = text\ntype Same[T] = Pair[T, T]\n"
+        "def get(p: Pair[Left, Right]) -> text = case p of | Same(first, second) => first\n()"
+    )
+
+
 def test_applied_enum_owner_does_not_select_a_referenced_member() -> None:
     source = (
         "record R[T]\n"
