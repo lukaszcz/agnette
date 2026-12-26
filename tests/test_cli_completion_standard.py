@@ -132,6 +132,21 @@ def test_ref_completion_preserves_tag_named_at(tmp_path: Path) -> None:
     assert tag != head
 
 
+def test_ref_completion_preserves_hash_named_tag(tmp_path: Path) -> None:
+    repo = _repository_with_every_ref(tmp_path)
+    env = dict(os.environ)
+    first = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    git_run(repo, ["commit", "--allow-empty", "-qm", "second"], env)
+    git_run(repo, ["tag", first], env)
+
+    candidates = complete_branch(repo, _REF)
+    assert f"refs/tags/{first}" in candidates
+    assert first not in candidates
+    assert subprocess.check_output(
+        ["git", "rev-parse", f"refs/tags/{first}^{{commit}}"], cwd=repo, text=True
+    ).strip() != first
+
+
 @pytest.mark.skipif(os.name == "nt", reason="non-UTF-8 ref names require POSIX byte arguments")
 def test_ref_completion_omits_invalid_utf8_without_losing_valid_refs(tmp_path: Path) -> None:
     repo = _repository_with_every_ref(tmp_path)

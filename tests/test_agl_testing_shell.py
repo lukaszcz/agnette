@@ -154,7 +154,7 @@ assert-eq(calls.size(), 2)
 def test_git_ref_completion_uses_shell_fake_and_timeout(tmp_path: Path) -> None:
     body = """std/config::timeout := Some(2)
 std/env::environ.set("GIT_DIR", "fake-repo")
-let calls = fake-exec(fn(_) => ShellResult("dG9waWMK/woKMAo=", 0, ""))
+let calls = fake-exec(fn(_) => ShellResult("cmVmcy9oZWFkcy90b3BpYwl0b3BpYwr/CgowCg==", 0, ""))
 assert-eq(completions::[ref](""), ["HEAD", "topic"])
 let call = calls.all()[0]
 assert(call.command.contains("for-each-ref"))

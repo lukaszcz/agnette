@@ -898,7 +898,7 @@ scope GitInternals
     let format = "%(if:equals=refs/remotes)%(refname:rstrip=-2)" ++
       "%(then)%(if)%(symref)%(then)%(else)" ++ short ++ "%(end)" ++
       "%(else)" ++ short ++ "%(end)"
-    let args = ["-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--format=%{format}",
+    let args = ["-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--format=%(refname)%09%{format}",
                 "refs/heads", "refs/remotes", "refs/tags"]
     let argv = scoped(repo, args)
     # Encode bytes before shell captures them; append git's status before the pipe.

@@ -8312,7 +8312,7 @@ class _Checker:
                 elif constructor_ref is None or (
                     local_owner is not None
                     and not type_params
-                    and not convertible(local_owner, subj_type)
+                    and not convertible(with_aliases(local_owner, ()), with_aliases(subj_type, ()))
                 ):
                     raise AglTypeError(
                         f"Qualified constructor pattern '{pattern.name}' does not belong to "
