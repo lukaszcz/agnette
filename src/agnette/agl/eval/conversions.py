@@ -209,16 +209,22 @@ def read_derived(
         cast(DecodeRecipe, target.decode),
         _text_wire(text, target, host=host, cursor=cursor),
         default_resolver,
+        planned=cursor is not None,
     )
 
 
 def _decode_from_json(
-    recipe: DecodeRecipe, obj: object, default_resolver: DefaultResolver
+    recipe: DecodeRecipe, obj: object, default_resolver: DefaultResolver, *, planned: bool = False
 ) -> Value:
-    """JSON-Schema validate → decode."""
+    """JSON-Schema validate → decode.
+
+    Only an *obj* read by a parse plan (*planned*) can hold typed slot results. Any other is
+    validated as it is: a ``json`` value may share subtrees, which a copy would expand.
+    """
     defs = dict(recipe.defs)
+    wire = wire_value(obj) if planned else obj
     errors = classify_violations(
-        validator_for_schema(recipe.json_schema).iter_errors(wire_value(obj)), recipe.decode, defs
+        validator_for_schema(recipe.json_schema).iter_errors(wire), recipe.decode, defs
     )
     if errors:
         raise AglCastConversion(violations_summary(errors))

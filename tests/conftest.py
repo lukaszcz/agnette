@@ -7,6 +7,7 @@ import gc
 import inspect
 import json
 import os
+import resource
 import shutil
 import signal
 import subprocess
@@ -82,6 +83,24 @@ def _detach_from_controlling_terminal() -> None:
     except OSError:
         # Already a session/group leader — leave the disposition unchanged.
         return
+
+
+# How much a test may allocate, beyond the collected suite and the caches its process holds.
+_TEST_MEMORY_BYTES = 512 << 20
+_OWN_MEMORY = Path("/proc/self/statm")
+
+
+def _limit_memory() -> None:
+    """Let this process, and each one it starts, grow by at most ``_TEST_MEMORY_BYTES``.
+
+    A test that allocates without bound then fails with ``MemoryError``, instead of the kernel
+    killing whatever shares its memory cgroup. Only Linux counts and enforces this.
+    """
+    if not _OWN_MEMORY.exists():
+        return
+    data_pages = int(_OWN_MEMORY.read_text().split()[5])
+    limit = data_pages * resource.getpagesize() + _TEST_MEMORY_BYTES
+    resource.setrlimit(resource.RLIMIT_DATA, (limit, resource.getrlimit(resource.RLIMIT_DATA)[1]))
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -212,6 +231,7 @@ def no_exception_left_handled() -> Generator[None, None, None]:
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:
+    _limit_memory()
     # Allocation pressure varies greatly between lexer cases and REPL histories.
     # Collect only at test boundaries, before cyclic compiler graphs accumulate.
     if gc.get_count()[0] < 50_000:

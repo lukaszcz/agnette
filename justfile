@@ -51,11 +51,15 @@ check_cpu_budget := "10"
 clean-coverage:
     @find . -maxdepth 1 -type f -name '.coverage*' -delete
 
+# Each worker holds the whole collected suite and a compiled standard library, 0.8 GB at
+# first and up to 1.5 GB at the end, so their number is bounded: a run peaks near 17 GB.
+test_workers := "-n auto --maxprocesses 12 --dist worksteal"
+
 # Run the test suite
 test:
     trap 'just clean-coverage' EXIT; \
     COVERAGE_CORE={{coverage_core}} AGM_TEST_MAX_CPU_SECONDS={{check_cpu_budget}} \
-    uv run python -m pytest tests/ -q -n auto --dist worksteal --cov=agnette --cov=packages/stdlib/src --cov-branch --cov-fail-under={{check_coverage}} --cov-report=term:skip-covered
+    uv run python -m pytest tests/ -q {{test_workers}} --cov=agnette --cov=packages/stdlib/src --cov-branch --cov-fail-under={{check_coverage}} --cov-report=term:skip-covered
 
 test_cpu_budget := ""
 test_report_top := "25"
@@ -70,12 +74,12 @@ test_report_top := "25"
 test-budget:
     trap 'just clean-coverage' EXIT; \
     COVERAGE_CORE={{coverage_core}} AGM_TEST_REPORT_TOP={{test_report_top}} AGM_TEST_MAX_CPU_SECONDS={{test_cpu_budget}} \
-    uv run python -m pytest tests/ -q -n auto --dist worksteal --cov=agnette --cov=packages/stdlib/src --cov-branch --cov-fail-under=0 --cov-report=
+    uv run python -m pytest tests/ -q {{test_workers}} --cov=agnette --cov=packages/stdlib/src --cov-branch --cov-fail-under=0 --cov-report=
 
 # Re-run the suite with neutrally named temp directories, so any assertion that
 # passes only because pytest names tmp_path after the test itself fails
 test-neutral-tmp *args:
-    AGM_TEST_NEUTRAL_TMP_PATH=1 uv run python -m pytest tests/ -q -n auto --dist worksteal --no-cov {{args}}
+    AGM_TEST_NEUTRAL_TMP_PATH=1 uv run python -m pytest tests/ -q {{test_workers}} --no-cov {{args}}
 
 # Lint and check formatting with ruff, and AgL layout style
 lint:
