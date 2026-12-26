@@ -7,7 +7,13 @@ from io import BytesIO
 import pytest
 
 from agnette.agl.diagnostics import Diagnostic, RelatedDiagnostic
-from agnette.agl.testing.isolation import _read_records
+from agnette.agl.testing.isolation import _RecordReader
+
+
+def _read_records(report: BytesIO, limit: int) -> tuple[tuple[Diagnostic, ...] | None, list[str]]:
+    reader = _RecordReader(limit)
+    reader.read(report)
+    return reader.diagnostics, reader.shown
 
 
 @pytest.mark.parametrize(

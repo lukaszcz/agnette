@@ -81,23 +81,20 @@ def _each_label_gets_its_own_timeout(tmp_path: Path) -> None:
 
     (tmp_path / "release-0").touch()
     clock = [time.monotonic()]
-    read_records = isolation._read_records
+    read_records = isolation._RecordReader.read
     released = 0
 
-    def read_and_advance(
-        records: BinaryIO, limit: int
-    ) -> tuple[tuple[Diagnostic, ...] | None, list[str]]:
+    def read_and_advance(reader: isolation._RecordReader, records: BinaryIO) -> None:
         nonlocal released
-        diagnostics, shown = read_records(records, limit)
-        if len(shown) > released and len(shown) < 4:
-            released = len(shown)
+        read_records(reader, records)
+        if len(reader.shown) > released and len(reader.shown) < 4:
+            released = len(reader.shown)
             clock[0] += 0.75
             (tmp_path / f"release-{released}").touch()
-        return diagnostics, shown
 
     with (
         patch.object(isolation, "time", SimpleNamespace(monotonic=lambda: clock[0])),
-        patch.object(isolation, "_read_records", read_and_advance),
+        patch.object(isolation._RecordReader, "read", read_and_advance),
     ):
         texts, diagnostics = show_isolated(open_show, 4, 1.0)
     assert texts == ("0", "1", "2", "3")

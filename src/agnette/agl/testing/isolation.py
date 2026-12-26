@@ -110,10 +110,11 @@ def show_isolated(
                     info = host.fork(child, ())
                     deadline = time.monotonic() + timeout
                     seen = -1
+                    reader = _RecordReader(count - len(texts))
                     while True:
                         settled = host.settle_any([info.id], min(deadline, time.monotonic() + 0.02))
-                        records.seek(0)
-                        diagnostics_record, shown = _read_records(records, count - len(texts))
+                        reader.read(records)
+                        diagnostics_record, shown = reader.diagnostics, reader.shown
                         now = time.monotonic()
                         progress = len(shown) if diagnostics_record is not None else -1
                         if progress > seen:
@@ -226,24 +227,34 @@ def _diagnostic(value: object) -> Diagnostic:
     return Diagnostic(**cast(_DiagnosticFields, fields))
 
 
-def _read_records(report: BinaryIO, limit: int) -> tuple[tuple[Diagnostic, ...] | None, list[str]]:
-    """Read complete, validated records; discard a malformed or partial suffix."""
-    lines = report.read().splitlines(keepends=True)
-    diagnostics: tuple[Diagnostic, ...] | None = None
-    shown: list[str] = []
-    for index, line in enumerate(lines[: limit + 1]):
-        if not line.endswith(b"\n"):
-            break
-        try:
-            value: object = json.loads(line)
-            if index == 0:
-                if not isinstance(value, list):
-                    break
-                diagnostics = tuple(_diagnostic(item) for item in value)
-            elif isinstance(value, str):
-                shown.append(value)
-            else:
+class _RecordReader:
+    """Consume complete records once, retaining a partial line between polls."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.diagnostics: tuple[Diagnostic, ...] | None = None
+        self.shown: list[str] = []
+        self.partial = bytearray()
+        self.invalid = False
+
+    def read(self, report: BinaryIO) -> None:
+        while not self.invalid and len(self.shown) < self.limit:
+            chunk = report.readline()
+            self.partial.extend(chunk)
+            if not chunk.endswith(b"\n"):
                 break
-        except (ValueError, UnicodeDecodeError, RecursionError):
-            break
-    return diagnostics, shown
+            line = bytes(self.partial)
+            self.partial.clear()
+            try:
+                value: object = json.loads(line)
+                if self.diagnostics is None:
+                    if not isinstance(value, list):
+                        self.invalid = True
+                    else:
+                        self.diagnostics = tuple(_diagnostic(item) for item in value)
+                elif isinstance(value, str):
+                    self.shown.append(value)
+                else:
+                    self.invalid = True
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                self.invalid = True
