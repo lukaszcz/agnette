@@ -68,6 +68,30 @@ def test_a_seed_is_read_by_the_parse_of_an_imported_module(tmp_path: Path) -> No
     assert _value(session, "settings::shown()") == TextValue("parsed w")
 
 
+def test_relinked_parameter_is_read_again_with_new_type(tmp_path: Path) -> None:
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    old = deps / "old.agl"
+    old.write_text(
+        'record R\n  x: text\ninstance Parse[R]\n  def parse(source, origin) = R(source)\n'
+    )
+    _write(
+        tmp_path,
+        settings='import deps/* as dep\n@param let wanted: dep::R = dep::R("")\n',
+    )
+    session = _session(tmp_path, {"wanted": "seed"})
+    try:
+        assert _value(session, "import settings\nsettings::wanted.x") == TextValue("seed")
+        old.unlink()
+        (deps / "new.agl").write_text(
+            'record R\n  x: text\n  y: text = "default"\ninstance Parse[R]\n'
+            '  def parse(source, origin) = R(source, "new")\n'
+        )
+        assert _value(session, "settings::wanted.y") == TextValue("new")
+    finally:
+        session.close()
+
+
 def test_reading_uses_retained_function_parameter_seeds(tmp_path: Path) -> None:
     _write(
         tmp_path,
