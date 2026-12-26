@@ -9617,6 +9617,7 @@ class TestExecCommand:
         failed_pid = (root / "failed.pid").read_text().strip()
         assert f"main.agl:{fork_line}:" in result.stderr.partition("process forked at ")[2]
         assert f"process {failed_pid} " not in result.stderr
+        assert "child failure" in result.stderr
 
 
 class TestCheckCommand:

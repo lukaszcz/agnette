@@ -53,7 +53,8 @@ def _process_errors() -> Iterator[None]:
 def _summary(carrier: AglException) -> str:
     """Identify a child failure without executing its user-defined ``Show``."""
     descriptor = current_descriptors().nominals[carrier.value.nominal]
-    return f"<{descriptor.display_name}>"
+    message = str(carrier)
+    return f"<{descriptor.display_name}>: {message}" if message else f"<{descriptor.display_name}>"
 
 
 def _deliver(f: Callable[[], object]) -> object:
