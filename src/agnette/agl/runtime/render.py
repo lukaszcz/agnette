@@ -262,7 +262,7 @@ def _render(
                     level=level + 1,
                     active=active,
                 )
-                for element in value.elements
+                for element in tuple(value.elements)
             ]
         finally:
             active.discard(id(value))
@@ -278,7 +278,7 @@ def _render(
             keyed: Iterable[tuple[str | Value, Value]] = (
                 value.text_items() if value.is_text_keyed() else value.items()
             )
-            for key, child in keyed:
+            for key, child in tuple(keyed):
                 # A key is immutable data, so it needs no cycle guard, and it
                 # stays on one line even in pretty output.
                 rendered_key = (
