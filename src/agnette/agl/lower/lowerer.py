@@ -632,8 +632,8 @@ class _LinkState:
 
     ``next_sym`` and ``next_fn`` are the link-local cursors a REPL entry allocates from;
     every other module allocates from its own :class:`_ModuleAllocation`, held in
-    ``module_allocations`` by its program node id. ``next_source`` likewise numbers a
-    REPL entry's source, other sources taking their program node id. A REPL session
+    ``module_allocations`` by its program node id. ``next_source`` numbers REPL entry
+    sources in the negative namespace below the host sentinel; modules use node ids. A session
     keeps one state across its entries and restores a :meth:`snapshot` to roll back.
     """
 

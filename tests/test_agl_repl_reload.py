@@ -108,6 +108,25 @@ def test_a_reset_session_sees_a_changed_dependency(tmp_path: Path, change: str) 
         assert _call(session, "lib2", "g") == expected
 
 
+def test_reloading_keeps_repl_and_library_error_locations_distinct(tmp_path: Path) -> None:
+    _write(tmp_path, lib="def f() -> int = 1\n", **_CHAIN)
+    session = _open_session(tmp_path)
+    assert _call(session, "lib2", "g") == 1
+    _write(tmp_path, lib="def f() -> int = 1 + 1\n")
+    session.reset()
+    assert _call(session, "lib2", "g") == 2
+    _write(
+        tmp_path,
+        lib='exception Boom\ndef f() -> int = raise Boom(message = "failed")\n',
+    )
+    session.reset()
+
+    result = session.eval_entry("import lib2::*\ng()")
+
+    assert result.error is not None
+    assert result.error.source == str(tmp_path / "lib.agl")
+
+
 def test_a_reset_session_sees_a_change_behind_a_chain_of_imports(tmp_path: Path) -> None:
     _write(tmp_path, lib="def f() -> int = 1\n", **_CHAIN)
     session = _open_session(tmp_path)

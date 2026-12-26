@@ -517,10 +517,11 @@ def lower_program(
     for mid, cm in checked.modules.items():
         if mid in _already_linked:
             continue
+        # Entry sources must not collide with module node ids or the host sentinel (-1).
         source_id = SourceId(
             cm.resolved.program.node_id
             if _link is None or mid != checked.entry_id
-            else link.next_source
+            else -2 - link.next_source
         )
         link.next_source += 1
         # The module's own frontend span already carries the exact label
