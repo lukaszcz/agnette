@@ -446,6 +446,48 @@ class TestWhatAParseMayDo:
 
         assert out == "a declared true 1\nb declared true 1\nsupplied\n0\n"
 
+    def test_nested_readers_have_independent_module_state(self, run: Run) -> None:
+        source = (
+            "var calls = 0\n"
+            "record Tag\n  number: int\n"
+            "instance Parse[Tag]\n"
+            "  def parse(source, origin) =\n"
+            "    calls := calls + 1\n"
+            "    Tag(calls)\n"
+            "program def main(one: Tag, two: Tag, nested: array[Tag]) =\n"
+            "  print(one.number)\n"
+            "  print(two.number)\n"
+            "  print(nested.map(.number))\n"
+        )
+
+        assert run(source, "a", "b", '["a", "b"]') == "1\n1\n[1, 1]\n"
+
+    @pytest.mark.parametrize("config", [False, True], ids=["argument", "config"])
+    def test_fallback_nested_readers_are_isolated(
+        self, run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: bool
+    ) -> None:
+        source = (
+            "var calls = 0\n"
+            "record Tag\n  number: int\n"
+            "instance Parse[Tag]\n"
+            "  def parse(source, origin) =\n"
+            "    calls := calls + 1\n"
+            "    Tag(calls)\n"
+            "record Box\n  tags: array[Tag]\n"
+            "instance Parse[Box]\n"
+            '  def parse(source, origin) = raise Abort(message = "fallback")\n'
+            "program def main(boxes: array[Box]) =\n"
+            "  print(boxes.map(.tags).map(fn(xs) => xs.map(.number)))\n"
+        )
+        if config:
+            write_home_config(
+                tmp_path, monkeypatch, '[prog.main]\nboxes = ["{\\"tags\\": [\\"a\\", \\"b\\"]}"]\n'
+            )
+            tokens: list[str] = []
+        else:
+            tokens = ['["{\\"tags\\": [\\"a\\", \\"b\\"]}"]']
+        assert run(source, *tokens) == "[[1, 1]]\n"
+
     def test_an_environment_the_program_cannot_hold_stops_the_reading(
         self, run: Run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

@@ -24,6 +24,7 @@ from agnette.agl.runtime.arguments import TextReader, Unparsed
 from agnette.agl.runtime.effect_policy import PolicySessionHost, blocked_policy
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.parse_origin import parse_origin_value, reading_directory
+from agnette.agl.runtime.slot_reading import Definition, PlanCursor, Slot
 from agnette.agl.runtime.transfer import copy_bindings
 from agnette.agl.semantics.exceptions import AglRaise, exception_message
 
@@ -35,16 +36,105 @@ if TYPE_CHECKING:
 
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
     from agnette.agl.ir.nodes import IrExpr
+    from agnette.agl.ir.parse_plans import ParseNode
     from agnette.agl.ir.program import ExecutableProgram, HostEvidence, HostOperand
     from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.runtime.engine_config import EngineSettings
     from agnette.agl.runtime.externs import ExternRegistry
-    from agnette.agl.runtime.slot_reading import PlanCursor
     from agnette.agl.semantics.values import Frame, RecordValue, TraitValue, Value
     from agnette.core.origin import ValueOrigin
     from agnette.sandbox.prepare import SandboxContext
 
 __all__ = ["HostInterpreter", "HostReading", "host_interpreter"]
+
+
+class _HostDefinition:
+    """Follow a plan on the discovery interpreter, replaying its path for each read."""
+
+    def __init__(
+        self,
+        definition: Definition,
+        locate: Callable[[Definition], Definition],
+        fresh: Callable[[], AbstractContextManager[PlanCursor | None]],
+    ) -> None:
+        self._definition = definition
+        self._locate = locate
+        self._fresh = fresh
+
+    @property
+    def node(self) -> ParseNode | None:
+        return self._definition.node
+
+    def ref(self, index: int) -> Definition:
+        return _HostDefinition(
+            self._definition.ref(index), lambda root: self._locate(root).ref(index), self._fresh
+        )
+
+    def slot(self) -> Slot:
+        return _HostSlot(self._definition.slot(), self._locate, self._fresh)
+
+
+class _HostSlot:
+    def __init__(
+        self,
+        slot: Slot,
+        locate: Callable[[Definition], Definition],
+        fresh: Callable[[], AbstractContextManager[PlanCursor | None]],
+    ) -> None:
+        self._slot = slot
+        self._locate = locate
+        self._fresh = fresh
+
+    def reads_strings(self) -> bool:
+        return self._slot.reads_strings()
+
+    def read(
+        self,
+        text: str,
+        derived_text: str | None = None,
+        *,
+        derive: bool = True,
+        wrap_cursor: Callable[[PlanCursor | None], PlanCursor | None] | None = None,
+    ) -> object:
+        def locate(root: Definition) -> Definition:
+            structure = self._locate(root).slot().structure()
+            assert structure is not None
+            return structure.definition
+
+        with self._fresh() as cursor:
+            assert cursor is not None
+            return (
+                self._locate(cursor.definition)
+                .slot()
+                .read(
+                    text,
+                    derived_text,
+                    derive=derive,
+                    wrap_cursor=lambda child: _host_cursor(child, locate, self._fresh),
+                )
+            )
+
+    def structure(self) -> PlanCursor | None:
+        cursor = self._slot.structure()
+        if cursor is None:
+            return None
+
+        def locate(root: Definition) -> Definition:
+            structure = self._locate(root).slot().structure()
+            assert structure is not None
+            return structure.definition
+
+        return PlanCursor(_HostDefinition(cursor.definition, locate, self._fresh), cursor.node)
+
+
+def _host_cursor(
+    cursor: PlanCursor | None,
+    locate: Callable[[Definition], Definition],
+    fresh: Callable[[], AbstractContextManager[PlanCursor | None]],
+) -> PlanCursor | None:
+    if cursor is None:
+        return None
+    return PlanCursor(_HostDefinition(cursor.definition, locate, fresh), cursor.node)
 
 
 class HostInterpreter:
@@ -81,9 +171,20 @@ class HostInterpreter:
         Raises ``ValueError`` with the reason: :class:`~agnette.agl.runtime.arguments.Unparsed`
         if no reading accepts the text, a plain one for a refused effect.
         """
+
+        @contextmanager
+        def fresh() -> Iterator[PlanCursor | None]:
+            with self._reading(parse, origin, use) as (interpreter, evidence, written):
+                yield interpreter.reading_cursor(evidence, written)
+
         with self._reading(parse, origin, use) as (interpreter, evidence, written):
             return interpreter.run_parse(
-                evidence, text, written, derived_source=derived_text, derive=derive
+                evidence,
+                text,
+                written,
+                derived_source=derived_text,
+                derive=derive,
+                wrap_cursor=lambda cursor: _host_cursor(cursor, lambda root: root, fresh),
             )
 
     @contextmanager
@@ -94,8 +195,14 @@ class HostInterpreter:
 
         ``None`` where *parse*'s trait value has no parse plan. Raises as :meth:`read` does.
         """
-        with self._reading(parse, origin, use) as (interpreter, evidence, written):
-            yield interpreter.reading_cursor(evidence, written)
+
+        @contextmanager
+        def fresh() -> Iterator[PlanCursor | None]:
+            with self._reading(parse, origin, use) as (interpreter, evidence, written):
+                yield interpreter.reading_cursor(evidence, written)
+
+        with fresh() as cursor:
+            yield _host_cursor(cursor, lambda root: root, fresh)
 
     @contextmanager
     def _reading(

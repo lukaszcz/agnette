@@ -7,7 +7,7 @@ without running any reader; the chosen form's marks are then read once each.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, cast
 
@@ -80,7 +80,14 @@ class Slot(Protocol):
         """Whether it reads a string met at the slot."""
         ...
 
-    def read(self, text: str, derived_text: str | None = None, *, derive: bool = True) -> object:
+    def read(
+        self,
+        text: str,
+        derived_text: str | None = None,
+        *,
+        derive: bool = True,
+        wrap_cursor: Callable[[PlanCursor | None], PlanCursor | None] | None = None,
+    ) -> object:
         """Read *text*, optionally using *derived_text* for its derived reading."""
         ...
 

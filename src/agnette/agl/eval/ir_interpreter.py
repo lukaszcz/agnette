@@ -437,7 +437,14 @@ class _ParseSlotReader:
         given = interpreter._parse_component(at.symbol, at.scope)
         return _PARSE_NO_STRINGS_SLOT not in given.fields
 
-    def read(self, text: str, derived_text: str | None = None, *, derive: bool = True) -> object:
+    def read(
+        self,
+        text: str,
+        derived_text: str | None = None,
+        *,
+        derive: bool = True,
+        wrap_cursor: Callable[[PlanCursor | None], PlanCursor | None] | None = None,
+    ) -> object:
         interpreter, at = self.definition.interpreter, self.definition
         value = interpreter._parse_component(at.symbol, at.scope)
         descriptor = self._target(value).descriptor
@@ -449,7 +456,7 @@ class _ParseSlotReader:
 
         try:
             return interpreter.read_parse(
-                value, text, at.origin, at.location, encode, derived_text, derive
+                value, text, at.origin, at.location, encode, derived_text, derive, wrap_cursor
             )
         except AglCastConversion as refused:
             # Then the text itself, as the JSON string it is.
@@ -1405,6 +1412,7 @@ class IrInterpreter:
         location: Location | None = None,
         derived_source: str | None = None,
         derive: bool = True,
+        wrap_cursor: Callable[[PlanCursor | None], PlanCursor | None] | None = None,
     ) -> Value:
         """Read *source*, written where *origin* says, with the ``Parse`` value *evidence*.
 
@@ -1417,7 +1425,7 @@ class IrInterpreter:
         Raises ``AglCastConversion`` when no reading succeeds.
         """
         return self.read_parse(
-            evidence, source, origin, location, _unchanged, derived_source, derive
+            evidence, source, origin, location, _unchanged, derived_source, derive, wrap_cursor
         )
 
     def read_parse(
@@ -1429,6 +1437,7 @@ class IrInterpreter:
         finish: Callable[[Value], _Read],
         derived_source: str | None = None,
         derive: bool = True,
+        wrap_cursor: Callable[[PlanCursor | None], PlanCursor | None] | None = None,
     ) -> _Read:
         """:meth:`run_parse`, giving what *finish* makes of the value read.
 
@@ -1476,6 +1485,9 @@ class IrInterpreter:
                     reason if reason.strip() else self._program.nominals[nominal].display_name
                 )
         if planned is not None and derive:
+            cursor = self._plan_cursor(planned, origin, location)
+            if wrap_cursor is not None:
+                cursor = wrap_cursor(cursor)
             try:
                 return finish(
                     read_derived(
@@ -1484,7 +1496,7 @@ class IrInterpreter:
                         host=origin is not None
                         and cast(RecordValue, origin).nominal != program_origin,
                         default_resolver=self.default_for_field,
-                        cursor=self._plan_cursor(planned, origin, location),
+                        cursor=cursor,
                     )
                 )
             except AglCastConversion as exc:
