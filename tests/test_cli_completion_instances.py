@@ -24,9 +24,7 @@ from tests._completion_helpers import (
     shell_answers,
 )
 from tests._http_helpers import loopback_server
-
-# The limit of that test, counted from when the completion's processes run.
-_SHORT_LIMIT = 0.5
+from tests._timeouts import OUTLIVES_DEADLOCK
 
 _PROGRAM = """\
 record Branch
@@ -400,21 +398,21 @@ def test_a_companion_that_cannot_be_imported(tmp_path: Path) -> None:
 
 def test_nothing_outlives_the_time_limit(tmp_path: Path) -> None:
     source = _one_slot(
-        """\
-    let _ : unit = exec("sleep 60 >/dev/null 2>&1 & echo $! > background.pid")
-    let _ : unit = exec("setsid sleep 60 >/dev/null 2>&1 & echo $! > session.pid")
-    let _ : unit = exec("trap '' TERM; echo $$ > shell.pid; sleep 60")
+        f"""\
+    let _ : unit = exec("sleep {OUTLIVES_DEADLOCK} >/dev/null 2>&1 & echo $! > background.pid")
+    let _ : unit = exec("setsid sleep {OUTLIVES_DEADLOCK} >/dev/null 2>&1 & echo $! > session.pid")
+    let _ : unit = exec("trap '' TERM; echo $$ > shell.pid; sleep {OUTLIVES_DEADLOCK}")
     ["never"]"""
     )
 
-    assert complete_branch(tmp_path, source, limit=_SHORT_LIMIT, handshake="shell.pid") == []
+    assert complete_branch(tmp_path, source, handshake="shell.pid") == []
     assert len(list(tmp_path.glob("*.pid"))) == 3
 
 
 def test_a_signal_during_the_cleanup_leaves_nothing(tmp_path: Path) -> None:
     source = _one_slot(
-        """\
-    let _ : unit = exec("setsid sleep 60 >/dev/null 2>&1 & echo $! > session.pid")
+        f"""\
+    let _ : unit = exec("setsid sleep {OUTLIVES_DEADLOCK} >/dev/null 2>&1 & echo $! > session.pid")
     ["main"]"""
     )
 
@@ -431,9 +429,9 @@ def test_a_signal_during_the_cleanup_leaves_nothing(tmp_path: Path) -> None:
 
 def test_nothing_outlives_a_completion_that_succeeds(tmp_path: Path) -> None:
     source = _one_slot(
-        """\
-    let _ : unit = exec("sleep 60 >/dev/null 2>&1 & echo $! > background.pid")
-    let _ : unit = exec("setsid sleep 60 >/dev/null 2>&1 & echo $! > session.pid")
+        f"""\
+    let _ : unit = exec("sleep {OUTLIVES_DEADLOCK} >/dev/null 2>&1 & echo $! > background.pid")
+    let _ : unit = exec("setsid sleep {OUTLIVES_DEADLOCK} >/dev/null 2>&1 & echo $! > session.pid")
     ["main"]"""
     )
 

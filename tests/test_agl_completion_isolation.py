@@ -11,7 +11,8 @@ import pytest
 
 from agnette.agl import completion
 from agnette.core.process import TerminationExit
-from tests._completion_helpers import _Captured
+from tests._completion_helpers import _Captured, _count_the_limit_from
+from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
 
 
@@ -39,7 +40,7 @@ def test_completion_supervisor_interruption(tmp_path: Path, sig: signal.Signals)
 def _completion_supervisor_interruption(tmp_path: Path, sig: int) -> None:
     def complete() -> bytes:
         os.kill(os.getppid(), sig)
-        time.sleep(0.2)
+        time.sleep(OUTLIVES_DEADLOCK)
         return b"[]"
 
     if sig == signal.SIGINT:
@@ -54,14 +55,20 @@ def _completion_supervisor_interruption(tmp_path: Path, sig: int) -> None:
 
 
 def _completion_leaves_caller_children_alone(tmp_path: Path, times_out: bool) -> None:
-    completion.TIME_LIMIT = 0.1 if times_out else 10.0
+    completion.TIME_LIMIT = DEADLOCK_TIMEOUT
+    marker = tmp_path / "ready"
+    if times_out:
+        _count_the_limit_from(marker, completion.TIME_LIMIT)
 
     def complete() -> bytes:
         if times_out:
-            time.sleep(30)
+            marker.write_text("ready\n")
+            time.sleep(OUTLIVES_DEADLOCK)
         return b'["candidate"]'
 
-    running = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    running = subprocess.Popen(
+        [sys.executable, "-c", f"import time; time.sleep({OUTLIVES_DEADLOCK})"]
+    )
     exited = subprocess.Popen([sys.executable, "-c", "raise SystemExit(42)"])
     try:
         # Observe exit without reaping: its status still belongs to the caller.

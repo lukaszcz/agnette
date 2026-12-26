@@ -12,15 +12,17 @@ import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 from typer._completion_classes import ZshComplete
 from typer.main import get_command
 
+from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.isolated_runner import run_callable
 
 # No test but that of the time limit comes near it, however loaded the machine.
-AMPLE_LIMIT = 60.0
+AMPLE_LIMIT = DEADLOCK_TIMEOUT
 
 #: The body of an ``agm`` executable whose completions do not depend on the machine's speed.
 AGM_WITH_AN_AMPLE_LIMIT = f"""\
@@ -120,19 +122,24 @@ class _Captured:
 
 def _count_the_limit_from(marker: Path, limit: float) -> None:
     """Wait for *marker* before the wait that the limit bounds, so machine speed cannot matter."""
+    from agnette.agl.runtime import processes
     from agnette.agl.runtime.processes import ProcessHost
 
     settle = ProcessHost.settle_any
+    passed = 0.0
+    setattr(processes, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + passed))
 
     def settle_once_written(host: ProcessHost, ids: Any, deadline: float | None = None) -> Any:
         if deadline is None:
             return settle(host, ids, deadline)
-        given_up = time.monotonic() + AMPLE_LIMIT
-        while time.monotonic() < given_up:
-            if marker.exists() and marker.read_text().endswith("\n"):
-                break
+        nonlocal passed
+        given_up = time.monotonic() + DEADLOCK_TIMEOUT
+        while not (marker.exists() and marker.read_text().endswith("\n")):
+            if time.monotonic() >= given_up:
+                raise TimeoutError(f"completion did not reach {marker}")
             time.sleep(0.01)
-        return settle(host, ids, time.monotonic() + limit)
+        passed += limit + 1
+        return settle(host, ids, deadline)
 
     setattr(ProcessHost, "settle_any", settle_once_written)
 

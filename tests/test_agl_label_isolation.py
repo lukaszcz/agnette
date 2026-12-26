@@ -61,7 +61,7 @@ def _label_report_does_not_execute_pickle(tmp_path: Path) -> None:
         os._exit(0)
 
     with patch.object(isolation, "_write_record", write_payload):
-        texts, diagnostics = show_isolated(open_show, 1, 1)
+        texts, diagnostics = show_isolated(open_show, 1, DEADLOCK_TIMEOUT)
     assert texts == (None,)
     assert not diagnostics
     assert not marker.exists()
@@ -83,7 +83,7 @@ def _invalid_label_report_is_ignored(tmp_path: Path, report: str) -> None:
         os._exit(0)
 
     with patch.object(isolation, "_write_record", write_payload):
-        texts, diagnostics = show_isolated(open_show, 1, 1)
+        texts, diagnostics = show_isolated(open_show, 1, DEADLOCK_TIMEOUT)
     assert texts == (None,)
     assert not diagnostics
 
@@ -137,7 +137,7 @@ def _removing_label_working_directory(tmp_path: Path) -> None:
 
         yield [], show
 
-    texts, diagnostics = show_isolated(open_show, 1, 1)
+    texts, diagnostics = show_isolated(open_show, 1, DEADLOCK_TIMEOUT)
     assert texts == ("label",)
     assert not diagnostics
 
@@ -157,7 +157,7 @@ def _successful_label_can_remove_working_directory(tmp_path: Path) -> None:
 
         yield [], show
 
-    texts, diagnostics = show_isolated(open_show, 2, 1)
+    texts, diagnostics = show_isolated(open_show, 2, DEADLOCK_TIMEOUT)
     assert texts == ("first", "label-1")
     assert not diagnostics
 
@@ -182,7 +182,7 @@ def _scratch_report_name_and_deleted_directory(tmp_path: Path) -> None:
 
         yield [], show
 
-    texts, diagnostics = show_isolated(open_show, 3, 1)
+    texts, diagnostics = show_isolated(open_show, 3, DEADLOCK_TIMEOUT)
     assert texts == ("first", None, "last")
     assert not diagnostics
 
@@ -227,7 +227,7 @@ def test_label_progress_renews_expired_deadline(monkeypatch: pytest.MonkeyPatch)
     def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
         yield [], str
 
-    texts, diagnostics = show_isolated(open_show, 2, 1)
+    texts, diagnostics = show_isolated(open_show, 2, DEADLOCK_TIMEOUT)
     assert texts == ("first", "second")
     assert not diagnostics
 
@@ -258,7 +258,7 @@ def _label_setup_cleanup_finishes(tmp_path: Path, failed_setup: bool) -> None:
             release.touch()
 
     with patch.object(isolation._RecordReader, "read", release_cleanup):
-        texts, diagnostics = show_isolated(open_show, 1, 1)
+        texts, diagnostics = show_isolated(open_show, 1, DEADLOCK_TIMEOUT)
     assert (texts, bool(diagnostics)) == (((None,), True) if failed_setup else (("label",), False))
     assert cleaned.exists()
 
@@ -276,7 +276,7 @@ def _label_setup_uses_invocation_directory(tmp_path: Path) -> None:
         fixture = Path("fixture").read_text()
         yield [], lambda index: fixture if Path.cwd() != tmp_path else "wrong cwd"
 
-    texts, diagnostics = show_isolated(open_show, 1, 1)
+    texts, diagnostics = show_isolated(open_show, 1, DEADLOCK_TIMEOUT)
     assert texts == ("loaded",)
     assert not diagnostics
 
@@ -292,6 +292,6 @@ def _setup_diagnostics_round_trip(tmp_path: Path) -> None:
     def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
         yield [diagnostic], str
 
-    texts, diagnostics = show_isolated(open_show, 1, 1)
+    texts, diagnostics = show_isolated(open_show, 1, DEADLOCK_TIMEOUT)
     assert texts == (None,)
     assert diagnostics == (diagnostic,)
