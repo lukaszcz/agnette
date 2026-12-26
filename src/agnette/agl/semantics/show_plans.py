@@ -1,8 +1,7 @@
 """Build the :class:`~agnette.agl.ir.show_plans.ShowPlan` of a static type.
 
-The plan is read off the type and the program's ``Show`` instances: a node whose type an
-instance matches is custom, any other is derived from its structure, member by member.
-Which instance matches is :func:`~agnette.agl.semantics.traits.solve_goal`'s decision.
+A node uses the ``Show`` given or instance selected by trait resolution, or is derived from
+its structure, member by member.
 Each nominal type reached is one definition over its own parameters, so the types that
 recur, polymorphically too, give a finite plan. An instance's evidence other than ``Show``
 is built statically, so a declaration reaching an instance that needs some for its type
@@ -156,10 +155,11 @@ class _Builder[E]:
         return self._nodes[key][1]
 
     def _node(self, typ: Type, slots: Mapping[str, int]) -> ShowNode | None:
+        # Bare variables already read their evidence from the plan's parameters or operands.
         if (
-            typ.aliases
+            self._given is not None
+            and (typ.aliases or not isinstance(typ, TypeVarType))
             and not self._parametric((typ,))
-            and self._given is not None
             and (request := self._given(typ)) is not None
         ):
             index = len(self._type_vars) + len(self.extras)
