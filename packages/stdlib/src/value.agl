@@ -74,6 +74,6 @@ builtin def shallow-copy[T](@arg-pos value: T) -> T
 @doc("Parse text as `parse` does, returning `ValueParseError` as `Err`.")
 def try-parse[T]{Parse[T]}(source: text) -> Result[T, ValueParseError] =
   try
-    Result::Ok(value = parse::[T](source))
+    Ok(parse::[T](source))
   catch ValueParseError as error =>
-    Result::Err(error = error)
+    Err(error)
