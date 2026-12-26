@@ -1,11 +1,14 @@
 """Case-label discovery isolates untrusted reports."""
 
+import json
+import mmap
 import os
 import pickle
 import shutil
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import BinaryIO
@@ -67,7 +70,17 @@ def _label_report_does_not_execute_pickle(tmp_path: Path) -> None:
     assert not marker.exists()
 
 
-@pytest.mark.parametrize("report", ["{}\n", '[{"message": 2}]\n', "[]\n42\n", '[]\n"partial"'])
+@pytest.mark.parametrize(
+    "report",
+    [
+        "{}\n",
+        "[0, {}]\n",
+        '[0, [{"message": 2}]]\n',
+        "[0, []]\n[0, 42]\n",
+        '[0, []]\n["0", "text"]\n',
+        '[0, []]\n[0, "partial"]',
+    ],
+)
 def test_invalid_label_report_is_ignored(tmp_path: Path, report: str) -> None:
     run_callable(_invalid_label_report_is_ignored, tmp_path, {"report": report})
 
@@ -103,7 +116,9 @@ def _each_label_gets_its_own_timeout(tmp_path: Path) -> None:
         yield [], show
 
     (tmp_path / "release-0").touch()
-    clock = [time.monotonic()]
+    # Shared with the process making the labels.
+    clock = memoryview(mmap.mmap(-1, 8)).cast("d")
+    clock[0] = time.monotonic()
     read_records = isolation._RecordReader.read
     released = 0
 
@@ -187,32 +202,40 @@ def _scratch_report_name_and_deleted_directory(tmp_path: Path) -> None:
     assert not diagnostics
 
 
-def test_label_progress_renews_expired_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("made", "expected"),
+    [
+        pytest.param((0.5, 1.4), ("first", "second"), id="in-time"),
+        pytest.param((0.5, 1.6), ("first", None), id="late-second"),
+        pytest.param((1.1, 1.2), (None, None), id="late-first"),
+        pytest.param((float("nan"), 0.5), (None, None), id="no-time"),
+    ],
+)
+def test_when_a_label_is_made_decides_not_when_it_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+    made: tuple[float, float],
+    expected: tuple[str | None, str | None],
+) -> None:
     clock = 0.0
 
     class Host:
         def __init__(self, *, grace: float) -> None:
-            self.report = Path()
-            self.calls = 0
+            self.reported = False
 
         def register(self, participant: object) -> None:
             pass
 
-        def fork(self, child: object, args: object) -> object:
-            from functools import partial
-
-            assert isinstance(child, partial)
-            self.report = child.args[-1]
+        def fork(self, child: partial[bytes], args: object) -> object:
+            if not self.reported:
+                self.reported = True
+                first, second = made
+                records = [[0.0, []], [first, "first"], [second, "second"]]
+                child.args[-1].write_text("".join(json.dumps(r) + "\n" for r in records))
             return SimpleNamespace(id=1)
 
-        def settle_any(self, ids: object, deadline: float) -> object | None:
+        def settle_any(self, ids: object, deadline: float) -> None:
             nonlocal clock
-            self.calls += 1
-            clock = 2.0
-            self.report.write_text(
-                '[]\n"first"\n' if self.calls == 1 else '[]\n"first"\n"second"\n'
-            )
-            return SimpleNamespace() if self.calls > 1 else None
+            clock += 10.0
 
         def terminate(self, id: int) -> None:
             pass
@@ -221,14 +244,14 @@ def test_label_progress_renews_expired_deadline(monkeypatch: pytest.MonkeyPatch)
             pass
 
     monkeypatch.setattr(isolation, "ProcessHost", Host)
-    monkeypatch.setattr(isolation.time, "monotonic", lambda: clock)
+    monkeypatch.setattr(isolation, "time", SimpleNamespace(monotonic=lambda: clock))
 
     @contextmanager
     def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
         yield [], str
 
-    texts, diagnostics = show_isolated(open_show, 2, DEADLOCK_TIMEOUT)
-    assert texts == ("first", "second")
+    texts, diagnostics = show_isolated(open_show, 2, 1.0)
+    assert texts == expected
     assert not diagnostics
 
 

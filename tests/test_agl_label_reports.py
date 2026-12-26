@@ -11,7 +11,7 @@ from agnette.agl.testing.isolation import _RecordReader
 
 
 def _read_records(report: BytesIO, limit: int) -> tuple[tuple[Diagnostic, ...] | None, list[str]]:
-    reader = _RecordReader(limit)
+    reader = _RecordReader(limit, 1.0)
     reader.read(report)
     return reader.diagnostics, reader.shown
 
@@ -87,22 +87,26 @@ def _read_records(report: BytesIO, limit: int) -> tuple[tuple[Diagnostic, ...] |
 def test_invalid_diagnostic_report_is_discarded(field: str, value: object) -> None:
     record = asdict(Diagnostic("failure"))
     record[field] = value
-    report = (json.dumps([record]) + '\n"untrusted"\n').encode()
+    report = (json.dumps([0, [record]]) + '\n[0, "untrusted"]\n').encode()
     assert _read_records(BytesIO(report), 1) == (None, [])
 
 
 @pytest.mark.parametrize(
-    "payload", [b"[null]\n", b'[{"message": "missing fields"}]\n', b"{ }\n", b"[[[[\n"]
+    "payload",
+    [b"[0, [null]]\n", b'[0, [{"message": "missing fields"}]]\n', b"[0, { }]\n", b"[[[[\n"],
 )
 def test_invalid_setup_records_are_discarded(payload: bytes) -> None:
     assert _read_records(BytesIO(payload), 1) == (None, [])
 
 
 def test_report_retains_only_complete_valid_prefix() -> None:
-    assert _read_records(BytesIO(b'[]\n"first"\n42\n"later"\n'), 3) == ((), ["first"])
-    assert _read_records(BytesIO(b'[]\n"first"\n"partial"'), 3) == ((), ["first"])
-    assert _read_records(BytesIO(b'[]\n"first"\n\xff\n'), 3) == ((), ["first"])
-    assert _read_records(BytesIO(b'[]\n"first"\n"second"\n'), 1) == ((), ["first"])
+    assert _read_records(BytesIO(b'[0, []]\n[0, "first"]\n[0, 42]\n[0, "later"]\n'), 3) == (
+        (),
+        ["first"],
+    )
+    assert _read_records(BytesIO(b'[0, []]\n[0, "first"]\n[0, "partial"]'), 3) == ((), ["first"])
+    assert _read_records(BytesIO(b'[0, []]\n[0, "first"]\n\xff\n'), 3) == ((), ["first"])
+    assert _read_records(BytesIO(b'[0, []]\n[0, "first"]\n[0, "second"]\n'), 1) == ((), ["first"])
 
 
 def test_report_round_trips_full_diagnostic() -> None:
@@ -119,5 +123,5 @@ def test_report_round_trips_full_diagnostic() -> None:
             RelatedDiagnostic("note", 5, column=6, end_line=7, end_column=8, source_label="other"),
         ),
     )
-    report = (json.dumps([asdict(diagnostic)]) + "\n").encode()
+    report = (json.dumps([0, [asdict(diagnostic)]]) + "\n").encode()
     assert _read_records(BytesIO(report), 1) == ((diagnostic,), [])

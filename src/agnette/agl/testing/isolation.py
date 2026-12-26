@@ -86,7 +86,8 @@ def show_isolated(
 ) -> tuple[tuple[str | None, ...], tuple[Diagnostic, ...]]:
     """Show *count* values in forked processes: their texts, and the set-up diagnostics.
 
-    One process shows the values in order, each within *timeout* seconds. If it ends or runs
+    One process shows the values in order, each within *timeout* seconds of the one before by
+    that process's own account, so a delay in reading them does not count. If it ends or runs
     out of time, the current value gets ``None`` and a new process takes the values left.
     ``None`` also stands for every value left when setting up does not finish. The process
     must be single-threaded.
@@ -108,28 +109,22 @@ def show_isolated(
                 with report.open("rb") as records:
                     child = partial(_supervise_show, open_show, len(texts), count, scratch, report)
                     info = host.fork(child, ())
-                    deadline = time.monotonic() + timeout
-                    seen = -1
-                    reader = _RecordReader(count - len(texts))
+                    reader = _RecordReader(count - len(texts), timeout)
                     while True:
-                        settled = host.settle_any([info.id], min(deadline, time.monotonic() + 0.02))
-                        reader.read(records)
-                        diagnostics_record, shown = reader.diagnostics, reader.shown
                         now = time.monotonic()
-                        progress = len(shown) if diagnostics_record is not None else -1
-                        if progress > seen:
-                            seen = progress
-                            deadline = now + timeout
-                        if settled is not None or now >= deadline:
+                        settled = host.settle_any([info.id], min(reader.deadline, now + 0.02))
+                        now = time.monotonic()
+                        reader.read(records)
+                        if settled is not None or now >= reader.deadline:
                             break
                     # Read before terminating: what a terminated process still shows is no result.
                     host.terminate(info.id)
-                if diagnostics_record is None:
+                if reader.diagnostics is None:
                     break
-                diagnostics = diagnostics_record
+                diagnostics = reader.diagnostics
                 if diagnostics:
                     break
-                texts.extend(shown)
+                texts.extend(reader.shown)
                 if len(texts) < count:
                     texts.append(None)
     texts.extend([None] * (count - len(texts)))
@@ -169,7 +164,9 @@ def _show_from(open_show: OpenShow, start: int, count: int, tree: Path, report: 
 
 
 def _write_record(out: BinaryIO, value: object) -> None:
-    out.write(json.dumps(value, ensure_ascii=True).encode("ascii") + b"\n")
+    """Append *value* and the time it was ready."""
+    record = [time.monotonic(), value]
+    out.write(json.dumps(record, ensure_ascii=True).encode("ascii") + b"\n")
     out.flush()
 
 
@@ -229,10 +226,16 @@ def _diagnostic(value: object) -> Diagnostic:
 
 
 class _RecordReader:
-    """Consume complete records once, retaining a partial line between polls."""
+    """Consume complete records once, retaining a partial line between polls.
 
-    def __init__(self, limit: int) -> None:
+    The first record must be ready within *timeout* seconds from now, and each other one
+    within as many of the one before; nothing is read from one that is late.
+    """
+
+    def __init__(self, limit: int, timeout: float) -> None:
         self.limit = limit
+        self.timeout = timeout
+        self.deadline = time.monotonic() + timeout
         self.diagnostics: tuple[Diagnostic, ...] | None = None
         self.shown: list[str] = []
         self.partial = bytearray()
@@ -247,7 +250,12 @@ class _RecordReader:
             line = bytes(self.partial)
             self.partial.clear()
             try:
-                value: object = json.loads(line)
+                ready, value = cast("list[object]", json.loads(line))
+                # Not a number is never in time.
+                if not isinstance(ready, (int, float)) or not ready <= self.deadline:
+                    self.invalid = True
+                    break
+                self.deadline = ready + self.timeout
                 if self.diagnostics is None:
                     if not isinstance(value, list):
                         self.invalid = True
@@ -257,5 +265,5 @@ class _RecordReader:
                     self.shown.append(value)
                 else:
                     self.invalid = True
-            except (ValueError, UnicodeDecodeError, RecursionError):
+            except (TypeError, ValueError, UnicodeDecodeError, RecursionError):
                 self.invalid = True
