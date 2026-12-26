@@ -124,9 +124,14 @@ def select_tests(
     return Selection(tuple(runs.values()), tuple(unmatched))
 
 
+def matches_path(target: Target, path: tuple[str, ...]) -> bool:
+    """Whether *target* can select a test at *path*, before evaluating case labels."""
+    return path[: len(target.path)] == target.path and (target.label is None or path == target.path)
+
+
 def _matching_cases(target: Target, test: DiscoveredTest) -> Iterator[int | None]:
     """The case indexes (``None`` for a test without cases) of *test* that *target* selects."""
-    if test.path[: len(target.path)] != target.path:
+    if not matches_path(target, test.path):
         return
     if target.label is None:
         yield from (None,) if test.case_labels is None else range(len(test.case_labels))

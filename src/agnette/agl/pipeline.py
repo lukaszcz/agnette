@@ -1286,13 +1286,18 @@ class PipelineDriver:
         )
 
     def discover_tests(
-        self, prepared: PreparedProgram, *, label_timeout: float = DEFAULT_TEST_TIMEOUT
+        self,
+        prepared: PreparedProgram,
+        *,
+        label_timeout: float = DEFAULT_TEST_TIMEOUT,
+        label_test: Callable[[tuple[str, ...]], bool] | None = None,
     ) -> DiscoveredSuite:
         """Compile *prepared* and list the tests its entry module declares.
 
         The suite keeps what :meth:`run_test` runs, so no test compiles anything.
         A ``show`` naming a case runs in a forked process, which needs this one to be
-        single-threaded, for at most *label_timeout* seconds.
+        single-threaded, for at most *label_timeout* seconds. If *label_test* is given,
+        only tests whose paths it accepts have their custom case labels rendered.
         """
 
         static = self._discover_static(prepared)
@@ -1337,7 +1342,9 @@ class PipelineDriver:
                 # Nothing is shown where there are diagnostics.
                 yield unavailable.diagnostics, str
 
-        tests, diagnostics = _declared_tests(checked, executable, open_show, label_timeout)
+        tests, diagnostics = _declared_tests(
+            checked, executable, open_show, label_timeout, label_test
+        )
         return DiscoveredSuite(
             prepared,
             () if diagnostics else tests,
@@ -2082,6 +2089,7 @@ def _declared_tests(
     executable: "ExecutableProgram",
     open_show: "Callable[[Sequence[_ShownCase]], _OpenedShow]",
     label_timeout: float,
+    label_test: Callable[[tuple[str, ...]], bool] | None,
 ) -> tuple[tuple[DiscoveredTest, ...], tuple[Diagnostic, ...]]:
     """Return the entry module's tests, in source order, and the diagnostics of their cases.
 
@@ -2115,9 +2123,10 @@ def _declared_tests(
     shown: "list[list[str | None] | None]" = []
     cases: "list[_ShownCase]" = []
     slots: "list[tuple[list[str | None], int]]" = []
-    for _, test, values in declared:
+    for item, test, values in declared:
         evidence = test.case_show
-        if evidence is None or values is None:
+        path = (*scope_names(item.scope_path), item.name)
+        if evidence is None or values is None or (label_test is not None and not label_test(path)):
             shown.append(None)
             continue
         texts: "list[str | None]" = [None] * len(values)

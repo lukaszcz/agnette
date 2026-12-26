@@ -42,6 +42,34 @@ from agnette.agm.cli_support.exec_roots import prepare_entry_file
 from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
 
+
+def test_unselected_table_does_not_load_companions(tmp_path: Path) -> None:
+    run_callable(_unselected_table_does_not_load_companions, tmp_path)
+
+
+def _unselected_table_does_not_load_companions(tmp_path: Path) -> None:
+    (tmp_path / "suite.agl").write_text("""extern def unused() -> unit
+
+record Item
+  value: int
+
+instance Show[Item]
+  def show(self) = "%{self.value}"
+
+@test
+@cases([Item(1)])
+def table(item: Item) -> unit = ()
+
+@test
+def selected() -> unit = ()
+""")
+    (tmp_path / "suite.py").write_text('raise ImportError("unrelated")\n')
+    targets = resolve_targets(["suite.agl::selected"], cwd=tmp_path, package_root=None)
+    compilation = compile_tests(targets, _load)
+    assert not compilation.failures
+    assert [test.test.path for test in compilation.selection.tests] == [("selected",)]
+
+
 # Every test's limit. A test meant to overrun it does so by the clock jumping past it.
 _LIMIT = 60.0
 

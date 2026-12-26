@@ -40,6 +40,7 @@ from agnette.agl.testing.selection import (
     SelectedTest,
     Selection,
     Target,
+    matches_path,
     select_tests,
     target_files,
 )
@@ -124,7 +125,12 @@ def compile_tests(
         if not isinstance(loaded, LoadedFile):
             failures.append(FileFailure(file, tuple(loaded)))
             continue
-        suite = loaded.driver.discover_tests(loaded.prepared, label_timeout=label_timeout)
+        relevant = tuple(target for target in targets if file in target.files)
+        suite = loaded.driver.discover_tests(
+            loaded.prepared,
+            label_timeout=label_timeout,
+            label_test=lambda path: any(matches_path(target, path) for target in relevant),
+        )
         warnings.extend(suite.warnings)
         if suite.diagnostics:
             failures.append(FileFailure(file, suite.diagnostics))
