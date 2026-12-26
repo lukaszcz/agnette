@@ -1108,7 +1108,7 @@ class _Group:
         received: GivenEv | ImpliedEv | None = None
         if solved.given is not None:
             received = GivenEv(solved.given.entry, solved.given.path)
-        elif isinstance(typ, TypeVarType):  # implied, as no instance has such a head
+        elif use is None and isinstance(typ, TypeVarType):
             received = ImpliedEv(BuiltinTrait.PARSE, typ.name)
             self.reads[received] = None
         if received is not None:
