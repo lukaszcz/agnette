@@ -28,6 +28,7 @@ from agnette.agl.semantics.types import (
     TypeVarType,
     contains_inference_var,
     drop_aliases_mentioning,
+    has_aliases,
     significant_type_vars,
     substitute,
 )
@@ -624,7 +625,8 @@ class ConstructorChecker:
             result = instantiated.result_template
         else:
             engine = self._inference_engine()
-            variables = engine.fresh_variables(type_params)
+            inferred = engine.fresh_variables(type_params)
+            variables = inferred
             instantiated = instantiated_signature(sig, variables)
             result = instantiated.result_template
             self._unify_member_with_expected(result, expected, span, owner_name)
@@ -638,6 +640,18 @@ class ConstructorChecker:
                     engine.origin(span, role=ConstraintRole.EXPECTED_RESULT, subject=owner_name),
                 )
                 solved_context = True
+                # An alias the context states holds as if written out: siblings of it do not
+                # join past it. One collected from other values is not in *expected*.
+                stated = {
+                    param: solved
+                    for param, typ in inferred.items()
+                    if has_aliases(solved := engine.zonk(typ))
+                    and not contains_inference_var(solved)
+                }
+                if stated:
+                    variables = {**inferred, **stated}
+                    instantiated = instantiated_signature(sig, variables)
+                    result = instantiated.result_template
                 widened = {
                     name: target
                     for name, template in zip(sig.field_names, instantiated.field_templates)
@@ -645,7 +659,7 @@ class ConstructorChecker:
                 }
             for type_param in type_params:
                 engine.require_solved(
-                    variables[type_param],
+                    inferred[type_param],
                     engine.origin(
                         span,
                         role=ConstraintRole.EXPECTED_RESULT,
