@@ -32,7 +32,7 @@ from lark.lexer import Token
 
 from agnette.agl.diagnostics import AglSyntaxError as AglSyntaxError
 from agnette.agl.diagnostics import dollar_spacing_hint, piping_hint
-from agnette.agl.keywords import KEYWORDS, SOFT_KEYWORDS
+from agnette.agl.keywords import KEYWORDS, KW_END, SOFT_KEYWORDS
 from agnette.agl.lexer.operators import OPERAND_END_TYPES, scanner_token_type
 from agnette.agl.lexer.positions import token_span
 from agnette.agl.lexer.scanner import OPERATOR_TOKEN_SPELLINGS
@@ -590,11 +590,13 @@ def _unexpected_token_error(
         source_text=source_text, token_pos=pos, expected=set(exc.expected)
     ):
         return _make_missing_else_arrow_error(span, else_if=tok.type == "IF")
-    if tok.type == _END_OF_INPUT and END in exc.expected:
+    if END in exc.expected and (tok.type == _END_OF_INPUT or tok.value == KW_END):
         from agnette.agl.lexer import unclosed_scope_path
 
+        # An ``end`` line that is not exactly a closer reads as a name.
+        problem = "Missing" if tok.type == _END_OF_INPUT else "Malformed"
         return AglSyntaxError(
-            f"Missing scope closer; expected 'end {unclosed_scope_path(source_text)}'.",
+            f"{problem} scope closer; expected 'end {unclosed_scope_path(source_text[:pos])}'.",
             span=span,
         )
     if _is_placeholder_position_error(token_type=tok.type, source_text=source_text, token_pos=pos):
