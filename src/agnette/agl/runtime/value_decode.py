@@ -265,9 +265,12 @@ def _dict_wire(key_form: DictKeyForm, pairs: Iterable[tuple[object, object, int 
 def _object_of(pairs: Iterable[tuple[str, object, int | None]]) -> dict[str, object]:
     """Build an object from ``(wire key, value, offset)`` *pairs*, rejecting a repeated key."""
     result: dict[str, object] = {}
+    seen: set[str] = set()
     for key, value, at in pairs:
-        if key in result:
+        text = key.text if isinstance(key, SlotText) else key
+        if text in seen:
             raise ValueDecodeError(f"duplicate dict key {key!r}", at)
+        seen.add(text)
         result[key] = value
     return result
 

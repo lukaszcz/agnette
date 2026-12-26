@@ -163,6 +163,19 @@ print(read is Err)"""
     assert _run(body, capsys) == "true\n"
 
 
+def test_duplicate_text_keys_rejected_before_custom_reading(capsys: pytest.CaptureFixture[str]) -> None:
+    body = """\
+type Key = text
+instance Parse[Key]
+  def parse(source: text, origin) =
+    readings := readings + 1
+    source ++ show(readings)
+let read = try-parse::[dict[Key, int]]('{"dup": 1, "dup": 2}')
+print(read is Err)"""
+
+    assert _run(body, capsys) == "true\n"
+
+
 def test_a_cast_from_json_uses_no_parse_instance(capsys: pytest.CaptureFixture[str]) -> None:
     body = """\
 let data: json = ["#a"]
