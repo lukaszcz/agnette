@@ -7,6 +7,7 @@ import pytest
 from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import IntValue, TextValue
 from agnette.agl.warnings import TAB_INDENTATION
+from tests._agl_helpers import eval_ok
 
 
 def test_unrelated_builtin_import_preserves_library_state(tmp_path: Path) -> None:
@@ -65,6 +66,34 @@ def test_old_record_keeps_its_dependency_type_after_relink(tmp_path: Path) -> No
         assert current.value == IntValue(2)
         assert session.eval_entry("previous.value.x").value == IntValue(1)
         assert not session.eval_entry("previous.value.y").ok
+    finally:
+        session.close()
+
+
+def test_relinked_alias_has_a_new_identity_and_keeps_its_previous_generation(
+    tmp_path: Path,
+) -> None:
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    old = deps / "old.agl"
+    old.write_text("record R\n  value: int\n")
+    (tmp_path / "lib.agl").write_text("import deps/* as dep\ntype Item = dep::R\n")
+    session = ReplSession(cwd=tmp_path, default_stdlib=False)
+    try:
+        eval_ok(session, "import lib\nlet previous = lib::Item(value = 1)")
+        current_name = session.type_of("previous")
+        assert current_name == "lib::Item"
+
+        old.unlink()
+        (deps / "new.agl").write_text("record R\n  value: text\n")
+        eval_ok(session, 'let current = lib::Item(value = "new")')
+
+        assert session.type_of("current") == current_name
+        assert session.type_of("previous").startswith(f"{current_name}#")
+        assert eval_ok(session, "previous.value + 1").value == IntValue(2)
+        assert eval_ok(session, "let checked: text = current.value\nchecked").value == TextValue(
+            "new"
+        )
     finally:
         session.close()
 
