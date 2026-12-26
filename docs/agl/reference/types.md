@@ -339,10 +339,13 @@ returned, and rendered like any other, but:
 - it has **no equality** ([Values and equality](#values-and-equality));
 - it has **no JSON encoding**: `as json` is a static error ([Convertibility to
   `json`](#convertibility-to-json));
-- it **cannot be decoded**: its type is no target for a cast from `text` or
-  `json`, for `parse`, or for `ask` or `exec` output. The one exception is
-  `unit` itself, which `ask` and `exec` accept as a result type
-  ([Agent calls](agent-calls.md), [Shell execution](shell-execution.md)).
+- it **cannot be decoded from `json`** or used as an `ask` or `exec` output
+  type. `unit` itself is accepted as an `ask` or `exec` result type
+  ([Agent calls](agent-calls.md), [Shell execution](shell-execution.md));
+- it can be read from `text` by `parse` or a cast only if its type has its own
+  [`Parse`](traits.md#parse) instance. An instance for a contained type does
+  not itself make the containing non-data type parseable. `parse` also reads
+  `unit`, though a cast to `unit` is a static error.
 
 Two related rules:
 
@@ -543,9 +546,11 @@ read. Otherwise:
 - **No construction in source.** Source cannot construct it, in any form, or
   derive one with `with`.
 - **Non-data.** An opaque record is a
-  [non-data type](#data-and-non-data-types): it has no equality, no `json`
-  conversion, and cannot be an `ask` or `exec` output type or a fallible-cast
-  target. A type containing an opaque record at any depth is non-data as well.
+  [non-data type](#data-and-non-data-types): it has no equality or `json`
+  conversion and cannot be an `ask` or `exec` output type. Its own `Parse`
+  instance permits `parse` and casts from `text`, including `as?`, but not
+  casts from `json`. A type containing an opaque record at any depth is
+  non-data as well and needs its own `Parse` instance to be read from text.
 
 ## Enum types
 
