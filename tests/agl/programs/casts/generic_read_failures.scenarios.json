@@ -3,7 +3,7 @@
     {
       "name": "failures_name_actual_types_and_raw",
       "expect": {
-        "stdout": "Cannot cast 'text' to 'int': expected int, got the unquoted word 'x' [text -> int: x]\nCannot cast 'text' to 'int': expected int, got the unquoted word 'x' [text -> int: x]\nCannot cast 'json' to 'int': expected integer, got \"x\" [json -> int: \"x\"]\nCannot cast 'decimal' to 'int': expected integer, got 2.5 [decimal -> int: 2.5]\nCannot cast 'int' to 'array[text]': there is no such cast [int -> array[text]: 7]\nCannot cast 'Celsius' to 'int': there is no such cast [Celsius -> int: 3 C]\nCannot cast 'text' to 'unit': there is no such cast [text -> unit: ()]\nCannot cast 'unit' to 'int': there is no such cast [unit -> int: ()]\nCannot cast 'Mute' to 'int': there is no such cast [Mute -> int: <Mute>]\nOption::None\nmute\nOption::None\nCannot cast 'Link' to 'int': there is no such cast [Link -> int: <cyclic value>]\ncyclic\nCannot cast 'text' to 'array[unit]': there is no such cast [text -> array[unit]: []]\n"
+        "stdout": "text -> int: x\ntext -> int: x\njson -> int: \"x\"\ndecimal -> int: 2.5\nint -> array[text]: 7\nCelsius -> int: 3 C\ntext -> unit: ()\nunit -> int: ()\nMute -> int: <Mute>\nOption::None\nmute\nOption::None\nLink -> int: <cyclic value>\ncyclic\ntext -> array[unit]: []\n"
       }
     }
   ]

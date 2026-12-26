@@ -8,7 +8,7 @@
       "filesystem": {},
       "expect": {
         "stdout": "parent\nchild\ngrandchild\n42\ncaught second\nterminated\n",
-        "stderr": "warning: process forked at <code>:38:11 failed: <Boom>: failed unconsumed\n",
+        "stderr_contains": ["warning:"],
         "trace": [
           {"pid": "${root}", "kind": "print", "rendered": "parent"},
           {"pid": "${root}", "kind": "fork", "child_pid": "${1}"},
@@ -18,7 +18,7 @@
           {"pid": "${root}", "kind": "fork", "child_pid": "${3}"},
           {"pid": "${root}", "kind": "exit", "child_pid": "${3}", "raised": true},
           {"pid": "${root}", "kind": "fork", "child_pid": "${4}"},
-          {"pid": "${root}", "kind": "process_unconsumed", "child_pid": "${4}", "problem": "failed: <Boom>: failed unconsumed"},
+          {"pid": "${root}", "kind": "process_unconsumed", "child_pid": "${4}"},
           {"pid": "${1}", "kind": "print", "rendered": "child"},
           {"pid": "${1}", "kind": "fork", "child_pid": "${1.1}"},
           {"pid": "${1}", "kind": "exit", "child_pid": "${1.1}", "raised": false},

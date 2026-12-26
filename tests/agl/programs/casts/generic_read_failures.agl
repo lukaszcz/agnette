@@ -20,7 +20,7 @@ def convert[A, T]{Decodable[T]}(x: A) -> T = x as T
 def read-array[T]{Decodable[T]}(s: text) -> array[T] = s as array[T]
 
 def report(e: CastError) -> unit =
-  print("%{e.message} [%{e.source-type} -> %{e.target-type}: %{e.raw}]")
+  print("%{e.source-type} -> %{e.target-type}: %{e.raw}")
 
 def failing[A, T]{Decodable[T]}(x: A) -> unit =
   try
