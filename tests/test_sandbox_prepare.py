@@ -24,7 +24,6 @@ from agnette.sandbox.backend import (
 )
 from agnette.sandbox.prepare import (
     ResolvedLimits,
-    _validate_limit,
     prepare,
     print_dry_run,
     resolve_limits,
@@ -431,7 +430,7 @@ class TestLimitResolutionWithoutProfile:
 
 
 # ---------------------------------------------------------------------------
-# _validate_limit: systemd resource-limit grammar (systemd.resource-control(5))
+# Limit values: the systemd resource-limit grammar (systemd.resource-control(5))
 # ---------------------------------------------------------------------------
 
 
@@ -453,7 +452,9 @@ class TestValidateLimitGrammar:
         ],
     )
     def test_accepts_and_normalizes(self, value: str, expected: str) -> None:
-        assert _validate_limit(value, resource="memory") == expected
+        spec = SandboxSpec(profile_name="echo", memory=value, swap=value)
+        limits = resolve_limits(spec, _run_config())
+        assert (limits.memory, limits.swap) == (expected, expected)
 
     @pytest.mark.parametrize(
         "value",
@@ -469,7 +470,7 @@ class TestValidateLimitGrammar:
     )
     def test_rejects(self, value: str) -> None:
         with pytest.raises(SandboxSettingsError) as excinfo:
-            _validate_limit(value, resource="swap")
+            resolve_limits(SandboxSpec(profile_name="echo", memory=None, swap=value), _run_config())
         assert "swap" in str(excinfo.value)
 
 

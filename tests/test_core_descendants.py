@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import itertools
 import os
 import signal
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +19,7 @@ import pytest
 
 from agnette.core import process
 from agnette.core.process import killing_descendants
+from tests._proc_helpers import wait_until_dead
 from tests._timeouts import OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
 
@@ -73,29 +77,25 @@ def test_a_slow_first_scan_does_not_skip_descendant_cleanup(tmp_path: Path) -> N
 
 
 def _a_slow_first_scan_does_not_skip_descendant_cleanup(tmp_path: Path) -> None:
-    now = 0.0
-    scan = process._own_children
-
-    def find_children() -> list[int]:
-        nonlocal now
-        now = 10.0
-        return scan()
-
     with subprocess.Popen(["sleep", str(OUTLIVES_DEADLOCK)]) as child:
         try:
-            with pytest.MonkeyPatch.context() as patched:
-                patched.setattr(
-                    process, "time", SimpleNamespace(monotonic=lambda: now, sleep=time.sleep)
-                )
-                patched.setattr(process, "_own_children", find_children)
-                with killing_descendants():
-                    pass
+            with _slow_machine(), killing_descendants():
+                pass
 
-            with pytest.raises(ChildProcessError):
-                os.waitpid(child.pid, os.WNOHANG)
+            wait_until_dead(child.pid)
         finally:
-            if child.poll() is None:
-                child.kill()
+            child.kill()
+
+
+@contextmanager
+def _slow_machine() -> Iterator[pytest.MonkeyPatch]:
+    """Every step of the killing takes longer than it may take as a whole."""
+    clock = itertools.count(step=10.0)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(
+            process, "time", SimpleNamespace(monotonic=lambda: next(clock), sleep=time.sleep)
+        )
+        yield patched
 
 
 def test_the_adopting_of_orphans_is_left_as_it_was(tmp_path: Path) -> None:
@@ -141,11 +141,9 @@ def _giving_up_on_a_process_that_cannot_be_killed(tmp_path: Path) -> None:
     def refuse(pid: int, signal_number: int) -> None:
         raise PermissionError(pid)
 
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(process, "_DESCENDANT_KILL_WAIT", 0.05)
-        with killing_descendants():
-            survivor = subprocess.Popen(_SLEEPER)
-            patched.setattr(os, "kill", refuse)
+    with _slow_machine() as patched, killing_descendants():
+        survivor = subprocess.Popen(_SLEEPER)
+        patched.setattr(os, "kill", refuse)
 
     try:
         assert survivor.poll() is None

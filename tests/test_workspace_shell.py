@@ -12,7 +12,6 @@ import pytest
 from agnette.agm.project.workspace_shell import (
     SHELL_SUBDIR,
     WRAPPER_NAME,
-    _sanitize_session_key,
     ensure_workspace_shell,
     regenerate_workspace_shell,
     remove_workspace_shell,
@@ -35,17 +34,17 @@ class TestWorkspaceShellRoot:
         assert workspace_shell_root() == tmp_path / "home" / ".cache" / "agm" / SHELL_SUBDIR
 
 
-class TestSanitizeSessionKey:
+class TestWorkspaceShellDir:
     @pytest.mark.parametrize("name", ["proj/feat/test", "", "...weird...", "a/../b", ".hidden"])
-    def test_key_is_a_single_visible_path_component(self, name: str) -> None:
-        key = _sanitize_session_key(name)
-        assert key
-        assert "/" not in key
-        assert not key.startswith(".")
+    def test_a_session_has_a_visible_directory_directly_in_the_root(self, name: str) -> None:
+        directory = workspace_shell_dir(name)
+        assert directory.parent == workspace_shell_root()
+        assert directory.name
+        assert not directory.name.startswith(".")
 
-    def test_distinct_names_get_distinct_keys(self) -> None:
+    def test_distinct_sessions_have_distinct_directories(self) -> None:
         names = ["proj/feat", "proj/other", "proj__feat", "proj_feat", "", "."]
-        assert len({_sanitize_session_key(name) for name in names}) == len(names)
+        assert len({workspace_shell_dir(name) for name in names}) == len(names)
 
 
 def _sh() -> str:

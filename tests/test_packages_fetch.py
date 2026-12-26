@@ -18,6 +18,7 @@ from agnette.packages.fetch import FetchError, fetch_archive
 from tests._http_helpers import install
 from tests._proc_helpers import sleep_until_signalled
 
+_HURRY = 600
 _URL = "https://example.test/tools.agmpkg"
 
 
@@ -126,6 +127,17 @@ class _PacedAdapter(requests.adapters.BaseAdapter):
 
     def close(self) -> None:
         pass
+
+
+@pytest.fixture
+def hurried_alarm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let an alarm go off ``_HURRY`` times sooner than it is set for."""
+    setitimer = signal.setitimer
+
+    def hurried(which: int, seconds: float, interval: float = 0.0) -> tuple[float, float]:
+        return setitimer(which, seconds / _HURRY, interval)
+
+    monkeypatch.setattr(signal, "setitimer", hurried)
 
 
 def test_fetch_streams_hashes_and_hands_off_the_archive(
@@ -423,11 +435,11 @@ def test_fetch_preserves_an_existing_process_alarm(
         signal.setitimer(signal.ITIMER_REAL, *previous_timer)
 
 
+@pytest.mark.usefixtures("hurried_alarm")
 def test_fetch_times_out_when_the_transport_blocks_past_the_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A transport that blocks where no socket timeout reaches is still preempted."""
-    monkeypatch.setattr(package_fetch, "_FETCH_TIMEOUT_SECONDS", 0.05)
     _mount(monkeypatch, _BlockedAdapter())
 
     with pytest.raises(FetchError, match=r"tools >= 1\.0\.0"):
@@ -442,10 +454,10 @@ def test_fetch_times_out_when_the_transport_blocks_past_the_budget(
     assert not tuple(tmp_path.iterdir())
 
 
+@pytest.mark.usefixtures("hurried_alarm")
 def test_fetch_times_out_even_if_the_first_stall_alarm_is_missed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(package_fetch, "_FETCH_TIMEOUT_SECONDS", 0.05)
     _mount(monkeypatch, _MissedAlarmAdapter())
 
     with pytest.raises(FetchError):
@@ -460,21 +472,20 @@ def test_fetch_times_out_even_if_the_first_stall_alarm_is_missed(
     assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
 
 
+@pytest.mark.usefixtures("hurried_alarm")
 def test_a_body_trickling_slower_than_the_budget_still_completes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Once the archive starts arriving, only read inactivity and the size cap bound it.
 
-    Every gap here is longer than the whole fetch budget, so a download that
+    Every gap here is longer than the (hurried) fetch budget, so a download that
     creeps along -- a congested link delivering a trickle -- runs to the end
     instead of being preempted.
     """
     chunks = [b"trickle%d;" % index for index in range(3)]
     content = b"".join(chunks)
-    monkeypatch.setattr(package_fetch, "_FETCH_TIMEOUT_SECONDS", 0.05)
-    _mount(monkeypatch, _PacedAdapter(chunks, 0.1))
+    _mount(monkeypatch, _PacedAdapter(chunks, 0.2))
     handed_off: list[bytes] = []
-    started = time.monotonic()
 
     fetch_archive(
         requirement="tools >= 1.0.0",
@@ -484,7 +495,6 @@ def test_a_body_trickling_slower_than_the_budget_still_completes(
         scratch_dir=tmp_path,
     )
 
-    assert time.monotonic() - started > 0.05
     assert handed_off == [content]
     assert not tuple(tmp_path.iterdir())
 

@@ -34,7 +34,7 @@ from typing import NamedTuple, TypedDict, cast
 
 import pytest
 
-from agnette.agm.project.workspace_shell import _sanitize_session_key
+from agnette.agm.project.workspace_shell import workspace_shell_dir
 from agnette.packages.record import write_record
 from tests import _agm_zygote, _zygote
 from tests._agl_helpers import (
@@ -57,7 +57,7 @@ from tests.conftest import InstallerGuard
 def _workspace_shell_path(env: dict[str, str], session_name: str) -> Path:
     """Return the per-session wrapper path the real agm writes under *env*.
 
-    Mirrors ``agnette.agm.project.workspace_shell.workspace_shell_dir`` but resolves
+    As ``agnette.agm.project.workspace_shell.workspace_shell_dir``, but resolves
     ``XDG_CACHE_HOME``/``HOME`` against *env* (the checkout CLI runs with
     this env), not the test process environment.
     """
@@ -66,7 +66,7 @@ def _workspace_shell_path(env: dict[str, str], session_name: str) -> Path:
         base = Path(xdg)
     else:
         base = Path(env["HOME"]) / ".cache"
-    return base / "agm" / "shell" / _sanitize_session_key(session_name) / "shell"
+    return base / "agm" / "shell" / workspace_shell_dir(session_name).name / "shell"
 
 
 # A fake ``tmux`` binary used by tests for agm open, tmux.sh and

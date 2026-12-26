@@ -258,15 +258,17 @@ def test_a_second_interrupt_as_the_wakeup_is_released_leaves_nothing_behind() ->
         seen.append(number)
         raise KeyboardInterrupt
 
-    def second_interrupt(code: object, offset: int) -> None:
-        if not seen:
+    set_wakeup_fd = signal.set_wakeup_fd
+
+    def interrupted_restore(fd: int, *, warn_on_full_buffer: bool = True) -> int:
+        if fd == -1:
             signal.pthread_kill(threading.get_ident(), _USR1)
+        return set_wakeup_fd(fd, warn_on_full_buffer=warn_on_full_buffer)
 
     fds = open_fd_count()
-    start = {sys.monitoring.events.PY_START: second_interrupt}
     with (
         signal_handler(_USR1, interrupt),
-        monitoring(SignalWakeup._uninstall.__code__, start),
+        mock.patch.object(signal, "set_wakeup_fd", interrupted_restore),
         pytest.raises(KeyboardInterrupt),
         signal_wakeup(),
     ):

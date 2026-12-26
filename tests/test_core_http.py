@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import warnings
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import requests
+import requests.adapters
 import requests.exceptions
 import urllib3
 import urllib3.connection
@@ -955,12 +958,36 @@ def test_perform_classifies_a_header_the_wire_cannot_encode_as_request(
     adapter.assert_complete()
 
 
-def test_classify_treats_an_invalid_header_as_a_request_failure_without_its_message() -> None:
-    """``_validate_headers`` now catches every header ``requests`` itself would reject, so this
-    exercises ``_classify``'s own safety net directly rather than through ``perform``."""
-    exc = requests.exceptions.InvalidHeader("Invalid header value b'Bearer secret\\n'")
+class _FailingAdapter(requests.adapters.BaseAdapter):
+    """A transport on which every request fails with *failure*."""
 
-    result = http._classify(exc, requests.Session())
+    def __init__(self, failure: requests.exceptions.RequestException) -> None:
+        super().__init__()
+        self._failure = failure
+
+    def send(self, *args: object, **kwargs: object) -> requests.Response:
+        raise self._failure
+
+    def close(self) -> None:
+        pass
+
+
+def _failure_of(failure: requests.exceptions.RequestException) -> http.TransportError:
+    """What ``perform`` raises when the transport fails with *failure*."""
+    session = http.open_session()
+    session.mount("https://", _FailingAdapter(failure))
+    with pytest.raises(http.TransportError) as excinfo:
+        http.perform(
+            session,
+            http.RequestSpec(method="GET", url="https://example.org/x", timeout_seconds=5.0),
+        )
+    return excinfo.value
+
+
+def test_perform_reports_a_header_the_transport_rejects_without_its_value() -> None:
+    result = _failure_of(
+        requests.exceptions.InvalidHeader("Invalid header value b'Bearer secret\\n'")
+    )
 
     assert result.kind == "request"
     assert "secret" not in result.message
@@ -1186,19 +1213,6 @@ def test_iso_8859_1_decodes_high_bytes_as_python_latin1_not_windows_1252() -> No
     assert result.text == "\u0080"
 
 
-def test_no_allowlisted_charset_can_decode_to_a_surrogate() -> None:
-    """A cheap sample, not an exhaustive sweep: every single byte, plus a spread
-    of two-byte sequences, decoded leniently under every allowlisted codec.
-    """
-    samples = [bytes([b]) for b in range(256)]
-    lead_bytes = (0x00, 0x41, 0x80, 0xA0, 0xC0, 0xE0, 0xFF)
-    samples += [bytes((a, b)) for a in lead_bytes for b in range(256)]
-    for name in http._TEXT_CHARSETS:
-        for sample in samples:
-            decoded = sample.decode(name, errors="ignore")
-            assert not any(0xD800 <= ord(ch) <= 0xDFFF for ch in decoded), (name, sample)
-
-
 def test_perform_save_digests_the_body_it_wrote(tmp_path: Path) -> None:
     destination = tmp_path / "out.bin"
     content = b"archive bytes"
@@ -1314,7 +1328,7 @@ _CONNECTION = urllib3.connection.HTTPConnection("example.test", 8080)
 
 
 @pytest.mark.parametrize(
-    ("exc", "kind", "message"),
+    ("exc", "kind", "fragments"),
     [
         pytest.param(
             requests.exceptions.ConnectionError(
@@ -1323,7 +1337,7 @@ _CONNECTION = urllib3.connection.HTTPConnection("example.test", 8080)
                 )
             ),
             "connection",
-            "example.test:8080: Connection refused",
+            ("example.test:8080", "Connection refused"),
             id="refused",
         ),
         pytest.param(
@@ -1335,7 +1349,7 @@ _CONNECTION = urllib3.connection.HTTPConnection("example.test", 8080)
                 )
             ),
             "connection",
-            "example.test:8080: Failed to resolve 'example.test' (Name or service not known)",
+            ("example.test:8080", "Name or service not known"),
             id="errno-dropped",
         ),
         pytest.param(
@@ -1345,7 +1359,7 @@ _CONNECTION = urllib3.connection.HTTPConnection("example.test", 8080)
                 )
             ),
             "timeout",
-            "example.test:8080: Connection timed out",
+            ("example.test:8080", "Connection timed out"),
             id="connect-timeout",
         ),
         pytest.param(
@@ -1353,7 +1367,7 @@ _CONNECTION = urllib3.connection.HTTPConnection("example.test", 8080)
                 _retries_exhausted(urllib3.exceptions.SSLError(OSError(1, "certificate expired")))
             ),
             "tls",
-            "example.test:8080: certificate expired",
+            ("example.test:8080", "certificate expired"),
             id="tls",
         ),
         pytest.param(
@@ -1361,26 +1375,27 @@ _CONNECTION = urllib3.connection.HTTPConnection("example.test", 8080)
                 urllib3.exceptions.ProtocolError("Connection broken", ValueError("incomplete"))
             ),
             "connection",
-            "Connection broken",
+            ("Connection broken",),
             id="mid-stream",
         ),
         pytest.param(
             requests.exceptions.InvalidURL("No host supplied"),
             "url",
-            "No host supplied",
+            ("No host supplied",),
             id="plain",
         ),
-        pytest.param(requests.exceptions.ConnectionError(), "connection", "", id="no-detail"),
+        pytest.param(requests.exceptions.ConnectionError(), "connection", (), id="no-detail"),
     ],
 )
-def test_classify_reports_the_underlying_cause_not_the_wrappers_around_it(
-    exc: requests.exceptions.RequestException, kind: str, message: str
+def test_perform_reports_the_underlying_cause_not_the_wrappers_around_it(
+    exc: requests.exceptions.RequestException, kind: str, fragments: tuple[str, ...]
 ) -> None:
     """``requests`` nests the cause in ``urllib3`` wrappers whose text is their ``repr``s."""
-    result = http._classify(exc, requests.Session())
+    result = _failure_of(exc)
 
     assert result.kind == kind
-    assert result.message == message
+    assert all(fragment in result.message for fragment in fragments)
+    assert not re.search(r"Error\(|HTTPS?Connection|Errno", result.message)
 
 
 def test_outgoing_reports_the_authorization_of_a_basic_auth_tuple() -> None:

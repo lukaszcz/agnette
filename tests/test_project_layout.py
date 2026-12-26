@@ -10,9 +10,6 @@ import pytest
 import agnette.agm.project.layout as layout_module
 import agnette.core.dry_run as dry_run
 from agnette.agm.project.layout import (
-    _copy_existing_config_files,
-    _project_dir_from_env,
-    _project_dir_from_workspace,
     branch_session_name,
     branch_worktree_path,
     copy_config,
@@ -45,77 +42,6 @@ def test_expected_branch_worktree_path_resolves_branch_path(
     result = expected_branch_worktree_path(project_dir, "feature")
 
     assert result == (project_dir / "worktrees" / "feature").resolve(strict=False)
-
-
-# ---------------------------------------------------------------------------
-# _project_dir_from_workspace
-# ---------------------------------------------------------------------------
-
-
-def test_project_dir_from_workspace_finds_agm_marker(tmp_path: Path) -> None:
-    project = tmp_path / "myproject"
-    (project / ".agm").mkdir(parents=True)
-    assert _project_dir_from_workspace(project) == project / ".agm"
-
-
-def test_project_dir_from_workspace_finds_repo_subdir(tmp_path: Path) -> None:
-    project = tmp_path / "myproject"
-    (project / "repo").mkdir(parents=True)
-    assert _project_dir_from_workspace(project) == project
-
-
-def test_project_dir_from_workspace_finds_parent_via_repo_name(tmp_path: Path) -> None:
-    project = tmp_path / "myproject"
-    repo_dir = project / "repo"
-    (project / "worktrees").mkdir(parents=True)
-    repo_dir.mkdir(parents=True)
-    assert _project_dir_from_workspace(repo_dir) == project
-
-
-def test_project_dir_from_workspace_finds_parent_from_worktree_in_worktrees(
-    tmp_path: Path,
-) -> None:
-    project = tmp_path / "myproject"
-    (project / "repo").mkdir(parents=True)
-    worktree_dir = project / "worktrees" / "feat"
-    worktree_dir.mkdir(parents=True)
-    assert _project_dir_from_workspace(worktree_dir) == project
-
-
-def test_project_dir_from_workspace_returns_none_for_plain_dir(tmp_path: Path) -> None:
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    assert _project_dir_from_workspace(plain) is None
-
-
-def test_project_dir_from_workspace_finds_agm_from_embedded_worktree(tmp_path: Path) -> None:
-    project = tmp_path / "myproject"
-    worktree_dir = project / ".agm" / "worktrees" / "feat"
-    worktree_dir.mkdir(parents=True)
-    assert _project_dir_from_workspace(worktree_dir) == project / ".agm"
-
-
-# ---------------------------------------------------------------------------
-# _project_dir_from_env
-# ---------------------------------------------------------------------------
-
-
-def test_project_dir_from_env_returns_path_from_proj_dir(tmp_path: Path) -> None:
-    project = tmp_path / "project"
-    assert _project_dir_from_env(env={"PROJ_DIR": str(project)}) == project
-
-
-def test_project_dir_from_env_returns_none_when_unset() -> None:
-    assert _project_dir_from_env(env={}) is None
-
-
-def test_project_dir_from_env_returns_none_when_empty() -> None:
-    assert _project_dir_from_env(env={"PROJ_DIR": ""}) is None
-
-
-def test_project_dir_from_env_returns_agm_dir_directly(tmp_path: Path) -> None:
-    agm_dir = tmp_path / "project" / ".agm"
-    assert _project_dir_from_env(env={"PROJ_DIR": str(agm_dir)}) == agm_dir
 
 
 # ---------------------------------------------------------------------------
@@ -564,67 +490,6 @@ def test_exit_if_main_workspace_branch_does_not_exit_for_worktree_branch(tmp_pat
 
 
 # ---------------------------------------------------------------------------
-# _copy_existing_config_files
-# ---------------------------------------------------------------------------
-
-
-def test_copy_existing_config_files_copies_present_files(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    target = tmp_path / "target"
-    source.mkdir()
-    target.mkdir()
-
-    (source / ".env").write_text("FOO=bar\n", encoding="utf-8")
-    (source / ".env.local").write_text("BAR=baz\n", encoding="utf-8")
-
-    _copy_existing_config_files(source, target)
-
-    assert (target / ".env").read_text(encoding="utf-8") == "FOO=bar\n"
-    assert (target / ".env.local").read_text(encoding="utf-8") == "BAR=baz\n"
-
-
-def test_copy_existing_config_files_copies_empty_env(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    target = tmp_path / "target"
-    source.mkdir()
-    target.mkdir()
-
-    (source / ".env").write_text("", encoding="utf-8")
-    (source / ".env.local").write_text("BAR=baz\n", encoding="utf-8")
-
-    _copy_existing_config_files(source, target)
-
-    assert (target / ".env").read_text(encoding="utf-8") == ""
-    assert (target / ".env.local").read_text(encoding="utf-8") == "BAR=baz\n"
-
-
-def test_copy_existing_config_files_skips_missing_files(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    target = tmp_path / "target"
-    source.mkdir()
-    target.mkdir()
-
-    # Only one CONFIG_FILES entry present
-    (source / ".setup.sh").write_text("#!/bin/bash\n", encoding="utf-8")
-
-    _copy_existing_config_files(source, target)
-
-    assert (target / ".setup.sh").read_text(encoding="utf-8") == "#!/bin/bash\n"
-    assert not (target / ".env").exists()
-
-
-def test_copy_existing_config_files_does_nothing_when_source_is_empty(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    target = tmp_path / "target"
-    source.mkdir()
-    target.mkdir()
-
-    _copy_existing_config_files(source, target)
-
-    assert list(target.iterdir()) == []
-
-
-# ---------------------------------------------------------------------------
 # copy_config
 # ---------------------------------------------------------------------------
 
@@ -678,6 +543,34 @@ def test_copy_config_does_nothing_when_target_does_not_exist(tmp_path: Path) -> 
     copy_config(project_dir=project, target=target, branch=None, cwd=None)
 
     assert not target.exists()
+
+
+def test_copy_config_copies_an_empty_env_file(tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    config_dir = project / "config"
+    config_dir.mkdir(parents=True)
+    (project / "repo").mkdir()
+    target = tmp_path / "checkout"
+    target.mkdir()
+    (config_dir / ".env").touch()
+
+    copy_config(project_dir=project, target=target, branch=None, cwd=None)
+
+    assert (target / ".env").read_text(encoding="utf-8") == ""
+
+
+def test_copy_config_copies_nothing_from_a_config_dir_without_dot_files(tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    config_dir = project / "config"
+    config_dir.mkdir(parents=True)
+    (project / "repo").mkdir()
+    target = tmp_path / "checkout"
+    target.mkdir()
+    (config_dir / "config.toml").touch()
+
+    copy_config(project_dir=project, target=target, branch=None, cwd=None)
+
+    assert list(target.iterdir()) == []
 
 
 def test_copy_config_does_nothing_when_config_dir_missing(tmp_path: Path) -> None:
@@ -1096,16 +989,34 @@ class TestCurrentProjectDirFallbackPaths:
 
         assert current_workspace_or_project_root(repo / ".git") == repo / ".git"
 
+    @pytest.mark.parametrize("start", [".", "repo", "worktrees/feat", "notes"])
     def test_project_shaped_directory_without_a_checkout_is_the_root(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: str
     ) -> None:
         """A project whose ``repo`` is not yet a checkout is still found structurally."""
         monkeypatch.delenv("PROJ_DIR", raising=False)
         project = tmp_path / "proj"
-        (project / "repo").mkdir(parents=True)
-        (project / "notes").mkdir()
+        for directory in ("repo", "worktrees/feat", "notes"):
+            (project / directory).mkdir(parents=True)
 
-        assert current_workspace_or_project_root(project / "notes") == project
+        assert current_workspace_or_project_root(project / start) == project
+
+    @pytest.mark.parametrize("start", [".", ".agm/worktrees/feat", "src"])
+    def test_embedded_project_shape_without_a_checkout_is_found(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: str
+    ) -> None:
+        monkeypatch.delenv("PROJ_DIR", raising=False)
+        project = tmp_path / "proj"
+        for directory in (".agm/worktrees/feat", "src"):
+            (project / directory).mkdir(parents=True)
+
+        assert current_workspace_or_project_root(project / start) == project / ".agm"
+
+    def test_an_empty_proj_dir_names_no_project(self, tmp_path: Path) -> None:
+        plain = tmp_path / "plain"
+        plain.mkdir()
+
+        assert current_workspace_or_project_root(plain, env={"PROJ_DIR": ""}) == plain
 
 
 class TestCurrentWorkspace:

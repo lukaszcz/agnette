@@ -96,7 +96,14 @@ def test_copy_terminal_size_ignores_non_terminal() -> None:
             os.close(fd)
 
 
-def test_relay_copies_terminal_input_and_output(
+def _started_child(monkeypatch: pytest.MonkeyPatch, master: int, *, tty_stdin: bool) -> None:
+    """Fork a fake child whose terminal is *master* and which exits with 0 once it is gone."""
+    monkeypatch.setattr(os, "forkpty", lambda: (12, master))
+    monkeypatch.setattr(os, "waitpid", lambda pid, _flags: (pid, 0))
+    monkeypatch.setattr(os, "isatty", lambda fd: tty_stdin and fd == 0)
+
+
+def test_run_copies_terminal_input_and_output(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     master, child = socket.socketpair()
@@ -106,47 +113,43 @@ def test_relay_copies_terminal_input_and_output(
     os.write(stdin_write, b"input")
     os.close(stdin_write)
     saved_stdin = os.dup(0)
-    monkeypatch.setattr(os, "isatty", lambda fd: fd == 0)
+    _started_child(monkeypatch, master.detach(), tty_stdin=True)
+    monkeypatch.setattr(termios, "tcgetattr", lambda _fd: [])
+    monkeypatch.setattr(termios, "tcsetattr", lambda _fd, _when, _attributes: None)
+    monkeypatch.setattr(tty, "setraw", lambda _fd: None)
     try:
         os.dup2(stdin_read, 0)
-        sandbox_pty._relay(master.fileno())
+        assert sandbox_pty.run(["echo"]) == 0
     finally:
         os.dup2(saved_stdin, 0)
         for fd in (saved_stdin, stdin_read):
             os.close(fd)
-    try:
+    with child:
         assert child.recv(100) == b"input"
-    finally:
-        master.close()
-        child.close()
     assert capfd.readouterr().out == "output"
 
 
-def test_relay_treats_master_eio_as_child_exit(
+def test_run_ends_when_the_child_closes_its_terminal(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     master, child = os.openpty()
     tty.setraw(child)
     os.write(child, b"output")
     os.close(child)
-    monkeypatch.setattr(os, "isatty", lambda _fd: False)
-    try:
-        sandbox_pty._relay(master)
-    finally:
-        os.close(master)
+    _started_child(monkeypatch, master, tty_stdin=False)
+
+    assert sandbox_pty.run(["echo"]) == 0
+
     assert capfd.readouterr().out == "output"
 
 
-def test_relay_raises_unexpected_read_error(
+def test_run_does_not_take_an_unexpected_read_error_for_the_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    directory = os.open(tmp_path, os.O_RDONLY)
-    monkeypatch.setattr(os, "isatty", lambda _fd: False)
-    try:
-        with pytest.raises(IsADirectoryError):
-            sandbox_pty._relay(directory)
-    finally:
-        os.close(directory)
+    _started_child(monkeypatch, os.open(tmp_path, os.O_RDONLY), tty_stdin=False)
+
+    with pytest.raises(IsADirectoryError):
+        sandbox_pty.run(["echo"])
 
 
 def _fake_child(monkeypatch: pytest.MonkeyPatch, *, tty_stdin: bool, status: int) -> None:

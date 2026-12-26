@@ -44,7 +44,6 @@ import semver
 from click.testing import CliRunner
 from typer.main import get_command
 
-import agnette.packages.archive as package_archive
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.packages.activation import (
     ActivationIndex,
@@ -131,11 +130,15 @@ def write_zip(path: Path, contents: list[tuple[str, bytes]]) -> None:
     """Write a canonical-metadata ZIP at *path* from ``(name, content)`` pairs.
 
     Tests use this to graft tampered or hand-built entries onto an archive,
-    reusing the same per-entry metadata :mod:`agnette.packages.archive` writes.
+    with the only per-entry metadata a package archive may carry.
     """
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name, content in contents:
-            archive.writestr(package_archive._zip_info(name), content)
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, content)
 
 
 def write_file(path: Path, content: str) -> Path:

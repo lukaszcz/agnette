@@ -23,6 +23,7 @@ predicate) so they do not depend on whether the test runner has a tty either.
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Callable, Mapping
 from decimal import Decimal
@@ -43,6 +44,7 @@ from agnette.agm.cli_support.args import ReplArgs
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.stdlib import StdlibSelection
 from agnette.sandbox.request import SandboxLimits
+from tests._agl_helpers import write_sandbox_home
 from tests._engine_flags import engine_flag_tokens
 
 
@@ -767,25 +769,28 @@ class TestReplRun:
 
         assert len(fake_plain_console) == 1
 
-    def test_repl_run_wires_a_real_sandbox_context_into_the_session(
+    def test_a_repl_entry_runs_a_sandboxed_command(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         fake_plain_console: list[dict[str, object]],
     ) -> None:
-        """``repl.run`` -- the real production path -- threads a working
-        ``get_sandbox_context`` into the session's runtime, exactly like
-        ``exec_command.run`` does. A host that forgot to wire one would make a
-        sandboxed ``exec`` raise ``ExecError`` instead of running it."""
-        from agnette.sandbox.prepare import SandboxContext
-
-        _isolated_home(monkeypatch, tmp_path)
+        write_sandbox_home(_isolated_home(monkeypatch, tmp_path))
+        srt = tmp_path / "bin" / "srt"
+        srt.parent.mkdir()
+        # Like the real ``srt``: run the shell-quoted command after ``--``, here marked.
+        srt.write_text('#!/bin/sh\nshift 3\nprintf "sandboxed "\nexec sh -c "$*"\n')
+        srt.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{srt.parent}{os.pathsep}{os.environ['PATH']}")
         repl_command.run(_args())
         session: ReplSession = fake_plain_console[0]["session"]
 
-        get_sandbox_context = session._runtime._get_sandbox_context
-        assert get_sandbox_context is not None
-        assert isinstance(get_sandbox_context(), SandboxContext)
+        ran = session.eval_entry(
+            'let out: text = exec("echo hi", sandbox = Some(Sandbox(memory = None, swap = None)))'
+        )
+
+        assert ran.ok, ran.error
+        assert session.eval_entry("out").value == TextValue("sandboxed hi")
 
     def test_cli_agent_override_still_applies_after_reset(
         self,

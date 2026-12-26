@@ -10,13 +10,13 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
 
-from agnette.agl.modules import loader
-from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
+from agnette.agl.parser import parser
+from agnette.agl.syntax.nodes import Program
+from agnette.agl.syntax.spans import SourceId
 
 __all__ = ["parse_counts"]
 
@@ -29,19 +29,15 @@ def parse_counts(monkeypatch: pytest.MonkeyPatch) -> Iterator[Counter[str]]:
     own work rather than of whatever an earlier test left warm.
     """
     counts: Counter[str] = Counter()
-    parse = loader._parse_imported_module
+    parse = parser.parse_program_seeded
 
     def counting(
-        module_id: ModuleId,
-        path: Path,
-        start_id: int,
-        source_text: str,
-        *,
-        default_stdlib: bool,
-    ) -> tuple[loader.LoadedModule, int]:
-        counts[str(path)] += 1
-        return parse(module_id, path, start_id, source_text, default_stdlib=default_stdlib)
+        source_text: str, *, start_id: int, source: SourceId | None = None
+    ) -> tuple[Program, int]:
+        if source is not None:
+            counts[source.label] += 1
+        return parse(source_text, start_id=start_id, source=source)
 
-    monkeypatch.setattr(loader, "_parse_imported_module", counting)
+    monkeypatch.setattr(parser, "parse_program_seeded", counting)
     clear_parsed_module_cache()
     yield counts

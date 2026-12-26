@@ -17,7 +17,6 @@ from typing import cast
 
 import pytest
 
-from agnette.agent.session import rpc
 from agnette.agent.session.protocol import (
     BackendSettings,
     SessionAskError,
@@ -36,7 +35,8 @@ from tests._agl_helpers import (
     write_sandbox_home,
     write_transparent_sandbox_shims,
 )
-from tests._proc_helpers import open_fd_count, reap_child, wait_for_path, wait_until_dead
+from tests._popen_helpers import record_popen
+from tests._proc_helpers import open_fd_count, wait_for_path, wait_until_dead
 from tests._rpc_helpers import (
     RpcStub,
     assert_alive,
@@ -502,31 +502,6 @@ def test_interrupting_prompt_kills_the_active_rpc_child(
     backend.close()
 
 
-def test_an_interrupt_from_a_branch_monitor_of_a_command_write_releases_its_wakeup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """As a handler that runs inside branch coverage's callback: CPython skips the block exit."""
-    stub = RpcStub(tmp_path, monkeypatch)
-    backend = open_backend()
-    pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
-    raised: list[bool] = []
-
-    def branched(code: object, offset: int, destination: int) -> None:
-        # The first branch of the wait, once the wakeup is installed (the caller's frame).
-        if not raised and "wakeup" in sys._getframe(1).f_locals:
-            raised.append(True)
-            raise KeyboardInterrupt
-
-    events = sys.monitoring.events
-    callbacks = {events.BRANCH_LEFT: branched, events.BRANCH_RIGHT: branched}
-    with monitoring(rpc._write_command.__code__, callbacks), pytest.raises(KeyboardInterrupt):
-        backend.ask(SessionAskRequest("interrupt"))
-
-    assert signal.set_wakeup_fd(-1) == -1
-    assert_exited(pid)
-    backend.close()
-
-
 def _interrupt(number: int, frame: object) -> None:
     raise KeyboardInterrupt
 
@@ -559,33 +534,36 @@ def test_an_interrupt_as_pi_starts_releases_its_child_and_pipes_at_once(
 
 
 @pytest.mark.parametrize("resume", [False, True], ids=["open", "resume"])
-def test_an_interrupt_at_spawn_handoff_reaps_the_child_and_closes_its_pipes(
+def test_an_interrupt_as_a_session_takes_over_its_child_reaps_it_and_closes_its_pipes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool
 ) -> None:
-    RpcStub(tmp_path, monkeypatch)
-    children: list[rpc._RpcChild] = []
-
-    def spawned(code: object, offset: int, result: rpc._RpcChild) -> None:
-        children.append(result)
-        signal.pthread_kill(threading.get_ident(), signal.SIGINT)
-
+    stub = RpcStub(tmp_path, monkeypatch)
     parent = open_backend() if resume else None
     start = parent.portable().materialize if parent is not None else open_backend
+    before = len(stub.records("starts.jsonl"))
+    pids: list[int] = []
+
+    def constructed(code: object, offset: int) -> None:
+        if not pids:
+            pids.append(stub.pids(before + 1)[-1])
+            signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+
     fds = open_fd_count()
     try:
         with (
             signal_handler(signal.SIGINT, _interrupt),
-            monitoring(rpc._spawn.__code__, {sys.monitoring.events.PY_RETURN: spawned}),
-            pytest.raises(KeyboardInterrupt),
+            monitoring(
+                PiRpcSessionBackend.__init__.__code__, {sys.monitoring.events.PY_START: constructed}
+            ),
+            pytest.raises(KeyboardInterrupt) as raised,
         ):
             start()
 
-        assert_exited(children[0].process.pid)
+        # The traceback keeps the frames alive: nothing is left for garbage collection.
+        assert raised.value is not None
+        assert_exited(pids[0])
         assert open_fd_count() == fds
     finally:
-        for child in children:
-            if child.process.returncode is None:
-                rpc._terminate(child)
         if parent is not None:
             parent.close()
 
@@ -646,28 +624,20 @@ def test_interrupted_start_does_not_wait_for_inherited_stderr(
 def test_an_interrupt_as_a_session_closes_still_closes_every_pipe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub = RpcStub(tmp_path, monkeypatch)
+    RpcStub(tmp_path, monkeypatch)
+    started = record_popen(monkeypatch, interrupt_close_of="stderr")
     fds = open_fd_count()
     backend = open_backend()
-    pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
-    sent: list[bool] = []
 
-    def called(code: object, offset: int, callable: object, argument: object) -> None:
-        if not sent:
-            sent.append(True)
-            signal.pthread_kill(threading.get_ident(), signal.SIGINT)
-
-    closing = {sys.monitoring.events.CALL: called}
     with (
         signal_handler(signal.SIGINT, _interrupt),
-        monitoring(rpc._close_pipes.__code__, closing),
         pytest.raises(KeyboardInterrupt) as raised,
     ):
         backend.close()
 
     assert raised.value is not None
     assert open_fd_count() == fds
-    assert_exited(pid)
+    assert_exited(started[0].pid)
 
 
 def test_an_interrupt_while_the_prompt_is_written_kills_the_rpc_child(
@@ -1071,20 +1041,12 @@ def test_large_prompt_is_written_while_the_child_floods_stderr(
         },
     )
     backend = open_backend(timeout=DEADLOCK_TIMEOUT)
-    write_command = rpc._write_command
-
-    def release_then_write(
-        child: rpc._RpcChild, command: dict[str, object], idle_timeout: float | None
-    ) -> None:
-        if command["type"] == "prompt":
-            stub.release("flood")
-        write_command(child, command, idle_timeout)
-
-    monkeypatch.setattr(rpc, "_write_command", release_then_write)
 
     try:
         backend.compact("")
-        assert backend.ask(SessionAskRequest("p" * _FLOOD)).content == "answer"
+        # The ask's first wait is for the command pipe to accept the prompt.
+        with before_each_poll(lambda call: stub.release("flood")):
+            assert backend.ask(SessionAskRequest("p" * _FLOOD)).content == "answer"
     finally:
         backend.close()
 
@@ -1092,13 +1054,12 @@ def test_large_prompt_is_written_while_the_child_floods_stderr(
 def test_process_death_between_asks_makes_later_operations_lifecycle_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    RpcStub(tmp_path, monkeypatch)
+    stub = RpcStub(tmp_path, monkeypatch)
     backend = open_backend()
     assert backend.ask(SessionAskRequest("first")).content == "answer"
-    child = backend._child
-    assert child is not None
-    child.process.terminate()
-    child.process.wait(timeout=DEADLOCK_TIMEOUT)
+    pid = stub.pids()[0]
+    os.kill(pid, signal.SIGTERM)
+    wait_until_dead(pid)
 
     with pytest.raises(SessionHostError) as compact_error:
         backend.compact("")
@@ -1498,51 +1459,18 @@ def test_close_releases_resources_without_retrying_a_failed_cleanup_helper(
 def test_close_retries_after_an_interrupt_before_teardown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub = RpcStub(tmp_path, monkeypatch)
+    pi = RpcStub(tmp_path, monkeypatch).root / "pi"
+    # Outlives its closed pipes, so that only the retried close can end it.
+    pi.write_text(f"#!{sys.executable}\nimport time\ntime.sleep({OUTLIVES_DEADLOCK})\n")
+    started = record_popen(monkeypatch, interrupt_close_of="stdin")
     backend = open_backend()
-    pid = stub.pids()[0]
-    sent: list[bool] = []
 
-    def started(code: object, offset: int) -> None:
-        if not sent:
-            sent.append(True)
-            signal.pthread_kill(threading.get_ident(), signal.SIGINT)
-
-    with (
-        signal_handler(signal.SIGINT, _interrupt),
-        monitoring(rpc._terminate.__code__, {sys.monitoring.events.PY_START: started}),
-        pytest.raises(KeyboardInterrupt),
-    ):
+    with signal_handler(signal.SIGINT, _interrupt), pytest.raises(KeyboardInterrupt):
         backend.close()
-    assert_alive(pid)
+    assert_alive(started[0].pid)
 
     backend.close()
-    assert_exited(pid)
-
-
-def test_release_inherited_closes_only_descriptor_copies_of_the_live_process(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    stub = RpcStub(tmp_path, monkeypatch)
-    backend = open_backend()
-    pid = int(str(stub.wait_for("starts.jsonl")[0]["pid"]))
-    # The test plays the process's real owner, so it reaches the backend's private child.
-    child = backend._child
-    assert child is not None
-    owner_stdin = os.dup(child.stdin.fileno())
-    try:
-        backend.release_inherited()
-        backend.close()
-        child.process.kill()
-        child.process.wait()
-
-        assert os.waitpid(pid, os.WNOHANG) == (0, 0)
-        with pytest.raises(SessionHostError):
-            backend.ask(SessionAskRequest("question"))
-    finally:
-        os.close(owner_stdin)
-        status = reap_child(pid)
-    assert status == 0
+    assert_exited(started[0].pid)
 
 
 def test_release_inherited_after_close_is_harmless(

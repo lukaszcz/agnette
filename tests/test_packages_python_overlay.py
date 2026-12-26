@@ -9,6 +9,7 @@ import site
 import sys
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 import pytest
 import semver
@@ -769,11 +770,13 @@ class TestProcessGeneration:
         new = world.project.root / ".python-new"
         new.mkdir()
         (new / python_deps.GENERATION_LOCK).touch()
-        open_lock = python_deps._open_lock
+        open_file = os.open
+        raced: list[bool] = []
 
-        def open_then_remove(generation: Path) -> int | None:
-            fd = open_lock(generation)
-            if generation == old:
+        def open_then_remove(path: str | Path, flags: int, *args: Any, **kwargs: Any) -> int:
+            fd = open_file(path, flags, *args, **kwargs)
+            if path == old / python_deps.GENERATION_LOCK and not raced:
+                raced.append(True)
                 (world.project.root / ".python.new").symlink_to(new.name)
                 os.replace(world.project.root / ".python.new", world.overlay)
                 deleting = _hold(old, fcntl.LOCK_EX)
@@ -783,8 +786,9 @@ class TestProcessGeneration:
                     os.close(deleting)
             return fd
 
-        monkeypatch.setattr(python_deps, "_open_lock", open_then_remove)
+        monkeypatch.setattr(os, "open", open_then_remove)
         assert overlay_for(_project_package(world.project)) == new
+        assert raced
         assert overlay_for(_project_package(world.project)) == new
 
     def test_an_absent_overlay_is_not_used(self, world: _World) -> None:

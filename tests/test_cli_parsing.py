@@ -1229,9 +1229,11 @@ class TestEveryCommandHasHelpText:
             assert text is not None, f"overview lists '{name}' without help text"
             assert text.startswith(f"agm {name}")
 
-    def test_every_command_path_has_help_listing_dry_run_exactly_when_accepted(self) -> None:
+    def test_every_command_path_has_help_listing_dry_run_exactly_when_accepted(
+        self, runner: CliRunner
+    ) -> None:
         def walk(command: TyperCommand | TyperGroup, path: tuple[str, ...]) -> None:
-            text = parser_helpers._help_text_for_path(path)
+            text = invoke(runner, ["help", *path]).stdout
             assert f"agm {' '.join(path)}" in text, " ".join(path)
             accepts = any("--dry-run" in param.opts for param in command.params)
             assert ("--dry-run" in text) == accepts, " ".join(path)

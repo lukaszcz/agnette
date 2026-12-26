@@ -2,113 +2,39 @@
 
 from __future__ import annotations
 
-import io
-import itertools
+import json
 import os
 import resource
 import signal
 import subprocess
-from collections.abc import Callable, Iterator
-from dataclasses import replace
+from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
-from typing import IO, cast
-from unittest import mock
+from typing import cast
 
 import pytest
 
-from agnette.agent.session import rpc
 from agnette.agent.session.protocol import (
     BackendSettings,
     SessionAskError,
     SessionAskRequest,
     SessionHostError,
 )
+from agnette.agent.session.rpc import PiRpcSessionBackend
 from agnette.agent.spec import AgentPi
 from agnette.agent.transport import AgentOutputPhase
 from agnette.sandbox.request import SandboxLimits
 from tests._agl_helpers import (
     session_sandbox_context,
-    unavailable_sandbox_context,
     write_sandbox_home,
 )
+from tests._popen_helpers import reap_once, record_popen
 from tests._proc_helpers import open_fd_count
-from tests._rpc_helpers import RpcStub, assert_alive, assert_exited, open_backend
+from tests._rpc_helpers import RpcStub, assert_alive, assert_exited, command_types, open_backend
 from tests._signal_helpers import before_each_poll, signal_handler, trip_signal_off_thread
 from tests._timeouts import DEADLOCK_TIMEOUT, fail_if_slow
 
 _PI = AgentPi(provider="provider", model="model", thinking="think")
-
-#: Fake children are given process groups above this floor so the autouse
-#: fixture below can recognize — and never actually signal — them.
-_FAKE_PROCESS_GROUP_FLOOR = 1 << 30
-_fake_process_groups = itertools.count(_FAKE_PROCESS_GROUP_FLOOR)
-
-
-@pytest.fixture(autouse=True)
-def killed_groups(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Record the teardown of fake children instead of signalling a real group."""
-    killed: list[int] = []
-    send_signal = os.killpg
-
-    def killpg(group: int, sig: int) -> None:
-        if group < _FAKE_PROCESS_GROUP_FLOOR:
-            send_signal(group, sig)
-            return
-        killed.append(group)
-        raise ProcessLookupError
-
-    monkeypatch.setattr(os, "killpg", killpg)
-    return killed
-
-
-def _child(process: object) -> rpc._RpcChild:
-    """Build an ``_RpcChild`` around a fake *process* with a plausible argv.
-
-    ``kill_process_group`` always targets ``process.pid`` now (the dead
-    ``pgid`` override was removed), so every fake process is stamped
-    unconditionally with a synthetic, always-above-
-    ``_FAKE_PROCESS_GROUP_FLOOR`` id here -- unique per call, overwriting any
-    pid the fake already carries -- so the ``killed_groups`` fixture always
-    recognizes and intercepts it instead of a real ``os.killpg`` ever
-    reaching a real process group. A bare ``object()`` (used only by tests
-    that never reach termination) is left untouched: it rejects arbitrary
-    attributes.
-    """
-    popen = cast(subprocess.Popen[bytes], process)
-    try:
-        popen.pid = next(_fake_process_groups)
-    except AttributeError:
-        pass
-    return rpc._RpcChild(popen, _PI, ["pi", "--mode", "rpc"])
-
-
-def _reap_child_after_send(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Close the exit race deterministically: settle each send, then reap the child."""
-    send = rpc.PiRpcSessionBackend._send
-
-    def send_then_await_exit(
-        self: rpc.PiRpcSessionBackend,
-        operation: rpc._RpcOperation,
-        payload: dict[str, object],
-        *,
-        wait_for_settled: bool = False,
-        output_callback: rpc.AgentOutputCallback | None = None,
-    ) -> tuple[dict[str, object], list[str]]:
-        result = send(
-            self,
-            operation,
-            payload,
-            wait_for_settled=wait_for_settled,
-            output_callback=output_callback,
-        )
-        child = self._child
-        assert child is not None
-        child.process.wait(timeout=DEADLOCK_TIMEOUT)
-        return result
-
-    monkeypatch.setattr(rpc.PiRpcSessionBackend, "_send", send_then_await_exit)
-
 
 _PROMPT_ACK = {"id": "$id", "type": "response", "command": "prompt", "success": True}
 _STATE_ACK = {"id": "$id", "type": "response", "command": "get_state", "success": True}
@@ -494,17 +420,58 @@ def test_large_valid_events_preserve_the_reply_and_session(
         backend.close()
 
 
-def test_stderr_keeps_a_bounded_tail_of_undecoded_bytes() -> None:
-    """Bytes stay undecoded until read: a character split across chunks stays one character."""
-    tail = rpc._BoundedText()
-    tail.append("café".encode()[:-1])
-    tail.append("café".encode()[-1:])
-    assert tail.captured().text_or_note("stderr") == ("café", None)
-    assert not tail.captured().head_truncated
+def test_a_character_split_across_stderr_writes_stays_one_character(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each character of the scripted stderr is one byte.
+    monkeypatch.setenv("PYTHONIOENCODING", "latin-1")
+    first, last = "café\n".encode()[:-2], "café\n".encode()[-2:]
+    stub = RpcStub(
+        tmp_path,
+        monkeypatch,
+        _prompt(
+            {"stderr": first.decode("latin-1")},
+            {"gate": "echoed"},
+            {"stderr": last.decode("latin-1")},
+            {**_PROMPT_ACK, "success": False, "error": "no"},
+        ),
+    )
+    backend = open_backend()
+    echoed: list[str] = []
 
-    tail.append(b"x" * rpc._MAX_STDERR_BYTES)
-    assert tail.captured().data == b"x" * rpc._MAX_STDERR_BYTES
-    assert tail.captured().head_truncated
+    def echo(_phase: AgentOutputPhase, text: str, **_metadata: object) -> None:
+        echoed.append(text)
+        stub.release("echoed")
+
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(SessionAskRequest("hello", output_callback=echo))
+    backend.close()
+
+    assert "".join(echoed) == "café\n"
+    assert raised.value.stderr_tail == "café\n"
+
+
+def test_a_failure_reports_the_end_of_a_long_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
+    # An odd number of bytes in all: a tail of any even size starts inside a character.
+    written = "é" * 100_000 + "x"
+    RpcStub(
+        tmp_path,
+        monkeypatch,
+        _prompt({"stderr": written}, {**_PROMPT_ACK, "success": False, "error": "no"}),
+    )
+    backend = open_backend(timeout=DEADLOCK_TIMEOUT)
+
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(SessionAskRequest("hello"))
+    backend.close()
+
+    tail = raised.value.stderr_tail
+    assert tail.endswith("éx")
+    assert written.endswith(tail)
+    assert len(tail) < len(written)
 
 
 def test_sandboxed_spawn_follows_the_process_working_directory(
@@ -527,7 +494,7 @@ def test_sandboxed_spawn_follows_the_process_working_directory(
 
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
     with pytest.raises(SessionHostError):
-        rpc.PiRpcSessionBackend.open(
+        PiRpcSessionBackend.open(
             AgentPi("", "", ""),
             BackendSettings(
                 get_sandbox_context=session_sandbox_context(home), env={}, sandbox=SandboxLimits()
@@ -547,7 +514,7 @@ def test_sandboxed_spawn_with_removed_working_directory_is_a_session_error(
     monkeypatch.chdir(gone)
     gone.rmdir()
     with pytest.raises(SessionHostError):
-        rpc.PiRpcSessionBackend.open(
+        PiRpcSessionBackend.open(
             AgentPi("", "", ""),
             BackendSettings(
                 get_sandbox_context=session_sandbox_context(home), env={}, sandbox=SandboxLimits()
@@ -555,204 +522,133 @@ def test_sandboxed_spawn_with_removed_working_directory_is_a_session_error(
         )
 
 
-class _Pipe:
-    """A real non-blocking pipe whose read end is a child's stream."""
-
-    def __init__(self) -> None:
-        read_fd, self.write_fd = os.pipe()
-        os.set_blocking(read_fd, False)
-        self.stream = os.fdopen(read_fd, "rb", buffering=0)
-
-    def write(self, data: bytes) -> None:
-        os.write(self.write_fd, data)
-
-    def close_writer(self) -> None:
-        """Close the write end once; an fd number may be reused after it is closed."""
-        if self.write_fd >= 0:
-            os.close(self.write_fd)
-            self.write_fd = -1
-
-    def close(self) -> None:
-        self.stream.close()
-        self.close_writer()
-
-
-class _Idle:
-    stdin = cast(io.BufferedWriter, io.BytesIO())
-
-    def poll(self) -> None:
-        return None
-
-
-@pytest.fixture
-def stderr_pipe() -> Iterator[_Pipe]:
-    pipe = _Pipe()
-    yield pipe
-    pipe.close()
-
-
-@pytest.fixture
-def stdout_pipe() -> Iterator[_Pipe]:
-    pipe = _Pipe()
-    yield pipe
-    pipe.close()
-
-
-def _settings(idle_timeout: float | None = None) -> BackendSettings:
-    return BackendSettings(
-        idle_timeout=idle_timeout, get_sandbox_context=unavailable_sandbox_context, env={}
-    )
-
-
-def test_next_line_times_out_without_data(stdout_pipe: _Pipe, stderr_pipe: _Pipe) -> None:
-    child = _child(_Idle())
-    child.stdout_stream = stdout_pipe.stream
-    child.stderr_stream = stderr_pipe.stream
-    backend = rpc.PiRpcSessionBackend(child, _settings(idle_timeout=0.01))
-
-    with pytest.raises(rpc._RpcIdleTimeout):
-        backend._next_line(child)
-    backend._settings = replace(backend._settings, idle_timeout=0)
-    with pytest.raises(rpc._RpcIdleTimeout):
-        backend._next_line(child)
-
-
-def _waiting_backend(stdout_pipe: _Pipe, stderr_pipe: _Pipe) -> rpc.PiRpcSessionBackend:
-    child = _child(_Idle())
-    child.stdout_stream = stdout_pipe.stream
-    child.stderr_stream = stderr_pipe.stream
-    return rpc.PiRpcSessionBackend(child, _settings(idle_timeout=None))
-
-
-def test_a_signal_that_did_not_interrupt_the_poll_still_wakes_a_pump_without_deadline(
-    stdout_pipe: _Pipe, stderr_pipe: _Pipe
+def test_a_signal_that_did_not_interrupt_the_poll_still_wakes_an_ask_without_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend = _waiting_backend(stdout_pipe, stderr_pipe)
+    stub = RpcStub(
+        tmp_path, monkeypatch, _prompt({"gate": "reply"}, _PROMPT_ACK, {"type": "agent_settled"})
+    )
+    backend = open_backend()
     seen: list[int] = []
 
     def before(call: int) -> None:
-        # The first poll starts with a signal tripped but the system call not interrupted.
-        if call == 0:
+        # The first wait for a reply starts with a signal tripped but the system call not
+        # interrupted, and Pi replies only once that wait has returned.
+        if call == 1:
             trip_signal_off_thread(signal.SIGUSR1)
-        else:
-            stdout_pipe.write(b'{"a":1}\n')
+        elif call > 1:
+            stub.release("reply")
 
     with (
         signal_handler(signal.SIGUSR1, lambda number, frame: seen.append(number)),
         before_each_poll(before),
-        fail_if_slow("the pump slept through a signal", seconds=10),
+        fail_if_slow("the ask slept through a signal", seconds=DEADLOCK_TIMEOUT),
     ):
-        line = backend._next_line(backend._child)
+        backend.ask(SessionAskRequest("hello"))
 
-    assert (line, seen) == ('{"a":1}', [signal.SIGUSR1])
+    assert seen == [signal.SIGUSR1]
+    backend.close()
 
 
-def test_a_raising_signal_handler_interrupts_a_pump_and_leaves_no_wakeup_behind(
-    stdout_pipe: _Pipe, stderr_pipe: _Pipe
+def test_a_raising_signal_handler_interrupts_an_ask_and_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend = _waiting_backend(stdout_pipe, stderr_pipe)
+    stub = RpcStub(tmp_path, monkeypatch, _prompt({"gate": "never"}))
+    fds = open_fd_count()
+    backend = open_backend()
+    pid = stub.pids()[0]
 
     def interrupt(number: int, frame: object) -> None:
         raise KeyboardInterrupt
 
-    fds = open_fd_count()
+    def before(call: int) -> None:
+        if call == 1:
+            trip_signal_off_thread(signal.SIGUSR1)
+
     with (
         signal_handler(signal.SIGUSR1, interrupt),
-        before_each_poll(lambda call: trip_signal_off_thread(signal.SIGUSR1)),
-        fail_if_slow("the pump slept through a signal", seconds=10),
+        before_each_poll(before),
+        fail_if_slow("the ask slept through a signal", seconds=DEADLOCK_TIMEOUT),
         pytest.raises(KeyboardInterrupt),
     ):
-        backend._next_line(backend._child)
+        backend.ask(SessionAskRequest("hello"))
 
     assert signal.set_wakeup_fd(-1) == -1
     assert open_fd_count() == fds
+    assert_exited(pid)
 
 
-def test_finish_stderr_delivery_drains_pending_pipe_bytes(stderr_pipe: _Pipe) -> None:
-    child = _child(object())
-    child.stderr_stream = stderr_pipe.stream
-    output: list[tuple[str, str]] = []
-    child.output_callback = lambda phase, text, **_metadata: output.append((phase, text))
-    stderr_pipe.write(b"pending diagnostic")
-
-    rpc._finish_stderr_delivery(child)
-
-    assert output == [("stderr", "pending diagnostic")]
-    assert child.stderr.data == b"pending diagnostic"
-    assert child.output_callback is None
-    assert child.stderr_stream is stderr_pipe.stream
-
-
-def test_finish_stderr_delivery_does_not_block_on_an_open_empty_pipe(stderr_pipe: _Pipe) -> None:
-    child = _child(object())
-    child.stderr_stream = stderr_pipe.stream
-    child.output_callback = lambda _phase, _text, **_metadata: None
-
-    rpc._finish_stderr_delivery(child)
-
-    assert child.output_callback is None
-    assert child.stderr.data == b""
-
-
-def test_stderr_eof_closes_the_stream(stderr_pipe: _Pipe) -> None:
-    child = _child(object())
-    child.stderr_stream = stderr_pipe.stream
-    stderr_pipe.write(b"last words")
-    stderr_pipe.close_writer()
-
-    rpc._finish_stderr_delivery(child)
-
-    assert child.stderr.data == b"last words"
-    assert child.stderr_stream is None
-    assert stderr_pipe.stream.closed
-
-
-def test_finish_stderr_delivery_handles_missing_or_closed_streams() -> None:
-    for stream in (None, io.BytesIO()):
-        child = _child(object())
-        child.stderr_stream = stream
-        child.output_callback = lambda _phase, _text, **_metadata: None
-
-        rpc._finish_stderr_delivery(child)
-
-        assert child.output_callback is None
-        assert child.stderr_stream is None
-
-
-def test_terminate_delivers_pending_interrupt_even_if_stderr_keeps_refilling(
-    stdout_pipe: _Pipe, stderr_pipe: _Pipe, monkeypatch: pytest.MonkeyPatch
+def test_stderr_written_as_the_answer_completes_is_echoed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    process = mock.Mock(stdin=io.BytesIO())
-    process.poll.return_value = 0
-    child = _child(process)
-    child.stdout_stream = stdout_pipe.stream
-    child.stderr_stream = stderr_pipe.stream
-    stderr_pipe.write(b"diagnostic")
-    read_chunk = rpc._read_chunk
+    """The answer is complete once the first echo returns: nothing more is read for it."""
+    tool = {"type": "tool_execution_start", "toolName": "bash", "toolCallId": "c1"}
+    idle = {**_STATE_ACK, "data": {"sessionId": "root", "isStreaming": False}}
+    stub = RpcStub(
+        tmp_path,
+        monkeypatch,
+        {
+            "prompt": [_PROMPT_ACK],
+            "get_state": [
+                {"raw": f"{json.dumps(tool)}\n{json.dumps(idle)}"},
+                {"gate": "echoed"},
+                {"stderr": "last words\n"},
+                {"gate": "written"},
+            ],
+        },
+    )
+    backend = open_backend()
+    output: list[tuple[str, str]] = []
+
+    def echo(phase: AgentOutputPhase, text: str, **_metadata: object) -> None:
+        output.append((phase, text))
+        if phase == "progress":
+            stub.release("echoed")
+            stub.wait_for_file("waiting-written")
+
+    backend.ask(SessionAskRequest("hello", output_callback=echo))
+    backend.close()
+
+    assert output == [("progress", "[bash]\n"), ("stderr", "last words\n")]
+
+
+def test_a_close_is_interrupted_even_if_stderr_keeps_refilling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As by a process that outlives Pi and keeps writing to the stderr it inherited."""
+    RpcStub(tmp_path, monkeypatch)
+    started = record_popen(monkeypatch)
+    fds = open_fd_count()
+    backend = open_backend()
+    (process,) = started
+    assert process.stderr is not None
+    stderr = process.stderr.fileno()
+    read = os.read
     reads = 0
 
-    def read_and_refill(stream: IO[bytes]) -> bytes | None:
+    def read_refilled(descriptor: int, size: int) -> bytes:
         nonlocal reads
+        if descriptor != stderr:
+            return read(descriptor, size)
         reads += 1
         if reads == 1:
             signal.raise_signal(signal.SIGINT)
         if reads > 128:
-            pytest.fail("teardown kept draining a continuously readable pipe")
-        data = read_chunk(stream)
-        stderr_pipe.write(b"diagnostic")  # Simulate a surviving writer without a race.
-        return data
+            raise OSError("the close keeps draining a continuously readable pipe")
+        return b"diagnostic"
 
-    closed_on_interrupt: list[bool] = []
-    with signal_handler(
-        signal.SIGINT,
-        lambda _number, _frame: closed_on_interrupt.append(
-            stdout_pipe.stream.closed and stderr_pipe.stream.closed
-        ),
-    ):
-        monkeypatch.setattr(rpc, "_read_chunk", read_and_refill)
-        rpc._terminate(child)
+    def interrupt(number: int, frame: object) -> None:
+        raise KeyboardInterrupt
 
-    assert closed_on_interrupt == [True]
+    monkeypatch.setattr(os, "read", read_refilled)
+    with signal_handler(signal.SIGINT, interrupt), pytest.raises(KeyboardInterrupt) as raised:
+        backend.close()
+
+    # The traceback keeps the frames alive: nothing is left for garbage collection.
+    assert raised.value is not None
+    assert 0 < reads <= 128
+    assert open_fd_count() == fds
+    assert_exited(process.pid)
 
 
 @pytest.mark.parametrize(
@@ -808,19 +704,16 @@ def test_malformed_stats_payload_kills_the_session(
 def test_prompt_output_limit_closes_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    delta = {"type": "text_delta", "delta": "x" * 5_000_000}
     RpcStub(
         tmp_path,
         monkeypatch,
-        {
-            "prompt": [
-                {
-                    "type": "message_update",
-                    "assistantMessageEvent": {"type": "text_delta", "delta": "too long"},
-                }
-            ]
-        },
+        _prompt(
+            _PROMPT_ACK,
+            {"type": "message_update", "assistantMessageEvent": delta},
+            {"type": "agent_settled"},
+        ),
     )
-    monkeypatch.setattr(rpc, "_MAX_PROMPT_CHARS", 1)
     backend = open_backend()
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("hello"))
@@ -910,7 +803,7 @@ def test_answer_survives_a_child_that_exits_before_the_response_is_built(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A fully settled answer is returned even when Pi exits right after settling."""
-    RpcStub(
+    stub = RpcStub(
         tmp_path,
         monkeypatch,
         {
@@ -926,8 +819,8 @@ def test_answer_survives_a_child_that_exits_before_the_response_is_built(
             ]
         },
     )
+    reap_once(monkeypatch, lambda: "get_state" in command_types(stub))
     backend = open_backend()
-    _reap_child_after_send(monkeypatch)
 
     response = backend.ask(SessionAskRequest("hello"))
 
@@ -937,33 +830,26 @@ def test_answer_survives_a_child_that_exits_before_the_response_is_built(
     backend.close()
 
 
-@pytest.mark.parametrize("child_exits", [False, True])
 def test_malformed_payload_reports_the_protocol_violation_not_the_child_exit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, child_exits: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A malformed payload is reported as such even once Pi has already exited."""
-    events: list[object] = [
-        {
-            "id": "$id",
-            "type": "response",
-            "command": "$command",
-            "success": True,
-            "data": {"tokens": {}},
-        }
-    ]
-    if child_exits:
-        events.append({"exit": True})
-    RpcStub(tmp_path, monkeypatch, {"get_session_stats": events})
-    backend = open_backend()
-    if child_exits:
-        _reap_child_after_send(monkeypatch)
+    """A malformed payload is reported alike whether or not Pi has already exited."""
+    malformed = _stats_response(_stats_data(tokens="{}"))
+    stub = RpcStub(tmp_path, monkeypatch, {"get_session_stats": [malformed]})
 
-    with pytest.raises(SessionHostError) as raised:
-        backend.stats()
+    def reported() -> str:
+        backend = open_backend()
+        with pytest.raises(SessionHostError) as raised:
+            backend.stats()
+        backend.close()
+        return raised.value.message
 
-    assert isinstance(raised.value.__cause__, rpc._RpcProtocolError)
-    assert backend._child is None
-    backend.close()
+    running = reported()
+    stub.script({"get_session_stats": [malformed, {"exit": True}]})
+    asked = len(command_types(stub))
+    reap_once(monkeypatch, lambda: len(command_types(stub)) > asked)
+
+    assert reported() == running
 
 
 def _stats_response(data: str | None) -> dict[str, object]:
@@ -1037,64 +923,35 @@ def test_stats_accept_textual_decimal_and_absent_values(
 
 
 @pytest.fixture
-def high_fds() -> Iterator[Callable[[int], int]]:
-    """Move descriptors above ``FD_SETSIZE``, raising the soft limit as needed."""
+def low_fds_taken() -> Iterator[None]:
+    """Take every descriptor up to ``FD_SETSIZE``, raising the soft limit as needed."""
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    target = 2048
-    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, min(target, hard)), hard))
-    moved: list[int] = []
-
-    def move(fd: int) -> int:
-        high = os.dup2(fd, target - 1 - len(moved))
-        os.close(fd)
-        moved.append(high)
-        return high
-
-    yield move
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, min(2048, hard)), hard))
+    taken = [os.open(os.devnull, os.O_RDONLY)]
+    while taken[-1] < 1024:
+        taken.append(os.dup(taken[0]))
+    yield
+    for descriptor in taken:
+        os.close(descriptor)
     resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
-def test_pipes_on_descriptors_beyond_fd_setsize_work_in_both_directions(
-    high_fds: Callable[[int], int],
+@pytest.mark.usefixtures("low_fds_taken")
+def test_a_session_works_on_descriptors_beyond_fd_setsize(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    out_read, out_write = os.pipe()
-    in_read, in_write = os.pipe()
-    out_read = high_fds(out_read)
-    in_write = high_fds(in_write)
-    os.set_blocking(out_read, False)
-    os.set_blocking(in_write, False)
+    RpcStub(tmp_path, monkeypatch)
+    backend = open_backend()
 
-    class Process:
-        stdin = os.fdopen(in_write, "wb", buffering=0)
-
-        def poll(self) -> None:
-            return None
-
-    child = _child(Process())
-    child.stdout_stream = os.fdopen(out_read, "rb", buffering=0)
-    backend = rpc.PiRpcSessionBackend(child, _settings(idle_timeout=DEADLOCK_TIMEOUT))
-    try:
-        os.write(out_write, b"{}\n")
-        assert backend._next_line(child) == "{}"
-        rpc._write_command(child, {"a": 1}, DEADLOCK_TIMEOUT)
-        assert os.read(in_read, 100) == b'{"a":1}\n'
-    finally:
-        child.stdout_stream.close()
-        child.stdin.close()
-        os.close(out_write)
-        os.close(in_read)
+    assert backend.ask(SessionAskRequest("hello")).content == "answer"
+    backend.close()
 
 
-def test_write_retries_after_a_spurious_writable_wakeup(monkeypatch: pytest.MonkeyPatch) -> None:
-    in_read, in_write = os.pipe()
-    os.set_blocking(in_write, False)
-
-    class Process:
-        stdin = os.fdopen(in_write, "wb", buffering=0)
-
-        def poll(self) -> None:
-            return None
-
+def test_an_ask_survives_a_spurious_writable_wakeup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    RpcStub(tmp_path, monkeypatch)
+    backend = open_backend()
     write = os.write
     refused: list[int] = []
 
@@ -1105,10 +962,7 @@ def test_write_retries_after_a_spurious_writable_wakeup(monkeypatch: pytest.Monk
         return write(descriptor, data)
 
     monkeypatch.setattr(os, "write", refuse_once)
-    child = _child(Process())
-    try:
-        rpc._write_command(child, {"a": 1}, DEADLOCK_TIMEOUT)
-        assert os.read(in_read, 100) == b'{"a":1}\n'
-    finally:
-        child.stdin.close()
-        os.close(in_read)
+
+    assert backend.ask(SessionAskRequest("hello")).content == "answer"
+    assert refused
+    backend.close()

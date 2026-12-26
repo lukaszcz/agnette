@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import select
-import signal
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -129,16 +128,3 @@ def _poll_proc_script(pid: int | str, check: str) -> str:
         "  sleep 0.02\n"
         "done\n"
     )
-
-
-def reap_child(pid: int) -> int:
-    """Reap child *pid* and return its wait status, killing it if it never ends."""
-    deadline = time.monotonic() + DEADLOCK_TIMEOUT
-    while True:
-        reaped, status = os.waitpid(pid, os.WNOHANG)
-        if reaped:
-            return status
-        if time.monotonic() >= deadline:
-            os.kill(pid, signal.SIGKILL)
-            return os.waitpid(pid, 0)[1]
-        time.sleep(0.02)

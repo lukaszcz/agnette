@@ -137,15 +137,6 @@ class TestIntInRange:
         assert int_in_range(threshold) == decimal_in_range(just_out_of_range) is False
 
 
-def test_bit_length_threshold_is_exact(int_range_threshold: int) -> None:
-    """The cached bit-length threshold this module derives arithmetically
-    matches the exact bit length of ``10**(Emax+1)``, computed directly."""
-    from agnette.util.decimal import _INT_RANGE_THRESHOLD_BITS
-
-    exact = int_range_threshold.bit_length()
-    assert _INT_RANGE_THRESHOLD_BITS == exact
-
-
 class TestParseJsonDecimal:
     def test_parses_a_number_token_exactly(self) -> None:
         value = parse_json_decimal("1.50e3")

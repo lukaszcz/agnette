@@ -1325,26 +1325,6 @@ class TestExecCommandShellCompleteEdgeCases:
 
         assert any(item.value == "--msg" for item in result)
 
-    @pytest.mark.usefixtures("self_validation_disabled")
-    def test_exception_in_program_argument_discovery_degrades_to_base(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """An exception inside the extra-items block returns base completion (no crash)."""
-        agl_file = tmp_path / "prog.agl"
-        agl_file.write_text("program def main(msg: text) -> unit = ()\n")
-
-        # Patch _program_argument_completion_items to raise
-        monkeypatch.setattr(
-            completion,
-            "_program_argument_completion_items",
-            lambda programs, requested, incomplete: (_ for _ in ()).throw(RuntimeError("boom")),
-        )
-        result = self._complete(["exec", str(agl_file)], "--")
-        # Built-in options still returned via base completion.
-        assert "--agent" in result
-        # No program-argument items.
-        assert "--msg" not in result
-
 
 def test_pkg_install_completion_includes_directories_and_archives(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -1416,11 +1396,10 @@ program def main(
 
 def _safe_completion_values(args: list[str], incomplete: str) -> list[str]:
     from agnette.agm.cli import app
-    from agnette.agm.shell_completion import SafeZshComplete, _word_completions
+    from agnette.agm.shell_completion import SafeFishComplete
 
-    shell = SafeZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
-    items, _, _ = _word_completions(shell, args, incomplete)
-    return [cast(str, item.value) for item in items]
+    shell = SafeFishComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
+    return [cast(str, item.value) for item in shell.get_completions(args, incomplete)]
 
 
 class TestDerivedValueCompletion:

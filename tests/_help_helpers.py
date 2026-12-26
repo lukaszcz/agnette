@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from unittest import mock
+
+from typer.main import get_command
 
 import agnette.agm.cli as cli
+import agnette.agm.commands.exec as exec_command
 from agnette.agm.cli_support.execution_options import EXECUTION_OPTION_SPECS
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
 
@@ -54,16 +58,26 @@ def print_exec_help(
     module_paths: list[str] | None = None,
     no_stdlib: bool = False,
 ) -> bool:
-    """Print the help *tokens* request, through the discovery ``agm exec`` shares."""
-    from agnette.agm.cli_support.program_discovery import ExecProgramDiscovery
+    """Run ``agm exec`` with *tokens* after its source; report whether it printed help instead.
 
-    discovery = ExecProgramDiscovery(
-        code=code,
-        requested_program=program,
-        module_paths=module_paths,
-        no_stdlib=no_stdlib,
-    )
-    return cli._exec_print_help(discovery, tokens=tokens, file=file, code=code, program=program)
+    A program that would run is not run.
+    """
+    options = [
+        *(("-c", code) if code is not None else ()),
+        *(("-p", program) if program is not None else ()),
+        *(argument for path in module_paths or () for argument in ("-I", path)),
+        *(("--no-stdlib",) if no_stdlib else ()),
+    ]
+    source = () if file is None else (file,)
+    with mock.patch.object(exec_command, "run") as run:
+        try:
+            get_command(cli.app).main(
+                ["exec", *options, *source, *tokens], prog_name="agm", standalone_mode=False
+            )
+        except SystemExit as exit_request:
+            if exit_request.code != 0:
+                raise
+    return not run.called
 
 
 #: The engine settings that also have a negative flag, rendered beside the positive one.
