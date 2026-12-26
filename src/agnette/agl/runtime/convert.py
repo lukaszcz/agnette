@@ -465,9 +465,20 @@ def _decode_dict(
         value = decode_value(
             value_schema, wire_value, defs, default_resolver=default_resolver, exact=exact
         )
-        if not result.insert(key, value):
+        if not _has_unread_slot(wire_key) and not result.insert(key, value):
             raise ValueError(f"duplicate dict key {json_excerpt(wire_key)}")
     return result
+
+
+def _has_unread_slot(obj: object) -> bool:
+    """Whether a shape-probe key still contains a parser's unread text."""
+    if isinstance(obj, SlotText):
+        return True
+    if isinstance(obj, list):
+        return any(_has_unread_slot(item) for item in obj)
+    if isinstance(obj, dict):
+        return any(_has_unread_slot(k) or _has_unread_slot(v) for k, v in obj.items())
+    return False
 
 
 def _stringified_scalar_kind(
