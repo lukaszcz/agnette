@@ -401,7 +401,9 @@ def _decode_data(
         )
 
     obj: object
-    with nullcontext() if reader is None else reader.planned() as cursor:
+    content = raw.value if isinstance(raw, OptionSome) else raw
+    needs_plan = isinstance(content, (str, list, dict))
+    with nullcontext() if reader is None or not needs_plan else reader.planned() as cursor:
         if isinstance(raw, OptionSome):
             inner = raw.value
             field_schema = option_some_field_schema(schema, defs)

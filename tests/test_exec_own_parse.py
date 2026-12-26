@@ -153,6 +153,24 @@ def test_a_parse_reads_a_duration_setting_as_its_seconds(run: Run) -> None:
 
 
 class TestConfigFiles:
+    def test_numeric_path_does_not_import_companion(
+        self,
+        run: Run,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, "[prog.main]\nfile = 42\n")
+        (tmp_path / "prog.py").write_text('raise ImportError("unexpected companion")\n')
+        source = (
+            "extern def unused(value: text) -> text\nprogram def main(file: path) = print(file)\n"
+        )
+        with pytest.raises(SystemExit):
+            run(source)
+        errors = capsys.readouterr().err
+        assert "file" in errors
+        assert "unexpected companion" not in errors
+
     def test_a_config_value_is_read_with_the_directory_of_its_file(
         self, run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -973,6 +991,7 @@ def test_nested_durations_are_read_from_config_and_command_line(
     [
         (
             "array[path]",
+
             'p = ["~/x", "data.txt", "missing"]',
             [],
             '["{home}/x", "{config}/data.txt", "{cwd}/missing"]',
