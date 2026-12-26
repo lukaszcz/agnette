@@ -87,6 +87,7 @@ def test_relinked_parameter_is_read_again_with_new_type(tmp_path: Path) -> None:
             'record R\n  x: text\n  y: text = "default"\ninstance Parse[R]\n'
             '  def parse(source, origin) = R(source, "new")\n'
         )
+        assert not session.eval_entry("case true of | true => 1").ok
         assert _value(session, "settings::wanted.y") == TextValue("new")
     finally:
         session.close()

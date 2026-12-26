@@ -331,7 +331,6 @@ class EntryPipeline:
             warnings: list[Diagnostic] = list(outcome.reported)
             if outcome.denied:
                 return self._ctx._fail(list(outcome.denied), warnings)
-            self._retain_module_artifacts(resolved_program, checked_program)
 
             downgrade = _hashability_downgrade(
                 self._ctx._type_env.type_table, entry_cm.type_env.type_table
@@ -469,7 +468,10 @@ class EntryPipeline:
         return self._resolve_program(graph)
 
     def _retain_module_artifacts(
-        self, resolved_program: "ResolvedProgram", checked_program: "CheckedProgram"
+        self,
+        resolved_program: "ResolvedProgram",
+        checked_program: "CheckedProgram",
+        module_ids: "frozenset[ModuleId] | None" = None,
     ) -> None:
         """Retain every non-entry module of this compilation for later entries.
 
@@ -478,7 +480,9 @@ class EntryPipeline:
         """
         closures = resolved_program.graph.dependency_closures()
         for module_id, checked in checked_program.modules.items():
-            if module_id == checked_program.entry_id:
+            if module_id == checked_program.entry_id or (
+                module_ids is not None and module_id not in module_ids
+            ):
                 continue
             self._ctx._retained_resolved_modules[module_id] = resolved_program.modules[module_id]
             self._ctx._retained_checked_modules[module_id] = checked
@@ -935,6 +939,7 @@ class EntryPipeline:
                 if module_id in new_modules
             )
             self._ctx._link_image.mark_linked(module_ids, sources)
+            self._retain_module_artifacts(resolved_program, checked_program, module_ids)
             for module_id in module_ids:
                 for key, seed in decoded_param_seeds_by_module.get(module_id, {}).items():
                     self._ctx._param_seed_values[key] = seed
