@@ -10,7 +10,9 @@ from agnette.util.decimal import AGL_DECIMAL_CONTEXT, decimal_in_range
 
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
 _DURATION = re.compile(rf"([0-9]+(?:\.[0-9]+)?)({'|'.join(_UNIT_SECONDS)})?")
+_SIGNED_SECONDS = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 _TOO_LONG = "duration is too long"
+_TOO_SHORT = "duration is too small"
 
 
 def format_timeout(seconds: float | decimal.Decimal) -> str:
@@ -51,9 +53,10 @@ class InvalidTimeoutError(ValueError):
 def read_duration(value: str) -> decimal.Decimal:
     """Read a duration as its number of seconds.
 
-    Supports plain numbers (treated as seconds) and durations with
-    suffixes: ``s`` (seconds), ``m`` (minutes), ``h`` (hours). Seconds are the number
-    exactly as written; minutes and hours are converted in AgL's decimal context.
+    Supports plain numbers (treated as seconds), which may have a sign and an exponent, and
+    unsigned numbers without an exponent with a suffix: ``s`` (seconds), ``m`` (minutes),
+    ``h`` (hours). Seconds are the number exactly as written; minutes and hours are converted
+    in AgL's decimal context.
 
     Examples::
 
@@ -66,23 +69,27 @@ def read_duration(value: str) -> decimal.Decimal:
         InvalidTimeoutError: *value* is not such text, or its seconds are outside the AgL
             decimal range.
     """
-    match = _DURATION.fullmatch(value.strip())
-    if match is None:
+    text = value.strip()
+    if (match := _DURATION.fullmatch(text)) is not None and match.group(2) not in (None, "s"):
+        try:
+            return AGL_DECIMAL_CONTEXT.multiply(
+                decimal.Decimal(match.group(1)), _UNIT_SECONDS[match.group(2)]
+            )
+        except decimal.Overflow as exc:
+            raise InvalidTimeoutError(value, _TOO_LONG) from exc
+    number = _SIGNED_SECONDS.fullmatch(text if match is None else match.group(1))
+    if number is None:
         raise InvalidTimeoutError(
             value,
             "expected a number of seconds, or a number with unit s, m or h, such as 30, 10m or 2h",
         )
-    amount = decimal.Decimal(match.group(1))
-    factor = _UNIT_SECONDS.get(match.group(2), 1)
-    if factor == 1:
-        if not decimal_in_range(amount):
-            problem = _TOO_LONG if amount > 1 else "duration is too small"
-            raise InvalidTimeoutError(value, problem)
-        return amount
     try:
-        return AGL_DECIMAL_CONTEXT.multiply(amount, factor)
-    except decimal.Overflow as exc:
-        raise InvalidTimeoutError(value, _TOO_LONG) from exc
+        seconds = decimal.Decimal(number.group())
+    except decimal.InvalidOperation as exc:  # The exponent is beyond any representable one.
+        raise InvalidTimeoutError(value, _TOO_SHORT if "e-" in text.lower() else _TOO_LONG) from exc
+    if not decimal_in_range(seconds):
+        raise InvalidTimeoutError(value, _TOO_LONG if seconds.adjusted() > 0 else _TOO_SHORT)
+    return seconds
 
 
 def duration_candidates(incomplete: str) -> list[str]:

@@ -170,9 +170,10 @@ anchor at the declaring module's directory or owning package root, so calling th
   against the schema. `ask`'s [`strict-json`](../agl/reference/agent-calls.md#strict-json)
   argument overrides either per call.
 - **`--timeout DURATION`** overrides the initial shell-command and agent idle timeouts, seeding
-  `std/config::timeout` with `Some(DURATION)`. `DURATION` is a positive number of seconds with
-  an optional `s`, `m`, or `h` suffix; zero is rejected. Completion offers the units after a
-  number. **`--no-timeout`** removes configured ones, seeding `None`.
+  `std/config::timeout` with `Some(DURATION)`. `DURATION` is a positive number of seconds, such
+  as `90` or `1e3`, or a number without an exponent and a unit `s`, `m`, or `h`; zero is rejected.
+  Completion offers the units after a number. **`--no-timeout`** removes configured ones,
+  seeding `None`.
 - **`--trace` / `--trace-file PATH` / `--no-trace`** are mutually exclusive. Tracing is **off by
   default** (on under `debug`).
     - `--trace` writes to an auto-timestamped path under `.agent-files/logs/`.
@@ -1307,7 +1308,7 @@ the test ends.
 | `--no-stdlib` | As for [`agm exec`](#modules-and-warnings), per file. |
 | `--warning NAME=LEVEL` | Set a warning's level over the default (repeatable); `[warnings]` does not apply. A `deny`-level warning is an error. |
 | `--jobs N` | Run `N` tests at a time (default: the CPU count). |
-| `--timeout DURATION` | Wall-clock limit per test: a positive number of seconds, or a number with unit `s`, `m` or `h`, such as `10m` (default: 60). A test exceeding it is terminated with the processes it started. |
+| `--timeout DURATION` | Wall-clock limit per test: a positive number of seconds, or a number with unit `s`, `m` or `h`, such as `10m` (default: 60), as for [`agm exec --timeout`](#options). A test exceeding it is terminated with the processes it started. |
 | `--fail-fast` | After the first failure, a file that does not compile included, start no more tests and terminate the running ones. |
 | `--show-output` | Show the output of passing tests; failing tests always show theirs. |
 | `--quiet` | Show progress as one character per test, and name only failures (see [the report](#report-and-exit-codes)). |

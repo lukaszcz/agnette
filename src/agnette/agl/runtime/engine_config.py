@@ -453,8 +453,8 @@ def decode_engine_raw(
 def _decode_duration_option(raw: object, decoder: "ParamDecoder") -> "Value":
     """Decode an ``Option[duration]`` setting's raw value through *decoder*.
 
-    Text is read as a duration (:func:`~agnette.core.parse.read_duration`), else as the
-    ``decimal`` the type counts. A duration no thread wait can take is rejected quoting the text.
+    Text is read as a duration (:func:`~agnette.core.parse.read_duration`). One no thread wait
+    can take is rejected quoting the text.
     """
     from agnette.agl.runtime.arguments import OptionSome
     from agnette.core.parse import InvalidTimeoutError, read_duration
@@ -463,12 +463,6 @@ def _decode_duration_option(raw: object, decoder: "ParamDecoder") -> "Value":
         return _decode_host_value(raw, decoder)
     try:
         value = _decode_host_value(OptionSome(read_duration(raw.value)), decoder)
-    except InvalidTimeoutError as error:
-        try:
-            value = _decode_host_value(raw, decoder)
-        except ValueError:
-            raise ValueError(_timeout_problem(error)) from error
-    try:
         timeout_seconds(value, text=raw.value)
     except InvalidTimeoutError as error:
         raise ValueError(_timeout_problem(error)) from error

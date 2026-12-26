@@ -37,12 +37,19 @@ class TestReadDuration:
             (" 30 ", "30"),
             ("0", "0"),
             ("0h", "0"),
+            ("-5", "-5"),
+            ("+5", "5"),
+            ("1e3", "1000"),
+            ("+1.5E+3", "1500"),
+            ("-2e-1", "-0.2"),
         ],
     )
     def test_seconds_are_exact(self, value: str, seconds: str) -> None:
         assert read_duration(value) == Decimal(seconds)
 
-    @pytest.mark.parametrize("value", ["soon", "", "-5", ".5", "1e3", "5M", "٣s"])
+    @pytest.mark.parametrize(
+        "value", ["soon", "", ".5", "5.", "1e", "+-5", "-5m", "+5s", "1e3s", "5M", "٣s"]
+    )
     def test_other_text_is_no_duration(self, value: str) -> None:
         with pytest.raises(ValueError, match="expected a number"):
             read_duration(value)
@@ -63,6 +70,16 @@ class TestReadDuration:
         with pytest.raises(ValueError, match="too long"):
             read_duration("9" * 1_000_001 + unit)
 
+    @pytest.mark.parametrize("value", ["1e1000001", "-1e1000001", "1e" + "9" * 30])
+    def test_an_exponent_out_of_range_is_a_failed_reading(self, value: str) -> None:
+        with pytest.raises(ValueError, match="too long"):
+            read_duration(value)
+
+    @pytest.mark.parametrize("value", ["1e-1000100", "-1e-1000100", "1e-" + "9" * 30])
+    def test_an_exponent_below_the_range_is_a_failed_reading(self, value: str) -> None:
+        with pytest.raises(ValueError, match="too small"):
+            read_duration(value)
+
     @pytest.mark.parametrize("unit", ["", "s"])
     def test_an_amount_below_the_decimal_range_is_a_failed_reading(self, unit: str) -> None:
         with pytest.raises(ValueError, match="too small"):
@@ -78,6 +95,7 @@ class TestParsePositiveTimeout:
         [
             ("0", "positive"),
             ("0h", "positive"),
+            ("-5", "positive"),
             ("99999999999999999999", "too long"),
             ("9" * 400, "too long"),
             ("9" * 1_000_001, "too long"),

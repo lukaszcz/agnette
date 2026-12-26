@@ -31,6 +31,8 @@ Run = Callable[..., str]
         ("0h", "0"),
         ("-5", "-5"),
         ("1e3", "1000"),
+        ("+5", "5"),
+        ("+1e3", "1000"),
     ],
 )
 def test_parse_reads_the_seconds_exactly(source: str, seconds: str) -> None:
