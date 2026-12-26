@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import fcntl
 import os
-import pty
 import runpy
 import signal
 import socket
@@ -247,21 +246,33 @@ def test_closing_the_terminal_keeps_the_exit_status(tmp_path: Path) -> None:
         "signal.signal(signal.SIGHUP, lambda *_: sys.exit(5))\n"
         f"print('ready', flush=True)\ntime.sleep({OUTLIVES_DEADLOCK})\n"
     )
+    # Opening a terminal makes it the controlling one of a session leader that has none.
+    launcher = (
+        "import os, sys\n"
+        "os.close(os.open(os.ttyname(0), os.O_RDWR))\n"
+        "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
+    )
+    relay = ["-m", "agnette.sandbox.pty", "--", sys.executable, "-c", program]
     errors = tmp_path / "errors"
-    pid, terminal = pty.fork()
-    if pid == 0:
-        os.dup2(os.open(errors, os.O_WRONLY | os.O_CREAT), 2)
-        python = sys.executable
-        os.execv(python, [python, "-m", "agnette.sandbox.pty", "--", python, "-c", program])
+    terminal, line = os.openpty()
+    with errors.open("wb") as error_output:
+        process = subprocess.Popen(
+            [sys.executable, "-c", launcher, *relay],
+            stdin=line,
+            stdout=line,
+            stderr=error_output,
+            start_new_session=True,
+        )
+    os.close(line)
     shown = b""
     while b"ready" not in shown:
         shown += os.read(terminal, 1024)
     os.close(terminal)
 
-    _, status = os.waitpid(pid, 0)
+    status = process.wait()
 
     assert errors.read_text() == ""
-    assert os.waitstatus_to_exitcode(status) == 5
+    assert status == 5
 
 
 def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
