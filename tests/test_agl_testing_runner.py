@@ -517,6 +517,27 @@ def test_an_awkward_exception_keeps_its_type_and_location(
     assert all(part in result["report"] for part in present)
 
 
+def test_signal_showing_exception_field_preserves_failure(tmp_path: Path) -> None:
+    files = {
+        "suite.agl": """extern def interrupt() -> text
+record Item
+  value: int
+instance Show[Item]
+  def show(self) = interrupt()
+exception Broken extends Exception
+  item: Item
+@test
+def t() -> unit = raise Broken(message = "original", item = Item(1))
+""",
+        "suite.py": "import os\nimport signal\ndef interrupt() -> str:\n"
+        "    os.kill(os.getpid(), signal.SIGTERM)\n    return 'unreachable'\n",
+    }
+    result = _run(tmp_path, files, "suite.agl")
+    kind, text = result["verdicts"]["t"]["failure"]
+    assert kind == "Reported"
+    assert "Broken" in text and "original" in text
+
+
 def test_an_unterminated_line_survives_a_kill(tmp_path: Path) -> None:
     files = {
         "suite.agl": "extern def die() -> unit\n\n@test\ndef t() -> unit = die()\n",

@@ -377,10 +377,8 @@ def _run_in_child(
         # The report names files as seen from the invocation directory, if it is still there.
         with suppress(OSError):
             os.chdir(origin)
-        report = _failure_report(result)
-        if result.error is not None:
-            result.error.end_if_terminated()
-        return report.encode(errors="replace")
+        # The report is the test's result even if rendering it received a signal.
+        return _failure_report(result).encode(errors="replace")
     except Exception:
         traceback.print_exc()
         raise
