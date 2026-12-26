@@ -70,11 +70,14 @@ def discover_program_artifacts_for_target(
     context: "ConfigContext | None" = None,
     resolved_target: "ExecTarget | None" = None,
     warning_policy: "WarningPolicy | None" = None,
+    roots: RootSet | None = None,
 ) -> ProgramDiscoveryArtifacts | None:
     """Discover an ``agm exec`` target and retain every reusable static artifact.
 
     *warning_policy* is the invocation's, shared with the run that may reuse the
     artifacts (``None``: the catalog defaults).
+
+    *roots*, when supplied, keeps advisory discovery on an invocation's selected roots.
 
     *resolved_target* is the same selector already classified by the caller.
     Resolving an installed reference selects the active packages, so a caller
@@ -126,13 +129,14 @@ def discover_program_artifacts_for_target(
                 inline_source = True
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
-        exec_roots = effective_exec_roots(
-            entry_path=entry_path,
-            module_paths=[] if module_paths is None else module_paths,
-            cwd=context.cwd,
-            home=context.home,
-            proj_dir=context.proj_dir,
-        )
+        if roots is None:
+            roots = effective_exec_roots(
+                entry_path=entry_path,
+                module_paths=[] if module_paths is None else module_paths,
+                cwd=context.cwd,
+                home=context.home,
+                proj_dir=context.proj_dir,
+            ).roots
         runtime = PipelineDriver(
             agent_dispatcher=lambda request: AgentResponse(content=""),
             get_sandbox_context=None,
@@ -140,14 +144,12 @@ def discover_program_artifacts_for_target(
             warning_policy=warning_policy,
         )
         parsed = runtime.parse_entry(source, entry_path=entry_path, inline_code=inline_source)
-        prepared = runtime.prepare_parsed_entry(
-            parsed, roots=exec_roots.roots, default_stdlib=not no_stdlib
-        )
+        prepared = runtime.prepare_parsed_entry(parsed, roots=roots, default_stdlib=not no_stdlib)
         discovery = runtime.discover_programs(prepared)
         return ProgramDiscoveryArtifacts(
             source=source,
             entry_path=entry_path,
-            roots=exec_roots.roots,
+            roots=roots,
             default_stdlib=not no_stdlib,
             parsed=parsed,
             prepared=prepared,

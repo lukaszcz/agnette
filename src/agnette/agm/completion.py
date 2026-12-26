@@ -28,6 +28,7 @@ from agnette.core.path import path_candidates
 
 if TYPE_CHECKING:
     from agnette.agl.ir.static_keys import HostParamKey
+    from agnette.agl.modules.roots import RootSet
     from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo, ProgramParamInfo
     from agnette.agm.cli_dispatch import RegisteredCommandResolution
     from agnette.agm.cli_support.program_discovery import (
@@ -679,8 +680,13 @@ def _program_value_completer(
 
     @_completes_quietly
     def complete(ctx: click.Context, args: list[str], incomplete: str) -> list[str]:
-        del ctx, args
-        return _value_candidates(param, incomplete, instances)
+        del args
+        roots = None
+        if param.name == "sandbox" and isinstance(ctx.command, ExecCommand):
+            discovery, tail = _exec_selection_inputs(ctx)
+            artifacts = discovery.cached_artifacts(tail.file)
+            roots = None if artifacts is None else artifacts.roots
+        return _value_candidates(param, incomplete, instances, roots)
 
     return complete
 
@@ -689,6 +695,7 @@ def _value_candidates(
     param: ProgramParamInfo | HostParamInfo,
     incomplete: str,
     instances: _InstanceCompleter | None,
+    roots: RootSet | None = None,
 ) -> list[str]:
     """Complete *incomplete* as a value of *param*.
 
@@ -723,6 +730,7 @@ def _value_candidates(
                 ),
                 module_paths=None,
                 no_stdlib=False,
+                roots=roots,
             )
             programs = () if artifacts is None else artifacts.discovery.programs
             candidates = programs[0].parameters[0].candidates if programs else ()

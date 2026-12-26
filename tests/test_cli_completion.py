@@ -1530,5 +1530,26 @@ class TestDerivedValueCompletion:
             program.write_text("program def main() -> unit = ()\n", encoding="utf-8")
             assert _completion_values([*command, str(program), "--sandbox"], "l") == ["local"]
 
+    def test_engine_sandbox_uses_entry_checkout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        library = tmp_path / "checkout"
+        shutil.copytree(Path(os.environ["AGM_STDLIB"]), library)
+        agent = library / "src" / "agent.agl"
+        agent.write_text(
+            agent.read_text(encoding="utf-8").replace('@name("native", "auto")', '@name("local")'),
+            encoding="utf-8",
+        )
+        program = library / "src" / "example.agl"
+        program.write_text("program def main() -> unit = ()\n", encoding="utf-8")
+        monkeypatch.delenv("AGM_STDLIB")
+        monkeypatch.chdir(tmp_path)
+
+        assert _completion_values(["exec", str(program), "--sandbox"], "") == [
+            "none",
+            "local",
+            "Sandbox",
+        ]
+
     def test_an_engine_setting_beside_a_program(self, program: str) -> None:
         assert _completion_values(["exec", program, "--sandbox"], "n") == ["none", "native"]
