@@ -31,10 +31,7 @@ program def main() -> unit =
   print(timed.label())
   print(labelled(twice))
   print(exact.label())
-  let unit: Metres = 3
-  let two: Two[Tagged[Tagged[int, Metres], Seconds], Metres] = Two(first = timed, second = unit)
+  # The outer run fails: bool and text have no common type for G.
+  let two: Two[Tagged[Tagged[int, text], bool], text] = Two(first = 4, second = "x")
   print(two.label())
   print(labelled(two))
-  # The outer run also fits the first argument, but not the second.
-  let other: Two[Tagged[Tagged[int, text], bool], text] = Two(first = 4, second = "x")
-  print(other.label())

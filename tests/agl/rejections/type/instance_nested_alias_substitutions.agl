@@ -1,0 +1,20 @@
+# The two runs preserve different aliases, so neither substitution wins.
+type Tagged[T, G] = T
+type Metres = int
+type Seconds = int
+
+record Two[X, Y]
+  first: X
+  second: Y
+
+trait Label[A]
+  def label(self) -> text
+
+instance[T, G] Label[Two[Tagged[T, G], G]]
+  def label(self) = "two"
+
+program def main() -> unit =
+  let first: Tagged[Tagged[int, Metres], Seconds] = 1
+  let second: Metres = 2
+  let two = Two(first = first, second = second)
+  print(two.label())

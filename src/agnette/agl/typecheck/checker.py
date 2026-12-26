@@ -441,6 +441,24 @@ def _declaration_names(declarations: Iterable[MethodDef | InstanceDef], reader: 
     return ", ".join(f"'{_declaration_name(declaration, reader)}'" for declaration in declarations)
 
 
+def _instance_match_names(unsolved: Unsolved, reader: Reader) -> str:
+    """List the matching instances, showing competing substitutions of the same head."""
+    matches: dict[InstanceDef, list[dict[str, Type]]] = {}
+    for instance, bindings in unsolved.instance_matches:
+        matches.setdefault(instance, []).append(bindings)
+    names = []
+    for instance, choices in matches.items():
+        name = f"'{_declaration_name(instance, reader)}'"
+        if len(choices) > 1:
+            substitutions = [
+                ", ".join(f"{param} = {choice[param]!r}" for param in instance.type_params)
+                for choice in choices
+            ]
+            name += " with " + " or ".join(f"[{choice}]" for choice in substitutions)
+        names.append(name)
+    return ", ".join(names)
+
+
 def _owning_trait(method: MethodDef) -> DeclId:
     """The identity of the trait whose method *method* is."""
     assert method.trait_owner is not None
@@ -735,12 +753,15 @@ def _goal_failure_message(
     also = f"; {repair}" if repair else ""
     if failure is GoalFailure.AMBIGUOUS:
         constraints = ", ".join(f"'{trait!r}'" for trait in unsolved.constraints)
-        if unsolved.candidates:
-            names = _declaration_names(unsolved.candidates, reader)
-            matching = f"instances match: {names}"
+        if unsolved.instance_matches:
+            names = _instance_match_names(unsolved, reader)
             if constraints:
                 matching = f"instances and constraints match: {names}, {constraints}"
-            return f"{needs}, which is ambiguous: several {matching}{also}."
+            elif len(unsolved.candidates) == 1:
+                matching = f"one instance matches with competing substitutions: {names}"
+            else:
+                matching = f"several instances match: {names}"
+            return f"{needs}, which is ambiguous: {matching}{also}."
         if len(set(unsolved.constraints)) > 1:
             return f"{needs}, which is ambiguous: several constraints match: {constraints}."
         return f"{needs}, which the givens provide along several supertrait paths{also}."

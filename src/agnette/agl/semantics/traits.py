@@ -530,21 +530,29 @@ class Solved:
     derived: tuple[tuple[TraitType, Solved], ...] = ()
 
 
+type _InstanceMatch = tuple[InstanceDef, dict[str, Type]]
+
+
 @dataclass(frozen=True, slots=True)
 class Unsolved:
     """Why a goal has no solution.
 
     ``goal`` is the goal that failed: a context goal of an instance, when that is what
     failed, then ``via`` is the chain of instances from the original goal down to it.
-    ``candidates`` are the instances and ``constraints`` the givens' applications that
-    matched, when they are what is ambiguous.
+    ``instance_matches`` and ``constraints`` are the competing instances with their bindings
+    and givens' applications, respectively, when the goal is ambiguous.
     """
 
     failure: GoalFailure
     goal: TraitType
-    candidates: tuple[InstanceDef, ...] = ()
+    instance_matches: tuple[_InstanceMatch, ...] = ()
     constraints: tuple[TraitType, ...] = ()
     via: tuple[InstanceDef, ...] = ()
+
+    @property
+    def candidates(self) -> tuple[InstanceDef, ...]:
+        """The distinct instance declarations among the matches."""
+        return tuple(dict.fromkeys(instance for instance, _ in self.instance_matches))
 
 
 #: What a derived goal resolves to.
@@ -795,7 +803,7 @@ def _derived_solution(
     return Solved(None, derived=tuple(parts)) if parts else DERIVED
 
 
-type _Candidate = tuple[tuple[Type, ...], Given | tuple[InstanceDef, dict[str, Type]]]
+type _Candidate = tuple[tuple[Type, ...], Given | _InstanceMatch]
 
 
 def _least_expanded(candidates: Sequence[_Candidate]) -> list[_Candidate]:
@@ -811,7 +819,7 @@ def _least_expanded(candidates: Sequence[_Candidate]) -> list[_Candidate]:
 
 def _best_candidate(
     goal: TraitType, table: TypeTable, givens: Givens, within: Container[ModuleId] | None
-) -> Solved | Unsolved | tuple[InstanceDef, dict[str, Type]] | None:
+) -> Solved | Unsolved | _InstanceMatch | None:
     """Pick the given or instance needing the least expansion of *goal*; ``None`` if none does.
 
     A given solves the goal outright; an instance comes with the head's bindings.
@@ -841,7 +849,7 @@ def _best_candidate(
     return Unsolved(
         GoalFailure.AMBIGUOUS,
         goal,
-        candidates=tuple(instance for instance, _ in instances),
+        instance_matches=tuple(instances),
         constraints=tuple(given.trait for given in provided),
     )
 

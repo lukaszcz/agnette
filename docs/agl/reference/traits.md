@@ -409,7 +409,8 @@ The first two calls use the `Count` instance; `total + 1` is an `int`, so the th
   common type of its arguments.
 - Two matches neither of which expands at least as little as the other in every position are
   ambiguous: with instances for `Display[Pair[Count, int]]` and `Display[Pair[int, Count]]`,
-  a goal for `Pair[Count, Count]` is an error.
+  a goal for `Pair[Count, Count]` is an error. This also applies when two substitutions
+  of one instance's parameters match different runs of a nested alias.
 - Givens compete with instances in the same way, and win when both need the same expansion.
   Givens of `Eq`, `Hashable` and `Decodable` ignore aliases.
 - [Trait types](#trait-types) are exact: `Display[Count]` and `Display[int]` are different
