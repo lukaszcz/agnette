@@ -360,6 +360,48 @@ def test_message_end_output_replaces_streaming_deltas(
     backend.close()
 
 
+@pytest.mark.parametrize("stop_reason", ["aborted", "error"])
+def test_failed_turn_is_superseded_by_a_later_successful_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop_reason: str
+) -> None:
+    failed = {"role": "assistant", "content": [], "stopReason": stop_reason}
+    RpcStub(
+        tmp_path,
+        monkeypatch,
+        _prompt(
+            _PROMPT_ACK,
+            {"type": "message_end", "message": failed},
+            {"type": "agent_end", "messages": [failed]},
+            {"type": "message_end", "message": {"role": "user", "content": []}},
+            _assistant_end(stopReason="stop", content=[{"type": "text", "text": "resumed"}]),
+            {"type": "agent_settled"},
+        ),
+    )
+    backend = open_backend()
+    assert backend.ask(SessionAskRequest("hello")).content == "resumed"
+    backend.close()
+
+
+def test_user_message_does_not_supersede_a_failed_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    RpcStub(
+        tmp_path,
+        monkeypatch,
+        _prompt(
+            _PROMPT_ACK,
+            _assistant_end(stopReason="aborted", content=[]),
+            {"type": "message_end", "message": {"role": "user", "content": []}},
+            {"type": "agent_settled"},
+        ),
+    )
+    backend = open_backend()
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(SessionAskRequest("hello"))
+    assert raised.value.cause == "nonzero_exit"
+    backend.close()
+
+
 def test_retrying_terminal_error_is_cleared_by_eventual_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

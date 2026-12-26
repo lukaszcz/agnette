@@ -518,6 +518,9 @@ class PiRpcSessionBackend(SandboxFixture):
                         )
                     if failure is not None:
                         terminal_error = failure
+                    elif authoritative_text is not None:
+                        # A completed assistant message means Pi recovered from the failure.
+                        terminal_error = None
                 settled = settled or event_type == "agent_settled"
         _finish_stderr_delivery(child)
         if terminal_error is not None:
