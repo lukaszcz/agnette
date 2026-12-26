@@ -1335,16 +1335,20 @@ enum whose members are written inline own nothing that follows them."
   "Return the `agl--header-code' of the statement at START if it opens a header.
 
 Nil otherwise, without reading the lines of a statement that is none."
-  (when (save-excursion
-          (goto-char start)
-          (string-match-p agl--block-header-re (agl--line-code)))
-    ;; Once the body starts inline, later continuation lines cannot open a suite.
-    (let ((first (save-excursion
-                   (goto-char start)
-                   (agl--header-code start))))
-      (if (string-match-p "=[ \t]*[^ \t]" first)
-          first
-        (agl--header-code start)))))
+  (or (cdr (agl--cache-get 'inline-header start))
+      (when (save-excursion
+              (goto-char start)
+              (string-match-p agl--block-header-re (agl--line-code)))
+        (let* ((first (save-excursion
+                        (goto-char start)
+                        (agl--header-code start)))
+               (code (if (string-match-p "=[ \t]*[^ \t]" first)
+                         first
+                       (agl--header-code start))))
+          ;; Once the body starts inline, later lines cannot open a suite.
+          (when (string-match-p "=[ \t]*[^ \t]" code)
+            (agl--cache-put 'inline-header start code))
+          code))))
 
 (defun agl--introducer-line-p ()
   "Return non-nil if the current line\='s code ends with a suite introducer."
