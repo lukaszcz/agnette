@@ -402,7 +402,7 @@ def _decode_data(
 
     obj: object
     content = raw.value if isinstance(raw, OptionSome) else raw
-    needs_plan = isinstance(content, (str, list, dict))
+    needs_plan = _contains_host_text(content)
     with nullcontext() if reader is None or not needs_plan else reader.planned() as cursor:
         if isinstance(raw, OptionSome):
             inner = raw.value
@@ -451,6 +451,17 @@ def _decode_data(
                 )
             record_accepted(decoder.json_schema, wire)
         return decode_value(schema, obj, defs, default_resolver=default_resolver)
+
+
+def _contains_host_text(value: object) -> bool:
+    """Whether native data contains text, including table keys."""
+    if isinstance(value, str):
+        return True
+    if isinstance(value, list):
+        return any(_contains_host_text(item) for item in value)
+    if isinstance(value, dict):
+        return bool(value)
+    return False
 
 
 def program_signature(

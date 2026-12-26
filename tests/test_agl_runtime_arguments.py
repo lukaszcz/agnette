@@ -194,8 +194,17 @@ def test_native_validation_failure_reaches_reading_host() -> None:
 
     reader = TextReader(read=lambda *_: JsonValue(None), planned=planned, wraps=False)
     with pytest.raises(ValueError):
-        decode_param_value(_decoder(ArrayType(IntType())), [True], reader=reader)
+        decode_param_value(_decoder(ArrayType(IntType())), [True, "bad"], reader=reader)
     assert failed
+
+
+def test_native_data_without_text_does_not_open_reading_host() -> None:
+    def planned() -> NoReturn:
+        raise AssertionError("reading host opened")
+
+    reader = TextReader(read=lambda *_: JsonValue(None), planned=planned, wraps=False)
+    with pytest.raises(ValueError):
+        decode_param_value(_decoder(ArrayType(IntType())), [False], reader=reader)
 
 
 def test_optional_envelope_rejects_non_string_tag() -> None:
