@@ -142,9 +142,12 @@ def test_ref_completion_preserves_hash_named_tag(tmp_path: Path) -> None:
     candidates = complete_branch(repo, _REF)
     assert f"refs/tags/{first}" in candidates
     assert first not in candidates
-    assert subprocess.check_output(
-        ["git", "rev-parse", f"refs/tags/{first}^{{commit}}"], cwd=repo, text=True
-    ).strip() != first
+    assert (
+        subprocess.check_output(
+            ["git", "rev-parse", f"refs/tags/{first}^{{commit}}"], cwd=repo, text=True
+        ).strip()
+        != first
+    )
 
 
 @pytest.mark.skipif(os.name == "nt", reason="non-UTF-8 ref names require POSIX byte arguments")
