@@ -173,6 +173,9 @@ def _word_completions(
     words = significant(words)
     stopped_host_options: set[str] = set()
     if isinstance(ctx.command, ExecCommand):
+        # Separators preceding the command belong to its parent, not exec.
+        command_index = words.index(ctx.info_name) if ctx.info_name in words else 0
+        words = words[command_index + 1 :]
         tail, _ = _exec_program_command(ctx)
         # The separator that selects FILE is not forwarded to the program.
         if words.count("--") > significant(list(tail.tokens)).count("--"):
@@ -368,7 +371,7 @@ class SafeBashComplete(BashComplete):
         values = [item.value for item in items if item.value.startswith(kept)]
         current = words[cword]
         typed = incomplete[len(kept) :]
-        suffix = current[len(typed) :] if typed and current.startswith(typed) else ""
+        suffix = current[len(typed) :] if _prefix and typed and current.startswith(typed) else ""
         matching = [value for value in values if suffix and value.endswith(suffix)]
         if matching:
             values = [value[: -len(suffix)] for value in matching]

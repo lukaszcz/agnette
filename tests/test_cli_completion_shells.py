@@ -270,6 +270,10 @@ def test_hostile_candidates_and_help_of_a_program_are_only_text(
             "agm  exec p.agl --trace-file 'é:'  --mode alp",
         ),
         ("agm exec --warning=tab-indentation=al", "agm exec --warning=tab-indentation=allow "),
+        (
+            "agm -- exec p.agl --warning=tab-indentation=al",
+            "agm -- exec p.agl --warning=tab-indentation=allow ",
+        ),
         ("agm exec p.agl --out=su", "agm exec p.agl --out=subdir/"),
         ("agm exec p.agl --out=~/ho", "agm exec p.agl --out=~/homedir/"),
         ("agm exec p.agl --out su", "agm exec p.agl --out subdir/ "),
