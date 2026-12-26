@@ -1,13 +1,11 @@
 """Case-label discovery isolates untrusted reports."""
 
-import json
 import os
 import pickle
 import shutil
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import BinaryIO
@@ -190,48 +188,34 @@ def test_label_progress_renews_expired_deadline(monkeypatch: pytest.MonkeyPatch)
 
 
 @pytest.mark.parametrize("failed_setup", [False, True])
-def test_complete_label_report_does_not_wait_for_child_exit(
-    monkeypatch: pytest.MonkeyPatch, failed_setup: bool
-) -> None:
-    report = json.dumps([asdict(Diagnostic("bad"))]) + "\n" if failed_setup else '[]\n"label"\n'
-    clock = 0.0
+def test_label_setup_cleanup_finishes(tmp_path: Path, failed_setup: bool) -> None:
+    run_callable(_label_setup_cleanup_finishes, tmp_path, {"failed_setup": failed_setup})
 
-    class Host:
-        def __init__(self, *, grace: float) -> None:
-            self.report = Path()
 
-        def register(self, participant: object) -> None:
-            pass
-
-        def fork(self, child: object, args: object) -> object:
-            from functools import partial
-
-            assert isinstance(child, partial)
-            self.report = child.args[-1]
-            return SimpleNamespace(id=1)
-
-        def settle_any(self, ids: object, deadline: float) -> None:
-            nonlocal clock
-            clock = deadline
-            self.report.write_text(report)
-
-        def terminate(self, id: int) -> None:
-            pass
-
-        def end(self, disposition: object) -> None:
-            pass
-
-    monkeypatch.setattr(isolation, "ProcessHost", Host)
-    monkeypatch.setattr(isolation.time, "monotonic", lambda: clock)
+def _label_setup_cleanup_finishes(tmp_path: Path, failed_setup: bool) -> None:
+    release = tmp_path / "release"
+    cleaned = tmp_path / "cleaned"
 
     @contextmanager
     def open_show() -> Iterator[tuple[Sequence[Diagnostic], Callable[[int], str]]]:
-        yield [], str
+        try:
+            yield [Diagnostic("bad")] if failed_setup else [], lambda index: "label"
+        finally:
+            while not release.exists():
+                time.sleep(0.01)
+            cleaned.touch()
 
-    texts, diagnostics = show_isolated(open_show, 1, 1)
-    expected = ((None,), True) if failed_setup else (("label",), False)
-    assert (texts, bool(diagnostics)) == expected
-    assert clock < 1
+    read_records = isolation._RecordReader.read
+
+    def release_cleanup(reader: isolation._RecordReader, records: BinaryIO) -> None:
+        read_records(reader, records)
+        if reader.diagnostics and failed_setup or reader.shown:
+            release.touch()
+
+    with patch.object(isolation._RecordReader, "read", release_cleanup):
+        texts, diagnostics = show_isolated(open_show, 1, 1)
+    assert (texts, bool(diagnostics)) == (((None,), True) if failed_setup else (("label",), False))
+    assert cleaned.exists()
 
 
 def test_label_setup_uses_invocation_directory(tmp_path: Path) -> None:
