@@ -220,6 +220,11 @@ rather than its body.")
 A `builtin def' is implemented by the host and an `extern def' by its
 Python companion, so no block follows either.")
 
+(defconst agl--marker-builtin-trait-re
+  (concat "\\`[ \t]*builtin[ \t\n]+trait[ \t\n]+"
+          (regexp-opt '("Eq" "Hashable" "Decodable")) "[ \t\n]*\\[")
+  "Regexp matching builtin traits with no members.")
+
 (defconst agl--type-declaration-re
   (concat "\\`[ \t]*\\(?:builtin[ \t]+\\)?"
           (regexp-opt '("record" "enum" "exception")) "[ \t]")
@@ -1328,6 +1333,7 @@ enum whose members are written inline own nothing that follows them."
        (not (string-match-p "\\`\\(?:for\\|while\\)\\_>.*\\_<do\\_>.+\\_<done\\_>[ \t]*\\'" code))
        (not (string-match-p agl--modifier-only-re code))
        (not (string-match-p agl--body-less-declaration-re code))
+       (not (string-match-p agl--marker-builtin-trait-re code))
        (or (not (string-match-p agl--type-declaration-re code))
            (string-match-p agl--type-header-re code))))
 

@@ -927,6 +927,15 @@ level under a deeper body."
   (let ((trait "builtin trait Show[A]\n  def show(self) -> text\n  def pad(self) -> text\n"))
     (should (equal (agl-ind--reindented trait) trait))))
 
+(ert-deftest agl-ind-marker-builtin-traits-own-no-member-block ()
+  (dolist (header '("builtin trait Eq[A]" "builtin trait Hashable[A] extends Eq[A]"
+                    "builtin trait Decodable[A]"))
+    (let ((text (concat header "\ndef f() -> int = 1\n")))
+      (should (= (agl-ind--indent-of text 2) 0))
+      (should (equal (agl-ind--reindented text) text))))
+  (let ((text "scope S\n  builtin trait Eq[A]\n  def f() -> int = 1\nend S\n"))
+    (should (equal (agl-ind--reindented text) text))))
+
 (ert-deftest agl-ind-instance-value-owns-no-block ()
   (should (= (agl-ind--indent-of "instance def s: Show[int] = x\nlet y = 1\n" 2) 0))
   (should (= (agl-ind--indent-of "instance def s: Show[int] =\nx\n" 2) 2)))
