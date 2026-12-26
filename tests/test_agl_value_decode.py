@@ -36,6 +36,7 @@ from agnette.agl.value_syntax.reader import read_value
 from tests._agl_helpers import build_decode_schema, record_type, type_table_for
 from tests.agl.module_graph import resolve_and_check_repl_entry
 
+
 def test_native_text_dict_keys_use_their_parsed_wire_value() -> None:
     schema, defs = _dict_plan("text")
     slot = create_autospec(Slot, instance=True)
