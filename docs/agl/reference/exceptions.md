@@ -635,8 +635,9 @@ is not the target or a descendant of it. A
 [cast of generic types](generics.md#casts-of-generic-types) also raises it where
 the cast written with the actual types is a static error. `raw` is then the
 source text for a `text` source, and otherwise the value as shown. `source-type` and `target-type` name a
-type written through an [alias](types.md#type-aliases) by the alias. `as?` never
-raises: it yields `None` where `as` would raise. A cast from `text`
+type written through an [alias](types.md#type-aliases) by the alias. `as?`
+yields `None` for conversion failures, but a refused effect from custom `Show`
+or `Parse` propagates. A cast from `text`
 [parses](types.md#casting-text) the text: the message gives the reason of each
 reading tried and `raw` is the text. The derived reading rejects a lone
 surrogate escape; `s as json` and a type's own `parse` may accept such text.

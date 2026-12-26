@@ -1184,9 +1184,9 @@ for syntax and precedence):
 
 - **`EXPR as T`** — converts the value to type `T`, raising `CastError`
   ([Exceptions](exceptions.md)) when a fallible conversion fails.
-- **`EXPR as? T`** — the same conversion without raising: `Some(value)` on
-  success, `None` on failure, including where `as` would raise
-  `CyclicValueError` or `ArithmeticError`.
+- **`EXPR as? T`** — `Some(value)` on success, `None` on conversion failure,
+  including where `as` would raise `CyclicValueError` or `ArithmeticError`.
+  A refused effect from custom `Show` or `Parse` still propagates.
 
 Among enum members, enums, and exceptions, casts are **identity casts**,
 never parsing conversions: the result is the same value, and a fallible one
