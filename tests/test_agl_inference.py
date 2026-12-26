@@ -50,6 +50,55 @@ def _origin(
     return engine.origin(_span(line), role=role, subject=subject, type_param=type_param)
 
 
+def test_variance_shared_declarations_are_not_repeatedly_traversed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table = TypeTable()
+    parameter = TypeVarType("T")
+    previous: Type = FunctionType((parameter,), IntType())
+    for index in range(18):
+        typedef = TypeDef(
+            kind="record",
+            name=f"R{index}",
+            module_id=ModuleId.from_path("variance"),
+            type_params=("T",),
+            fields=(("left", previous), ("right", previous)),
+            decl_node_id=index + 1,
+        )
+        table.register(typedef)
+        previous = typedef.handle((parameter,))
+    calls = 0
+    original = table.typedef_of
+
+    def counted(decl_id: int) -> TypeDef:
+        nonlocal calls
+        calls += 1
+        return original(decl_id)
+
+    monkeypatch.setattr(table, "typedef_of", counted)
+    assert InferenceEngine(table).contravariant(previous, 0)
+    assert calls < 200
+
+
+def test_variance_recursive_polarities_reach_fixed_point() -> None:
+    table = TypeTable()
+    parameter = TypeVarType("T")
+    recursive = RecordType("Loop", (parameter,), decl_id=1)
+    table.register(
+        TypeDef(
+            kind="record",
+            name="Loop",
+            module_id=recursive.module_id,
+            type_params=("T",),
+            fields=(("value", parameter), ("next", FunctionType((recursive,), IntType()))),
+            decl_node_id=1,
+        )
+    )
+    engine = InferenceEngine(table)
+    assert engine.takes(recursive, 0)
+    assert not engine.contravariant(recursive, 0)
+
+
 class TestInstantiation:
     def test_fresh_identity_and_ordered_independent_instantiations(self) -> None:
         engine = InferenceEngine()
