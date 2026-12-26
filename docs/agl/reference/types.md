@@ -1081,22 +1081,15 @@ An alias of an enum owns the enum's members too. With
 
 ### Builtin aliases
 
-There are two builtin aliases, which the standard library declares and the
-prelude forwards:
-
-| Declaration | Module | Meaning |
-|---|---|---|
-| `builtin type path = text` | `std/path` | A filesystem location. |
-| `builtin type duration = decimal` | `std/time` | A length of time in seconds. |
+The standard library declares two builtin aliases, which the prelude forwards:
+[`path`](../../../packages/stdlib/src/path.agl) for filesystem locations, an alias of
+`text`, and [`duration`](../../../packages/stdlib/src/time.agl) for lengths of time in
+seconds, an alias of `decimal`. See their declarations for library instances.
 
 Each is an ordinary alias of its target: it
 [converts](#conversion-between-aliases) to and from it, also as a type argument
 (`Box[path]` and `Box[text]`), and is a sibling of every other alias of it, such
 as your own `type Span = decimal` for `duration`.
-`std/time` declares `Parse[duration]`, so reading a `duration` from text also
-takes a number with unit `s`, `m` or `h`, such as `30s`. Both aliases have their own
-[`Complete`](traits.md#complete) instances
-([standard candidates](host-environment.md#completion)).
 
 - **Declaration.** Where no declaration of one is visible, as under
   `--no-stdlib`, its name still denotes its target, while a visible declaration
@@ -1109,18 +1102,9 @@ takes a number with unit `s`, `m` or `h`, such as `30s`. Both aliases have their
 
 #### Reading paths
 
-`std/path` gives `path` an instance of [`Parse`](traits.md#parse), whose
-reading depends on the [origin](traits.md#parse) of the text:
-
-| Origin | A path is the text |
-|---|---|
-| `Config(dir)` | with a leading `~` or `~user` expanded; a relative path resolves against `dir`, else, when it does not exist there, against the current directory |
-| `Argument`, `Environment` | with a leading `~` or `~user` expanded |
-| `Program` (the default, as in casts) | as written |
-
-A blank text is itself from every origin. An engine path setting such as
-`trace-file` is read the same way, also under `--no-stdlib`, where a `path`
-parameter is plain text.
+The library's [`path` declaration](../../../packages/stdlib/src/path.agl) describes its
+origin-sensitive reading rules. Engine path settings such as `trace-file` use those rules
+even under `--no-stdlib`, where a `path` parameter is plain text.
 
 ## Declaration validity
 
