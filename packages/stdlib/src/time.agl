@@ -8,9 +8,9 @@ type time = decimal
 @doc("""
   A length of time in seconds, shown as that number.
 
-  `parse` reads an unsigned number with optional unit `s`, `m` or `h`, such as `30`, `30s`,
-  `10m` or `1.5h`. The number has digits before and after any decimal point; signs and
-  exponents are not accepted.
+  `parse` reads a decimal number of seconds, including signs and exponents, or an unsigned
+  number followed by `s`, `m` or `h`, such as `30s`, `10m` or `1.5h`. Unit-suffixed numbers
+  require digits before and after any decimal point and do not accept signs or exponents.
 """)
 builtin type duration = decimal
 
