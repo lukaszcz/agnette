@@ -225,6 +225,15 @@ def _convert_dict(
     cursor: PlanCursor | None,
 ) -> object:
     """Convert a dict *node* into the JSON wire shape *key_form* names."""
+    # Reject repeated quoted keys before marking them, without conflating them
+    # with non-text keys that happen to stringify to the same spelling.
+    seen_text: set[str] = set()
+    for entry in node.entries:
+        if isinstance(entry.key, TextNode):
+            text = entry.key.value
+            if text in seen_text:
+                raise ValueDecodeError(f"duplicate dict key {text!r}", entry.start)
+            seen_text.add(text)
     keys, values = cursor and cursor.key(), cursor and cursor.value()
     return _dict_wire(
         key_form,

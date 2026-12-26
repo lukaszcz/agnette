@@ -1,4 +1,4 @@
-"""Value-syntax dictionary keys resolve before duplicate checks."""
+"""Quoted and unquoted value-syntax dictionary keys can read differently."""
 
 from unittest.mock import create_autospec
 
@@ -23,9 +23,4 @@ def test_quoted_and_numeric_keys_remain_distinct_after_parsing() -> None:
     assert host_param_text_to_json('{"1":10, 1:20}', schema, cursor=root) == {
         "2": 10,
         "1": 20,
-    }
-    slot.read.side_effect = [ReadValue(IntValue(2), 2), ReadValue(IntValue(3), 3)]
-    assert host_param_text_to_json('{"1":10, "1":20}', schema, cursor=root) == {
-        "2": 10,
-        "3": 20,
     }

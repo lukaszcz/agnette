@@ -349,8 +349,8 @@ command the way a host `Agent` input does.
   ([Agent calls](agent-calls.md#derived-json-schema)) excludes it from
   `"required"`.
 - **Dicts.** A bare name is always a constructor, so a text key is quoted
-  (`{"cpu": 2}`). A key equal to an earlier one, after reading against the key
-  type, is an error.
+  (`{"cpu": 2}`). Repeated quoted keys are rejected before custom reading.
+  Keys that are equal after reading against the key type are also rejected.
 - **`json` slots.** `null` and a heterogeneous array or dict are legal only in
   a `json`-typed slot, read as plain data with text dict keys and no
   constructor calls, since a `json` value has no declared type to resolve one

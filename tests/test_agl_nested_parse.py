@@ -163,19 +163,28 @@ print(read is Err)"""
     assert _run(body, capsys) == "true\n"
 
 
+@pytest.mark.parametrize(
+    ("declaration", "parsed_key", "source"),
+    [
+        ("type Key = text", "source ++ show(readings)", '{"dup": 1, "dup": 2}'),
+        ("type Key = int", "readings", r'{"dup": 1, "\u0064up": 2}'),
+        ("record Key\n  n: int", "Key(readings)", '{"dup": 1, "dup": 2,}'),
+    ],
+)
 def test_duplicate_text_keys_rejected_before_custom_reading(
-    capsys: pytest.CaptureFixture[str],
+    declaration: str, parsed_key: str, source: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    body = """\
-type Key = text
+    body = f"""\
+{declaration}
 instance Parse[Key]
   def parse(source: text, origin) =
     readings := readings + 1
-    source ++ show(readings)
-let read = try-parse::[dict[Key, int]]('{"dup": 1, "dup": 2}')
-print(read is Err)"""
+    {parsed_key}
+let read = try-parse::[dict[Key, int]]({_literal(source)})
+print(read is Err)
+print(readings)"""
 
-    assert _run(body, capsys) == "true\n"
+    assert _run(body, capsys) == "true\n0\n"
 
 
 def test_a_cast_from_json_uses_no_parse_instance(capsys: pytest.CaptureFixture[str]) -> None:
