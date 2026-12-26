@@ -143,10 +143,20 @@ class _Builder[E]:
         self._indices: dict[object, int] = {}
         self.bodies: list[ShowNode | None] = []
         self.summaries: list[_Summary] = []
+        self._summary_cache: dict[int, _Summary] = {}
         self.instances: list[int] = []
+        self._nodes: dict[
+            tuple[int, tuple[tuple[str, int], ...], int | None], tuple[Type, ShowNode | None]
+        ] = {}
 
     def node(self, typ: Type, slots: Mapping[str, int]) -> ShowNode | None:
         """The unpruned node of *typ*, whose own definition parameters are *slots*."""
+        key = (id(typ), tuple(slots.items()), self._generic[0] if self._generic else None)
+        if key not in self._nodes:
+            self._nodes[key] = (typ, self._node(typ, slots))
+        return self._nodes[key][1]
+
+    def _node(self, typ: Type, slots: Mapping[str, int]) -> ShowNode | None:
         # An instance may be of an alias of any type, else only of a nominal or container one.
         if (typ.aliases or isinstance(typ, _STRUCTURED)) and (
             use := self._instance(typ)
@@ -269,10 +279,17 @@ class _Builder[E]:
                 summary = self.summary(body)
                 if summary != self.summaries[index]:
                     self.summaries[index] = summary
+                    self._summary_cache.clear()
                     changed = True
 
     def summary(self, node: ShowNode | None) -> _Summary:
         """What *node* reaches, under the current definition summaries."""
+        key = id(node)
+        if key not in self._summary_cache:
+            self._summary_cache[key] = self._summary(node)
+        return self._summary_cache[key]
+
+    def _summary(self, node: ShowNode | None) -> _Summary:
         match node:
             case ShowCustom(context=context):
                 return self._union(context) | _Summary(custom=True)
@@ -321,8 +338,15 @@ class _Pruner:
         #: The builder's index of each instance and each other evidence kept, in plan order.
         self.instances: dict[int, int] = {}
         self.extras: dict[int, int] = {}
+        self._nodes: dict[int, ShowNode | None] = {}
 
     def prune(self, node: ShowNode | None) -> ShowNode | None:
+        key = id(node)
+        if key not in self._nodes:
+            self._nodes[key] = self._prune(node)
+        return self._nodes[key]
+
+    def _prune(self, node: ShowNode | None) -> ShowNode | None:
         summary = self._builder.summary(node)
         if not summary.custom and not summary.params:
             return None

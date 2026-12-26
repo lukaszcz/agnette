@@ -73,7 +73,7 @@ def test_relinked_parameter_is_read_again_with_new_type(tmp_path: Path) -> None:
     deps.mkdir()
     old = deps / "old.agl"
     old.write_text(
-        'record R\n  x: text\ninstance Parse[R]\n  def parse(source, origin) = R(source)\n'
+        "record R\n  x: text\ninstance Parse[R]\n  def parse(source, origin) = R(source)\n"
     )
     _write(
         tmp_path,
