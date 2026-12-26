@@ -937,3 +937,40 @@ def test_a_cli_root_that_is_no_directory_is_an_error(
     err = capsys.readouterr().err
     assert str(root) in err
     assert "-I" in err
+
+
+_OVERLAP_LIBRARY = """\
+trait Conv[A, B]
+  def conv(x: A, y: B) -> text
+
+record Source
+
+instance[B] Conv[Source, B]
+  def conv(x, y) = "from source"
+"""
+_OVERLAPPING_PROGRAM = """\
+import kit::*
+record Target
+
+instance[A] Conv[A, Target]
+  def conv(x, y) = "to target"
+
+program def main() -> unit = ()
+"""
+
+
+def test_an_overlap_with_a_library_checked_earlier_still_names_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "kit.agl").write_text(_OVERLAP_LIBRARY)
+    (tmp_path / "first.agl").write_text("import kit\nprogram def main() -> unit = ()\n")
+    (tmp_path / "main.agl").write_text(_OVERLAPPING_PROGRAM)
+
+    def report(*names: str) -> str:
+        with pytest.raises(SystemExit):
+            check_command.run(CheckArgs(files=[str(tmp_path / name) for name in names]))
+        return capsys.readouterr().err
+
+    alone = report("main.agl")
+    assert "kit.agl:6:" in alone
+    assert report("first.agl", "main.agl") == alone

@@ -307,7 +307,7 @@ def validate_instances(
                         "can match the same type."
                     )
                 related: tuple[tuple[str, SourceSpan], ...] = ()
-                if other.decl_node_id in declared:
+                if other.declaration_key in spans:
                     where = f"'{other.display_name}' is declared here"
                     related = ((where, spans[other.declaration_key]),)
                 raise AglTypeError(
