@@ -1294,7 +1294,7 @@ itself.
 | a type parameter, or a type mentioning one, as source or target | any that types for the parameters could make valid | as the same cast written with the actual types; `CastError` where that one is a static error — see [Casts of generic types](generics.md#casts-of-generic-types) |
 | type parameter `T` | `T` | total (no-op) |
 | `unit`, function type, trait type | any type | **static cast error** |
-| any type | `unit`, function type, trait type | **static cast error**, except a `unit` source to a type parameter |
+| any type | `unit`, function type, trait type | **static cast error**, except a `unit` source to a type parameter or `text` to a function alias with its own `Parse` |
 
 Any combination not listed is a static cast error; in particular, booleans
 never convert to or from numbers.
