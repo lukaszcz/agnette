@@ -366,6 +366,12 @@ class SafeBashComplete(BashComplete):
 
         items, _prefix = _word_completions(self, args, incomplete)
         values = [item.value for item in items if item.value.startswith(kept)]
+        current = words[cword]
+        typed = incomplete[len(kept) :]
+        suffix = current[len(typed) :] if typed and current.startswith(typed) else ""
+        matching = [value for value in values if suffix and value.endswith(suffix)]
+        if matching:
+            values = [value[: -len(suffix)] for value in matching]
         answers = [inserted(value) for value in values]
         if len(values) > 1:
             prefix = inserted(os.path.commonprefix(values))
