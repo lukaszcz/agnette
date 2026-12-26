@@ -52,7 +52,7 @@ clean-coverage:
     @find . -maxdepth 1 -type f -name '.coverage*' -delete
 
 # Each worker holds the whole collected suite and a compiled standard library, 0.8 GB at
-# first and up to 1.5 GB at the end, so their number is bounded: a run peaks near 17 GB.
+# first and up to 1.8 GB at the end, so their number is bounded: a run peaks near 18 GB.
 test_workers := "-n auto --maxprocesses 12 --dist worksteal"
 
 # Run the test suite
