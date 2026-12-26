@@ -2099,6 +2099,7 @@ def _declared_tests(
     """
     from agnette.agl.ir.program import ValueDescriptors
     from agnette.agl.syntax.nodes import scope_names
+    from agnette.agl.testing.isolation import show_isolated
 
     entry = checked.modules[checked.entry_id].resolved
     descriptors = ValueDescriptors.from_program(executable)
@@ -2119,10 +2120,8 @@ def _declared_tests(
             )
         declared.append((item, test, values))
 
-    # Each test's shown texts, and where each case to show goes.
+    # Isolate tables from each other so skipping one cannot change another's labels.
     shown: "list[list[str | None] | None]" = []
-    cases: "list[_ShownCase]" = []
-    slots: "list[tuple[list[str | None], int]]" = []
     for item, test, values in declared:
         evidence = test.case_show
         path = (*scope_names(item.scope_path), item.name)
@@ -2132,6 +2131,8 @@ def _declared_tests(
         texts: "list[str | None]" = [None] * len(values)
         shown.append(texts)
         [label] = executable.functions[test.function_id].param_labels
+        cases: "list[_ShownCase]" = []
+        slots: list[int] = []
         for index, value in enumerate(values):
             field = None
             if isinstance(evidence, IrShowEvidence):
@@ -2139,14 +2140,13 @@ def _declared_tests(
                 if field is None:
                     continue
             cases.append((evidence, value, label, field))
-            slots.append((texts, index))
-    if cases:
-        from agnette.agl.testing.isolation import show_isolated
-
-        found, unwired = show_isolated(partial(open_show, cases), len(cases), label_timeout)
-        diagnostics.extend(unwired)
-        for text, (_, _, label, _), (texts, index) in zip(found, cases, slots, strict=True):
-            texts[index] = f"<{label}>" if text is None else text
+            slots.append(index)
+        if cases:
+            found, unwired = show_isolated(partial(open_show, cases), len(cases), label_timeout)
+            if unwired:
+                return (), (*diagnostics, *unwired)
+            for text, index in zip(found, slots, strict=True):
+                texts[index] = f"<{label}>" if text is None else text
 
     tests = tuple(
         DiscoveredTest(

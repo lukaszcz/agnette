@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -185,6 +186,44 @@ class TestTargets:
             "tests/a.agl::other",
         ]
         assert case.out.splitlines() == ["'tests/a.agl::sums::positive[2]'"]
+
+    def test_selects_listed_labels_with_a_stateful_companion(
+        self, tmp_path: Path, demo: Path
+    ) -> None:
+        write_file(
+            demo / "tests" / "a.agl",
+            """\
+import std/test::*
+
+extern def count() -> text
+
+record Item
+  value: int
+
+instance Show[Item]
+  def show(self) = count()
+
+@test
+@cases([Item(0)])
+def earlier(item: Item) -> unit = ()
+
+@test
+@cases([Item(1), Item(2)])
+def later(item: Item) -> unit = assert(item.value == 2)
+""",
+        )
+        write_file(
+            demo / "tests" / "a.py",
+            "calls = 0\n\ndef count():\n    global calls\n    calls += 1\n    return str(calls)\n",
+        )
+
+        listed = _forking(tmp_path, "--list", "tests/a.agl")
+        assert listed.code == 0, listed
+        _, _, last = listed.out.splitlines()
+
+        ran = _forking(tmp_path, *shlex.split(last))
+        assert ran.code == 0, ran
+        assert _verdicts(ran) == [f"PASS {last}"]
 
     @pytest.mark.parametrize("target", ["nowhere", "tests/a.agl::", "src/main.agl"])
     def test_a_target_naming_no_tests_is_a_command_line_error(
