@@ -726,6 +726,8 @@ class EvidenceBuilder:
         self._planning: set[tuple[tuple[object, ...], object]] = set()
         self._types = TypePool()
         self._terms: dict[_Key, EvidenceTerm] = {}
+        self._readings: dict[tuple[tuple[object, ...], object], EvidenceTerm] = {}
+        self._parse_groups: dict[_Key, tuple[Solved, EvidenceTerm]] = {}
 
     @property
     def table(self) -> TypeTable:
@@ -737,8 +739,13 @@ class EvidenceBuilder:
         if isinstance(request, TermRequest):
             return self._type_term(request.type, givens)
         if isinstance(request, ReadingRequest):
-            group = _Group(self, givens)
-            return group.close(lambda: group.reading(request.type, _Origin(request.type)))
+            key = context_key(givens, self._types), self._types.exact_key(request.type)
+            if key not in self._readings:
+                group = _Group(self, givens)
+                self._readings[key] = group.close(
+                    lambda: group.reading(request.type, _Origin(request.type))
+                )
+            return self._readings[key]
         term = self.term(request.goal, request.solved, givens)
         assert term is not None
         return term
@@ -756,8 +763,16 @@ class EvidenceBuilder:
         """Return the evidence for *goal*, solved as *solved* under *givens*; ``None`` if erased."""
         if not takes_evidence(goal, self._table):
             return None
+        cacheable = self._table.builtin_trait_kind(goal) is BuiltinTrait.PARSE
+        key = self._key(goal, givens)
+        cached = self._parse_groups.get(key) if cacheable else None
+        if cached is not None and cached[0] == solved:
+            return cached[1]
         group = _Group(self, givens)
-        return group.close(lambda: group.term(goal, solved, _Origin(goal.type_args[0])))
+        result = group.close(lambda: group.term(goal, solved, _Origin(goal.type_args[0])))
+        if cacheable:
+            self._parse_groups[key] = (solved, result)
+        return result
 
     def _key(self, goal: TraitType, givens: Givens) -> _Key:
         return context_key(givens, self._types), self._types.exact_key(goal)

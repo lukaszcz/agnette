@@ -1005,6 +1005,14 @@ class _Lowerer:
         # type read, those of them open, and whether a definition is being lowered.
         self._parse_refs: dict[ParseRefEv, IrParseComponent] = {}
         self._parse_readings: dict[object, tuple[SymbolId, IrExpr | None]] = {}
+        self._closed_parse_groups: dict[
+            int,
+            tuple[
+                ParseGroupEv,
+                dict[ParseRefEv, IrParseComponent],
+                dict[object, tuple[SymbolId, IrExpr | None]],
+            ],
+        ] = {}
         self._open_refs: frozenset[ParseRefEv] = frozenset()
         self._lowering_closed_definition = False
         self._lowering_definition = False
@@ -1418,6 +1426,11 @@ class _Lowerer:
         """Lower *group*: its closed definitions become the module's parse definitions, the
         others those of a scope opened here.
         """
+        cached = self._closed_parse_groups.get(id(group))
+        if cached is not None:
+            _, cached_refs, cached_readings = cached
+            with self._parse_scope(cached_refs, cached_readings, frozenset()):
+                return self._evidence_operand(group.root, location)
         key_of = self._type_pool.exact_key
         definitions: dict[object, ParseDefinitionEv] = {
             key_of(definition.type): definition
@@ -1468,6 +1481,8 @@ class _Lowerer:
             if definition.node is not None
         }
         open_refs = frozenset(ref for ref in refs if key_of(ref.type) in opened)
+        if not opened:
+            self._closed_parse_groups[id(group)] = (group, refs, readings)
         with self._parse_scope(refs, readings, open_refs):
             for key, definition in definitions.items():
                 closed = key not in opened
