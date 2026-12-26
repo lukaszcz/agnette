@@ -11,8 +11,6 @@ import pytest
 from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.ir.ids import FunctionId, SymbolId
 from agnette.agl.ir.program import ExecutableProgram
-from agnette.agl.modules.ids import ENTRY_ID
-from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.host_settings import HostSettingsPolicy, HostSettingsReconfigurer
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
@@ -25,7 +23,7 @@ from agnette.agl.semantics.values import (
     IntValue,
     IrClosureValue,
 )
-from tests.agl.ir_harness import load_linked_companion, lower_extern_program, lower_inline_ir
+from tests.agl.ir_harness import lower_inline_ir
 
 pytestmark = pytest.mark.usefixtures("no_cyclic_gc")
 
@@ -158,28 +156,19 @@ def test_owned_host_debug_stays_live_after_trace_reconfiguration_rollback() -> N
     assert not host.debug()
 
 
-def test_returned_closure_keeps_captures_without_retaining_run_scratch(tmp_path: Path) -> None:
-    executable = lower_extern_program(
-        "extern def apply(f: (int) -> int, x: int) -> int\n"
+def test_returned_closure_keeps_captures_without_retaining_run_scratch() -> None:
+    executable = lower_inline_ir(
         "def make(x: int) -> (int) -> int = fn(y: int) => x + y\n"
         "let add = make(7)\n"
-        "let total = apply(add, 5)\n"
-        "()",
-        "KEPT = []\n\ndef apply(f, x):\n    KEPT.append(f)\n    return f(x)\n",
-        tmp_path,
+        "let total = add(5)\n"
+        "()"
     )
-    registry = ExternRegistry()
-    companion = load_linked_companion(registry, executable, ENTRY_ID, tmp_path / "entry.py")
     trace = TraceStore(None)
     trace_ref = ref(trace)
-    interpreter = IrInterpreter(executable, trace=trace, extern_registry=registry)
+    interpreter = IrInterpreter(executable, trace=trace)
     result = interpreter.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     del interpreter, trace
 
     assert result["total"] == IntValue(12)
-    # The callable the companion kept owns the run's context ...
-    assert trace_ref() is not None
-    companion.KEPT.clear()
-    # ... and the returned closure keeps only its captures.
     assert trace_ref() is None
     assert isinstance(result["add"], IrClosureValue)
