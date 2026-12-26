@@ -67,7 +67,7 @@ from agnette.agl.semantics.evidence import (
 )
 from agnette.agl.semantics.shapes import ShapeBuilder
 from agnette.agl.semantics.show_plans import UnboundedShow, analyze_show, marker_plan, show_plan
-from agnette.agl.semantics.traits import NO_GIVENS, Solved, solve_goal
+from agnette.agl.semantics.traits import NO_GIVENS
 from agnette.agl.semantics.type_table import TypeDef, TypeTable
 from agnette.agl.semantics.types import Type, runtime_label
 from agnette.agl.syntax.nodes import (
@@ -222,8 +222,7 @@ def exception_shows(
             continue
         handle = type_table.typedef_of(nominal.value).exception_handle()
         goal = type_table.builtin_trait(BuiltinTrait.SHOW, (handle,))
-        solved = solve_goal(goal, type_table, NO_GIVENS)
-        if isinstance(solved, Solved) and solved.instance is not None:
+        if any(type_table.instances_matching(goal.decl_id, handle)):
             term = host_show_term(handle, type_table, implied)
             if isinstance(term, InstanceEv):
                 own[nominal] = lowered(term)
