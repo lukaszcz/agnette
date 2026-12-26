@@ -503,6 +503,16 @@ def load_parsed_module(module_id: ModuleId, path: Path) -> LoadedModule:
     return cached_parsed_module(module_id, path, default_stdlib=True, build=build)
 
 
+def reparse_loaded_module(
+    module: LoadedModule, start_id: int, *, default_stdlib: bool
+) -> tuple[LoadedModule, int]:
+    """Give a retained module fresh identities without rereading its source."""
+    assert module.path is not None
+    return _parse_imported_module(
+        module.module_id, module.path, start_id, module.source_text, default_stdlib=default_stdlib
+    )
+
+
 def _parse_imported_module(
     module_id: ModuleId,
     path: Path,
