@@ -386,6 +386,21 @@ def test_bash_replaces_at_word_break(complete: Complete, tmp_path: Path) -> None
     assert complete("bash", _bash("agm", "config", "cp", "a", "@", "br")) == "@branch"
 
 
+def test_bash_distinguishes_an_unavailable_instance_from_no_completer(
+    complete: Complete, tmp_path: Path
+) -> None:
+    # The program is checked, but lowering the instance cannot read the resource.
+    (tmp_path / "p.agl").write_text(
+        'let prompt = resource("missing.md")\n'
+        "record Token\ninstance Complete[Token]\n"
+        "  def completions(prefix) = [prompt]\n"
+        "program def main(@arg-named token: Token, @arg-named plain: text) -> unit = ()\n"
+    )
+
+    assert complete("bash", _bash("agm", "exec", "p.agl", "--token", ""), status=3) == ""
+    assert complete("bash", _bash("agm", "exec", "p.agl", "--plain", "")) == ""
+
+
 def test_bash_multiple_escaped_matches_do_not_share_a_partial_escape(complete: Complete) -> None:
     variables = {**_bash("agm", "go", "a"), **offering([("a*", ""), ("a?", "")])}
     answers = complete("bash", variables, offering_main).splitlines()
@@ -410,6 +425,10 @@ def test_bash_completion_with_cursor_inside_current_word(complete: Complete) -> 
         "COMP_POINT": str(len(line)),
     }
     assert complete("bash", variables, _option_main) == "blue"
+
+    # Readline keeps an already-matching suffix to the right of the cursor.
+    variables.update(_bash("agm", "run", "--mode", "=", "blue"), COMP_LINE=line + "lue")
+    assert complete("bash", variables, _option_main) == "b"
 
 
 def test_bash_completion_uses_byte_cursor_before_later_arguments(

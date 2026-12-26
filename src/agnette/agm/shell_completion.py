@@ -70,6 +70,21 @@ _POWERSHELL_BARE = re.compile(r"[\w./\\=+:~-]*[\w./\\=+~-]")
 # The matching ``_arguments`` applies, which partial words like ``--s-j`` rely on.
 _ZSH_MATCHER = "r:|[_-]=* r:|=*"
 
+# A status, not a candidate, so older installed scripts never insert a protocol marker.
+_BASH_NO_FALLBACK = 3
+_BASH_SCRIPT = rf"""
+%(complete_func)s() {{
+    local IFS=$'\n' status=0
+    COMPREPLY=( $( env COMP_WORDS="${{COMP_WORDS[*]}}" \
+                   COMP_CWORD=$COMP_CWORD COMP_LINE="$COMP_LINE" COMP_POINT=$COMP_POINT \
+                   %(autocomplete_var)s=complete_bash "$1" ) ) || status=$?
+    [[ $status == {_BASH_NO_FALLBACK} ]] && compopt +o default
+    return 0
+}}
+
+complete -o default -F %(complete_func)s %(prog_name)s
+"""
+
 
 def zsh_quote(text: str) -> str:
     """Return *text* as one zsh word holding no blank, which ``eval $(...)`` would rewrite."""
@@ -141,14 +156,18 @@ def _attached_prefix(incomplete: str) -> str:
 
 def _word_completions(
     shell: ShellComplete, args: list[str], incomplete: str, unusable: str = ""
-) -> tuple[list[CompletionItem], str]:
-    """Return the items completing *incomplete* and the attached option prefix.
+) -> tuple[list[CompletionItem], str, bool]:
+    """Return matching items, the attached option prefix, and whether an instance owns the slot.
 
     Items holding a character of *unusable*, or one no command line can carry, are
     dropped.
     """
     from agnette.agm.cli_support.program_options import _option_token_ownership, option_value_map
-    from agnette.agm.completion import ExecCommand, _exec_program_command
+    from agnette.agm.completion import (
+        _INSTANCE_COMPLETION_META_KEY,
+        ExecCommand,
+        _exec_program_command,
+    )
 
     words = list(args)
     ctx = _resolve_context(shell.cli, shell.ctx_args, shell.prog_name, words)
@@ -190,7 +209,7 @@ def _word_completions(
     prefix = _attached_prefix(incomplete) if not pending and "--" not in words else ""
     # Short options consume the equals sign as part of their value.
     if prefix and len(prefix) == 3 and not prefix.startswith("--"):
-        return [], prefix
+        return [], prefix, False
     # After the separator even option-like words are arguments.
     ctx.meta["completion_after_separator"] = "--" in words
     if "--" in words:
@@ -207,19 +226,20 @@ def _word_completions(
             value = incomplete[len(prefix) :]
     # Only an option takes an attached value.
     if prefix and not isinstance(target, TyperOption):
-        return [], prefix
+        return [], prefix, False
     if isinstance(target, TyperOption) and any(
         flag in stopped_host_options for flag in (*target.opts, *target.secondary_opts)
     ):
-        return [], prefix
+        return [], prefix, False
     unusable += "\0"
-    return [
+    items = [
         CompletionItem(word, help=item.help)
         for item in target.shell_complete(ctx, value)
         if surrogate_index(word := f"{prefix}{item.value}") is None
         and (target is not ctx.command or word not in stopped_host_options)
         and not any(char in word for char in unusable)
-    ], prefix
+    ]
+    return items, prefix, bool(ctx.meta.get(_INSTANCE_COMPLETION_META_KEY))
 
 
 def _is_directory(word: str) -> bool:
@@ -331,15 +351,13 @@ def _bash_command_line(line: str, words: list[str], cword: int) -> tuple[list[st
 
 
 def install_script() -> None:
-    """Include Bash's command line and cursor in Typer's installed script."""
-    script = _completion_shared.COMPLETION_SCRIPT_BASH
-    _completion_shared._completion_scripts["bash"] = script.replace(
-        "COMP_CWORD=$COMP_CWORD",
-        'COMP_CWORD=$COMP_CWORD COMP_LINE="$COMP_LINE" COMP_POINT=$COMP_POINT',
-    )
+    """Install the Bash script that speaks AgM's completion protocol."""
+    _completion_shared._completion_scripts["bash"] = _BASH_SCRIPT
 
 
 class SafeBashComplete(BashComplete):
+    source_template = _BASH_SCRIPT
+
     def complete(self) -> str:
         # The script joins the words with newlines, its ``IFS``.
         words = os.environ["COMP_WORDS"].split("\n")
@@ -367,11 +385,13 @@ class SafeBashComplete(BashComplete):
                 return f"{before}{text}{after}"
             return text
 
-        items, _prefix = _word_completions(self, args, incomplete)
+        items, prefix, instance = _word_completions(self, args, incomplete)
         values = [item.value for item in items if item.value.startswith(kept)]
+        if not values and instance:
+            raise SystemExit(_BASH_NO_FALLBACK)
         current = words[cword]
         typed = incomplete[len(kept) :]
-        suffix = current[len(typed) :] if _prefix and typed and current.startswith(typed) else ""
+        suffix = current[len(typed) :] if prefix and typed and current.startswith(typed) else ""
         matching = [value for value in values if suffix and value.endswith(suffix)]
         if matching:
             values = [value[: -len(suffix)] for value in matching]
@@ -391,11 +411,11 @@ class SafeZshComplete(ZshComplete):
 
     def complete(self) -> str:
         args, incomplete = self.get_completion_args()
-        items, prefix = _word_completions(self, args, incomplete)
+        items, prefix, instance = _word_completions(self, args, incomplete)
         # What compsys keeps of the word, so that it matches and quotes only the rest.
         steps = ["compset -P '[^=]#='"] if prefix else []
         if not items:
-            return " && ".join([*steps, "_files"])
+            return "return 1" if instance else " && ".join([*steps, "_files"])
         if not prefix and not incomplete and len(items) == 1 and not items[0].value:
             description = zsh_quote(_plain_help(items[0].help or ""))
             return (
@@ -441,7 +461,7 @@ class SafeFishComplete(FishComplete):
 
     def get_completions(self, args: list[str], incomplete: str) -> list[CompletionItem]:
         # One line per candidate, a tab before its help; fish does the quoting.
-        items, _prefix = _word_completions(self, args, incomplete, unusable="\n\r\t\x1b")
+        items, _, _ = _word_completions(self, args, incomplete, unusable="\n\r\t\x1b")
         return items
 
     def format_completion(self, item: CompletionItem) -> str:
@@ -454,7 +474,7 @@ class SafePowerShellComplete(PowerShellComplete):
         return args, incomplete[1:] if incomplete.startswith(("'", '"')) else incomplete
 
     def get_completions(self, args: list[str], incomplete: str) -> list[CompletionItem]:
-        items, _prefix = _word_completions(self, args, incomplete, unusable="\n\r\x1b")
+        items, _, _ = _word_completions(self, args, incomplete, unusable="\n\r\x1b")
         # ``:::`` separates the fields of a line.
         return [item for item in items if ":::" not in item.value]
 

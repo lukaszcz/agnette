@@ -1419,7 +1419,7 @@ def _safe_completion_values(args: list[str], incomplete: str) -> list[str]:
     from agnette.agm.shell_completion import SafeZshComplete, _word_completions
 
     shell = SafeZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
-    items, _ = _word_completions(shell, args, incomplete)
+    items, _, _ = _word_completions(shell, args, incomplete)
     return [cast(str, item.value) for item in items]
 
 

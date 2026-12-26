@@ -225,7 +225,7 @@ agm <command> [options] [args]
 - `agm --version` prints the AgM and AgL standard-library versions.
 - `agm --install-completion` installs shell completion for the current shell, and
   `agm --show-completion` prints the completion script. Reinstall an existing Bash
-  script to enable completion using the current command line and cursor position.
+  script to use the current command line and cursor and honor empty `Complete` results.
 
 | Chapter | Commands |
 | ------- | -------- |

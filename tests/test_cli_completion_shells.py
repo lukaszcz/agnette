@@ -136,6 +136,41 @@ def test_attached_value_starting_with_dash_is_completed(
 
 
 @pytest.mark.parametrize("name", SHELLS)
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("[]", id="empty"),
+        pytest.param('["different"]', id="no-match"),
+        pytest.param('raise Abort(message = "no")', id="failed"),
+    ],
+)
+def test_an_empty_program_completer_does_not_offer_files(
+    name: str, body: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    (work / "p.agl").write_text(
+        "record Token\ninstance Complete[Token]\n"
+        f"  def completions(prefix) -> array[text] = {body}\n"
+        "program def main(@arg-named token: Token) -> unit = ()\n"
+    )
+    (work / "unrelated").touch()
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        for separator in (" ", "="):
+            typed = f"agm exec p.agl --token{separator}unrel"
+            assert shell.tab(typed) == typed
+
+
+@pytest.mark.parametrize("name", SHELLS)
+def test_a_program_slot_with_no_completer_can_still_offer_files(
+    name: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    (work / "p.agl").write_text("program def main(@arg-named token: text) -> unit = ()\n")
+    (work / "unrelated").touch()
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        line = shell.tab("agm exec p.agl --token unrel")
+        assert shell.words(line)[-1] == "unrelated"
+
+
+@pytest.mark.parametrize("name", SHELLS)
 def test_registered_positional_after_separator(
     name: str, tmp_path: Path, work: Path, env: dict[str, str]
 ) -> None:
@@ -150,9 +185,11 @@ def test_registered_positional_after_separator(
         "program def main(@arg-pos branch: Branch) -> unit = ()\n"
     )
     install_directory(package, home=Path(env["HOME"]), env=env)
+    (work / "unrelated").touch()
     with CompletionShell(name, tmp_path, work, env) as shell:
         line = shell.tab("agm pick -- -dr")
         assert shell.words(line) == ["agm", "pick", "--", "-draft"], line
+        assert shell.tab("agm pick -- unrel") == "agm pick -- unrel"
 
 
 @pytest.mark.parametrize("typed", ['agm exec "--sandbox=nat', 'agm exec "--sandbox=nat"'])

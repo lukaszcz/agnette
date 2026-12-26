@@ -276,7 +276,7 @@ def test_thousands_of_candidates(tmp_path: Path) -> None:
     ("body", "prelude"),
     [
         pytest.param('    [ask("which?")]', "", id="agent"),
-        pytest.param('    raise Abort("no")', "", id="exception"),
+        pytest.param('    raise Abort(message = "no")', "", id="exception"),
         pytest.param("    [completions::[Branch](prefix)[0]]", "", id="unbounded-recursion"),
     ],
 )

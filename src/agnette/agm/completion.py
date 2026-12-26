@@ -52,6 +52,9 @@ _P = ParamSpec("_P")
 _CandidateT = TypeVar("_CandidateT")
 
 
+# An instance owns the slot even when it fails or gives no matches.
+_INSTANCE_COMPLETION_META_KEY = "instance_completion"
+
 # Completes, for a prefix, the parameter of that key with the program's own code.
 type _InstanceCompleter = Callable[[HostParamKey, str], list[str]]
 
@@ -426,7 +429,7 @@ def registered_command_positional_completion(
     return [
         CompletionItem(candidate)
         for candidate in _positional_candidates(
-            slots.command, resolution.trailing_args, incomplete, slots.instances, host_options
+            ctx, slots.command, resolution.trailing_args, incomplete, slots.instances, host_options
         )
     ]
 
@@ -686,12 +689,13 @@ def _program_value_completer(
             discovery, tail = _exec_selection_inputs(ctx)
             artifacts = discovery.cached_artifacts(tail.file)
             roots = None if artifacts is None else artifacts.roots
-        return _value_candidates(param, incomplete, instances, roots)
+        return _value_candidates(ctx, param, incomplete, instances, roots)
 
     return complete
 
 
 def _value_candidates(
+    ctx: click.Context,
     param: ProgramParamInfo | HostParamInfo,
     incomplete: str,
     instances: _InstanceCompleter | None,
@@ -707,6 +711,7 @@ def _value_candidates(
     from agnette.util.text import matching_candidates
 
     if param.completion_key is not None and instances is not None:
+        cast(_ContextWithMetadata, ctx).meta[_INSTANCE_COMPLETION_META_KEY] = True
         found = instances(param.completion_key, incomplete)
         unique = {candidate: candidate for candidate in found}
         return list(matching_candidates(tuple(unique), incomplete))
@@ -777,6 +782,7 @@ def program_value_completion_options(
 
 
 def _positional_candidates(
+    ctx: click.Context,
     program_command: ProgramCommand,
     tokens: Sequence[str],
     incomplete: str,
@@ -789,7 +795,7 @@ def _positional_candidates(
     slot, or when *incomplete* is an option's value.
     """
     slot = program_command.next_positional(tokens, incomplete, host_options=host_options)
-    return _value_candidates(slot, incomplete, instances) if slot is not None else []
+    return _value_candidates(ctx, slot, incomplete, instances) if slot is not None else []
 
 
 _EXEC_PROGRAM_META_KEY = "exec_completion_program"
@@ -879,7 +885,7 @@ def complete_exec_tail(ctx: click.Context, args: list[str], incomplete: str) -> 
         return complete_agl_file(ctx, [], incomplete)
     if slots.command is None:
         return []
-    return _positional_candidates(slots.command, tail.tokens, incomplete, slots.instances)
+    return _positional_candidates(ctx, slots.command, tail.tokens, incomplete, slots.instances)
 
 
 def _string_list(value: object) -> list[str]:
