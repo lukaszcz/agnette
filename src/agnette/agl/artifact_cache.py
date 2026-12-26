@@ -297,6 +297,26 @@ def retained_module_sources(graph: ModuleGraph) -> RetainedSources:
     return retained
 
 
+def dependency_sources(graph: ModuleGraph) -> dict[ModuleId, Sources]:
+    """Return dependency identities and wildcard expansions for every module."""
+    return {
+        mid: Sources(closure, wildcard_expansions(graph, closure))
+        for mid, closure in graph.dependency_closures().items()
+    }
+
+
+def wildcard_expansions(graph: ModuleGraph, modules: tuple[LoadedModule, ...]) -> _Expansions:
+    """Return the expansions used by the given loaded modules."""
+    prefixes = {
+        decl.module_path
+        for module in modules
+        for decls in (module.imports, module.export_decls)
+        for decl in decls
+        if decl.wildcard
+    }
+    return tuple((prefix, graph.wildcard_targets[prefix]) for prefix in sorted(prefixes))
+
+
 def _module_sources(graph: ModuleGraph) -> _SourceGroups:
     closures = graph.dependency_closures()
     builtin_dependencies = {
@@ -309,24 +329,6 @@ def _module_sources(graph: ModuleGraph) -> _SourceGroups:
     def by_segments(mid: ModuleId) -> tuple[str, ...]:
         return mid.segments
 
-    wildcards: dict[ModuleId, tuple[tuple[str, ...], ...]] = {}
-    if graph.wildcard_targets:
-        for module_id, loaded in graph.modules.items():
-            prefixes = tuple(
-                decl.module_path
-                for decls in (loaded.imports, loaded.export_decls)
-                for decl in decls
-                if decl.wildcard
-            )
-            if prefixes:
-                wildcards[module_id] = prefixes
-
-    def expansions(modules: tuple[LoadedModule, ...]) -> _Expansions:
-        if not wildcards:
-            return ()
-        prefixes = {prefix for module in modules for prefix in wildcards.get(module.module_id, ())}
-        return tuple((prefix, graph.wildcard_targets[prefix]) for prefix in sorted(prefixes))
-
     by_closure: dict[int, Sources] = {}
     sources: dict[ModuleId, Sources] = {}
     for module_id, loaded in graph.modules.items():
@@ -337,7 +339,7 @@ def _module_sources(graph: ModuleGraph) -> _SourceGroups:
         if shared is None:
             extra = builtin_dependencies.difference(module.module_id for module in closure)
             modules = closure + tuple(graph.modules[mid] for mid in sorted(extra, key=by_segments))
-            shared = Sources(modules, expansions(modules))
+            shared = Sources(modules, wildcard_expansions(graph, modules))
             by_closure[id(closure)] = shared
         sources[module_id] = shared
     return _SourceGroups(sources)

@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agnette.agent.spec_defaults import AgentSpecResolver
+    from agnette.agl.artifact_cache import Sources
     from agnette.agl.eval.ir_interpreter import IrInterpreter
     from agnette.agl.infix import Fixity
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
@@ -185,7 +186,7 @@ class _BootstrapSnapshot:
     wildcard_matches: tuple[tuple[tuple[str, ...], tuple[tuple["ModuleId", "Path"], ...]], ...]
     resolved_modules: dict["ModuleId", "ResolvedModule"]
     checked_modules: dict["ModuleId", "CheckedModule"]
-    closures: dict["ModuleId", tuple["LoadedModule", ...]]
+    closures: dict["ModuleId", "Sources"]
 
 
 class DiagnosedError(AglError):
@@ -612,10 +613,10 @@ class ReplSession:
         self._entry_label: str | None = None
         # Compilation artifacts of the library modules this session has loaded,
         # retained across entries with each module's dependency closure. An entry
-        # reuses one only while its graph holds those very modules.
+        # reuses one only while its dependencies and wildcard expansions match.
         self._retained_resolved_modules: dict[ModuleId, ResolvedModule] = {}
         self._retained_checked_modules: dict[ModuleId, CheckedModule] = {}
-        self._retained_closures: dict[ModuleId, tuple[LoadedModule, ...]] = {}
+        self._retained_closures: dict[ModuleId, Sources] = {}
         self._last_match_compilation: MatchCompiledProgram | None = None
         # ``@doc`` prose of promoted entry declarations by node id, and the
         # promoted entry scope regions with their ``@!doc`` prose: what

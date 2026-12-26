@@ -478,7 +478,9 @@ class EntryPipeline:
         Each is kept with its module's dependency closure, which decides whether
         a later entry may reuse it (see :meth:`_current_artifacts`).
         """
-        closures = resolved_program.graph.dependency_closures()
+        from agnette.agl.artifact_cache import dependency_sources
+
+        sources = dependency_sources(resolved_program.graph)
         for module_id, checked in checked_program.modules.items():
             if module_id == checked_program.entry_id or (
                 module_ids is not None and module_id not in module_ids
@@ -486,23 +488,23 @@ class EntryPipeline:
                 continue
             self._ctx._retained_resolved_modules[module_id] = resolved_program.modules[module_id]
             self._ctx._retained_checked_modules[module_id] = checked
-            self._ctx._retained_closures[module_id] = closures[module_id]
+            self._ctx._retained_closures[module_id] = sources[module_id]
 
     def _current_artifacts[A](
         self, artifacts: Mapping[ModuleId, A], graph: "ModuleGraph"
     ) -> dict[ModuleId, A]:
         """Select the retained *artifacts* that are still valid for *graph*.
 
-        A module's artifacts depend on the modules it imports, directly or not, so
-        they are valid only while its closure holds the very same loaded modules.
+        Artifacts remain valid while dependency identities and wildcard expansions match.
         """
-        closures = graph.dependency_closures()
+        from agnette.agl.artifact_cache import dependency_sources
+
+        sources = dependency_sources(graph)
         retained = self._ctx._retained_closures
         return {
             module_id: artifact
             for module_id, artifact in artifacts.items()
-            if module_id in closures
-            and tuple(map(id, closures[module_id])) == tuple(map(id, retained[module_id]))
+            if module_id in sources and sources[module_id].version == retained[module_id].version
         }
 
     def _resolve_program(
@@ -696,7 +698,7 @@ class EntryPipeline:
         retired_member_scopes: "frozenset[ScopePath]",
     ) -> EntryResult:
         """Lower and execute one program entry in the persistent IR image."""
-        from agnette.agl.artifact_cache import Sources
+        from agnette.agl.artifact_cache import dependency_sources
         from agnette.agl.eval.ir_interpreter import (
             HostConfigurationError,
             default_field_resolver,
@@ -736,10 +738,7 @@ class EntryPipeline:
         # other ``_LinkState`` field (``snapshot_state``/``restore_state``
         # cover every field of the dataclass for exactly this reason).
         link_snapshot = self._ctx._link_image.snapshot_state()
-        sources = {
-            mid: Sources(modules=closure)
-            for mid, closure in resolved_program.graph.dependency_closures().items()
-        }
+        sources = dependency_sources(resolved_program.graph)
         try:
             with frontend_recursion_boundary():
                 lowered = lower_repl_program(

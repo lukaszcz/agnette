@@ -9842,6 +9842,39 @@ class TestImports:
         assert later.ok, later.diagnostics
         assert _int(later.value) == 2
 
+    def test_library_wildcard_expansion_changes_with_same_dependencies(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agnette.agl.modules import loader
+        from agnette.agl.modules.ids import ModuleId
+        from agnette.agl.modules.roots import RootSet
+
+        (tmp_path / "tools").mkdir()
+        (tmp_path / "tools" / "a.agl").write_text("def value() -> int = 1\n")
+        (tmp_path / "tools" / "b.agl").write_text("def value() -> int = 2\n")
+        (tmp_path / "facade.agl").write_text(
+            "import tools/b\nimport tools/*::*\ndef result() -> int = value()\n"
+        )
+        expand = loader.expand_wildcard
+        include_b = False
+
+        def filtered(
+            prefix: tuple[str, ...], roots: RootSet, *, span: loader.SourceSpan | None = None
+        ) -> dict[ModuleId, Path]:
+            targets = expand(prefix, roots, span=span)
+            if not include_b:
+                targets.pop(ModuleId(("tools", "b")), None)
+            return targets
+
+        monkeypatch.setattr(loader, "expand_wildcard", filtered)
+        s = repl_session_with_root(tmp_path)
+        first = s.eval_entry("import facade::*\nresult()")
+        assert first.ok, first.diagnostics
+        assert _int(first.value) == 1
+        include_b = True
+        later = s.eval_entry("result()")
+        assert not later.ok
+
     def test_retained_wildcard_does_not_undo_a_later_module_replacement(
         self, tmp_path: Path
     ) -> None:
