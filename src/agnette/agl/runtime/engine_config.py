@@ -15,7 +15,7 @@ from agnette.agl.ir.reserved_nominals import AGENT_SANDBOX_ALIASES, AGENT_SANDBO
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.messages import invalid_value_message
-from agnette.agl.semantics.values import DecimalValue, IntValue, RecordValue
+from agnette.agl.semantics.values import DecimalValue, IntValue, RecordValue, TextValue
 from agnette.config.engine_keys import (
     ENGINE_KEY_KINDS,
     ENGINE_KEYS,
@@ -414,15 +414,19 @@ def _decode_host_value(raw: object, decoder: "ParamDecoder", *, trusted: bool = 
         raise ValueError(f"could not parse as {decoder.target_type_label}: {exc}") from exc
 
 
-def _read_engine_path(raw: object, origin: "ValueOrigin") -> object:
-    """Return *raw*, a path setting's, with its text read as ``std/path`` reads it from *origin*."""
-    from agnette.agl.runtime.arguments import OptionSome
+def _read_engine_path(value: RecordValue, origin: "ValueOrigin") -> RecordValue:
+    """Expand and anchor a validated optional path as ``std/path`` reads it from *origin*."""
+    from agnette.agl.runtime.option import option_text, some_value
 
-    if not isinstance(raw, OptionSome) or not isinstance(raw.value, str):
-        return raw
-    if origin.config_dir is None:
-        return OptionSome(expand_home(raw.value))
-    return OptionSome(anchor_path(raw.value, origin.config_dir, Path.cwd()))
+    text = option_text(value, nominals=NO_BUILTIN_DECLARATIONS)
+    if text is None:
+        return value
+    path = (
+        expand_home(text)
+        if origin.config_dir is None
+        else anchor_path(text, origin.config_dir, Path.cwd())
+    )
+    return some_value(TextValue(path), nominals=NO_BUILTIN_DECLARATIONS)
 
 
 def decode_engine_raw(
@@ -436,13 +440,13 @@ def decode_engine_raw(
     setting's (:func:`~agnette.agl.type_schema.engine_setting_decoders`). A path written
     at *origin* is expanded and anchored.
     """
-    if origin is not None and name in PATH_ENGINE_KEYS:
-        raw = _read_engine_path(raw, origin)
     if _KIND_BY_NAME.get(name) is EngineKeyKind.OPTION_DURATION:
         value = _decode_duration_option(raw, decoder)
     else:
         value = _decode_host_value(raw, decoder)
     _validate_host_engine_value(name, value)
+    if origin is not None and name in PATH_ENGINE_KEYS:
+        return _read_engine_path(cast(RecordValue, value), origin)
     return value
 
 
@@ -535,18 +539,20 @@ def validate_engine_value(
     The message is the reason alone; the caller names the setting.
 
     The one post-decode rule shared by host decoding (CLI, config tables,
-    manifest, ``@config``) and a runtime source write: a present
-    optional-string setting must not be blank, ``timeout`` must be a positive duration
-    (:func:`timeout_seconds`), and a non-negative key must not be
-    negative (:class:`EngineRangeError`). *nominals* is the table that stamped
-    *value*'s ``Option`` identity.
+    manifest, ``@config``) and a runtime source write: a present optional string must not
+    be blank, a path cannot contain a NUL, ``timeout`` must be a positive duration
+    (:func:`timeout_seconds`), and a non-negative key must not be negative
+    (:class:`EngineRangeError`). *nominals* stamped *value*'s ``Option`` identity.
     """
     if name in TEXT_OPTION_ENGINE_KEYS and isinstance(value, RecordValue):
         from agnette.agl.runtime.option import option_text
 
         text = option_text(value, nominals=nominals)
-        if text is not None and not text.strip():
-            raise ValueError("must not be blank")
+        if text is not None:
+            if not text.strip():
+                raise ValueError("must not be blank")
+            if name in PATH_ENGINE_KEYS and "\0" in text:
+                raise ValueError("must not contain a NUL character")
     if name == "timeout":
         from agnette.core.parse import InvalidTimeoutError
 
