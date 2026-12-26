@@ -351,9 +351,9 @@ class SafeBashComplete(BashComplete):
             args, incomplete, kept, quote = _bash_line(words, cword)
 
         def inserted(word: str) -> str:
-            if not word and not kept:
-                return quote * 2 if quote else "''"
             rest = word[len(kept) :]
+            if not rest:
+                return quote * 2 if quote else "''"
             # A ``~/`` the user typed stays bare, to expand.
             home = not quote and incomplete.removeprefix(kept).startswith("~/")
             if home and rest.startswith("~/"):

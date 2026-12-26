@@ -176,6 +176,21 @@ def test_empty_positional_candidate_is_inserted_as_an_argument(
         assert shell.words(line) == ["agm", "go", ""], line
 
 
+def test_bash_empty_attached_value_does_not_complete_files(
+    tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    program = tmp_path / "p.agl"
+    program.write_text(
+        'record Token\ninstance Complete[Token]\n  def completions(prefix) = [""]\n'
+        "program def main(@arg-named token: Token) -> unit = ()\n",
+        encoding="utf-8",
+    )
+    (work / "unrelated").touch()
+    with CompletionShell("bash", tmp_path, work, env) as shell:
+        line = shell.tab(f"agm exec {program} --token=")
+        assert shell.words(line) == ["agm", "exec", str(program), "--token="]
+
+
 def test_bash_completion_does_not_insert_partial_quoting(
     tmp_path: Path, work: Path, env: dict[str, str]
 ) -> None:
