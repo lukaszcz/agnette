@@ -65,6 +65,9 @@ level under a deeper body."
                 (format "record R\n  @doc(\"field\") %s: text\n" field) 2)
                2))))
 
+(ert-deftest agl-ind-not-identifier-after-prefix ()
+  (should (= (agl-ind--indent-of "def f(not: bool) =\n  not not\nnext\n" 3) 2)))
+
 (ert-deftest agl-ind-prefix-not-before-word-operand ()
   (dolist (word '("to" "and" "or" "in" "with"))
     (let ((text (format "def f(%s: bool) =\n  let a = not %s\na\n" word word)))

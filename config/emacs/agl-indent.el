@@ -519,12 +519,19 @@ operator character may end a name."
                      (agl--line-dangles-p)))))
         ;; The prefix `not\=' is a name after an operand or another `not\='.
         ((string= token "not")
-         (or (= (point) bol)
-             (agl--operator-name-char-p before)
-             (memq before '(?\( ?\[ ?\{ ?,))
-             (save-restriction
-               (narrow-to-region bol (point))
-               (agl--line-dangles-p))))
+         (and (not (and (looking-back "\\_<not\\_>" bol)
+                        (save-restriction
+                          (widen)
+                          (save-excursion
+                            (goto-char (agl--line-code-end))
+                            (skip-chars-backward " \t" bol)
+                            (= (point) end)))))
+              (or (= (point) bol)
+                  (agl--operator-name-char-p before)
+                  (memq before '(?\( ?\[ ?\{ ?,))
+                  (save-restriction
+                    (narrow-to-region bol (point))
+                    (agl--line-dangles-p)))))
         ((string-suffix-p "." token) (> (length token) 1))
         (t
          (and (not (member token '("$" "|" "=" "=>" ":=")))
