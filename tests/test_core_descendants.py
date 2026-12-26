@@ -8,12 +8,15 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from agnette.core import process
 from agnette.core.process import killing_descendants
+from tests._timeouts import OUTLIVES_DEADLOCK
 from tests.agl.isolated_runner import run_callable
 
 _SLEEPER = ["sleep", "60"]
@@ -63,6 +66,36 @@ def _every_child_is_killed(tmp_path: Path) -> None:
         with pytest.raises(ChildProcessError):
             os.waitpid(child.pid, os.WNOHANG)
         child.wait()
+
+
+def test_a_slow_first_scan_does_not_skip_descendant_cleanup(tmp_path: Path) -> None:
+    run_callable(_a_slow_first_scan_does_not_skip_descendant_cleanup, tmp_path)
+
+
+def _a_slow_first_scan_does_not_skip_descendant_cleanup(tmp_path: Path) -> None:
+    now = 0.0
+    scan = process._own_children
+
+    def find_children() -> list[int]:
+        nonlocal now
+        now = 10.0
+        return scan()
+
+    with subprocess.Popen(["sleep", str(OUTLIVES_DEADLOCK)]) as child:
+        try:
+            with pytest.MonkeyPatch.context() as patched:
+                patched.setattr(
+                    process, "time", SimpleNamespace(monotonic=lambda: now, sleep=time.sleep)
+                )
+                patched.setattr(process, "_own_children", find_children)
+                with killing_descendants():
+                    pass
+
+            with pytest.raises(ChildProcessError):
+                os.waitpid(child.pid, os.WNOHANG)
+        finally:
+            if child.poll() is None:
+                child.kill()
 
 
 def test_the_adopting_of_orphans_is_left_as_it_was(tmp_path: Path) -> None:

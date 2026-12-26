@@ -212,16 +212,20 @@ def _own_children() -> list[int]:
 
 
 def _kill_children() -> None:
-    """SIGKILL and reap this process's children until it has none, adopted ones included."""
+    """SIGKILL and reap this process's children, bounding retries after the first scan."""
+    children = _own_children()
     deadline = time.monotonic() + _DESCENDANT_KILL_WAIT
-    while (children := _own_children()) and time.monotonic() < deadline:
+    while children:
         for pid in children:
             # Another user's. No id is reused before its process is reaped, here.
             with contextlib.suppress(PermissionError):
                 os.kill(pid, signal.SIGKILL)
             with contextlib.suppress(ChildProcessError):
                 os.waitpid(pid, os.WNOHANG)
+        if time.monotonic() >= deadline:
+            break
         time.sleep(0.005)
+        children = _own_children()
 
 
 def kill_process_group(process: subprocess.Popen[bytes]) -> None:
