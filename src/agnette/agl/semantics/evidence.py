@@ -815,9 +815,24 @@ class EvidenceBuilder:
     def _derived(
         self, kind: BuiltinTrait, typ: Type, args: tuple[EvidenceTerm, ...], givens: Givens
     ) -> DerivedEv:
-        if kind is not BuiltinTrait.SHOW or not analyze_show(typ, self._table).custom:
+        if kind is not BuiltinTrait.SHOW:
             return DerivedEv(typ, args, trait=kind)
-        plan, requests = show_plan(typ, self._table, self.show_context(givens))
+
+        def alias_given(component: Type) -> Request | None:
+            goal = self._table.builtin_trait(BuiltinTrait.SHOW, (component,))
+            solved = solve_goal(goal, self._table, givens)
+            if isinstance(solved, Solved) and solved.given is not None:
+                return TraitRequest(goal, solved)
+            return None
+
+        has_alias_given = any(
+            self._table.builtin_trait_kind(entry.trait) is BuiltinTrait.SHOW
+            and entry.trait.type_args[0].aliases
+            for entry in givens.entries
+        )
+        if not has_alias_given and not analyze_show(typ, self._table).custom:
+            return DerivedEv(typ, args, trait=kind)
+        plan, requests = show_plan(typ, self._table, self.show_context(givens), alias_given)
         key = (context_key(givens, self._types), self._types.exact_key(typ))
         if key in self._planning:
             raise UnboundedShow(typ)

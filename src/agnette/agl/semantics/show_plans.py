@@ -11,7 +11,7 @@ parameters has a definition per type arguments, finitely many only where those d
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Protocol, assert_never
@@ -124,7 +124,9 @@ class _Builder[E]:
         type_vars: tuple[str, ...],
         context: ShowContext[E],
         keyed: frozenset[DeclId] = frozenset(),
+        given: Callable[[Type], E | None] | None = None,
     ) -> None:
+        self._given = given
         self._table = table
         self._context = context
         self._keyed = keyed
@@ -157,6 +159,15 @@ class _Builder[E]:
         return self._nodes[key][1]
 
     def _node(self, typ: Type, slots: Mapping[str, int]) -> ShowNode | None:
+        if (
+            typ.aliases
+            and not self._parametric((typ,))
+            and self._given is not None
+            and (request := self._given(typ)) is not None
+        ):
+            index = len(self._type_vars) + len(self.extras)
+            self.extras.append(request)
+            return ShowGiven(index)
         # An instance may be of an alias of any type, else only of a nominal or container one.
         if (typ.aliases or isinstance(typ, _STRUCTURED)) and (
             use := self._instance(typ)
@@ -354,6 +365,8 @@ class _Pruner:
             case ShowCustom(instance=instance, context=context, is_function=is_function):
                 kept = self.instances.setdefault(instance, len(self.instances))
                 return ShowCustom(kept, self._prune_context(context), is_function)
+            case ShowGiven(index=index) if index >= self._type_vars:
+                return ShowGiven(self._evidence(ShowEvidence(index)).index)
             case ShowParam() | ShowGiven():
                 return node
             case ShowEvidence() | ShowMarker():  # pragma: no cover
@@ -441,7 +454,10 @@ def _analyze(typ: Type, table: TypeTable) -> ShowAnalysis:
 
 
 def _build[E](
-    typ: Type, table: TypeTable, context: ShowContext[E]
+    typ: Type,
+    table: TypeTable,
+    context: ShowContext[E],
+    given: Callable[[Type], E | None] | None = None,
 ) -> tuple[_Builder[E], ShowNode | None, _Needing[E] | None]:
     """Build the unpruned plan of *typ*, whose instance uses take *context*.
 
@@ -450,7 +466,7 @@ def _build[E](
     needing it there.
     """
     type_vars = type_var_leaves(typ)
-    builder = _Builder(table, type_vars, context)
+    builder = _Builder(table, type_vars, context, given=given)
     root = builder.node(typ, {})
     dependent = dict(builder.dependent)
     pending = list(dependent)
@@ -468,7 +484,7 @@ def _build[E](
         None,
     )
     keyed = frozenset(builder.decls[index] for index in dependent) - infinite
-    builder = _Builder(table, type_vars, context, keyed)
+    builder = _Builder(table, type_vars, context, keyed, given)
     return builder, builder.node(typ, {}), needing
 
 
@@ -478,14 +494,17 @@ def marker_plan(typ: Type) -> ShowPlan:
 
 
 def show_plan[E](
-    typ: Type, table: TypeTable, context: ShowContext[E]
+    typ: Type,
+    table: TypeTable,
+    context: ShowContext[E],
+    given: Callable[[Type], E | None] | None = None,
 ) -> tuple[ShowPlan, tuple[E, ...]]:
     """Return the plan of *typ*, which :func:`analyze_show` finds custom, and the other
     evidence it reads.
 
     Raises :class:`UnboundedShow` if no finite plan exists.
     """
-    builder, root, needing = _build(typ, table, context)
+    builder, root, needing = _build(typ, table, context, given)
     if needing is not None:
         raise UnboundedShow(typ, needing)
     builder.summarize()
