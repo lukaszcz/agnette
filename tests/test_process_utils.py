@@ -852,12 +852,16 @@ class TestRunCaptureResultCapturedBytes:
         assert result.stdout.text() == "initial\n"
 
     def test_completed_stream_remains_untruncated_after_an_idle_timeout(
-        self, pass_time: Callable[[float], None]
+        self, pass_time: Callable[[float], None], tmp_path: Path
     ) -> None:
+        received = tmp_path / "received"
+        # Output handled after time has passed would restart the idle time.
         script = (
             "import os, time\n"
-            'os.write(1, b"\\xc3")\n'
+            'os.write(1, b"x\\xc3")\n'
             "os.close(1)\n"
+            f"while not os.path.exists({str(received)!r}):\n"
+            "    time.sleep(0.01)\n"
             'os.write(2, b"closed")\n'
             f"time.sleep({OUTLIVES_DEADLOCK})\n"
         )
@@ -870,6 +874,7 @@ class TestRunCaptureResultCapturedBytes:
 
         result = run_capture_result(
             [sys.executable, "-c", script],
+            stdout_callback=lambda _text: received.touch(),
             stderr_callback=idle_once_stdout_is_read,
             idle_timeout=DEADLOCK_TIMEOUT,
         )
