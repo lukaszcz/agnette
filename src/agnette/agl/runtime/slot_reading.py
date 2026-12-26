@@ -89,7 +89,7 @@ class Slot(Protocol):
         ...
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class SlotText:
     """A *text* that *slot* is to read."""
 

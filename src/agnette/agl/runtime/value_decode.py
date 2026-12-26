@@ -267,10 +267,10 @@ def _object_of(pairs: Iterable[tuple[str, object, int | None]]) -> dict[str, obj
     result: dict[str, object] = {}
     seen: set[str] = set()
     for key, value, at in pairs:
-        text = key.text if isinstance(key, SlotText) else key
-        if text in seen:
-            raise ValueDecodeError(f"duplicate dict key {key!r}", at)
-        seen.add(text)
+        if not isinstance(key, SlotText):
+            if key in seen:
+                raise ValueDecodeError(f"duplicate dict key {key!r}", at)
+            seen.add(key)
         result[key] = value
     return result
 
