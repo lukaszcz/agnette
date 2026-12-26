@@ -14,7 +14,7 @@
 
 ## Retained Library Image
 
-Every entry compiles a whole program, but the session reuses library artifacts and linked code while their dependencies and wildcard expansions are unchanged. Checked artifacts also depend on program-wide and session builtin types; shared match artifacts are published only when their builtin context follows the source graph. Lowering uses a persistent link image (`lower/repl.py`); runtime state stays session-local.
+Every entry compiles a whole program, but the session reuses library artifacts and linked code while their dependencies and wildcard expansions are unchanged. Lowering uses a persistent link image (`lower/repl.py`); runtime state stays session-local.
 
 ## Front-End Seam
 
