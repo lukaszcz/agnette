@@ -459,7 +459,8 @@ class RegisteredCommandGroup(TyperGroup):
             command_path, incomplete, ctx
         )
         if command_path and is_registered:
-            if incomplete.startswith("-") and not ctx.meta.get("completion_after_separator"):
+            metadata = cast(dict[str, object], ctx.meta)
+            if incomplete.startswith("-") and not metadata.get("completion_after_separator"):
                 from agnette.agm.completion import registered_command_param_completion
 
                 return registered_command_param_completion(command_path, incomplete, ctx)

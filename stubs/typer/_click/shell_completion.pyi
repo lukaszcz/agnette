@@ -30,6 +30,7 @@ class _Command(_Completer, Protocol):
 
 class _Context(Protocol):
     command: _Command
+    meta: dict[str, object]
 
 
 def add_completion_class(cls: type[ShellComplete], name: str) -> None: ...
