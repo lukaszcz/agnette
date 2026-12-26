@@ -127,6 +127,13 @@ def test_zsh_receives_every_candidate_and_help_as_a_quoted_word(complete: Comple
     assert all(text.isprintable() and text.startswith("help ") for _value, text in described)
 
 
+def test_zsh_offers_empty_candidate_instead_of_falling_back_to_files(complete: Complete) -> None:
+    output = complete("zsh", {**_zsh("agm go "), **offering([("", "empty value")])}, offering_main)
+
+    [specs] = _zsh_arrays(output)
+    assert [_described(spec) for spec in specs] == [("", "empty value")]
+
+
 def test_zsh_quoting_leaves_nothing_for_the_shell_to_rewrite() -> None:
     text = "".join(map(chr, range(1, 128))) + "é $(x)"
 

@@ -201,8 +201,7 @@ def _word_completions(
     return [
         CompletionItem(word, help=item.help)
         for item in target.shell_complete(ctx, value)
-        if (word := f"{prefix}{item.value}")
-        and surrogate_index(word) is None
+        if surrogate_index(word := f"{prefix}{item.value}") is None
         and not any(char in word for char in unusable)
     ], prefix
 
