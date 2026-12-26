@@ -484,6 +484,35 @@ def test_option_completion_reads_program_once(
     assert reads == 1
 
 
+def test_exec_file_separator_stops_host_options_but_not_program_options(
+    complete: Complete, tmp_path: Path
+) -> None:
+    program = tmp_path / "p.agl"
+    program.write_text(
+        "enum Mode\n  | alpha\nprogram def main(@arg-named mode: Mode) -> unit = ()\n"
+    )
+
+    def fish(tail: str) -> str:
+        return complete(
+            "fish",
+            {**_zsh(f"agm exec -- {program} {tail}"), "_TYPER_COMPLETE_FISH_ACTION": "get-args"},
+        )
+
+    assert fish("--warning=tab-indentation=al") == ""
+    assert "--warning" not in fish("--war")
+    assert fish("--mode=al") == "--mode=alpha"
+    assert (
+        complete(
+            "fish",
+            {
+                **_zsh(f"agm exec {program} --warning=tab-indentation=al"),
+                "_TYPER_COMPLETE_FISH_ACTION": "get-args",
+            },
+        )
+        == "--warning=tab-indentation=allow"
+    )
+
+
 def test_double_dash_preserves_positional_value_with_equals(complete: Complete) -> None:
     line = "agm run -- --foo=ba"
     variables = {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"}

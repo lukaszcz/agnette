@@ -171,11 +171,18 @@ def _word_completions(
         return result
 
     words = significant(words)
+    stopped_host_options: set[str] = set()
     if isinstance(ctx.command, ExecCommand):
         tail, _ = _exec_program_command(ctx)
         # The separator that selects FILE is not forwarded to the program.
         if words.count("--") > significant(list(tail.tokens)).count("--"):
             words.remove("--")
+            stopped_host_options = {
+                flag
+                for param in ctx.command.params
+                if isinstance(param, TyperOption)
+                for flag in (*param.opts, *param.secondary_opts)
+            }
     pending = next((param for param in params if _is_incomplete_option(ctx, words, param)), None)
     prefix = _attached_prefix(incomplete) if not pending and "--" not in words else ""
     # Short options consume the equals sign as part of their value.
@@ -198,11 +205,16 @@ def _word_completions(
     # Only an option takes an attached value.
     if prefix and not isinstance(target, TyperOption):
         return [], prefix
+    if isinstance(target, TyperOption) and any(
+        flag in stopped_host_options for flag in (*target.opts, *target.secondary_opts)
+    ):
+        return [], prefix
     unusable += "\0"
     return [
         CompletionItem(word, help=item.help)
         for item in target.shell_complete(ctx, value)
         if surrogate_index(word := f"{prefix}{item.value}") is None
+        and (target is not ctx.command or word not in stopped_host_options)
         and not any(char in word for char in unusable)
     ], prefix
 
@@ -400,6 +412,7 @@ class SafeZshComplete(ZshComplete):
             for index, options in enumerate(groups)
         )
         steps.append(f"_describe -t argument-rest $'\\x20' {sets}")
+        # A closing quote already in the suffix must precede any appended blank.
         return (
             f"local -a ws0 ws1 quote_opts; [[ -n $QISUFFIX ]] && quote_opts=(-S ''); "
             f"{arrays} {' && '.join(steps)}"
