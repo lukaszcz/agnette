@@ -147,7 +147,7 @@ def test_registered_positional_after_separator(
     )
     (package / MODULE_TREE_DIRNAME / "pick.agl").write_text(
         'record Branch\ninstance Complete[Branch]\n  def completions(prefix) = ["-draft"]\n'
-        'program def main(@arg-pos branch: Branch) -> unit = ()\n'
+        "program def main(@arg-pos branch: Branch) -> unit = ()\n"
     )
     install_directory(package, home=Path(env["HOME"]), env=env)
     with CompletionShell(name, tmp_path, work, env) as shell:
@@ -162,6 +162,18 @@ def test_zsh_completes_quoted_attached_option(
     with CompletionShell("zsh", tmp_path, work, env) as shell:
         line = shell.tab(typed)
         assert shell.words(line) == ["agm", "exec", "--sandbox=native"], line
+
+
+@pytest.mark.parametrize("name", SHELLS)
+@pytest.mark.parametrize("typed", ["agm go ", "agm go '", 'agm go "'])
+def test_empty_positional_candidate_is_inserted_as_an_argument(
+    name: str, typed: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    with CompletionShell(
+        name, tmp_path, work, {**env, **offering([("", "")])}, OFFERING_AGM
+    ) as shell:
+        line = shell.tab(typed)
+        assert shell.words(line) == ["agm", "go", ""], line
 
 
 def test_bash_completion_does_not_insert_partial_quoting(

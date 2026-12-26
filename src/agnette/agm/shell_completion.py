@@ -336,6 +336,8 @@ class SafeBashComplete(BashComplete):
             args, incomplete, kept, quote = _bash_line(words, cword)
 
         def inserted(word: str) -> str:
+            if not word and not kept:
+                return quote * 2 if quote else "''"
             rest = word[len(kept) :]
             # A ``~/`` the user typed stays bare, to expand.
             home = not quote and incomplete.removeprefix(kept).startswith("~/")
@@ -373,6 +375,13 @@ class SafeZshComplete(ZshComplete):
         steps = ["compset -P '[^=]#='"] if prefix else []
         if not items:
             return " && ".join([*steps, "_files"])
+        if not prefix and not incomplete and len(items) == 1 and not items[0].value:
+            description = zsh_quote(_plain_help(items[0].help or ""))
+            return (
+                f"local -a descriptions; descriptions=({description}); "
+                "if [[ -n $QIPREFIX ]]; then compadd -U -d descriptions -- ''; "
+                "else compadd -Q -U -d descriptions -- \\\"''\\\"; fi"
+            )
         cut = len(prefix)
         if incomplete[cut:].startswith("~/"):
             steps.append("compset -P '\\~/'")
