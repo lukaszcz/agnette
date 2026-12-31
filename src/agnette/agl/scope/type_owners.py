@@ -425,7 +425,7 @@ class TypeOwnerIndex:
         named = qname
         for current, owner in self._alias_chain(qname):
             named = current
-            if owner.alias is not None and not owner.renames:
+            if not owner.renames:
                 break
         return named
 

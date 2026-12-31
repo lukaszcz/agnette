@@ -673,8 +673,8 @@ def _load_into_graph(
             continue
 
         # Reject any import that resolves to the entry file.
-        if canonical_entry_path is not None and canon_path == canonical_entry_path:
-            raise ImportEntryError(mid, canonical_entry_path, span=_import_error_span(decl))
+        if canon_path == canonical_entry_path:
+            raise ImportEntryError(mid, canon_path, span=_import_error_span(decl))
 
         build = partial(_parse_imported_module, mid, canon_path, default_stdlib=default_stdlib)
         try:

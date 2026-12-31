@@ -737,11 +737,6 @@ class BindingRef:
         ``program def``'s every parameter, else the ``@param`` ones. This
         provenance survives imports like ``is_param``, so a ``@config`` key
         naming a parameter is checked without the owning module's syntax tree.
-    ``is_variant_member``
-        Whether this binding is a bare-exposed enum variant's constructor,
-        injected as a value/pattern convenience by variant expansion (never
-        by a use's or import's own ``members``). Such a binding never
-        contributes a type, whatever else shares its declaration route.
     ``is_trait_member``
         Whether the function is declared inside a trait, rather than separately
         in its scope. Only the former is retired with the trait.
@@ -759,17 +754,7 @@ class BindingRef:
     is_method: bool = False
     is_param: bool = False
     host_params: tuple[HostParam, ...] = ()
-    is_variant_member: bool = False
     is_trait_member: bool = False
-
-    @property
-    def contributes_a_type(self) -> bool:
-        """Whether this binding is eligible to contribute a type.
-
-        The one authoritative check for ``is_variant_member``'s invariant,
-        shared by every contribution predicate that must honour it.
-        """
-        return not self.is_variant_member
 
 
 # ---------------------------------------------------------------------------
@@ -1214,12 +1199,6 @@ class ModuleResolution:
         their source spelling, empty as for constructor patterns when a
         qualified owner is unavailable. Typecheck selects by the left
         operand's nominal type.
-    ``scope_qualified_spellings``
-        Qualified pattern and ``is`` test node ids whose qualifier names a
-        local plain scope or is a module qualifier. Their constructor
-        selection is complete: typecheck rejects a spelling no published
-        constructor fits against the matched type and never reads the
-        qualifier as a type owner or module route.
     ``pattern_slots``
         Scope-created field-directed pattern-slot metadata keyed by slot id.
         Branch-body references resolve directly to the shared slot binding.
@@ -1301,7 +1280,6 @@ class ModuleResolution:
     is_test_constructor_candidates: dict[int, tuple[ConstructorRef, ...]] = field(
         default_factory=dict
     )
-    scope_qualified_spellings: frozenset[int] = frozenset()
     pattern_slots: dict[int, PatternSlot] = field(default_factory=dict)
     match_site_pattern_slots: dict[int, tuple[int, ...]] = field(default_factory=dict)
     method_declarations: dict[DeclarationKey, ReceiverOwner] = field(default_factory=dict)
