@@ -31,6 +31,7 @@ __all__ = [
     "normalize_newlines",
     "one_of",
     "quoted",
+    "with_known_names",
 ]
 
 #: Columns of blank left margin every listed entry carries, and the gap
@@ -260,3 +261,16 @@ def name_clause(name: str, known: Iterable[str], label: str) -> str:
     rest = len(names) - _LISTED_NAMES
     more = f" and {rest} more" if rest > 0 else ""
     return f"{label}: {', '.join(map(quoted, names[:_LISTED_NAMES]))}{more}"
+
+
+def with_known_names(message: str, name: str, known: Iterable[str], label: str) -> str:
+    """Return *message* on the unknown *name*, followed by its :func:`name_clause` if any.
+
+    Names of more dot-separated words are listed after the others.
+    """
+
+    def words(candidate: str) -> int:
+        return candidate.count(".")
+
+    names = sorted(known, key=words)
+    return "; ".join(filter(None, (message, name_clause(name, names, label))))

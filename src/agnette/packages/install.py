@@ -54,7 +54,7 @@ from agnette.packages.distribution import (
     manifests_equivalent,
     materialize_distribution,
 )
-from agnette.packages.errors import DisciplineError, FetchError, error_detail, with_known_names
+from agnette.packages.errors import DisciplineError, FetchError, error_detail
 from agnette.packages.errors import PackageInstallError as PackageInstallError
 from agnette.packages.layout import StoreScope
 from agnette.packages.manifest import (
@@ -104,6 +104,7 @@ from agnette.packages.store import (
 from agnette.packages.store import (
     installed_packages as installed_packages,
 )
+from agnette.util.text import with_known_names
 from agnette.version import AGM_VERSION
 
 if TYPE_CHECKING:

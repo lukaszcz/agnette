@@ -45,6 +45,7 @@ _FOREIGN_VALUES: dict[str, str] = {
     "True": "Write 'true'.",
     "False": "Write 'false'.",
     "throw": "Write 'raise'.",
+    **dict.fromkeys(("str", "string", "String"), "Write 'x as text' to convert a value to text."),
     "println": "Write 'print'.",
     "unit": "Its value is written '()'.",
     "pass": "Write '()' for an expression that does nothing.",

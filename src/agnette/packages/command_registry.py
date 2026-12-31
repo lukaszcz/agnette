@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import NamedTuple
 
-from agnette.packages.errors import with_known_names
 from agnette.packages.manifest import (
     CommandSpec,
     command_paths_for_program,
@@ -13,6 +12,7 @@ from agnette.packages.manifest import (
     split_program_reference,
 )
 from agnette.packages.model import PackageInfo
+from agnette.util.text import with_known_names
 
 __all__ = [
     "CommandRegistry",

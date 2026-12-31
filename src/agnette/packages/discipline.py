@@ -59,7 +59,7 @@ from agnette.packages.command_registry import (
 )
 from agnette.packages.distribution import MANIFEST_NAME, distribution_files, normalized_manifest
 from agnette.packages.errors import DisciplineError as DisciplineError
-from agnette.packages.errors import error_detail, with_known_names
+from agnette.packages.errors import error_detail
 from agnette.packages.layout import MODULE_TREE_DIRNAME, TEST_TREE_DIRNAME
 from agnette.packages.manifest import (
     PackageManifest,
@@ -74,7 +74,7 @@ from agnette.packages.model import ModuleTree, PackageInfo, is_std_package_name
 from agnette.packages.walk import iter_module_files
 from agnette.util.graph import reachable_from, reachable_nodes
 from agnette.util.ident import is_identifier
-from agnette.util.text import normalize_newlines
+from agnette.util.text import normalize_newlines, with_known_names
 
 if TYPE_CHECKING:
     from agnette.agl.ir.contracts import ParamDecoder

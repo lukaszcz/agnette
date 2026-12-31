@@ -19,9 +19,9 @@ from agnette.command_catalog import (
 )
 from agnette.core.path import display_path
 from agnette.core.toml import TomlDict, TomlError, parse_toml, toml_dict, toml_value_text
-from agnette.packages.errors import error_detail, with_known_names
+from agnette.packages.errors import error_detail
 from agnette.packages.record import is_sha256_hex
-from agnette.util.text import normalize_newlines
+from agnette.util.text import normalize_newlines, with_known_names
 
 _SHA256_PREFIXES = ("sha256=", "sha256:", "sha256-")
 SHA256_FORM = "'sha256=' followed by 64 hexadecimal digits"

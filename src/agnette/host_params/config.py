@@ -64,7 +64,7 @@ from agnette.host_params.inherit import (
 )
 from agnette.host_params.projection import config_raw_value
 from agnette.host_params.surface import ParamSurface, ParamSurfaceEntry
-from agnette.packages.errors import with_known_names
+from agnette.util.text import with_known_names
 
 __all__ = [
     "DeclaredProgram",

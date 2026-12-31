@@ -132,6 +132,7 @@ end Tools
         ('let y = r"a"', "no prefix"),
         ("import lib\nlet y = lib::Shade", "'lib::Shade::Dark'"),
         ('let y = int("1")', "'x as int'"),
+        ("let y = str(1)", "'x as text'"),
         ("let y = unit", "'()'"),
         ("def f[T](x: T) -> int = T", "type name"),
         ("def f(a: int, b: int) -> int = a\nlet y = f(_, 1)", "'?'"),

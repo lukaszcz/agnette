@@ -1148,7 +1148,7 @@
   "tests/agl/rejections/lex/verbatim_in_brackets.agl": "444b33b340a589af64620ea7846f558b3308d8661cc2032bf06897a3b026972c",
   "tests/agl/rejections/lex/verbatim_under_indented_block.agl": "920da7fd754a1d3e6b01fe19769406a91edcef8cc61721f5ba567786c03c53e2",
   "tests/agl/rejections/match/non_exhaustive_boolean.agl": "07abf1140d10730c6c23137b68cb478c1c6ffa27b24cebdd993e8371d4fd45a0",
-  "tests/agl/rejections/match/non_exhaustive_enum.agl": "b19579ff9104770c3e5fdae63be5a21c354a269cd8355ccd417dc881fd75ef4f",
+  "tests/agl/rejections/match/non_exhaustive_enum.agl": "6e4d1545d7814ba49184918b9b432eb0c5a6447d6914fc7712c98c0d6e067a0f",
   "tests/agl/rejections/match/non_exhaustive_nested_payload.agl": "bf4413d719e9b7ddfeab75cbb13927d757bc79985e87cf666ed07518a127c202",
   "tests/agl/rejections/match/non_exhaustive_open_domains.agl": "cb483a6cf10f0632d3a5cf827aef1df9f6bdf9a992b2d5e3e26f6f0a6cf19937",
   "tests/agl/rejections/match/non_exhaustive_with_redundancy.agl": "6fafed91cf9a1d32edf4b233ad32a9164de7c050410c370058863e23f6bf4f68",
