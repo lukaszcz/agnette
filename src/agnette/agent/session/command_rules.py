@@ -39,7 +39,7 @@ def command_session_rules(
         command = agent.argv()
         continues = command_targets_session_id(command)
     except (ValueError, InterpolationError) as exc:
-        raise SessionAgentError(str(exc), "open") from exc
+        raise SessionAgentError(str(exc), "open", "invalid_agent") from exc
     if not continues and not single_use:
         raise SessionHostError(
             "A continuing command session requires a %{SESSION_ID} placeholder in its "

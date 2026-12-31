@@ -1,0 +1,25 @@
+# An exception the host builds renders its fields in declaration order, like a constructed one.
+import std/text
+
+let fields = [
+  "agent",
+  "target-type",
+  "expected-schema",
+  "raw",
+  "normalized-raw",
+  "validation-errors",
+  "attempts",
+  "metadata",
+]
+
+program def main() -> unit =
+  let counter: Agent = AgentCommand("counter")
+  try
+    let count: int = counter.ask("How many?", parse-error-retries = 0)
+    print count
+  catch AgentParseError as e =>
+    var rest = e as text
+    for field in fields do
+      let parts = rest.split(", %{field} = ")
+      print "%{field}: %{parts.size()}"
+      rest := parts[parts.size() - 1]

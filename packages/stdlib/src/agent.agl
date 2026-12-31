@@ -52,8 +52,8 @@ exception AgentParseError extends Exception
 @doc("""
   Ask an agent and parse its response as the requested type.
 
-  Raises `AgentCallError` on invocation failure or `AgentParseError` when parsing fails after the
-  configured retries.
+  Raises `AgentCallError` on invocation failure, `SessionError` when the default session cannot be
+  opened, or `AgentParseError` when parsing fails after the configured retries.
 """)
 builtin def ask[T]{Decodable[T]}(
   @arg-pos prompt: text,

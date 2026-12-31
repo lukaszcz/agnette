@@ -321,7 +321,7 @@ class ScriptedAgent:
                 try:
                     continues_conversation = command_targets_session_id(spec.argv())
                 except (ValueError, InterpolationError) as error:
-                    raise SessionAgentError(str(error), "open") from error
+                    raise SessionAgentError(str(error), "open", "invalid_agent") from error
                 command_without_session_id = self.require_session_id and not continues_conversation
                 capabilities = frozenset({SessionOperation.ASK, SessionOperation.CHAT})
                 supports_name = False
@@ -944,7 +944,7 @@ class ScenarioSessionHost:
         from agnette.agl.runtime.sessions import SessionHostError as AglSessionHostError
 
         if isinstance(error, SessionAgentError):
-            raise AglSessionAgentError(error.message, error.operation) from error
+            raise AglSessionAgentError(error.message, error.operation, error.cause) from error
         raise AglSessionHostError(error.message, error.operation) from error
 
 

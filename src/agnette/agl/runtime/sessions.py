@@ -107,8 +107,9 @@ class SessionHostError(Exception):
 
 def from_backend_error(error: protocol.SessionHostError) -> SessionHostError:
     """The host error that reports the backend layer's *error*."""
-    agent = isinstance(error, protocol.SessionAgentError)
-    return (SessionAgentError if agent else SessionHostError)(error.message, error.operation)
+    if isinstance(error, protocol.SessionAgentError):
+        return SessionAgentError(error.message, error.operation, error.cause)
+    return SessionHostError(error.message, error.operation)
 
 
 def session_error_value(error: SessionHostError, nominals: "BuiltinNominals") -> ExceptionValue:
@@ -123,7 +124,16 @@ def session_error_value(error: SessionHostError, nominals: "BuiltinNominals") ->
 
 
 class SessionAgentError(SessionHostError):
-    """An invalid agent value encountered while opening a session."""
+    """An agent that is invalid or cannot start, met while starting its session process.
+
+    *cause* is the ``AgentCallError`` cause an explicit-agent ``ask`` reports.
+    """
+
+    def __init__(
+        self, message: str, operation: str, cause: protocol.SessionAgentFailureCause
+    ) -> None:
+        super().__init__(message, operation)
+        self.cause = cause
 
 
 class SessionAskError(Exception):

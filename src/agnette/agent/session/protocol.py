@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
-from typing import Protocol
+from typing import Literal, Protocol, TypeAlias
 
 from agnette.agent.spec import AgentSpec, PermissionMode, SessionTransport
 from agnette.agent.transport import AgentCallInfo, AgentOutputCallback, AgentTransportError
@@ -97,8 +97,18 @@ class SessionHostError(Exception):
         super().__init__(message)
 
 
+SessionAgentFailureCause: TypeAlias = Literal["invalid_agent", "spawn_failure", "sandbox_failure"]
+
+
 class SessionAgentError(SessionHostError):
-    """An invalid agent configuration rejected while opening a session."""
+    """An agent that is invalid or cannot start, met while starting its session process.
+
+    *cause* is what a call that opened the session only for itself reports.
+    """
+
+    def __init__(self, message: str, operation: str, cause: SessionAgentFailureCause) -> None:
+        super().__init__(message, operation)
+        self.cause = cause
 
 
 class UnsupportedOperationError(SessionHostError):

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, get_type_hints
 
 import pytest
 
+from agnette.agent.session.service import create_agl_session_host
 from agnette.agent.spec import (
     AGENT_SPECS,
     AgentClaude,
@@ -28,6 +29,7 @@ from agnette.config.context import ConfigContext
 from tests._agent_cli_helpers import CaptureOutcome, CaptureTransport
 from tests._agl_helpers import (
     agent_value,
+    agl_roots,
     hermetic_get_sandbox_context,
     run_inline_code,
     session_sandbox_context,
@@ -1093,6 +1095,44 @@ def test_missing_srt_becomes_an_agent_call_error(
     metadata = result.error.fields["metadata"]
     assert isinstance(metadata, dict)
     assert metadata["stderr_tail"]
+
+
+@pytest.mark.parametrize("sandboxed", [False, True])
+def test_pi_that_cannot_start_fails_an_ask_as_a_call_and_an_open_as_a_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    sandboxed: bool,
+) -> None:
+    home = tmp_path / "home"
+    write_sandbox_home(home)
+    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: None)
+    sandbox = "Sandbox" if sandboxed else "AgentSandbox::Disabled"
+    result = PipelineDriver(
+        resolve_agent_spec=None,
+        session_host=create_agl_session_host(
+            idle_timeout=None, get_sandbox_context=session_sandbox_context(home)
+        ),
+        get_sandbox_context=None,
+    ).run(
+        "import std/env::Environ\n"
+        "import std/session::Session\n"
+        "program def main() -> unit =\n"
+        f'  let environment = Environ({{"PATH": "{tmp_path / "absent"}"}})\n'
+        "  try\n"
+        f'    print(AgentPi().ask("hello", sandbox = {sandbox}, env = environment))\n'
+        "  catch AgentCallError as e =>\n"
+        "    print(e.cause)\n"
+        "  try\n"
+        f"    Session::open(AgentPi(), sandbox = {sandbox}, env = environment).close()\n"
+        "  catch SessionError as e =>\n"
+        "    print(e.operation)\n",
+        roots=agl_roots(),
+    )
+
+    assert result.ok, result
+    cause = "sandbox_failure" if sandboxed else "spawn_failure"
+    assert capsys.readouterr().out == f"{cause}\nopen\n"
 
 
 @pytest.mark.parametrize("outcome", ["success", "failure"])

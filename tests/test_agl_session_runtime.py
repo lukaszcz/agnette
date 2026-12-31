@@ -433,7 +433,7 @@ def test_agent_method_maps_session_agent_errors_to_agent_call_errors() -> None:
             env: dict[str, str],
         ) -> str:
             del permission_mode, sandbox, env
-            raise SessionAgentError("invalid agent", "open")
+            raise SessionAgentError("invalid agent", "open", "invalid_agent")
 
     result = _run(
         'program def main() -> unit =\n  let r: text = AgentCommand("bad").ask("prompt")\n  ()',

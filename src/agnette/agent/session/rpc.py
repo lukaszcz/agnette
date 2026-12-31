@@ -21,6 +21,8 @@ from agnette.agent.session.protocol import (
     BackendSettings,
     PortableSession,
     SandboxFixture,
+    SessionAgentError,
+    SessionAgentFailureCause,
     SessionAskError,
     SessionAskRequest,
     SessionAskResponse,
@@ -785,6 +787,12 @@ def _write_command(
             pending = _pump(child, deadline, pending, wakeup)
 
 
+def _start_failure(
+    exc: Exception, operation: str, cause: SessionAgentFailureCause
+) -> SessionAgentError:
+    return SessionAgentError(f"Could not start Pi RPC session: {exc}", operation, cause)
+
+
 def _spawn(
     agent: AgentPi,
     command: list[str],
@@ -802,7 +810,7 @@ def _spawn(
         try:
             prepared = sandbox_run.context.prepare(command, spec, env=env)
         except SANDBOX_PREPARATION_ERRORS as exc:
-            raise SessionHostError(f"Could not start Pi RPC session: {exc}", operation) from exc
+            raise _start_failure(exc, operation, "sandbox_failure") from exc
         argv = prepared.argv
     started: list[_RpcChild] = []
     startup.callback(_abandon_start, started, prepared)
@@ -821,7 +829,7 @@ def _spawn(
                 cwd=prepared.cwd if prepared is not None else None,
             )
         except (OSError, ValueError) as exc:
-            raise SessionHostError(f"Could not start Pi RPC session: {exc}", operation) from exc
+            raise _start_failure(exc, operation, "spawn_failure") from exc
         stdout = cast(IO[bytes], process.stdout)
         stderr = cast(IO[bytes], process.stderr)
         started.append(

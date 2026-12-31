@@ -538,15 +538,15 @@ class EffectHandlers:
                 message,
                 nominals=self._ctx._program.builtin_nominals,
                 fields={
-                    "raw": TextValue(last_raw or ""),
-                    "normalized-raw": TextValue(normalized_text),
                     "agent": agent,
-                    "attempts": IntValue(max_attempts),
                     "target-type": TextValue(target_type_label),
                     "expected-schema": JsonValue(
                         None if json_schema is None else cast(object, json.loads(json_schema))
                     ),
+                    "raw": TextValue(last_raw or ""),
+                    "normalized-raw": TextValue(normalized_text),
                     "validation-errors": JsonValue(errors_json),
+                    "attempts": IntValue(max_attempts),
                     "metadata": JsonValue(None),
                 },
             )
@@ -686,12 +686,12 @@ class EffectHandlers:
         """Map a host lifecycle failure to the catchable SessionError shape."""
         raise AglRaise(session_error_value(error, self._ctx._program.builtin_nominals)) from error
 
-    def _invalid_agent_error(self, agent: RecordValue, error: SessionAgentError) -> NoReturn:
-        """Preserve agent-value failures across the session-opening boundary."""
+    def _session_agent_error(self, agent: RecordValue, error: SessionAgentError) -> NoReturn:
+        """Report the failure of an ``ask``'s own session to open as that of the agent call."""
         self._raise_agent_call_error(
             agent,
             AgentCallHostError(
-                cause="invalid_agent",
+                cause=error.cause,
                 exit_code=None,
                 stderr_tail=error.message,
                 elapsed=0.0,
@@ -978,7 +978,7 @@ class EffectHandlers:
                 env=env,
             )
         except SessionAgentError as error:
-            self._invalid_agent_error(agent, error)
+            self._session_agent_error(agent, error)
         except SessionHostError as error:
             self._session_error(error)
 

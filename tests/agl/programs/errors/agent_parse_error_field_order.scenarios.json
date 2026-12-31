@@ -1,0 +1,32 @@
+{
+  "scenarios": [
+    {
+      "name": "fields_follow_the_declaration",
+      "agents": {
+        "counter": [
+          "\"few\""
+        ]
+      },
+      "expect": {
+        "stdout": "agent: 2\ntarget-type: 2\nexpected-schema: 2\nraw: 2\nnormalized-raw: 2\nvalidation-errors: 2\nattempts: 2\nmetadata: 2\n",
+        "calls": {
+          "counter": 1
+        }
+      }
+    },
+    {
+      "name": "a_parsed_answer_raises_nothing",
+      "agents": {
+        "counter": [
+          "3"
+        ]
+      },
+      "expect": {
+        "stdout": "3\n",
+        "calls": {
+          "counter": 1
+        }
+      }
+    }
+  ]
+}

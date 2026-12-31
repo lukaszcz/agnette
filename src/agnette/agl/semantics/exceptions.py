@@ -51,7 +51,8 @@ def make_builtin_exception(
     that table resolves for *type_name* rather than a hardcoded one; its
     display spelling is looked up from the program's descriptor table when
     rendered, never stored on the value. *fields* maps the declared AgL field
-    names beyond ``message`` to their values.
+    names beyond ``message`` to their values, in declaration order, which is the
+    order they render in.
     """
     all_fields: dict[str, Value] = {"message": TextValue(message)}
     all_fields.update(fields or {})
