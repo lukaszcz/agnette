@@ -88,6 +88,13 @@ class TestDefaultBranchFromRepo:
         _source, clone = clone_local_remote(tmp_path, env, default_branch="develop")
         assert default_branch_from_repo(clone, env=env) == "develop"
 
+    def test_a_local_branch_named_like_the_remote_one_changes_nothing(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        _source, clone = clone_local_remote(tmp_path, env)
+        git_run(clone, ["branch", "origin/main"], env)
+        assert default_branch_from_repo(clone, env=env) == "main"
+
     def test_exits_when_the_checkout_has_no_origin(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:

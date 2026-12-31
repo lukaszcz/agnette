@@ -430,14 +430,14 @@ def unique_remote_branch_ref(
 
 
 def default_remote_branch_ref(repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
-    """Return the local remote-tracking ref for origin's default branch, or exit.
+    """Return the full remote-tracking ref of origin's default branch, or exit.
 
-    The ref is ``refs/remotes/origin/HEAD``, which ``git clone`` records and a remote
+    ``refs/remotes/origin/HEAD`` names it, which ``git clone`` records and a remote
     added later lacks until ``git remote set-head`` sets it.
     """
 
     returncode, stdout, _ = capture_or_exit(
-        [*_git_args(repo_dir), "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+        [*_git_args(repo_dir), "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
         env=env,
     )
     default_ref = stdout.strip() if returncode == 0 else ""
@@ -516,7 +516,7 @@ def default_branch_from_remote(repo_url: str, *, env: dict[str, str] | None = No
 def default_branch_from_repo(repo_path: Path, *, env: dict[str, str] | None = None) -> str:
     """Return the default branch of the local repository's origin, or exit."""
 
-    return default_remote_branch_ref(repo_path, env=env).removeprefix("origin/")
+    return default_remote_branch_ref(repo_path, env=env).removeprefix("refs/remotes/origin/")
 
 
 def repo_name_from_url(repo_url: str) -> str:
