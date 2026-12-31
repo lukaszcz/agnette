@@ -510,12 +510,21 @@ def test_a_value_of_unknown_alias_arguments_takes_the_others(tmp_path: Path) -> 
         pytest.param("array[Tag[U]]", "[mktag(), mktag()]", id="elements"),
         pytest.param("array[Tag[U]]", "pk([mktag()], [mktag()])", id="joined-calls"),
         pytest.param("Tag[U]", "(if true => mktag() | else => mktag())", id="branches"),
+        pytest.param("Tag[U]", "(if true => mktag() | else => tagof(p))", id="known-branch"),
+        pytest.param("array[Tag[array[U]]]", "[mktags(), mktags()]", id="part-of-an-argument"),
     ],
 )
 def test_an_unknown_argument_of_an_alias_is_inferred_from_the_slot(
     tmp_path: Path, slot: str, argument: str
 ) -> None:
-    outcomes = _outcomes(tmp_path, "Tag[U]", ((slot, argument), ("U", "p")), bound=False)
+    declarations = 'def mktags[V]() -> Tag[array[V]] = "x"\n'
+    outcomes = _outcomes(
+        tmp_path,
+        "Tag[U]",
+        ((slot, argument), ("U", "p")),
+        bound=False,
+        declarations=declarations,
+    )
     assert set(outcomes.values()) == {"Tag[P]"}, outcomes
 
 
