@@ -2805,7 +2805,8 @@ class TestExceptionDefInGraph:
         self, tmp_path: Path, header: str
     ) -> None:
         bindings = evaluate_ir_graph(
-            f'{header}\nlet error: library::A::X = X(message = "boom")\nlet result = error.message\n',
+            f'{header}\nlet error: library::A::X = X(message = "boom")\n'
+            "let result = error.message\n",
             {"library": "scope A\n  enum E | X | Y\n  exception X extends Exception\nend A"},
             tmp_path,
         )
