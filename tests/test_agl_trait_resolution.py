@@ -253,6 +253,21 @@ class TestGivens:
         ):
             assert trait_applicability(base.decl_node_id, receiver, table, givens, ()) is expected
 
+    def test_method_lookup_reaches_an_unsolved_part_through_several_supertraits(self) -> None:
+        table = resolve_and_check_entry(
+            "trait Base[A]\n"
+            "trait Middle[A] extends Base[array[A]]\n"
+            "trait Derived[A] extends Middle[Option[A]]\n"
+        ).type_env.type_table
+        base = _by_name(table, "Base")
+        givens = givens_of([_spec(table, "Derived")], table)
+
+        for receiver, expected in (
+            (ArrayType(InferenceVarType()), Applicability.POSSIBLY),
+            (ArrayType(ArrayType(InferenceVarType())), Applicability.NO),
+        ):
+            assert trait_applicability(base.decl_node_id, receiver, table, givens, ()) is expected
+
     def test_method_lookup_prunes_incompatible_receiver_specializations(self) -> None:
         # The CPU budget guards against expanding the wrapping branches before the direct Base.
         levels = 20
