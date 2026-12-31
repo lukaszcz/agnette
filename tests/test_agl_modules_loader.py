@@ -189,6 +189,7 @@ class TestGraphBuild:
         assert {array_id, dict_id, text_id, json_id, math_id}.issubset(
             graph.adjacency[STD_PRELUDE_ID]
         )
+        assert STD_PRELUDE_ID not in graph.adjacency[STD_PRELUDE_ID]
 
     def test_imported_module_appears_in_graph(self, tmp_path: Path) -> None:
         root = tmp_path / "r"

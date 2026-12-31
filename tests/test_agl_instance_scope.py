@@ -153,6 +153,14 @@ def test_a_named_instance_name_may_not_be_a_reserved_name(tmp_path: Path) -> Non
     assert _rejection(tmp_path, source).span is not None
 
 
+@pytest.mark.parametrize("member", ["print", "render"])
+def test_a_trait_member_named_as_a_built_in_call_needs_its_trait_from_the_module(
+    tmp_path: Path, member: str
+) -> None:
+    trait = f"trait Printer[A]\n  def {member}(x: A) -> text\n\n"
+    assert _rejection(tmp_path, f"{trait}::{member}(4)\n").span is not None
+
+
 def test_an_instance_is_only_allowed_at_the_root(tmp_path: Path) -> None:
     source = (
         "trait Show[A]\n  def show(x: A) -> text\n\n"

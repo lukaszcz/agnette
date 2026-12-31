@@ -147,6 +147,20 @@ _SCENARIOS = {
             "kept": accepted("f()", "int"),
         },
     ),
+    "import-tail-hides-what-an-alias-of-an-applied-alias-reaches": Scenario(
+        modules={
+            "lib": (
+                "record Box[T]\n  value: T\n\ndef Box::make() -> int = 1\n\n"
+                "type IntBox = Box[int]\ntype Short = IntBox\n\ndef f() -> int = 3\n"
+            )
+        },
+        header=("import lib::* hiding Short",),
+        probes={
+            "target": rejected("Box(1)", HiddenMemberError, "Box"),
+            "target-member": rejected("Box::make()", HiddenMemberError, "Box::make"),
+            "kept": accepted("f()", "int"),
+        },
+    ),
     "import-tail-hides-a-member-through-an-alias": Scenario(
         modules={"lib": _LIB},
         header=("import lib::* hiding HBox::j",),

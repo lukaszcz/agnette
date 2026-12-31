@@ -7,7 +7,12 @@ from pathlib import Path
 
 from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.semantics.values import DecimalValue, IntValue, RecordValue, TextValue
-from tests.agl.ir_harness import evaluate_ir, evaluate_ir_graph, lower_inline_ir
+from tests.agl.ir_harness import (
+    evaluate_ir,
+    evaluate_ir_graph,
+    evaluate_ir_raises,
+    lower_inline_ir,
+)
 
 
 def test_bound_method_partial_captures_receiver_once() -> None:
@@ -191,3 +196,13 @@ def test_cross_module_constructor_partial_uses_shared_lowering(tmp_path: Path) -
     point = result["point"]
     assert isinstance(point, RecordValue)
     assert point.fields["x"] == IntValue(7)
+
+
+def test_partial_render_widens_its_argument_to_the_explicit_target() -> None:
+    """An int too large for a decimal fails when the partial is called."""
+    source = (
+        "let huge = 2.pow(3400000)\n"
+        "let shown: bool -> text = render::[decimal](huge, pretty = ?)\n"
+        "print shown(false)\n"
+    )
+    assert evaluate_ir_raises(source).type_name == "ArithmeticError"

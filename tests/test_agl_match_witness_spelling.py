@@ -303,6 +303,15 @@ _RECORD_ROWS = {
     "own-alias": pytest.param(
         _case("import lib\ntype F = lib::Flag\n", "F"), "F(on = true)", "F(on = false)"
     ),
+    "own-alias-of-a-record-scope-member": pytest.param(
+        _case(
+            "record Box\n  n: int\n\nscope Box\n  record Flag\n    on: bool\nend Box\n\n"
+            "type F = Box::Flag\n",
+            "Box::Flag",
+        ),
+        "Box::Flag(on = true)",
+        "F(on = false)",
+    ),
     "renamed-import": pytest.param(
         _case("import lib::{Flag as F}\n", "F"), "F(on = true)", "F(on = false)"
     ),

@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 import pytest
 
-from agnette.agl.diagnostics import HiddenMemberError
+from agnette.agl.diagnostics import HiddenMemberError, ReferencedMemberError
 from agnette.agl.scope.symbols import (
     AmbiguousConstructorError,
 )
@@ -40,6 +40,9 @@ _OPT = (
     "type IntOpt = Opt[int]\ntype DecOpt = Opt[decimal]\n"
 )
 _REFERENCED = "import other\n\nenum E = other::Rec | Other\n"
+_REFERENCED_SCOPE_MEMBER = (
+    "scope Deep\n  record Blue\nend Deep\n\nenum Color = ::Deep::Blue | Other\n"
+)
 _MODULES = {
     "a": _COLOR,
     "b": _RED_RECORD,
@@ -332,6 +335,18 @@ _ROUTES = {
             "inline": accepted("ref::Other", _OTHER),
             "anchored": accepted("/ref::Other", _OTHER),
         },
+    ),
+    "referenced-scope-member-via-route": Scenario(
+        modules={"lib": _REFERENCED_SCOPE_MEMBER},
+        header=("import lib",),
+        probes={
+            "module": rejected("lib::Blue()", ReferencedMemberError, "lib::Blue"),
+            "own-path": accepted("lib::Deep::Blue()", "record lib::Deep::Blue"),
+        },
+    ),
+    "own-referenced-scope-member": Scenario(
+        header=(_REFERENCED_SCOPE_MEMBER.rstrip(),),
+        probes={"root": rejected("::Blue()", ReferencedMemberError, "::Blue")},
     ),
 }
 
