@@ -5117,6 +5117,20 @@ class TestPartialDeclaredCalls:
     def test_generic_partial_explicit_type_arg_arity_error(self) -> None:
         reject_at("def f[T](x: T) -> T = x\nlet g = f::[int, text](?)\ng", "f::[int, text](?)")
 
+    @pytest.mark.parametrize("use", ["size::[int]", "size::[int](1)"])
+    def test_type_arguments_of_a_function_without_type_parameters_are_rejected(
+        self, use: str
+    ) -> None:
+        reject_at(f"def size(x: int) -> int = x\nlet made = {use}\nmade", use)
+
+    @pytest.mark.parametrize("name", ["ask", "exec", "print"])
+    def test_a_scoped_function_named_like_a_builtin_takes_its_own_type_arguments(
+        self, name: str
+    ) -> None:
+        source = f"scope Own\n  def {name}[T, U](x: T, y: U) -> U = y\nend Own\n"
+        assert_type(f'{source}let f = Own::{name}::[int, text]\nf(1, "a")', "text")
+        reject_at(f"{source}Own::{name}::[int]", f"Own::{name}::[int]")
+
     def test_non_generic_partial_explicit_type_args_rejected(self) -> None:
         reject_at("def f(x: int) -> int = x\nlet g = f::[int](?)\ng", "f::[int](?)")
 
