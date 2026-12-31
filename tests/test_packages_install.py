@@ -1305,17 +1305,40 @@ def test_legacy_activation_orders_are_assigned_when_an_editable_package_is_prese
 ) -> None:
     alpha = _package(tmp_path / "alpha", "alpha", "1.0.0")
     bravo = _package(tmp_path / "bravo", "bravo", "1.0.0")
+    charlie = _package(tmp_path / "charlie", "charlie", "1.0.0")
     home = tmp_path / "home"
     install_directory(alpha, home=home, env={}, editable=True)
-    active_alpha = load_activation_index(global_store(home=home, env={})).packages["alpha"]
+    install_directory(bravo, home=home, env={})
+    version = semver.Version.parse("1.0.0")
     write_activation_index(
         global_store(home=home, env={}),
-        ActivationIndex({"alpha": ActivePackage(active_alpha.version, editable=alpha)}),
+        ActivationIndex(
+            {"alpha": ActivePackage(version, editable=alpha), "bravo": ActivePackage(version)}
+        ),
     )
-    install_directory(bravo, home=home, env={})
+    install_directory(charlie, home=home, env={})
 
-    index = load_activation_index(global_store(home=home, env={}))
-    assert index.packages["alpha"].registration_order > 0
+    packages = load_activation_index(global_store(home=home, env={})).packages
+    orders = {active.registration_order for active in packages.values()}
+    assert len(orders) == 3
+    assert min(orders) > 0
+
+
+def test_an_install_leaves_an_active_dependency_as_it_was_activated(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    store = global_store(home=home, env={})
+    install_directory(
+        _package(tmp_path / "alpha", "alpha", "1.0.0"), home=home, env={}, shadow=True
+    )
+    before = load_activation_index(store).packages["alpha"]
+
+    install_directory(
+        _package(tmp_path / "bravo", "bravo", "1.0.0", '\n[dependencies]\nalpha = "1.0.0"\n'),
+        home=home,
+        env={},
+    )
+
+    assert load_activation_index(store).packages["alpha"] == before
 
 
 def test_install_merges_commands_and_unregisters_them_on_uninstall(
