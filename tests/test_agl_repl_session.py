@@ -8315,6 +8315,23 @@ class TestFuncDef:
 class TestInfixDecl:
     """REPL persistence of user-defined infix operator declarations."""
 
+    def test_a_failed_entry_changes_only_the_fixities_it_reached(self) -> None:
+        s = open_session()
+        declare = "infixl <+> at 6\ndef <+>(a: int, b: int) -> int = a - b"
+        use = "10 <+> 3 <+> 2"
+
+        _, left, _, unreached, _, reached = loop_output(
+            s,
+            declare,
+            use,
+            "let bad = [1][4]\ninfixr <+> at 6",
+            use,
+            "infixr <+> at 6\nlet bad = [1][4]",
+            use,
+        )
+
+        assert (left, unreached, reached) == ("5", "5", "9")
+
     def test_infixl_usable_in_subsequent_entry(self) -> None:
         # ``infixl`` declared in one entry must make the operator usable in a
         # later entry (the fixity persists across entries).
