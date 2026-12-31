@@ -4273,12 +4273,7 @@ class _Checker:
             raise _type_argument_count_error(ref.name, 0, len(node.type_args), node.span)
 
         sig = self._env.function_signature_of(ref.decl_node_id)
-        builtin_kind = (
-            BUILTIN_CALL_NAMES.get(ref.name)
-            if ref.is_builtin and ref.kind is BinderKind.function_binding
-            else None
-        )
-        if builtin_kind is not None and sig.type_params:
+        if ref.is_builtin and ref.name in BUILTIN_CALL_NAMES and sig.type_params:
             if len(node.type_args) != 1:
                 raise _type_argument_count_error(ref.name, 1, len(node.type_args), node.span)
             target = self._env.resolve_type_expr(
@@ -4294,8 +4289,6 @@ class _Checker:
             )
             self._record_node_type(node.expr.node_id, builtin_type)
             return builtin_type
-        if not sig.type_params:
-            raise _type_argument_count_error(ref.name, 0, len(node.type_args), node.span)
 
         subst = self._apply_explicit_type_args(
             node, node.expr, ref, sig.type_params, sig.constraints
