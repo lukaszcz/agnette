@@ -36,6 +36,9 @@ def complete(
         main: Callable[[], None] = cli.main,
         status: int = 0,
     ) -> str:
+        # Click names the program after ``argv`` only when ``__main__`` belongs to no package,
+        # which it does under ``python -m pytest`` but not in an xdist worker.
+        monkeypatch.setattr(sys.modules["__main__"], "__package__", None)
         monkeypatch.setattr(sys, "argv", ["agm"])
         for name, value in {"_AGM_COMPLETE": f"complete_{shell}", **variables}.items():
             monkeypatch.setenv(name, value)
