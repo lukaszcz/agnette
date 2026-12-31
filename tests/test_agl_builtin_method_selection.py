@@ -24,7 +24,7 @@ from agnette.agl.semantics.types import (
 )
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._agl_helpers import agl_std_package_roots
-from tests.agl.ir_harness import run_inline_ir
+from tests.agl.ir_harness import evaluate_ir_output, run_inline_ir
 
 _FIXTURE_STDLIB = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
 _FIXTURE_ROOTS = RootSet(roots=frozenset(), stdlib_roots=frozenset({_FIXTURE_STDLIB}))
@@ -65,35 +65,18 @@ def test_builtin_method_table_selects_by_receiver_constructor(
     assert merged.method_candidates(receiver, "selected") == (method,)
 
 
-def test_prelude_reexports_builtin_receiver_scopes_for_bare_routes() -> None:
-    prepared = PipelineDriver.prepare_program(
+def test_prelude_exposes_receiver_methods_by_route_and_by_dot() -> None:
+    output = evaluate_ir_output(
         "program def main() -> unit =\n"
         '  print(text::trim(" value "))\n'
-        "  print(array::size([1]))\n"
+        "  print(array::size([1, 2, 3]))\n"
         "  print(int::abs(-1))\n"
-    )
-
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.checked is not None, discovery.diagnostics
-
-
-def test_default_prelude_exposes_receiver_methods() -> None:
-    prepared = PipelineDriver.prepare_program(
-        "program def main() -> unit =\n"
-        "  print([1].size())\n"
         '  print(" value ".trim())\n'
-        "  print((-1).abs())\n",
-        roots=agl_std_package_roots(),
+        "  print([1, 2, 3].size())\n"
+        "  print((-1).abs())\n"
     )
 
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.checked is not None, discovery.diagnostics
+    assert output.splitlines() == ["value", "3", "1"] * 2
 
 
 @pytest.mark.parametrize(
@@ -127,19 +110,17 @@ def test_receiver_methods_require_an_import_without_the_prelude(
 
 
 def test_local_receiver_scope_coexists_with_the_prelude_reexport() -> None:
-    prepared = PipelineDriver.prepare_program(
+    output = evaluate_ir_output(
         "scope text\n"
         "  def shout(value: text) -> text = value.upper()\n"
         "end text\n"
         "\n"
-        'program def main() -> unit = print(text::shout("value"))\n'
+        "program def main() -> unit =\n"
+        '  print(text::shout("value"))\n'
+        '  print(text::trim(" value "))\n'
     )
 
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.checked is not None, discovery.diagnostics
+    assert output == "VALUE\nvalue\n"
 
 
 @pytest.mark.parametrize("hidden", ("text", "text::trim"))
@@ -174,22 +155,6 @@ def test_prelude_hiding_a_method_keeps_other_receiver_methods_visible() -> None:
     assert [(d.line, d.column) for d in rejected.diagnostics] == [(2, 23)]
 
 
-def test_fixture_prelude_exposes_array_text_and_scalar_methods() -> None:
-    prepared = PipelineDriver.prepare_program(
-        "program def main() -> unit =\n"
-        "  let _: int = [1].size()\n"
-        '  let _: text = " value ".trim()\n'
-        "  let _: int = (-1).abs()\n",
-        roots=_FIXTURE_ROOTS,
-    )
-
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.checked is not None, discovery.diagnostics
-
-
 def _run_with_fixture_stdlib(source: str) -> str:
     result, output = run_inline_ir(source, roots=_FIXTURE_ROOTS)
     assert result.ok, result.diagnostics
@@ -198,7 +163,8 @@ def _run_with_fixture_stdlib(source: str) -> str:
 
 def test_builtin_direct_method_calls_select_the_receiver_scope_method() -> None:
     # The fixture's ``array::size`` returns 2 for any array.
-    assert _run_with_fixture_stdlib("program def main() -> unit = print([1].size())\n") == "2\n"
+    source = "program def main() -> unit =\n  print([1].size())\n  print(array::size([1]))\n"
+    assert _run_with_fixture_stdlib(source) == "2\n2\n"
 
 
 def test_builtin_receiver_host_methods_behave_as_values() -> None:
@@ -266,7 +232,7 @@ def test_applied_receiver_scope_is_reexportable_and_selectable_by_route(
     (tmp_path / "facade.agl").write_text(
         f"export std/{receiver}::{{{receiver}}}\n", encoding="utf-8"
     )
-    prepared = PipelineDriver.prepare_program(
+    result, output = run_inline_ir(
         f"import facade::{{{receiver}}}\n"
         "program def main() -> unit =\n"
         f"  print({receiver}::{method}({argument}))\n"
@@ -274,12 +240,8 @@ def test_applied_receiver_scope_is_reexportable_and_selectable_by_route(
         roots=RootSet(roots=frozenset({tmp_path}), stdlib_roots=_FIXTURE_ROOTS.stdlib_roots),
     )
 
-    assert prepared.resolved is not None, prepared.diagnostics
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.checked is not None, discovery.diagnostics
+    assert result.ok, result.diagnostics
+    assert output == "7\n8\n"
 
 
 def test_prelude_method_modules_are_inferred_before_consumers() -> None:

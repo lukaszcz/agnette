@@ -11,9 +11,11 @@ from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.pipeline import PreparedProgram
 from agnette.agl.semantics.types import ArrayType, DictType, IntType, TextType, TypeVarType
+from agnette.agl.semantics.values import IntValue
 from agnette.agl.syntax import FuncDef
 from agnette.agl.typecheck.env import FunctionSignature
 from agnette.agl.typecheck.program import CheckedProgram
+from tests.agl.ir_harness import evaluate_ir
 
 
 def _prepare_stdlib_module(tmp_path: Path, module: str, source: str) -> PreparedProgram:
@@ -269,20 +271,10 @@ def test_generic_dict_receiver_binds_its_value_slot(tmp_path: Path) -> None:
 
 
 def test_scalar_builtin_receiver_may_be_declared_in_a_named_region() -> None:
-    prepared = PipelineDriver.prepare_program(
-        "scope Ext\n"
-        "  def int::twice(self) -> int = self + self\n"
-        "end Ext\n\n"
-        "program def main() -> unit =\n"
-        "  let _: int = (1).twice()\n",
-        default_stdlib=False,
+    source = (
+        "scope Ext\n  def int::twice(self) -> int = self + self\nend Ext\n\nlet doubled = 7.twice()"
     )
-
-    discovery = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).discover_programs(
-        prepared
-    )
-
-    assert discovery.checked is not None, discovery.diagnostics
+    assert evaluate_ir(source, default_stdlib=False)["doubled"] == IntValue(14)
 
 
 def test_scalar_builtin_receiver_has_its_declared_type(tmp_path: Path) -> None:

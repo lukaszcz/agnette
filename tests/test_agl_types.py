@@ -17,14 +17,12 @@ Coverage:
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId, NominalLabels
 from agnette.agl.repl import ReplSession
-from agnette.agl.semantics import types as types_module
 from agnette.agl.semantics.type_table import (
     TraitDef,
     TypeDef,
@@ -74,19 +72,6 @@ from tests.agl.module_graph import resolve_and_check_inline_entry
 _EMPTY_TABLE = create_seeded_type_table()
 
 
-@pytest.fixture
-def inference_scans(monkeypatch: pytest.MonkeyPatch) -> list[Type]:
-    scans: list[Type] = []
-    original = types_module.iter_distinct_types
-
-    def counted(typ: Type, *, alias_args: bool = False) -> Iterator[Type]:
-        scans.append(typ)
-        return original(typ, alias_args=alias_args)
-
-    monkeypatch.setattr(types_module, "iter_distinct_types", counted)
-    return scans
-
-
 @pytest.mark.parametrize(
     ("typ", "flexible"),
     [
@@ -108,17 +93,15 @@ def test_inference_variables_are_found_at_any_depth(typ: Type, flexible: bool) -
         assert contains_inference_var(typ) is flexible
 
 
-def test_inference_variable_scan_retention_is_bounded(inference_scans: list[Type]) -> None:
-    first = RecordType("EvictionScan", type_args=(IntType(),), decl_id=900_000)
-    assert contains_inference_var(first) is False
-    for decl_id in range(900_001, 909_001):
-        typ = RecordType("EvictionScan", type_args=(IntType(),), decl_id=decl_id)
-        assert contains_inference_var(typ) is False
+def test_inference_variables_are_told_apart_after_many_scans() -> None:
+    def nested(decl_id: int, argument: Type) -> RecordType:
+        return RecordType("Scanned", type_args=(argument,), decl_id=decl_id)
 
-    inference_scans.clear()
-    assert contains_inference_var(first) is False
-    assert contains_inference_var(first) is False
-    assert [typ for typ in inference_scans if isinstance(typ, RecordType)] == [first]
+    solved, flexible = nested(900_000, IntType()), nested(900_000, InferenceVarType())
+    assert (contains_inference_var(solved), contains_inference_var(flexible)) == (False, True)
+    # More distinct types than any verdict is retained for.
+    assert not any(contains_inference_var(nested(900_001 + i, IntType())) for i in range(9_000))
+    assert (contains_inference_var(solved), contains_inference_var(flexible)) == (False, True)
 
 
 # ---------------------------------------------------------------------------

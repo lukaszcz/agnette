@@ -181,9 +181,10 @@ class TestConstraintBlockParsing:
     def test_bare_and_qualified_entries_parse(self) -> None:
         fd = first("def f[K]{Show, std::Show[K]}(x: K) -> K = x")
         bare, qualified = fd.constraints
-        assert isinstance(bare.trait, NameT)
-        assert isinstance(qualified.trait, AppliedT)
+        assert isinstance(bare.trait, NameT) and bare.trait.name == "Show"
+        assert constraint_entry(qualified) == ("Show", "K")
         assert qualified.trait.qualifier is not None
+        assert [segment.name for segment in qualified.trait.qualifier.segments] == ["std"]
 
     @pytest.mark.parametrize(
         "source",

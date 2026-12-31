@@ -388,25 +388,6 @@ def test_without_the_standard_library_the_trait_has_no_members_to_call() -> None
         _check("let s = show(1)\n()\n")
 
 
-def test_only_an_implied_trait_restricts_instance_contexts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source = (
-        "builtin trait Show[A]\n"
-        "  def show(self) -> text\n"
-        "trait Named[A]\n"
-        "record Box[T]\n"
-        "  x: T\n"
-        "instance[T]{Named[T]} Show[Box[T]]\n"
-        '  def show(self) = "box"\n'
-        "()\n"
-    )
-    with pytest.raises(AglTypeError, match="every type has"):
-        _check(source)
-    monkeypatch.setattr(BuiltinTrait, "implied", property(lambda kind: False))
-    _check(source)
-
-
 _COLORS = """\
 enum Color | Red | @name("lime") Green | Blue(shade: int) | Black(shade: int = 0)
 

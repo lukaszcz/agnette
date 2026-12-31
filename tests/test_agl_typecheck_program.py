@@ -44,8 +44,9 @@ from agnette.agl.semantics.types import (
     contains_inference_var,
 )
 from agnette.agl.semantics.values import BoolValue, IntValue, TextValue
+from agnette.agl.syntax.nodes import VarDecl, static_function_items
 from agnette.agl.syntax.spans import SourceSpan
-from agnette.agl.typecheck.env import AglTypeError, CheckedModule, TypeEnvironment
+from agnette.agl.typecheck.env import AglTypeError, TypeEnvironment
 from agnette.agl.typecheck.program import (
     CheckedProgram,
     assert_checked_program_closed,
@@ -99,6 +100,17 @@ def _binding_value_type(cg: CheckedProgram, module_id: ModuleId, name: str) -> T
         if isinstance(item, LetDecl) and item.name == name:
             return module.node_types[item.value.node_id]
     raise AssertionError(f"no top-level binding named {name!r} in {module_id}")
+
+
+def _parameter_type(cg: CheckedProgram, name: str) -> Type:
+    """Type of the first parameter of the entry's function *name*, in whatever region."""
+    entry = cg.modules[ENTRY_ID]
+    [item] = (
+        item
+        for item in static_function_items(entry.resolved.program.body.items)
+        if item.name == name
+    )
+    return entry.type_env.function_signature_of(item.node_id).params[0].type
 
 
 @pytest.mark.parametrize("entry", ["a", "b"])
@@ -160,25 +172,22 @@ def test_initialization_error_precedes_a_too_deep_later_module(tmp_path: Path) -
 
 
 def test_opened_alias_resolves_while_its_type_body_is_being_built(tmp_path: Path) -> None:
-    check_agl_program(
-        tmp_path,
-        {
-            "entry": (
-                "scope Z\n"
-                "  record Box[T]\n"
-                "    value: T\n"
-                "  type Alias[T] = Z::Box[T]\n"
-                "end Z\n"
-                "\n"
-                "scope A\n"
-                "  use Z::{Alias as Bare}\n"
-                "  type Wrapper[T] = Bare[T]\n"
-                "end A\n"
-                "\n"
-                "()"
-            )
-        },
+    source = (
+        "scope Z\n"
+        "  record Box[T]\n"
+        "    value: T\n"
+        "  type Alias[T] = Z::Box[T]\n"
+        "end Z\n"
+        "\n"
+        "scope A\n"
+        "  use Z::{Alias as Bare}\n"
+        "  type Wrapper[T] = Bare[T]\n"
+        "end A\n"
+        "\n"
+        "let wrapped: A::Wrapper[int] = Z::Box(5)\n"
+        "let value = wrapped.value"
     )
+    assert evaluate_ir_graph(source, {}, tmp_path)["value"] == IntValue(5)
 
 
 def test_foreign_method_receiver_checks_and_selects_through_its_declaring_type(
@@ -223,19 +232,14 @@ def test_foreign_method_receiver_checks_and_selects_through_its_declaring_type(
 
 def test_nested_receiver_owner_over_an_imported_scope_region_resolves(tmp_path: Path) -> None:
     """A def-created path reaches the type an import contributes at the same full path."""
-    check_agl_program(
+    bindings = evaluate_ir_graph(
+        "import shapes::*\n\n"
+        "def Geo::Point::choose(self: Geo::Point, other: Geo::Point) -> Geo::Point = other\n"
+        "let chosen = Geo::Point(1).choose(Geo::Point(2)).tag",
+        {"shapes": "scope Geo\n  record Point\n    tag: int\nend Geo"},
         tmp_path,
-        {
-            "entry": (
-                "import shapes::*\n\n"
-                "def Geo::Point::choose("
-                "self: Geo::Point, other: Geo::Point"
-                ") -> Geo::Point = other"
-            ),
-            "shapes": "scope Geo\n  record Point\nend Geo",
-        },
-        default_stdlib=False,
     )
+    assert bindings["chosen"] == IntValue(2)
 
 
 def test_nested_receiver_owner_over_an_imported_type_resolves(tmp_path: Path) -> None:
@@ -245,19 +249,14 @@ def test_nested_receiver_owner_over_an_imported_type_resolves(tmp_path: Path) ->
     the ``def Geo::Inner::choose`` receiver path is ``Geo``'s method namespace, and its
     own annotations reach the imported ``Geo::Inner`` nested type.
     """
-    check_agl_program(
+    bindings = evaluate_ir_graph(
+        "import shapes::*\n\n"
+        "def Geo::Inner::choose(self: Geo::Inner, other: Geo::Inner) -> Geo::Inner = other\n"
+        "let chosen = Geo::Inner(1).choose(Geo::Inner(2)).y",
+        {"shapes": "record Geo\n  x: int\nrecord Geo::Inner\n  y: int"},
         tmp_path,
-        {
-            "entry": (
-                "import shapes::*\n\n"
-                "def Geo::Inner::choose("
-                "self: Geo::Inner, other: Geo::Inner"
-                ") -> Geo::Inner = other"
-            ),
-            "shapes": "record Geo\n  x: int\nrecord Geo::Inner\n  y: int",
-        },
-        default_stdlib=False,
     )
+    assert bindings["chosen"] == IntValue(2)
 
 
 def test_nested_type_reference_two_levels_below_an_imported_owner_resolves(
@@ -268,7 +267,7 @@ def test_nested_type_reference_two_levels_below_an_imported_owner_resolves(
     ``def Foo::Bar::helper`` creates the path ``Foo::Bar``; ``Foo::Bar::Extra``
     is looked up by its whole path, which only the import declares.
     """
-    check_agl_program(
+    checked = check_agl_program(
         tmp_path,
         {
             "entry": (
@@ -282,6 +281,10 @@ def test_nested_type_reference_two_levels_below_an_imported_owner_resolves(
         },
         default_stdlib=False,
     )
+    assert (
+        _parameter_type(checked, "use_it")
+        == checked.program_type_table[(ModuleId.from_path("shapes"), ("Foo", "Bar"), "Extra")]
+    )
 
 
 def test_nested_type_reference_below_a_scope_regions_own_use_contribution_resolves(
@@ -293,7 +296,7 @@ def test_nested_type_reference_below_a_scope_regions_own_use_contribution_resolv
     ``Foo::Bar::Extra`` is looked up by its whole path there, past the
     region's def-created ``Foo::Bar``.
     """
-    check_agl_program(
+    checked = check_agl_program(
         tmp_path,
         {
             "entry": (
@@ -310,6 +313,10 @@ def test_nested_type_reference_below_a_scope_regions_own_use_contribution_resolv
         },
         default_stdlib=False,
     )
+    assert (
+        _parameter_type(checked, "use_it")
+        == checked.program_type_table[(ModuleId.from_path("shapes"), ("Foo", "Bar"), "Extra")]
+    )
 
 
 def test_nested_type_reference_resolves_full_path_first_past_a_same_level_ambiguous_leading_owner(
@@ -320,7 +327,7 @@ def test_nested_type_reference_resolves_full_path_first_past_a_same_level_ambigu
     ``Foo`` names a record in each wildcard-imported module, but only
     ``amod`` declares ``Foo::Bar::Extra``, so that whole path selects it.
     """
-    check_agl_program(
+    checked = check_agl_program(
         tmp_path,
         {
             "amod": (
@@ -338,6 +345,10 @@ def test_nested_type_reference_resolves_full_path_first_past_a_same_level_ambigu
         },
         default_stdlib=False,
     )
+    assert (
+        _parameter_type(checked, "use_it")
+        == checked.program_type_table[(ModuleId.from_path("amod"), ("Foo", "Bar"), "Extra")]
+    )
 
 
 def test_nested_type_reference_below_an_outer_scope_regions_own_local_owner_resolves(
@@ -349,7 +360,7 @@ def test_nested_type_reference_below_an_outer_scope_regions_own_local_owner_reso
     ``def Foo::Bar::helper`` creates ``inner::Foo::Bar``, which declares no
     ``Extra``: ``region1``'s is the path's only declaration.
     """
-    check_agl_program(
+    checked = check_agl_program(
         tmp_path,
         {
             "entry": (
@@ -369,6 +380,10 @@ def test_nested_type_reference_below_an_outer_scope_regions_own_local_owner_reso
         },
         default_stdlib=False,
     )
+    assert (
+        _parameter_type(checked, "use_it")
+        == checked.program_type_table[(ENTRY_ID, ("region1", "Foo", "Bar"), "Extra")]
+    )
 
 
 def test_nested_value_construction_below_a_root_local_owner_resolves_over_a_def_created_path(
@@ -379,20 +394,16 @@ def test_nested_value_construction_below_a_root_local_owner_resolves_over_a_def_
     ``def Geo::m`` inside ``scope r`` creates ``r::Geo``, which declares no
     ``Inner``, so ``Geo::Inner`` inside ``r`` selects the root's nested record.
     """
-    check_agl_program(
-        tmp_path,
-        {
-            "entry": (
-                "record Geo\n  x: int\n\n"
-                "record Geo::Inner\n  y: int\n\n"
-                "scope r\n"
-                "  def Geo::m(p: int) -> int = p\n\n"
-                "  let q = Geo::Inner(y = 1)\n"
-                "end r"
-            ),
-        },
-        default_stdlib=False,
+    source = (
+        "record Geo\n  x: int\n\n"
+        "record Geo::Inner\n  y: int\n\n"
+        "scope r\n"
+        "  def Geo::m(p: int) -> int = p\n\n"
+        "  let q = Geo::Inner(7)\n"
+        "end r\n\n"
+        "let value = r::q.y"
     )
+    assert evaluate_ir_graph(source, {}, tmp_path)["value"] == IntValue(7)
 
 
 def test_nested_structural_alias_below_a_root_local_owner_is_not_a_constructor(
@@ -532,11 +543,13 @@ def test_inline_entry_forward_var_read_stays_a_scope_error() -> None:
         resolve_and_check_inline_entry("def read() = later\nvar later = 1\nread()")
 
 
-def test_inline_entry_accepts_an_unannotated_narrow_var() -> None:
+def test_inline_entry_infers_the_member_type_of_an_unannotated_var() -> None:
     """The narrow-var annotation requirement is static-root-only, not inline."""
     checked = resolve_and_check_inline_entry("var v = None\nv")
 
-    assert isinstance(checked, CheckedModule)
+    [item] = (item for item in checked.resolved.program.body.items if isinstance(item, VarDecl))
+    inferred = checked.node_types[item.value.node_id]
+    assert isinstance(inferred, RecordType) and inferred.name == "None"
 
 
 @pytest.mark.parametrize(
@@ -2286,10 +2299,11 @@ def test_slash_module_prefix_variant_is_test_uses_lhs_enum_name(tmp_path: Path) 
 def test_is_test_owner_spelling_both_local_enum_and_module_alias(tmp_path: Path, test: str) -> None:
     """An own enum's member wins over the one a same-named module alias injects."""
     modules = {
-        "entry": f"import lib as Color\nenum Color | Red\nlet c: Color = ::Red\n{test}",
+        "entry": f"import lib as Color\nenum Color | Red\nlet c: Color = ::Red\nlet red = {test}",
         "lib": "enum Other | Red",
     }
-    check_agl_program(tmp_path, modules)
+    entry = modules.pop("entry")
+    assert evaluate_ir_graph(entry, modules, tmp_path)["red"] == BoolValue(True)
 
 
 @pytest.mark.parametrize(
@@ -3426,9 +3440,10 @@ def test_graph_scoped_func_def_builtin_type_name_is_callable(tmp_path: Path) -> 
             "record Holder\n  x: int\n\n"
             'def Holder::text(x: int) -> text = "h%{x}"'
         ),
-        "entry": "import lib\nlet shown: text = lib::Holder::text(lib::region::int(1))\nshown",
+        "entry": "import lib\nlet shown: text = lib::Holder::text(lib::region::int(1))",
     }
-    check_agl_program(tmp_path, modules)
+    entry = modules.pop("entry")
+    assert evaluate_ir_graph(entry, modules, tmp_path)["shown"] == TextValue("h2")
 
 
 # ---------------------------------------------------------------------------
@@ -4040,13 +4055,15 @@ def test_cross_module_non_generic_constructor_type_args_rejected(tmp_path: Path)
 
 
 def test_qualified_same_named_exceptions_keep_module_field_kinds(tmp_path: Path) -> None:
-    """Qualified exception construction uses the defining module's field kinds."""
+    """Qualified exception construction uses the defining module's fields."""
     modules = {
         "a": "exception Boom extends Exception\n  a: int",
         "b": "exception Boom extends Exception\n  b: text",
-        "entry": 'import a\nimport b\na::Boom(message = "x", a = 1)',
     }
-    check_agl_program(tmp_path, modules)
+    entry = 'import a\nimport b\nlet value = a::Boom(message = "x", a = 1).a'
+    assert evaluate_ir_graph(entry, modules, tmp_path)["value"] == IntValue(1)
+    with pytest.raises(AglTypeError):
+        check_agl_program(tmp_path, {**modules, "entry": entry.replace("a::Boom", "b::Boom")})
 
 
 def test_cross_module_generic_enum_body_resolved(tmp_path: Path) -> None:
@@ -4128,19 +4145,19 @@ def test_imported_parameterized_alias_in_type_definition(tmp_path: Path) -> None
 def test_imported_parameterized_alias_in_function_signature(tmp_path: Path) -> None:
     modules = {
         "lib": "type Id[A] = A",
-        "entry": "import lib\ndef f(x: lib::Id[int]) -> lib::Id[int] = x\nf(1)",
+        "entry": "import lib\ndef f(x: lib::Id[int]) -> lib::Id[int] = x\nlet value = f(1)",
     }
 
-    check_agl_program(tmp_path, modules)
+    checked = check_agl_program(tmp_path, modules)
+    assert _binding_value_type(checked, ENTRY_ID, "value") == IntType()
 
 
 def test_same_module_parameterized_alias_in_function_signature(tmp_path: Path) -> None:
     """Graph signature pre-pass resolves a module's own generic aliases."""
-    modules = {
-        "entry": "type Box[T] = array[T]\ndef f(x: Box[int]) -> int = 1\nf([1])",
-    }
+    modules = {"entry": "type Box[T] = array[T]\ndef f(x: Box[int]) -> int = 1\nf([1])"}
 
-    check_agl_program(tmp_path, modules)
+    checked = check_agl_program(tmp_path, modules)
+    assert _parameter_type(checked, "f") == ArrayType(IntType())
 
 
 def test_same_module_parameterized_alias_bare_reference_is_rejected(tmp_path: Path) -> None:
@@ -4735,16 +4752,12 @@ def test_unannotated_method_with_no_concrete_return_evidence_is_still_rejected()
 # ---------------------------------------------------------------------------
 
 
-def test_named_only_param_in_graph_function(tmp_path: Path) -> None:
-    """check_program handles a function with a named-only param (@arg-named z) correctly."""
-    from agnette.agl.typecheck.program import CheckedProgram
-
-    modules = {
-        "lib": "def add-named(x: int, @arg-named z: int) -> int = x + z",
-        "entry": ("import lib::*\nlet z = 5\nadd-named(3, z)"),
-    }
-    cg: object = check_agl_program(tmp_path, modules)
-    assert isinstance(cg, CheckedProgram)
+def test_named_only_parameter_of_an_imported_function(tmp_path: Path) -> None:
+    modules = {"lib": "def join(x: text, @arg-named z: text) -> text = x ++ z"}
+    entry = 'import lib::*\nlet z = "b"\nlet joined = join("a", z)'
+    assert evaluate_ir_graph(entry, modules, tmp_path)["joined"] == TextValue("ab")
+    with pytest.raises(AglTypeError):
+        check_agl_program(tmp_path, {**modules, "entry": 'import lib::*\njoin("a", "b")'})
 
 
 def test_route_qualified_generic_enum_owner_is_accepted_in_an_is_test(tmp_path: Path) -> None:
@@ -5081,20 +5094,17 @@ def test_check_module_rejects_a_method_shadowing_a_builtin_exception_field() -> 
 
 
 def test_method_names_are_independent_between_unrelated_types(tmp_path: Path) -> None:
-    check_agl_program(
-        tmp_path,
-        {
-            "entry": (
-                "record WithField\n"
-                "  label: text\n"
-                "record First\n"
-                'def First::label(self) -> text = "first"\n'
-                "record Second\n"
-                'def Second::label(self) -> text = "second"\n'
-                "[First().label(), Second().label()]"
-            )
-        },
+    source = (
+        "record WithField\n"
+        "  label: text\n"
+        "record First\n"
+        'def First::label(self) -> text = "first"\n'
+        "record Second\n"
+        'def Second::label(self) -> text = "second"\n'
+        'let labels = WithField("field").label ++ First().label() ++ Second().label()'
     )
+    labels = evaluate_ir_graph(source, {}, tmp_path)["labels"]
+    assert labels == TextValue("fieldfirstsecond")
 
 
 def test_enum_method_name_matching_a_variant_is_a_duplicate_declaration(tmp_path: Path) -> None:

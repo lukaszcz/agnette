@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import pytest
-
-from agnette.agl.ir.show_plans import ShowPlan
-from agnette.agl.semantics import evidence
-from tests.agl.ir_harness import lower_ir
+from agnette.agl.ir.nodes import IrShowEvidence
+from tests.agl.ir_harness import lower_ir, program_nodes
 
 _SOURCE = """\
 record Tag[T]
@@ -35,21 +32,8 @@ program def main() -> unit =
 """
 
 
-def test_only_definitions_needing_evidence_are_keyed_by_type_arguments(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    plans: list[ShowPlan] = []
-    build = evidence.show_plan
-
-    def recording(*args: object) -> object:
-        built = build(*args)
-        assert built is not None
-        plans.append(built[0])
-        return built
-
-    monkeypatch.setattr(evidence, "show_plan", recording)
-
-    lower_ir(_SOURCE)
+def test_only_definitions_needing_evidence_are_keyed_by_type_arguments() -> None:
+    [show] = program_nodes(lower_ir(_SOURCE), IrShowEvidence)
 
     # The options, the holder, one ``Shared`` and one ``Keyed`` per type argument.
-    assert [len(plan.definitions) for plan in plans] == [6]
+    assert len(show.plan.definitions) == 6
