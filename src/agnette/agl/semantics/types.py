@@ -47,7 +47,7 @@ assignability with these coercions applied.
 
 Type-kind strings (for format support lookup)
 ---------------------------------------------
-Each ``Type`` exposes a ``kind`` property — a lower-cased string identifying
+Each ``Type`` has a constant ``kind`` — a lower-cased string identifying
 the type's kind in the ``ir.codecs.CODEC_KINDS`` map.  E.g.
 ``TextType().kind == "text"``, ``RecordType(...).kind == "record"``.
 """
@@ -62,7 +62,7 @@ from functools import partial
 from itertools import count, starmap
 from operator import is_
 from threading import Lock
-from typing import Literal, TypeGuard, assert_never, overload
+from typing import ClassVar, Literal, TypeGuard, assert_never, overload
 
 from agnette.agl.ir.reserved_nominals import NO_DECL_ID, RESERVED_ALIAS_IDS, reserved_nominal_id
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id as _reserved_id
@@ -128,9 +128,7 @@ class TextType(_Aliased):
 
     __hash__ = _primitive_hash
 
-    @property
-    def kind(self) -> str:
-        return "text"
+    kind: ClassVar[str] = "text"
 
     def _spell(self) -> str:
         return "text"
@@ -142,9 +140,7 @@ class JsonType(_Aliased):
 
     __hash__ = _primitive_hash
 
-    @property
-    def kind(self) -> str:
-        return "json"
+    kind: ClassVar[str] = "json"
 
     def _spell(self) -> str:
         return "json"
@@ -156,9 +152,7 @@ class BoolType(_Aliased):
 
     __hash__ = _primitive_hash
 
-    @property
-    def kind(self) -> str:
-        return "bool"
+    kind: ClassVar[str] = "bool"
 
     def _spell(self) -> str:
         return "bool"
@@ -170,9 +164,7 @@ class IntType(_Aliased):
 
     __hash__ = _primitive_hash
 
-    @property
-    def kind(self) -> str:
-        return "int"
+    kind: ClassVar[str] = "int"
 
     def _spell(self) -> str:
         return "int"
@@ -184,9 +176,7 @@ class DecimalType(_Aliased):
 
     __hash__ = _primitive_hash
 
-    @property
-    def kind(self) -> str:
-        return "decimal"
+    kind: ClassVar[str] = "decimal"
 
     def _spell(self) -> str:
         return "decimal"
@@ -203,9 +193,7 @@ class ArrayType(_Aliased):
 
     elem: Type
 
-    @property
-    def kind(self) -> str:
-        return "array"
+    kind: ClassVar[str] = "array"
 
     def _spell(self) -> str:
         return f"array[{self.elem!r}]"
@@ -218,9 +206,7 @@ class DictType(_Aliased):
     key: Type
     value: Type
 
-    @property
-    def kind(self) -> str:
-        return "dict"
+    kind: ClassVar[str] = "dict"
 
     def _spell(self) -> str:
         return f"dict[{self.key!r}, {self.value!r}]"
@@ -258,9 +244,7 @@ class RecordType(_Aliased):
     scope_path: tuple[str, ...] = ()
     decl_id: int = NO_DECL_ID
 
-    @property
-    def kind(self) -> str:
-        return "record"
+    kind: ClassVar[str] = "record"
 
     def _spell(self) -> str:
         scoped_name = spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
@@ -297,9 +281,7 @@ class EnumType(_Aliased):
     scope_path: tuple[str, ...] = ()
     decl_id: int = NO_DECL_ID
 
-    @property
-    def kind(self) -> str:
-        return "enum"
+    kind: ClassVar[str] = "enum"
 
     def _spell(self) -> str:
         scoped_name = spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
@@ -341,9 +323,7 @@ class ExceptionType(_Aliased):
     scope_path: tuple[str, ...] = ()
     decl_id: int = NO_DECL_ID
 
-    @property
-    def kind(self) -> str:
-        return "exception"
+    kind: ClassVar[str] = "exception"
 
     def _spell(self) -> str:
         # Built-in exceptions and entry-module exceptions render as bare
@@ -378,9 +358,7 @@ class TraitType(_Aliased):
             map(same_identity, self.type_args, other.type_args)
         )
 
-    @property
-    def kind(self) -> str:
-        return "trait"
+    kind: ClassVar[str] = "trait"
 
     def _spell(self) -> str:
         scoped_name = spell_nominal(self.module_id, self.scope_path, self.name, self.decl_id)
@@ -403,9 +381,7 @@ class UnitType(_Aliased):
 
     __hash__ = _primitive_hash
 
-    @property
-    def kind(self) -> str:
-        return "unit"
+    kind: ClassVar[str] = "unit"
 
     def _spell(self) -> str:
         return "unit"
@@ -427,9 +403,7 @@ class FunctionType(_Aliased):
     params: tuple[Type, ...]
     result: Type
 
-    @property
-    def kind(self) -> str:
-        return "function"
+    kind: ClassVar[str] = "function"
 
     def _spell(self) -> str:
         return spell_function(
@@ -451,9 +425,7 @@ class BottomType(_Aliased):
 
     __hash__ = _primitive_hash
 
-    @property
-    def kind(self) -> str:
-        return "bottom"
+    kind: ClassVar[str] = "bottom"
 
     def _spell(self) -> str:
         return "bottom"
@@ -487,9 +459,7 @@ class TypeVarType(_Aliased):
 
     name: str
 
-    @property
-    def kind(self) -> str:
-        return "typevar"
+    kind: ClassVar[str] = "typevar"
 
     def _spell(self) -> str:
         return "_" if self.name.startswith(METHOD_TYPE_SLOT_PREFIX) else self.name
@@ -508,9 +478,7 @@ class InferenceVarType(_Aliased):
 
     _id: int = field(default_factory=lambda: next(_inference_var_ids), kw_only=True, repr=False)
 
-    @property
-    def kind(self) -> str:
-        return "inferencevar"
+    kind: ClassVar[str] = "inferencevar"
 
     def _spell(self) -> str:
         return ELIDED
