@@ -19,7 +19,7 @@ Unknown manifest keys are rejected when validating but tolerated when loading, s
 
 ## Registered Commands
 
-A command comes from the manifest's `[commands]` table or from `@command` on a `program def`. A parse-only scan merges the latter into the manifest, so every consumer reads one complete command table.
+A command comes from the manifest's `[commands]` table or from `@command` on a `program def`. A parse-only scan, kept until a module file changes, merges the latter into the manifest, so every consumer reads one complete command table.
 
 Each invocation derives its command registry from the packages selected for it, so dispatch, help, and completion follow the current project. Project-store registrations shadow global ones; within one store, conflicting paths are rejected unless installed with `--shadow`. A command path may not start with a name AgM reserves. Dispatch runs the program through the same host as `agm exec` ([cli.md](cli.md)).
 
@@ -27,7 +27,7 @@ Each invocation derives its command registry from the packages selected for it, 
 
 - `src/agnette/packages/manifest.py` — manifest schema, aliases, the distribution manifest.
 - `src/agnette/packages/model.py`, `development.py`, `dependencies.py` — identity, development-package discovery, dependency closure.
-- `src/agnette/packages/discipline.py` — package validation; `source_commands.py` — `@command` scan and merge; `command_registry.py` — command and alias paths to their registering package.
+- `src/agnette/packages/discipline.py` — package validation; `source_commands.py`, `source_scan.py` — `@command` merge and scan; `command_registry.py` — command and alias paths to their registering package.
 - `src/agnette/packages/layout.py` — store layout constants; `walk.py` — test-tree enumeration.
 - `src/agnette/agl/modules/roots.py`, `loader.py` — package mounting and import visibility.
 - `src/agnette/agm/commands/pkg/` — the package CLI; `src/agnette/agm/cli_dispatch.py`, `commands/exec_program.py` — registered-command dispatch and execution.

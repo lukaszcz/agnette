@@ -313,8 +313,13 @@ def find_owner(path: Path, trees: tuple[OwnedTree, ...]) -> OwnedTree | None:
 
     if not trees:
         return None
-    canonical_path = path.resolve()
-    return next((owned for owned in trees if canonical_path.is_relative_to(owned[0].root)), None)
+    # Compares parts: every loaded module is looked up, and ``Path.is_relative_to`` builds
+    # each parent.
+    parts = path.resolve().parts
+    return next(
+        (owned for owned in trees if parts[: len(owned[0].root.parts)] == owned[0].root.parts),
+        None,
+    )
 
 
 def owning_package(path: Path, packages: tuple[PackageInfo, ...]) -> PackageInfo | None:

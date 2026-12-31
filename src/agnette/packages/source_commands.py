@@ -5,10 +5,9 @@ A ``program def`` may register itself as a package command via ``@command``
 the program behind it — the manifest authors none. Discovery reads only the
 AST of every module in a package's own module tree — no scope resolution, no
 dependency graph — so a source tree yields its command table, documentation
-included, without paying for a full compile. Those ASTs come from the shared parsed-module cache
-(:mod:`agnette.agl.modules.parsed_module_cache`), so a scan reuses whatever a
-previous scan or graph load already parsed and leaves its own parses there
-for them; no module is ever parsed twice for one command.
+included, without paying for a full compile (:mod:`agnette.packages.source_scan`).
+The table is kept in the artifact cache for as long as the module files and their
+contents stay the same, so a repeated command of a development package loads no parser.
 
 The result merges into the manifest before anything else (install, ``pkg
 check``, archive creation) sees it, so every downstream consumer reads one
@@ -17,26 +16,15 @@ complete command table and an immutable store package is never rescanned.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+import hashlib
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from pathlib import Path
+from typing import cast
 
-from agnette.agl.attributes import ProgramRegistration
-from agnette.agl.diagnostics import AglError
-from agnette.agl.modules.errors import ModuleReadError
-from agnette.agl.modules.ids import ModuleId
-from agnette.agl.modules.loader import load_parsed_module
-from agnette.agl.recursion import frontend_recursion_boundary
-from agnette.agl.scope import recognize_program_registration
-from agnette.agl.syntax.module_constants import ModuleConstants
-from agnette.agl.syntax.nodes import FuncDef, Program, scope_names, static_function_items
-from agnette.packages.discipline import DisciplineError, located, package_module_files
-from agnette.packages.manifest import (
-    CommandSpec,
-    ManifestError,
-    program_reference,
-    validate_command_set,
-)
+from agnette.agl import artifact_serialization
+from agnette.core import fs
+from agnette.packages.errors import DisciplineError
+from agnette.packages.manifest import CommandSpec, ManifestError, validate_command_set
 from agnette.packages.model import PackageInfo
 
 __all__ = [
@@ -44,6 +32,11 @@ __all__ = [
     "package_with_source_commands",
     "package_with_source_commands_or_declared",
 ]
+
+_KIND = "commands"
+
+# The digest of each module file, then the command programs, aliases and prose they give.
+type _KeptScan = tuple[dict[str, bytes], dict[str, str], dict[str, str], dict[str, str]]
 
 
 def package_with_source_commands(package: PackageInfo) -> PackageInfo:
@@ -157,71 +150,39 @@ def _documented(spec: CommandSpec, docs: Mapping[str, str]) -> CommandSpec:
 def _source_commands(
     package: PackageInfo,
 ) -> tuple[dict[str, CommandSpec], dict[str, str], dict[str, str]]:
-    """Return *package*'s source-registered commands and its programs' documentation.
+    """Return what :func:`~agnette.packages.source_scan.scan_source_commands` does.
 
-    The documentation is keyed by ``MODULE::DECL`` reference, so a command the
-    manifest declares for one of these programs takes its prose too.
+    Scans only if the module files differ from those of the scan kept from an earlier call.
     """
-    specs: dict[str, CommandSpec] = {}
-    aliases: dict[str, str] = {}
-    docs: dict[str, str] = {}
-    for module_id, path in package_module_files(package).items():
-        for reference, registration in _module_programs(module_id, path):
-            if registration.doc is not None:
-                docs[reference] = registration.doc
-            if registration.command is None:
-                continue
-            owner = specs.get(registration.command)
-            if owner is not None:
-                raise DisciplineError(
-                    f"command path {registration.command!r} is registered by both "
-                    f"{owner.program!r} and {reference!r}"
-                )
-            specs[registration.command] = CommandSpec(program=reference, doc=registration.doc)
-            for alias in registration.command_aliases:
-                if alias in aliases:
-                    raise DisciplineError(
-                        f"command alias {alias!r} is registered for both "
-                        f"{aliases[alias]!r} and {registration.command!r}"
-                    )
-                aliases[alias] = registration.command
-    return specs, aliases, docs
+    key = repr(("source-commands", package.manifest.name, str(package.root))).encode()
+    sources = _module_sources(package)
+    kept = cast("_KeptScan | None", artifact_serialization.load(key, _KIND))
+    if kept is not None and kept[0] == sources:
+        _, programs, aliases, docs = kept
+        commands = {
+            path: CommandSpec(program=program, doc=docs.get(program))
+            for path, program in programs.items()
+        }
+        return commands, aliases, docs
+    from agnette.packages.source_scan import scan_source_commands
+
+    commands, aliases, docs = scan_source_commands(package)
+    # A module edited during the scan may have been read in either state.
+    if sources is not None and _module_sources(package) == sources:
+        programs = {
+            path: spec.program for path, spec in commands.items() if spec.program is not None
+        }
+        artifact_serialization.save(key, _KIND, (sources, programs, aliases, docs))
+    return commands, aliases, docs
 
 
-def _module_programs(module_id: ModuleId, path: Path) -> Iterator[tuple[str, ProgramRegistration]]:
-    """Yield ``(program reference, registration)`` for one module's programs."""
-    program = _parse_module(module_id, path)
-    constants = ModuleConstants(program)
+def _module_sources(package: PackageInfo) -> dict[str, bytes] | None:
+    """Digest every module file of *package* by path, or return ``None`` if one is unreadable."""
     try:
-        registrations = [
-            (function, recognize_program_registration(function, constants))
-            for function in static_function_items(program.body.items)
-            if function.is_program
-        ]
-    except AglError as exc:
-        raise DisciplineError(f"invalid attribute: {located(exc)}") from exc
-    for function, registration in registrations:
-        yield _declaration_reference(module_id, function), registration
-
-
-def _parse_module(module_id: ModuleId, path: Path) -> Program:
-    """Return one module's AST from the shared parsed-module cache.
-
-    Discovery keys the same cache the module loader keys, so a module parsed
-    for a command scan is the one a later graph load reuses, and a module the
-    loader already parsed is never parsed again here.
-    """
-    try:
-        with frontend_recursion_boundary():
-            return load_parsed_module(module_id, path).program
-    except ModuleReadError as exc:
-        raise DisciplineError(str(exc)) from exc
-    except AglError as exc:
-        raise DisciplineError(
-            f"cannot parse package module {module_id.path_str()}: {located(exc)}"
-        ) from exc
-
-
-def _declaration_reference(module_id: ModuleId, function: FuncDef) -> str:
-    """Return the ``MODULE::DECL`` reference a manifest command names for *function*."""
-    return program_reference(module_id.segments, (*scope_names(function.scope_path), function.name))
+        return {
+            str(path): hashlib.sha256(path.read_bytes()).digest()
+            for path in fs.rglob(package.module_root, "*.agl")
+            if fs.is_file(path)
+        }
+    except OSError:
+        return None
