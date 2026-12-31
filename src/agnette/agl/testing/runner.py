@@ -286,7 +286,7 @@ class _Schedule:
         run = self._runs[index]
         directory = self._tree / str(index)
         for name in ("", "work", "tmp"):
-            (directory / name).mkdir(exist_ok=True)
+            (directory / name).mkdir()
         (directory / _OUTPUT).touch()
         info = self._host.fork(
             partial(
