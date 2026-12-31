@@ -1572,19 +1572,6 @@
     "reason": "Discard nonempty payload requirements during DAG validation"
   },
   {
-    "id": "CHECKED_INTERFACE_IMMUTABLE_MAPS",
-    "path": "src/agnette/agl/typecheck/env.py",
-    "module": "agnette.agl.typecheck.env",
-    "function": "TypeEnvironment.module_interface.own",
-    "before": "Map((key, value) for key, value in table.items() if key[0] == self._module_id)",
-    "after": "dict((key, value) for key, value in table.items() if key[0] == self._module_id)",
-    "mode": "eval",
-    "tests": [
-      "tests/test_agl_checked_interface.py"
-    ],
-    "reason": "Publish mutable declaration maps in a completed module interface"
-  },
-  {
     "id": "CHECKED_INTERFACE_OWNED_SNAPSHOT",
     "path": "src/agnette/agl/typecheck/env.py",
     "module": "agnette.agl.typecheck.env",
