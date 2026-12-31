@@ -761,21 +761,34 @@ class AliasFlow:
 
     def _join_arguments(self, args: Sequence[Type], constraint: Constraint) -> Type | None:
         """The join of the alias arguments *args*; unknown ones take it once settled."""
-        structures = [self._engine.structure(arg) for arg in args]
-        known = [
-            self.read(arg)
-            for arg, structure in zip(args, structures)
-            if not contains_inference_var(structure)
-        ]
+        unknown = [self._unknown(arg) for arg in args]
+        known = [self.read(arg) for arg, open_ in zip(args, unknown) if not open_]
         joined = _join_types(known) if known else args[0]
         if joined is None:
             return None
         self._open.extend(
             (arg, joined, constraint)
-            for arg, structure in zip(args, structures)
-            if contains_inference_var(structure) and structure != self._engine.structure(joined)
+            for arg, open_ in zip(args, unknown)
+            if open_ and not self._equated(arg, joined)
         )
         return joined
+
+    def _unknown(self, arg: Type) -> bool:
+        """Whether *arg* is unsolved, or a variable solved in structure that no chain reaches."""
+        if contains_inference_var(self._engine.structure(arg)):
+            return True
+        if not isinstance(arg, InferenceVarType) or self._place(arg) in self._busy:
+            return False
+        return self._filled(self._place(arg), set()) is None
+
+    def _equated(self, arg: Type, joined: Type) -> bool:
+        """Whether the unknown *arg* already takes what *joined* does."""
+        if self._engine.structure(arg) != self._engine.structure(joined):
+            return False
+        if not (isinstance(arg, InferenceVarType) and isinstance(joined, InferenceVarType)):
+            return contains_inference_var(self._engine.structure(arg))
+        source, target = self._place(joined), self._place(arg)
+        return source is target or any(edge.source is source for edge in target.into)
 
     # -- checks -----------------------------------------------------------
 
@@ -806,9 +819,13 @@ class AliasFlow:
             told = self._relate_stated()
             if not self._open and not told:
                 break
-            for argument, joined, constraint in self._open:
+            unknown = [self._unknown(joined) for _, joined, _ in self._open]
+            for (argument, joined, constraint), both in zip(self._open, unknown):
                 self._engine.solve(argument, joined, constraint)
                 self._flow(joined, argument, constraint, pin=False, exact=False, fill=False)
+                if both:
+                    # Neither is known, so what either flows into fills both.
+                    self._flow(argument, joined, constraint, pin=False, exact=False, fill=False)
         checks, self._checks = self._checks, []
         for place in tuple(self._places):
             value = self._value(place)
@@ -829,12 +846,13 @@ class AliasFlow:
                 self._compare(*check)
 
     def _relate_stated(self) -> bool:
-        """Pass the alias arguments a stated chain awaits from what flows into it.
+        """Relate the alias arguments of stated chains to those of what flows into them.
 
         In ``show-key(same(key(name)))`` the ``Key`` of ``show-key`` learns ``Name`` from the
-        ``Key[Name]`` that ``same`` returns. A variable unsolved in structure is left open;
-        a solved one, as in ``describe(same(key(name)), ref)``, has the argument flow into
-        it, once for each edge. Whether any did is returned.
+        ``Key[Name]`` that ``same`` returns. Arguments with a variable unsolved in structure,
+        on either side, are left open until they are equal; a solved one, as in
+        ``describe(same(key(name)), ref)``, has the argument flow into it, once for each
+        edge. Whether any did is returned.
         """
         told: list[tuple[Type, Type, Constraint]] = []
         for place in tuple(self._places):
@@ -850,14 +868,13 @@ class AliasFlow:
                 refs = matching_alias_refs(edge.carry(chain), stated)
                 for depth, (x, y) in enumerate(refs):
                     for index, (a, b) in enumerate(zip(x.type_args, y.type_args, strict=True)):
-                        if not contains_inference_var(b) or contains_inference_var(
-                            self._engine.structure(a)
-                        ):
+                        given, awaited = self._engine.structure(a), self._engine.structure(b)
+                        if contains_inference_var(given) or contains_inference_var(awaited):
+                            if given != awaited:
+                                self._open.append((b, self.read(a), edge.constraint))
                             continue
                         key = edge.source, place, depth, index
-                        if contains_inference_var(self._engine.structure(b)):
-                            self._open.append((b, self.read(a), edge.constraint))
-                        elif key not in self._told:
+                        if contains_inference_var(b) and key not in self._told:
                             self._told.add(key)
                             told.append((self.read(a), b, edge.constraint))
         for a, b, constraint in told:

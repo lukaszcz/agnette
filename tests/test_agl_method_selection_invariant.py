@@ -357,3 +357,24 @@ def test_enum_to_enum_subset_widening_is_outside_the_invariant(tmp_path: Path) -
     as_b = _run_entry(tmp_path, {}, declarations + "let a: A = X\n(a as B).f()\n")
     _assert_selects(as_a, ENTRY_ID, ("A",), "f")
     _assert_selects(as_b, ENTRY_ID, ("B",), "f")
+
+
+def test_a_method_clashing_with_an_inherited_field_names_the_declaring_exception(
+    tmp_path: Path,
+) -> None:
+    modules = {
+        "problems": (
+            "exception Root extends Exception\n"
+            "exception Base extends Root\n  code: int\n"
+            "exception Derived extends Base\n  detail: text\n"
+        ),
+        "codes": "import problems::*\ndef Root::code(self) -> int = 1\n",
+    }
+    result = _run_entry(
+        tmp_path,
+        modules,
+        "import problems::*\nimport codes\n"
+        'let problem = Derived(message = "m", code = 1, detail = "d")\nproblem.code\n',
+    )
+    _assert_rejected(result, 4)
+    assert "Base::code" in str(result)

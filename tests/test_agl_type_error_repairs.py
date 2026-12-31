@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from agnette.agl.typecheck.env import AglTypeError
@@ -64,21 +66,23 @@ def test_error_names_a_repair_that_type_checks(
 
 
 @pytest.mark.parametrize(
-    "wrong",
+    ("wrong", "types"),
     [
-        'let x: Agent = "a"',
-        'let x: int = "1"',
-        'var x = 1\nx := "1"',
-        '(Some(1) as Option[int]) == Some("a")',
-        'let x: int = fn () => "a"',
-        "let j: json = 1\nlet x: text = j",
-        "def f(b: bool) -> int = if b => print(1) | else => 2",
+        ('let x: Agent = "a"', {"Agent", "text"}),
+        ('let x: int = "1"', {"int", "text"}),
+        ('var x = 1\nx := "1"', {"int", "text"}),
+        ('(Some(1) as Option[int]) == Some("a")', {"Option[int]", "Option::Some[text]"}),
+        ('let x: int = fn () => "a"', {"int", "() -> text"}),
+        ("let j: json = 1\nlet x: text = j", {"text", "json"}),
+        ("def f(b: bool) -> int = if b => print(1) | else => 2", {"int", "unit"}),
     ],
 )
-def test_mismatch_without_a_certain_repair_suggests_none(wrong: str) -> None:
+def test_mismatch_without_a_certain_repair_quotes_only_the_two_types(
+    wrong: str, types: set[str]
+) -> None:
     with pytest.raises(AglTypeError) as raised:
         resolve_and_check_inline_entry(wrong)
-    assert str(raised.value).count(".") == 1
+    assert set(re.findall(r"'([^']+)'", str(raised.value))) == types
 
 
 @pytest.mark.parametrize(

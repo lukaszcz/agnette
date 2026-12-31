@@ -263,12 +263,7 @@ def _candidate_functions(component: ModuleCandidateComponent) -> dict[int, _Cand
         program = module.resolved.program
         for item in static_items(program.body.items):
             # Only ``builtin def`` and ``extern def`` declarations are body-less.
-            if (
-                isinstance(item, FuncDef)
-                and item.return_type is None
-                and item.body is not None
-                and not item.is_synthetic
-            ):
+            if isinstance(item, FuncDef) and item.return_type is None and item.body is not None:
                 functions[item.node_id] = _CandidateFunction(module, item, item.body)
     return functions
 

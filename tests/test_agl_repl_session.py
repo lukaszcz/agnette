@@ -332,6 +332,22 @@ class TestPersistence:
 
         assert result.value == TextValue("i7")
 
+    def test_failed_json_cast_of_a_later_exception_shows_its_holder_by_instance(self) -> None:
+        s = open_session()
+        for entry in (
+            "record Report\n  cause: Exception\n"
+            'instance Show[Report]\n  def show(self) = "a report"\n'
+            "def described(report: Report) -> text =\n"
+            '  try "%{report as json}"\n'
+            "  catch CastError as failed => failed.raw",
+            "exception Locked extends Exception\n  retry: int -> int",
+        ):
+            assert s.eval_entry(entry).ok
+
+        result = s.eval_entry('described(Report(Locked(message = "busy", retry = fn n => n)))')
+
+        assert result.value == TextValue("a report"), result.diagnostics
+
     def test_scoped_type_persists_with_a_same_named_root_type(self) -> None:
         s = open_session()
         assert s.eval_entry("scope A\n  record Token\nend A").ok

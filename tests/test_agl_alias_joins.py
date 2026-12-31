@@ -12,6 +12,7 @@ from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.syntax.nodes import LetDecl
 from tests._agl_helpers import check_agl_program
+from tests.agl.qualifier_support import span_text
 
 _DECLARATIONS = """
 type P = text
@@ -43,23 +44,38 @@ _PARAMETERS = (
 )
 
 
-def _joined(tmp_path: Path, expression: str, declarations: str = "") -> str:
-    """The type of *expression* over the declared parameters."""
-    source = (
-        f"{_DECLARATIONS}{declarations}\ndef probe({_PARAMETERS}) -> unit =\n"
-        f"  let joined = {expression}\n  ()\n()\n"
-    )
-    checked = check_agl_program(tmp_path, {"entry": source})
-    module = checked.modules[ENTRY_ID]
+def _probe(declarations: str, expressions: Sequence[str], parameters: str = _PARAMETERS) -> str:
+    """A program whose function ``probe`` binds each expression with a ``let``."""
+    lets = "".join(f"  let v{i} = {expression}\n" for i, expression in enumerate(expressions))
+    return f"{_DECLARATIONS}{declarations}\ndef probe({parameters}) -> unit =\n{lets}  ()\n()\n"
+
+
+def _let_types(tmp_path: Path, source: str) -> list[str]:
+    """The type of every ``let`` of the ``probe`` in *source*."""
+    module = check_agl_program(tmp_path, {"entry": source}).modules[ENTRY_ID]
     probe = next(
         item
         for item in module.resolved.program.body.items
         if getattr(item, "name", None) == "probe"
     )
-    let = next(
-        item for item in probe.body.items if isinstance(item, LetDecl) and item.name == "joined"
-    )
-    return repr(module.node_types[let.value.node_id])
+    return [
+        repr(module.node_types[item.value.node_id])
+        for item in probe.body.items
+        if isinstance(item, LetDecl)
+    ]
+
+
+def _rejected_at(tmp_path: Path, source: str) -> str | None:
+    """The text of *source* its type error points at."""
+    with pytest.raises(AglTypeError) as caught:
+        check_agl_program(tmp_path, {"entry": source})
+    return span_text(source, caught.value.span)
+
+
+def _joined(tmp_path: Path, expression: str, declarations: str = "") -> str:
+    """The type of *expression* over the declared parameters."""
+    [joined] = _let_types(tmp_path, _probe(declarations, [expression]))
+    return joined
 
 
 _FORMS = (
@@ -225,16 +241,17 @@ def test_an_inferred_argument_is_checked_like_a_written_one(
 
 def test_generic_arguments_in_every_pair(tmp_path: Path) -> None:
     pool = {"p": ("P",), "r": ("R",), "pp": ("PP", "P"), "t": (), "ip": ("Id[P]", "P")}
-    for count, operands in enumerate(combinations_with_replacement(pool, 3)):
+    expected = {}
+    for operands in combinations_with_replacement(pool, 3):
         chains = [pool[operand] for operand in operands]
         common: tuple[str, ...] = chains[0]
         for chain in chains[1:]:
             while common and chain[-len(common) :] != common:
                 common = common[1:]
-        expected = common[0] if common else "text"
-        for order, chosen in enumerate(sorted(set(permutations(operands)))):
-            expression = "pick({0}, {1}, {2})".format(*chosen)
-            assert _joined(tmp_path / f"{count}-{order}", expression) == expected, expression
+        for order in permutations(operands):
+            expected[f"pick({', '.join(order)})"] = common[0] if common else "text"
+    typed = _let_types(tmp_path, _probe("", list(expected)))
+    assert dict(zip(expected, typed, strict=True)) == expected
 
 
 @pytest.mark.parametrize(
@@ -250,16 +267,15 @@ def test_phantom_alias_arguments_take_part(tmp_path: Path, expression: str, expe
 
 
 @pytest.mark.parametrize(
-    "expression",
+    ("expression", "offender"),
     [
-        pytest.param("pick(p, r, 1)", id="mismatch"),
-        pytest.param("[Box(p), Box(1)]", id="constructor-mismatch"),
-        pytest.param("pick([t], [n], [t])", id="element-mismatch"),
+        pytest.param("pick(p, r, 1)", "1", id="mismatch"),
+        pytest.param("[Box(p), Box(1)]", "[Box(p), Box(1)]", id="constructor-mismatch"),
+        pytest.param("pick([t], [n], [t])", "[n]", id="element-mismatch"),
     ],
 )
-def test_mismatches_remain_errors(tmp_path: Path, expression: str) -> None:
-    with pytest.raises(AglTypeError):
-        _joined(tmp_path, expression)
+def test_mismatches_remain_errors(tmp_path: Path, expression: str, offender: str) -> None:
+    assert _rejected_at(tmp_path, _probe("", [expression])) == offender
 
 
 _HELPERS = """
@@ -300,6 +316,24 @@ def test_joins_in_context(tmp_path: Path, expression: str, expected: str) -> Non
     assert _joined(tmp_path, expression, _HELPERS) == expected
 
 
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        pytest.param("none()", "array[P]", id="element"),
+        pytest.param("blank()", "Tag[P]", id="phantom"),
+        pytest.param("[blank()]", "array[Tag[P]]", id="phantom-element"),
+    ],
+)
+def test_a_context_gives_its_aliases_to_an_unknown_argument(
+    tmp_path: Path, expression: str, expected: str
+) -> None:
+    source = (
+        f'{_DECLARATIONS}def blank[A]() -> Tag[A] = ""\n'
+        f"def probe() -> unit =\n  let v: {expected} = {expression}\n  ()\n()\n"
+    )
+    assert _let_types(tmp_path, source) == [expected]
+
+
 _SOLVER_CASES = """
 record Left[T]
   value: T
@@ -327,8 +361,8 @@ def test_solver_joins(tmp_path: Path, expression: str, expected: str) -> None:
 
 
 def test_a_stated_alias_in_a_generic_slot_is_checked(tmp_path: Path) -> None:
-    with pytest.raises(AglTypeError):
-        _joined(tmp_path, 'keyed({"a": 1} as dict[R, int])', _SOLVER_CASES)
+    source = _probe(_SOLVER_CASES, ['keyed({"a": 1} as dict[R, int])'])
+    assert _rejected_at(tmp_path, source) == '{"a": 1} as dict[R, int]'
 
 
 _PROBES = """
@@ -358,23 +392,12 @@ _HOLDERS = (
 
 def _typed(tmp_path: Path, declarations: str, expressions: Sequence[str]) -> list[str]:
     """The types of *expressions*, checked in one program."""
-    lets = "".join(f"  let v{i} = {expression}\n" for i, expression in enumerate(expressions))
-    source = (
-        f"{_DECLARATIONS}{_PROBES}{declarations}\n"
-        f"def probe({_PARAMETERS}, {_HOLDERS}) -> unit =\n{lets}  ()\n()\n"
-    )
-    checked = check_agl_program(tmp_path, {"entry": source})
-    module = checked.modules[ENTRY_ID]
-    probe = next(
-        item
-        for item in module.resolved.program.body.items
-        if getattr(item, "name", None) == "probe"
-    )
-    return [
-        repr(module.node_types[item.value.node_id])
-        for item in probe.body.items
-        if isinstance(item, LetDecl)
-    ]
+    return _let_types(tmp_path, _held_probe(declarations, expressions))
+
+
+def _held_probe(declarations: str, expressions: Sequence[str]) -> str:
+    """A ``probe`` that also takes the declared holders."""
+    return _probe(_PROBES + declarations, expressions, f"{_PARAMETERS}, {_HOLDERS}")
 
 
 def _assert_every_parameter_order(
@@ -506,65 +529,67 @@ def test_a_solved_enum_takes_a_sibling_member(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "expression",
+    ("taken", "rejected"),
     [
-        pytest.param("same(fixed, Left(value = r))", id="declared-member-argument"),
-        pytest.param("same(op, Opt::One(1))", id="other-type"),
+        pytest.param("fixed", "Left(value = r)", id="declared-member-argument"),
+        pytest.param("op", "Opt::One(1)", id="other-type"),
     ],
 )
-def test_a_solved_enum_rejects_a_member_it_cannot_take(tmp_path: Path, expression: str) -> None:
-    with pytest.raises(AglTypeError):
-        _typed(tmp_path, "def same[A](a: A, b: A) -> A = a\n", [expression])
-
-
-@pytest.mark.parametrize(
-    "functions",
-    [
-        pytest.param(("tag-of", "tag-r-of"), id="generic-and-concrete"),
-        pytest.param(("gid", "tag-p-of"), id="identity-and-concrete"),
-        pytest.param(("tag-of", "tag-p-of"), id="same"),
-        pytest.param(("gid", "tag-of"), id="identity-and-generic"),
-        pytest.param(("tag-p-of", "tag-r-of"), id="siblings"),
-        pytest.param(("tag-p-of", "tag-n-of"), id="unrelated"),
-    ],
-)
-def test_phantom_aliases_are_judged_the_same_in_every_order(
-    tmp_path: Path, functions: tuple[str, ...]
+def test_a_solved_enum_rejects_a_member_it_cannot_take(
+    tmp_path: Path, taken: str, rejected: str
 ) -> None:
-    take = "def take[A](f: A -> Tag[A], g: A -> Tag[A]) -> unit = ()\n"
+    same = "def same[A](a: A, b: A) -> A = a\n"
+    source = _held_probe(same, [f"same({taken}, {rejected})"])
+    assert _rejected_at(tmp_path, source) == rejected
+
+
+def _judged_in_every_order(
+    tmp_path: Path, definitions: str, callee: str, operands: tuple[str, ...]
+) -> set[bool]:
+    """Whether the call of *callee* is accepted, over all orders of *operands*."""
     outcomes: set[bool] = set()
-    for order, chosen in enumerate(permutations(functions)):
+    for index, order in enumerate(permutations(operands)):
         try:
-            _typed(tmp_path / str(order), take, [f"take({', '.join(chosen)})"])
+            _typed(tmp_path / str(index), definitions, [f"{callee}({', '.join(order)})"])
         except AglTypeError:
             outcomes.add(False)
         else:
             outcomes.add(True)
-    assert len(outcomes) == 1
+    return outcomes
 
 
 @pytest.mark.parametrize(
-    "operands",
+    ("functions", "accepted"),
     [
-        pytest.param(("tag-p", "mk()", "tag-r"), id="siblings"),
-        pytest.param(('"a" as Tag[int]', "mk()", '"b" as Tag[text]'), id="unrelated"),
+        pytest.param(("tag-of", "tag-r-of"), True, id="generic-and-concrete"),
+        pytest.param(("gid", "tag-p-of"), True, id="identity-and-concrete"),
+        pytest.param(("tag-of", "tag-p-of"), True, id="same"),
+        pytest.param(("gid", "tag-of"), True, id="identity-and-generic"),
+        pytest.param(("tag-p-of", "tag-r-of"), True, id="siblings"),
+        pytest.param(("tag-p-of", "tag-n-of"), False, id="unrelated"),
+    ],
+)
+def test_phantom_aliases_are_judged_the_same_in_every_order(
+    tmp_path: Path, functions: tuple[str, ...], accepted: bool
+) -> None:
+    take = "def take[A](f: A -> Tag[A], g: A -> Tag[A]) -> unit = ()\n"
+    assert _judged_in_every_order(tmp_path, take, "take", functions) == {accepted}
+
+
+@pytest.mark.parametrize(
+    ("operands", "accepted"),
+    [
+        pytest.param(("tag-p", "mk()", "tag-r"), True, id="siblings"),
+        pytest.param(('"a" as Tag[int]', "mk()", '"b" as Tag[text]'), False, id="unrelated"),
     ],
 )
 def test_phantom_values_are_judged_the_same_in_every_order(
-    tmp_path: Path, operands: tuple[str, ...]
+    tmp_path: Path, operands: tuple[str, ...], accepted: bool
 ) -> None:
     three = (
         'def three[A](a: Tag[A], b: Tag[A], c: Tag[A]) -> Tag[A] = a\ndef mk[A]() -> Tag[A] = "m"\n'
     )
-    outcomes: set[bool] = set()
-    for order, chosen in enumerate(permutations(operands)):
-        try:
-            _typed(tmp_path / str(order), three, [f"three({', '.join(chosen)})"])
-        except AglTypeError:
-            outcomes.add(False)
-        else:
-            outcomes.add(True)
-    assert len(outcomes) == 1
+    assert _judged_in_every_order(tmp_path, three, "three", operands) == {accepted}
 
 
 _ARMS = ("n == 0", "n == 1")
@@ -687,13 +712,10 @@ type Name = text
 trait Picker[A]
   def pick(self, other: A) -> A
 type IdPicker[T] = Picker[Id[T]]
+def use(picker: IdPicker[Name]) -> Name = picker.pick("a", "b")
 """
-    expression = "IdPicker(pick = fn(self: Name, other: Name) => other)"
-    source = (
-        f"{_DECLARATIONS}{declarations}\ndef probe() -> unit =\n"
-        f"  let picker: IdPicker[Name] = {expression}\n  ()\n()\n"
-    )
-    check_agl_program(tmp_path, {"entry": source})
+    call = "use(IdPicker(pick = fn(self: Name, other: Name) => other))"
+    assert _joined(tmp_path, call, declarations) == "Name"
 
 
 _UNSOLVED = """
@@ -744,3 +766,14 @@ enum Duo[A, B]
         "Both(first = p, second = r), Both(first = p, second = r))"
     )
     assert _typed(tmp_path, declarations, [expression]) == ["Duo[P, R]"]
+
+
+def test_a_join_drops_an_alias_with_distinct_trait_arguments(tmp_path: Path) -> None:
+    declarations = """
+trait Tr[A]
+  def get(self) -> A
+"""
+    left = '"a" as Tag[Tr[P]]'
+    right = '"b" as Tag[Tr[R]]'
+    assert _joined(tmp_path / "array", f"[{left}, {right}]", declarations) == "array[text]"
+    assert _joined(tmp_path / "call", f"pick({left}, {right}, {right})", declarations) == "text"

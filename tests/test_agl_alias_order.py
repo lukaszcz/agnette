@@ -11,6 +11,7 @@ from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.syntax.nodes import Block, FuncDef, LetDecl
 from tests._agl_helpers import check_agl_program, run_inline_code
+from tests.agl.qualifier_support import span_text
 
 _DECLARATIONS = """
 type P = text
@@ -470,7 +471,7 @@ def test_parameters_met_in_alias_arguments_do_not_depend_on_argument_order(
     tmp_path: Path, arguments: tuple[tuple[str, str], ...]
 ) -> None:
     outcomes = _outcomes(tmp_path, "unit", arguments, bound=False)
-    assert len(set(outcomes.values())) == 1, outcomes
+    assert set(outcomes.values()) == {"unit"}, outcomes
 
 
 @pytest.mark.parametrize(
@@ -495,6 +496,46 @@ def test_a_result_that_does_not_fit_its_context_is_an_ordinary_mismatch(
 def test_a_value_of_unknown_alias_arguments_takes_the_others(tmp_path: Path) -> None:
     body = "  let joined = pk(pk(mktag(), tag-n), tag-n)\n"
     assert _types(tmp_path, "", body) == "Tag[int]"
+
+
+@pytest.mark.parametrize(
+    ("slot", "argument"),
+    [
+        pytest.param("Tag[U]", "mktag()", id="call"),
+        pytest.param("array[Tag[U]]", "[mktag()]", id="element"),
+        pytest.param("array[Tag[U]]", "gid([mktag()])", id="through-a-call"),
+        pytest.param("Box[Tag[U]]", "Box(mktag())", id="constructed"),
+        pytest.param("Opt[Tag[U]]", "Opt::One(mktag())", id="enum-member"),
+        pytest.param("U -> Tag[U]", "fn(x) => mktag()", id="lambda-result"),
+        pytest.param("array[Tag[U]]", "[mktag(), mktag()]", id="elements"),
+        pytest.param("array[Tag[U]]", "pk([mktag()], [mktag()])", id="joined-calls"),
+        pytest.param("Tag[U]", "(if true => mktag() | else => mktag())", id="branches"),
+        pytest.param("Tag[U]", "(if true => mktag() | else => tagof(p))", id="known-branch"),
+        pytest.param("array[Tag[array[U]]]", "[mktags(), mktags()]", id="part-of-an-argument"),
+    ],
+)
+def test_an_unknown_argument_of_an_alias_is_inferred_from_the_slot(
+    tmp_path: Path, slot: str, argument: str
+) -> None:
+    declarations = 'def mktags[V]() -> Tag[array[V]] = "x"\n'
+    outcomes = _outcomes(
+        tmp_path,
+        "Tag[U]",
+        ((slot, argument), ("U", "p")),
+        bound=False,
+        declarations=declarations,
+    )
+    assert set(outcomes.values()) == {"Tag[P]"}, outcomes
+
+
+def test_a_call_leaving_an_alias_argument_unknown_is_reported_there(tmp_path: Path) -> None:
+    source = (
+        f"{_DECLARATIONS}def give[U](xs: array[Tag[U]]) -> Tag[U] = xs[0]\n"
+        "let given = give([mktag()])\n"
+    )
+    with pytest.raises(AglTypeError) as raised:
+        check_agl_program(tmp_path, {"entry": source})
+    assert span_text(source, raised.value.span) == "give([mktag()])"
 
 
 _CONSUMERS = """
@@ -630,6 +671,27 @@ call({", ".join(argument for _, argument in order)})
     assert ran == {expected}
 
 
+@pytest.mark.parametrize("arguments", list(permutations(('voice("t")', "gid(known)"))))
+def test_a_trait_value_is_made_for_the_exact_argument_its_sibling_states(
+    arguments: tuple[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    program = f"""
+trait Voice[A]
+  def speak() -> unit
+def gid[V](v: V) -> V = v
+def voice[V](v: V) -> Voice[V] = Voice(speak = fn() => print "%{{v}}")
+def both[U](first: Voice[U], second: Voice[U]) -> unit =
+  first.speak()
+  second.speak()
+let known: Voice[R] = voice("r")
+both({", ".join(arguments)})
+"""
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    result = run_inline_code(runtime, _PROGRAM + program)
+    assert result.ok, result.diagnostics
+    assert sorted(capsys.readouterr().out.splitlines()) == ["R<r>", "R<t>"]
+
+
 _TAGGED = """
 def tagged[A](x: A, f: A -> Tag[A]) -> Tag[A] = f(x)
 def fixed(v: P) -> P = v
@@ -763,16 +825,16 @@ def test_functions_keep_their_parameters_and_arguments(
 
 
 @pytest.mark.parametrize(
-    "branches",
+    ("branches", "expected"),
     [
-        pytest.param(("ptf", "gid"), id="function-and-generic"),
-        pytest.param(("ptf", "par"), id="function-and-parameter-generic"),
-        pytest.param(("Fun(tagof)", "mkf(fpt)"), id="records"),
-        pytest.param(("Fun(tagof)", "Fun(fpt)", "mkf(gid)"), id="three-records"),
+        pytest.param(("ptf", "gid"), "P -> text", id="function-and-generic"),
+        pytest.param(("ptf", "par"), "P -> text", id="function-and-parameter-generic"),
+        pytest.param(("Fun(tagof)", "mkf(fpt)"), "Fun[P, Tag[P]]", id="records"),
+        pytest.param(("Fun(tagof)", "Fun(fpt)", "mkf(gid)"), "Fun[P, text]", id="three-records"),
     ],
 )
 def test_branch_and_element_order_do_not_decide_a_common_type(
-    tmp_path: Path, branches: tuple[str, ...]
+    tmp_path: Path, branches: tuple[str, ...], expected: str
 ) -> None:
     typed = set()
     for index, order in enumerate(permutations(branches)):
@@ -783,7 +845,7 @@ def test_branch_and_element_order_do_not_decide_a_common_type(
             typed.add(
                 (form, _types(tmp_path / f"{index}{form}", _SIBLINGS, f"  let joined = {body}\n"))
             )
-    assert len(typed) == 2, typed
+    assert typed == {(0, expected), (1, f"array[{expected}]")}
 
 
 def test_unannotated_lambdas_are_checked_from_left_to_right(tmp_path: Path) -> None:
@@ -863,8 +925,7 @@ def test_the_order_of_constructed_arguments_does_not_decide_a_type(tmp_path: Pat
         arguments = ", ".join(argument for _, argument in order)
         body = f'  let q: QQ = "q"\n  let joined = call({arguments})\n'
         typed.add(_types(tmp_path / str(index), definitions, body))
-    assert len(typed) == 1, typed
-    assert None not in typed
+    assert typed == {"array[P]"}
 
 
 _NAMED = """
@@ -905,8 +966,7 @@ def test_a_hinted_constructor_of_a_generic_function_in_every_order(tmp_path: Pat
         arguments = ", ".join(argument for _, argument in order)
         body = f"  let fpp: P -> P = fp\n  let joined = call({arguments})\n"
         typed.add(_types(tmp_path / str(index), definitions, body))
-    assert len(typed) == 1, typed
-    assert None not in typed
+    assert typed == {"text -> P"}
 
 
 _SIBLING_TEXTS = """
@@ -956,6 +1016,29 @@ def _in_both_orders(
     return typed
 
 
+@pytest.mark.parametrize(
+    "arguments", list(permutations((("Choice[U, V]", "Made(pk2(check, key))"), ("V -> U", "back"))))
+)
+def test_functions_feeding_each_other_aliases_of_their_own_results_are_accepted(
+    tmp_path: Path, arguments: tuple[tuple[str, str], ...]
+) -> None:
+    params = ", ".join(f"x{i}: {typ}" for i, (typ, _) in enumerate(arguments))
+    definitions = f"""
+type Key[T] = text
+enum Choice[A, B]
+  | Made(run: A -> B)
+  | Other
+def key[T](x: T) -> Key[T] = "k"
+def unwrapped[A, B](f: Id[A] -> B) -> A -> B = f
+def call[U, V]({params}) -> array[U] = []
+"""
+    given = ", ".join(argument for _, argument in arguments).replace("back", "unwrapped(check)")
+
+    typed = _types(tmp_path, _CONSUMERS + definitions, f"  let joined = call({given})\n")
+
+    assert typed is not None and typed.startswith("array[")
+
+
 def test_a_cycle_being_valued_does_not_take_the_alias_of_its_context(tmp_path: Path) -> None:
     body = '  let name: Name = "n"\n  let joined = apply(settle-on(check(name), same), open-ref)\n'
     assert _types(tmp_path, _SIBLING_TEXTS, body) is None
@@ -965,7 +1048,7 @@ def test_the_order_does_not_decide_how_often_an_alias_wraps_a_result(tmp_path: P
     typed = _in_both_orders(
         tmp_path, "Box[V]", (("U -> V", "up(res)"), ("U", "p"), ("V -> unit", "fn(k) => ()"))
     )
-    assert len(typed) == 1, typed
+    assert typed == {"Box[Id[Id[P]]]"}
 
 
 def test_an_enum_of_several_members_is_typed_alike_in_every_order(tmp_path: Path) -> None:
@@ -999,7 +1082,7 @@ def test_a_function_composed_of_the_slot_it_must_feed_is_read_to_an_end(tmp_path
     typed = _in_both_orders(
         tmp_path, "Box[U]", (("U -> Tag[U]", "gid"), ("V -> U", "cmpo(tagof, res)"))
     )
-    assert len(typed) == 1, typed
+    assert typed == {"Box[text]"}
 
 
 @pytest.mark.parametrize(
@@ -1016,6 +1099,23 @@ def test_a_function_composed_of_the_slot_it_must_feed_is_read_to_an_end(tmp_path
 def test_the_expected_type_fills_through_an_inner_call(tmp_path: Path, call: str) -> None:
     body = f'  let name: Name = "n"\n  {call}\n  let joined = p\n'
     assert _types(tmp_path, _SIBLING_TEXTS, body) == "P"
+
+
+@pytest.mark.parametrize(
+    ("context", "call"),
+    [
+        pytest.param("Tag[int]", "mktag()", id="phantom"),
+        pytest.param("array[Wrapped[Tr[Name]]]", "tags()", id="trait-argument"),
+    ],
+)
+def test_the_expected_type_solves_what_only_an_alias_mentions(
+    tmp_path: Path, context: str, call: str
+) -> None:
+    definitions = f"""{_SIBLING_TEXTS}type Wrapped[T] = Tag[T]
+def tags[T]() -> array[Tag[Tr[T]]] = []
+def fits(x: {context}) -> {context} = x
+"""
+    assert _types(tmp_path, definitions, f"  let joined = fits({call})\n") == context
 
 
 @pytest.mark.parametrize(

@@ -33,6 +33,7 @@ from agnette.agl.typecheck.inference import (
 )
 from tests._agl_helpers import strip_decl_ids
 from tests.agl.module_graph import resolve_and_check_inline_entry
+from tests.agl.qualifier_support import span_text
 
 
 def _span(line: int, source: str = "<test>") -> SourceSpan:
@@ -50,34 +51,44 @@ def _origin(
     return engine.origin(_span(line), role=role, subject=subject, type_param=type_param)
 
 
-def test_variance_shared_declarations_are_not_repeatedly_traversed(
-    monkeypatch: pytest.MonkeyPatch,
+def _nested_record_join(depth: int, field: str) -> str:
+    """A program joining ``Name`` and ``Ref`` through *depth* records, each holding two of the last.
+
+    Following every path to the innermost record, whose only field is of type *field*, would
+    never end for a great *depth*.
+    """
+    records = "".join(
+        f"record R{i}[T]\n  left: R{i - 1}[T]\n  right: R{i - 1}[T]\n" for i in range(1, depth + 1)
+    )
+    return (
+        f"type Name = text\ntype Ref = text\nrecord R0[T]\n  field: {field}\n{records}"
+        f"def give[T](nested: R{depth}[T], value: T) -> T = value\n"
+        f"def probe(nested: R{depth}[Name], ref: Ref) -> text = give(nested, ref)\n"
+    )
+
+
+@pytest.mark.parametrize("depth", [0, 64])
+def test_an_alias_held_in_nested_records_joins_a_sibling_alias(depth: int) -> None:
+    checked = resolve_and_check_inline_entry(_nested_record_join(depth, "T"))
+
+    [probe] = [
+        item
+        for item in checked.resolved.program.body.items
+        if isinstance(item, FuncDef) and item.name == "probe"
+    ]
+    assert probe.body is not None
+    assert repr(checked.node_types[probe.body.node_id]) == "text"
+
+
+@pytest.mark.parametrize("depth", [0, 64])
+def test_an_alias_taken_by_a_function_in_nested_records_rejects_a_sibling_alias(
+    depth: int,
 ) -> None:
-    table = TypeTable()
-    parameter = TypeVarType("T")
-    previous: Type = FunctionType((parameter,), IntType())
-    for index in range(18):
-        typedef = TypeDef(
-            kind="record",
-            name=f"R{index}",
-            module_id=ModuleId.from_path("variance"),
-            type_params=("T",),
-            fields=(("left", previous), ("right", previous)),
-            decl_node_id=index + 1,
-        )
-        table.register(typedef)
-        previous = typedef.handle((parameter,))
-    calls = 0
-    original = table.typedef_of
+    source = _nested_record_join(depth, "T -> unit")
 
-    def counted(decl_id: int) -> TypeDef:
-        nonlocal calls
-        calls += 1
-        return original(decl_id)
-
-    monkeypatch.setattr(table, "typedef_of", counted)
-    assert InferenceEngine(table).contravariant(previous, 0)
-    assert calls < 200
+    with pytest.raises(AglTypeError) as caught:
+        resolve_and_check_inline_entry(source)
+    assert span_text(source, caught.value.span) == "nested"
 
 
 def test_variance_recursive_polarities_reach_fixed_point() -> None:
@@ -536,26 +547,33 @@ class TestContextCompletion:
 
 
 def test_mixed_provisional_literal_elements_report_a_type_error() -> None:
-    with pytest.raises(AglTypeError, match="Array literal elements"):
-        resolve_and_check_inline_entry(
-            "def id[T](value: T) -> T = value\nlet values = [id(?), id(1)]\nvalues",
-        )
+    source = "def id[T](value: T) -> T = value\nlet values = [id(?), id(1)]\nvalues"
+    with pytest.raises(AglTypeError) as caught:
+        resolve_and_check_inline_entry(source)
+    assert span_text(source, caught.value.span) == "[id(?), id(1)]"
 
 
 @pytest.mark.parametrize(
-    "expression",
+    ("expression", "offender"),
     (
-        "(if true => empty() else => Present(payload = 1)).payload",
-        "[empty(), Present(payload = 1)]",
+        (
+            "(if true => empty() else => Present(payload = 1)).payload",
+            "if true => empty() else => Present(payload = 1)",
+        ),
+        ("[empty(), Present(payload = 1)]", "[empty(), Present(payload = 1)]"),
     ),
 )
-def test_common_type_does_not_narrow_a_provisional_enum_to_its_member(expression: str) -> None:
-    with pytest.raises(AglTypeError):
-        resolve_and_check_inline_entry(
-            "enum Choice[T] = Absent | Present(payload: T)\n"
-            "def empty[T]() -> Choice[T] = Absent\n"
-            f"{expression}",
-        )
+def test_common_type_does_not_narrow_a_provisional_enum_to_its_member(
+    expression: str, offender: str
+) -> None:
+    source = (
+        "enum Choice[T] = Absent | Present(payload: T)\n"
+        "def empty[T]() -> Choice[T] = Absent\n"
+        f"{expression}"
+    )
+    with pytest.raises(AglTypeError) as caught:
+        resolve_and_check_inline_entry(source)
+    assert span_text(source, caught.value.span) == offender
 
 
 def test_method_with_inferred_return_uses_receiver_header_type() -> None:

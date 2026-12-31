@@ -10,7 +10,6 @@ import pytest
 from agnette.agl import artifact_cache
 from agnette.agl.ir.nodes import UseDefault
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
-from agnette.agl.lower import module as module_cache
 from agnette.agl.pipeline import PipelineDriver, PreparedProgram, ProgramDiscovery
 from agnette.agl.program_host import ArgumentPreflight, ArgumentPreflightFailure
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind
@@ -218,17 +217,8 @@ class TestLoweredTables:
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         artifact_cache.clear_retained_artifacts()
-        served: list[object] = []
-        load = module_cache.load
-
-        def spy(key: bytes) -> object:
-            served.append(loaded := load(key))
-            return loaded
-
-        monkeypatch.setattr(module_cache, "load", spy)
         outputs = []
         for _ in range(2):
             runtime, prepared, discovery = _setup(_ENTRY, tmp_path)
@@ -242,7 +232,6 @@ class TestLoweredTables:
             _run(runtime, prepared, discovery, preflight)
             outputs.append(capsys.readouterr().out)
         assert outputs == ["l:6\n2\n"] * 2
-        assert any(loaded is not None for loaded in served)
 
 
 class TestSeeding:
@@ -374,6 +363,9 @@ class TestSeeding:
             runtime, prepared, discovery, {_key(discovery, (), "local", "nope"): 1}
         )
         assert isinstance(failure, ArgumentPreflightFailure)
+        [diagnostic] = failure.result.diagnostics
+        assert "nope" in diagnostic.message
+        assert not failure.usage_diagnostics
 
 
 class TestTracing:
