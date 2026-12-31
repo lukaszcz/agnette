@@ -389,6 +389,27 @@ _SCENARIOS = {
             ),
         },
     ),
+    "a-use-reaches-a-scope-beneath-an-alias-of-its-record": Scenario(
+        modules={
+            "lib": (
+                "record Base\n  x: int\n\nscope Base::Sub\n  def g() -> int = 3\n"
+                "end Base::Sub\n\ntype C = Base\n"
+            )
+        },
+        header=("import lib",),
+        probes={
+            "glob-beneath-the-scope": accepted(_in_region("use lib::C::Sub::*", "g()"), "int"),
+            "glob-of-the-alias": accepted(_in_region("use lib::C::*", "Sub::g()"), "int"),
+        },
+    ),
+    "a-hidden-member-is-no-pattern-constructor": Scenario(
+        modules={"lib": "enum E\n  | A\n  | B\n"},
+        header=("import lib::* hiding E::A",),
+        probes={
+            "hidden": rejected("case E::B as E of\n  | A => 1\n  | _ => 2", HiddenMemberError, "A"),
+            "kept": accepted("case E::B as E of\n  | B => 1\n  | _ => 2", "int"),
+        },
+    ),
     "a-use-of-a-routed-alias-brings-its-target-members-to-its-region": Scenario(
         modules={"one": _ALIASED_ENUM},
         header=("import one",),
