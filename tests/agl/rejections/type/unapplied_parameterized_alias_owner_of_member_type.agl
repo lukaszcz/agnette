@@ -1,0 +1,10 @@
+enum Slot[T]
+  | Filled(value: T)
+  | Empty
+
+type Rows[T] = Slot[array[T]]
+
+program def main() -> unit =
+  let held: Rows::Filled =
+    Slot::Filled([1])
+  print(held)

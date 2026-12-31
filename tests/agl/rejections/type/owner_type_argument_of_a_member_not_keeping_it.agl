@@ -1,0 +1,10 @@
+enum Slot[T]
+  | Filled(value: T)
+  | Empty
+
+type Vacant = Slot[
+  Slot]::Empty
+
+program def main() -> unit =
+  let vacant: Vacant = Empty
+  print(vacant)
