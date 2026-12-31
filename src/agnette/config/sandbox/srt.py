@@ -19,6 +19,8 @@ from agnette.config.home import agm_home_dir
 
 JsonDict = dict[str, object]
 
+_OBJECT_KEYS = frozenset({"network", "filesystem", "ignoreViolations"})
+
 
 def json_dict(value: object) -> JsonDict:
     if isinstance(value, dict):
@@ -97,9 +99,17 @@ def _merge_settings_section(
 
 
 def merge_settings(home_data: JsonDict, local_data: JsonDict) -> JsonDict:
+    """Return *home_data* overridden by the more specific *local_data*.
+
+    ``network`` and ``filesystem`` merge by key: lists are joined without duplicates, and
+    an entry *local_data* denies is dropped from the allow list paired with that deny list;
+    other values are replaced. Any other top-level key is replaced whole where *local_data*
+    sets it. A null, or a non-object where an object is required, sets nothing.
+    """
     merged = dict(home_data)
-    if "enabled" in local_data and local_data["enabled"] is not None:
-        merged["enabled"] = local_data["enabled"]
+    for key, value in local_data.items():
+        if value is not None and (key not in _OBJECT_KEYS or isinstance(value, dict)):
+            merged[key] = value
 
     network = _merge_settings_section(
         home_data,
@@ -119,17 +129,16 @@ def merge_settings(home_data: JsonDict, local_data: JsonDict) -> JsonDict:
     if filesystem is not None:
         merged["filesystem"] = filesystem
 
-    if isinstance(local_data.get("ignoreViolations"), dict):
-        merged["ignoreViolations"] = local_data["ignoreViolations"]
-    if (
-        "enableWeakerNestedSandbox" in local_data
-        and local_data["enableWeakerNestedSandbox"] is not None
-    ):
-        merged["enableWeakerNestedSandbox"] = local_data["enableWeakerNestedSandbox"]
     return merged
 
 
 def patch_for_proj_dir(settings: JsonDict, proj_dir: Path) -> JsonDict:
+    """Return *settings* with the project's shared directories writable.
+
+    These are the notes, scripts and dependencies directories and the repository's ``.git``
+    (which a worktree's git commands write to). An existing ``filesystem`` section is updated
+    in place.
+    """
     patched = dict(settings)
     filesystem_value = patched.get("filesystem")
     if isinstance(filesystem_value, dict):

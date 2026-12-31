@@ -13,6 +13,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -209,6 +210,25 @@ class TestSandboxedRun:
         assert isinstance(settings_path, Path)
         assert not settings_path.exists()
 
+    def test_a_later_settings_file_overrides_any_other_top_level_key(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings(json.dumps({"kept": 1, "changed": {"a": 1}, "unset": True}))
+        (host.work / ".sandbox").mkdir()
+        (host.work / ".sandbox" / "default.json").write_text(
+            json.dumps({"changed": {"b": 2}, "added": [3], "unset": None}), encoding="utf-8"
+        )
+
+        assert _run(_unlimited("echo", "hi")) == 0
+
+        assert foreground["settings"] == {
+            "kept": 1,
+            "changed": {"b": 2},
+            "added": [3],
+            "unset": True,
+        }
+
     def test_removes_the_merged_settings_file_on_interrupt(
         self, host: _Host, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -386,6 +406,13 @@ class TestUnsandboxedRun:
 
         assert foreground["cmd"] == ["echo", "hi"]
         assert foreground["interrupt_cleanup_cmd"] is None
+
+    def test_a_command_killed_by_a_signal_exits_with_the_shell_status(self, host: _Host) -> None:
+        program = host.bin_dir / "killed"
+        program.write_text("#!/bin/sh\nkill -TERM $$\n", encoding="utf-8")
+        program.chmod(0o755)
+
+        assert _run(_args("killed", no_sandbox=True)) == 128 + signal.SIGTERM
 
     def test_an_interrupt_exits_130(self, host: _Host, monkeypatch: pytest.MonkeyPatch) -> None:
         def interrupted(cmd: list[str], **_kwargs: object) -> int:

@@ -51,6 +51,12 @@ def spawn_error_message(cmd: Sequence[str], error: OSError | ValueError) -> str:
     return f"cannot run {program}: {os_error_reason(error)}"
 
 
+def shell_exit_status(returncode: int) -> int:
+    """The status a shell gives a command that ended with *returncode*: 128+N for signal N."""
+
+    return returncode if returncode >= 0 else 128 - returncode
+
+
 def spawn_failure_status(error: OSError) -> int:
     """The status a shell gives a command that *error* kept from starting: 127 or 126."""
 

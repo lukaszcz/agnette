@@ -22,7 +22,8 @@ before passing them to SRT, which runs a shell command string; without sandboxin
 passed directly to the command.
 
 `agm run` exits with the command's exit status: as from a shell, 127 when the command is not
-found and 126 when it cannot be executed. It exits 1 when the sandbox cannot be prepared.
+found, 126 when it cannot be executed, and 128+N when signal N kills it. It exits 1 when the
+sandbox cannot be prepared.
 
 ## Options
 
@@ -75,7 +76,8 @@ memory = "16G"
 alias = "claude --dangerously-skip-permissions"
 ```
 
-`<command>` is the name of the command as invoked, before alias replacement.
+`<command>` is the last path component of the command as invoked, before alias replacement:
+`claude` for both `agm run claude` and `agm run /usr/bin/claude`.
 
 ## Sandbox settings
 
@@ -83,7 +85,7 @@ A settings file is a JSON document with `network` and `filesystem` policies. Set
 resolved as follows:
 
 - Per settings directory: prefer `<command>.json`, else the aliased command's settings
-  file, else `default.json`.
+  file, else `default.json`. Finding none in any directory is an error.
 - Merge the matching files in this order (later over earlier):
     1. `<AgM-home>/sandbox/`, with the AgM home selected as for
        [`config.toml`](config.md#config-files);
@@ -94,8 +96,8 @@ resolved as follows:
 - Later `network.deniedDomains` entries remove matching earlier `network.allowedDomains`
   entries; later `filesystem.denyRead` and `filesystem.denyWrite` entries remove matching
   earlier `filesystem.allowRead` and `filesystem.allowWrite` entries.
-- `ignoreViolations` replaces the earlier value; `enabled` and `enableWeakerNestedSandbox`
-  override when set.
+- Any other top-level key, such as `enabled` or `ignoreViolations`, replaces the earlier value
+  unless it is `null`.
 
 ## AgL calls
 
@@ -105,7 +107,7 @@ An AgL agent call's `sandbox = Sandbox(...)`, or `sandbox = Some(Sandbox(...))` 
 
 - **Limits.** It resolves memory and swap from the same `[run.<name>]` → `[run]` →
   built-in chain, keyed by the real command name (the agent's executable, or a shell
-  command's first word) — never a spec-name table, never `sh`.
+  command's first word), never the agent's configured name or `sh`.
 - **Settings.** It resolves settings through the same discovery and merge chain. It never
   has an alias to fall back to, so an unmatched name goes straight to `default.json`.
 - **Aliases and `pty`.** `[run.<command>].alias` and `.pty` are read only by `agm run`

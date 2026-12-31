@@ -15,7 +15,12 @@ from agnette.config.general import ConfigKeyError, load_run_config
 from agnette.core import dry_run
 from agnette.core.env import clone_env
 from agnette.core.path import display_path
-from agnette.core.process import run_foreground, spawn_error_message, spawn_failure_status
+from agnette.core.process import (
+    run_foreground,
+    shell_exit_status,
+    spawn_error_message,
+    spawn_failure_status,
+)
 from agnette.sandbox.backend import SandboxSettingsError, SandboxUnavailableError, default_backend
 from agnette.sandbox.prepare import (
     ResolvedLimits,
@@ -187,12 +192,14 @@ def run(args: RunArgs) -> None:
         _fail_sandbox_error(error)
 
     try:
-        exit_code = run_foreground(
-            prepared.argv,
-            cwd=prepared.cwd,
-            env=prepared.env,
-            interrupt_cleanup_cmd=prepared.interrupt_cleanup_cmd,
-            isolate_process_group=True,
+        exit_code = shell_exit_status(
+            run_foreground(
+                prepared.argv,
+                cwd=prepared.cwd,
+                env=prepared.env,
+                interrupt_cleanup_cmd=prepared.interrupt_cleanup_cmd,
+                isolate_process_group=True,
+            )
         )
     except KeyboardInterrupt:
         print("\nInterrupted", file=sys.stderr)

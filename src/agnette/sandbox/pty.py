@@ -16,7 +16,7 @@ from types import FrameType
 from typing import NoReturn
 
 from agnette.core.fs import write_all
-from agnette.core.process import spawn_error_message, spawn_failure_status
+from agnette.core.process import shell_exit_status, spawn_error_message, spawn_failure_status
 
 
 def copy_terminal_size(source_fd: int, target_fd: int) -> None:
@@ -50,8 +50,7 @@ def _relay(master_fd: int) -> None:
 
 def _wait_exit_code(pid: int) -> int:
     _waited_pid, status = os.waitpid(pid, 0)
-    exit_code = os.waitstatus_to_exitcode(status)
-    return exit_code if exit_code >= 0 else 128 - exit_code
+    return shell_exit_status(os.waitstatus_to_exitcode(status))
 
 
 def exec_command(command: Sequence[str]) -> NoReturn:
