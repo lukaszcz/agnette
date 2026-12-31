@@ -741,9 +741,10 @@ class TestShippedSignatureFastPath:
         """Digests of an unsettled tree are not reused: an edit within its stamps' granularity."""
         home = tmp_path / "home"
         installed = install_store_stdlib(
-            global_store(home=home, env={}), files={"src/probe.agl": "def p() -> int = 1\n"}
+            global_store(home=home, env={}), files={"src/probe.txt": "probe\n"}
         )
         shipped = stdlib_locator.shipped_stdlib_root()
+        # Reading the commands opens the modules, so the probe is not one.
         # No signature is recorded, so every selection runs the full check.
         dry_run.set_enabled(True)
         _clock_at(monkeypatch, _SETTLED if settled else _UNSETTLED)
@@ -759,7 +760,7 @@ class TestShippedSignatureFastPath:
         monkeypatch.setattr(Path, "open", observe)
 
         assert select_stdlib_root(home=home, env={}).root == installed.resolve()
-        assert (shipped / "src" / "probe.agl" in hashed) is not settled
+        assert (shipped / "src" / "probe.txt" in hashed) is not settled
 
     def test_a_modified_shipped_file_falls_back_to_hashing_and_bypasses_the_copy(
         self,

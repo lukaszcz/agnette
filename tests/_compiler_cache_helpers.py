@@ -10,6 +10,7 @@ from pathlib import Path
 
 from agnette.agl import artifact_storage
 from agnette.agm.commands import exec as exec_command
+from agnette.core import code_fingerprint
 from tests._exec_helpers import exec_args_no_trace
 from tests.agl.isolated_runner import run_callable
 
@@ -19,8 +20,10 @@ DAY = 24 * 60 * 60
 def become_new_process(workdir: Path) -> None:
     """Give this process, made by the isolated runner, a new process's state and *workdir*'s cache.
 
-    The launcher it was forked from may have started its one clean-up of the cache already.
+    The launcher it was forked from may have identified the running code and started its one
+    clean-up of the cache already.
     """
+    importlib.reload(code_fingerprint)
     importlib.reload(artifact_storage)
     os.environ["XDG_CACHE_HOME"] = str(workdir / "cache")
 
