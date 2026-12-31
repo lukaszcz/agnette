@@ -1360,6 +1360,7 @@ class TestBuildReplGraph:
         assert mid_b in graph.modules
         assert mid_a in new_modules
         assert mid_b in new_modules
+        assert set(graph.adjacency[ENTRY_ID]) == {mid_a, mid_b, STD_PRELUDE_ID}
 
     def test_import_entry_itself_raises(self, tmp_path: Path) -> None:
         """An import that resolves to the entry file path raises ImportEntryError."""
