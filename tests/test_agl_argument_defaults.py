@@ -1,11 +1,13 @@
 """Function defaults read earlier parameters at each call."""
 
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from agnette.agl.semantics.values import IntValue, TextValue
+from agnette.agl.semantics.values import DecimalValue, IntValue, JsonValue, TextValue
 from agnette.agl.typecheck.env import AglTypeError
+from tests._agl_helpers import doubling_texts
 from tests.agl.ir_harness import (
     evaluate_ir,
     evaluate_ir_output,
@@ -176,6 +178,87 @@ def test_field_default_naming_a_module_constant_is_fresh_for_every_record() -> N
         'print "%{first.items} %{Bag().items} %{base}"\n'
     )
     assert evaluate_ir_output(source) == "[1, 2, 3] [1, 2] [1, 2]\n"
+
+
+@pytest.mark.parametrize(
+    ("declaration", "construction"),
+    [
+        ("record Note", "Note()"),
+        ("exception Note extends Exception", 'Note(message = "")'),
+        ("enum Page\n  | Note", "Page::Note()"),
+    ],
+    ids=["record", "exception", "enum-member"],
+)
+def test_field_default_reads_constants_that_each_name_the_previous_one_twice(
+    declaration: str, construction: str
+) -> None:
+    indent = "      " if declaration.startswith("enum") else "  "
+    source = (
+        f"{doubling_texts()}"
+        f'{declaration}\n{indent}body: text = "[%{{t64}}]"\n'
+        f"print {construction}.body\n"
+    )
+    assert evaluate_ir_output(source) == "[]\n"
+
+
+def test_field_default_shares_the_nodes_of_constants_that_each_name_the_previous_one_twice() -> (
+    None
+):
+    trees = "".join(f"let c{n}: Tree = Node(c{n - 1}, c{n - 1})\n" for n in range(1, 65))
+    source = (
+        "enum Tree\n  | Leaf\n  | Node(left: Tree, right: Tree)\n"
+        f"let c0: Tree = Leaf\n{trees}"
+        "record Forest\n  tree: Tree = c64\n"
+        "print(Forest().tree is Node)\n"
+    )
+    assert evaluate_ir_output(source) == "true\n"
+
+
+@pytest.mark.parametrize(
+    "default",
+    ["[row, row]", "rows", "[row, alias]"],
+)
+def test_field_default_reads_one_value_of_a_constant_it_names_twice(default: str) -> None:
+    source = (
+        "let row = [1]\nlet alias = row\nlet rows = [alias, row]\n"
+        f"record Grid\n  rows: array[array[int]] = {default}\n"
+        "let first = Grid()\n"
+        "first.rows[0].push(2)\n"
+        'print "%{first.rows} %{Grid().rows} %{rows}"\n'
+    )
+    assert evaluate_ir_output(source) == "[[1, 2], [1, 2]] [[1], [1]] [[1], [1]]\n"
+
+
+def test_field_defaults_of_one_record_share_no_constant() -> None:
+    source = (
+        "let row = [1]\n"
+        "record Pair\n  left: array[int] = row\n  right: array[int] = row\n"
+        "let pair = Pair()\n"
+        "pair.left.push(2)\n"
+        'print "%{pair.left} %{pair.right}"\n'
+    )
+    assert evaluate_ir_output(source) == "[1, 2] [1]\n"
+
+
+def test_field_default_converts_a_constant_to_the_type_of_each_place_naming_it() -> None:
+    source = (
+        "let one = 1\nlet half: decimal = one\n"
+        "record Mix\n"
+        "  a: int\n"
+        "  b: decimal\n"
+        "  c: json\n"
+        "  d: json\n"
+        "record Box\n  mix: Mix = Mix(one, one, one, half)\n"
+        "let mix = Box().mix\n"
+        "let a = mix.a\nlet b = mix.b\nlet c = mix.c\nlet d = mix.d\n()\n"
+    )
+    found = evaluate_ir(source)
+    assert [found[name] for name in "abcd"] == [
+        IntValue(1),
+        DecimalValue(Decimal(1)),
+        JsonValue(1),
+        JsonValue(Decimal(1)),
+    ]
 
 
 def test_parameter_default_is_typechecked_against_its_parameter() -> None:

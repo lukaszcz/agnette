@@ -26,7 +26,7 @@ import agnette.agm.commands.exec as exec_command
 from agnette.agm.cli_support.args import CheckArgs, ExecArgs
 from agnette.agm.commands import check as check_command
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from tests._agl_helpers import write_file_program
+from tests._agl_helpers import doubling_texts, write_file_program
 from tests._exec_helpers import exec_args_no_trace, write_home_config
 from tests._package_helpers import install_directory
 from tests.test_cli_registered_commands import invoke
@@ -444,6 +444,19 @@ class TestRegisteredCommandHonoursConfig:
 
         assert result.exit_code == 0, result.output
         assert result.stdout == "42\n"
+
+
+def test_config_value_reads_constants_that_each_name_the_previous_one_twice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    agl_file = tmp_path / "prog.agl"
+    write_file_program(
+        agl_file,
+        f'{doubling_texts()}@param let label: text = "unset"\n\n'
+        '@config(label = "[%{t64}]")\nprogram def main() -> unit = print(label)\n',
+    )
+    exec_command.run(exec_args_no_trace(agl_file))
+    assert capsys.readouterr().out == "[]\n"
 
 
 class TestCheckAndReplApplyNoConfig:

@@ -436,7 +436,7 @@ def _lower_tests(
         param_type = cm.type_env.function_signature_of(item.node_id).params[0].type
         lowered[item.node_id] = IrTest(
             fn_node_to_id[item.node_id],
-            lowerer.lower_array_items(cases, param_type),
+            lowerer.lower_constant_array(cases, param_type),
             *lowerer.case_show(param_type),
         )
     return lowered
@@ -684,27 +684,26 @@ def lower_program(
             continue
         body = cm.resolved.program.body
         # Host constants can introduce shared evidence before initializer assembly freezes it.
-        with lowerer.substituted_constants():
-            defaults: dict[BuiltinVarKey | str, IrExpr] = {
-                builtin_var_key(mid, scope_names(item.scope_path), item.name): lowerer.lower_expr(
-                    item.default
+        defaults: dict[BuiltinVarKey | str, IrExpr] = {
+            builtin_var_key(mid, scope_names(item.scope_path), item.name): lowerer.lower_constant(
+                item.default, cm.node_types[item.default.node_id]
+            )
+            for item in static_items(body.items)
+            if isinstance(item, BuiltinVarDecl) and item.default is not None
+        }
+        module_program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = {
+            link.fn_node_to_sym[item.node_id]: tuple(
+                (
+                    cm.program_config_targets[entry.key.node_id],
+                    lowerer.lower_constant(entry.value, cm.node_types[entry.key.node_id]),
                 )
-                for item in static_items(body.items)
-                if isinstance(item, BuiltinVarDecl) and item.default is not None
-            }
-            module_program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = {
-                link.fn_node_to_sym[item.node_id]: tuple(
-                    (
-                        cm.program_config_targets[entry.key.node_id],
-                        lowerer.lower_coerced(entry.value, cm.node_types[entry.key.node_id]),
-                    )
-                    for entry in raw_entries
-                )
-                for _mid, _cm, item in program_funcdefs({mid: cm})
-                if (raw_entries := cm.resolved.attributes.program_configs.get(item.node_id, ()))
-            }
-            module_tests = _lower_tests(lowerer, cm, link.fn_node_to_id)
-            module_host_evidence = _lower_host_evidence(lowerer, mid, cm)
+                for entry in raw_entries
+            )
+            for _mid, _cm, item in program_funcdefs({mid: cm})
+            if (raw_entries := cm.resolved.attributes.program_configs.get(item.node_id, ()))
+        }
+        module_tests = _lower_tests(lowerer, cm, link.fn_node_to_id)
+        module_host_evidence = _lower_host_evidence(lowerer, mid, cm)
         initializers = lowerer.lower_initializers(body)
         executable_module = ExecutableModule(module_id=mid, initializers=initializers)
         executable_modules[mid] = executable_module

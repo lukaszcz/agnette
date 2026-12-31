@@ -974,7 +974,9 @@ class _Lowerer:
         # frame, not in the module frame.
         self._current_function: FunctionId | None = None
         self._local_scopes: list[dict[int, SymbolId]] = []
-        self._substituting_constants = False
+        # The constants bound so far by the self-contained expression being lowered, by
+        # declaration; ``None`` outside one.
+        self._bound_constants: dict[int, IrBind] | None = None
         # ``_free_bindings`` by function node id: each enclosing function rescans nested lambdas.
         self._free_bindings_by_node: dict[int, _FreeUses] = {}
         # The evidence parameters of the function being lowered.
@@ -1557,20 +1559,47 @@ class _Lowerer:
             for term, lowered in zip(terms, created, strict=True)
         )
 
-    @contextmanager
-    def substituted_constants(self) -> Iterator[None]:
-        """Inline module constant references for host expressions and field defaults.
+    def lower_constant(self, node: Expr, expected: Type) -> IrExpr:
+        """Lower the constant *node*, coerced to *expected*, to a self-contained expression.
 
-        Host expressions are evaluated without the normal module initializer
-        walk. Field defaults need fresh values on each evaluation rather than
-        loads of already-computed bindings.
+        It reads no module binding, so it may be evaluated before any initializer has run.
+        Each evaluation evaluates every constant of this module that *node* reaches once: all
+        references to a constant read one value, which no other evaluation shares.
         """
-        previous = self._substituting_constants
-        self._substituting_constants = True
-        try:
-            yield
-        finally:
-            self._substituting_constants = previous
+        return self._self_contained(lambda: self.lower_coerced(node, expected))
+
+    def lower_constant_array(self, node: Expr, element_type: Type) -> IrExpr:
+        """Lower the constant array *node* like :meth:`lower_constant`, items as *element_type*.
+
+        The array is located at *node*, even when *node* names a constant. The item type of
+        *node* must be assignable to *element_type*.
+        """
+        return self._self_contained(lambda: self._lower_array_items(node, element_type))
+
+    def _self_contained(self, lower: Callable[[], IrExpr]) -> IrExpr:
+        """Return what *lower* lowers, after the bindings of the constants that it reads."""
+        bound: dict[int, IrBind] = {}
+        self._bound_constants = bound
+        value = lower()
+        self._bound_constants = None
+        if not bound:
+            return value
+        # A constant is entered once its value is lowered, so after those it reads.
+        return IrSequence(location=value.location, items=(*bound.values(), value))
+
+    def _bind_constant(self, declaration: LetDecl | VarDecl, bound: dict[int, IrBind]) -> SymbolId:
+        """Return the symbol that the constant *declaration* has in *bound*, binding it if new."""
+        binding = bound.get(declaration.node_id)
+        if binding is None:
+            binding = IrBind(
+                location=self._loc(declaration.span),
+                symbol=self._alloc_synthetic_sym(mutable=False),
+                value=self.lower_coerced(
+                    declaration.value, self._binding_type(declaration.node_id)
+                ),
+            )
+            bound[declaration.node_id] = binding
+        return binding.symbol
 
     @contextmanager
     def _function_body(self, fn_id: FunctionId) -> Iterator[None]:
@@ -2656,16 +2685,15 @@ class _Lowerer:
         """Wrap *node*'s lowered *ir* in ``IrCoerce`` if its checked type needs *expected*."""
         return self._coerce_ir(ir, self._node_type(node.node_id), expected, self._loc(node.span))
 
-    def lower_array_items(self, node: Expr, element_type: Type) -> IrMakeArray:
-        """Lower the constant array *node*, with every item coerced to *element_type*.
-
-        The array is located at *node*, even when *node* refers to a named constant.
-        Call under :meth:`substituted_constants`, where a constant array lowers to
-        an ``IrMakeArray``. The item type of *node* must be assignable to
-        *element_type*.
-        """
-        array_type = self._node_type(node.node_id)
-        array = self.lower_expr(node)
+    def _lower_array_items(self, node: Expr, element_type: Type) -> IrMakeArray:
+        """Lower the array literal that *node* is or names, items coerced to *element_type*."""
+        literal = node
+        while isinstance(literal, VarRef):
+            named = self._binding_references.declaration_for(literal.node_id)
+            assert named is not None
+            literal = named.value
+        array_type = self._node_type(literal.node_id)
+        array = self.lower_expr(literal)
         assert isinstance(array_type, ArrayType) and isinstance(array, IrMakeArray)
         items = tuple(
             self._coerce_ir(item, array_type.elem, element_type, item.location)
@@ -2737,9 +2765,10 @@ class _Lowerer:
                 if nid in self._checked.evidence:
                     return self._lower_occurrence_value(ref, nid, span)
                 declaration = self._binding_references.declarations.get(ref.decl_node_id)
-                if self._substituting_constants and declaration is not None:
-                    return self.lower_coerced(declaration.value, self._node_type(nid))
-                sym = self._sym_for_decl(ref.decl_node_id)
+                if self._bound_constants is not None and declaration is not None:
+                    sym = self._bind_constant(declaration, self._bound_constants)
+                else:
+                    sym = self._sym_for_decl(ref.decl_node_id)
                 return IrLoad(location=self._loc(span), symbol=sym)
 
             # ----------------------------------------------------------
@@ -5841,31 +5870,22 @@ class _Lowerer:
         each default is coerced to its own field's declared type (read off
         the shared ``TypeTable``, so a generic declaration's template field
         type carries its own type variables unresolved, exactly as the
-        checker rigidified them for its assignability check). A default may
-        reference this module's own constants, so it lowers under
-        ``substituted_constants`` too — not for ``builtin var``'s reason
-        (evaluated before any initializer has run), since a field default
-        instead runs at construction time, after the module is fully
-        initialized. It substitutes so each omitted-field construction gets a
-        fresh evaluation of a referenced constant's own initializer rather
-        than a frame load of its one already-computed value: a default
-        naming a constant that holds a mutable container would otherwise
-        share that single container's identity across every construction
-        that omits the field. Skipped when no field of *fields* declares a
-        default.
+        checker rigidified them for its assignability check). Each default is
+        lowered by :meth:`lower_constant`, so constructions omitting a field
+        never share a mutable value held by a constant its default names.
+        Skipped when no field of *fields* declares a default.
         """
         if not any(fd.default is not None for fd in fields):
             return
         typedef = self._type_table.get_by_id(decl_node_id)
         assert typedef is not None, f"compiler bug: no TypeDef for declaration {decl_node_id!r}"
         field_types = dict(typedef.fields)
-        with self.substituted_constants():
-            defaults = tuple(
-                self.lower_coerced(fd.default, field_types[fd.name])
-                if fd.default is not None
-                else None
-                for fd in fields
-            )
+        defaults = tuple(
+            self.lower_constant(fd.default, field_types[fd.name])
+            if fd.default is not None
+            else None
+            for fd in fields
+        )
         nominal = NominalId(decl_node_id)
         self._link.field_defaults[nominal] = defaults
         self.field_defaults[nominal] = defaults

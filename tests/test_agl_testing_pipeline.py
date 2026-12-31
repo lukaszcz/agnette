@@ -22,7 +22,7 @@ from agnette.agl.runtime.processes import TERMINATION_GRACE, Delivered, ProcessH
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.agl.typecheck import program as checking
 from tests import _zygote
-from tests._agl_helpers import agl_roots
+from tests._agl_helpers import agl_roots, doubling_texts
 from tests._package_helpers import package_info
 from tests._signal_helpers import before_each_poll
 from tests.agl.ir_harness import write_companion_file
@@ -271,6 +271,24 @@ end s
         assert _run(driver, suite, tmp_path, "s", "show", case=case).ok
 
     assert capsys.readouterr().out == "10\n30\n"
+
+
+@pytest.mark.parametrize("cases", ['["[%{t64}]"]', "table"])
+def test_a_case_reads_constants_that_each_name_the_previous_one_twice(
+    driver: PipelineDriver, tmp_path: Path, capsys: pytest.CaptureFixture[str], cases: str
+) -> None:
+    source = f"""{doubling_texts()}
+let table = named
+let named = ["[%{{t64}}]"]
+
+@test
+@cases({cases})
+def show(line: text) -> unit = print line
+"""
+    suite = _discover(driver, tmp_path, source)
+
+    assert _run(driver, suite, tmp_path, "show", case=0).ok
+    assert capsys.readouterr().out == "[]\n"
 
 
 def test_each_run_initializes_the_module_afresh(

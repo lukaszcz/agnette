@@ -602,6 +602,20 @@ class TestPersistence:
         assert read_a.value == IntValue(1)
         assert read_b.value == IntValue(2)
 
+    def test_a_field_default_keeps_the_constant_it_names_after_a_redeclaration(self) -> None:
+        session = open_session()
+        declared = session.eval_entry(
+            "let row = [1]\nrecord Grid\n  rows: array[array[int]] = [row, row]"
+        )
+        assert declared.ok, declared.diagnostics
+        assert session.eval_entry("let row = [9]").ok
+        assert session.eval_entry("let grid = Grid()\ngrid.rows[0].push(2)").ok
+
+        shown = session.eval_entry('"%{grid.rows} %{Grid().rows} %{row}"')
+
+        assert shown.ok, shown.diagnostics
+        assert shown.value == TextValue("[[1, 2], [1, 2]] [[1], [1]] [9]")
+
     def test_generic_receiver_method_declared_in_a_later_entry_is_callable(self) -> None:
         session = open_session()
         assert session.eval_entry("record Box[T]\n  value: T").ok

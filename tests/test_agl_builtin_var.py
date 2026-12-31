@@ -31,7 +31,7 @@ from agnette.agl.semantics.values import (
 from agnette.agl.syntax.constants import is_constant_expression
 from agnette.agl.syntax.nodes import BuiltinVarDecl, Call, Expr, VarRef
 from agnette.agl.syntax.visitor import walk
-from tests._agl_helpers import agent_value, agl_roots, run_inline_code
+from tests._agl_helpers import agent_value, agl_roots, doubling_texts, run_inline_code
 
 
 def _run(source: str) -> RunResult:
@@ -218,6 +218,20 @@ class TestBuiltinVarDefaults:
         value = result.bindings["value"]
         assert isinstance(value, RecordValue)
         assert value.fields["command"] == TextValue("from-a-constant")
+
+    def test_default_reads_constants_that_each_name_the_previous_one_twice(
+        self, tmp_path: Path
+    ) -> None:
+        result = _run_with_std_config(
+            "import std/config::*\nlet value = std/config::agent\nvalue",
+            f'{doubling_texts()}builtin var agent: Agent = AgentCommand("[%{{t64}}]")',
+            tmp_path,
+        )
+
+        assert result.ok, f"expected success but got: {result.error!r}"
+        value = result.bindings["value"]
+        assert isinstance(value, RecordValue)
+        assert value.fields["command"] == TextValue("[]")
 
     def test_initializer_must_be_constant(self, tmp_path: Path) -> None:
         declaration_source = (

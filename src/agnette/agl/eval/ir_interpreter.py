@@ -2149,8 +2149,9 @@ class IrInterpreter:
 
         Shared by ``builtin var`` default bootstrap, ``@config`` preflight and
         ``@cases`` evaluation, which all consume only checker-proven-constant IR.
+        It evaluates in a frame of its own, which the constants it binds leave with it.
         """
-        return self._eval(expr)
+        return self._eval_expr_in_frame(expr, {})
 
     @contextmanager
     def evaluating(self, *, own: bool) -> Iterator[None]:

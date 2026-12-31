@@ -137,6 +137,11 @@ let greeting = "starter"
 record Limits
   max: int = threshold
 
+let row = [1]
+
+record Grid
+  rows: array[array[int]] = [row, row]
+
 def next-count() -> int = default-count + 1
 def count-as-decimal() -> decimal = default-count as decimal
 
@@ -261,6 +266,15 @@ _RUNNING = {
             "program def", "@config(threshold = 9)\nprogram def"
         ),
         "9\n5\n",
+    ),
+    "field-default-naming-a-constant-twice": (
+        _main(
+            "settings",
+            "let grid = Grid()",
+            "grid.rows[0].push(2)",
+            'print("%{grid.rows} %{Grid().rows} %{row}")',
+        ),
+        "[[1, 2], [1, 2]] [[1], [1]] [1]\n",
     ),
     "traits": (
         _main(

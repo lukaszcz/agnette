@@ -354,6 +354,15 @@ def file_program(source: str) -> str:
     return f"{root + chr(10) if root else ''}program def main() -> unit =\n{indented}\n"
 
 
+def doubling_texts(length: int = 64) -> str:
+    """Declare the empty constants ``t0`` to ``t<length>``, each naming the previous one twice.
+
+    Following every reference separately takes ``2 ** length`` steps.
+    """
+    steps = (f'let t{n} = "%{{t{n - 1}}}%{{t{n - 1}}}"\n' for n in range(1, length + 1))
+    return 'let t0 = ""\n' + "".join(steps)
+
+
 def write_file_program(path: Path, source: str, **kwargs: str) -> None:
     """Write a legacy executable snippet as an explicit file program."""
     path.write_text(file_program(source), **kwargs)
