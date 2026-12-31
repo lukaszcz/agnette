@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from types import MappingProxyType
 
 import pytest
 
 from agnette.core import env
+from agnette.core.terminal import help_width
 
 
 def test_resolve_env_retains_the_supplied_mapping_without_copying() -> None:
@@ -26,16 +28,29 @@ def test_resolve_home_uses_only_the_supplied_environment(monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize(
-    ("columns", "expected"), [(20, 40), (40, 40), (60, 60), (80, 80), (120, 80)]
+    ("columns", "expected"),
+    [("20", 40), ("40", 40), ("60", 60), ("80", 80), ("120", 80), ("0", 60), ("wide", 60)],
 )
-def test_help_width_clamps_terminal_columns(
-    columns: int, expected: int, monkeypatch: pytest.MonkeyPatch
+def test_help_width_clamps_the_columns_of_the_environment_or_terminal(
+    columns: str, expected: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(
-        env.shutil, "get_terminal_size", lambda fallback=(80, 24): os.terminal_size((columns, 24))
-    )
+    monkeypatch.setenv("COLUMNS", columns)
+    monkeypatch.setattr(os, "get_terminal_size", lambda _: os.terminal_size((60, 24)))
+    with (tmp_path / "output").open("w") as output:
+        monkeypatch.setattr(sys, "__stdout__", output)
 
-    assert env.help_width() == expected
+        assert help_width() == expected
+
+
+@pytest.mark.parametrize("closed", [True, False])
+def test_help_is_widest_without_a_terminal(
+    closed: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("COLUMNS", raising=False)
+    with (tmp_path / "output").open("w") as output:
+        monkeypatch.setattr(sys, "__stdout__", None if closed else output)
+
+        assert help_width() == 80
 
 
 @pytest.mark.parametrize("single_file", [False, True])

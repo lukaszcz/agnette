@@ -9,7 +9,7 @@ from itertools import takewhile
 from typing import NoReturn
 
 from agnette.command_catalog import COMMAND_ALIASES, COMMAND_NAMES, COMMAND_OVERVIEW
-from agnette.core.env import help_width
+from agnette.core.terminal import help_width
 from agnette.util.text import first_paragraph, format_description_column, name_clause
 
 # Option rows shared by the AgL commands' help pages.
@@ -740,8 +740,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
 }
 
 
-def _registered_command_overview() -> tuple[tuple[str, str], ...]:
-    """Read registered command names and summaries without compiling any program.
+def _registered_command_overview() -> tuple[tuple[str, str], ...] | None:
+    """Read registered command names and summaries, without compiling any program, if possible.
 
     A command's summary is the opening paragraph of its program's ``@doc``,
     cached in the activation index when the package was installed.
@@ -753,14 +753,15 @@ def _registered_command_overview() -> tuple[tuple[str, str], ...]:
         context = current_config_context()
         index = load_command_index(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
     except (OSError, SystemExit, ValueError):
-        return ()
+        return None
     return tuple(
         (path_name, first_paragraph(registration.doc) if registration.doc else "")
         for path_name, registration in sorted(index.commands.items())
     )
 
 
-def _overview_text() -> str:
+def overview_page() -> tuple[str, bool]:
+    """Return the overview, and whether the registered commands it lists could be read."""
     lines = [
         "Agnette - Agentic Notation & Execution Toolkit",
         "AgM (Agnette Manager) CLI and AgL (Agnette Language) workflow DSL",
@@ -791,7 +792,7 @@ def _overview_text() -> str:
             "Run 'agm help COMMAND' for a command's help.",
         ]
     )
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n", registered_commands is not None
 
 
 def help_text_for(command: str) -> str | None:
@@ -804,10 +805,6 @@ def help_text_for(command: str) -> str | None:
     return _HELP_TEXTS.get(canonical)
 
 
-def print_overview() -> None:
-    print(_overview_text(), end="")
-
-
 def _canonical_command_path(command_path: Sequence[str]) -> tuple[str, ...]:
     """Resolve command-group and subcommand aliases to the path documenting them."""
     head, *rest = command_path
@@ -815,8 +812,11 @@ def _canonical_command_path(command_path: Sequence[str]) -> tuple[str, ...]:
     return _PATH_ALIASES.get(path, path)
 
 
-def _help_text_for_path(command_path: Sequence[str]) -> str:
-    """Return *command_path*'s help, its usage spelled as typed when it is an alias."""
+def help_page_for(command_path: Sequence[str]) -> str:
+    """Return the built-in *command_path*'s help, its usage spelled as typed when it is an alias.
+
+    Raises ``ValueError`` for a path that names no built-in command.
+    """
     normalized = _canonical_command_path(command_path)
     if len(normalized) == 1:
         text = help_text_for(normalized[0])
@@ -831,16 +831,12 @@ def _help_text_for_path(command_path: Sequence[str]) -> str:
     return usage + separator + body
 
 
-def print_help_for_command_path(command_path: Sequence[str]) -> None:
-    print(_help_text_for_path(command_path), end="")
-
-
 def _usage_lines(command_path: Sequence[str]) -> str | None:
     """Return *command_path*'s usage lines, or ``None`` for a path without a help page here."""
     if not command_path:
         return None
     try:
-        return _help_text_for_path(command_path).partition("\n\n")[0]
+        return help_page_for(command_path).partition("\n\n")[0]
     except ValueError:
         return None
 

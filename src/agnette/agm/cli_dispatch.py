@@ -18,7 +18,7 @@ from typer.models import Context as TyperContext
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.parser import exit_with_usage_error, unknown_command_message
 from agnette.command_catalog import has_subcommands, is_subcommand_path
-from agnette.config.context import current_config_context
+from agnette.config.context import ConfigContext, current_config_context
 from agnette.core import dry_run
 from agnette.util.text import first_paragraph, keep_indented_paragraphs
 
@@ -88,9 +88,14 @@ def registered_run_options(ctx: click.Context | TyperContext) -> tuple[TyperOpti
     the root of *ctx*, so both commands spell, parse, complete, and document
     them identically.
     """
+    return run_options_of(cast(click.Group, ctx.find_root().command))
+
+
+def run_options_of(agm: click.Group) -> tuple[TyperOption, ...]:
+    """Return :func:`registered_run_options` of the ``agm`` group itself."""
     from agnette.agm.cli_support.program_options import REGISTERED_RUN_FLAGS
 
-    exec_command = cast(click.Group, ctx.find_root().command).commands["exec"]
+    exec_command = agm.commands["exec"]
     return tuple(
         param
         for param in exec_command.params
@@ -150,6 +155,61 @@ def registered_command_help(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CommandPage:
+    """The help page of a registered command or group.
+
+    ``artifacts`` describe the program behind it, ``None`` for a group. ``complete`` is false when
+    the program could not be described in full, so that the page leaves out its flags.
+    """
+
+    text: str
+    artifacts: ProgramDiscoveryArtifacts | None = None
+    complete: bool = True
+
+    def show(self) -> None:
+        """Print the page as all output of this run, and keep it for later runs if complete."""
+        print(self.text, end="")
+        if self.complete:
+            from agnette.agm.cli_support.help_pages import keep_registry_page
+
+            keep_registry_page(self.text, self.artifacts)
+
+
+def group_page(path_name: str, commands: Mapping[str, CommandRegistration]) -> CommandPage:
+    """Return the page of the group *path_name* of registered *commands*."""
+    return CommandPage(registered_group_help(path_name, commands) + "\n")
+
+
+def command_page(
+    command_path: Sequence[str],
+    commands: Mapping[str, CommandRegistration],
+    run_options: Sequence[click.Parameter],
+    *,
+    context: ConfigContext | None = None,
+) -> CommandPage | None:
+    """Return the page of *command_path* among registered *commands*, ``None`` if it is not there.
+
+    *run_options* are :func:`registered_run_options`; *context* defaults to the current one.
+    """
+    path_name = " ".join(command_path)
+    registration = commands.get(path_name)
+    if registration is None or registration.program is None:
+        return group_page(path_name, commands) if has_subcommands(path_name, commands) else None
+    from agnette.agm.cli_support.program_discovery import registered_program_command
+
+    program, command, artifacts = registered_program_command(
+        registration.program, registration.package, context=context
+    )
+    return CommandPage(
+        registered_command_help(
+            path_name, registration, program=program, command=command, run_options=run_options
+        ),
+        artifacts,
+        complete=command is not None,
+    )
+
+
 def print_registered_command_help(command_path: Sequence[str], ctx: object) -> None:
     """Print the help of the registered command *command_path*, or exit if there is none."""
     commands: Mapping[str, CommandRegistration] = {}
@@ -158,26 +218,12 @@ def print_registered_command_help(command_path: Sequence[str], ctx: object) -> N
         commands = load_command_index(
             home=context.home, proj_dir=context.proj_dir, cwd=context.cwd
         ).commands
-    path_name = " ".join(command_path)
-    registration = commands.get(path_name)
-    if registration is None or registration.program is None:
-        if not has_subcommands(path_name, commands):
-            exit_with_usage_error([], f"error: {unknown_command_message(command_path, commands)}")
-        print(registered_group_help(path_name, commands))
-        return
-    from agnette.agm.cli_support.program_discovery import registered_program_command
-
-    program, command, _ = registered_program_command(registration.program, registration.package)
-    print(
-        registered_command_help(
-            path_name,
-            registration,
-            program=program,
-            command=command,
-            run_options=registered_run_options(cast(click.Context | TyperContext, ctx)),
-        ),
-        end="",
+    page = command_page(
+        command_path, commands, registered_run_options(cast(click.Context | TyperContext, ctx))
     )
+    if page is None:
+        exit_with_usage_error([], f"error: {unknown_command_message(command_path, commands)}")
+    page.show()
 
 
 def registered_group_help(path_name: str, commands: Mapping[str, CommandRegistration]) -> str:
@@ -218,7 +264,7 @@ class RegisteredHelpCommand(TyperCommand):
     def invoke(self, ctx: click.Context) -> None:
         unknown = next((arg for arg in ctx.args if arg not in ("--help", "-h")), None)
         if unknown is None:
-            print(registered_group_help(self._path_name, self._commands))
+            group_page(self._path_name, self._commands).show()
         elif ctx.args[0].startswith("-"):
             ctx.fail(f"unknown option or argument '{unknown}'")
         else:
@@ -355,7 +401,11 @@ class RegisteredProgramCommand(TyperCommand):
             # to be registered, so AgL remains unloaded for all builtin commands.
             declaration, command = program_command()
             if program_help_requested(ctx.args, command):
-                print(self._help(program=declaration, command=command), end="")
+                CommandPage(
+                    self._help(program=declaration, command=command),
+                    cached_pipeline,
+                    complete=command is not None,
+                ).show()
                 return
         exec_args = ExecArgs(
             file=self._program,

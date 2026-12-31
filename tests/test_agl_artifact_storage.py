@@ -12,6 +12,7 @@ import pytest
 
 from agnette.agl import PipelineDriver, artifact_storage
 from agnette.agm.commands import exec as exec_command
+from agnette.core.code_fingerprint import fingerprint
 from tests import _zygote
 from tests._agl_helpers import agl_roots
 from tests._compiler_cache_helpers import (
@@ -250,25 +251,25 @@ class TestCompilerFingerprint:
         return path
 
     def test_is_stable_for_unchanged_sources(self, source: Path) -> None:
-        assert artifact_storage.fingerprint([source]) == artifact_storage.fingerprint([source])
+        assert fingerprint([str(source)]) == fingerprint([str(source)])
 
     def test_changes_when_a_source_is_edited(self, source: Path) -> None:
-        before = artifact_storage.fingerprint([source])
+        before = fingerprint([str(source)])
         source.write_text("x = 2\n", encoding="utf-8")
 
-        assert artifact_storage.fingerprint([source]) != before
+        assert fingerprint([str(source)]) != before
 
     def test_changes_when_a_source_is_touched(self, source: Path) -> None:
-        before = artifact_storage.fingerprint([source])
+        before = fingerprint([str(source)])
         age([source], 0)
 
-        assert artifact_storage.fingerprint([source]) != before
+        assert fingerprint([str(source)]) != before
 
     def test_changes_when_a_source_moves(self, source: Path) -> None:
-        before = artifact_storage.fingerprint([source])
+        before = fingerprint([str(source)])
         moved = source.rename(source.with_name("other.py"))
 
-        assert artifact_storage.fingerprint([moved]) != before
+        assert fingerprint([str(moved)]) != before
 
 
 def _threads_left_by_preloading(workdir: Path) -> int:

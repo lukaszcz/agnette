@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from agnette.packages.store import global_store
+from tests._package_helpers import write_installed_package
 
 # Modules a run imports only for the work that needs them: schema validation,
 # format-preserving TOML edits, Python requirement checks, parsing, lenient output
@@ -96,6 +97,37 @@ def test_help_does_not_load_the_agl_front_end(tmp_path: Path, env: dict[str, str
     result = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["tools", "greet", "-h"], ["tools"], ["--help"], ["config", "--help"], ["--version"]],
+)
+def test_repeated_help_loads_no_command_line_interface(
+    tmp_path: Path, env: dict[str, str], command: list[str]
+) -> None:
+    write_installed_package(
+        Path(env["HOME"]),
+        "tools",
+        source="program def main() -> unit = ()\n",
+        commands={"tools greet": "tools/main::main"},
+    )
+    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    deferred = ("typer", "click", "agnette.agl", "agnette.agm.cli", "agnette.config")
+    first, repeated = (
+        subprocess.run(
+            [sys.executable, "-c", _RUN.format(deferred=names), *command],
+            cwd=tmp_path,
+            env=run_env,
+            capture_output=True,
+            text=True,
+        )
+        for names in ((), deferred)
+    )
+
+    assert first.returncode == 0, first.stderr
+    assert first.stdout
+    assert (repeated.returncode, repeated.stdout, repeated.stderr) == (0, first.stdout, "")
 
 
 def test_completing_an_engine_setting_does_not_load_the_library(

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Final
+from typing import Final, cast
 
-__all__ = ["escape_env_refs", "expand_env_refs"]
+__all__ = ["escape_env_refs", "expand_env_refs", "referenced_variables"]
+
+type _Groups = list[tuple[str, str, str, str]]
 
 _NAME: Final[str] = r"[A-Za-z_][A-Za-z0-9_]*"
 _REFERENCE: Final[re.Pattern[str]] = re.compile(rf"(\\?)(\$(?:({_NAME})|\{{({_NAME})\}}))")
@@ -30,3 +32,8 @@ def expand_env_refs(text: str, variables: Mapping[str, str]) -> str:
 def escape_env_refs(text: str) -> str:
     """Return the spelling that :func:`expand_env_refs` turns back into *text*."""
     return _REFERENCE.sub(r"\\\g<0>", text)
+
+
+def referenced_variables(text: str) -> set[str]:
+    """Return the variables that :func:`expand_env_refs` may look up for *text* or a part of it."""
+    return {bare or braced for _, _, bare, braced in cast(_Groups, _REFERENCE.findall(text))}

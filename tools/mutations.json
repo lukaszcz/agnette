@@ -31,16 +31,14 @@
   },
   {
     "id": "M003",
-    "path": "src/agnette/core/env.py",
-    "module": "agnette.core.env",
+    "path": "src/agnette/core/terminal.py",
+    "module": "agnette.core.terminal",
     "function": "help_width",
-    "before": "max(min(shutil.get_terminal_size().columns, widest), narrowest)",
-    "after": "min(shutil.get_terminal_size().columns, widest)",
+    "before": "max(min(columns, _WIDEST), _NARROWEST)",
+    "after": "min(columns, _WIDEST)",
     "mode": "eval",
     "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
+      "tests/test_core_env.py"
     ],
     "reason": "Remove lower help-width clamp"
   },
