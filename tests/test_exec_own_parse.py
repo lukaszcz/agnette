@@ -596,6 +596,25 @@ class TestWhatAParseMayDo:
 
         assert run(source, "loud") == "LOUD\n"
 
+    def test_an_undecodable_environment_is_refused_before_it_runs(
+        self, run: Run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("LEGACY", "a\udc80b")
+        source = (
+            "record Tag\n  text: text\n"
+            "instance Parse[Tag]\n"
+            "  def parse(source, origin) =\n"
+            '    print("reading")\n'
+            "    Tag(source)\n"
+            "program def main(tag: Tag) = print(tag.text)\n"
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            run(source, "x")
+
+        assert exc_info.value.code == 1
+        assert capsys.readouterr().out == ""
+
     def test_a_companion_that_fails_to_import_stops_the_reading(
         self, run: Run, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
