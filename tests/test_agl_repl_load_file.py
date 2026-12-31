@@ -269,13 +269,15 @@ def test_a_file_may_be_one_bare_type(tmp_path: Path, attributes: str, type_text:
     assert all(r.ok for r in results)
 
 
-def test_a_file_with_a_syntax_error_runs_nothing(tmp_path: Path) -> None:
+@pytest.mark.parametrize("later", ["let = 2", '@!doc("m")'], ids=("grammar", "module-attribute"))
+def test_a_file_with_a_syntax_error_runs_nothing(tmp_path: Path, later: str) -> None:
     session = _session()
 
-    results = _load(tmp_path, "let a = 1\nlet = 2\n", session)
+    results = _load(tmp_path, f"let a = 1\n{later}\n", session)
 
     assert [r.ok for r in results] == [False]
-    assert results[0].diagnostics[0].source_label == str(tmp_path / "f.agl")
+    diagnostic = results[0].diagnostics[0]
+    assert (diagnostic.source_label, diagnostic.line) == (str(tmp_path / "f.agl"), 2)
     assert session.bindings() == []
 
 
