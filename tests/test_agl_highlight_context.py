@@ -114,20 +114,29 @@ def test_fence_body_container_normalization(prefix: str, line: str, body: str) -
     assert metadata.body_line(line) == body
 
 
-def test_metadata_stays_in_its_markdown_container() -> None:
-    metadata = fence_metadata(["<!-- agl-context: let x = 1 -->", "> ```agl"], 1)
+@pytest.mark.parametrize("prefix", ["> ", "    "])
+def test_metadata_stays_in_its_markdown_container(prefix: str) -> None:
+    metadata = fence_metadata(["<!-- agl-context: let x = 1 -->", prefix + "```agl"], 1)
     assert metadata is not None
     assert metadata.context == ""
 
 
-@pytest.mark.parametrize("fence", ["```{.python .agl}", "```{}", '```{".agl"}', "```{.agl=x}"])
+@pytest.mark.parametrize(
+    "fence",
+    ["```{.python .agl}", "```{}", '```{".agl"}', "```{.agl=x}", "```python .agl}", "```{.agl"],
+)
 def test_non_agl_or_malformed_attributes_are_ignored(fence: str) -> None:
     assert fence_metadata([fence], 0) is None
 
 
 @pytest.mark.parametrize(
     ("prefix", "line"),
-    [("    ", "Outside prose"), (">   ", "> - Next item"), ("> ", "Outside prose")],
+    [
+        ("    ", "Outside prose"),
+        (">   ", "> - Next item"),
+        ("> ", "Outside prose"),
+        (">- ", "> Outside the item"),
+    ],
 )
 def test_container_boundaries(prefix: str, line: str) -> None:
     metadata = fence_metadata([prefix + "```agl"], 0)
@@ -146,6 +155,23 @@ def test_list_metadata_stays_in_its_container(start: str, continuation: str) -> 
     )
     assert metadata is not None
     assert metadata.context == ""
+
+
+def test_a_fence_on_the_first_line_has_no_metadata() -> None:
+    metadata = fence_metadata(["```agl", "```", "<!-- agl-context: let x = 1 -->"], 0)
+    assert metadata is not None
+    assert (metadata.start, metadata.context) == (0, "")
+
+
+def test_metadata_stops_at_the_line_that_starts_its_list_item() -> None:
+    lines = [
+        "  <!-- agl-context: let outside = 0 -->",
+        "- <!-- agl-context: let x = 1 -->",
+        "  ```agl",
+    ]
+    metadata = fence_metadata(lines, 2)
+    assert metadata is not None
+    assert (metadata.start, metadata.context) == (1, "let x = 1")
 
 
 def test_metadata_does_not_cross_new_list_item() -> None:

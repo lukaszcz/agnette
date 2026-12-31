@@ -1,21 +1,21 @@
 """REPL echo controls evaluation of custom Show instances."""
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from agnette.agl.repl.loop import run_repl_loop
 from agnette.agl.repl.meta import MetaContext, dispatch_meta
 from agnette.agl.semantics.values import BoolValue, IntValue
-from tests.test_agl_repl_session import open_session
+from tests._agl_helpers import eval_ok, repl_session
+from tests._repl_helpers import loop_output, scripted_reader, trace_records
 
 
 @pytest.mark.parametrize("mode", ["quiet", "echo-off", "load"])
 def test_repl_does_not_show_values_when_echo_is_off(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: str
 ) -> None:
-    session = open_session(cwd=tmp_path)
+    session = repl_session(cwd=tmp_path)
     source = tmp_path / "values.agl"
     source.write_text('let item = Tag("loaded")\n')
     entries = [
@@ -26,16 +26,11 @@ def test_repl_does_not_show_values_when_echo_is_off(
         ":set echo on",
         "item",
     ]
-    lines = iter(entries)
     output: list[str] = []
 
-    def read() -> str:
-        try:
-            return next(lines)
-        except StopIteration:
-            raise EOFError from None
-
-    run_repl_loop(session, reader=read, writer=output.append, echo=mode != "quiet")
+    run_repl_loop(
+        session, reader=scripted_reader(entries), writer=output.append, echo=mode != "quiet"
+    )
     assert capsys.readouterr().out.count("SHOW-RAN") == 1
     assert any("value" in line or "loaded" in line for line in output)
 
@@ -45,7 +40,7 @@ def test_repl_does_not_show_values_when_echo_is_off(
 def test_show_persists_binding_and_engine_setting_writes(
     tmp_path: Path, command: str, fails: bool
 ) -> None:
-    session = open_session(cwd=tmp_path)
+    session = repl_session(cwd=tmp_path)
     for entry in (
         "import std/config",
         "var count = 0",
@@ -71,27 +66,64 @@ def test_show_persists_binding_and_engine_setting_writes(
     assert session.eval_entry("std/config::strict-json").value == BoolValue(True)
 
 
-def test_echo_with_fresh_interpreter_preserves_entry_and_show_settings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+# Its ``Show`` casts the payload, so an echo needs the JSON encoding of a type its entry
+# has none for.
+_BOX = (
+    "record Box[T]\n  payload: T\n"
+    "instance[A] Show[Box[A]]\n  def show(self) =\n"
+    "    std/config::debug := true\n"
+    '    print("showing")\n'
+    "    show(self.payload as json) ++ show(std/config::strict-json)"
+)
+
+
+def test_echo_encoding_a_type_new_to_its_entry_keeps_the_writes_of_entry_and_show(
+    tmp_path: Path,
 ) -> None:
-    session = open_session(cwd=tmp_path)
-    for entry in (
-        "import std/config",
+    session = repl_session(cwd=tmp_path)
+    for entry in ("import std/config", _BOX, "record Tag\n  label: text"):
+        eval_ok(session, entry)
+
+    output = loop_output(
+        session,
+        'std/config::strict-json := true\nlet box = Box(Tag("a"))',
+        ":bindings",
+        "std/config::strict-json",
+        "std/config::debug",
+    )
+
+    assert output == ['box : Box[Tag] = {"label": "a"}true'] * 2 + ["true"] * 2
+
+
+def test_each_run_in_the_trace_starts_and_ends_when_a_show_runs(tmp_path: Path) -> None:
+    trace = tmp_path / "trace.jsonl"
+    session = repl_session(cwd=tmp_path, trace_path=trace)
+    for entry in ("import std/config", _BOX, "record Tag\n  label: text"):
+        eval_ok(session, entry)
+    trace.unlink()
+
+    loop_output(session, 'let box = Box(Tag("a"))', ":bindings", ":info box")
+
+    run = ["run_start", "print", "run_end"]
+    assert [record["kind"] for record in trace_records(trace)] == run * 3
+
+
+def test_an_exception_shown_by_its_base_shows_its_fields_by_their_instances() -> None:
+    session = repl_session()
+    entries = [
         "record Tag\n  label: text",
-        "instance Show[Tag]\n  def show(self) =\n    std/config::debug := true\n"
-        "    self.label ++ show(std/config::strict-json)",
-    ):
-        assert session.eval_entry(entry).ok
+        "exception Tagged extends Exception\n  tag: Tag",
+        'let raised: Exception = Tagged(message = "m", tag = Tag("a"))',
+        # The entry fails, and its instance with it: it needs the binding that did not complete.
+        'let mark = [""][1]\ninstance Show[Tag]\n  def show(self) = mark ++ self.label',
+        ":bindings",
+        'instance Show[Tag]\n  def show(self) = "#" ++ self.label',
+        ":bindings",
+        "raised",
+    ]
 
-    original = session.shown_value
+    before, _, after, echo = loop_output(session, *entries)[-4:]
 
-    def fresh_show(*args: Any, **kwargs: Any) -> str | None:
-        kwargs["interp"] = None
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(session, "shown_value", fresh_show)
-    result = session.eval_entry('std/config::strict-json := true\nTag("value")')
-    assert result.ok
-    assert result.shown == "valuetrue"
-    assert session.eval_entry("std/config::strict-json").value == BoolValue(True)
-    assert session.eval_entry("std/config::debug").value == BoolValue(True)
+    assert 'label = "a"' in before
+    assert '"#a"' in after and "label" not in after
+    assert after.endswith(echo)

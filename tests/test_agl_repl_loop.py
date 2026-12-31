@@ -13,8 +13,6 @@ of the other names ``agnette.agl.repl.loop`` exports: :func:`format_banner`,
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import pytest
 
 from agnette.agl.repl import ReplSession
@@ -24,18 +22,7 @@ from agnette.agl.repl.loop import (
     is_incomplete,
     run_repl_loop,
 )
-
-
-def _scripted_reader(entries: list[str]) -> Callable[[], str]:
-    remaining = iter(entries)
-
-    def reader() -> str:
-        try:
-            return next(remaining)
-        except StopIteration:
-            raise EOFError from None
-
-    return reader
+from tests._repl_helpers import loop_output, scripted_reader
 
 
 @pytest.mark.parametrize("anchored", ["::x", "  ::x"])
@@ -43,12 +30,12 @@ def test_a_line_leading_with_double_colon_is_an_entry_not_a_meta_command(anchore
     baseline: list[str] = []
     run_repl_loop(
         ReplSession(),
-        reader=_scripted_reader(["let x = 7", ":quit"]),
+        reader=scripted_reader(["let x = 7", ":quit"]),
         writer=baseline.append,
     )
     session = ReplSession()
     written: list[str] = []
-    reader = _scripted_reader(["let x = 7", anchored, ":quit"])
+    reader = scripted_reader(["let x = 7", anchored, ":quit"])
 
     run_repl_loop(session, reader=reader, writer=written.append)
 
@@ -61,11 +48,19 @@ def test_theme_switch_with_no_on_setting_change_hook_is_tolerated() -> None:
     # crash when there is nothing to notify.
     session = ReplSession()
     written: list[str] = []
-    reader = _scripted_reader([":theme dark", ":quit"])
+    reader = scripted_reader([":theme dark", ":quit"])
 
     run_repl_loop(session, reader=reader, writer=written.append)
 
     assert any("Theme" in line for line in written)
+
+
+@pytest.mark.parametrize("line", [":info", ":info one two", ":type", ":load", ":save", ":set"])
+def test_a_meta_command_given_wrong_arguments_answers_and_the_loop_continues(line: str) -> None:
+    output = loop_output(ReplSession(), "let kept = 20", line, "kept + 3")
+
+    assert len(output) == 3 and output[1]
+    assert output[-1] == "23"
 
 
 def test_a_setting_that_cannot_be_saved_is_reported_and_the_loop_continues() -> None:
@@ -73,7 +68,7 @@ def test_a_setting_that_cannot_be_saved_is_reported_and_the_loop_continues() -> 
         raise OSError("read-only home")
 
     written: list[str] = []
-    reader = _scripted_reader([":theme dark", "1 + 1", ":quit"])
+    reader = scripted_reader([":theme dark", "1 + 1", ":quit"])
 
     run_repl_loop(ReplSession(), reader=reader, writer=written.append, on_setting_change=fail)
 
@@ -85,7 +80,7 @@ def test_on_setting_change_is_called_for_every_explicit_theme_switch() -> None:
     session = ReplSession()
     written: list[str] = []
     changes: list[tuple[str, str | bool]] = []
-    reader = _scripted_reader([":theme dark", ":theme dark", ":quit"])
+    reader = scripted_reader([":theme dark", ":theme dark", ":quit"])
 
     run_repl_loop(
         session,
@@ -103,7 +98,7 @@ def test_on_setting_change_reports_echo_and_echo_unit_changes() -> None:
     session = ReplSession()
     written: list[str] = []
     changes: list[tuple[str, str | bool]] = []
-    reader = _scripted_reader([":set echo off", ":set echo-unit on", ":quit"])
+    reader = scripted_reader([":set echo off", ":set echo-unit on", ":quit"])
 
     run_repl_loop(
         session,
@@ -119,7 +114,7 @@ def test_info_uses_the_rich_front_end_highlighter_when_available() -> None:
     session = ReplSession()
     written: list[str] = []
     highlighted: list[str] = []
-    reader = _scripted_reader(["let count = 1", ":info count", ":quit"])
+    reader = scripted_reader(["let count = 1", ":info count", ":quit"])
 
     run_repl_loop(
         session,
@@ -138,7 +133,7 @@ def test_info_uses_the_rich_front_end_highlighter_when_available() -> None:
 def test_unit_entries_echo_nothing_by_default() -> None:
     session = ReplSession()
     written: list[str] = []
-    reader = _scripted_reader(["()", 'print "x"', "let u = ()", ":quit"])
+    reader = scripted_reader(["()", 'print "x"', "let u = ()", ":quit"])
 
     run_repl_loop(session, reader=reader, writer=written.append)
 
@@ -152,7 +147,7 @@ def test_unit_entries_echo_nothing_by_default() -> None:
 def test_set_echo_unit_on_makes_unit_entries_echo() -> None:
     session = ReplSession()
     written: list[str] = []
-    reader = _scripted_reader([":set echo-unit on", "()", 'print "x"', "let u = ()", ":quit"])
+    reader = scripted_reader([":set echo-unit on", "()", 'print "x"', "let u = ()", ":quit"])
 
     run_repl_loop(session, reader=reader, writer=written.append)
 
@@ -167,7 +162,7 @@ def test_set_echo_unit_off_suppresses_after_being_on(capsys: pytest.CaptureFixtu
     session = ReplSession()
     written: list[str] = []
     changes: list[tuple[str, str | bool]] = []
-    reader = _scripted_reader(
+    reader = scripted_reader(
         [
             ":set echo-unit on",
             "()",
@@ -200,7 +195,7 @@ def test_set_echo_unit_off_suppresses_after_being_on(capsys: pytest.CaptureFixtu
 def test_entry_evaluation_and_rendering() -> None:
     session = ReplSession()
     written: list[str] = []
-    reader = _scripted_reader(["1 + 2"])
+    reader = scripted_reader(["1 + 2"])
 
     run_repl_loop(session, reader=reader, writer=written.append)
 
@@ -214,7 +209,7 @@ def test_blank_and_comment_only_entries_are_never_evaluated() -> None:
     # writer, so the banner must remain the only output.
     session = ReplSession()
     written: list[str] = []
-    reader = _scripted_reader(["", "   ", "\t", "# just a comment", "  # indented"])
+    reader = scripted_reader(["", "   ", "\t", "# just a comment", "  # indented"])
 
     run_repl_loop(session, reader=reader, writer=written.append)
 
@@ -223,21 +218,35 @@ def test_blank_and_comment_only_entries_are_never_evaluated() -> None:
 
 
 def test_keyboard_interrupt_cancels_entry_without_exiting() -> None:
-    session = ReplSession()
     written: list[str] = []
-    calls = {"n": 0}
+    entries = scripted_reader(["1 + 1"])
+    interrupts = iter([True])
 
     def reader() -> str:
-        calls["n"] += 1
-        if calls["n"] == 1:
+        if next(interrupts, False):
             raise KeyboardInterrupt
-        if calls["n"] == 2:
-            return "1 + 1"
-        raise EOFError
+        return entries()
 
-    run_repl_loop(session, reader=reader, writer=written.append)
+    run_repl_loop(ReplSession(), reader=reader, writer=written.append)
 
-    assert any("2" in line for line in written)
+    assert written[1:] == ["2"]
+
+
+@pytest.mark.parametrize("line", ["let x = 1", ":bindings"])
+def test_keyboard_interrupt_while_printing_a_result_does_not_exit(line: str) -> None:
+    written: list[str] = []
+    interrupts = iter([False, True])
+
+    def writer(text: str) -> None:
+        if next(interrupts, False):
+            raise KeyboardInterrupt
+        written.append(text)
+
+    run_repl_loop(ReplSession(), reader=scripted_reader([line, "20 + 3"]), writer=writer)
+
+    _banner, notice, result = written
+    assert notice
+    assert result == "23"
 
 
 # ---------------------------------------------------------------------------

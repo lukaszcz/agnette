@@ -542,6 +542,9 @@ def test_model_is_immutable_and_hashable() -> None:
         r"[a~~b]",
         "[",
         "\\",
+        ")",
+        "(a))",
+        "(a",
     ],
 )
 def test_nonportable_or_invalid_regex_is_rejected(pattern: str) -> None:

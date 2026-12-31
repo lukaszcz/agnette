@@ -126,6 +126,8 @@ def run_repl_loop(
     ``prompt_session.prompt`` and ``print``; the plain console wires a
     line-accumulating reader over plain stdin/stdout and a plain ``print``-alike.
 
+    Ctrl-C aborts the entry or meta-command under way, never the loop.
+
     A meta line (:func:`agnette.agl.repl.meta.is_meta_line`) is routed to
     :func:`agnette.agl.repl.meta.dispatch_meta`; a blank or comment-only entry is a no-op
     (fresh prompt, no error); any other entry is evaluated and its result rendered via
@@ -152,17 +154,8 @@ def run_repl_loop(
         theme=theme,
     )
 
-    writer(format_banner())
-    while True:
-        try:
-            read = reader()
-        except KeyboardInterrupt:
-            # Ctrl-C cancels the current entry but never exits the REPL.
-            continue
-        except EOFError:
-            # Ctrl-D (or closed stdin) exits.
-            break
-
+    def respond(read: str | LexedSource) -> bool:
+        """Carry out one entry or meta-command; return whether it ends the loop."""
         entry = read.text if isinstance(read, LexedSource) else read
         if meta_mod.is_meta_line(entry):
             outcome = meta_mod.dispatch_meta(entry, ctx)
@@ -179,15 +172,13 @@ def run_repl_loop(
                 except (OSError, ValueError) as exc:
                     # The change stands for this session; only persisting it failed.
                     writer(f"error: the {outcome.setting_change[0]} setting was not saved: {exc}")
-            if outcome.quit:
-                break
-            continue
+            return outcome.quit
 
         # Blank or comment-only entries have nothing to run; give a fresh prompt
         # without invoking the evaluator (whose parser would reject them).
         lexed = lexed_source(read)
         if not has_runnable_statements(lexed):
-            continue
+            return False
 
         with session.entry_echo(echo=ctx.echo, echo_unit=ctx.echo_unit):
             result = session.eval_entry(entry, lexed=lexed)
@@ -196,3 +187,21 @@ def run_repl_loop(
             writer(rendered)
         if result.error is not None:
             result.error.end_if_terminated()
+        return False
+
+    writer(format_banner())
+    while True:
+        try:
+            read = reader()
+        except KeyboardInterrupt:
+            # Ctrl-C cancels the current entry but never exits the REPL.
+            continue
+        except EOFError:
+            # Ctrl-D (or closed stdin) exits.
+            break
+        try:
+            if respond(read):
+                break
+        except KeyboardInterrupt:
+            # Evaluation reports an interrupt itself; this is one of what surrounds it.
+            writer("Interrupted.")

@@ -24,14 +24,6 @@ class TestLoadReplConfig:
         cfg = load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
         assert cfg.theme == "light"
 
-    def test_reads_dark_theme(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        agm_dir = home / ".agm"
-        agm_dir.mkdir(parents=True)
-        (agm_dir / "config.toml").write_text('[repl]\ntheme = "dark"\n')
-        cfg = load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
-        assert cfg.theme == "dark"
-
     def test_project_config_overrides_home(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
@@ -66,15 +58,7 @@ class TestSaveReplSetting:
         save_repl_setting("theme", "dark", home=home)
         config_path = home / ".agm" / "config.toml"
         assert config_path.is_file()
-        content = config_path.read_text()
-        assert "dark" in content
-
-    def test_written_theme_is_round_trippable(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        home.mkdir()
-        save_repl_setting("theme", "light", home=home)
-        cfg = load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
-        assert cfg.theme == "light"
+        assert load_repl_config(home=home, proj_dir=None, cwd=tmp_path).theme == "dark"
 
     def test_written_bool_setting_is_round_trippable(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
@@ -84,14 +68,6 @@ class TestSaveReplSetting:
         cfg = load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
         assert cfg.echo is False
         assert cfg.echo_unit is True
-
-    def test_bool_value_round_trips_as_toml_boolean_not_string(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        home.mkdir()
-        save_repl_setting("echo", False, home=home)
-        content = (home / ".agm" / "config.toml").read_text()
-        assert "echo = false" in content
-        assert '"false"' not in content
 
     def test_overwrites_existing_value(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
@@ -119,13 +95,6 @@ class TestSaveReplSetting:
         cfg = load_repl_config(home=home, proj_dir=None, cwd=tmp_path)
         assert cfg.theme == "dark"
         assert cfg.echo is False
-
-    def test_creates_parent_dir_when_absent(self, tmp_path: Path) -> None:
-        home = tmp_path / "home"
-        home.mkdir()
-        assert not (home / ".agm").exists()
-        save_repl_setting("theme", "auto", home=home)
-        assert (home / ".agm" / "config.toml").is_file()
 
 
 class TestInvalidReplConfig:

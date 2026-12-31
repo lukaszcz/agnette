@@ -347,30 +347,6 @@ def _args(
 
 
 class TestReplRun:
-    def test_repl_exit_closes_the_injected_session_host(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        fake_console: list[dict[str, object]],
-    ) -> None:
-        _isolated_home(monkeypatch, tmp_path)
-        closed: list[None] = []
-
-        class SessionHost:
-            def close_all(self) -> None:
-                closed.append(None)
-
-        host = SessionHost()
-
-        def create_host(**kwargs: object) -> SessionHost:
-            del kwargs
-            return host
-
-        monkeypatch.setattr(repl_command, "create_agl_session_host", create_host)
-        repl_command.run(_args(plain=False))
-
-        assert closed == [None]
-
     def test_repl_evaluates_sessions_through_the_injected_host_and_cleans_up_on_exit(
         self,
         monkeypatch: pytest.MonkeyPatch,

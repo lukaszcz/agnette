@@ -18,7 +18,7 @@ from weakref import proxy
 
 from agnette.agl.diagnostics import AglError, Diagnostic, diagnostic_from_span
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
-from agnette.agl.repl.entry import EntryResult
+from agnette.agl.repl.entry import ENTRY_INTERRUPTED, EntryResult
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -355,14 +355,13 @@ class EntryPipeline:
             # objects, so their compiled sites carry over on identity alone.
             self._ctx._last_match_compilation = compiled
 
-            checked = self._checked_program_from_module(entry_cm)
             if check_only:
-                return self._ctx._build_check_only_result(orig_program, checked, warnings)
+                return self._ctx._build_check_only_result(entry_cm, warnings)
 
         return self._evaluate_ir_program(
             text=text,
             orig_program=orig_program,
-            checked=checked,
+            checked=entry_cm,
             resolved_program=resolved_program,
             checked_program=checked_program,
             compiled=compiled,
@@ -568,34 +567,6 @@ class EntryPipeline:
             resolutions=resolutions,
         )
 
-    @staticmethod
-    def _checked_program_from_module(entry: CheckedModule) -> CheckedModule:
-        """Adapt entry-module checker output for REPL static-state promotion."""
-        from agnette.agl.typecheck.env import CheckedModule
-
-        return CheckedModule(
-            resolved=entry.resolved,
-            node_types=entry.node_types,
-            evidence=entry.evidence,
-            warnings=entry.warnings,
-            type_env=entry.type_env,
-            function_signatures=entry.function_signatures,
-            cast_specs=entry.cast_specs,
-            argument_bindings=entry.argument_bindings,
-            pattern_classifications=entry.pattern_classifications,
-            partial_calls=entry.partial_calls,
-            slot_resolution=entry.slot_resolution,
-            slot_constructor_refs=entry.slot_constructor_refs,
-            selected_constructor_refs=entry.selected_constructor_refs,
-            pattern_binding_refs=entry.pattern_binding_refs,
-            pattern_constructor_refs=entry.pattern_constructor_refs,
-            pattern_constructor_owners=entry.pattern_constructor_owners,
-            method_selections=entry.method_selections,
-            declaration_references=entry.declaration_references,
-            binding_references=entry.binding_references,
-            field_default_references=entry.field_default_references,
-        )
-
     def _prepare_entry_program(
         self,
         program: Program,
@@ -798,6 +769,9 @@ class EntryPipeline:
             self._ctx._link_image.restore_state(link_snapshot)
             diagnostic = diagnostic_from_span(str(exc), exc.span)
             return self._ctx._fail([diagnostic], warnings)
+        except KeyboardInterrupt:
+            self._ctx._link_image.restore_state(link_snapshot)
+            raise
         from agnette.agl.ir.static_keys import (
             FunctionParamSlot,
             host_param_module,
@@ -821,13 +795,6 @@ class EntryPipeline:
         if environment_diagnostic is not None:
             self._ctx._link_image.restore_state(link_snapshot)
             return self._ctx._fail([environment_diagnostic], warnings)
-        # Companions come first: reading a seed with its type's own ``Parse`` may call them.
-        extern_diagnostics = wire_companions(
-            program_companions(checked_program, companion_paths),
-            registry=host_env.extern_registry,
-            roots=self._ctx._ensure_roots(),
-            descriptors=ValueDescriptors.from_program(lowered.program),
-        )
 
         def reject(diagnostics: list[Diagnostic]) -> EntryResult:
             """Fail the entry before anything runs or is promoted.
@@ -858,6 +825,16 @@ class EntryPipeline:
                 ok=False,
             )
 
+        # Companions come first: reading a seed with its type's own ``Parse`` may call them.
+        try:
+            extern_diagnostics = wire_companions(
+                program_companions(checked_program, companion_paths),
+                registry=host_env.extern_registry,
+                roots=self._ctx._ensure_roots(),
+                descriptors=ValueDescriptors.from_program(lowered.program),
+            )
+        except KeyboardInterrupt:
+            return reject([Diagnostic(message=ENTRY_INTERRUPTED)])
         if extern_diagnostics:
             return reject(extern_diagnostics)
         pending_raw_param_values = {
@@ -898,7 +875,7 @@ class EntryPipeline:
             # A declared setting default the host rejects, met while opening the reading.
             return raised(raised_to_run_error(exc, lowered.program))
         except KeyboardInterrupt:
-            return reject([Diagnostic(message="Entry interrupted — entry aborted.")])
+            return reject([Diagnostic(message=ENTRY_INTERRUPTED)])
         decoded_binding_seeds, decoded_function_seeds = split_host_param_values(
             {key: value for key, (_tier, value) in decoded_params.values.items()}
         )
@@ -1149,7 +1126,7 @@ class EntryPipeline:
             cancellation_message = (
                 "Agent call cancelled — entry aborted."
                 if isinstance(exc, AgentCancelled)
-                else "Entry interrupted — entry aborted."
+                else ENTRY_INTERRUPTED
             )
             return partial_failure(
                 diagnostics=[Diagnostic(message=cancellation_message)], error=None
@@ -1189,7 +1166,7 @@ class EntryPipeline:
         value, value_type = self._ctx._echo_data_ir(orig_program, checked, captured)
         with self._ctx.spelling_superseded_apart():
             value_type_display = None if value_type is None else repr(value_type)
-        quote_strings = self._ctx._quote_strings_for_entry(orig_program)
+        quote_strings = self._ctx._quote_strings_for_entry(checked)
         from agnette.agl.repl.render import should_echo
 
         # Commit entry writes before echo, which may need a fresh interpreter.

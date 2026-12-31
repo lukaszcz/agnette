@@ -39,6 +39,7 @@ def _partition(source: str, spans: list[Span]) -> None:
         ("infixl |> at 5", "at", Category.KEYWORD),
         ("let at = 1", "at", Category.NAME),
         ('@doc("x") def f() = 1', "doc", Category.ATTRIBUTE),
+        ('enum E\n  | @doc("x") Ab', "Ab", Category.CONSTRUCTOR),
         ('@!doc("x")', "doc", Category.ATTRIBUTE),
         ('@!doc("x")', "@!", Category.ATTRIBUTE),
         ("@", "@", Category.OPERATOR),

@@ -301,22 +301,13 @@ def _token_categories(
     constructors = constructor_names | local_constructors
     next_sig = _next_significant_types(tokens)
     categories: list[Category] = []
-    literal_modes: list[Category] = []
     for index, token in enumerate(tokens):
-        if token.type in {"VERBATIM_START", "TEMPLATE_START"}:
-            literal_modes.append(
-                Category.VERBATIM if token.type == "VERBATIM_START" else Category.STRING
-            )
-        elif token.type in {"VERBATIM_END", "TEMPLATE_END"} and literal_modes:
-            literal_modes.pop()
         start, end = _offsets(token)
         category = forced.get(index)
         if category is None:
             category = _category_for(
                 token.type, text[start:end], types, constructors, next_sig[index]
             )
-        if token.type == "STRING_FRAGMENT" and literal_modes:
-            category = literal_modes[-1]
         categories.append(category)
     return categories
 

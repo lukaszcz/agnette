@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.lexer import LexError, scan
-from agnette.agl.repl.loop import has_runnable_statements, is_incomplete, run_repl_loop
+from agnette.agl.repl.loop import has_runnable_statements, is_incomplete
 from agnette.agl.repl.session import ReplSession
+from tests._repl_helpers import loop_output
 
 DEEP = 'let s = "' + '%{"' * 200 + "x" + '"}' * 200 + '"'
 
@@ -24,18 +25,9 @@ def test_incomplete_detection_and_runnable_check_survive() -> None:
 
 
 def test_entry_through_the_loop_reports_an_error() -> None:
-    entries = iter([DEEP])
-    written: list[str] = []
+    (shown,) = loop_output(ReplSession(), DEEP)
 
-    def reader() -> str:
-        try:
-            return next(entries)
-        except StopIteration:
-            raise EOFError from None
-
-    run_repl_loop(ReplSession(), reader=reader, writer=written.append)
-
-    assert any(": error:" in line for line in written)
+    assert ": error:" in shown
 
 
 def test_load_of_a_deep_file_fails_without_crashing(tmp_path: Path) -> None:

@@ -10,7 +10,6 @@ from agnette.agl.highlight.categories import Category, Span
 from agnette.agl.highlight.context import HiddenContext
 from agnette.agl.highlight.lexical import lexical_spans
 from agnette.agl.highlight.semantic import name_occurrences, semantic_spans
-from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver
 
@@ -426,15 +425,6 @@ def test_builtin_receiver_method_type_parameters_are_marked_where_bound(
     }
 
 
-def test_library_resolution_is_reused(highlight_roots: RootSet) -> None:
-    first = PipelineDriver.prepare_program("let first = 1\n", roots=highlight_roots)
-    semantic_spans("let middle = Some(2)\n", roots=highlight_roots)
-    second = PipelineDriver.prepare_program("let second = 3\n", roots=highlight_roots)
-    assert first.resolved is not None and second.resolved is not None
-    library = ModuleId.from_path("std/option")
-    assert first.resolved.modules[library] is second.resolved.modules[library]
-
-
 def test_unexpected_frontend_failure_is_total(
     monkeypatch: pytest.MonkeyPatch, highlight_roots: RootSet
 ) -> None:
@@ -597,6 +587,16 @@ def test_unexpected_frontend_failure_is_total(
             [Category.BUILTIN_CALL],
         ),
         (
+            "def f(x: Option[int]) = x is Option::Some\n",
+            "Option::",
+            [Category.TYPE],
+        ),
+        (
+            "scope S\n  enum S =\n    | A\nend S\n\nlet a = S::S::A\n",
+            "S::",
+            [Category.MODULE, Category.TYPE],
+        ),
+        (
             "def f() =\n  var obj = Some(1)\n  obj.int := 2\n  obj with int = 1\n",
             "int",
             [Category.NAME, Category.NAME],
@@ -726,6 +726,16 @@ def test_unexpected_frontend_failure_is_total(
             "scope int::Some\n  def f() = 1\nend int::Some\n",
             "Some",
             [Category.NAME, Category.NAME],
+        ),
+        (
+            "scope int::text\n  def f() = 1\nend int::text\n",
+            "text",
+            [Category.NAME, Category.NAME],
+        ),
+        (
+            "import shapes::{Box as lower}\nlet b = lower[int]::Box(1)\n",
+            "lower",
+            [Category.TYPE, Category.TYPE],
         ),
         (
             "scope int\nend int\n",

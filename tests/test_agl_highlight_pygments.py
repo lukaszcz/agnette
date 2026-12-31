@@ -67,6 +67,8 @@ def test_original_text_and_offsets(source: str, semantic: bool) -> None:
         ('"%!${HOME}"', "%!${HOME}", String.Interpol),
         ("123", "123", Number.Integer),
         ("1.25", "1.25", Number.Float),
+        ('"see 1.25"', "see 1.25", String),
+        ("1 # is 1.25", "# is 1.25", Comment.Single),
         ("x + y", "+", Operator),
         ("f(x)", "(", Punctuation),
         ("add(?, ?2)", "?2", Name.Variable),

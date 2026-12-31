@@ -31,6 +31,7 @@ from agnette.agl.lexer.positions import LineIndex, entry_padding, tab_position
 from agnette.agl.lexer.tokens import LAYOUT_TOKENS
 from agnette.agl.modules.ids import diagnostic_spelling
 from agnette.agl.repl.entry import (
+    ENTRY_INTERRUPTED,
     REPL_LABEL,
     EntryKind,
     EntryResult,
@@ -979,7 +980,7 @@ class ReplSession:
         shares; a source recorded for any other text is ignored.
 
         Completed runtime initializers are promoted even when a later initializer
-        fails.
+        fails. An interrupt fails the entry: one that has not started running does nothing.
 
         REPL-only fallback: when the entry fails to evaluate as a program, the
         loop tries to read it as a bare type expression (e.g. ``int``, a declared
@@ -991,7 +992,10 @@ class ReplSession:
         bindings keep their normal echo.
         """
         source = self._begin_entry(origin)
-        result = self._eval_entry(text, check_only=check_only, source=source, lexed=lexed)
+        try:
+            result = self._eval_entry(text, check_only=check_only, source=source, lexed=lexed)
+        except KeyboardInterrupt:
+            result = self._fail([Diagnostic(message=ENTRY_INTERRUPTED)], [], scope_failed=True)
         return relocate(result, self._place, unplaced=REPL_LABEL)
 
     @contextmanager
@@ -1394,7 +1398,6 @@ class ReplSession:
 
     def _build_check_only_result(
         self,
-        program: "Program",
         checked: "CheckedModule",
         warnings: list[Diagnostic],
     ) -> EntryResult:
@@ -1414,7 +1417,7 @@ class ReplSession:
             warnings=warnings,
             error=None,
             ok=True,
-            quote_strings=self._quote_strings_for_entry(program),
+            quote_strings=self._quote_strings_for_entry(checked),
             type_table=checked.type_env.type_table,
         )
 
@@ -2028,19 +2031,20 @@ class ReplSession:
         # echo can confirm, so they read as statements.
         return "statement", None
 
-    def _quote_strings_for_entry(self, program: "Program") -> bool:
+    def _quote_strings_for_entry(self, checked: "CheckedModule") -> bool:
         """Return the top-level text quoting mode for REPL echo.
 
-        Only a syntactically standalone ``ask`` builtin call gets unquoted text
+        Only a standalone call of the ``ask`` builtin gets unquoted text
         display. Stored ask results, variables, bindings, and all other
         expressions use normal REPL value display.
         """
-        from agnette.agl.syntax.nodes import Call, VarRef
+        from agnette.agl.scope.symbols import BuiltinKind
 
-        last = program.body.items[-1] if program.body.items else None
-        if isinstance(last, Call) and isinstance(last.callee, VarRef):
-            return last.callee.name != "ask"
-        return True
+        items = checked.resolved.program.body.items
+        return (
+            not items
+            or checked.resolved.builtin_calls.get(items[-1].node_id) is not BuiltinKind.ASK
+        )
 
     def _value_type_of_last(self, checked: "CheckedModule") -> "Type | None":
         """Static type carried by the entry's final value, or ``None``.
@@ -2170,13 +2174,16 @@ class ReplSession:
         ``None`` where no instance can take part, and for a cyclic value: both render the
         derived way. The instances are those of *type_table*, with the hidden entries
         *implied*, by default the session's.
-        ``show`` runs in *interp*, by default in an interpreter of the latest program. A
-        ``show`` that fails leaves ``<type>``.
+        ``show`` runs in *interp*, by default in an interpreter of the latest program, and
+        traces to *entry_trace*, by default as a run of its own. A ``show`` that fails leaves
+        ``<type>``.
         """
         from agnette.agl.ir.program import DescriptorTables
         from agnette.agl.lower.descriptors import DescriptorRegistry
         from agnette.agl.lower.lowerer import lower_closed_show
         from agnette.agl.lower.program import exception_shows
+        from agnette.agl.runtime.host_settings import HostSettingsReconfigurer
+        from agnette.agl.runtime.trace import TraceStore
         from agnette.agl.semantics.cycles import AglCyclicValue
         from agnette.agl.semantics.evidence import host_show_term, renders_custom
         from agnette.agl.semantics.shapes import ShapeBuilder
@@ -2219,23 +2226,23 @@ class ReplSession:
             return None
         with self.spelling_superseded_apart():
             label = repr(value_type)
-        trace = None
+        # Outside an entry the rendering is a run of its own.
+        own_run = entry_trace is None
+        trace = entry_trace or TraceStore(
+            self._trace_path, sources=program.sources, place=self.user_place
+        )
+        if own_run:
+            trace.run_start(command="repl")
         if interp is None:
-            from agnette.agl.runtime.host_settings import HostSettingsReconfigurer
-            from agnette.agl.runtime.trace import TraceStore
-
-            trace = TraceStore(self._trace_path, sources=program.sources, place=self.user_place)
             policy = self._host_settings_policy
             reconfigurer = (
                 HostSettingsReconfigurer(trace=trace, policy=policy) if policy is not None else None
             )
-            rendering_interp = self._rendering_interpreter(program, trace, reconfigurer)
-        else:
-            rendering_interp = interp
+            interp = self._rendering_interpreter(program, trace, reconfigurer)
         rendered = False
         try:
             with self._host.processes.scope():
-                result = rendering_interp.show_for_host(
+                result = interp.show_for_host(
                     value,
                     evidence,
                     type_label=label,
@@ -2247,11 +2254,9 @@ class ReplSession:
         except AglCyclicValue:
             return None
         finally:
-            if trace is not None:
+            if own_run:
                 trace.run_end(ok=rendered)
-                self._entry_pipeline._persist_interpreter_settings(rendering_interp, trace)
-            elif entry_trace is not None:
-                self._entry_pipeline._persist_interpreter_settings(rendering_interp, entry_trace)
+            self._entry_pipeline._persist_interpreter_settings(interp, trace)
 
     def _rendering_interpreter(
         self,
@@ -2316,7 +2321,7 @@ class ReplSession:
             if self._open_failure:
                 raise SessionOpenError(self._open_failure)
         parts = tuple(name.removeprefix("::").split("::"))
-        if not name or any(not part for part in parts):
+        if not all(parts):
             return None
         try:
             with self.spelling_superseded_apart():

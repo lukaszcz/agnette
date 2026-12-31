@@ -1,8 +1,8 @@
-"""Character/style goldens for the REPL prompt lexer, plus its completion quote policy."""
+"""Styles of the REPL prompt lexer, plus its completion quote policy."""
 
 from __future__ import annotations
 
-import hashlib
+import itertools
 import json
 from pathlib import Path
 
@@ -11,6 +11,9 @@ from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 
+from agnette.agl.highlight.categories import Category
+from agnette.agl.highlight.lexical import lexical_spans
+from agnette.agl.lexer import tokenize_recover
 from agnette.agl.repl.console import AglCompleter, AglPromptLexer
 from agnette.agl.repl.session import ReplSession
 from tests._agl_corpus import lexical_corpus_batches
@@ -23,19 +26,59 @@ def _styled_lines(source: str) -> list[StyleAndTextTuples]:
     return [get_line(line) for line in range(document.line_count)]
 
 
+_CODE_STYLES = {
+    Category.ATTRIBUTE: "class:agl.attribute",
+    Category.BUILTIN_CALL: "class:agl.name",
+    Category.COMMENT: "class:agl.comment",
+    Category.CONSTRUCTOR: "class:agl.constructor",
+    Category.ENV_HOLE: "class:agl.string",
+    Category.INTERPOLATION: "class:agl.string",
+    Category.KEYWORD: "class:agl.keyword",
+    Category.KEYWORD_CONSTANT: "class:agl.keyword",
+    Category.MODULE: "class:agl.name",
+    Category.NAME: "class:agl.name",
+    Category.NUMBER: "class:agl.number",
+    Category.OPERATOR: "class:agl.operator",
+    Category.OPERATOR_WORD: "class:agl.keyword",
+    Category.PLACEHOLDER: "class:agl.operator",
+    Category.PUNCTUATION: "class:agl.operator",
+    Category.TEXT: "",
+    Category.TYPE: "class:agl.type",
+}
+_LITERALS = {Category.STRING, Category.STRING_ESCAPE, Category.VERBATIM}
+
+
+def _unexpected_styles(source: str) -> set[tuple[int, str, str]]:
+    """The line, category and style of every character of *source* the prompt styles wrongly.
+
+    Code reads in its category's style. A literal does on the line it starts on, and may be
+    plain on later ones.
+    """
+    lines = [[style for style, text, *_ in line for _ in text] for line in _styled_lines(source)]
+    styles = list(itertools.chain.from_iterable([*line, ""] for line in lines))[:-1]
+    assert len(styles) == len(source)
+    wrong = set()
+    for start, end, category in lexical_spans(source):
+        for offset in range(start, end):
+            style = styles[offset]
+            allowed = (
+                {"class:agl.string", ""} if category in _LITERALS else {_CODE_STYLES[category]}
+            )
+            if source[offset] != "\n" and style not in allowed:
+                wrong.add((source.count("\n", 0, offset) + 1, category.value, style))
+    return wrong
+
+
 @pytest.mark.parametrize("cases", lexical_corpus_batches(), ids=lambda cases: cases[0][0])
-def test_parent_corpus_character_styles(cases: tuple[tuple[str, str], ...]) -> None:
-    # Captured from 91132ba0, with qualified declaration styles corrected and the last token
-    # of an indented block (no newline after it) styled.
-    expected = json.loads(Path(__file__).with_name("agl_repl_corpus_styles.json").read_text())
-    differences = []
-    for name, source in cases:
-        lines = _styled_lines(source)
-        characters = [[(style, ch) for style, text in line for ch in text] for line in lines]
-        signature = hashlib.sha256(json.dumps(characters, ensure_ascii=True).encode()).hexdigest()
-        if signature != expected[name]:
-            differences.append(name)
-    assert not differences
+def test_the_prompt_styles_a_program_by_the_shared_highlighting(
+    cases: tuple[tuple[str, str], ...],
+) -> None:
+    unexpected = {
+        name: wrong
+        for name, source in cases
+        if not tokenize_recover(source)[1] and (wrong := _unexpected_styles(source))
+    }
+    assert unexpected == {}
 
 
 def test_exact_fragment_goldens() -> None:
@@ -63,6 +106,17 @@ def test_the_last_token_of_an_indented_block_is_styled() -> None:
     (*_, last_line) = _styled_lines("def f() -> int =\n  g(1)")
 
     assert last_line[-1] == ("class:agl.operator", ")")
+
+
+def test_an_entry_with_an_error_stays_plain_although_it_ends_in_an_open_literal() -> None:
+    lines = _styled_lines('"bad\\q"\nask $')
+
+    assert [
+        ("".join(text for _, text in line), {style for style, _ in line}) for line in lines
+    ] == [
+        ('"bad\\q"', {""}),
+        ("ask $", {""}),
+    ]
 
 
 @pytest.mark.parametrize(

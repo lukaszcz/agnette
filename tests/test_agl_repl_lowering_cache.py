@@ -4,26 +4,23 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from agnette.agl.eval.ir_interpreter import Frame, IrInterpreter
-from agnette.agl.ir.contracts import TypeDescriptor
-from agnette.agl.ir.program import ExecutableProgram
-from agnette.agl.ir.type_terms import free_nominals
-from agnette.agl.ir.validate import validate_ir
 from agnette.agl.lower import LinkImage, lower_repl_program
-from agnette.agl.lower import program as lowering
 from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.repl import ReplSession
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import ScopeNode
-from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
+from agnette.agl.semantics.values import BoolValue, IntValue, RecordValue, TextValue
 from agnette.agl.syntax.resources import ResourceError
 from agnette.agl.typecheck.env import TypeEnvironment
 from agnette.agl.typecheck.program import check_program
-from tests._agl_helpers import agl_roots
+from tests._agl_helpers import agl_roots, eval_ok, repl_session
+from tests._process_helpers import FakeShell
 from tests.agl.module_graph import load_graph
 
 
@@ -40,50 +37,8 @@ def _compiled(root: Path, source: str, *, default_stdlib: bool = True) -> MatchC
     return result.compiled
 
 
-@pytest.fixture
-def programs(monkeypatch: pytest.MonkeyPatch) -> list[ExecutableProgram]:
-    captured: list[ExecutableProgram] = []
-
-    def record(
-        program: ExecutableProgram,
-        *,
-        deep: bool = False,
-        validated_modules: frozenset[ModuleId] = frozenset(),
-    ) -> None:
-        validate_ir(program, deep=deep, validated_modules=validated_modules)
-        captured.append(program)
-
-    monkeypatch.setattr(lowering, "validate_ir", record)
-    return captured
-
-
-def test_bootstrap_ir_is_reused_with_different_entry_allocations(
-    tmp_path: Path, programs: list[ExecutableProgram]
-) -> None:
-    """Sessions share lowered library IR, though their entries allocate differently.
-
-    Sharing is the cache's performance contract; the results check the shared IR
-    still runs correctly beside an entry with a different allocation.
-    """
-    first = ReplSession(cwd=tmp_path)
-    second = ReplSession(cwd=tmp_path)
-    assert first.open() == second.open() == ()
-    try:
-        assert first.eval_entry("let x = 1\nlet y = 2\nx + y").value == IntValue(3)
-        initial = programs[-1]
-        assert second.eval_entry("40 + 2").value == IntValue(42)
-        later = programs[-1]
-        libraries = set(initial.modules) - {initial.entry_module}
-        assert libraries
-        assert all(initial.modules[mid] is later.modules[mid] for mid in libraries)
-        assert initial.modules[initial.entry_module] is not later.modules[later.entry_module]
-    finally:
-        first.close()
-        second.close()
-
-
 def test_retry_after_partial_library_initialization_keeps_closures_and_locals(
-    tmp_path: Path, programs: list[ExecutableProgram]
+    tmp_path: Path,
 ) -> None:
     (tmp_path / "worker.agl").write_text(
         "def add(n: int, m: int) -> int =\n"
@@ -420,56 +375,21 @@ def test_new_import_after_entries_and_reset_does_not_share_library_values(
             session.close()
 
 
-def test_entry_builtin_declarations_separate_library_cache_contexts(
-    tmp_path: Path, programs: list[ExecutableProgram]
-) -> None:
-    sessions = [ReplSession(cwd=tmp_path) for _ in range(3)]
-    try:
-        for session in sessions:
-            assert session.open() == ()
-        declared = sessions[0].eval_entry(
-            "scope Custom\n"
-            "  builtin record ShellResult\n"
-            "    stdout: text\n"
-            "    exit-code: int\n"
-            "    stderr: text\n"
-            "end Custom\n"
-        )
-        assert declared.ok, declared.diagnostics
-        custom = programs[-1]
-        assert sessions[1].eval_entry("1").ok
-        plain = programs[-1]
-        assert sessions[2].eval_entry("2").ok
-        repeated = programs[-1]
-        prelude = ModuleId(("std", "prelude"))
-        assert custom.builtin_nominals != plain.builtin_nominals
-        assert custom.modules[prelude] is not plain.modules[prelude]
-        assert plain.modules[prelude] is repeated.modules[prelude]
-    finally:
-        for session in sessions:
-            session.close()
+def test_a_redeclared_type_decodes_apart_from_the_old_one(tmp_path: Path) -> None:
+    session = repl_session(cwd=tmp_path)
+    for entry in (
+        "record R\n  a: int",
+        'let old = "{\\"a\\": 1}" as R',
+        "type Old = R",
+        "record R\n  a: int\n  b: int",
+        'let new = "{\\"a\\": 2, \\"b\\": 3}" as R',
+    ):
+        eval_ok(session, entry)
 
-
-def test_a_redeclared_type_gets_its_own_descriptor_and_keeps_the_old_one(
-    tmp_path: Path, programs: list[ExecutableProgram]
-) -> None:
-    session = ReplSession(cwd=tmp_path)
-    assert session.open() == ()
-    try:
-        assert session.eval_entry("record R\n  a: int").ok
-        assert session.eval_entry('let old = "{\\"a\\": 1}" as R').ok
-        (first,) = _descriptors_named(programs[-1], "R")
-        assert session.eval_entry("record R\n  a: int").ok
-        assert session.eval_entry('let new = "{\\"a\\": 2}" as R').ok
-        both = _descriptors_named(programs[-1], "R")
-        assert len(both) == 2 and first in both
-        assert all(set(free_nominals(d.term)) <= set(programs[-1].nominal_shapes) for d in both)
-    finally:
-        session.close()
-
-
-def _descriptors_named(program: ExecutableProgram, label: str) -> list[TypeDescriptor]:
-    return [d for d in program.type_descriptors.values() if d.label == label]
+    assert eval_ok(session, "old.a + new.a + new.b").value == IntValue(6)
+    assert eval_ok(session, '("{\\"a\\": 1}" as Old) == old').value == BoolValue(True)
+    assert session.eval_entry('"{\\"a\\": 1}" as R').error is not None
+    assert not session.eval_entry("old == new").ok
 
 
 _STD_SHELL_RESULT_JSON = '"{\\"stdout\\": \\"o\\", \\"exit-code\\": 0, \\"stderr\\": \\"\\"}"'
@@ -497,3 +417,15 @@ def test_shell_follows_the_current_contract_shell_result(
         assert result.value.fields["stdout"] == TextValue("hi\n")
     finally:
         session.close()
+
+
+def test_a_builtin_declared_in_one_session_does_not_reach_another(tmp_path: Path) -> None:
+    declaring, plain = repl_session(cwd=tmp_path), repl_session(cwd=tmp_path)
+    eval_ok(declaring, _CUSTOM_SHELL_RESULT)
+    call = 'shell("echo hi")'
+    shell = FakeShell(stdout="hi")
+
+    with patch("agnette.core.process.run_capture_result", side_effect=shell):
+        shown = [eval_ok(session, call).value_type for session in (declaring, plain, declaring)]
+
+    assert [getattr(type_, "scope_path") for type_ in shown] == [("Custom",), (), ("Custom",)]

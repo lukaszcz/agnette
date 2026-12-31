@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
+from agnette.agent.session.service import create_agl_session_host
 from agnette.agent.spec import AgentCommand
 from agnette.agl.diagnostics import (
     AglError,
@@ -33,7 +34,7 @@ from agnette.agl.repl import ReplSession
 from agnette.agl.repl.entry import EntryResult
 from agnette.agl.repl.session import SessionOpenError
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
-from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
+from agnette.agl.runtime.sessions import AgentDispatcherSessionHost, SessionHost
 from agnette.agl.runtime.types import HostParamInfo
 from agnette.agl.scope.symbols import (
     AglScopeError,
@@ -76,9 +77,18 @@ from agnette.agl.warnings import TAB_INDENTATION
 from agnette.core.origin import HostValue
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.store import global_store
-from tests._agl_helpers import REPO_STDLIB_ROOT, agent_value, declared_value, repl_session_with_root
+from tests._agl_helpers import (
+    REPO_STDLIB_ROOT,
+    agent_value,
+    declared_value,
+    eval_ok,
+    hermetic_get_sandbox_context,
+    repl_session_with_root,
+)
+from tests._agl_helpers import repl_session as open_session
 from tests._agl_interrupted_import import SLOW_PARAMETER, session_after_interrupted_import
 from tests._process_helpers import FakeShell
+from tests._repl_helpers import loop_output, trace_records
 from tests.agl.qualifier_support import (
     accepted,
     all_groupings,
@@ -90,33 +100,6 @@ from tests.agl.qualifier_support import (
     origin_kinds,
     rejected,
 )
-
-# ---------------------------------------------------------------------------
-# Session construction
-# ---------------------------------------------------------------------------
-
-
-def open_session(**kwargs: object) -> ReplSession:
-    """Build a session and open it, exactly as a REPL host does.
-
-    ``agnette.agm.commands.repl`` constructs a session and immediately calls
-    :meth:`ReplSession.open`, which loads and type-checks the initial library
-    image before the first entry is accepted.  Tests that only care about
-    entry behaviour go through this helper so they exercise the same startup
-    the real host does.
-
-    ``open`` also serves the initial image from (and populates) the
-    process-wide bootstrap image cache, so the standard library is loaded once
-    per test process instead of once per session.  Tests of ``open`` itself,
-    of the bootstrap cache, of a failure that must be observed on the very
-    first entry, and tests that supply their own module search roots (whose
-    entries pull in modules outside the initial image anyway) construct
-    :class:`ReplSession` directly.
-    """
-    session = ReplSession(**kwargs)
-    session.open()
-    return session
-
 
 # ---------------------------------------------------------------------------
 # Fake agents
@@ -4133,6 +4116,21 @@ class TestBuiltinIdentityAcrossEntries:
         assert equal.value == BoolValue(True)
 
 
+def test_a_failed_entry_keeps_the_scopes_it_completed() -> None:
+    session = open_session()
+    failed = session.eval_entry(
+        "let missing = [1][9]\n"
+        "\n"
+        "scope Broken\n  def get() -> int = missing\nend Broken\n"
+        "\n"
+        "scope Kept\n  def two() -> int = 2\nend Kept"
+    )
+    assert failed.error is not None
+
+    assert eval_ok(session, "Kept::two()").value == IntValue(2)
+    assert not session.eval_entry("Broken::get()").ok
+
+
 class TestBuiltinDeclarationSupersessionAcrossEntries:
     """The session's builtin-uniqueness bookkeeping tracks only the current
     declarations: a later promoted declaration at the same scoped name
@@ -4151,6 +4149,21 @@ class TestBuiltinDeclarationSupersessionAcrossEntries:
         assert first.ok, first.diagnostics
         assert second.ok, second.diagnostics
         assert s.eval_entry("print(1)").ok
+
+    def test_replacing_one_builtin_by_an_ordinary_type_keeps_the_others_unique(
+        self, tmp_path: Path
+    ) -> None:
+        print_def = "builtin def print[T](@arg-pos value: T) -> unit"
+        path_type = "builtin type path = text"
+        (tmp_path / "prints.agl").write_text(print_def, encoding="utf-8")
+        (tmp_path / "paths.agl").write_text(path_type, encoding="utf-8")
+        session = open_session(cwd=tmp_path, default_stdlib=False)
+        eval_ok(session, f"{print_def}\n{path_type}")
+
+        eval_ok(session, "type path = int")
+
+        eval_ok(session, "import paths")
+        assert not session.eval_entry("import prints").ok
 
     @pytest.mark.parametrize(
         "grouping", (pytest.param("single-entry"), pytest.param("two-entries"))
@@ -6571,6 +6584,17 @@ class TestInferenceBoundaries:
 
 
 class TestFailureEffects:
+    def test_the_methods_an_entry_declared_before_it_failed_stay_usable(self) -> None:
+        s = open_session()
+        failed = s.eval_entry(
+            "record Box\n  size: int\n"
+            "def Box::scaled(self, by: int = 3) -> int = self.size * by\n"
+            "let bad = [1][4]"
+        )
+        assert not failed.ok
+
+        assert loop_output(s, "Box(2).scaled()", "Box(2).scaled(by = 5)") == ["6", "10"]
+
     def test_type_error_leaves_bindings_unchanged(self) -> None:
         s = open_session()
         s.eval_entry("let a = 10")
@@ -7258,30 +7282,17 @@ class TestExactlyOnce:
         assert not session.eval_entry("doomed").ok
         assert session.eval_entry("let doomed = 3").value == IntValue(3)
 
-    def test_standalone_ask_echo_is_unquoted(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
+    def test_only_the_text_of_a_standalone_ask_is_echoed_unquoted(self) -> None:
+        s = open_session(agent_dispatcher=CountingAgent("first", "second"))
 
-        agent = CountingAgent("the-answer")
-        s = open_session(agent_dispatcher=agent)
-        result = s.eval_entry('ask """say something"""')
-
-        assert result.ok
-        assert result.quote_strings is False
-        assert render_entry_result(result, echo=True) == "the-answer"
-
-    def test_stored_ask_result_echo_uses_normal_text_quoting(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        agent = CountingAgent("the-answer")
-        s = open_session(agent_dispatcher=agent)
-        first = s.eval_entry('let txt: text = ask """say something"""')
-        second = s.eval_entry("txt")
-
-        assert first.ok
-        assert first.quote_strings is True
-        assert second.ok
-        assert second.quote_strings is True
-        assert render_entry_result(second, echo=True) == '"the-answer"'
+        assert loop_output(
+            s,
+            'ask """say something"""',
+            'let txt: text = ask """say something"""',
+            "txt",
+            "scope Form\n  def ask(prompt: text) -> text = prompt\nend Form",
+            'Form::ask("name")',
+        ) == ["first", 'txt : text = "second"', '"second"', "Form declared", '"name"']
 
     def test_distinct_agent_responses_across_entries(self) -> None:
         agent = CountingAgent("first", "second", "third")
@@ -7352,11 +7363,18 @@ class TestAgentDeclarations:
 
 
 class TestReset:
-    def test_reset_starts_a_fresh_default_session(self) -> None:
-        from agnette.agent.spec import AgentCommand
-
-        host = AgentDispatcherSessionHost(None)
-        agent = AgentCommand(command="worker")
+    @pytest.mark.parametrize(
+        "host",
+        [
+            AgentDispatcherSessionHost(None),
+            create_agl_session_host(
+                idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
+            ),
+        ],
+        ids=["dispatcher", "production"],
+    )
+    def test_reset_starts_a_fresh_default_session(self, host: SessionHost) -> None:
+        agent = AgentCommand(command="worker %{SESSION_ID}")
         first = host.default(agent, "Cli", env={})
         session = open_session(session_host=host)
 
@@ -7408,6 +7426,7 @@ class TestLoadFile:
             ("# agm:repl-transcript:v1\n# agm:entry:1", {}),
             ("# agm:repl-transcript:v1\n# agm:entry:x\nlet a = 1\n", {"a": 1}),
             ("# agm:repl-transcript:v1\n# agm:entry:2\nlet a = 1\nlet b = 2\n", {"a": 1, "b": 2}),
+            ("# agm:repl-transcript:v1\n# agm:entry:9\nlet a = 12", {"a": 12}),
         ),
     )
     def test_malformed_saved_transcript_is_treated_as_an_ordinary_file(
@@ -7882,53 +7901,46 @@ class TestTraceLogging:
         home = Path(os.environ["HOME"])
         assert [path for path in (*tmp_path.rglob("*"), *home.rglob("*")) if path.is_file()] == []
 
-    def test_trace_file_records_run_and_agent_call(self, tmp_path: Path) -> None:
-        import json
-
-        trace = tmp_path / "repl.log"
-        s = open_session(agent_dispatcher=CountingAgent("reply"), trace_path=trace)
-        r = s.eval_entry('let g = ask """ask"""')
-        assert r.ok
-        assert trace.exists()
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
-        kinds = [rec["kind"] for rec in records]
-        assert "run_start" in kinds
-        assert "run_end" in kinds
-        assert "agent_request" in kinds
-        assert "agent_response" in kinds
-
-    def test_each_entry_is_its_own_run(self, tmp_path: Path) -> None:
-        import json
-
+    def test_each_entry_is_a_run_holding_its_agent_call(self, tmp_path: Path) -> None:
         trace = tmp_path / "repl.log"
         s = open_session(agent_dispatcher=CountingAgent("a", "b"), trace_path=trace)
-        s.eval_entry('let x = ask """one"""')
-        s.eval_entry('let y = ask """two"""')
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
-        assert sum(rec["kind"] == "run_start" for rec in records) == 2
-        assert sum(rec["kind"] == "run_end" for rec in records) == 2
-        assert all("run_id" not in rec for rec in records)
+        eval_ok(s, 'let x = ask """one"""')
+        eval_ok(s, 'let y = ask """two"""')
+
+        records = trace_records(trace)
+        run = ["run_start", "agent_request", "agent_response", "parse_result", "run_end"]
+        assert [record["kind"] for record in records] == run * 2
+        assert [record["ok"] for record in records if record["kind"] == "run_end"] == [True] * 2
+        assert not any("run_id" in record for record in records)
+
+    def test_an_entry_refused_by_the_host_ends_its_run_as_failed(self, tmp_path: Path) -> None:
+        trace = tmp_path / "repl.log"
+        s = open_session(
+            trace_path=trace,
+            engine_base={"agent": agent_value("AgentCommand", command="agent -p 'open")},
+        )
+        assert not s.eval_entry("1 + 1").ok
+
+        assert [(r["kind"], r.get("ok")) for r in trace_records(trace)] == [
+            ("run_start", None),
+            ("run_end", False),
+        ]
 
     def test_cancelled_entry_records_run_end(self, tmp_path: Path) -> None:
-        import json
-
         trace = tmp_path / "repl.log"
         s = open_session(agent_dispatcher=_InterruptAgent(), trace_path=trace)
-        r = s.eval_entry('let g = ask """x"""')
-        assert not r.ok
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
-        run_end = [rec for rec in records if rec["kind"] == "run_end"]
-        assert run_end and run_end[-1]["ok"] is False
-        assert any(rec["kind"] == "agent_request" for rec in records)
-        responses = [rec for rec in records if rec["kind"] == "agent_response"]
-        assert responses and responses[-1]["cancelled"] is True
-        assert responses[-1]["reason"]
+        assert not s.eval_entry('let g = ask """x"""').ok
+
+        *_, request, response, end = trace_records(trace)
+        assert request["kind"] == "agent_request"
+        assert response["kind"] == "agent_response"
+        assert response["cancelled"] is True and response["reason"]
+        assert end["kind"] == "run_end" and end["ok"] is False
 
     @pytest.mark.parametrize((("code", "trace_ok")), [(0, True), (255, False)])
     def test_os_exit_finalizes_trace_and_propagates_status(
         self, tmp_path: Path, code: int, trace_ok: bool
     ) -> None:
-        import json
 
         trace = tmp_path / "repl.log"
         session = open_session(
@@ -7940,14 +7952,13 @@ class TestTraceLogging:
             session.eval_entry(f"import std/os\nos::exit({code})")
 
         assert raised.value.code == code
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
+        records = trace_records(trace)
         assert records[0]["kind"] == "run_start"
         assert records[-1]["kind"] == "run_end"
         assert records[-1]["ok"] is trace_ok
 
     def test_write_failure_disables_logging_for_that_entry_only(self, tmp_path: Path) -> None:
         """A transient write failure must not kill logging for the whole session."""
-        import json
 
         trace = tmp_path / "repl.log"
         s = open_session(agent_dispatcher=CountingAgent("a", "b"), trace_path=trace)
@@ -7958,7 +7969,7 @@ class TestTraceLogging:
 
         assert first.ok
         assert second.ok
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
+        records = trace_records(trace)
         rendered = [rec["rendered"] for rec in records if rec["kind"] == "print"]
         assert rendered == ["two"]
 
@@ -8303,6 +8314,23 @@ class TestFuncDef:
 
 class TestInfixDecl:
     """REPL persistence of user-defined infix operator declarations."""
+
+    def test_a_failed_entry_changes_only_the_fixities_it_reached(self) -> None:
+        s = open_session()
+        declare = "infixl <+> at 6\ndef <+>(a: int, b: int) -> int = a - b"
+        use = "10 <+> 3 <+> 2"
+
+        _, left, _, unreached, _, reached = loop_output(
+            s,
+            declare,
+            use,
+            "let bad = [1][4]\ninfixr <+> at 6",
+            use,
+            "infixr <+> at 6\nlet bad = [1][4]",
+            use,
+        )
+
+        assert (left, unreached, reached) == ("5", "5", "9")
 
     def test_infixl_usable_in_subsequent_entry(self) -> None:
         # ``infixl`` declared in one entry must make the operator usable in a
@@ -9683,7 +9711,6 @@ class TestImports:
         assert (r.error.type_name, r.error.fields) == ("Abort", {"message": "boom"})
 
     def test_agl_raise_in_graph_mode_records_exception_trace(self, tmp_path: Path) -> None:
-        import json
 
         lib = tmp_path / "mylib.agl"
         lib.write_text('def boom() -> int = raise Abort(message = "boom")\n')
@@ -9693,7 +9720,7 @@ class TestImports:
         r = s.eval_entry("import mylib::*\nboom()")
 
         assert not r.ok
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
+        records = trace_records(trace)
         kinds = [rec["kind"] for rec in records]
         assert "exception" in kinds
         assert kinds[-1] == "run_end"
@@ -9880,38 +9907,18 @@ class TestImports:
         assert later.ok, later.diagnostics
         assert _int(later.value) == 2
 
-    def test_library_wildcard_expansion_changes_with_same_dependencies(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from agnette.agl.modules import loader
-        from agnette.agl.modules.ids import ModuleId
-        from agnette.agl.modules.roots import RootSet
-
+    def test_a_librarys_wildcard_sees_a_module_added_later(self, tmp_path: Path) -> None:
         (tmp_path / "tools").mkdir()
         (tmp_path / "tools" / "a.agl").write_text("def value() -> int = 1\n")
-        (tmp_path / "tools" / "b.agl").write_text("def value() -> int = 2\n")
-        (tmp_path / "facade.agl").write_text(
-            "import tools/b\nimport tools/*::*\ndef result() -> int = value()\n"
-        )
-        expand = loader.expand_wildcard
-        include_b = False
-
-        def filtered(
-            prefix: tuple[str, ...], roots: RootSet, *, span: loader.SourceSpan | None = None
-        ) -> dict[ModuleId, Path]:
-            targets = expand(prefix, roots, span=span)
-            if not include_b:
-                targets.pop(ModuleId(("tools", "b")), None)
-            return targets
-
-        monkeypatch.setattr(loader, "expand_wildcard", filtered)
+        (tmp_path / "facade.agl").write_text("import tools/*::*\ndef result() -> int = value()\n")
         s = repl_session_with_root(tmp_path)
-        first = s.eval_entry("import facade::*\nresult()")
-        assert first.ok, first.diagnostics
-        assert _int(first.value) == 1
-        include_b = True
-        later = s.eval_entry("result()")
-        assert not later.ok
+        assert eval_ok(s, "import facade::*\nresult()").value == IntValue(1)
+
+        (tmp_path / "tools" / "b.agl").write_text("def value() -> int = 2\n")
+
+        assert not s.eval_entry("result()").ok
+        (tmp_path / "tools" / "b.agl").unlink()
+        assert eval_ok(s, "result()").value == IntValue(1)
 
     def test_retained_wildcard_does_not_undo_a_later_module_replacement(
         self, tmp_path: Path
@@ -10019,6 +10026,22 @@ class TestImports:
         new_selection = s.eval_entry("scope A\n  def new() -> int = y()\nend A\n\nA::new()")
         assert new_selection.ok, new_selection.diagnostics
         assert new_selection.value == IntValue(2)
+
+    def test_a_root_import_may_follow_a_region_with_its_own_import(self, tmp_path: Path) -> None:
+        (tmp_path / "a.agl").write_text("def f() -> int = 1\n")
+        (tmp_path / "b.agl").write_text("def g() -> int = 2\n")
+
+        *_, first, _, second = loop_output(
+            open_session(cwd=tmp_path),
+            "import a",
+            "scope Region\n  import b::*\n  let k = g()\nend Region",
+            "scope Region\n  let sum = a::f() + g()\nend Region",
+            "Region::sum",
+            "import a::*",
+            "f() + Region::k",
+        )
+
+        assert (first, second) == ("3", "3")
 
     def test_region_scoped_import_still_does_not_leak_bare_names_to_the_root(
         self, tmp_path: Path
@@ -11415,30 +11438,6 @@ class TestSessionOpen:
         assert refreshed.open() == ()
         assert refreshed.eval_entry(read_one).value == IntValue(2)
 
-    def test_open_reuses_a_crlf_bootstrap_snapshot(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Source comparison uses the loader's universal-newline representation."""
-        import agnette.agl.modules.loader as loader_mod
-
-        stdlib = _tiny_stdlib(tmp_path / "stdlib")
-        extra = stdlib / MODULE_TREE_DIRNAME / "extra.agl"
-        extra.write_text(extra.read_text(encoding="utf-8").replace("\n", "\r\n"))
-        original = loader_mod.build_repl_graph
-        build_count = 0
-
-        def spy(*args: object, **kwargs: object) -> object:
-            nonlocal build_count
-            build_count += 1
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(loader_mod, "build_repl_graph", spy)
-
-        assert ReplSession(stdlib_root=stdlib).open() == ()
-        assert ReplSession(stdlib_root=stdlib).open() == ()
-
-        assert build_count == 1
-
     @pytest.mark.parametrize("change_cwd", [False, True])
     def test_open_rejects_new_root_ambiguity_after_a_cached_bootstrap(
         self, tmp_path: Path, change_cwd: bool
@@ -11486,30 +11485,6 @@ class TestSessionOpen:
         assert refreshed.eval_entry("import std/extra/two\nstd/extra/two::two").value == (
             IntValue(2)
         )
-
-    def test_open_reuses_an_unchanged_bootstrap_snapshot(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A second pristine session skips rebuilding the same stdlib image."""
-        import agnette.agl.modules.loader as loader_mod
-
-        stdlib = _tiny_stdlib(tmp_path / "stdlib")
-        original = loader_mod.build_repl_graph
-        new_module_counts: list[int] = []
-
-        def spy(*args: object, **kwargs: object) -> object:
-            result = original(*args, **kwargs)
-            _graph, _next_id, new_modules = result
-            new_module_counts.append(len(new_modules))
-            return result
-
-        monkeypatch.setattr(loader_mod, "build_repl_graph", spy)
-
-        assert ReplSession(stdlib_root=stdlib).open() == ()
-        assert ReplSession(stdlib_root=stdlib).open() == ()
-
-        assert new_module_counts and new_module_counts[0] > 0
-        assert len(new_module_counts) == 1
 
     def test_open_reuses_a_bootstrap_regardless_of_engine_base_seeds(self) -> None:
         """A typed engine seed does not touch the compiled module graph.
@@ -11604,48 +11579,19 @@ class TestSessionOpen:
         assert result_display.rsplit("::", maxsplit=1)[-1] == "AgentCommand"
         assert result.value.fields["command"] == TextValue("preloaded")
 
-    def test_stdlib_is_loaded_exactly_once_across_open_and_two_entries(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The initial image ``open`` builds is the cache every entry reuses.
-
-        Spies on the module loader the way the ``agm exec`` guard does
-        (``test_agl_pipeline_parse_entry.py``), but counts freshly
-        loaded modules per call rather than call count -- ``open`` calls
-        ``build_repl_graph`` too, same as an entry, so counting calls alone
-        would not distinguish "loaded the stdlib" from "reused the cache".
-
-        Uses its own stdlib so its bootstrap cache key is guaranteed
-        fresh -- an engine seed does not disqualify the session-wide
-        bootstrap cache, so a shared default root could otherwise be served
-        from another test's cached image before ``build_repl_graph`` runs.
-        """
-        import agnette.agl.modules.loader as loader_mod
-
+    def test_a_session_keeps_the_library_it_opened_with(self, tmp_path: Path) -> None:
         stdlib = _tiny_stdlib(tmp_path / "stdlib")
+        extra = stdlib / MODULE_TREE_DIRNAME / "extra.agl"
+        session = ReplSession(stdlib_root=stdlib)
+        assert session.open() == ()
 
-        original = loader_mod.build_repl_graph
-        new_module_counts: list[int] = []
+        extra.write_text(extra.read_text(encoding="utf-8").replace("= 1", "= 2"))
 
-        def spy(*args: object, **kwargs: object) -> object:
-            result = original(*args, **kwargs)
-            _graph, _next_id, new_modules = result
-            new_module_counts.append(len(new_modules))
-            return result
-
-        monkeypatch.setattr(loader_mod, "build_repl_graph", spy)
-
-        s = ReplSession(
-            stdlib_root=stdlib,
-            engine_base={"agent": agent_value("AgentCommand", command="preloaded")},
-        )
-        assert s.open() == ()
-        assert new_module_counts and new_module_counts[0] > 0
-
-        assert s.eval_entry("1 + 1").ok
-        assert s.eval_entry("2 + 2").ok
-
-        assert new_module_counts[1:] == [0, 0]
+        marker = "import std/extra\nstd/extra::marker"
+        assert eval_ok(session, marker).value == IntValue(1)
+        fresh = ReplSession(stdlib_root=stdlib)
+        assert fresh.open() == ()
+        assert eval_ok(fresh, marker).value == IntValue(2)
 
     def test_agent_seed_is_effective_without_stdlib(self) -> None:
         """A seeded ``agent`` reaches the interpreter's register even

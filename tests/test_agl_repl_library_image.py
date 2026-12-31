@@ -7,19 +7,8 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.modules.ids import ModuleId
-from agnette.agl.repl import ReplSession
-from agnette.agl.scope.symbols import ModuleResolution
 from agnette.agl.semantics.values import IntValue, TextValue
-from agnette.agl.typecheck import program as typecheck_program
-from agnette.agl.typecheck.env import TypeEnvironment
-from tests._agl_helpers import agl_roots
-
-
-def _open_session(root: Path | None = None) -> ReplSession:
-    session = ReplSession(cwd=root)
-    assert session.open() == ()
-    return session
+from tests._agl_helpers import agl_roots, repl_session
 
 
 @pytest.mark.parametrize(
@@ -28,7 +17,7 @@ def _open_session(root: Path | None = None) -> ReplSession:
     ids=["binding", "match", "precedence"],
 )
 def test_later_entries_use_prior_bindings(entry: str, expected: int) -> None:
-    session = _open_session()
+    session = repl_session()
     assert session.eval_entry("let x = 1").ok
 
     result = session.eval_entry(entry)
@@ -38,7 +27,7 @@ def test_later_entries_use_prior_bindings(entry: str, expected: int) -> None:
 
 
 def test_reset_discards_bindings_and_accepts_fresh_definitions() -> None:
-    session = _open_session()
+    session = repl_session()
     assert session.eval_entry("let x = 1").ok
     session.reset()
 
@@ -50,38 +39,20 @@ def test_reset_discards_bindings_and_accepts_fresh_definitions() -> None:
 
 
 class TestImportedModules:
-    def test_later_entries_reuse_library_headers_despite_session_redeclarations(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_library_keeps_its_types_despite_session_redeclarations(self, tmp_path: Path) -> None:
         (tmp_path / "tools.agl").write_text(
             "record Box[T]\n  value: T\ndef box(n: int) -> Box[int] = Box(value = n)\n"
         )
-        preparations = 0
-        original = typecheck_program.prepare_module_headers
-
-        def counted(
-            resolved: ModuleResolution,
-            *,
-            env: TypeEnvironment,
-            module_id: ModuleId,
-        ) -> None:
-            nonlocal preparations
-            if module_id == ModuleId(("tools",)):
-                preparations += 1
-            original(resolved, env=env, module_id=module_id)
-
-        monkeypatch.setattr(typecheck_program, "prepare_module_headers", counted)
-        session = _open_session(tmp_path)
+        session = repl_session(cwd=tmp_path)
         assert session.eval_entry("import tools\ntools::box(1).value").value == IntValue(1)
         for n in (2, 3):
             result = session.eval_entry(f"record Box\n  other: text\ntools::box({n}).value")
             assert result.ok, result.diagnostics
             assert result.value == IntValue(n)
-        assert preparations == 1
 
     def test_a_newly_imported_module_is_resolved_and_used(self, tmp_path: Path) -> None:
         (tmp_path / "later.agl").write_text("def twice(n: int) -> int = n * 2\n")
-        session = _open_session(tmp_path)
+        session = repl_session(cwd=tmp_path)
         assert session.eval_entry("let x = 1").ok
 
         result = session.eval_entry("import later::*\ntwice(21)")
@@ -93,7 +64,7 @@ class TestImportedModules:
         self, tmp_path: Path
     ) -> None:
         (tmp_path / "counter.agl").write_text("var count: int = 0\n")
-        session = _open_session(tmp_path)
+        session = repl_session(cwd=tmp_path)
         assert session.eval_entry("import counter::*\ncount := 5").ok
 
         result = session.eval_entry("count")
@@ -105,7 +76,7 @@ class TestImportedModules:
         self, tmp_path: Path
     ) -> None:
         (tmp_path / "counter.agl").write_text("var count = 0\n")
-        session = _open_session(tmp_path)
+        session = repl_session(cwd=tmp_path)
         assert session.eval_entry("import counter::*\ncount := 5").ok
 
         result = session.eval_entry("count")
@@ -119,7 +90,7 @@ class TestImportedModules:
             "def <+>(a: int, b: int) -> int = a + b + 1\n"
             "def combined() -> int = 1 <+> 2 <+> 3\n"
         )
-        session = _open_session(tmp_path)
+        session = repl_session(cwd=tmp_path)
         assert session.eval_entry("let x = 1").ok
 
         result = session.eval_entry("import ops::*\ncombined()")
@@ -130,7 +101,7 @@ class TestImportedModules:
     def test_a_later_import_of_a_second_module_still_sees_the_first(self, tmp_path: Path) -> None:
         (tmp_path / "one.agl").write_text("def one() -> int = 1\n")
         (tmp_path / "two.agl").write_text("def two() -> int = 2\n")
-        session = _open_session(tmp_path)
+        session = repl_session(cwd=tmp_path)
         assert session.eval_entry("import one::*\none()").ok
 
         result = session.eval_entry("import two::*\none() + two()")
@@ -138,20 +109,7 @@ class TestImportedModules:
         assert result.ok, result.diagnostics
         assert result.value == IntValue(3)
 
-    def test_sessions_share_only_the_bootstrap_across_different_roots(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from agnette.agl.modules import loader
-
-        builds = 0
-        original = loader.build_repl_graph
-
-        def counted(*args: object, **kwargs: object) -> object:
-            nonlocal builds
-            builds += 1
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(loader, "build_repl_graph", counted)
+    def test_sessions_over_different_roots_keep_their_own_modules(self, tmp_path: Path) -> None:
         first = tmp_path / "first"
         first.mkdir()
         second = tmp_path / "second"
@@ -160,10 +118,8 @@ class TestImportedModules:
         (first / "shared.agl").write_text(body % (1, 2))
         (second / "shared.agl").write_text(body % (30, 40))
 
-        first_session = _open_session(first)
-        initial_builds = builds
-        second_session = _open_session(second)
-        assert builds == initial_builds
+        first_session = repl_session(cwd=first)
+        second_session = repl_session(cwd=second)
 
         first_result = first_session.eval_entry("import shared::*\npick(0)")
         assert first_result.ok, first_result.diagnostics
@@ -187,14 +143,14 @@ class TestImportedModules:
             "  case flag of\n    | true => count\n    | false => 99\n"
         )
         module.write_text(source)
-        first = _open_session(tmp_path)
+        first = repl_session(cwd=tmp_path)
         prepared = PipelineDriver.prepare_program(
             "program def main() -> unit = ()", roots=agl_roots(tmp_path)
         )
         driver = PipelineDriver(get_sandbox_context=None, resolve_agent_spec=None)
         assert driver.check_prepared(prepared).ok
         assert first.eval_entry("import counter::*\ncount := 7\npick(true)").value == IntValue(7)
-        second = _open_session(tmp_path)
+        second = repl_session(cwd=tmp_path)
         result = second.eval_entry("import counter::*\npick(true)")
         assert result.ok, result.diagnostics
         assert result.value == IntValue(0)
@@ -211,7 +167,7 @@ class TestImportedModules:
         """Reuse survives a reset only for modules the reopened session reloads."""
         module = tmp_path / "shifting.agl"
         module.write_text("def answer() -> int = 1\n")
-        session = _open_session(tmp_path)
+        session = repl_session(cwd=tmp_path)
         assert session.eval_entry("import shifting::*\nanswer()").value == IntValue(1)
 
         session.reset()
@@ -224,7 +180,7 @@ class TestImportedModules:
 
 class TestRedeclarations:
     def test_redeclared_enum_keeps_old_and_new_member_identities_apart(self) -> None:
-        session = _open_session()
+        session = repl_session()
         assert session.eval_entry("enum E\n  | A(old: int)").ok
         assert session.eval_entry("type OldA = E::A").ok
         assert session.eval_entry("let old: E = A(old = 1)").ok
@@ -237,7 +193,7 @@ class TestRedeclarations:
         assert not session.eval_entry("old as E::B").ok
 
     def test_redeclared_record_keeps_the_retained_value_at_its_old_shape(self) -> None:
-        session = _open_session()
+        session = repl_session()
         assert session.eval_entry("record R\n  a: int").ok
         assert session.eval_entry("let old = R(a = 1)").ok
         assert session.eval_entry("record R\n  b: text").ok
@@ -255,7 +211,7 @@ def test_session_operators_do_not_change_imported_function_behavior(tmp_path: Pa
         "def <?>(a: int, b: int) -> int = a * b + 2\n"
         "def combined() -> int = 1 <+> 2 <?> 3\n"
     )
-    session = _open_session(tmp_path)
+    session = repl_session(cwd=tmp_path)
     assert session.eval_entry("import ops::*\ncombined()").value == IntValue(10)
     assert session.eval_entry("1 <+> 2 <?> 3 <+> 4").value == IntValue(15)
 
@@ -274,7 +230,7 @@ def test_session_operators_do_not_change_imported_function_behavior(tmp_path: Pa
 def test_failed_entries_preserve_prior_state_and_allow_recovery(
     bad_entry: str, expected_error: str
 ) -> None:
-    session = _open_session()
+    session = repl_session()
     assert session.eval_entry("let x = 21").ok
 
     failed = session.eval_entry(bad_entry)

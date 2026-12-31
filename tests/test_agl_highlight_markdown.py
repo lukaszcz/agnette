@@ -144,6 +144,8 @@ def test_relaxed_header_validation_does_not_discard_context(header: str) -> None
         "Use `<!--\ninside the code span\n` as text.",
         "Code `` a ` <!-- ` b `` end.",
         "Escaped \\` tick, then `<!--` in code.",
+        "Escaped backslash \\\\`<!--` before code.",
+        "`<!--` in code on a line ending in a break\\",
         "Write \\<!-- literally.",
     ],
 )
@@ -174,9 +176,10 @@ def test_very_many_backticks_do_not_hide_a_later_context(lines: list[str]) -> No
     assert context not in processed
 
 
-def test_unmatched_inline_code_delimiter_does_not_hide_markdown_comments() -> None:
+@pytest.mark.parametrize("prose", ["Use ` as a literal.", "Use ` as a literal.\n\nWrite `<!--`."])
+def test_unmatched_inline_code_delimiter_does_not_hide_markdown_comments(prose: str) -> None:
     source = (
-        "Use ` as a literal.\n\n"
+        f"{prose}\n\n"
         "<!-- agl-context: record Point -->\n<!-- agl-context:   x: int -->\n"
         "```agl\nlet p: Point = Point(1)\n```"
     )
@@ -189,6 +192,9 @@ def test_unmatched_inline_code_delimiter_does_not_hide_markdown_comments() -> No
     "block",
     [
         "    <div>\n    <!-- literal in an indented code block\n\n",
+        "    <!-- literal opening an indented code block\n\n",
+        '```agl\nlet marker = "<!--"\nlet next = 1\n```\n\n',
+        "<!-- a ` tick --> before `code`.\n\n",
         "<script>\n<!-- literal <div> in raw HTML\n</script>\n\n",
         "<div>\n<section>\n</span>\n<hr>\n<!-- literal in raw HTML\n</div>\n\n",
         "<span>inline HTML <!-- note --></span>\n\n",

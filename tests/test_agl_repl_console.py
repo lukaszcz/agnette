@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -25,11 +26,13 @@ from unittest.mock import patch
 
 import pytest
 from prompt_toolkit.application.current import create_app_session, get_app_session
-from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.completion import CompleteEvent, Completer
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.input import PipeInput, create_pipe_input
-from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.output import ColorDepth, DummyOutput, Output
+from prompt_toolkit.output.vt100 import Vt100_Output
 
 from agnette.agl.repl import ReplSession as _ReplSession
 from agnette.agl.repl.console import (
@@ -38,6 +41,7 @@ from agnette.agl.repl.console import (
     build_prompt_session,
     run_console,
 )
+from agnette.agl.repl.loop import CONTINUATION, PROMPT
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
 from tests._process_helpers import FakeShell
 from tests._timeouts import fail_if_slow
@@ -114,8 +118,10 @@ def drive(
     *,
     session: ReplSession | None = None,
     echo: bool = True,
+    theme: str = "auto",
+    screen: Output | None = None,
 ) -> str:
-    """Feed *keystrokes* to a headless REPL and return everything it printed."""
+    """Feed *keystrokes* to a REPL prompting on *screen* and return everything it printed."""
     repl_session = session if session is not None else ReplSession()
     # Session bootstrapping compiles the standard library, which is setup work
     # rather than a response to the scripted terminal input. Keep the hang
@@ -127,9 +133,10 @@ def drive(
             run_console(
                 repl_session,
                 echo=echo,
+                theme=theme,
                 history_path=None,  # InMemoryHistory — never touch real $HOME
                 input=pipe,
-                output=DummyOutput(),
+                output=screen or DummyOutput(),
             )
     return out.getvalue()
 
@@ -175,6 +182,17 @@ class TestLoop:
         # Ctrl-D with no entry exits cleanly (only the banner is printed).
         output = drive("\x04")
         assert output.strip().startswith("AgL REPL")
+
+    def test_prompts_for_an_entry_and_for_its_continuation(self) -> None:
+        screen = io.StringIO()
+        drive(
+            "case 1 of\r| _ => 7\r\x04",
+            screen=Vt100_Output(screen, lambda: Size(rows=24, columns=80)),
+        )
+
+        shown = screen.getvalue()
+        assert PROMPT in shown
+        assert CONTINUATION in shown
 
     @pytest.mark.parametrize("command", [":quit", ":exit"])
     def test_quit_meta_exits(self, command: str) -> None:
@@ -844,7 +862,7 @@ class TestHistory:
 # ---------------------------------------------------------------------------
 
 
-def _completions(completer: AglCompleter, text: str) -> list[str]:
+def _completions(completer: Completer, text: str) -> list[str]:
     document = Document(text, len(text))
     return [c.text for c in completer.get_completions(document, CompleteEvent())]
 
@@ -878,6 +896,15 @@ class TestCompleter:
         suggestions = _completions(completer, ":q")
         assert ":quit" in suggestions
         assert ":help" not in suggestions
+
+    def test_the_prompt_completes_names_of_its_session(self) -> None:
+        session = ReplSession()
+        assert session.eval_entry("let zebra = 1").ok
+        with create_pipe_input() as pipe:
+            prompt = build_prompt_session(session, input=pipe, output=DummyOutput())
+
+        assert prompt.completer is not None
+        assert _completions(prompt.completer, "zeb") == ["zebra"]
 
     def test_no_completion_for_unknown_word(self) -> None:
         completer = AglCompleter(ReplSession())
@@ -1038,6 +1065,15 @@ class TestMetaThroughLoop:
 # ---------------------------------------------------------------------------
 
 
+def _prompt_colors(keystrokes: str, theme: str) -> set[str]:
+    """Return the text attributes a terminal is sent while prompting for *keystrokes*."""
+    screen = io.StringIO()
+    size = Size(rows=24, columns=80)
+    output = Vt100_Output(screen, lambda: size, default_color_depth=ColorDepth.TRUE_COLOR)
+    drive(keystrokes, theme=theme, screen=output)
+    return set(re.findall(r"\x1b\[[\d;]*m", screen.getvalue()))
+
+
 class TestThemeThroughLoop:
     def _drive_with_save_tracking(
         self, keystrokes: str
@@ -1079,18 +1115,9 @@ class TestThemeThroughLoop:
         _, saved = self._drive_with_save_tracking(":set echo off\r:set echo-unit on\r\x04")
         assert saved == [("echo", False), ("echo-unit", True)]
 
-    def test_build_prompt_session_dark_theme(self) -> None:
-        from agnette.agl.repl.themes import DARK_THEME
+    def test_the_prompt_takes_the_colors_of_the_current_theme(self) -> None:
+        dark, light = (_prompt_colors("1 + 1\r", theme) for theme in ("dark", "light"))
+        only_light = light - dark
+        assert only_light
 
-        with create_pipe_input() as pipe:
-            ps = build_prompt_session(ReplSession(), theme="dark", input=pipe, output=DummyOutput())
-        assert ps.style is DARK_THEME
-
-    def test_build_prompt_session_light_theme(self) -> None:
-        from agnette.agl.repl.themes import LIGHT_THEME
-
-        with create_pipe_input() as pipe:
-            ps = build_prompt_session(
-                ReplSession(), theme="light", input=pipe, output=DummyOutput()
-            )
-        assert ps.style is LIGHT_THEME
+        assert only_light <= _prompt_colors(":theme light\r1 + 1\r", "dark")
