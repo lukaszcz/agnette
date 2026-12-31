@@ -1,0 +1,9 @@
+enum Color
+  | Red
+  | Blue
+
+type Second[A, B] = B
+
+program def main() -> unit =
+  print(show(Second[int, Color]::Blue))
+  print(show(Second[int]::Red))

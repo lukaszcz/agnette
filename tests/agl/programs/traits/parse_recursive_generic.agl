@@ -1,0 +1,29 @@
+# Generic code parses a type that contains itself, by its givens.
+record Tree[T]
+  value: T
+  children: array[Tree[T]]
+
+record Meters
+  value: decimal
+
+instance Parse[Meters]
+  def parse(source, origin) = Meters(parse::[decimal](source))
+
+def read-tree[T]{Parse[T], Decodable[T]}(source: text) -> Tree[T] = parse::[Tree[T]](source)
+
+def total[T](tree: Tree[T], size: T -> decimal) -> decimal =
+  var sum = size(tree.value)
+  for child in tree.children do
+    sum := sum + total(child, size)
+  done
+  sum
+
+program def main() -> unit =
+  let counts = read-tree::[int](
+    """{"value": 1, "children": [{"value": 2, "children": []}, {"value": 3, "children": []}]}"""
+  )
+  print(total(counts, fn(n) => n))
+  let lengths = read-tree::[Meters](
+    """{"value": "1.5", "children": [{"value": "2", "children": []}]}"""
+  )
+  print(total(lengths, fn(length) => length.value))

@@ -129,6 +129,7 @@ from tests.agl.ir_harness import (
     call_operand,
     compile_checked_module,
     evaluate_ir,
+    evaluate_ir_output,
     ir_nodes,
     lower_compiled_module,
     lower_ir,
@@ -426,6 +427,19 @@ def test_lambda_captures_the_receiver_of_an_enclosing_field_assignment() -> None
     )
 
     assert evaluate_ir(source)["result"] == IntValue(2)
+
+
+def test_lambda_captures_the_index_of_an_enclosing_element_assignment() -> None:
+    source = (
+        "def bump(values: array[int], at: int) -> array[int] =\n"
+        "  let write = fn() -> unit => if true => values[at] := 9 else => ()\n"
+        "  write()\n"
+        "  values\n"
+        "let result = bump([1, 2, 3], 1)\n"
+        "print(result)"
+    )
+
+    assert evaluate_ir_output(source) == "[1, 9, 3]\n"
 
 
 def test_constructor_descriptor_carries_lowered_field_defaults() -> None:
@@ -966,7 +980,6 @@ class TestBindingLowering:
         assert len(prog.symbols) == 0
 
     def test_wildcard_binders_evaluate_effects_without_public_bindings(self) -> None:
-        from tests.agl.ir_harness import evaluate_ir_output
 
         output = evaluate_ir_output('let _ = print "first"\nvar _ = print "second"\n()')
 
