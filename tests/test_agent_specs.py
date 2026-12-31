@@ -22,7 +22,7 @@ from agnette.config.general import CommandSetting, RunConfig
 from agnette.sandbox.prepare import SandboxContext, SandboxRun
 from agnette.sandbox.request import PreparedSandboxCommand, SandboxSpec
 from tests._agl_helpers import agent_value
-from tests._sandbox_helpers import settings_path_of
+from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON, settings_path_of
 
 
 def _sandbox_context(
@@ -33,7 +33,7 @@ def _sandbox_context(
     cwd = tmp_path / "work"
     (home / ".agm" / "sandbox").mkdir(parents=True, exist_ok=True)
     cwd.mkdir(parents=True, exist_ok=True)
-    (home / ".agm" / "sandbox" / "default.json").write_text("{}", encoding="utf-8")
+    (home / ".agm" / "sandbox" / "default.json").write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
     run_config = RunConfig(
         alias=CommandSetting(default=None, overrides={}),
         memory=CommandSetting(default=memory, overrides={}),

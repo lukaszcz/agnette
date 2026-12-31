@@ -169,6 +169,7 @@ from agnette.core.origin import HostValue, ValueOrigin
 from agnette.host_params.projection import decode_engine_config_value
 from agnette.sandbox.prepare import SandboxContext, lazy_sandbox_context
 from tests._config_helpers import MEMORY_DIR
+from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON
 
 if TYPE_CHECKING:
     import pytest
@@ -856,15 +857,15 @@ def write_sandbox_home(
 
     Writes ``[home]/.agm/sandbox/default.json`` so sandbox preparation
     succeeds, *run_toml* as ``[home]/.agm/config.toml`` when given, and an
-    empty-object settings file named after each entry in
+    minimal settings file named after each entry in
     *extra_settings_files* (e.g. ``"not-claude"`` for a profile-name probe
     that must never be reached).
     """
     sandbox_dir = home / ".agm" / "sandbox"
     sandbox_dir.mkdir(parents=True, exist_ok=True)
-    (sandbox_dir / "default.json").write_text("{}", encoding="utf-8")
+    (sandbox_dir / "default.json").write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
     for name in extra_settings_files:
-        (sandbox_dir / f"{name}.json").write_text("{}", encoding="utf-8")
+        (sandbox_dir / f"{name}.json").write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
     if run_toml:
         (home / ".agm" / "config.toml").write_text(run_toml, encoding="utf-8")
 

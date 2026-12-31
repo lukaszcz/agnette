@@ -190,6 +190,8 @@ def run(args: RunArgs) -> None:
         prepared = prepare(request, run_config=run_config)
     except (SandboxUnavailableError, SandboxSettingsError) as error:
         _fail_sandbox_error(error)
+    for warning in prepared.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
 
     try:
         exit_code = shell_exit_status(

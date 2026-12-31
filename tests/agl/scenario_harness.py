@@ -71,6 +71,7 @@ from tests._http_helpers import FakeHttp, fake_session
 from tests._jev_helpers import install_jev_transport, jev_roots
 from tests._package_helpers import package_info
 from tests._process_helpers import FakeShell
+from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON
 from tests._timeouts import DEADLOCK_TIMEOUT
 
 AGL_DIR = Path(__file__).parent
@@ -1310,7 +1311,7 @@ def _apply_sandbox_home(
     )
     proj_dir = tmp_path / "proj" if spec.get("proj_dir") else None
     explicit_settings = home / "explicit-settings.json"
-    explicit_settings.write_text("{}", encoding="utf-8")
+    explicit_settings.write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
     process_environment = dict(scenario.get("process_environment") or {})
     if spec.get("unavailable"):
         process_environment.setdefault("PATH", str(tmp_path / "no-sandbox-binaries"))

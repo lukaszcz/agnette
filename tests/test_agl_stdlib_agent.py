@@ -11,6 +11,7 @@ from agnette.agl import PipelineDriver
 from agnette.config.general import load_run_config
 from agnette.sandbox.prepare import SandboxContext
 from tests._agl_helpers import agl_roots, write_sandbox_home, write_transparent_sandbox_shims
+from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON
 
 
 @pytest.mark.parametrize(
@@ -212,7 +213,7 @@ def test_sandboxed_chat_prepares_a_controlling_terminal_and_cleans_up(
     write_transparent_sandbox_shims(binary_dir, log_dir=tmp_path / "sandbox-log")
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".sandbox").mkdir()
-    (tmp_path / ".sandbox" / f"{command}.json").write_text("{}")
+    (tmp_path / ".sandbox" / f"{command}.json").write_text(MINIMAL_SETTINGS_JSON)
     settings: list[Path] = []
 
     def foreground(argv: list[str], *, env: dict[str, str] | None = None, **options: object) -> int:

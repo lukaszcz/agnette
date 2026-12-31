@@ -16,7 +16,7 @@ from unittest.mock import patch
 from agnette.config.general import CommandSetting, RunConfig
 from agnette.sandbox.prepare import prepare
 from agnette.sandbox.request import SandboxRequest, SandboxSpec
-from tests._sandbox_helpers import settings_path_of
+from tests._sandbox_helpers import complete_settings, settings_path_of
 
 
 def _run_config() -> RunConfig:
@@ -43,7 +43,7 @@ def test_prepare_merges_patches_and_cleans_tracked_artifacts(tmp_path: Path) -> 
     local_sandbox.mkdir(parents=True)
 
     (home_sandbox / "echo.json").write_text(
-        json.dumps({"filesystem": {"allowWrite": ["/home-write"]}})
+        json.dumps(complete_settings({"filesystem": {"allowWrite": ["/home-write"]}}))
     )
     (local_sandbox / "echo.json").write_text(
         json.dumps({"network": {"allowedDomains": ["example.com"]}})

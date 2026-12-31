@@ -81,8 +81,16 @@ alias = "claude --dangerously-skip-permissions"
 
 ## Sandbox settings
 
-A settings file is a JSON object with `network` and `filesystem` policies; any other content,
-`null` included, is an error. Settings are resolved as follows:
+A settings file is a JSON object of
+[`srt`](https://github.com/anthropic-experimental/sandbox-runtime) settings, chiefly the `network`
+and `filesystem` policies. It is checked before the command runs:
+
+- Any other content, or a bad value of a known key (`null` included), is an error.
+- The merged settings must have `network.allowedDomains`, `network.deniedDomains`,
+  `filesystem.denyRead`, `filesystem.allowWrite` and `filesystem.denyWrite`, each possibly `[]`.
+- An unknown key is passed on to `srt` with a warning.
+
+Settings are resolved as follows:
 
 - Per settings directory: prefer `<command>.json`, else the aliased command's settings
   file, else `default.json`. Finding none in any directory is an error.
@@ -96,8 +104,7 @@ A settings file is a JSON object with `network` and `filesystem` policies; any o
 - Later `network.deniedDomains` entries remove matching earlier `network.allowedDomains`
   entries; later `filesystem.denyRead` and `filesystem.denyWrite` entries remove matching
   earlier `filesystem.allowRead` and `filesystem.allowWrite` entries.
-- Any other top-level key, such as `enabled` or `ignoreViolations`, replaces the earlier value
-  unless it is `null`.
+- Any other top-level key, such as `allowPty` or `ignoreViolations`, replaces the earlier value.
 
 ## AgL calls
 

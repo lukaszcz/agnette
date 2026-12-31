@@ -267,45 +267,47 @@ exit "${_status:-0}"
 
 class _SrtNetworkSettings(TypedDict):
     allowedDomains: list[str]
+    deniedDomains: list[str]
 
 
 class _SrtFilesystemSettings(TypedDict):
+    denyRead: list[str]
     allowWrite: list[str]
+    denyWrite: list[str]
 
 
 class _SrtSettings(TypedDict, total=False):
     network: _SrtNetworkSettings
     filesystem: _SrtFilesystemSettings
-    ignoreViolations: dict[str, bool]
-    enabled: bool
+    ignoreViolations: dict[str, list[str]]
+    allowPty: bool
     enableWeakerNestedSandbox: bool
 
 
 def _network_settings(*allowed_domains: str) -> _SrtNetworkSettings:
-    return {"allowedDomains": list(allowed_domains)}
+    return {"allowedDomains": list(allowed_domains), "deniedDomains": []}
 
 
 def _filesystem_settings(*allow_write: str) -> _SrtFilesystemSettings:
-    return {"allowWrite": list(allow_write)}
+    return {"denyRead": [], "allowWrite": list(allow_write), "denyWrite": []}
 
 
 def _settings(
     *,
     network: _SrtNetworkSettings | None = None,
     filesystem: _SrtFilesystemSettings | None = None,
-    ignore_violations: dict[str, bool] | None = None,
-    enabled: bool | None = None,
+    ignore_violations: dict[str, list[str]] | None = None,
+    allow_pty: bool | None = None,
     enable_weaker_nested_sandbox: bool | None = None,
 ) -> _SrtSettings:
-    settings: _SrtSettings = {}
-    if network is not None:
-        settings["network"] = network
-    if filesystem is not None:
-        settings["filesystem"] = filesystem
+    settings: _SrtSettings = {
+        "network": network or _network_settings(),
+        "filesystem": filesystem or _filesystem_settings(),
+    }
     if ignore_violations is not None:
         settings["ignoreViolations"] = ignore_violations
-    if enabled is not None:
-        settings["enabled"] = enabled
+    if allow_pty is not None:
+        settings["allowPty"] = allow_pty
     if enable_weaker_nested_sandbox is not None:
         settings["enableWeakerNestedSandbox"] = enable_weaker_nested_sandbox
     return settings
@@ -4192,7 +4194,7 @@ class TestSandbox:
         home = Path(env["HOME"])
         sandbox_dir = home / ".agm" / "sandbox"
         sandbox_dir.mkdir(parents=True)
-        settings = {"network": {"allowedDomains": ["example.com"]}}
+        settings = _settings(network=_network_settings("example.com"))
         (sandbox_dir / "echo.json").write_text(json.dumps(settings))
 
         work = tmp_path / "work"
@@ -4331,7 +4333,7 @@ class TestSandbox:
         (home_sandbox / "echo.json").write_text(
             json.dumps(
                 _settings(
-                    ignore_violations={"ruleA": True},
+                    ignore_violations={"ruleA": ["/a"]},
                     network=_network_settings(),
                 )
             )
@@ -4342,18 +4344,18 @@ class TestSandbox:
         local_sandbox = work / ".sandbox"
         local_sandbox.mkdir()
         (local_sandbox / "echo.json").write_text(
-            json.dumps(_settings(ignore_violations={"ruleB": True}))
+            json.dumps(_settings(ignore_violations={"ruleB": ["/b"]}))
         )
 
         result = run_agm(["run", "echo", "hi"], env=env, cwd=str(work))
         merged = _srt_settings(result)
         # Local ignoreViolations replaces (not merges with) home.
-        assert merged["ignoreViolations"] == {"ruleB": True}
+        assert merged["ignoreViolations"] == {"ruleB": ["/b"]}
 
-    def test_merge_overrides_enabled_and_weaker_sandbox(
+    def test_merge_overrides_allow_pty_and_weaker_sandbox(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
-        """enabled and enableWeakerNestedSandbox can be overridden by local."""
+        """allowPty and enableWeakerNestedSandbox can be overridden by local."""
         self._make_fake_srt(tmp_path / "bin", env)
 
         home = Path(env["HOME"])
@@ -4362,7 +4364,7 @@ class TestSandbox:
         (home_sandbox / "echo.json").write_text(
             json.dumps(
                 _settings(
-                    enabled=True,
+                    allow_pty=True,
                     enable_weaker_nested_sandbox=False,
                     network=_network_settings(),
                 )
@@ -4376,7 +4378,7 @@ class TestSandbox:
         (local_sandbox / "echo.json").write_text(
             json.dumps(
                 _settings(
-                    enabled=False,
+                    allow_pty=False,
                     enable_weaker_nested_sandbox=True,
                 )
             )
@@ -4384,7 +4386,7 @@ class TestSandbox:
 
         result = run_agm(["run", "echo", "hi"], env=env, cwd=str(work))
         merged = _srt_settings(result)
-        assert merged["enabled"] is False
+        assert merged["allowPty"] is False
         assert merged["enableWeakerNestedSandbox"] is True
 
     def test_explicit_settings_file(self, tmp_path: Path, env: dict[str, str]) -> None:
@@ -4508,7 +4510,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "npm.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "npm.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(
             ["run", "--no-pty", "npm", "test", "--coverage"],
@@ -4536,7 +4538,7 @@ class TestSandbox:
             (home_config / "config.toml").write_text('[run.coding]\nalias = "codex --yolo"\n')
             command = "coding"
         settings = tmp_path / "settings.json"
-        settings.write_text(json.dumps(_settings(enabled=True)))
+        settings.write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(
             ["run", "--no-pty", "-f", str(settings), command, "resume", "session-id"],
@@ -4559,7 +4561,7 @@ class TestSandbox:
         srt.chmod(0o755)
         env["PATH"] = f"{bin_dir}:{env['PATH']}"
         settings = tmp_path / "settings.json"
-        settings.write_text(json.dumps(_settings(enabled=True)))
+        settings.write_text(json.dumps(_settings(allow_pty=True)))
         script = tmp_path / "args.py"
         script.write_text(
             "#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n"
@@ -4597,7 +4599,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(["run", "--pty", "--memory", "2G", "echo", "hi"], env=env, cwd=str(work))
         assert result.returncode == 0
@@ -4633,7 +4635,7 @@ class TestSandbox:
         work = tmp_path / "work"
         work.mkdir()
         (work / ".sandbox").mkdir()
-        (work / ".sandbox" / "printf.json").write_text(json.dumps(_settings(enabled=True)))
+        (work / ".sandbox" / "printf.json").write_text(json.dumps(_settings(allow_pty=True)))
         env["PROJ_DIR"] = str(proj_dir)
 
         result = run_agm(["run", "--dry-run", "echo", "hi"], env=env, cwd=str(work))
@@ -4701,7 +4703,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(["run", "echo", "hi"], env=env, cwd=str(work))
         assert result.returncode == 0
@@ -4728,7 +4730,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(["run", "echo", "hi"], env=env, cwd=str(work))
         assert result.returncode == 0
@@ -4751,7 +4753,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(["run", "echo", "hi"], env=env, cwd=str(work))
         assert result.returncode == 0
@@ -4779,7 +4781,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(["run", "--no-memory-limit", "echo", "hi"], env=env, cwd=str(work))
         assert result.returncode == 0
@@ -4807,7 +4809,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(
             ["run", "--no-memory-limit", "--no-swap-limit", "echo", "hi"],
@@ -4828,7 +4830,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(["run", "--no-swap-limit", "echo", "hi"], env=env, cwd=str(work))
         assert result.returncode == 0
@@ -4850,7 +4852,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(["run", "--swap", "unlimited", "echo", "hi"], env=env, cwd=str(work))
         assert result.returncode == 0
@@ -4870,7 +4872,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(
             ["run", "--", "echo", "hello"],
@@ -4910,7 +4912,7 @@ class TestSandbox:
         work.mkdir()
         sandbox_dir = work / ".sandbox"
         sandbox_dir.mkdir()
-        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(enabled=True)))
+        (sandbox_dir / "echo.json").write_text(json.dumps(_settings(allow_pty=True)))
 
         result = run_agm(
             ["run", "/bin/echo", "hello"],

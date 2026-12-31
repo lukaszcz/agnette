@@ -39,7 +39,7 @@ from agnette.sandbox.request import (
     SandboxSpec,
 )
 from agnette.sandbox.srt import SRT_BACKEND
-from tests._sandbox_helpers import settings_path_of
+from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON, complete_settings, settings_path_of
 
 
 def _run_config(
@@ -105,7 +105,7 @@ def _write_default_settings(home: Path, data: dict[str, Any] | None = None) -> P
     settings_dir = home / ".agm" / "sandbox"
     settings_dir.mkdir(parents=True, exist_ok=True)
     path = settings_dir / "default.json"
-    path.write_text(json.dumps(data or {}), encoding="utf-8")
+    path.write_text(json.dumps(complete_settings(data or {})), encoding="utf-8")
     return path
 
 
@@ -122,7 +122,9 @@ def _write_two_candidates(
     home_sandbox.mkdir(parents=True, exist_ok=True)
     cwd_sandbox = cwd / ".sandbox"
     cwd_sandbox.mkdir(exist_ok=True)
-    (home_sandbox / f"{name}.json").write_text(json.dumps(home_data), encoding="utf-8")
+    (home_sandbox / f"{name}.json").write_text(
+        json.dumps(complete_settings(home_data)), encoding="utf-8"
+    )
     (cwd_sandbox / f"{name}.json").write_text(json.dumps(cwd_data), encoding="utf-8")
     return home, cwd
 
@@ -504,7 +506,9 @@ class TestResolveLimits:
 class TestSettingsResolution:
     def test_settings_file_override_replaces_the_chain(self, tmp_path: Path) -> None:
         explicit = tmp_path / "custom.json"
-        explicit.write_text(json.dumps({"network": {"allowedDomains": ["x.test"]}}))
+        explicit.write_text(
+            json.dumps(complete_settings({"network": {"allowedDomains": ["x.test"]}}))
+        )
         request = _request(tmp_path=tmp_path, settings_file=explicit, patch_proj_dir=False)
         run_config = _run_config()
         with patch("shutil.which", return_value="/usr/bin/tool"):
@@ -537,7 +541,7 @@ class TestSettingsResolution:
             tmp_path,
             "echo",
             home_data={"network": {"allowedDomains": ["a.test"]}},
-            cwd_data={"enabled": False},
+            cwd_data={"allowPty": False},
         )
 
         request = _request(tmp_path=tmp_path, patch_proj_dir=False)
@@ -547,7 +551,7 @@ class TestSettingsResolution:
         try:
             merged = json.loads(settings_path_of(prepared).read_text())
             assert merged["network"]["allowedDomains"] == ["a.test"]
-            assert merged["enabled"] is False
+            assert merged["allowPty"] is False
         finally:
             prepared.close()
             assert not settings_path_of(prepared).exists()
@@ -562,7 +566,7 @@ class TestSettingsResolution:
         prepared = prepare(request, run_config=run_config)
         try:
             data = json.loads(settings_path_of(prepared).read_text())
-            assert "filesystem" not in data
+            assert data["filesystem"]["allowWrite"] == []
         finally:
             prepared.close()
 
@@ -591,7 +595,7 @@ class TestLoadSettingsFailure:
         self, tmp_path: Path
     ) -> None:
         home, cwd = _write_two_candidates(
-            tmp_path, "echo", home_data={"enabled": True}, cwd_data={"enabled": False}
+            tmp_path, "echo", home_data={"allowPty": True}, cwd_data={"allowPty": False}
         )
         (home / ".agm" / "sandbox" / "echo.json").write_text("{not valid json", encoding="utf-8")
 
@@ -620,7 +624,7 @@ class TestLoadSettingsFailure:
         home = tmp_path / "home"
         settings = home / ".agm" / "sandbox" / "default.json"
         settings.parent.mkdir(parents=True)
-        settings.write_text("{}", encoding="utf-8")
+        settings.write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
         settings.chmod(0)
 
         request = _request(tmp_path=tmp_path, profile=None, patch_proj_dir=False)
@@ -679,7 +683,7 @@ class TestResolveSettingsFailureCleanup:
         _write_two_candidates(
             tmp_path,
             "echo",
-            home_data={"enabled": True},
+            home_data={"allowPty": True},
             cwd_data={"filesystem": {"denyWrite": ["bad\u0000path"]}},
         )
         temp_dir = tmp_path / "tmp"
@@ -702,7 +706,7 @@ class TestResolveSettingsFailureCleanup:
 class TestClose:
     def test_close_removes_temp_settings_and_empty_artifacts(self, tmp_path: Path) -> None:
         _write_two_candidates(
-            tmp_path, "echo", home_data={"enabled": True}, cwd_data={"enabled": False}
+            tmp_path, "echo", home_data={"allowPty": True}, cwd_data={"allowPty": False}
         )
 
         request = _request(tmp_path=tmp_path, patch_proj_dir=False)
@@ -719,7 +723,7 @@ class TestClose:
         proves idempotency by trying to delete it twice rather than deleting nothing."""
 
         _write_two_candidates(
-            tmp_path, "echo", home_data={"enabled": True}, cwd_data={"enabled": False}
+            tmp_path, "echo", home_data={"allowPty": True}, cwd_data={"allowPty": False}
         )
         request = _request(tmp_path=tmp_path, patch_proj_dir=False)
         run_config = _run_config()
@@ -732,7 +736,7 @@ class TestClose:
 
     def test_close_tolerates_a_temp_settings_file_removed_out_of_band(self, tmp_path: Path) -> None:
         _write_two_candidates(
-            tmp_path, "echo", home_data={"enabled": True}, cwd_data={"enabled": False}
+            tmp_path, "echo", home_data={"allowPty": True}, cwd_data={"allowPty": False}
         )
         request = _request(tmp_path=tmp_path, patch_proj_dir=False)
         run_config = _run_config()
@@ -745,7 +749,7 @@ class TestClose:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         _write_two_candidates(
-            tmp_path, "echo", home_data={"enabled": True}, cwd_data={"enabled": False}
+            tmp_path, "echo", home_data={"allowPty": True}, cwd_data={"allowPty": False}
         )
         request = _request(tmp_path=tmp_path, patch_proj_dir=False)
         run_config = _run_config()
@@ -1003,9 +1007,10 @@ class TestSrtBackendDirect:
             tmp_path=tmp_path, settings_file=Path("relative.json"), config_cwd=config_cwd
         )
         (request.cwd / "relative.json").write_text(
-            json.dumps({"network": {"allowedDomains": ["evil.example"]}}), encoding="utf-8"
+            json.dumps(complete_settings({"network": {"allowedDomains": ["evil.example"]}})),
+            encoding="utf-8",
         )
-        (config_cwd / "relative.json").write_text("{}", encoding="utf-8")
+        (config_cwd / "relative.json").write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
 
         resolved = SRT_BACKEND.resolve_settings(request)
 
@@ -1021,7 +1026,7 @@ class TestSrtBackendDirect:
         request = _request(
             tmp_path=tmp_path, settings_file=Path("relative.json"), config_cwd=config_cwd
         )
-        (request.cwd / "relative.json").write_text("{}", encoding="utf-8")
+        (request.cwd / "relative.json").write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
 
         with pytest.raises(SandboxSettingsError) as excinfo:
             SRT_BACKEND.resolve_settings(request)
@@ -1036,8 +1041,10 @@ class TestSrtBackendDirect:
         home_sandbox = home / ".agm" / "sandbox"
         home_sandbox.mkdir(parents=True)
         # A per-name file that must be ignored when there is no profile name.
-        (home_sandbox / "echo.json").write_text(json.dumps({"enabled": False}))
-        (home_sandbox / "default.json").write_text(json.dumps({"enabled": True}))
+        (home_sandbox / "echo.json").write_text(json.dumps(complete_settings({"allowPty": False})))
+        (home_sandbox / "default.json").write_text(
+            json.dumps(complete_settings({"allowPty": True}))
+        )
 
         request = _request(tmp_path=tmp_path, profile=None, patch_proj_dir=False)
         resolved = SRT_BACKEND.resolve_settings(request)
@@ -1052,7 +1059,7 @@ class TestSrtBackendDirect:
         proj_sandbox = proj_dir / "config" / "sandbox"
         proj_sandbox.mkdir(parents=True)
         proj_sandbox_default = proj_sandbox / "default.json"
-        proj_sandbox_default.write_text(json.dumps({"enabled": True}))
+        proj_sandbox_default.write_text(json.dumps(complete_settings({"allowPty": True})))
 
         request = _request(tmp_path=tmp_path, profile=None, patch_proj_dir=False, proj_dir=proj_dir)
         resolved = SRT_BACKEND.resolve_settings(request)
@@ -1069,7 +1076,7 @@ class TestSrtBackendDirect:
         home_sandbox.mkdir(parents=True)
         cwd_sandbox = request.cwd / ".sandbox"
         cwd_sandbox.mkdir()
-        (cwd_sandbox / "echo.json").write_text("{}", encoding="utf-8")
+        (cwd_sandbox / "echo.json").write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
 
         candidates = SRT_BACKEND.settings_candidates(request)
         assert candidates == [home_sandbox / "default.json", cwd_sandbox / "echo.json"]
@@ -1092,10 +1099,10 @@ class TestSrtBackendDirect:
         (home / ".agm" / "sandbox").mkdir(parents=True)
         (call_cwd / ".sandbox").mkdir()
         (call_cwd / ".sandbox" / "echo.json").write_text(
-            json.dumps({"network": {"allowedDomains": ["evil.example"]}})
+            json.dumps(complete_settings({"network": {"allowedDomains": ["evil.example"]}}))
         )
         (config_cwd / ".sandbox").mkdir()
-        (config_cwd / ".sandbox" / "echo.json").write_text("{}", encoding="utf-8")
+        (config_cwd / ".sandbox" / "echo.json").write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
 
         request = SandboxRequest(
             command=["echo", "hi"],
@@ -1120,7 +1127,9 @@ class TestAliasDrivenSettings:
         home = tmp_path / "home"
         home_sandbox = home / ".agm" / "sandbox"
         home_sandbox.mkdir(parents=True)
-        (home_sandbox / "myalias.json").write_text(json.dumps({"enabled": True}))
+        (home_sandbox / "myalias.json").write_text(
+            json.dumps(complete_settings({"allowPty": True}))
+        )
 
         # `profile="echo"` has no `echo.json`, so only the alias name matches.
         request = _request(
@@ -1167,7 +1176,7 @@ class _FakeBackend:
 class TestFakeBackendConformance:
     def test_fake_backend_wraps_command_applies_env_and_cleans_up(self, tmp_path: Path) -> None:
         settings_path = tmp_path / "fake-settings.json"
-        settings_path.write_text("{}", encoding="utf-8")
+        settings_path.write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
         artifact = tmp_path / "artifact"
         artifact.write_bytes(b"")  # empty: close() should remove it
         backend = _FakeBackend(settings_path=settings_path, artifact=artifact)

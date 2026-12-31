@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from agnette.config.sandbox.schema import check_settings, missing_settings
 from agnette.config.sandbox.srt import (
     JsonDict,
     load_settings,
@@ -20,6 +21,7 @@ from agnette.core.fs import is_file, os_error_reason, os_error_text
 from agnette.core.path import display_path
 from agnette.sandbox.backend import ResolvedSettings, SandboxSettingsError, SandboxUnavailableError
 from agnette.sandbox.request import DRY_RUN_SETTINGS_PLACEHOLDER, SandboxRequest, cleanup_artifacts
+from agnette.util.text import quoted
 
 
 def _write_json_temp(data: JsonDict, temp_files: list[Path]) -> Path:
@@ -30,11 +32,17 @@ def _write_json_temp(data: JsonDict, temp_files: list[Path]) -> Path:
     return path
 
 
-def _load_settings_or_raise(path: Path, *, cwd: Path) -> JsonDict:
-    """`load_settings`, wrapped so a malformed or unreadable file raises SandboxSettingsError."""
+def _load_settings_or_raise(path: Path, *, cwd: Path, warnings: list[str]) -> JsonDict:
+    """Return the checked settings in *path*, extending *warnings*.
 
+    A malformed, unreadable or invalid file raises SandboxSettingsError.
+    """
+
+    shown = display_path(path, cwd=cwd)
     try:
-        return load_settings(path)
+        settings = load_settings(path)
+        warnings.extend(f"sandbox settings {shown}: {item}" for item in check_settings(settings))
+        return settings
     except (OSError, ValueError) as error:
         if isinstance(error, OSError):
             reason = os_error_reason(error)
@@ -44,9 +52,7 @@ def _load_settings_or_raise(path: Path, *, cwd: Path) -> JsonDict:
             reason = f"invalid JSON: {error}"
         else:
             reason = str(error)
-        raise SandboxSettingsError(
-            f"failed to load sandbox settings {display_path(path, cwd=cwd)}: {reason}"
-        ) from error
+        raise SandboxSettingsError(f"failed to load sandbox settings {shown}: {reason}") from error
 
 
 class SrtBackend:
@@ -73,8 +79,12 @@ class SrtBackend:
     def resolve_settings(self, request: SandboxRequest) -> ResolvedSettings:
         spec = request.spec
         temp_files: list[Path] = []
+        warnings: list[str] = []
+
+        def load(path: Path) -> JsonDict:
+            return _load_settings_or_raise(path, cwd=request.config_cwd, warnings=warnings)
+
         try:
-            data: JsonDict | None = None
             write_settings = False
             if spec.settings_file is not None:
                 selected = spec.settings_file
@@ -85,6 +95,7 @@ class SrtBackend:
                         "sandbox settings file not found: "
                         + display_path(selected, cwd=request.config_cwd)
                     )
+                found = [selected]
             else:
                 candidates = self.settings_candidates(request)
                 found = [path for path in candidates if is_file(path)]
@@ -97,23 +108,19 @@ class SrtBackend:
                     )
                 selected = found[0]
                 if len(found) > 1:
-                    settings_data = [
-                        _load_settings_or_raise(path, cwd=request.config_cwd) for path in found
-                    ]
-                    data = merge_settings_chain(settings_data)
                     write_settings = True
-
+            data = merge_settings_chain([load(path) for path in found])
             if spec.patch and request.proj_dir is not None:
-                selected_data = (
-                    data
-                    if data is not None
-                    else _load_settings_or_raise(selected, cwd=request.config_cwd)
-                )
-                data = patch_for_proj_dir(selected_data, request.proj_dir)
+                data = patch_for_proj_dir(data, request.proj_dir)
                 write_settings = True
-
-            if data is None:
-                data = _load_settings_or_raise(selected, cwd=request.config_cwd)
+            if missing := missing_settings(data):
+                files = ", ".join(display_path(path, cwd=request.config_cwd) for path in found)
+                raise SandboxSettingsError(
+                    f"incomplete sandbox settings in {files}: missing "
+                    f"{', '.join(map(quoted, missing))}; give an empty list as []"
+                    # A misspelled key is both unknown and missing.
+                    + "".join(f"; {warning}" for warning in warnings)
+                )
             if write_settings:
                 selected = _write_json_temp(data, temp_files)
 
@@ -137,6 +144,7 @@ class SrtBackend:
             path=selected,
             temp_files=tuple(temp_files),
             tracked_artifacts=tuple(tracked_artifacts),
+            warnings=tuple(warnings),
         )
 
     def wrap(self, request: SandboxRequest, resolved: ResolvedSettings) -> list[str]:

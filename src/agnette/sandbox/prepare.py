@@ -15,7 +15,7 @@ import re
 import shutil
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -70,6 +70,7 @@ class SandboxContext:
     proj_dir: Path | None
     cwd: Path
     run_config: RunConfig | str
+    _warned: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
 
     def prepare(
         self,
@@ -91,6 +92,7 @@ class SandboxContext:
         regardless of *cwd*, so a per-call working directory can never supply
         the settings that confine the command running in it. ``None`` is the process working
         directory; if it has been removed, raises :class:`SandboxUnavailableError`.
+        Prints each warning of a preparation to stderr, once per context.
         """
         if cwd is None:
             try:
@@ -109,7 +111,12 @@ class SandboxContext:
         )
         if isinstance(self.run_config, str):
             raise SandboxSettingsError(self.run_config)
-        return prepare(request, run_config=self.run_config)
+        prepared = prepare(request, run_config=self.run_config)
+        for warning in prepared.warnings:
+            if warning not in self._warned:
+                self._warned.add(warning)
+                print(f"warning: {warning}", file=sys.stderr)
+        return prepared
 
 
 @dataclass(frozen=True, slots=True)
@@ -363,6 +370,7 @@ def prepare(
     wrapper: list[str] = []
     temp_files: list[Path] = []
     tracked_artifacts: list[Path] = []
+    warnings: tuple[str, ...] = ()
 
     command = list(request.command)
     if request.sandboxed and profile_name(command[0]) == "codex":
@@ -382,6 +390,7 @@ def prepare(
             resolved = active_backend.resolve_settings(request)
             temp_files.extend(resolved.temp_files)
             tracked_artifacts.extend(resolved.tracked_artifacts)
+            warnings = resolved.warnings
             wrapper = active_backend.wrap(request, resolved)
         else:
             wrapper = active_backend.dry_run_wrap(request)
@@ -395,6 +404,7 @@ def prepare(
         env=env,
         cwd=request.cwd,
         interrupt_cleanup_cmd=interrupt_cleanup_cmd,
+        warnings=warnings,
         _temp_files=temp_files,
         _tracked_artifacts=tracked_artifacts,
     )

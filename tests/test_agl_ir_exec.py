@@ -6,6 +6,7 @@ and asserts the produced values, stdout, and raised exceptions.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from tests._agl_helpers import (
     unavailable_sandbox_context,
     write_sandbox_home,
 )
+from tests._sandbox_helpers import MINIMAL_SETTINGS
 from tests.agl.ir_harness import (
     ScriptedShellCall,
     completed_bindings,
@@ -1078,6 +1080,26 @@ def test_sandboxed_exec_forwards_prepared_env_cwd_and_interrupt_cleanup_cmd(
     assert call.env["NODE_USE_ENV_PROXY"] == "1"
     unit_name = call.args[call.args.index("--unit") + 1]
     assert call.interrupt_cleanup_cmd == ["systemctl", "--user", "--no-block", "stop", unit_name]
+
+
+def test_sandboxed_exec_warns_once_of_an_unknown_setting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    write_sandbox_home(home)
+    settings = json.dumps({**MINIMAL_SETTINGS, "futureRule": 1})
+    (home / ".agm" / "sandbox" / "default.json").write_text(settings, encoding="utf-8")
+    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
+    call = 'exec("echo hi", sandbox = Some(Sandbox()))'
+
+    ir = evaluate_ir_with_shell(
+        f"let first: text = {call}\nlet result: text = {call}\nresult",
+        {"echo hi": _ok("hi\n")},
+        get_sandbox_context=session_sandbox_context(home),
+    )
+
+    assert ir["result"] == TextValue("hi")
+    assert capsys.readouterr().err.count("futureRule") == 1
 
 
 def test_sandboxed_exec_cwd_never_selects_sandbox_settings(

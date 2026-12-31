@@ -24,6 +24,7 @@ import pytest
 from agnette.agm.cli_support.args import RunArgs
 from agnette.agm.commands import run as run_command
 from agnette.core import dry_run
+from tests._sandbox_helpers import MINIMAL_SETTINGS, MINIMAL_SETTINGS_JSON, complete_settings
 
 
 @dataclass
@@ -40,7 +41,7 @@ class _Host:
         (self.home / ".agm").mkdir(exist_ok=True)
         (self.home / ".agm" / "config.toml").write_text(text, encoding="utf-8")
 
-    def sandbox_settings(self, content: str | bytes = "{}") -> None:
+    def sandbox_settings(self, content: str | bytes = MINIMAL_SETTINGS_JSON) -> None:
         sandbox_dir = self.home / ".agm" / "sandbox"
         sandbox_dir.mkdir(parents=True, exist_ok=True)
         (sandbox_dir / "default.json").write_bytes(
@@ -49,10 +50,10 @@ class _Host:
 
     def layered_sandbox_settings(self) -> None:
         """Home and working-directory settings, which `agm run` merges into a temporary file."""
-        self.sandbox_settings(json.dumps({"enabled": True}))
+        self.sandbox_settings(json.dumps({**MINIMAL_SETTINGS, "allowPty": True}))
         (self.work / ".sandbox").mkdir()
         (self.work / ".sandbox" / "default.json").write_text(
-            json.dumps({"enabled": False}), encoding="utf-8"
+            json.dumps({"allowPty": False}), encoding="utf-8"
         )
 
     def install(self, *names: str) -> None:
@@ -207,7 +208,7 @@ class TestSandboxedRun:
 
         assert _run(_unlimited("echo", "hi")) == 0
 
-        assert foreground["settings"] == {"enabled": False}
+        assert foreground["settings"] == {**MINIMAL_SETTINGS, "allowPty": False}
         settings_path = foreground["settings_path"]
         assert isinstance(settings_path, Path)
         assert not settings_path.exists()
@@ -216,19 +217,19 @@ class TestSandboxedRun:
         self, host: _Host, foreground: dict[str, object]
     ) -> None:
         host.install("srt")
-        host.sandbox_settings(json.dumps({"kept": 1, "changed": {"a": 1}, "unset": True}))
+        host.sandbox_settings(json.dumps({**MINIMAL_SETTINGS, "kept": 1, "changed": {"a": 1}}))
         (host.work / ".sandbox").mkdir()
         (host.work / ".sandbox" / "default.json").write_text(
-            json.dumps({"changed": {"b": 2}, "added": [3], "unset": None}), encoding="utf-8"
+            json.dumps({"changed": {"b": 2}, "added": [3]}), encoding="utf-8"
         )
 
         assert _run(_unlimited("echo", "hi")) == 0
 
         assert foreground["settings"] == {
+            **MINIMAL_SETTINGS,
             "kept": 1,
             "changed": {"b": 2},
             "added": [3],
-            "unset": True,
         }
 
     def test_removes_the_merged_settings_file_on_interrupt(
@@ -528,6 +529,228 @@ class TestRunErrors:
         assert "failed to load" in err
         assert "default.json" in err
         assert "Traceback" not in err
+
+    @pytest.mark.parametrize(
+        ("section", "key", "value"),
+        [
+            (None, "network", []),
+            (None, "filesystem", None),
+            (None, "enableWeakerNestedSandbox", "yes"),
+            (None, "mandatoryDenySearchDepth", 0),
+            (None, "ignoreViolations", {"git": "/tmp"}),
+            (None, "allowPty", None),
+            ("network", "allowedDomains", "example.com"),
+            ("network", "allowedDomains", ["ok.example.com", 3]),
+            ("network", "allowedDomains", ["https://example.com"]),
+            ("network", "allowedDomains", ["*.com"]),
+            ("network", "allowedDomains", ["*"]),
+            ("network", "allowedDomains", ["example.com:0"]),
+            ("network", "deniedDomains", ["example.com/path"]),
+            ("network", "allowAllUnixSockets", 1),
+            ("network", "httpProxyPort", True),
+            ("network", "httpProxyPort", 70000),
+            ("network", "mitmProxy", {"socketPath": 1}),
+            ("network", "mitmProxy", {"socketPath": "/run/m.sock", "domains": []}),
+            ("filesystem", "denyRead", "~/.ssh"),
+            ("filesystem", "denyWrite", [""]),
+            ("filesystem", "allowWrite", [{"path": "/tmp"}]),
+        ],
+    )
+    def test_a_bad_value_of_a_known_setting_stops_the_run(
+        self,
+        host: _Host,
+        foreground: dict[str, object],
+        capsys: pytest.CaptureFixture[str],
+        section: str | None,
+        key: str,
+        value: object,
+    ) -> None:
+        """`srt` may run a command without any of the rules of a file it finds invalid."""
+        host.install("srt")
+        host.sandbox_settings(MINIMAL_SETTINGS_JSON)
+        (host.work / ".sandbox").mkdir()
+        (host.work / ".sandbox" / "echo.json").write_text(
+            json.dumps({key: value} if section is None else {section: {key: value}}),
+            encoding="utf-8",
+        )
+
+        assert _run(_unlimited("echo", "hi")) == 1
+
+        err = capsys.readouterr().err
+        assert "echo.json" in err
+        assert (key if section is None else f"{section}.{key}") in err
+        assert foreground == {}
+
+    def test_every_bad_setting_of_a_file_is_reported_at_once(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings('{"network": {"allowedDomains": 1}, "filesystem": {"denyRead": 2}}')
+
+        assert _run(_unlimited("echo", "hi")) == 1
+
+        err = capsys.readouterr().err
+        assert "network.allowedDomains" in err
+        assert "filesystem.denyRead" in err
+
+    def test_settings_without_a_required_list_stop_the_run(
+        self, host: _Host, foreground: dict[str, object], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings(
+            json.dumps(
+                {
+                    "network": {"allowedDomains": [], "deniedDomains": []},
+                    "filesystem": {"denyReads": ["~/.ssh"], "allowWrite": []},
+                }
+            )
+        )
+
+        assert _run(_unlimited("echo", "hi")) == 1
+
+        err = capsys.readouterr().err
+        assert "filesystem.denyRead" in err
+        assert "filesystem.denyWrite" in err
+        assert "network" not in err
+        assert "default.json" in err
+        assert foreground == {}
+
+    @pytest.mark.parametrize(
+        ("settings", "missing"),
+        [
+            ({"ripgrep": {"args": ["--hidden"]}}, "ripgrep.command"),
+            (
+                {"network": {"mitmProxy": {"socketPath": "/run/m.sock"}}},
+                "network.mitmProxy.domains",
+            ),
+        ],
+    )
+    def test_an_optional_section_without_its_required_key_stops_the_run(
+        self,
+        host: _Host,
+        foreground: dict[str, object],
+        capsys: pytest.CaptureFixture[str],
+        settings: dict[str, object],
+        missing: str,
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings(json.dumps(complete_settings(settings)))
+
+        assert _run(_unlimited("echo", "hi")) == 1
+
+        assert missing in capsys.readouterr().err
+        assert foreground == {}
+
+    def test_a_misspelled_required_key_is_named_in_the_error(
+        self, host: _Host, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings(
+            json.dumps(
+                {
+                    "network": MINIMAL_SETTINGS["network"],
+                    "filesystem": {"denyReed": [], "allowWrite": [], "denyWrite": []},
+                }
+            )
+        )
+
+        assert _run(_unlimited("echo", "hi")) == 1
+
+        assert "filesystem.denyReed" in capsys.readouterr().err
+
+    def test_the_project_patch_keeps_literal_path_entries(
+        self, host: _Host, foreground: dict[str, object]
+    ) -> None:
+        host.install("srt")
+        project = host.work.parent / "project"
+        (project / "repo").mkdir(parents=True)
+        os.environ["PROJ_DIR"] = str(project)
+        entry = {"path": "/data/[x]", "literal": True}
+        host.sandbox_settings(
+            json.dumps(complete_settings({"filesystem": {"allowWrite": [entry]}}))
+        )
+
+        assert _run(_unlimited("echo", "hi")) == 0
+
+        settings = foreground["settings"]
+        assert isinstance(settings, dict)
+        allow_write = settings["filesystem"]["allowWrite"]
+        assert entry in allow_write
+        assert str(project / "notes") in allow_write
+
+    def test_the_layers_may_each_set_a_part_of_the_required_lists(
+        self, host: _Host, foreground: dict[str, object], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        host.install("srt")
+        host.sandbox_settings(json.dumps({"network": MINIMAL_SETTINGS["network"]}))
+        (host.work / ".sandbox").mkdir()
+        (host.work / ".sandbox" / "default.json").write_text(
+            json.dumps({"filesystem": MINIMAL_SETTINGS["filesystem"]}), encoding="utf-8"
+        )
+
+        assert _run(_unlimited("echo", "hi")) == 0
+
+        assert foreground["settings"] == MINIMAL_SETTINGS
+        assert capsys.readouterr().err == ""
+
+    def test_an_unknown_setting_is_passed_on_with_a_warning(
+        self, host: _Host, foreground: dict[str, object], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        host.install("srt")
+        settings = {
+            **MINIMAL_SETTINGS,
+            "futureRule": 1,
+            "network": {"allowedDomains": [], "deniedDomains": [], "strictAllowList": True},
+        }
+        host.sandbox_settings(json.dumps(settings))
+
+        assert _run(_unlimited("echo", "hi")) == 0
+
+        warnings = capsys.readouterr().err.splitlines()
+        assert len(warnings) == 2
+        assert all(line.startswith("warning: ") and "default.json" in line for line in warnings)
+        assert any("futureRule" in line for line in warnings)
+        assert any(
+            "network.strictAllowList" in line and "'strictAllowlist'" in line for line in warnings
+        )
+        assert foreground["settings"] == settings
+
+    def test_settings_of_every_known_kind_pass_without_a_warning(
+        self, host: _Host, foreground: dict[str, object], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        host.install("srt")
+        settings = {
+            "network": {
+                "allowedDomains": [
+                    "localhost",
+                    "example.com",
+                    "*.example.com",
+                    "example.com:8443",
+                    "[2001:db8::1]:443",
+                ],
+                "deniedDomains": ["*", "bad.example.com"],
+                "allowUnixSockets": ["/run/a.sock"],
+                "httpProxyPort": 8080,
+                "allowLocalPorts": [3000],
+                "mitmProxy": {"socketPath": "/run/m.sock", "domains": ["example.com"]},
+            },
+            "filesystem": {
+                "denyRead": ["~/.ssh", {"path": "/a[b]", "literal": True}],
+                "allowWrite": ["."],
+                "denyWrite": [],
+                "allowGitConfig": False,
+            },
+            "ignoreViolations": {"*": ["/usr/bin"]},
+            "mandatoryDenySearchDepth": 5,
+            "ripgrep": {"command": "rg", "args": ["--hidden"]},
+            "seccomp": {"applyPath": "/opt/apply"},
+        }
+        host.sandbox_settings(json.dumps(settings))
+
+        assert _run(_unlimited("echo", "hi")) == 0
+
+        assert capsys.readouterr().err == ""
+        assert foreground["settings"] == settings
 
     def test_a_limit_without_systemd_run_exits_1(
         self, host: _Host, capsys: pytest.CaptureFixture[str]

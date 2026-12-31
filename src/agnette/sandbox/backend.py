@@ -42,11 +42,12 @@ SANDBOX_PREPARATION_ERRORS = (SandboxUnavailableError, SandboxSettingsError, Fil
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSettings:
-    """A backend's selected settings and the artifacts preparing it created."""
+    """A backend's selected settings, the artifacts preparing it created, and what to warn of."""
 
     path: Path
     temp_files: tuple[Path, ...] = ()
     tracked_artifacts: tuple[Path, ...] = ()
+    warnings: tuple[str, ...] = ()
 
 
 class SandboxBackend(Protocol):

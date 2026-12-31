@@ -113,12 +113,16 @@ def cleanup_artifacts(temp_files: list[Path], tracked_artifacts: list[Path]) -> 
 
 @dataclass(slots=True)
 class PreparedSandboxCommand:
-    """A ready-to-run command plus its cleanup and interrupt-teardown hooks."""
+    """A ready-to-run command plus its cleanup and interrupt-teardown hooks.
+
+    *warnings* are for the caller to report.
+    """
 
     argv: list[str]
     env: dict[str, str]
     cwd: Path
     interrupt_cleanup_cmd: list[str] | None
+    warnings: tuple[str, ...] = ()
     _temp_files: list[Path] = field(default_factory=list)
     _tracked_artifacts: list[Path] = field(default_factory=list)
     _closed: bool = field(default=False, init=False, repr=False)

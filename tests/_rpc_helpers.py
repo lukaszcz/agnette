@@ -17,6 +17,7 @@ from agnette.agent.session.rpc import PiRpcSessionBackend
 from agnette.agent.spec import AgentPi
 from tests._agl_helpers import unavailable_sandbox_context
 from tests._proc_helpers import wait_for_path, wait_until
+from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON
 
 # Actions are looked up as ``<command>@<session>`` first, then ``<command>``; the session
 # is ``root`` for a fresh process, the resumed id, or ``child`` once a clone succeeded.
@@ -217,7 +218,7 @@ def merged_settings_tempdir(home: Path, config_cwd: Path, monkeypatch: pytest.Mo
     """
     for directory in (home / ".agm" / "sandbox", config_cwd / ".sandbox"):
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "default.json").write_text("{}", encoding="utf-8")
+        (directory / "default.json").write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
     temp = home.parent / "settings-tmp"
     temp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temp))

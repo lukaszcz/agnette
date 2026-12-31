@@ -20,8 +20,6 @@ from agnette.util.text import bounded
 
 JsonDict = dict[str, object]
 
-_OBJECT_KEYS = frozenset({"network", "filesystem", "ignoreViolations"})
-
 
 def load_settings(path: Path) -> JsonDict:
     """Return the settings in *path*; ``ValueError`` unless it holds a JSON object."""
@@ -71,13 +69,11 @@ def _merge_settings_section(
     section_name: str,
     deny_pairs: tuple[tuple[str, str], ...],
 ) -> JsonDict | None:
-    local_value = local_data.get(section_name)
-    if not isinstance(local_value, dict):
+    if section_name not in local_data:
         return None
 
-    local_section = cast(JsonDict, local_value)
-    home_value = home_data.get(section_name)
-    merged_section = dict(cast(JsonDict, home_value)) if isinstance(home_value, dict) else {}
+    local_section = cast(JsonDict, local_data[section_name])
+    merged_section = dict(cast(JsonDict, home_data.get(section_name, {})))
 
     for key, value in local_section.items():
         existing = merged_section.get(key)
@@ -98,17 +94,14 @@ def _merge_settings_section(
 
 
 def merge_settings(home_data: JsonDict, local_data: JsonDict) -> JsonDict:
-    """Return *home_data* overridden by the more specific *local_data*.
+    """Return *home_data* overridden by the more specific *local_data*, both checked.
 
     ``network`` and ``filesystem`` merge by key: lists are joined without duplicates, and
     an entry *local_data* denies is dropped from the allow list paired with that deny list;
     other values are replaced. Any other top-level key is replaced whole where *local_data*
-    sets it. A null, or a non-object where an object is required, sets nothing.
+    sets it.
     """
-    merged = dict(home_data)
-    for key, value in local_data.items():
-        if value is not None and (key not in _OBJECT_KEYS or isinstance(value, dict)):
-            merged[key] = value
+    merged = {**home_data, **local_data}
 
     network = _merge_settings_section(
         home_data,
@@ -132,24 +125,13 @@ def merge_settings(home_data: JsonDict, local_data: JsonDict) -> JsonDict:
 
 
 def patch_for_proj_dir(settings: JsonDict, proj_dir: Path) -> JsonDict:
-    """Return *settings* with the project's shared directories writable.
+    """Return *settings*, checked, with the project's shared directories writable.
 
     These are the notes, scripts and dependencies directories and the repository's ``.git``
-    (which a worktree's git commands write to). An existing ``filesystem`` section is updated
-    in place.
+    (which a worktree's git commands write to).
     """
-    patched = dict(settings)
-    filesystem_value = patched.get("filesystem")
-    if isinstance(filesystem_value, dict):
-        filesystem = cast(JsonDict, filesystem_value)
-    else:
-        filesystem = {}
-        patched["filesystem"] = filesystem
-    allow_write_value = filesystem.get("allowWrite")
-    if isinstance(allow_write_value, list):
-        allow_write = [entry for entry in allow_write_value if isinstance(entry, str)]
-    else:
-        allow_write = []
+    filesystem = dict(cast(JsonDict, settings.get("filesystem", {})))
+    allow_write = list(cast(list[object], filesystem.get("allowWrite", [])))
     filesystem["allowWrite"] = allow_write
     for path in (
         project_notes_dir(proj_dir),
@@ -160,7 +142,7 @@ def patch_for_proj_dir(settings: JsonDict, proj_dir: Path) -> JsonDict:
         path_str = str(path)
         if path_str not in allow_write:
             allow_write.append(path_str)
-    return patched
+    return {**settings, "filesystem": filesystem}
 
 
 def sandbox_settings_path(
@@ -242,7 +224,7 @@ def _first_missing_component(target: Path, cwd: Path) -> Path | None:
 def track_bwrap_artifacts(data: JsonDict, cwd: Path) -> list[Path]:
     """Return the not-yet-existing paths *data*'s ``filesystem.denyWrite`` policy implies.
 
-    Takes already-loaded settings *data* rather than a path, so a caller that
+    Takes already-loaded and checked settings *data* rather than a path, so a caller that
     has already parsed the settings file (merging, patching) never re-reads
     or re-parses it.
     """
@@ -265,18 +247,12 @@ def track_bwrap_artifacts(data: JsonDict, cwd: Path) -> list[Path]:
     if (cwd / ".git").is_dir():
         mandatory_deny_paths.extend([".git/hooks", ".git/config"])
 
-    deny_write: list[str] = []
-    filesystem_value = data.get("filesystem")
-    if isinstance(filesystem_value, dict):
-        filesystem = cast(JsonDict, filesystem_value)
-        raw_deny_write = filesystem.get("denyWrite")
-        if isinstance(raw_deny_write, list):
-            deny_write_candidates = cast(list[object], raw_deny_write)
-            deny_write = [
-                entry
-                for entry in deny_write_candidates
-                if isinstance(entry, str) and not any(ch in entry for ch in "*?[]")
-            ]
+    filesystem = cast(JsonDict, data.get("filesystem", {}))
+    deny_write = [
+        entry
+        for entry in cast(list[object], filesystem.get("denyWrite", []))
+        if isinstance(entry, str) and not any(ch in entry for ch in "*?[]")
+    ]
 
     seen: set[Path] = set()
     tracked: list[Path] = []

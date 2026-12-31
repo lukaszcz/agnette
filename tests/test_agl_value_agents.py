@@ -35,6 +35,7 @@ from tests._agl_helpers import (
     session_sandbox_context,
     write_sandbox_home,
 )
+from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON
 from tests.conftest import FakeAgentTransport
 
 if TYPE_CHECKING:
@@ -1039,7 +1040,7 @@ def test_explicit_settings_file_selects_that_file_over_the_profile_candidate(
     home = tmp_path / "home"
     write_sandbox_home(home)
     explicit_settings = tmp_path / "explicit.json"
-    explicit_settings.write_text("{}", encoding="utf-8")
+    explicit_settings.write_text(MINIMAL_SETTINGS_JSON, encoding="utf-8")
     monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
 
     captured: dict[str, object] = {}

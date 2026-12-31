@@ -76,12 +76,6 @@ class TestMergeSettings:
         result = merge_settings(home, local)
         assert result["enabled"] is False
 
-    def test_enabled_none_in_local_does_not_override(self) -> None:
-        home: JsonDict = {"enabled": True}
-        local: JsonDict = {"enabled": None}
-        result = merge_settings(home, local)
-        assert result["enabled"] is True
-
     def test_network_lists_are_merged_and_deduplicated(self) -> None:
         home: JsonDict = {
             "network": {"allowedDomains": ["a.com", "shared.com"], "allowedPorts": [80]}
@@ -109,12 +103,6 @@ class TestMergeSettings:
         local: JsonDict = {"network": {"allowedDomains": ["x.com"]}}
         result = merge_settings(home, local)
         assert result["network"] == {"allowedDomains": ["x.com"]}
-
-    def test_network_non_dict_in_local_is_ignored(self) -> None:
-        home: JsonDict = {"network": {"key": "val"}}
-        local: JsonDict = {"network": "not-a-dict"}
-        result = merge_settings(home, local)
-        assert result["network"] == {"key": "val"}
 
     def test_network_non_list_keys_override_earlier_values(self) -> None:
         home: JsonDict = {"network": {"mode": "restricted"}}
@@ -158,21 +146,9 @@ class TestMergeSettings:
         result = merge_settings(home, local)
         assert result["ignoreViolations"] == {"write": False}
 
-    def test_ignore_violations_not_overridden_if_not_dict_in_local(self) -> None:
-        home: JsonDict = {"ignoreViolations": {"read": True}}
-        local: JsonDict = {"ignoreViolations": "yes"}
-        result = merge_settings(home, local)
-        assert result["ignoreViolations"] == {"read": True}
-
     def test_enable_weaker_nested_sandbox_overridden_by_local(self) -> None:
         home: JsonDict = {"enableWeakerNestedSandbox": False}
         local: JsonDict = {"enableWeakerNestedSandbox": True}
-        result = merge_settings(home, local)
-        assert result["enableWeakerNestedSandbox"] is True
-
-    def test_enable_weaker_nested_sandbox_none_in_local_not_overridden(self) -> None:
-        home: JsonDict = {"enableWeakerNestedSandbox": True}
-        local: JsonDict = {"enableWeakerNestedSandbox": None}
         result = merge_settings(home, local)
         assert result["enableWeakerNestedSandbox"] is True
 
@@ -261,17 +237,6 @@ class TestPatchForProjDir:
         assert isinstance(filesystem, dict)
         allow_write = filesystem["allowWrite"]
         assert allow_write.count(notes_str) == 1
-
-    def test_non_list_allow_write_is_replaced(self, tmp_path: Path) -> None:
-        proj_dir = tmp_path / "project"
-        (proj_dir / "repo").mkdir(parents=True)
-        settings: JsonDict = {"filesystem": {"allowWrite": "not-a-list"}}
-        result = patch_for_proj_dir(settings, proj_dir)
-        filesystem = result["filesystem"]
-        assert isinstance(filesystem, dict)
-        allow_write = filesystem["allowWrite"]
-        assert isinstance(allow_write, list)
-        assert str(proj_dir / "notes") in allow_write
 
     def test_creates_filesystem_key_if_absent(self, tmp_path: Path) -> None:
         proj_dir = tmp_path / "project"
@@ -452,7 +417,7 @@ class TestTrackBwrapArtifacts:
             "dir/**",
             "file?",
             "[ab]",
-            7,
+            {"path": "/marked", "literal": True},
             ".gitconfig",
             "rel",
         ]
@@ -464,7 +429,3 @@ class TestTrackBwrapArtifacts:
             cwd / "from-home",
             cwd / "abs",
         ]
-
-    @pytest.mark.parametrize("data", [{"filesystem": []}, {"filesystem": {"denyWrite": "x"}}])
-    def test_ignores_malformed_deny_write(self, cwd: Path, data: JsonDict) -> None:
-        assert track_bwrap_artifacts(data, cwd) == [cwd / name for name in _MANDATORY_ARTIFACTS]
