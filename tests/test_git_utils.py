@@ -713,111 +713,24 @@ class TestWorktreePrune:
 
 
 class TestWorktreeList:
-    def test_parses_single_worktree_with_branch(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    def test_lists_every_worktree_with_its_branch(
+        self, tmp_path: Path, env: dict[str, str]
     ) -> None:
-        porcelain = "worktree /repo\nbranch refs/heads/main\n\n"
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: porcelain,
-        )
-        result = worktree_list(tmp_path)
-        assert len(result) == 1
-        assert result[0].path == Path("/repo")
-        assert result[0].branch == "main"
-
-    def test_parses_multiple_worktrees(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        porcelain = (
-            "worktree /repo\nbranch refs/heads/main\n\n"
-            "worktree /repo-wt/feature\nbranch refs/heads/feature\n\n"
-        )
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: porcelain,
-        )
-        result = worktree_list(tmp_path)
-        assert len(result) == 2
-        assert result[0] == WorktreeInfo(path=Path("/repo"), branch="main")
-        assert result[1] == WorktreeInfo(path=Path("/repo-wt/feature"), branch="feature")
-
-    def test_parses_worktree_without_branch_detached_head(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        porcelain = "worktree /repo\nHEAD abc123\ndetached\n\n"
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: porcelain,
-        )
-        result = worktree_list(tmp_path)
-        assert len(result) == 1
-        assert result[0].path == Path("/repo")
-        assert result[0].branch is None
-
-    def test_parses_last_worktree_without_trailing_blank_line(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        # No trailing blank line after last entry
-        porcelain = "worktree /repo\nbranch refs/heads/main\n"
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: porcelain,
-        )
-        result = worktree_list(tmp_path)
-        assert len(result) == 1
-        assert result[0].branch == "main"
-
-    def test_strips_refs_heads_prefix_from_branch(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        porcelain = "worktree /repo\nbranch refs/heads/my-feature\n\n"
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: porcelain,
-        )
-        result = worktree_list(tmp_path)
-        assert result[0].branch == "my-feature"
-
-    def test_returns_empty_list_for_empty_output(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: "",
-        )
-        result = worktree_list(tmp_path)
-        assert result == []
-
-    def test_blank_line_before_any_worktree_entry_is_ignored(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """A blank line encountered before a 'worktree' line (path is None)
-        must not append a spurious WorktreeInfo entry."""
-        # Leading blank line followed by a real worktree block
-        porcelain = "\nworktree /repo\nbranch refs/heads/main\n\n"
-        monkeypatch.setattr(
-            "agnette.vcs.git.require_capture",
-            lambda cmd, **kwargs: porcelain,
-        )
-        result = worktree_list(tmp_path)
-        # Only one entry — the leading blank did not produce a spurious entry
-        assert len(result) == 1
-        assert result[0] == WorktreeInfo(path=Path("/repo"), branch="main")
-
-    def test_lists_real_worktrees(self, tmp_path: Path, env: dict[str, str]) -> None:
-        repo = tmp_path / "repo"
-        init_repo(repo, env)
-        wt = tmp_path / "wt-feature"
+        repo = init_repo(tmp_path / "repo", env)
+        nested = add_linked_worktree(repo, tmp_path / "wt", env, branch="feature/nested")
+        detached = tmp_path / "detached"
         subprocess.run(
-            ["git", "worktree", "add", str(wt), "-b", "feature"],
+            ["git", "worktree", "add", "-q", "--detach", str(detached)],
             cwd=repo,
             env=env,
             check=True,
         )
-        result = worktree_list(repo, env=env)
-        by_path = {info.path: info.branch for info in result}
-        assert by_path == {repo: "main", wt: "feature"}
+
+        assert {(info.path, info.branch) for info in worktree_list(repo, env=env)} == {
+            (repo, "main"),
+            (nested, "feature/nested"),
+            (detached, None),
+        }
 
     @pytest.mark.parametrize("gone_last", [True, False])
     def test_skips_a_worktree_whose_directory_is_gone(

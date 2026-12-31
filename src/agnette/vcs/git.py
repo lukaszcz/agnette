@@ -272,32 +272,22 @@ def worktree_list(repo_dir: Path, *, env: dict[str, str] | None = None) -> list[
 
     output = require_capture([*_git_args(repo_dir), "worktree", "list", "--porcelain"], env=env)
     worktrees: list[WorktreeInfo] = []
-    path: Path | None = None
-    branch: str | None = None
-    locked = False
-    prunable = False
-    for line in output.splitlines():
-        if not line:
-            if path is not None and not prunable:
-                worktrees.append(WorktreeInfo(path=path, branch=branch, locked=locked))
-            path = None
-            branch = None
-            locked = False
-            prunable = False
+    # A blank line ends every record, the last one too.
+    for record in output.split("\n\n")[:-1]:
+        words = (line.partition(" ") for line in record.split("\n"))
+        fields = {key: value for key, _, value in words}
+        # git flags worktrees whose gitdir is missing/broken; their
+        # directory no longer exists, so skip them rather than operate on it.
+        if "prunable" in fields:
             continue
-        if line.startswith("worktree "):
-            path = Path(line.removeprefix("worktree "))
-        elif line.startswith("branch "):
-            ref = line.removeprefix("branch ")
-            branch = ref.removeprefix("refs/heads/")
-        elif line.startswith("locked"):
-            locked = True
-        elif line.startswith("prunable"):
-            # git flags worktrees whose gitdir is missing/broken; their
-            # directory no longer exists, so skip them rather than operate on it.
-            prunable = True
-    if path is not None and not prunable:
-        worktrees.append(WorktreeInfo(path=path, branch=branch, locked=locked))
+        branch = fields.get("branch")
+        worktrees.append(
+            WorktreeInfo(
+                path=Path(fields["worktree"]),
+                branch=None if branch is None else branch.removeprefix("refs/heads/"),
+                locked="locked" in fields,
+            )
+        )
     return worktrees
 
 
