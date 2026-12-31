@@ -5839,6 +5839,15 @@ class _Checker:
 
     # --- Lambda ---
 
+    def _may_take_params(self, expected: FunctionType, param_types: Sequence[Type]) -> bool:
+        """Whether *param_types* are those of *expected*, as far as inference knows them."""
+        engine = self._active_inference_engine()
+        wanted = [engine.structure(param) for param in expected.params]
+        return len(wanted) == len(param_types) and all(
+            param == given or contains_inference_var(param)
+            for param, given in zip(wanted, param_types, strict=True)
+        )
+
     def _check_lambda(self, node: Lambda, *, expected: Type | None) -> Type:
         omitted = tuple(index for index, param in enumerate(node.params) if param.type_expr is None)
         if expected is not None and (node.implicit_self or omitted):
@@ -5896,7 +5905,8 @@ class _Checker:
         else:
             contextual_result = (
                 expected.result
-                if isinstance(expected, FunctionType) and expected.params == tuple(param_types)
+                if isinstance(expected, FunctionType)
+                and self._may_take_params(expected, param_types)
                 else None
             )
             concrete_contextual_result = (

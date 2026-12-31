@@ -5515,6 +5515,47 @@ class TestLambda:
         )
         assert r.node_types[r.resolved.program.body.items[1].node_id] == IntType()
 
+    @pytest.mark.parametrize(
+        ("slot", "value"),
+        [
+            ("A -> decimal", "1"),
+            ("A -> json", "1"),
+            ("A -> Option[int]", "Some(1)"),
+            ("A -> Option[A]", "Some(x)"),
+            ("(A -> decimal) -> Option[A]", "Some(1)"),
+        ],
+    )
+    @pytest.mark.parametrize("lambda_first", [False, True])
+    def test_annotating_a_lambda_parameter_keeps_the_result_type_of_its_context(
+        self, slot: str, value: str, lambda_first: bool
+    ) -> None:
+        annotation = "int -> decimal" if slot.startswith("(") else "int"
+        params = [f"f: {slot}", "a: A"] if lambda_first else ["a: A", f"f: {slot}"]
+        function = f"fn(x: {annotation}) => {value}"
+        arguments = [function, "1"] if lambda_first else ["1", function]
+        assert_type(
+            f"def call[A]({', '.join(params)}) -> A = a\ncall({', '.join(arguments)})\n", "int"
+        )
+
+    @pytest.mark.parametrize("result", ["1", "Other()", "[x]"])
+    def test_a_lambda_result_that_is_no_member_of_the_expected_enum_is_rejected(
+        self, result: str
+    ) -> None:
+        function = f"fn(x: int) => {result}"
+        reject_at(
+            f"record Other\ndef call[A](f: int -> Option[A]) -> int = 1\ncall({function})",
+            function,
+        )
+
+    @pytest.mark.parametrize("annotation", ["text", "(int, int)", "decimal"])
+    def test_annotated_lambda_parameter_must_match_its_context(self, annotation: str) -> None:
+        function = (
+            "fn(x: int, y: int) => 1" if annotation.startswith("(") else f"fn(x: {annotation}) => 1"
+        )
+        reject_at(
+            f"def call[A](a: A, f: A -> decimal) -> A = a\ncall::[int](1, {function})\n", function
+        )
+
     def test_contextual_lambda_return_conflict_is_rejected(self) -> None:
         reject_at(
             "def invoke[T](seed: T, callback: (int) -> Option[T]) -> Option[T] = callback(1)\n"
