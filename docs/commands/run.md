@@ -4,6 +4,12 @@
 explicit filesystem and network policy and, by default, a memory limit. AgL agent calls and
 sandboxed `exec` and `shell` commands use the same sandbox, settings and limits.
 
+`srt` 0.0.56 is the oldest supported version. Older ones replace a settings file they find
+invalid with built-in defaults, under which `filesystem.denyRead` paths are readable, and those
+before 0.0.50 split arguments that contain spaces. AgM does not check the version;
+`npm ls -g @anthropic-ai/sandbox-runtime` shows it. Install the latest with
+`npm install -g @anthropic-ai/sandbox-runtime`.
+
 ```text
 agm run [--no-sandbox] [-f|--file SETTINGS] [--no-patch] [--pty|--no-pty]
         [--memory LIMIT|--no-memory-limit] [--swap LIMIT|--no-swap-limit]
@@ -17,9 +23,7 @@ agm run --no-sandbox make           # no sandbox, no limits
 ```
 
 Arguments after `COMMAND` are passed as separate values, including quoted strings with
-spaces (for example, `agm run cmd "AA BB CC"`). In sandbox mode AgM shell-quotes them
-before passing them to SRT, which runs a shell command string; without sandboxing they are
-passed directly to the command.
+spaces (for example, `agm run cmd "AA BB CC"`).
 
 `agm run` exits with the command's exit status: as from a shell, 127 when the command is not
 found, 126 when it cannot be executed, and 128+N when signal N kills it. It exits 1 when the
@@ -86,8 +90,8 @@ A settings file is a JSON object of
 and `filesystem` policies. It is checked before the command runs:
 
 - Any other content, or a bad value of a known key (`null` included), is an error.
-- The merged settings must have `network.allowedDomains`, `network.deniedDomains`,
-  `filesystem.denyRead`, `filesystem.allowWrite` and `filesystem.denyWrite`, each possibly `[]`.
+- A policy list that no settings file has is empty: without `network.allowedDomains`, no domain
+  is allowed.
 - An unknown key is passed on to `srt` with a warning.
 
 Settings are resolved as follows:

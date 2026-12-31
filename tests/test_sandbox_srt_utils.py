@@ -13,7 +13,6 @@ from agnette.config.sandbox.srt import (
     JsonDict,
     load_settings,
     merge_settings,
-    merge_settings_chain,
     patch_for_proj_dir,
     sandbox_settings_candidates,
     sandbox_settings_path,
@@ -157,43 +156,6 @@ class TestMergeSettings:
         local: JsonDict = {}
         result = merge_settings(home, local)
         assert result["enableWeakerNestedSandbox"] is False
-
-
-# ===========================================================================
-# agnette.config.sandbox.srt — merge_settings_chain
-# ===========================================================================
-
-
-class TestMergeSettingsChain:
-    def test_empty_list_returns_empty_dict(self) -> None:
-        assert merge_settings_chain([]) == {}
-
-    def test_single_element_returned_as_is(self) -> None:
-        data: JsonDict = {"enabled": True}
-        result = merge_settings_chain([data])
-        assert result == {"enabled": True}
-
-    def test_two_elements_are_merged(self) -> None:
-        first: JsonDict = {"enabled": True, "network": {"allowedDomains": ["a.com"]}}
-        second: JsonDict = {"enabled": False}
-        result = merge_settings_chain([first, second])
-        assert result["enabled"] is False
-        assert result["network"] == {"allowedDomains": ["a.com"]}
-
-    def test_three_elements_are_left_folded(self) -> None:
-        a: JsonDict = {"enabled": True}
-        b: JsonDict = {"enabled": False}
-        c: JsonDict = {"enabled": True}
-        result = merge_settings_chain([a, b, c])
-        assert result["enabled"] is True
-
-    def test_later_filesystem_extends_earlier(self) -> None:
-        a: JsonDict = {"filesystem": {"allowWrite": ["/a"]}}
-        b: JsonDict = {"filesystem": {"allowWrite": ["/b"]}}
-        result = merge_settings_chain([a, b])
-        filesystem = result["filesystem"]
-        assert isinstance(filesystem, dict)
-        assert filesystem["allowWrite"] == ["/a", "/b"]
 
 
 # ===========================================================================

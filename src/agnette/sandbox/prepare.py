@@ -394,7 +394,6 @@ def prepare(
             wrapper = active_backend.wrap(request, resolved)
         else:
             wrapper = active_backend.dry_run_wrap(request)
-        command = active_backend.format_command(request, command)
         env = active_backend.prepare_env(request, env)
 
     argv = [*process_prefix, *wrapper, *command]

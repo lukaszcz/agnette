@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,14 +95,9 @@ def _assert_sandbox_wrapped_argv(
 
 
 def shell_command_from_argv(args: list[str]) -> str:
-    """Return the command passed to ``sh -c``, decoding SRT's joined argv first."""
-    command_argv = args
-    if "srt" in args:
-        srt_index = args.index("srt")
-        separator_index = args.index("--", srt_index + 1)
-        command_argv = shlex.split(" ".join(args[separator_index + 1 :]))
-    assert command_argv[-2] == "-c"
-    return command_argv[-1]
+    """Return the command passed to ``sh -c``, sandboxed or not."""
+    assert args[-2] == "-c"
+    return args[-1]
 
 
 @dataclass

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -252,9 +251,8 @@ class TestPrepareArgvComposition:
 
         prepared = prepare(request, run_config=_run_config())
         try:
-            forwarded = shlex.split(" ".join(prepared.argv)) if sandboxed else prepared.argv
-            assert forwarded.count("--no-daemon") == int(sandboxed or already_disabled)
-            assert forwarded[-1] == "a prompt with spaces"
+            assert prepared.argv.count("--no-daemon") == int(sandboxed or already_disabled)
+            assert prepared.argv[-1] == "a prompt with spaces"
             assert request.command == command
         finally:
             prepared.close()
@@ -1162,9 +1160,6 @@ class _FakeBackend:
 
     def wrap(self, request: SandboxRequest, resolved: ResolvedSettings) -> list[str]:
         return ["fake-sandbox", "--settings", str(resolved.path), "--"]
-
-    def format_command(self, request: SandboxRequest, command: list[str]) -> list[str]:
-        return command
 
     def dry_run_wrap(self, request: SandboxRequest) -> list[str]:
         return ["fake-sandbox", "--settings", DRY_RUN_SETTINGS_PLACEHOLDER, "--"]

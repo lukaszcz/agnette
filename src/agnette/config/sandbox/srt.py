@@ -20,6 +20,12 @@ from agnette.util.text import bounded
 
 JsonDict = dict[str, object]
 
+#: The policy lists `srt` takes no settings without, each empty: the base every file merges over.
+_EMPTY_POLICIES: JsonDict = {
+    "network": {"allowedDomains": [], "deniedDomains": []},
+    "filesystem": {"denyRead": [], "allowWrite": [], "denyWrite": []},
+}
+
 
 def load_settings(path: Path) -> JsonDict:
     """Return the settings in *path*; ``ValueError`` unless it holds a JSON object."""
@@ -32,10 +38,9 @@ def load_settings(path: Path) -> JsonDict:
 
 
 def merge_settings_chain(settings_list: list[JsonDict]) -> JsonDict:
-    if not settings_list:
-        return {}
-    merged = settings_list[0]
-    for settings in settings_list[1:]:
+    """Merge checked settings, later over earlier; a policy list none of them has is empty."""
+    merged = _EMPTY_POLICIES
+    for settings in settings_list:
         merged = merge_settings(merged, settings)
     return merged
 

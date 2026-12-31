@@ -29,8 +29,8 @@ port 8000 (pass server options, e.g. `--dev-addr 127.0.0.1:8080`). Read the Docs
 - Python 3.14, [`uv`](https://docs.astral.sh/uv/), [`just`](https://github.com/casey/just)
 - `git`, `bash`
 - `tmux` for `agm open` and `agm tmux`
-- [`srt`](https://github.com/anthropic-experimental/sandbox-runtime) for sandboxed `agm run`
-  and agent calls; `systemd-run` for `agm run` memory limits
+- [`srt`](https://github.com/anthropic-experimental/sandbox-runtime) 0.0.56 or later for sandboxed
+  `agm run` and agent calls; `systemd-run` for `agm run` memory limits
 
 ## Install
 

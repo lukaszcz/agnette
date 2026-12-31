@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from agnette.config.sandbox.schema import check_settings, missing_settings
+from agnette.config.sandbox.schema import check_settings
 from agnette.config.sandbox.srt import (
     JsonDict,
     load_settings,
@@ -21,7 +20,6 @@ from agnette.core.fs import is_file, os_error_reason, os_error_text
 from agnette.core.path import display_path
 from agnette.sandbox.backend import ResolvedSettings, SandboxSettingsError, SandboxUnavailableError
 from agnette.sandbox.request import DRY_RUN_SETTINGS_PLACEHOLDER, SandboxRequest, cleanup_artifacts
-from agnette.util.text import quoted
 
 
 def _write_json_temp(data: JsonDict, temp_files: list[Path]) -> Path:
@@ -85,7 +83,6 @@ class SrtBackend:
             return _load_settings_or_raise(path, cwd=request.config_cwd, warnings=warnings)
 
         try:
-            write_settings = False
             if spec.settings_file is not None:
                 selected = spec.settings_file
                 if not selected.is_absolute():
@@ -107,20 +104,12 @@ class SrtBackend:
                         )
                     )
                 selected = found[0]
-                if len(found) > 1:
-                    write_settings = True
-            data = merge_settings_chain([load(path) for path in found])
+            loaded = [load(path) for path in found]
+            data = merge_settings_chain(loaded)
+            write_settings = len(loaded) > 1 or data != loaded[0]
             if spec.patch and request.proj_dir is not None:
                 data = patch_for_proj_dir(data, request.proj_dir)
                 write_settings = True
-            if missing := missing_settings(data):
-                files = ", ".join(display_path(path, cwd=request.config_cwd) for path in found)
-                raise SandboxSettingsError(
-                    f"incomplete sandbox settings in {files}: missing "
-                    f"{', '.join(map(quoted, missing))}; give an empty list as []"
-                    # A misspelled key is both unknown and missing.
-                    + "".join(f"; {warning}" for warning in warnings)
-                )
             if write_settings:
                 selected = _write_json_temp(data, temp_files)
 
@@ -149,10 +138,6 @@ class SrtBackend:
 
     def wrap(self, request: SandboxRequest, resolved: ResolvedSettings) -> list[str]:
         return ["srt", "--settings", str(resolved.path), "--"]
-
-    def format_command(self, request: SandboxRequest, command: list[str]) -> list[str]:
-        # SRT joins the command arguments into a shell string before execution.
-        return [shlex.quote(part) for part in command]
 
     def dry_run_wrap(self, request: SandboxRequest) -> list[str]:
         return ["srt", "--settings", DRY_RUN_SETTINGS_PLACEHOLDER, "--"]

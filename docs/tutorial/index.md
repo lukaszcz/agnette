@@ -32,8 +32,8 @@ You need:
 - **An agent CLI** you are signed in to: Claude Code (`claude`), Codex (`codex`), or Pi (`pi`).
   The examples use Claude Code; [Configuration](configuration.md#choose-the-agents) shows how
   to select another.
-- **[`srt`](https://github.com/anthropic-experimental/sandbox-runtime)**, the sandbox that
-  `agm run` and agent calls use by default.
+- **[`srt`](https://github.com/anthropic-experimental/sandbox-runtime)** 0.0.56 or later, the
+  sandbox that `agm run` and agent calls use by default.
 
 Check the installation:
 

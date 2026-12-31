@@ -4555,9 +4555,8 @@ class TestSandbox:
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         srt = bin_dir / "srt"
-        srt.write_text(
-            '#!/bin/bash\nwhile [[ "$1" != "--" ]]; do shift; done\nshift\nbash -c "$*"\n'
-        )
+        # Like the real srt, it passes on each argument unchanged.
+        srt.write_text('#!/bin/bash\nwhile [[ "$1" != "--" ]]; do shift; done\nshift\nexec "$@"\n')
         srt.chmod(0o755)
         env["PATH"] = f"{bin_dir}:{env['PATH']}"
         settings = tmp_path / "settings.json"

@@ -593,35 +593,45 @@ class TestRunErrors:
         assert "network.allowedDomains" in err
         assert "filesystem.denyRead" in err
 
-    def test_settings_without_a_required_list_stop_the_run(
-        self, host: _Host, foreground: dict[str, object], capsys: pytest.CaptureFixture[str]
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {},
+            {"network": {"deniedDomains": []}},
+            {"network": {"allowedDomains": ["example.com"]}, "filesystem": {"denyRead": ["/s"]}},
+        ],
+    )
+    def test_a_policy_list_left_out_is_empty(
+        self,
+        host: _Host,
+        foreground: dict[str, object],
+        capsys: pytest.CaptureFixture[str],
+        settings: dict[str, dict[str, object]],
     ) -> None:
         host.install("srt")
-        host.sandbox_settings(
-            json.dumps(
-                {
-                    "network": {"allowedDomains": [], "deniedDomains": []},
-                    "filesystem": {"denyReads": ["~/.ssh"], "allowWrite": []},
-                }
-            )
-        )
+        host.sandbox_settings(json.dumps(settings))
 
-        assert _run(_unlimited("echo", "hi")) == 1
+        assert _run(_unlimited("echo", "hi")) == 0
 
-        err = capsys.readouterr().err
-        assert "filesystem.denyRead" in err
-        assert "filesystem.denyWrite" in err
-        assert "network" not in err
-        assert "default.json" in err
-        assert foreground == {}
+        assert foreground["settings"] == {
+            "network": {"allowedDomains": [], "deniedDomains": [], **settings.get("network", {})},
+            "filesystem": {
+                "denyRead": [],
+                "allowWrite": [],
+                "denyWrite": [],
+                **settings.get("filesystem", {}),
+            },
+        }
+        assert capsys.readouterr().err == ""
 
     @pytest.mark.parametrize(
-        ("settings", "missing"),
+        ("settings", "section", "missing"),
         [
-            ({"ripgrep": {"args": ["--hidden"]}}, "ripgrep.command"),
+            ({"ripgrep": {"args": ["--hidden"]}}, "ripgrep", "command"),
             (
                 {"network": {"mitmProxy": {"socketPath": "/run/m.sock"}}},
-                "network.mitmProxy.domains",
+                "network.mitmProxy",
+                "domains",
             ),
         ],
     )
@@ -631,6 +641,7 @@ class TestRunErrors:
         foreground: dict[str, object],
         capsys: pytest.CaptureFixture[str],
         settings: dict[str, object],
+        section: str,
         missing: str,
     ) -> None:
         host.install("srt")
@@ -638,25 +649,10 @@ class TestRunErrors:
 
         assert _run(_unlimited("echo", "hi")) == 1
 
-        assert missing in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert f"'{section}'" in err
+        assert f"'{missing}'" in err
         assert foreground == {}
-
-    def test_a_misspelled_required_key_is_named_in_the_error(
-        self, host: _Host, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        host.install("srt")
-        host.sandbox_settings(
-            json.dumps(
-                {
-                    "network": MINIMAL_SETTINGS["network"],
-                    "filesystem": {"denyReed": [], "allowWrite": [], "denyWrite": []},
-                }
-            )
-        )
-
-        assert _run(_unlimited("echo", "hi")) == 1
-
-        assert "filesystem.denyReed" in capsys.readouterr().err
 
     def test_the_project_patch_keeps_literal_path_entries(
         self, host: _Host, foreground: dict[str, object]

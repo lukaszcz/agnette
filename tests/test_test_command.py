@@ -470,7 +470,7 @@ def test_a_sandboxed_exec_is_confined_by_the_settings_files_and_ignores_run_conf
 ) -> None:
     write_sandbox_home(home, run_toml="[run]\nmemory = 5\n")
     srt = write_file(
-        tmp_path / "bin" / "srt", '#!/bin/sh\nshift 3\nprintf "sandboxed "\nexec sh -c "$*"\n'
+        tmp_path / "bin" / "srt", '#!/bin/sh\nshift 3\nprintf "sandboxed "\nexec "$@"\n'
     )
     srt.chmod(0o755)
     monkeypatch.setenv("PATH", f"{srt.parent}{os.pathsep}{os.environ['PATH']}")

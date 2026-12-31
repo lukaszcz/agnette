@@ -1769,8 +1769,8 @@ class TestExecConfigWiring:
         write_sandbox_home(home)
         srt = tmp_path / "bin" / "srt"
         srt.parent.mkdir()
-        # Like the real ``srt``: run the shell-quoted command after ``--``, here marked.
-        srt.write_text('#!/bin/sh\nshift 3\nprintf "sandboxed "\nexec sh -c "$*"\n')
+        # Like the real ``srt``: run the command after ``--``, here marked.
+        srt.write_text('#!/bin/sh\nshift 3\nprintf "sandboxed "\nexec "$@"\n')
         srt.chmod(0o755)
         monkeypatch.setenv("PATH", f"{srt.parent}{os.pathsep}{os.environ['PATH']}")
         use_home(monkeypatch, home, tmp_path)

@@ -1,9 +1,9 @@
 """What each SRT sandbox setting takes, checked before `srt` reads the settings.
 
-`srt` may report settings it finds invalid and then run the command without any of their
-rules, so a bad value must never reach it. The tables cover the settings `srt` reads from a
-file; one they do not know may be of another version, and is only warned of. A form that only
-some versions take, such as a port in a domain, passes.
+An `srt` older than the documented minimum replaces settings it finds invalid with defaults that
+deny no reads, so a bad value must never reach it. The tables cover the settings `srt` reads
+from a file; one they do not know may be of another version, and is only warned of. A form that
+only some versions take, such as a port in a domain, passes.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Final, TypeAlias, cast
 
 from agnette.util.text import bounded, close_names, name_clause, quoted
 
-__all__ = ["check_settings", "missing_settings"]
+__all__ = ["check_settings"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,8 +143,8 @@ _FILESYSTEM: Final[Mapping[str, _Schema]] = {
 }
 
 _KEYS: Final[Mapping[str, _Schema]] = {
-    "network": _Section(_NETWORK, required=("allowedDomains", "deniedDomains")),
-    "filesystem": _Section(_FILESYSTEM, required=("denyRead", "allowWrite", "denyWrite")),
+    "network": _Section(_NETWORK),
+    "filesystem": _Section(_FILESYSTEM),
     "default": _TEXT,
     "credentials": _OBJECT,
     "ignoreViolations": _MapOf(_TEXTS),
@@ -163,7 +163,7 @@ _KEYS: Final[Mapping[str, _Schema]] = {
     "windows": _OBJECT,
 }
 
-_SETTINGS: Final = _Section(_KEYS, required=("network", "filesystem"))
+_SETTINGS: Final = _Section(_KEYS)
 
 
 def check_settings(settings: Mapping[str, object]) -> list[str]:
@@ -174,24 +174,6 @@ def check_settings(settings: Mapping[str, object]) -> list[str]:
     if problems:
         raise ValueError("; ".join(problems))
     return warnings
-
-
-def missing_settings(settings: Mapping[str, object]) -> list[str]:
-    """Return the required keys that *settings*, checked and merged, lack."""
-    return _missing(settings, _SETTINGS, "")
-
-
-def _missing(value: Mapping[str, object], section: _Section, path: str) -> list[str]:
-    missing: list[str] = []
-    for key, schema in section.keys.items():
-        if key not in value and key not in section.required:
-            continue
-        if isinstance(schema, _Section):
-            inner = cast(Mapping[str, object], value.get(key, {}))
-            missing.extend(_missing(inner, schema, f"{path}{key}."))
-        elif key not in value:
-            missing.append(f"{path}{key}")
-    return missing
 
 
 def _check(
@@ -215,6 +197,10 @@ def _check(
     elif not isinstance(value, dict):
         reject("an object")
     else:
+        if isinstance(schema, _Section):
+            for key in schema.required:
+                if key not in value:
+                    reject(f"an object with the key {quoted(key)}")
         for key, item in cast(dict[str, object], value).items():
             inner = f"{path}.{key}" if path else key
             if isinstance(schema, _MapOf):
