@@ -1254,7 +1254,7 @@ class EffectHandlers:
         *,
         command: str,
         target_type_label: str,
-        last_raw: str | None,
+        last_raw: str,
         last_errors: tuple[ReqValidationError, ...],
     ) -> NoReturn:
         """Raise ``ExecError`` for a typed shell-output parse failure.
@@ -1268,15 +1268,15 @@ class EffectHandlers:
         self._raise_exec_error(
             f"{subject} as '{target_type_label}'"
             + (f": {detail}" if detail else "")
-            + f"; output: {quoted_excerpt(last_raw or '')}",
+            + f"; output: {quoted_excerpt(last_raw)}",
             command=command,
             exit_code=0,
-            stdout=last_raw or "",
+            stdout=last_raw,
             stderr=detail,
         )
 
-    def _decode_exec_stdout(self, cmd: str, exit_code: int, stdout: CapturedOutput) -> str:
-        """Decode stdout strictly; raise ``ExecError`` immediately on failure.
+    def _decode_exec_stdout(self, cmd: str, stdout: CapturedOutput) -> str:
+        """Decode a succeeded command's stdout strictly; raise ``ExecError`` on failure.
 
         Never retried by ``parse-error-retries``: invalid bytes are not a content
         mismatch, and re-running a side-effecting command repeats the same
@@ -1287,7 +1287,7 @@ class EffectHandlers:
             self._raise_exec_error(
                 _undecodable_message(cmd, note),
                 command=cmd,
-                exit_code=exit_code,
+                exit_code=0,
                 stdout="",
                 stderr="",
             )
@@ -1405,7 +1405,7 @@ class EffectHandlers:
 
     def _run_exec_shell(
         self, invocation: _ShellInvocation
-    ) -> tuple[CapturedOutput, CapturedOutput, int | None]:
+    ) -> tuple[CapturedOutput, CapturedOutput, int]:
         """Run *invocation*, or have the policy's shell fake answer for it; raise
         ``ExecError`` on spawn failure, sandbox preparation failure, or timeout.
 
@@ -1463,16 +1463,18 @@ class EffectHandlers:
                 stderr=stderr_text,
                 timed_out=True,
             )
+        # A command that ran to its end has an exit code.
+        returncode = cast(int, result.returncode)
         self._ctx._trace.exec_command(
             command=cmd,
-            exit_code=result.returncode if result.returncode is not None else 0,
+            exit_code=returncode,
             duration=result.elapsed,
             stdout=result.stdout.display(),
             stderr=result.stderr.display(),
             timed_out=False,
             span=self._ctx._user_location(location),
         )
-        return result.stdout, result.stderr, result.returncode
+        return result.stdout, result.stderr, returncode
 
     def _eval_shell_operands(self, node: IrExec | IrShell) -> _ShellOperands:
         """Evaluate the operands saying what command to run and how."""
@@ -1512,8 +1514,7 @@ class EffectHandlers:
         """Handle IrShell: run a shell command and return its ``ShellResult``."""
         operands = self._eval_shell_operands(node)
         invocation = self._shell_invocation(operands, node.location)
-        stdout, stderr, returncode = self._run_exec_shell(invocation)
-        exit_code = returncode if returncode is not None else 0
+        stdout, stderr, exit_code = self._run_exec_shell(invocation)
         stdout_text, stderr_text, note = _decode_exec_streams(stdout, stderr)
         if note:
             self._raise_exec_error(
@@ -1547,7 +1548,7 @@ class EffectHandlers:
         # Run shell once (raises on spawn error or timeout).
         stdout, stderr, returncode = self._run_exec_shell(invocation)
 
-        if returncode is not None and returncode != 0:
+        if returncode != 0:
             self._raise_nonzero_exit_error(cmd, returncode, stdout, stderr)
 
         # Unit contract: successful output is deliberately discarded.
@@ -1555,15 +1556,14 @@ class EffectHandlers:
             return UNIT_VALUE
 
         # Text codec: return stdout directly
-        exit_code = returncode if returncode is not None else 0
-        captured = self._decode_exec_stdout(cmd, exit_code, stdout)
+        captured = self._decode_exec_stdout(cmd, stdout)
         if isinstance(contract, TextContractRequest):
             return TextValue(captured)
 
         # Parse/retry loop for typed exec
         effective_strict = self._effective_strict(output)
 
-        last_raw: str | None = captured
+        last_raw = captured
         last_errors: tuple[ReqValidationError, ...] = ()
 
         for attempt in range(max_attempts):
@@ -1573,20 +1573,20 @@ class EffectHandlers:
                 # ``PreparedSandboxCommand`` (temp settings, scope name) for
                 # each spawn, never reused across attempts.
                 stdout2, stderr2, rc2 = self._run_exec_shell(invocation)
-                if rc2 is not None and rc2 != 0:
+                if rc2 != 0:
                     self._raise_nonzero_exit_error(cmd, rc2, stdout2, stderr2)
-                last_raw = self._decode_exec_stdout(cmd, rc2 if rc2 is not None else 0, stdout2)
+                last_raw = self._decode_exec_stdout(cmd, stdout2)
 
             result = self._ctx._parse_host_output(
-                last_raw or "",
+                last_raw,
                 contract,
                 effective_strict=effective_strict,
                 source=OutputSource.COMMAND,
             )
             self._ctx._trace.parse_result(
                 ok=result.ok,
-                raw=last_raw or "",
-                normalized_raw=result.normalized_raw or (last_raw or ""),
+                raw=last_raw,
+                normalized_raw=result.normalized_raw or last_raw,
                 error_summary=result.error_msg or violations_summary(result.errors),
                 span=self._ctx._user_location(node.location),
             )

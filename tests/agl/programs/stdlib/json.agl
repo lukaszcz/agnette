@@ -56,6 +56,7 @@ program def main(mode: int) -> unit =
         print(json::try-parse("{\"a\": 1, \"a\": 2}") is Err)
         print(json::try-parse-lenient("{'a': 1, '\\u0061': 2}") is Err)
         print(json::parse("\"\\ud83d\\ude00\"") == "😀" as json)
+    | 12 => print(json::parse("{\"\\u017c\": \"na\\u00efve 日本\"}"))
     | 99 => print(json::try-parse-lenient("Here: {\"a\": 1, \"a\": 2,}") is Err)
     | _ =>
         let null-value = json::parse("null")

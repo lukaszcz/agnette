@@ -29,6 +29,7 @@ from agnette.packages.manifest import CommandSpec, expanded_commands
 from agnette.packages.record import RecordEntry, serialize_record
 from tests._package_helpers import archive_contents, write_zip
 from tests._parse_counts import parse_counts
+from tests._proc_helpers import open_fd_count
 
 
 def _package_tree(tmp_path: Path) -> Path:
@@ -315,11 +316,13 @@ def test_write_archive_materializes_source_symlinks_and_rejects_casefolding_coll
     (root / "linked.agl").symlink_to(root / MODULE_TREE_DIRNAME / "main.agl")
     archive_path = tmp_path / "linked.agmpkg"
 
+    descriptors = open_fd_count()
     write_archive(root, archive_path)
     extracted = tmp_path / "extracted"
     extracted.mkdir()
     extract_archive(archive_path, extracted)
 
+    assert open_fd_count() == descriptors
     assert (extracted / "linked.agl").read_text(encoding="utf-8") == (
         "program def main() -> unit = ()\n"
     )
@@ -372,8 +375,11 @@ def test_archive_verification_rejects_a_record_that_does_not_match_its_contents(
     contents[prefix + "src/main.agl"] = b"changed"
     write_zip(archive_path, list(contents.items()))
 
-    with pytest.raises(ArchiveError, match="RECORD"):
+    with pytest.raises(ArchiveError, match="RECORD") as rejected:
         _verify(archive_path)
+
+    assert "src/main.agl" in str(rejected.value)
+    assert "package.toml" not in str(rejected.value)
 
 
 def test_write_archive_refuses_destinations_inside_the_source_tree(tmp_path: Path) -> None:
@@ -544,6 +550,22 @@ def test_write_archive_rejects_a_source_that_grows_past_a_limit_after_inspection
     payload.write_bytes(b"small")
     monkeypatch.setattr(package_archive, limit, 4096)
     _after_source_stat(monkeypatch, payload, lambda: payload.write_bytes(b"x" * 8192))
+
+    with pytest.raises(ArchiveError):
+        write_archive(root, tmp_path / "package.agmpkg")
+    assert not (tmp_path / "package.agmpkg").exists()
+
+
+def test_write_archive_counts_every_file_towards_the_total_after_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file that grew fits the limit alone, but not beside its neighbour."""
+    root = _package_tree(tmp_path)
+    (root / "neighbour.bin").write_bytes(b"x" * 3000)
+    payload = root / "payload.bin"
+    payload.write_bytes(b"small")
+    monkeypatch.setattr(package_archive, "MAX_ARCHIVE_TOTAL_SIZE", 4096)
+    _after_source_stat(monkeypatch, payload, lambda: payload.write_bytes(b"x" * 3000))
 
     with pytest.raises(ArchiveError):
         write_archive(root, tmp_path / "package.agmpkg")
@@ -1353,15 +1375,33 @@ def test_archive_reader_rejects_unsorted_record_and_mismatched_prefix(tmp_path: 
         _verify(archive_path)
 
 
-@pytest.mark.parametrize("component", ["CON", "aux.txt", "trailing.", "trailing ", "bad?.txt"])
+@pytest.mark.parametrize(
+    "component", ["CON", "aux.txt", "lpt1", "trailing.", "trailing ", "bad?.txt", "bad\tname.txt"]
+)
 def test_write_archive_rejects_windows_portability_invalid_components(
     tmp_path: Path, component: str
 ) -> None:
     root = _package_tree(tmp_path)
     (root / component).write_text("bad", encoding="utf-8")
 
-    with pytest.raises(ArchiveError, match=re.escape(component)):
+    with pytest.raises(ArchiveError, match=re.escape(repr(component))):
         write_archive(root, tmp_path / "package.agmpkg")
+
+
+def test_an_archive_path_component_has_at_most_255_characters(tmp_path: Path) -> None:
+    root = _package_tree(tmp_path)
+    (root / ("a" * 255)).write_text("longest", encoding="utf-8")
+    archive_path = tmp_path / "package.agmpkg"
+
+    metadata = write_archive(root, archive_path)
+    assert _verify(archive_path) == metadata
+
+    contents = archive_contents(archive_path)
+    prefix = "review_tools-1.2.3/"
+    contents[prefix + "a" * 256] = contents.pop(prefix + "a" * 255)
+    _write_recorded_zip(archive_path, prefix, dict(sorted(contents.items())))
+    with pytest.raises(ArchiveError):
+        _verify(archive_path)
 
 
 def test_write_archive_rejects_excessive_path_depth(
@@ -1377,17 +1417,50 @@ def test_write_archive_rejects_excessive_path_depth(
         write_archive(root, tmp_path / "package.agmpkg")
 
 
-def test_archive_readers_reject_noncanonical_zip_entry_metadata_and_flags(tmp_path: Path) -> None:
-    root = _package_tree(tmp_path)
+@pytest.mark.parametrize(
+    "offset",
+    [
+        pytest.param(4, id="create-version"),
+        pytest.param(5, id="create-system"),
+        pytest.param(6, id="extract-version"),
+        pytest.param(7, id="reserved"),
+        pytest.param(8, id="flags"),
+        pytest.param(12, id="time"),
+        pytest.param(34, id="disk"),
+        pytest.param(36, id="internal-attributes"),
+        pytest.param(38, id="external-attributes"),
+    ],
+)
+def test_archive_readers_reject_a_noncanonical_zip_entry_field(tmp_path: Path, offset: int) -> None:
     archive_path = tmp_path / "package.agmpkg"
-    write_archive(root, archive_path)
-    contents = archive_contents(archive_path)
-
-    write_zip(archive_path, list(contents.items()))
+    write_archive(_package_tree(tmp_path), archive_path)
     raw = bytearray(archive_path.read_bytes())
-    central_directory = raw.index(b"PK\x01\x02")
-    raw[central_directory + 8] |= 0x01
+    raw[raw.index(b"PK\x01\x02") + offset] ^= 0x01
     archive_path.write_bytes(raw)
+
+    with pytest.raises(ArchiveError):
+        _verify(archive_path)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("extra", b"\xfe\xca\x00\x00"),
+        ("comment", b"note"),
+        ("compress_type", zipfile.ZIP_STORED),
+    ],
+)
+def test_archive_readers_reject_noncanonical_zip_entry_data(
+    tmp_path: Path, field: str, value: object
+) -> None:
+    archive_path = tmp_path / "package.agmpkg"
+    write_archive(_package_tree(tmp_path), archive_path)
+    with zipfile.ZipFile(archive_path) as source:
+        entries = [(info, source.read(info)) for info in source.infolist()]
+    setattr(entries[0][0], field, value)
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        for info, content in entries:
+            archive.writestr(info, content)
 
     with pytest.raises(ArchiveError):
         _verify(archive_path)
@@ -1643,6 +1716,38 @@ def test_archive_verification_rejects_an_entry_shorter_than_its_declared_size(
         _verify(archive_path)
 
 
+def _write_recorded_zip(archive_path: Path, prefix: str, contents: dict[str, bytes]) -> None:
+    """Write *contents*, entries under *prefix*, with a RECORD that matches them."""
+    entries = tuple(
+        RecordEntry(name.removeprefix(prefix), hashlib.sha256(value).hexdigest())
+        for name, value in sorted(contents.items())
+        if name != prefix + "RECORD"
+    )
+    contents[prefix + "RECORD"] = serialize_record(entries).encode()
+    write_zip(archive_path, list(contents.items()))
+
+
+def test_archive_discipline_rejects_a_command_named_like_a_config_section(tmp_path: Path) -> None:
+    """Only the installed copy of an older package may keep such a command."""
+    root = _package_tree(tmp_path)
+    (root / "package.toml").write_text(
+        '[package]\nversion = "1.2.3"\nname = "review_tools"\n\n'
+        '[commands]\nlaunch = { program = "review_tools/main::main" }\n',
+        encoding="utf-8",
+    )
+    archive_path = tmp_path / "package.agmpkg"
+    write_archive(root, archive_path)
+    contents = archive_contents(archive_path)
+    prefix = "review_tools-1.2.3/"
+    manifest = contents[prefix + "package.toml"]
+    contents[prefix + "package.toml"] = manifest.replace(b"launch", b"agent")
+    _write_recorded_zip(archive_path, prefix, contents)
+    assert _verify(archive_path).manifest.commands.keys() == {"agent"}
+
+    with pytest.raises(ArchiveError, match="agent"):
+        verify_archive_discipline(archive_path)
+
+
 def test_archive_verification_rejects_a_non_normalized_manifest_with_a_matching_record(
     tmp_path: Path,
 ) -> None:
@@ -1653,13 +1758,7 @@ def test_archive_verification_rejects_a_non_normalized_manifest_with_a_matching_
     prefix = "review_tools-1.2.3/"
     manifest_name = prefix + "package.toml"
     contents[manifest_name] = b'[package]\nversion = "1.2.3"\nname = "review_tools"\n'
-    entries = tuple(
-        RecordEntry(name.removeprefix(prefix), hashlib.sha256(value).hexdigest())
-        for name, value in sorted(contents.items())
-        if name != prefix + "RECORD"
-    )
-    contents[prefix + "RECORD"] = serialize_record(entries).encode()
-    write_zip(archive_path, list(contents.items()))
+    _write_recorded_zip(archive_path, prefix, contents)
 
     with pytest.raises(ArchiveError):
         _verify(archive_path)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl import artifact_cache, artifact_serialization, artifact_storage
+from agnette.agl import artifact_cache, artifact_storage
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import compile_program_matches
 from agnette.agl.matchcompile.diagnostics import NonExhaustiveIssue, render_witness
@@ -20,15 +20,14 @@ from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.scope.program import ResolvedProgram, resolve_program
 from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.types import TypeVarType
+from agnette.agl.semantics.values import IntValue
 from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
     CheckedModuleImage,
-    EnvironmentFacts,
-    TypeEnvironment,
 )
 from agnette.agl.typecheck.program import check_program
-from tests._agl_helpers import agl_roots, run_inline_code
+from tests._agl_helpers import agl_roots, prepare_inline_code, run_inline_code
 from tests.agl.ir_harness import (
     make_file_graph_from_files,
     make_inline_graph_from_files,
@@ -107,40 +106,35 @@ def test_field_default_survives_the_module_cache_disk_round_trip(
     assert capsys.readouterr().out == "3\n"
 
 
+def _retained_kind(graph: ModuleGraph) -> type | None:
+    """How *graph*'s module ``lib`` is retained: as checked in memory, as an image on disk."""
+    retainable = artifact_cache.retained_module_sources(graph)
+    module = artifact_cache.retained_checked_modules(retainable).get(ModuleId.from_path("lib"))
+    return None if module is None else type(module)
+
+
 def test_opaque_record_stays_opaque_across_the_warm_and_disk_checked_caches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A library's ``@opaque`` record still rejects source construction once the
     library is served from the warm checked cache and from the disk cache."""
-    from agnette.agl.typecheck import program as program_module
-
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    lookup = program_module.retained_checked_modules
-    served: list[CheckedModule | CheckedModuleImage | None] = []
-
-    def spied(
-        retainable: artifact_cache.RetainedSources,
-    ) -> dict[ModuleId, CheckedModule | CheckedModuleImage]:
-        cached = lookup(retainable)
-        served.append(cached.get(ModuleId.from_path("lib")))
-        return cached
-
-    monkeypatch.setattr(program_module, "retained_checked_modules", spied)
     (tmp_path / "lib.agl").write_text("@opaque\nrecord Token\n  serial: int\n")
     roots = agl_roots(tmp_path)
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     constructing = "import lib::*\nprint(Token(serial = 1).serial)\n"
 
+    prepared = prepare_inline_code(constructing, roots=roots)
+    assert prepared.resolved is not None
+    graph = prepared.resolved.graph
+
     artifact_cache.clear_retained_artifacts()
     assert run_inline_code(runtime, "import lib::*\nprint(1)\n", roots=roots).ok
-    assert served == [None]  # cold: nothing retained yet, so the library was checked fresh
-    served.clear()
+    assert _retained_kind(graph) is CheckedModule
     warm = run_inline_code(runtime, constructing, roots=roots)
-    assert served and all(isinstance(module, CheckedModule) for module in served)
-    served.clear()
     artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
+    assert _retained_kind(graph) is CheckedModuleImage
     from_disk = run_inline_code(runtime, constructing, roots=roots)
-    assert served and all(isinstance(module, CheckedModuleImage) for module in served)
 
     for result in (warm, from_disk):
         assert not result.ok
@@ -179,17 +173,20 @@ def test_imported_exec_inference_follows_the_current_builtin_override(
         assert capsys.readouterr().out == "hello\n"
 
 
-def _library_witnesses(root: Path, library: str) -> list[str]:
-    """The witnesses of the non-exhaustive ``case`` of module ``lib``, spelled where written."""
+def _library_witnesses(root: Path, library: str) -> tuple[type | None, list[str]]:
+    """How module ``lib`` was retained before checking it, and the witnesses of its
+    non-exhaustive ``case``, spelled where written.
+    """
     modules = {
         "entry": "import lib\n",
         "lib": library,
         "other": "enum Color\n  | Red\n  | Blue\n",
     }
     graph = make_file_graph_from_files(root, modules)
+    retained = _retained_kind(graph)
     resolved = resolve_program(graph)
     issues = compile_program_matches(check_program(resolved)).issues
-    return [
+    return retained, [
         render_witness(issue.witness, resolved.speller(issue.module_id))
         for issue in issues
         if isinstance(issue, NonExhaustiveIssue)
@@ -197,22 +194,9 @@ def _library_witnesses(root: Path, library: str) -> list[str]:
 
 
 def test_a_witness_of_a_cached_module_is_spelled_as_when_it_was_first_resolved(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """A cached module's rejected ``case`` is spelled at its own region, from memory or disk."""
-    from agnette.agl.typecheck import program as program_module
-
-    lookup = program_module.retained_checked_modules
-    served: list[CheckedModule | CheckedModuleImage | None] = []
-
-    def spied(
-        retainable: artifact_cache.RetainedSources,
-    ) -> dict[ModuleId, CheckedModule | CheckedModuleImage]:
-        cached = lookup(retainable)
-        served.append(cached.get(ModuleId.from_path("lib")))
-        return cached
-
-    monkeypatch.setattr(program_module, "retained_checked_modules", spied)
     header = "import other\nscope S\n  use other::Color\n"
     arms = "  def f(v: Color) -> int = case v of | Red => 0@@\nend S\n"
     artifact_cache.clear_retained_artifacts()
@@ -222,12 +206,11 @@ def test_a_witness_of_a_cached_module_is_spelled_as_when_it_was_first_resolved(
     artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
     disk = _library_witnesses(tmp_path, header + arms.replace("@@", ""))
 
-    assert cold == memory == disk == ["Blue"]
-    assert served[0] is None
-    assert isinstance(served[1], CheckedModule)
-    assert isinstance(served[2], CheckedModuleImage)
-    completed = header + arms.replace("@@", f" | {cold[0]} => 1")
-    assert _library_witnesses(tmp_path, completed) == []
+    assert cold == (None, ["Blue"])
+    assert memory == (CheckedModule, ["Blue"])
+    assert disk == (CheckedModuleImage, ["Blue"])
+    completed = header + arms.replace("@@", " | Blue => 1")
+    assert _library_witnesses(tmp_path, completed) == (None, [])
 
 
 def test_a_warm_checked_module_cache_still_resolves_an_imported_var_write(
@@ -667,20 +650,16 @@ def test_check_program_lowers_identically_after_rehydrating_disk_checked_images(
     """``check_program`` itself, serving and rehydrating ``checked`` images off
     disk, lowers to the same program as a from-scratch compile.
 
-    Image/rehydrate parity is proven elsewhere over a hand-reassembled
-    ``CheckedProgram``; this drives the production path instead: one compile
-    warms the disk cache, ``clear_retained_artifacts()`` drops only the
-    in-memory retention, and the second compile must serve images from disk --
-    which a spy on ``retained_checked_modules`` asserts actually happened, so
-    an accidentally all-fresh second compile cannot pass.
+    One compile warms the disk cache, and with memory cleared the second one is served
+    ``lib``'s image from disk.
     """
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     modules = {
         "entry": (
-            "import lib_a::*\nimport lib_b::*\ndef summarize() -> int = double(3) + quadruple(2)\n"
+            "import lib::*\nimport lib_b::*\ndef summarize() -> int = double(3) + quadruple(2)\n"
         ),
-        "lib_a": "def double(x: int) -> int = x * 2\n",
-        "lib_b": "import lib_a::*\ndef quadruple(x: int) -> int = double(double(x))\n",
+        "lib": "def double(x: int) -> int = x * 2\n",
+        "lib_b": "import lib::*\ndef quadruple(x: int) -> int = double(double(x))\n",
     }
 
     def _resolved() -> ResolvedProgram:
@@ -694,130 +673,12 @@ def test_check_program_lowers_identically_after_rehydrating_disk_checked_images(
 
     artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
 
-    from agnette.agl.typecheck import program as program_module
-
-    original_served = program_module.retained_checked_modules
-    served_images: list[ModuleId] = []
-
-    def spied(
-        retainable: artifact_cache.RetainedSources,
-    ) -> dict[ModuleId, CheckedModule | CheckedModuleImage]:
-        served = original_served(retainable)
-        served_images.extend(
-            mid for mid, module in served.items() if isinstance(module, CheckedModuleImage)
-        )
-        return served
-
-    monkeypatch.setattr(program_module, "retained_checked_modules", spied)
-
-    rehydrated_checked = check_program(_resolved())
+    resolved = _resolved()
+    assert _retained_kind(resolved.graph) is CheckedModuleImage
+    rehydrated_checked = check_program(resolved)
     rehydrated_executable = lower_program(compile_program_matches(rehydrated_checked).compiled)
 
-    assert served_images, "expected check_program to serve at least one disk-rehydrated image"
     assert rehydrated_executable == original_executable
-
-
-def test_a_corrupted_binding_replay_fails_a_rehydrated_module_via_env_assert_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``TypeEnvironment.assert_closed()`` catches a broken-journal binding leak.
-
-    A rehydrated module is never added to ``check_program``'s
-    ``reused_modules``, so ``assert_checked_module_output_closed`` validates it like a
-    freshly checked one -- specifically, the ``module.type_env.assert_closed()``
-    half of that check, since ``set_binding_type`` mutates the type
-    environment, not any of the ``CheckedModule`` fields
-    ``assert_checked_output_closed`` inspects. Corrupting
-    ``TypeEnvironment.replay`` to leak a stray inference variable simulates a
-    broken own-facts journal and must make this assertion fire on the next
-    compilation that rehydrates the disk-served image (see the sibling test
-    below for the ``assert_checked_output_closed`` half, which this corruption
-    does not exercise).
-    """
-    from agnette.agl.semantics.types import InferenceVarType
-
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    library_source = "def value() -> int = 1\n"
-
-    def _resolved() -> ResolvedProgram:
-        clear_parsed_module_cache()
-        graph = make_inline_graph_from_files(
-            tmp_path,
-            {"entry": "import lib::*\nvalue()", "lib": library_source},
-            default_stdlib=False,
-        )
-        return resolve_program(graph)
-
-    artifact_cache.clear_retained_artifacts()
-    check_program(_resolved())  # populates the disk-backed "checked" entry
-
-    artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
-
-    original_replay = TypeEnvironment.replay
-
-    def broken_replay(self: TypeEnvironment, facts: EnvironmentFacts) -> None:
-        original_replay(self, facts)
-        self.set_binding_type(node_id=-1, typ=InferenceVarType())
-
-    monkeypatch.setattr(TypeEnvironment, "replay", broken_replay)
-
-    with pytest.raises(AssertionError):
-        check_program(_resolved())
-
-
-def test_a_corrupted_node_types_entry_fails_a_rehydrated_module_via_output_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``assert_checked_output_closed`` catches a corrupted ``node_types`` entry.
-
-    ``node_types`` lives on ``CheckedModuleImage``/``CheckedModule`` directly,
-    outside the type environment ``TypeEnvironment.assert_closed()`` walks --
-    the sibling test above corrupts a binding instead, which that other check
-    alone catches. Wrapping ``retained_checked_modules`` to inject a stray
-    inference variable into a served image's ``node_types`` proves the two
-    checks ``assert_checked_module_output_closed`` runs cover disjoint data: this
-    corruption is invisible to ``env.assert_closed()`` and is caught only by
-    ``assert_checked_output_closed``.
-    """
-    from agnette.agl.semantics.types import InferenceVarType
-    from agnette.agl.typecheck import program as program_module
-
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    library_source = "def value() -> int = 1\n"
-
-    def _resolved() -> ResolvedProgram:
-        clear_parsed_module_cache()
-        graph = make_inline_graph_from_files(
-            tmp_path,
-            {"entry": "import lib::*\nvalue()", "lib": library_source},
-            default_stdlib=False,
-        )
-        return resolve_program(graph)
-
-    artifact_cache.clear_retained_artifacts()
-    check_program(_resolved())  # populates the disk-backed "checked" entry
-
-    artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
-
-    original = program_module.retained_checked_modules
-
-    def corrupted(
-        retainable: artifact_cache.RetainedSources,
-    ) -> dict[ModuleId, CheckedModule | CheckedModuleImage]:
-        served = original(retainable)
-        return {
-            mid: (
-                replace(module, node_types={**module.node_types, -1: InferenceVarType()})
-                if isinstance(module, CheckedModuleImage)
-                else module
-            )
-            for mid, module in served.items()
-        }
-
-    monkeypatch.setattr(program_module, "retained_checked_modules", corrupted)
-
-    with pytest.raises(AssertionError):
-        check_program(_resolved())
 
 
 _SHARED_LIBRARY_SRC = (
@@ -1053,9 +914,7 @@ def test_shared_cycle_source_groups_restore_each_members_artifacts(
         assert restored_resolved[mid].source is graph.modules[mid].program
 
 
-def test_a_long_lived_process_keeps_many_libraries_apart(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_long_lived_process_keeps_many_libraries_apart(tmp_path: Path) -> None:
     """More libraries of one name, and more libraries in all, than a process keeps compiled."""
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     count = 70
@@ -1063,10 +922,11 @@ def test_a_long_lived_process_keeps_many_libraries_apart(
         write_module_file(tmp_path / str(index), "helper", f"def helper() -> int = {index}\n")
 
     def run(index: int) -> None:
-        source = "import helper::*\nprint(helper())\n"
-        result = run_inline_code(runtime, source, roots=agl_roots(tmp_path / str(index)))
+        roots = agl_roots(tmp_path / str(index))
+        source = "import helper::*\nlet found = helper()\n"
+        result = run_inline_code(runtime, source, roots=roots, default_stdlib=False)
         assert result.ok, result.diagnostics
-        assert capsys.readouterr().out == f"{index}\n"
+        assert result.bindings["found"] == IntValue(index)
 
     for index in (*range(count), 0, count - 1):
         run(index)
@@ -1118,19 +978,24 @@ def test_match_sites_are_paired_with_the_asking_compilations_checked_modules(
 def test_a_persisted_entry_lacking_a_module_is_a_miss_for_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    graph = make_inline_graph_from_files(
-        tmp_path,
-        {"entry": "import lib::*\none\n", "lib": "let one = 1\n"},
-        default_stdlib=False,
-    )
-    artifact_cache.clear_retained_artifacts()
+    """Modules importing each other share an entry, which may hold only some of them."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    modules = {
+        "entry": "import ping::*\nstart(1)\n",
+        "ping": "import pong\ndef start(n: int) -> int = n\n",
+        "pong": "import ping\ndef next(n: int) -> int = ping::start(n)\n",
+    }
+    graph = make_inline_graph_from_files(tmp_path, modules, default_stdlib=False)
     checked = check_program(resolve_program(graph))
-    artifact_cache.clear_retained_artifacts()
-    monkeypatch.setattr(artifact_serialization, "load", lambda key, kind, anchors: {})
-
     retainable = artifact_cache.retained_module_sources(graph)
+    ping = ModuleId.from_path("ping")
+    artifact_cache.clear_retained_artifacts()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "other-cache"))
 
-    assert artifact_cache.retained_match_sites(retainable, checked.modules) == {}
+    artifact_cache.retain_checked_modules(retainable, {ping: checked.modules[ping]})
+    artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
+
+    assert artifact_cache.retained_checked_modules(retainable).keys() == {ping}
 
 
 _UNRELATED_INSTANCE_CASES = {

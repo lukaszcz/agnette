@@ -160,6 +160,20 @@ def test_reading_uses_retained_function_parameter_seeds(tmp_path: Path) -> None:
     assert _value(session, "settings::wanted.text") == TextValue("7x")
 
 
+def test_reading_follows_a_loop_run_in_the_session(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        tags=_TAGS,
+        settings='import tags::*\n@param let wanted: Tag = Tag("unset")\n',
+    )
+    session = _session(tmp_path, {"wanted": "w"})
+    assert session.eval_entry("for x in [1, 2] do\n  print x").ok
+
+    assert session.eval_entry("import settings").ok
+
+    assert _value(session, "settings::wanted.text") == TextValue("parsed w")
+
+
 def test_reading_sees_the_session_and_changes_nothing_in_it(tmp_path: Path) -> None:
     _write(
         tmp_path,

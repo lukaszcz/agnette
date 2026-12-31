@@ -102,7 +102,6 @@ let r = c is not Blue
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)) and isinstance(
@@ -255,6 +254,22 @@ def test_validate_rejects_a_cast_mixing_record_and_exception_nominals() -> None:
     program = _variant_is_program(node, {record.nominal: record, exc.nominal: exc})
     with pytest.raises(InvalidIrError):
         validate_ir(program, deep=True)
+
+
+def test_validate_rejects_a_cast_to_an_enum_nominal() -> None:
+    """A cast to an enum lists the enum's member records."""
+    enum = NominalDescriptor(NominalId(1), ENTRY_ID, (), "Color", NominalKind.ENUM, variants=())
+    loc = Location(source_id=SourceId(0), start_offset=0, end_offset=1, start_line=1, start_col=0)
+    node = IrNominalCast(
+        location=loc,
+        nominals=(enum.nominal,),
+        value=IrConstInt(loc, 1),
+        test_only=False,
+        source_label="Source",
+        target_label="Target",
+    )
+    with pytest.raises(InvalidIrError):
+        validate_ir(_variant_is_program(node, {enum.nominal: enum}), deep=True)
 
 
 def test_validate_rejects_a_cast_with_multiple_exception_nominals() -> None:

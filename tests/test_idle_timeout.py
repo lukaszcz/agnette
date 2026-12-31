@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import sys
+import threading
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
+from threading import TIMEOUT_MAX
 
 import pytest
 
@@ -15,6 +17,7 @@ from agnette.core.parse import (
     read_duration,
 )
 from agnette.core.process import run_capture_result
+from tests._proc_helpers import process_alive, wait_until, wait_until_dead
 from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 
 # ---------------------------------------------------------------------------
@@ -112,6 +115,9 @@ class TestPositiveTimeout:
     def test_seconds_become_the_wait(self) -> None:
         assert positive_timeout(Decimal("90.5")) == 90.5
 
+    def test_the_longest_wait_a_thread_can_take_is_accepted(self) -> None:
+        assert positive_timeout(Decimal(TIMEOUT_MAX)) == TIMEOUT_MAX
+
     @pytest.mark.parametrize(
         ("seconds", "problem"),
         [("0", "positive"), ("-1", "positive"), ("1e-400", "positive"), ("1e400", "too long")],
@@ -142,6 +148,18 @@ class TestIdleTimeout:
         result = run_capture_result([sys.executable, "-c", script], idle_timeout=idle_timeout)
         assert result.timed_out is True
         assert result.elapsed >= idle_timeout
+
+    def test_what_a_silent_child_started_is_killed_with_it(
+        self, pass_time: Callable[[float], None]
+    ) -> None:
+        script = f"sleep {OUTLIVES_DEADLOCK} >/dev/null 2>&1 & echo $!; wait"
+        result = run_capture_result(
+            ["sh", "-c", script],
+            stdout_callback=lambda _text: pass_time(DEADLOCK_TIMEOUT),
+            idle_timeout=DEADLOCK_TIMEOUT,
+        )
+        assert result.timed_out is True
+        wait_until_dead(int(result.stdout.text()))
 
     def test_process_that_keeps_producing_output_survives_timeout(
         self, tmp_path: Path, pass_time: Callable[[float], None]
@@ -179,10 +197,26 @@ class TestIdleTimeout:
         assert result.timed_out is True
         assert result.stdout.data == b"initial\n"
 
-    def test_idle_timeout_remains_active_after_output_streams_close(self) -> None:
-        script = f"import os, time; os.close(1); os.close(2); time.sleep({OUTLIVES_DEADLOCK})"
-        result = run_capture_result([sys.executable, "-c", script], idle_timeout=0.2)
+    def test_idle_timeout_remains_active_after_output_streams_close(
+        self, pass_time: Callable[[float], None]
+    ) -> None:
+        script = (
+            "import os, time; os.write(1, str(os.getpid()).encode()); os.close(1); os.close(2); "
+            f"time.sleep({OUTLIVES_DEADLOCK})"
+        )
+        threads = threading.active_count()
+
+        def outlast_the_streams(_text: str) -> None:
+            wait_until(lambda: threading.active_count() == threads, "both streams were read out")
+            pass_time(DEADLOCK_TIMEOUT)
+
+        result = run_capture_result(
+            [sys.executable, "-c", script],
+            stdout_callback=outlast_the_streams,
+            idle_timeout=DEADLOCK_TIMEOUT,
+        )
         assert result.timed_out is True
+        assert not process_alive(int(result.stdout.text()))
 
 
 # ---------------------------------------------------------------------------

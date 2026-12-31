@@ -1474,6 +1474,7 @@ class TestDerivedValueCompletion:
             ("--agent", ["AgentClaude", "AgentCodex", "AgentPi"]),
             ("--sandbox", ["none", "native", "auto", "Sandbox"]),
             ("--timeout", []),
+            ("--parse-error-retries", []),
         ],
     )
     def test_an_engine_setting(self, command: list[str], flag: str, expected: list[str]) -> None:

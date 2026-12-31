@@ -30,6 +30,8 @@ program def main(parts: array[path], path: path, base: path) -> unit =
   print(path::is-under("a/b/../..", "a"))
   print(path::expand-user("work/~/notes"))
   print(path::common-prefix(["/one/two/a.txt", "/one/three/b.txt"]))
+  print(path::relative-if-under("a/b/c", "a"))
+  print(path::relative-if-under("a/b", "c"))
   print(path::common-prefix([]))
   print(path::common-prefix(["/abs", "rel"]))
   print(path::parts("/one/two"))

@@ -14,17 +14,15 @@ def ref_names(output: str) -> object:
         return array([])
     names = ["HEAD"]
     for line in data.split(b"\n"):
-        if line:
-            try:
-                full, _, short = line.decode("utf-8").partition("\t")
-                if not short:
-                    continue
-                # Full-length hexadecimal names are interpreted as object IDs by git.
-                names.append(
-                    full
-                    if len(short) in (40, 64) and all(c in "0123456789abcdefABCDEF" for c in short)
-                    else short
-                )
-            except UnicodeDecodeError:
-                continue
+        try:
+            full, _, short = line.decode("utf-8").partition("\t")
+        except UnicodeDecodeError:
+            continue
+        if short:
+            # Full-length hexadecimal names are interpreted as object IDs by git.
+            names.append(
+                full
+                if len(short) in (40, 64) and all(c in "0123456789abcdefABCDEF" for c in short)
+                else short
+            )
     return array(names)

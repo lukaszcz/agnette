@@ -663,7 +663,7 @@ def _parse_recovered_json(
             f"Ambiguous {source.value}: multiple JSON values were found, but "
             "exactly one is required."
         )
-    if json_text is None or not isinstance(json_text, str):
+    if not isinstance(json_text, str):
         return ParseResult.failure(f"Could not extract a JSON value from the {source.value}")
     try:
         parsed_obj = parse_json_strict(json_text)

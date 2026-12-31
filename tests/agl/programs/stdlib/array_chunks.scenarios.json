@@ -11,6 +11,11 @@
       "expect": {"stdout": "[[1, 2, 3, 4]]\n[[\"a\", \"b\", \"c\"]]\n[]\n[1, 2, 3, 4]\n[1, 2, 3, 4, 9]\n", "calls": {}}
     },
     {
+      "name": "single_element_chunks",
+      "params": {"size": 1},
+      "expect": {"stdout": "[[1], [2], [3], [4]]\n[[\"a\"], [\"b\"], [\"c\"]]\n[]\n[1, 2, 3, 4]\n[1, 9]\n", "calls": {}}
+    },
+    {
       "name": "zero_chunk_size_is_rejected",
       "params": {"size": 0},
       "expect": {"stdout": "", "raises": {"type": "RangeError"}, "calls": {}}

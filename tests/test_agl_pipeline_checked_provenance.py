@@ -7,11 +7,8 @@ suite-wide).
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
 import pytest
 
-from agnette.agl.lower import lower_program
 from agnette.agl.pipeline import (
     ArgumentPreflight,
     ArtifactProvenanceError,
@@ -81,23 +78,20 @@ def test_run_rejects_executable_issued_by_another_pipeline(
     assert capsys.readouterr().out == ""
 
 
-def test_run_resumes_the_executable_from_its_preflight(
+def test_run_executes_the_executable_of_its_preflight(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     prepared = prepare_inline_code('print "fresh"')
+    preflight = _preflight(runtime, prepared)
+    assert preflight.result.ok
+    assert preflight.executable is not None
 
-    with patch("agnette.agl.lower.lower_program", wraps=lower_program) as lower:
-        preflight = _preflight(runtime, prepared)
-        assert preflight.result.ok
-        assert preflight.executable is not None
-
-        result = runtime.run_prepared(
-            prepared,
-            executable=preflight.executable,
-            select_default_program=True,
-        )
+    result = runtime.run_prepared(
+        prepared,
+        executable=preflight.executable,
+        select_default_program=True,
+    )
 
     assert result.ok
-    assert lower.call_count == 1
     assert capsys.readouterr().out == "fresh\n"

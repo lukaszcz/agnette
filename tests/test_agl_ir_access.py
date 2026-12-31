@@ -225,8 +225,7 @@ let s: text = "point: %{p}"
 ()
 """
     ir = evaluate_ir(source)
-    # Renders the expected string.
-    assert isinstance(ir["s"], TextValue)
+    assert ir["s"] == TextValue("point: Point(x = 1, y = 2)")
 
 
 def test_indexed_assignment_array_depth1() -> None:
@@ -436,7 +435,6 @@ let px = p.x
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)):
@@ -457,7 +455,6 @@ let x = xs[1]
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)):
@@ -480,7 +477,6 @@ def test_golden_template_lowers_to_ir_render_template() -> None:
 
     source = 'let x: text = "val: %{42}"\n()'
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)):
@@ -548,7 +544,6 @@ xs[0] := 99
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, IrIndexSet):

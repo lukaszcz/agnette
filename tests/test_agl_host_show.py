@@ -446,7 +446,7 @@ def _shown_labels(tmp_path: Path, companion: str) -> tuple[str, ...]:
     ("companion", "expected"),
     [
         ("return value.upper()", ("A", "B", "C")),
-        ("print(value)\n    return value", ("a", "b", "c")),
+        ("os.system('echo noise')\n    return value", ("a", "b", "c")),
         (
             "if value == 'b':\n"
             f"        pass_time({2 * DEADLOCK_TIMEOUT})\n"
@@ -500,6 +500,16 @@ def test_case_labels_share_no_files(tmp_path: Path) -> None:
     )
 
     assert _shown_labels(tmp_path, companion) == ("a False", "b False", "c False")
+
+
+def test_the_environment_of_a_case_label_names_its_own_directory(tmp_path: Path) -> None:
+    companion = (
+        "import os, tempfile\n\ndef mask(value):\n    here = os.getcwd()\n"
+        "    named = [os.environ['PWD'], os.environ['TMPDIR'], tempfile.gettempdir()]\n"
+        "    return f'{value} {named == [here] * 3}'\n"
+    )
+
+    assert _shown_labels(tmp_path, companion) == ("a True", "b True", "c True")
 
 
 def test_a_case_label_may_remove_its_working_directory(tmp_path: Path) -> None:
@@ -867,9 +877,11 @@ import stops
 exception Oops extends Exception
   first: stops::Stop
   second: stops::Mark
+  third: stops::Mark
 
 program def main() -> unit =
-  raise Oops(message = "m", first = stops::Stop("a"), second = stops::Mark("hidden"))
+  let mark = stops::Mark("hidden")
+  raise Oops(message = "m", first = stops::Stop("a"), second = mark, third = mark)
 """
     own = 'import stops\nprogram def main() -> unit =\n  raise stops::Stopped(message = "hidden")\n'
     driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
@@ -881,7 +893,7 @@ program def main() -> unit =
     assert whole is not None
     assert fields.type_name == "Oops"
     report = fields.to_message()
-    assert "first = <stops::Stop>, second = <stops::Mark>" in report
+    assert "first = <stops::Stop>, second = <stops::Mark>, third = <stops::Mark>" in report
     assert "hidden" not in report
     assert "<Stopped>" in whole.to_message()
 

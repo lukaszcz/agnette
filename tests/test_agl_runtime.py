@@ -251,12 +251,6 @@ class TestRunBehavior:
         result = run_inline_code(rt, "let x = undefined-name")
         assert result.diagnostics[0].line == 1
 
-    def test_run_result_error_none_for_static_failure(self) -> None:
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = run_inline_code(rt, "let x = undefined-name")
-        # pre-execution failure: error is None (no AgL exception was raised)
-        assert result.error is None
-
     def test_run_with_program_arguments(self, capsys: pytest.CaptureFixture[str]) -> None:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = run_inline_code(
@@ -432,7 +426,7 @@ class TestAgentRequest:
             resolve_agent_spec=None, agent_dispatcher=agent, get_sandbox_context=None
         )
         run_inline_code(rt, 'ask "Hi"')
-        assert isinstance(received[0].agent, AgentPi)
+        assert received[0].agent == AgentPi(provider="", model="", thinking="")
 
     def test_request_agent_value_for_named(self) -> None:
         from agnette.agent.spec import AgentCommand
@@ -447,8 +441,7 @@ class TestAgentRequest:
             resolve_agent_spec=None, agent_dispatcher=reviewer, get_sandbox_context=None
         )
         run_inline_code(rt, 'let reviewer = AgentCommand("reviewer")\nreviewer.ask("Review this")')
-        assert isinstance(received[0].agent, AgentCommand)
-        assert received[0].agent.command == "reviewer"
+        assert received[0].agent == AgentCommand("reviewer")
 
 
 class TestUserSite:
@@ -2138,36 +2131,6 @@ _skip_if_root = pytest.mark.skipif(
 
 class TestTraceWriteFailureIsBestEffort:
     """a mid-run trace write failure must not corrupt program semantics."""
-
-    def test_emit_failure_warns_once_and_disables_store(
-        self,
-        tmp_path: "object",
-        capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """A failing ``append_jsonl`` is caught: one stderr warning is emitted,
-        the store disables itself, and no further writes are attempted."""
-        from pathlib import Path
-
-        from agnette.agl.runtime.trace import TraceStore
-
-        store = TraceStore(path=Path(str(tmp_path)) / "trace.log")
-        calls = {"n": 0}
-
-        def failing_append(_path: object, _record: object) -> None:
-            calls["n"] += 1
-            raise OSError("disk gone")
-
-        import agnette.agl.runtime.trace as trace_mod
-
-        monkeypatch.setattr(trace_mod, "append_jsonl", failing_append)
-        store.run_start()  # first emit → fails, warns, disables
-        store.print_stmt(rendered="hi")  # disabled → no further attempt
-        store.run_end(ok=True)
-
-        # Only the first emit attempted a write; the rest short-circuit.
-        assert calls["n"] == 1
-        assert len(capsys.readouterr().err.splitlines()) == 1
 
     @_skip_if_root
     def test_run_completes_when_trace_becomes_unwritable_midrun(

@@ -307,8 +307,11 @@ def _outcome_kinds(workdir: Path) -> dict[str, Any]:
 
 
 def test_outcomes_are_classified_as_delivered_failed_or_ended(tmp_path: Path) -> None:
-    outcomes = run_callable(_outcome_kinds, tmp_path, timeout=RUN_TIMEOUT).value
+    result = run_callable(_outcome_kinds, tmp_path, timeout=RUN_TIMEOUT)
+    outcomes = result.value
 
+    # What a child says as it fails or exits is no output of the program.
+    assert result.stdout == ""
     assert outcomes["delivered"] == ["D", "payload"]
     failed = outcomes["failed"]
     assert failed[0] == "F"
@@ -2707,6 +2710,25 @@ def _jump_the_clock_at_polls(seconds: float, until: float) -> None:
 
     mock.patch.object(time, "monotonic", lambda: clock() + passed).start()
     before_each_poll(jump).start()
+
+
+def _fork_beside_an_overdue_termination(workdir: Path) -> list[Any]:
+    ready = _Gate()
+    with _host(grace=0) as host:
+        overdue = host.fork(_stubborn(ready, _Gate()), ())
+        ready.wait()
+        host.start_termination(overdue.id)
+
+        def awaits_a_child_of_its_own() -> bytes:
+            return json.dumps(_show(host.outcome(host.fork(lambda: b"own", ()).id))).encode()
+
+        return _show(host.outcome(host.fork(awaits_a_child_of_its_own, ()).id))
+
+
+def test_a_child_leaves_the_overdue_terminations_of_its_parent_alone(tmp_path: Path) -> None:
+    run = run_callable(_fork_beside_an_overdue_termination, tmp_path, timeout=RUN_TIMEOUT)
+
+    assert run.value == ["D", '["D", "own"]']
 
 
 def _host_session_grace(workdir: Path) -> dict[str, Any]:

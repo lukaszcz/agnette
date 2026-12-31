@@ -172,8 +172,8 @@ def test_a_missing_host_value_of_a_repl_entry_is_reported_where_it_is_read(
 
 def test_a_repl_entry_interrupted_at_run_time_reports_no_location() -> None:
     session = ReplSession()
-    with patch("agnette.agl.eval.ir_interpreter.IrInterpreter.run", side_effect=KeyboardInterrupt):
-        result = session.eval_entry("1 + 1")
+    with patch("agnette.core.process.run_capture_result", side_effect=KeyboardInterrupt):
+        result = session.eval_entry('shell("true").stdout')
 
     assert not result.ok
     _assert_unlocated(result.diagnostics, REPL_LABEL)

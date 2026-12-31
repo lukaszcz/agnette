@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import textwrap
+from contextlib import nullcontext
 
 import pytest
 
@@ -87,6 +88,8 @@ def test_forked_policy_host_keeps_only_a_carried_default_session(carried: bool) 
     portable = sessions.portable([original] if carried else [])
     sessions.enter_forked_child(portable)
 
+    with nullcontext() if carried else pytest.raises(SessionHostError):
+        sessions.compact(original)
     current = sessions.default(agent, "cli", env={})
     assert (current == original) is carried
     sessions.snapshot(current)

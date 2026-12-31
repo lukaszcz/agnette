@@ -834,6 +834,8 @@ _ERROR_BODY = {"error": "scripted failure detail"}
             "JevRateLimitError",
             {"retry-after-ms": some_field(1500)},
         ),
+        # The SDK makes 1000.9999999999999 of it.
+        (429, {"retry-after": "1.001"}, "JevRateLimitError", {"retry-after-ms": some_field(1001)}),
         (429, {}, "JevRateLimitError", {"retry-after-ms": NONE_FIELD}),
         (500, {}, "JevServerError", {}),
         (529, {}, "JevServerError", {}),
@@ -878,14 +880,23 @@ def test_an_error_body_json_cannot_hold_is_null(monkeypatch: pytest.MonkeyPatch)
 
 
 @pytest.mark.parametrize(
-    ("outcome", "type_name", "field"),
+    ("outcome", "type_name", "field", "value"),
     (
-        ({"fail": "connection"}, "JevConnectionError", "cause"),
-        ({"fail": "timeout"}, "JevTimeoutError", "timeout"),
+        (
+            {"fail": "connection"},
+            "JevConnectionError",
+            "cause",
+            "scripted connection failure",
+        ),
+        ({"fail": "timeout"}, "JevTimeoutError", "timeout", Decimal(7)),
     ),
 )
 def test_a_request_without_a_response_raises_its_jev_error(
-    monkeypatch: pytest.MonkeyPatch, outcome: dict[str, object], type_name: str, field: str
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: dict[str, object],
+    type_name: str,
+    field: str,
+    value: object,
 ) -> None:
     body = _BILLING_CALL + "let _ = jev::system-one(null, billing, timeout = Some(7))\n"
     result, mount = _run_jev(monkeypatch, [outcome], body)
@@ -893,7 +904,7 @@ def test_a_request_without_a_response_raises_its_jev_error(
     assert result.error is not None
     assert result.error.type_name == type_name
     assert result.error.fields["request-id"] == NONE_FIELD
-    assert result.error.fields[field]
+    assert result.error.fields[field] == value
     mount.transport.assert_complete()
 
 

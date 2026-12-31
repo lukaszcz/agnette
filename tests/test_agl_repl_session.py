@@ -6231,6 +6231,7 @@ class TestEchoData:
         (
             ('{"a b": 1, "q\\"": 2}', '{\n  "a b": 1,\n  "q\\"": 2\n}'),
             ("{1: [true]}", "{\n  1: [\n    true\n  ]\n}"),
+            ("{1: [3], 2: []}", "{\n  1: [\n    3\n  ],\n  2: []\n}"),
             ("{1.50: 1}", "{\n  1.5: 1\n}"),
             ("{false: 1}", "{\n  false: 1\n}"),
             ("{Color::Tint(level = 2): 1}", "{\n  Color::Tint(level = 2): 1\n}"),

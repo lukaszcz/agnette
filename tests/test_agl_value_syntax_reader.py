@@ -71,10 +71,19 @@ def test_reads_text_escapes() -> None:
     assert node.value == "café \n %{x} %${X} ${x}"
 
 
-def test_reads_surrogate_pair_escape_combines_into_one_character() -> None:
-    node = read_value('"\\uD83D\\uDE00"')
-    assert isinstance(node, TextNode)
-    assert node.value == "\U0001f600"
+@pytest.mark.parametrize(
+    ("escaped", "value"),
+    [
+        ("\\uD83D\\uDE00", "\U0001f600"),
+        ("\\uD800\\uDC00", "\U00010000"),
+        ("\\uDBFF\\uDFFF", "\U0010ffff"),
+        ("\\uD7FF", "\ud7ff"),
+        ("\\uE000", "\ue000"),
+    ],
+    ids=["pair", "first-pair", "last-pair", "before-surrogates", "after-surrogates"],
+)
+def test_reads_an_escaped_character_around_the_surrogate_range(escaped: str, value: str) -> None:
+    assert read_value(f'"{escaped}"') == TextNode(value, 0, len(escaped) + 2)
 
 
 def test_array_with_trailing_comma_and_nesting() -> None:
@@ -130,7 +139,10 @@ def test_dict_nested_dict_values() -> None:
     assert isinstance(node, DictNode)
     inner = node.entries[0].value
     assert isinstance(inner, DictNode)
-    assert isinstance(inner.entries[0].value, DictNode)
+    assert inner.entries[0].key == TextNode("a", 5, 8)
+    assert inner.entries[0].value == DictNode(
+        (DictEntry(IntNode(2, 11, 12), IntNode(3, 14, 15), 11, 15),), 10, 16
+    )
 
 
 def test_empty_dict() -> None:
@@ -300,6 +312,7 @@ def test_deeply_nested_array_raises_value_syntax_error_not_recursion_error() -> 
         "[1, 2",
         '{"a": 1',
         "Circle(1",
+        "Circle(x",
         '"\\',
         '"\\u12',
         r'"\uXXXX"',
@@ -335,6 +348,7 @@ def test_deeply_nested_array_raises_value_syntax_error_not_recursion_error() -> 
         "unclosed-array",
         "unclosed-dict",
         "unclosed-call",
+        "unclosed-call-after-a-name",
         "backslash-at-eof-in-text",
         "incomplete-unicode-in-text",
         "invalid-hex-digit-in-text",

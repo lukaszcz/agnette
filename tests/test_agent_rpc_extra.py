@@ -7,7 +7,6 @@ import os
 import re
 import resource
 import signal
-import subprocess
 from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -28,6 +27,7 @@ from agnette.sandbox.request import SandboxLimits
 from tests._agl_helpers import (
     session_sandbox_context,
     write_sandbox_home,
+    write_transparent_sandbox_shims,
 )
 from tests._popen_helpers import reap_once, record_popen
 from tests._proc_helpers import open_fd_count
@@ -96,10 +96,20 @@ def _assistant_end(**message: object) -> dict[str, object]:
             }
         ),
         _prompt({"type": "extension_ui_request", "method": "confirm"}),
+        _prompt(
+            _PROMPT_ACK,
+            {"type": "extension_ui_request", "id": "", "method": "confirm"},
+            {"type": "agent_settled"},
+        ),
         _prompt({"type": "message_end", "message": None}),
         _prompt(_assistant_end(content=None)),
         _prompt(_assistant_end(content=[None])),
         _prompt(_assistant_end(content=[{"type": "text", "text": None}])),
+        _prompt(
+            _PROMPT_ACK,
+            {**_STATE_ACK, "id": "unsent", "data": {"isStreaming": False}},
+            {"type": "agent_settled"},
+        ),
         _prompt(_PROMPT_ACK, {"type": "agent_end", "messages": None}),
         _prompt(_PROMPT_ACK, {"type": "agent_end", "messages": [None]}),
         {"get_state": [{**_STATE_ACK, "data": {"sessionId": "root"}}]},
@@ -133,6 +143,10 @@ def test_malformed_protocol_records_kill_the_session(
             "failed",
         ),
         ({"type": "auto_retry_end", "success": False, "finalError": "failed"}, "failed"),
+        (
+            {"type": "auto_retry_end", "success": False, "errorMessage": 5, "error": "failed"},
+            "failed",
+        ),
         ({"type": "compaction_end", "result": None, "aborted": False}, None),
         ({"type": "agent_end", "messages": [{"stopReason": "aborted"}]}, None),
     ],
@@ -173,6 +187,9 @@ def test_events_without_a_reply_or_progress_leave_both_untouched(
                 "assistantMessageEvent": {"type": "text_delta", "delta": "a"},
             },
             _assistant_end(stopReason="stop", content=[{"type": "text", "text": "answer"}]),
+            {"type": "auto_retry_end", "success": True},
+            {"type": "compaction_end", "result": {"summary": "kept"}, "aborted": False},
+            {"type": "compaction_end", "result": None, "aborted": True},
             {"type": "agent_settled"},
         ),
     )
@@ -250,6 +267,37 @@ def test_retry_discards_failed_attempt_output(
     backend = open_backend()
 
     assert backend.ask(SessionAskRequest("hello")).content == "new"
+    backend.close()
+
+
+def test_a_retried_attempt_echoes_its_tool_output_anew(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = {
+        "type": "tool_execution_end",
+        "toolCallId": "call-1",
+        "result": {"content": [{"type": "text", "text": "listing"}]},
+    }
+    RpcStub(
+        tmp_path,
+        monkeypatch,
+        _prompt(
+            _PROMPT_ACK,
+            result,
+            {"type": "auto_retry_start", "willRetry": True},
+            result,
+            _assistant_end(stopReason="stop", content=[{"type": "text", "text": "answer"}]),
+            {"type": "agent_settled"},
+        ),
+    )
+    backend = open_backend()
+    output: list[str] = []
+
+    backend.ask(
+        SessionAskRequest("hello", output_callback=lambda _p, text, **_m: output.append(text))
+    )
+
+    assert output == ["listing", "listing"]
     backend.close()
 
 
@@ -484,27 +532,27 @@ def test_sandboxed_spawn_follows_the_process_working_directory(
     """A sandboxed Pi RPC child starts in the process's current directory
     (e.g. after `os::chdir`), not the directory the sandbox context was built in.
     """
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
+    stub = RpcStub(tmp_path, monkeypatch)
+    write_transparent_sandbox_shims(stub.root, log_dir=tmp_path / "shims")
     home = tmp_path / "home"
     write_sandbox_home(home)
     moved = tmp_path / "moved"
     moved.mkdir()
     monkeypatch.chdir(moved)
-    spawned: dict[str, object] = {}
 
-    def fake_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
-        spawned.update(kwargs)
-        raise OSError("stop")
+    backend = PiRpcSessionBackend.open(
+        AgentPi("", "", ""),
+        BackendSettings(
+            get_sandbox_context=session_sandbox_context(home),
+            env=dict(os.environ),
+            sandbox=SandboxLimits(),
+        ),
+    )
+    [start] = stub.wait_for("starts.jsonl")
+    backend.close()
 
-    monkeypatch.setattr(subprocess, "Popen", fake_popen)
-    with pytest.raises(SessionHostError):
-        PiRpcSessionBackend.open(
-            AgentPi("", "", ""),
-            BackendSettings(
-                get_sandbox_context=session_sandbox_context(home), env={}, sandbox=SandboxLimits()
-            ),
-        )
-    assert spawned["cwd"] == Path.cwd()
+    assert (tmp_path / "shims" / "srt").exists()
+    assert start["cwd"] == str(moved)
 
 
 def test_sandboxed_spawn_with_removed_working_directory_is_a_session_error(
@@ -709,7 +757,7 @@ def test_prompt_output_limit_closes_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     delta = {"type": "text_delta", "delta": "x" * 5_000_000}
-    RpcStub(
+    stub = RpcStub(
         tmp_path,
         monkeypatch,
         _prompt(
@@ -722,6 +770,7 @@ def test_prompt_output_limit_closes_the_session(
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("hello"))
     assert raised.value.cause == "protocol_failure"
+    assert_exited(stub.pids()[0])
     backend.close()
 
 

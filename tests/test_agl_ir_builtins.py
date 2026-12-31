@@ -167,6 +167,34 @@ def test_print_inside_loop() -> None:
 
 
 # ===========================================================================
+# render — options beside a custom `Show`
+# ===========================================================================
+
+
+def test_render_options_hold_beside_exceptions_with_a_custom_show() -> None:
+    """An exception field with a `Show` of its own changes no other value's rendering."""
+    source = """\
+record Secret
+  value: text
+
+instance Show[Secret]
+  def show(self) = "hidden"
+
+exception Leak extends Exception
+  secret: Secret
+
+print(render("a", quote-strings = true))
+print(render("a", quote-strings = false))
+print(render([1, 2], pretty = true))
+print(render([1, 2], pretty = false))
+print(render(Leak(message = "m", secret = Secret("s")), pretty = false))
+"""
+    assert evaluate_ir_output(source) == (
+        '"a"\na\n[\n  1,\n  2\n]\n[1, 2]\nLeak(message = "m", secret = "hidden")\n'
+    )
+
+
+# ===========================================================================
 # copy / shallow-copy
 # ===========================================================================
 

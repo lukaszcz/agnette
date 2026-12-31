@@ -7,6 +7,7 @@ asserted.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -41,6 +42,7 @@ from tests._agl_helpers import (
     write_file_program,
 )
 from tests._engine_flags import engine_flag_tokens
+from tests._fs_helpers import read_jsonl
 from tests._http_helpers import install as install_fake_http
 from tests._process_helpers import FakeShell
 from tests.agl.ir_harness import int_descriptor, write_companion_file, write_module_file
@@ -70,12 +72,6 @@ def _agent_runtime(agent: AgentFn, *, strict_json: bool = False) -> PipelineDriv
         agent_dispatcher=agent,
         get_sandbox_context=None,
     )
-
-
-def _load_jsonl(path: Path) -> list[dict[str, object]]:
-    """Read a JSONL file and return a list of decoded records."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [json.loads(line) for line in lines if line.strip()]
 
 
 def _exec_args(
@@ -111,8 +107,16 @@ class TestTraceFileCreated:
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         result = _run_inline(rt, 'let x = 1\nprint "hello"', trace_file=trace_path)
         assert result.ok
-        kinds = [record["kind"] for record in _load_jsonl(trace_path)]
+        kinds = [record["kind"] for record in read_jsonl(trace_path)]
         assert kinds == ["run_start", "print", "run_end"]
+
+    def test_the_missing_directories_of_a_trace_file_are_created(self, tmp_path: Path) -> None:
+        trace_path = tmp_path / "logs" / "today" / "trace.jsonl"
+        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+        assert _run_inline(rt, 'print "hello"', trace_file=trace_path).ok
+
+        assert "print" in {record["kind"] for record in read_jsonl(trace_path)}
 
     def test_trace_directory_creation_failure_is_best_effort(
         self,
@@ -144,7 +148,7 @@ class TestPrintRecord:
         trace_path = tmp_path / "trace.jsonl"
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         _run_inline(rt, 'print "hello world"', trace_file=trace_path)
-        print_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "print"]
+        print_recs = [r for r in read_jsonl(trace_path) if r.get("kind") == "print"]
         assert [(r["rendered"], r["file"], r["line"], r["col"]) for r in print_recs] == [
             ("hello world", "<code>", 1, 1)
         ]
@@ -156,7 +160,7 @@ class TestPrintRecord:
             f"print({'9' * 5000} + 1)",
             trace_file=trace_path,
         )
-        print_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "print"]
+        print_recs = [r for r in read_jsonl(trace_path) if r.get("kind") == "print"]
         assert [r.get("rendered") for r in print_recs] == ["1" + "0" * 5000]
 
 
@@ -177,7 +181,7 @@ class TestExecCommandRecord:
             side_effect=shell or FakeShell(stdout="captured"),
         ):
             _run_inline(rt, source, trace_file=trace_path)
-        records = [r for r in _load_jsonl(trace_path) if r.get("kind") == "exec_command"]
+        records = [r for r in read_jsonl(trace_path) if r.get("kind") == "exec_command"]
         assert len(records) == 1
         return records[0]
 
@@ -295,7 +299,7 @@ class TestAgentCallRecord:
 
         assert result.ok
         assert capsys.readouterr().err == expected_stderr
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         response = next(record for record in records if record["kind"] == "agent_response")
         assert response["intermediate_output"] == [
             {
@@ -334,7 +338,7 @@ class TestAgentCallRecord:
             'let reviewer = AgentCommand("reviewer")\nlet x: text = reviewer.ask("check this")\nx',
             trace_file=trace_path,
         )
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         kinds = [r.get("kind") for r in records]
         assert "agent_request" in kinds
         assert "agent_response" in kinds
@@ -347,7 +351,7 @@ class TestAgentCallRecord:
             'let critic = AgentCommand("critic")\nlet x: text = critic.ask("review")\nx',
             trace_file=trace_path,
         )
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         call_recs = [r for r in records if r.get("kind") == "agent_request"]
         assert call_recs
         assert call_recs[0]["agent"] == {
@@ -363,7 +367,7 @@ class TestAgentCallRecord:
             trace_file=trace_path,
         )
         request = next(
-            record for record in _load_jsonl(trace_path) if record["kind"] == "agent_request"
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_request"
         )
         assert request["agent"] == {
             "variant": "AgentClaude",
@@ -388,7 +392,7 @@ class TestAgentCallRecord:
             trace_file=trace_path,
         )
         request = next(
-            record for record in _load_jsonl(trace_path) if record["kind"] == "agent_request"
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_request"
         )
         assert request["agent"] == {
             "variant": "AgentClaude",
@@ -414,7 +418,7 @@ class TestAgentCallRecord:
         )
         run_inline_code(runtime, 'let x: text = AgentPi().ask("review")\nx', trace_file=trace_path)
         request = next(
-            record for record in _load_jsonl(trace_path) if record["kind"] == "agent_request"
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_request"
         )
         assert request["agent"] == {
             "variant": "AgentPi",
@@ -435,7 +439,7 @@ class TestAgentCallRecord:
             'let impl = AgentCommand("impl")\nlet x: text = impl.ask("do work")\nx',
             trace_file=trace_path,
         )
-        call_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "agent_request"]
+        call_recs = [r for r in read_jsonl(trace_path) if r.get("kind") == "agent_request"]
         assert call_recs[0].get("max_attempts") == 1
 
     def test_agent_call_record_has_attempt_number(self, tmp_path: Path) -> None:
@@ -446,7 +450,7 @@ class TestAgentCallRecord:
             'let impl = AgentCommand("impl")\nlet x: int = impl.ask("do work")\nx',
             trace_file=trace_path,
         )
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         call_recs = [r for r in records if r.get("kind") == "agent_request"]
         assert call_recs
         assert isinstance(call_recs[0].get("attempt"), int)
@@ -460,7 +464,7 @@ class TestAgentCallRecord:
             trace_file=trace_path,
         )
         assert result.ok
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         kinds = [record["kind"] for record in records]
         assert kinds.count("agent_request") == kinds.count("agent_response") == 1
         assert "parse_result" not in kinds
@@ -480,7 +484,7 @@ class TestAgentCallRecord:
         )
         assert result.ok
         request = next(
-            record for record in _load_jsonl(trace_path) if record["kind"] == "agent_request"
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_request"
         )
         assert request["prompt"] == received[0]
         assert request["codec"] == "json"
@@ -514,7 +518,7 @@ class TestRetryRecords:
             'let x: int = impl.ask("get int", parse-error-retries = 2)\nx',
             trace_file=trace_path,
         )
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         call_recs = [r for r in records if r.get("kind") == "agent_request"]
         assert len(call_recs) == 3
         assert len([r for r in records if r.get("kind") == "agent_response"]) == 3
@@ -552,31 +556,35 @@ class TestRetryRecords:
             'let x: int = impl.ask("get int", parse-error-retries = 2)\nx',
             trace_file=trace_path,
         )
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         call_recs = [r for r in records if r.get("kind") == "agent_request"]
         attempts = [r.get("attempt") for r in call_recs]
         assert attempts == [0, 1, 2]
 
-    def test_parse_result_record_emitted_for_each_attempt(self, tmp_path: Path) -> None:
-        """A parse_result record follows each agent response."""
+    def test_parse_result_records_hold_the_text_read_from_each_exec_output(
+        self, tmp_path: Path
+    ) -> None:
+        """Without a JSON value in the output, that text is the whole output."""
         trace_path = tmp_path / "trace.jsonl"
-
-        def agent(request: AgentRequest) -> AgentResponse:
-            return AgentResponse(content="not json at all")
-
-        rt = _agent_runtime(agent, strict_json=True)
-        src = (
-            'let impl = AgentCommand("impl")\n'
-            'let x: int = impl.ask("get int", parse-error-retries = 1)\nx'
+        shell = FakeShell(
+            responses=[
+                {"command": "count", "stdout": "nothing"},
+                {"command": "count", "stdout": "```json\n7\n```\n"},
+            ]
         )
-        try:
-            _run_inline(rt, src, trace_file=trace_path)
-        except SystemExit:
-            pass
+        with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=shell):
+            result = _run_inline(
+                PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
+                'let n: int = exec("count", parse-error-retries = 1)\nn',
+                trace_file=trace_path,
+            )
 
-        records = _load_jsonl(trace_path)
-        kinds = [r.get("kind") for r in records]
-        assert "parse_result" in kinds
+        assert result.ok, result.error
+        parses = [r for r in read_jsonl(trace_path) if r["kind"] == "parse_result"]
+        assert [(r["ok"], r["raw"], r["normalized_raw"]) for r in parses] == [
+            (False, "nothing", "nothing"),
+            (True, "```json\n7\n```", "7"),
+        ]
 
     def test_transport_failure_has_failed_agent_response(self, tmp_path: Path) -> None:
         from agnette.agl.runtime.request import AgentCallHostError
@@ -597,7 +605,7 @@ class TestRetryRecords:
         )
         assert not result.ok
         response = next(
-            record for record in _load_jsonl(trace_path) if record["kind"] == "agent_response"
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_response"
         )
         assert response["ok"] is False
         assert response["cause"] == "timeout"
@@ -633,7 +641,7 @@ class TestRetryRecords:
         )
         assert result.ok
         response = next(
-            record for record in _load_jsonl(trace_path) if record["kind"] == "agent_response"
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_response"
         )
         assert response["sandboxed"] is True
         assert response["permission_mode"] == "unrestricted"
@@ -667,7 +675,7 @@ class TestRetryRecords:
         )
         assert not result.ok
         response = next(
-            record for record in _load_jsonl(trace_path) if record["kind"] == "agent_response"
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_response"
         )
         assert response["ok"] is False
         assert response["sandboxed"] is False
@@ -718,7 +726,7 @@ class TestRetryRecords:
 
         assert result.ok, result.diagnostics
         response = next(
-            record for record in _load_jsonl(trace_path) if record["kind"] == "agent_response"
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_response"
         )
         assert response["sandboxed"] is True
         assert response["permission_mode"] == "unrestricted"
@@ -763,7 +771,7 @@ class TestRetryRecords:
 
         assert not result.ok
         response = next(
-            record for record in _load_jsonl(trace_path) if record["kind"] == "agent_response"
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_response"
         )
         assert response["ok"] is False
         assert response["sandboxed"] is False
@@ -776,25 +784,6 @@ class TestRetryRecords:
 
 
 class TestExceptionRecord:
-    def test_uncaught_exception_produces_exception_record(self, tmp_path: Path) -> None:
-        trace_path = tmp_path / "trace.jsonl"
-
-        def agent(request: AgentRequest) -> AgentResponse:
-            return AgentResponse(content="not json")
-
-        rt = _agent_runtime(agent, strict_json=True)
-        result = _run_inline(
-            rt,
-            'let impl = AgentCommand("impl")\nlet x: int = impl.ask("get int")\nx',
-            trace_file=trace_path,
-        )
-        assert not result.ok
-        assert result.error is not None
-
-        records = _load_jsonl(trace_path)
-        exc_recs = [r for r in records if r.get("kind") == "exception"]
-        assert exc_recs
-
     def test_exception_record_has_type_name(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
 
@@ -809,9 +798,9 @@ class TestExceptionRecord:
         )
         assert not result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         exc_recs = [r for r in records if r.get("kind") == "exception"]
-        assert exc_recs[0].get("type_name") == "AgentParseError"
+        assert [record["type_name"] for record in exc_recs] == ["AgentParseError"]
 
     def test_exception_record_and_value_have_no_trace_id(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
@@ -821,7 +810,7 @@ class TestExceptionRecord:
             trace_file=trace_path,
         )
         assert result.error is not None
-        exc_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "exception"]
+        exc_recs = [r for r in read_jsonl(trace_path) if r.get("kind") == "exception"]
         assert exc_recs and "trace_id" not in exc_recs[0]
         assert "trace_id" not in result.error.fields
 
@@ -847,7 +836,7 @@ class TestExceptionRecord:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         exc_recs = [r for r in records if r.get("kind") == "exception"]
         assert not exc_recs, "caught exception must not produce an exception record"
 
@@ -870,7 +859,7 @@ class TestBuiltinExceptionFields:
         assert result.error.type_name == "ArithmeticError"
 
         assert "trace_id" not in result.error.fields
-        exc_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "exception"]
+        exc_recs = [r for r in read_jsonl(trace_path) if r.get("kind") == "exception"]
         assert exc_recs and "trace_id" not in exc_recs[0]
 
     def test_arithmetic_error_trace_id_non_empty_without_logging(self) -> None:
@@ -912,7 +901,7 @@ class TestBuiltinExceptionFields:
         assert result.error.type_name == "MaxIterationsExceeded"
 
         assert "trace_id" not in result.error.fields
-        exc_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "exception"]
+        exc_recs = [r for r in read_jsonl(trace_path) if r.get("kind") == "exception"]
         assert exc_recs and "trace_id" not in exc_recs[0]
 
 
@@ -975,7 +964,7 @@ class TestRunBoundaryRecords:
         )
 
         assert result.ok
-        start = next(record for record in _load_jsonl(trace_path) if record["kind"] == "run_start")
+        start = next(record for record in read_jsonl(trace_path) if record["kind"] == "run_start")
         assert start["arguments"] == {"count": 7, "label": "release"}
         assert start["parameters"] == {
             "<entry>::environment": "production",
@@ -1015,6 +1004,7 @@ class TestRunBoundaryRecords:
             RecordValue,
             TextValue,
             UnitValue,
+            Value,
         )
 
         enum_id = NominalId(1)
@@ -1102,6 +1092,18 @@ class TestRunBoundaryRecords:
         assert encode(record) == {"self": "<cyclic value>"}
         assert encode(exception) == {"cause": "<cyclic value>"}
 
+        # A value reached twice without holding itself is no cycle.
+        shared: list[Value] = [
+            ArrayValue([IntValue(1)]),
+            DictValue(entries={"count": IntValue(2)}),
+            RecordValue(NominalId(5), {"value": IntValue(3)}),
+            ExceptionValue(NominalId(6), {"message": TextValue("failed")}),
+        ]
+        encoded = [[1], {"count": 2}, {"value": 3}, {"message": "failed"}]
+        assert encode(ArrayValue([*shared, *shared])) == encoded * 2
+        raw: list[object] = [[1], {"count": 2}]
+        assert encode(JsonValue([*raw, *raw])) == raw * 2
+
         assert encode(UnitValue()) == "<unit has no JSON representation>"
         assert encode(ConstructorValue(NominalId(7))) == "<constructor has no JSON representation>"
         assert encode(IrClosureValue(FunctionId(1), ())) == "<function has no JSON representation>"
@@ -1115,8 +1117,29 @@ class TestRunBoundaryRecords:
         trace_path = tmp_path / "trace.jsonl"
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         _run_inline(rt, "var x = 1\nx := 2\nx", trace_file=trace_path)
-        kinds = [record["kind"] for record in _load_jsonl(trace_path)]
+        kinds = [record["kind"] for record in read_jsonl(trace_path)]
         assert kinds == ["run_start", "run_end"]
+
+    @pytest.mark.parametrize(
+        ("source", "ok"),
+        [
+            ("print(1)", True),
+            ("import std/os\nstd/os::exit(0)", True),
+            ("import std/os\nstd/os::exit(3)", False),
+            ('raise Abort(message = "stop")', False),
+        ],
+        ids=["completed", "exit-zero", "exit-nonzero", "uncaught"],
+    )
+    def test_the_end_of_a_run_records_whether_it_succeeded(
+        self, tmp_path: Path, source: str, ok: bool
+    ) -> None:
+        trace_path = tmp_path / "trace.jsonl"
+        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        with contextlib.suppress(SystemExit):
+            _run_inline(rt, source, trace_file=trace_path)
+
+        ends = [r for r in read_jsonl(trace_path) if r["kind"] == "run_end"]
+        assert [end["ok"] for end in ends] == [ok]
 
     def test_every_record_has_an_ordered_offset_aware_timestamp(self, tmp_path: Path) -> None:
         from datetime import datetime
@@ -1130,7 +1153,7 @@ class TestRunBoundaryRecords:
             "print x\ny",
             trace_file=trace_path,
         )
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         timestamps = [datetime.fromisoformat(str(record["ts"])) for record in records]
         assert all(timestamp.utcoffset() is not None for timestamp in timestamps)
         assert timestamps == sorted(timestamps)
@@ -1144,16 +1167,6 @@ class TestRunBoundaryRecords:
 
 
 class TestNoLog:
-    def test_no_trace_writes_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """With trace_file=None the trace store is a no-op and no files are created."""
-        monkeypatch.chdir(tmp_path)
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = _run_inline(rt, 'let x = 1\nprint "silent"', trace_file=None)
-        assert result.ok
-        # No JSONL files created anywhere in tmp_path.
-        jsonl_files = list(tmp_path.rglob("*.jsonl"))
-        assert not jsonl_files
-
     def test_no_trace_with_agent_call_writes_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1163,24 +1176,7 @@ class TestNoLog:
             rt, 'let a = AgentCommand("a")\nlet x: text = a.ask("hi")\nx', trace_file=None
         )
         assert result.ok
-        jsonl_files = list(tmp_path.rglob("*.jsonl"))
-        assert not jsonl_files
-
-    def test_no_trace_with_decimal_assignment_still_works(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A no-trace run that assigns to a decimal binding still succeeds and
-        writes nothing."""
-        monkeypatch.chdir(tmp_path)
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = _run_inline(
-            rt,
-            "var x: decimal = 0.1\nx := x + 0.2",
-            trace_file=None,
-        )
-        assert result.ok
-        jsonl_files = list(tmp_path.rglob("*.jsonl"))
-        assert not jsonl_files
+        assert list(tmp_path.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------
@@ -1207,7 +1203,7 @@ class TestExecNoLog:
         trace_path = tmp_path / "out.jsonl"
         args = _exec_args(agl_file, trace_file=str(trace_path))
         exec_command.run(args)
-        kinds = [record["kind"] for record in _load_jsonl(trace_path)]
+        kinds = [record["kind"] for record in read_jsonl(trace_path)]
         assert kinds == ["run_start", "print", "run_end"]
 
 
@@ -1237,7 +1233,7 @@ class TestSourceSpans:
         trace_path = tmp_path / "trace.jsonl"
         rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
         _run_inline(rt, 'let x: text = exec "echo hi"\nx', trace_file=trace_path)
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         exec_recs = [r for r in records if r.get("kind") == "exec_command"]
         assert [(r["file"], r["line"], r["col"]) for r in exec_recs] == [("<code>", 1, 15)]
 
@@ -1249,7 +1245,7 @@ class TestSourceSpans:
             'let impl = AgentCommand("impl")\nlet x: text = impl.ask("do work")\nx',
             trace_file=trace_path,
         )
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         call_recs = [r for r in records if r.get("kind") == "agent_request"]
         assert [(r["file"], r["line"], r["col"]) for r in call_recs] == [("<code>", 2, 15)]
 
@@ -1284,16 +1280,20 @@ class TestAppendJsonl:
         path = tmp_path / "out.jsonl"
         append_jsonl(path, {"kind": "a"})
         append_jsonl(path, {"kind": "b"})
-        records = _load_jsonl(path)
+        records = read_jsonl(path)
         assert len(records) == 2
         assert records[0]["kind"] == "a"
         assert records[1]["kind"] == "b"
 
-    def test_append_jsonl_none_path_is_noop(self) -> None:
+    def test_append_jsonl_without_a_path_writes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from agnette.core.log import append_jsonl
 
-        # Must not raise when path is None.
+        monkeypatch.chdir(tmp_path)
         append_jsonl(None, {"kind": "noop"})
+
+        assert list(tmp_path.iterdir()) == []
 
     def test_append_jsonl_decimal_raises(self, tmp_path: Path) -> None:
         """``append_jsonl`` has no numeric convention: a raw ``Decimal`` raises.
@@ -1359,7 +1359,7 @@ class TestTraceProcessAttribution:
         trace.print_stmt(rendered="hello")
         trace.run_end(ok=True)
 
-        assert [record["pid"] for record in _load_jsonl(path)] == [os.getpid()] * 3
+        assert [record["pid"] for record in read_jsonl(path)] == [os.getpid()] * 3
 
     def test_forked_children_append_whole_records_under_their_own_pid(self, tmp_path: Path) -> None:
         from tests.agl.isolated_runner import run_callable
@@ -1430,7 +1430,7 @@ class TestTraceProcessAttribution:
 
         assert shorted
         assert not trace.disabled
-        assert _load_jsonl(path)[0]["rendered"] == LARGE_TEXT
+        assert read_jsonl(path)[0]["rendered"] == LARGE_TEXT
 
     def test_a_write_error_disables_tracing_with_a_single_warning(
         self,
@@ -1489,7 +1489,7 @@ class TestTraceStoreProperties:
             ),
         )
 
-        record = _load_jsonl(path)[0]
+        record = read_jsonl(path)[0]
         assert list(record) == ["kind", "ts", "file", "line", "col", "pid", "rendered"]
         assert record["file"] == "example.agl"
         assert record["line"] == 3
@@ -1572,7 +1572,7 @@ class TestTraceStoreProperties:
         p = tmp_path / "t.jsonl"
         ts = TraceStore(path=p)
         ts.run_start()
-        records = _load_jsonl(p)
+        records = read_jsonl(p)
         assert "run_id" not in records[0]
 
     @pytest.mark.parametrize("enabled", [True, False])
@@ -1653,7 +1653,7 @@ class TestTraceStoreProperties:
         trace = TraceStore(tmp_path / "trace.jsonl")
         trace.run_start()
         trace.run_end(ok=True)
-        timestamps = [record["ts"] for record in _load_jsonl(tmp_path / "trace.jsonl")]
+        timestamps = [record["ts"] for record in read_jsonl(tmp_path / "trace.jsonl")]
         assert timestamps[0] == timestamps[1]
 
     def test_trace_store_exception_with_span(self, tmp_path: Path) -> None:
@@ -1748,7 +1748,7 @@ class TestUnparseableFeedback:
             'let x: int = impl.ask("get int", parse-error-retries = 1)\nx',
             trace_file=trace_path,
         )
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         parse_recs = [r for r in records if r.get("kind") == "parse_result"]
         assert [r["ok"] for r in parse_recs] == [False, False]
         assert all(r["error_summary"] for r in parse_recs)
@@ -1843,7 +1843,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         rec = probe_recs[0]
@@ -1868,7 +1868,7 @@ class TestCompanionTraceHook:
             entry_path=entry_path,
             trace_file=trace_path,
         )
-        probe_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "probe"]
+        probe_recs = [r for r in read_jsonl(trace_path) if r.get("kind") == "probe"]
         assert [r.get("value") for r in probe_recs] == [10**5000]
 
     def test_companion_trace_origin_is_the_calling_module_path(self, tmp_path: Path) -> None:
@@ -1889,7 +1889,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["origin"] == "lib/logger"
@@ -1933,7 +1933,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["self"] == "<cyclic value>"
@@ -1959,7 +1959,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["items"] == [1, 2, "<cyclic value>"]
@@ -1983,7 +1983,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["bad"] == "<object has no JSON representation>"
@@ -2012,7 +2012,7 @@ class TestCompanionTraceHook:
         )
 
         assert result.ok
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [record for record in records if record.get("kind") == "probe"]
         assert probe_recs[0]["text"] == "<str has no JSON representation>"
         assert probe_recs[0]["number"] == "<float has no JSON representation>"
@@ -2040,7 +2040,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["nested"] == [{"key": 1, "value": "a"}, {"key": "1", "value": "b"}]
@@ -2137,7 +2137,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["amount"] == "1.50"
@@ -2160,7 +2160,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["payload"] == {"nested": [1, 2]}
@@ -2179,7 +2179,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         # `f()` is the call on line 3 of `source`; `emit`'s own declaration
@@ -2217,7 +2217,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         kinds = {"a_before", "b_probe", "a_after"}
         by_kind = {r["kind"]: r for r in records if r["kind"] in kinds}
         assert set(by_kind) == kinds
@@ -2260,7 +2260,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         # `wrap`'s default-argument expression (line 2 of the package module)
@@ -2294,7 +2294,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["line"] == 2
@@ -2330,7 +2330,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["line"] == 2
@@ -2369,7 +2369,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["line"] == 2
@@ -2405,7 +2405,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         # `lib/logger::emit()` inside the lambda body (line 2) is the call the
@@ -2442,7 +2442,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        probe_recs = [r for r in _load_jsonl(trace_path) if r.get("kind") == "probe"]
+        probe_recs = [r for r in read_jsonl(trace_path) if r.get("kind") == "probe"]
         assert probe_recs
         assert probe_recs[0]["site"] == "<entry>"
         assert probe_recs[0]["line"] == 4
@@ -2480,7 +2480,7 @@ class TestCompanionTraceHook:
         )
         assert result.ok
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         probe_recs = [r for r in records if r.get("kind") == "probe"]
         assert probe_recs
         # `probe(z)`, the extern call written inside the crossed closure
@@ -2528,7 +2528,7 @@ program def main() -> unit =
         assert result.ok, result.error
         adapter.assert_complete()
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         request_recs = [r for r in records if r.get("kind") == "http_request"]
         response_recs = [r for r in records if r.get("kind") == "http_response"]
         assert request_recs and response_recs
@@ -2566,7 +2566,7 @@ program def main() -> unit =
         assert not result.ok
         adapter.assert_complete()
 
-        records = _load_jsonl(trace_path)
+        records = read_jsonl(trace_path)
         failure_recs = [r for r in records if r.get("kind") == "http_failure"]
         assert failure_recs
         assert failure_recs[0]["origin"] == "std/http"

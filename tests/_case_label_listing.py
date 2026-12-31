@@ -69,11 +69,14 @@ def _list(workdir: Path) -> list[object]:
 def list_cases(workdir: Path, source: str, **companions: tuple[str, str]) -> Listing:
     """List ``suite.agl`` holding *source*, beside modules of (AgL, Python) *companions*.
 
-    Each label may take `DEADLOCK_TIMEOUT` seconds.
+    Each label may take `DEADLOCK_TIMEOUT` seconds. Asserts that showing them
+    writes nothing to standard output.
     """
     (workdir / "suite.agl").write_text(source)
     for name, (module, companion) in companions.items():
         (workdir / f"{name}.agl").write_text(module)
         (workdir / f"{name}.py").write_text(companion)
-    code, out, err = run_callable(_list, workdir, {}).value
+    result = run_callable(_list, workdir, {})
+    assert result.stdout == ""
+    code, out, err = result.value
     return Listing(code, out, err)

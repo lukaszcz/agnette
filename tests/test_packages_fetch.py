@@ -200,10 +200,13 @@ def test_fetch_rejects_a_non_sha256_hash_before_transport(
     assert adapter.sent == []
 
 
-def test_fetch_reports_an_error_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    install(monkeypatch, [{"status": 404, "body": "no such archive"}])
+@pytest.mark.parametrize("status", [400, 404, 500])
+def test_fetch_reports_an_error_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    install(monkeypatch, [{"status": status, "body": "no such archive"}])
 
-    with pytest.raises(FetchError, match=r"tools >= 1\.0\.0"):
+    with pytest.raises(FetchError, match=rf"tools >= 1\.0\.0.*{status}"):
         fetch_archive(
             requirement="tools >= 1.0.0",
             url=_URL,

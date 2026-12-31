@@ -248,6 +248,15 @@ class _InstallState:
     #: The package whose test dependencies are being resolved.
     tested: PackageInfo | None = None
 
+    def resources_for(self, manifest: PackageManifest) -> tuple[PackageInfo, ...]:
+        """The packages *manifest*'s package is validated against, never a version of itself.
+
+        The install may be replacing one, and a test dependency may require the package.
+        """
+        return tuple(
+            package for name, package in self.resource_packages.items() if name != manifest.name
+        )
+
 
 def install_directory_with_plan(
     layers: StoreLayers,
@@ -539,7 +548,7 @@ def _uninstall_package(layers: StoreLayers, target: str) -> str | None:
     if active.editable is None:
         try:
             root = store.canonical_package_path(name, active.version)
-            if not root.exists() and tombstone.exists():
+            if not root.exists():
                 entries = _read_removable_record(tombstone)
                 manifest = load_installed_manifest(tombstone / "package.toml")
                 if canonical_package_identity(manifest.name, manifest.version) != (
@@ -741,7 +750,7 @@ def _stage_directory_package(
 
     source_root = source.resolve()
     staging_parent = destination.parent.resolve()
-    if staging_parent == source_root or staging_parent.is_relative_to(source_root):
+    if staging_parent.is_relative_to(source_root):
         raise PackageInstallError(
             f"the package store directory {staging_parent} is inside the package source "
             f"directory {source_root}"
@@ -824,14 +833,10 @@ def _install_directory(
     )
     _validate_agm_compatibility(package.manifest, include_tests=editable)
     _resolve_dependencies(package, state, include_tests=editable)
-    # A test dependency may require the package itself, which is not its own dependency.
-    dependency_packages = tuple(
-        dependency
-        for name, dependency in state.resource_packages.items()
-        if name != package.manifest.name
-    )
     try:
-        resolution = validate_package(package, dependency_packages=dependency_packages)
+        resolution = validate_package(
+            package, dependency_packages=state.resources_for(package.manifest)
+        )
     except DisciplineError as exc:
         raise PackageInstallError(f"cannot install package from {source}: {exc}") from exc
 
@@ -1012,7 +1017,7 @@ def _install_archive(
                 _verify_existing_install(destination, metadata.manifest, metadata.package_hash)
             try:
                 _resolve_dependencies(package, state)
-                validate_package(package, dependency_packages=state.resource_packages.values())
+                validate_package(package, dependency_packages=state.resources_for(package.manifest))
             except (DisciplineError, PackageInstallError, ValueError) as exc:
                 raise PackageInstallError(
                     f"cannot install package archive {archive}: {exc}"
@@ -1045,7 +1050,7 @@ def _install_archive(
             _resolve_dependencies(installed, state)
             revalidated = verify_archive_discipline(
                 archive_path,
-                dependency_packages=state.resource_packages.values(),
+                dependency_packages=state.resources_for(metadata.manifest),
             )
             if revalidated != metadata:
                 raise PackageInstallError("the archive changed while it was being validated")
@@ -1299,15 +1304,7 @@ def _installed_satisfying(
 ) -> PackageInfo | None:
     # A dry run never publishes, so planned installs stand in for store
     # trees; they were already validated when they were planned.
-    planned = (
-        [
-            package
-            for package in state.transient_packages.values()
-            if package.manifest.name == name and package.manifest.version >= requirement.version
-        ]
-        if dry_run.enabled()
-        else []
-    )
+    planned = state.transient_packages.values() if dry_run.enabled() else ()
     active = state.index.packages.get(name)
     try:
         local = satisfying_installed_package(
@@ -1657,13 +1654,11 @@ def _finish_uninstall(
 
 
 def _remove_package_provenance(store: PackageStore, name: str, version: semver.Version) -> None:
-    """Remove one immutable package's activation, source-manifest and signature sidecars."""
+    """Remove one immutable package's activation sidecar, the only one a package but std has."""
 
     try:
         fs.unlink(checked_provenance_path(store, name, version), missing_ok=True)
-        fs.unlink(store.source_manifest_digest_path(name, version), missing_ok=True)
-        fs.unlink(store.shipped_signature_path(name, version), missing_ok=True)
-    except (OSError, PackageActivationError, ValueError) as exc:
+    except (OSError, PackageActivationError) as exc:
         raise PackageInstallError(
             f"cannot remove package provenance for {name!r}: {error_detail(exc)}"
         ) from exc

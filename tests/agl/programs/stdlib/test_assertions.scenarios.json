@@ -33,7 +33,7 @@
         "mode": "several-lines"
       },
       "expect": {
-        "stdout": "  [\n    1,\n-   2,\n+   5,\n    3\n  ]\n--\n  [\n    1,\n-   2,\n-   3\n+   2\n  ]\n--\n  [\n-   1\n+   1,\n+   2,\n+   3\n  ]\n--\n  [\n+   0,\n    1\n  ]\n--\n  Point(\n    x = 1,\n-   y = 3\n+   y = 2\n  )\n"
+        "stdout": "  [\n    1,\n-   2,\n+   5,\n    3\n  ]\n--\n  [\n    1,\n-   2,\n-   3\n+   2\n  ]\n--\n  [\n-   1\n+   1,\n+   2,\n+   3\n  ]\n--\n  [\n+   0,\n    1\n  ]\n--\n  [\n    1,\n+   1,\n    1\n  ]\n--\n  Point(\n    x = 1,\n-   y = 3\n+   y = 2\n  )\n"
       }
     },
     {
@@ -43,6 +43,15 @@
       },
       "expect": {
         "stdout": "- Shape::Dot\n+ Shape::Line(\n+   points = [\n+     Point(\n+       x = 1,\n+       y = 2\n+     )\n+   ]\n+ )\n"
+      }
+    },
+    {
+      "name": "values_are_compared_as_their_own_show_spells_them",
+      "params": {
+        "mode": "own-show"
+      },
+      "expect": {
+        "stdout": "  a\n+ b\n--\n  a\n- b\n--\n  expected: b\n  actual: a\n"
       }
     },
     {
@@ -62,7 +71,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 85
+          "line": 102
         }
       }
     },
@@ -74,7 +83,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 86
+          "line": 103
         }
       }
     },
@@ -86,7 +95,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 33
+          "line": 40
         }
       }
     }

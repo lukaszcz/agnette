@@ -11,6 +11,7 @@ from agnette.agl import PipelineDriver
 from agnette.config.general import load_run_config
 from agnette.sandbox.prepare import SandboxContext
 from tests._agl_helpers import agl_roots, write_sandbox_home, write_transparent_sandbox_shims
+from tests._fs_helpers import read_jsonl
 from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON
 
 
@@ -151,6 +152,34 @@ def test_chat_raises_a_catchable_agent_call_error(
         "interpolation": "interpolation_failure",
     }[outcome]
     assert capsys.readouterr().out == f"{expected}\n"
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [
+        (0, {"ok": True}),
+        (7, {"ok": False, "exit_code": 7, "cause": "nonzero_exit"}),
+    ],
+    ids=["success", "failure"],
+)
+def test_a_chat_is_traced_with_its_outcome(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int, outcome: dict[str, object]
+) -> None:
+    import agnette.core.process as process
+
+    monkeypatch.setattr(process, "run_foreground_ignoring_signals", lambda argv, **_: status)
+    trace_file = tmp_path / "trace.jsonl"
+
+    PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).run(
+        'program def main() -> unit =\n  chat("hello", AgentCommand("worker"), Disabled)\n',
+        roots=agl_roots(),
+        trace_file=trace_file,
+    )
+
+    records = {record["kind"]: record for record in read_jsonl(trace_file)}
+    assert records["agent_chat"]["prompt"] == "hello"
+    assert records["agent_chat"]["sandboxed"] is False
+    assert {key: records["agent_chat_end"][key] for key in outcome} == outcome
 
 
 def test_chat_uses_current_defaults_without_opening_a_persistent_session(

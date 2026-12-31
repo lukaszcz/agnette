@@ -522,7 +522,6 @@ def _program_bound_value(prog, name: str):
     bindings out of a single lowering instead of re-running the whole
     frontend once per name.
     """
-    prog.modules[prog.entry_module]
     for node in inline_main_items(prog):
         if isinstance(node, IrBind):
             desc = prog.symbols.get(node.symbol)
@@ -2736,3 +2735,41 @@ def test_decode_node_is_hashable() -> None:
         decode=ScalarDecode(ScalarKind.INT),
     )
     assert len({conversion.node, conversion.node}) == 1
+
+
+_HOST_SPELLED = """\
+enum Color
+  | @json-name("rouge")
+    Red
+  | Green
+
+"""
+
+
+def test_a_program_does_not_parse_the_spellings_only_a_host_accepts() -> None:
+    """A bare JSON name of a plain enum and an agent command are readings of host text alone."""
+    source = f"""\
+{_HOST_SPELLED}def accepts[T]{{Parse[T]}}(source: text) -> bool =
+  case try-parse::[T](source) of
+    | Ok(_) => true
+    | Err(_) => false
+
+let name = accepts::[Color]("Red")
+let json-text = accepts::[Color]("\\"rouge\\"")
+let bare-json-name = accepts::[Color]("rouge")
+let shorthand = accepts::[Agent]("claude")
+let command = accepts::[Agent]("some-command --flag")
+"""
+    values = evaluate_ir(source)
+
+    assert values["name"] == values["json-text"] == values["shorthand"] == BoolValue(True)
+    assert values["bare-json-name"] == values["command"] == BoolValue(False)
+
+
+@pytest.mark.parametrize(("target", "text"), [("Color", "rouge"), ("Agent", "some-command --flag")])
+def test_parse_at_a_known_type_rejects_the_spellings_only_a_host_accepts(
+    target: str, text: str
+) -> None:
+    error = evaluate_ir_raises(f'{_HOST_SPELLED}let read: {target} = parse("{text}")\n')
+
+    assert error.type_name == "ValueParseError"

@@ -10,10 +10,8 @@ from typing import Never
 import pytest
 import semver
 
-import agnette.packages.activation as activation_module
 from agnette.agl.keywords import KEYWORDS
 from agnette.agm.cli_support.exec_roots import effective_exec_roots
-from agnette.core.toml import TomlDict
 from agnette.packages.activation import (
     ActivationIndex,
     ActivePackage,
@@ -119,6 +117,8 @@ def test_package_provenance_is_a_record_external_sidecar(tmp_path: Path) -> None
         "activation = 'not a table'\n",
         "[activation]\nregistration-order = 1\nshadow = true\nextra = true\n",
         "[activation]\nregistration-order = 0\nshadow = true\n",
+        "[activation]\nregistration-order = true\nshadow = true\n",
+        '[activation]\nregistration-order = 1\nshadow = "yes"\n',
     ),
 )
 def test_package_provenance_rejects_invalid_state(
@@ -507,8 +507,11 @@ def test_effective_command_index_rejects_a_pinned_command_conflict_without_prove
         effective_command_index(home=home, proj_dir=project, cwd=project, env=env)
 
 
+@pytest.mark.parametrize(
+    ("alpha_order", "earlier", "later"), [(1, "alpha", "bravo"), (3, "bravo", "alpha")]
+)
 def test_effective_command_index_rejects_a_pinned_command_conflict_without_shadow_intent(
-    tmp_path: Path,
+    tmp_path: Path, alpha_order: int, earlier: str, later: str
 ) -> None:
     home = tmp_path / "agm-home"
     alpha = _write_package(home, "alpha", "1.0.0")
@@ -528,7 +531,7 @@ def test_effective_command_index_rejects_a_pinned_command_conflict_without_shado
     write_activation_index(
         global_store(home=home, env=env),
         ActivationIndex(
-            {"alpha": ActivePackage(version, registration_order=1)},
+            {"alpha": ActivePackage(version, registration_order=alpha_order)},
             {"launch": CommandRegistration("alpha", "alpha/main::main")},
         ),
     )
@@ -538,9 +541,8 @@ def test_effective_command_index_rejects_a_pinned_command_conflict_without_shado
         '[packages]\nbravo = "1.0.0"\n', encoding="utf-8"
     )
 
-    # bravo's own provenance sidecar records a later registration that never
-    # claimed shadow intent over alpha's existing "launch" command.
-    with pytest.raises(PackageActivationError, match="uninstall 'bravo'.*--shadow"):
+    # The package registered later never claimed shadow intent over the other's "launch".
+    with pytest.raises(PackageActivationError, match=f"'{earlier}'.*uninstall '{later}'"):
         effective_command_index(home=home, proj_dir=project, cwd=project, env=env)
 
 
@@ -986,12 +988,17 @@ def test_missing_activation_index_reads_as_empty(tmp_path: Path) -> None:
         '[packages.alpha]\nversion = "1.0.0"\neditable = "relative"\n',
         '[packages.alpha]\nversion = "1.0.0"\nshadow = "yes"\n',
         '[packages.alpha]\nversion = "1.0.0"\nregistration-order = "first"\n',
+        '[packages.alpha]\nversion = "1.0.0"\nregistration-order = true\n',
         '[packages]\nalpha = "1.0.0"\n',
         "[packages.alpha]\n",
         '[packages."bad/name"]\nversion = "1.0.0"\n',
         "commands = 1\n",
         '[commands.launch]\nprogram = "alpha/main::main"\n',
-        '[commands.launch]\npackage = "alpha"\nprogram = 1\n',
+        (
+            '[packages.alpha]\nversion = "1.0.0"\n\n[commands.launch]\n'
+            'package = "alpha"\nprogram = 1\n'
+        ),
+        '[commands.launch]\npackage = 1\nprogram = "alpha/main::main"\n',
         '[commands.launch]\npackage = ""\nprogram = "alpha/main::main"\n',
         '[commands.launch]\npackage = "alpha"\ndoc = 1\n',
         '[commands.launch]\npackage = "alpha"\ndoc = ""\n',
@@ -1639,28 +1646,6 @@ def test_editable_package_with_broken_source_drops_an_unsatisfiable_command_set(
     commands = effective_command_index(home=home, proj_dir=None, cwd=tmp_path, env=env).commands
 
     assert commands == {}
-
-
-def test_one_invocation_parses_the_activation_index_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    home = tmp_path / "agm-home"
-    env = {"AGM_HOME": str(home)}
-    index = ActivationIndex({"alpha": ActivePackage(semver.Version.parse("1.0.0"))})
-    write_activation_index(global_store(home=home, env=env), index)
-    original = activation_module.load_toml_file
-    reads = 0
-
-    def counted(path: Path) -> TomlDict:
-        nonlocal reads
-        reads += 1
-        return original(path)
-
-    monkeypatch.setattr(activation_module, "load_toml_file", counted)
-
-    assert load_activation_index(global_store(home=home, env=env)) == index
-    assert load_activation_index(global_store(home=home, env=env)) == index
-    assert reads == 1
 
 
 def test_a_written_activation_index_supersedes_an_earlier_read(tmp_path: Path) -> None:

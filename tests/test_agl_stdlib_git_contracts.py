@@ -18,6 +18,7 @@ from tests._agl_git_helpers import (
     untracked_entry,
 )
 from tests._git_helpers import (
+    clone_bare_remote,
     commit_file,
     conflicted_merge,
     conflicting_branches,
@@ -353,3 +354,199 @@ def test_failing_editors_do_not_affect_merge_revert_and_resume(
 
     assert out.splitlines() == [git_rev(repo, env) for repo in repos] + ["ok"] * len(repos)
     assert [git_lines(repo, ["status", "--porcelain"], env) for repo in repos] == [[]] * 4
+
+
+_HISTORY_WORKFLOW = """
+git::init(branch = Some("main"))
+print [git::is-repo(), git::root() == std/path::absolute("."), git::operation() is None]
+fs::write("a.txt", "one\\n")
+git::add(["a.txt"])
+let first = git::commit("first")
+print [git::is-clean(), git::resolve("HEAD") == first, git::resolve?("nope") is None]
+
+git::branch::create("topic")
+print [git::branch::exists("topic"), git::branch::current() == Some("main")]
+git::checkout("topic")
+git::move("a.txt", "b.txt")
+fs::write("b.txt", "one\\ntwo\\n")
+print git::diff-stat().map(.added)
+print git::status().entries.map(.path)
+print(git::patch().contains("+two"))
+let second = git::commit("second", all = true)
+print git::files()
+print git::log().map(.subject)
+print git::show().subject
+print(git::read-file("a.txt", first) == "one\\n")
+print [git::merge-base("main", "topic") == Some(first), git::is-ancestor("main", "topic")]
+print git::branch::compare("topic", "main")
+
+fs::write("c.txt", "new\\n")
+print [git::is-clean(), git::is-clean(untracked = false)]
+git::add(["c.txt"])
+git::reset-files(["c.txt"])
+print git::status().entries.map(.state)
+git::clean()
+fs::write("b.txt", "lost\\n")
+git::checkout-files(["b.txt"])
+git::remove(["b.txt"])
+print git::diff(CommitToIndex()).map(.change)
+git::reset(mode = Hard)
+print [git::is-clean(), fs::exists("c.txt")]
+
+git::tag::create("v1")
+print git::tag::list().map(.name)
+git::tag::delete("v1")
+git::branch::rename("topic", "done")
+print git::branch::list().map(.name)
+
+fs::write("b.txt", "stashed\\n")
+print git::stash::push().map(.name)
+print git::stash::list().map(.name)
+print git::stash::apply()
+git::reset(mode = Hard)
+print git::stash::pop()
+print git::stash::push().is-some()
+git::stash::drop()
+git::stash::clear()
+print git::stash::list().size()
+
+git::checkout("main")
+print(git::merge("done") == FastForwarded(second))
+git::branch::delete("done")
+print(git::revert(["HEAD"]) is Completed)
+print(git::read-file("a.txt") == "one\\n")
+print(git::cherry-pick([second]) is Completed)
+print git::rebase("HEAD~1")
+
+git::config::set("my.key", "value")
+print [git::config::get("my.key"), git::config::get?("my.other").unwrap-or("unset")]
+git::config::unset("my.key")
+print git::config::get?("my.key")
+"""
+
+
+def test_a_local_history_is_managed_in_the_working_directory_by_default(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    imports = ("std/fs", "std/path")
+
+    out = run_git_program(_HISTORY_WORKFLOW, tmp_path, monkeypatch, capsys, imports=imports)
+
+    assert out.splitlines() == [
+        "[true, true, true]",
+        "[true, true, true]",
+        "[true, true]",
+        "[Option::Some(value = 1)]",
+        '["b.txt"]',
+        "true",
+        '["b.txt"]',
+        '["second", "first"]',
+        "second",
+        "true",
+        "[true, true]",
+        "Divergence(ahead = 1, behind = 0)",
+        "[false, true]",
+        "[EntryState::Untracked]",
+        "[Change::Deleted]",
+        "[true, false]",
+        '["v1"]',
+        '["done", "main"]',
+        'Option::Some(value = "stash@{0}")',
+        '["stash@{0}"]',
+        "ApplyResult::Applied",
+        "ApplyResult::Applied",
+        "true",
+        "0",
+        "true",
+        "true",
+        "true",
+        "true",
+        "Outcome::UpToDate",
+        '["value", "unset"]',
+        "Option::None",
+    ]
+
+
+_COLLABORATION_WORKFLOW = """
+print git::branch::upstream("main")
+print git::branch::list(true).map(.name)
+fs::write("a.txt", "one\\n")
+git::add(["a.txt"])
+let mine = git::commit("mine")
+git::push()
+git::fetch()
+print git::branch::compare("main", "origin/main")
+git::branch::unset-upstream("main")
+print git::branch::upstream("main")
+git::branch::set-upstream("main", "origin/main")
+git::reset("HEAD~1", Hard)
+print(git::pull() == FastForwarded(mine))
+
+git::remote::add("copy", "../unused.git")
+git::remote::set-url("copy", "../repo-origin.git")
+git::remote::rename("copy", "mirror")
+print git::remote::list().map(.name)
+print git::remote::list().map(.fetch-url).contains("../repo-origin.git")
+git::remote::remove("mirror")
+print git::remote::list().map(.name)
+
+git::worktree::add("../linked", new-branch = Some("side"))
+git::worktree::lock("../linked")
+print git::worktree::list().map(.locked)
+git::worktree::unlock("../linked")
+git::worktree::move("../linked", "../moved")
+print git::worktree::list().map(.branch)
+git::worktree::remove("../moved")
+git::worktree::prune()
+print git::worktree::list().size()
+
+git::checkout("side")
+fs::write("a.txt", "theirs\\n")
+let theirs = git::commit("theirs", all = true)
+git::checkout("main")
+fs::write("a.txt", "ours\\n")
+let ours = git::commit("ours", all = true)
+print git::merge("side")
+print git::operation()
+git::abort(Merging)
+print [git::operation() is None, git::resolve("HEAD") == ours]
+print git::merge("side")
+fs::write("a.txt", "both\\n")
+git::add(["a.txt"])
+print(git::resume(Merging) is Completed)
+print(git::show().parents == [ours, theirs])
+"""
+
+
+def test_a_clone_is_managed_in_the_working_directory_by_default(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, clone = clone_bare_remote(init_repo(tmp_path / "source", env), tmp_path, env)
+
+    out = run_git_program(_COLLABORATION_WORKFLOW, clone, monkeypatch, capsys, imports=("std/fs",))
+
+    assert out.splitlines() == [
+        'Option::Some(value = "origin/main")',
+        '["origin/main"]',
+        "Divergence(ahead = 0, behind = 0)",
+        "Option::None",
+        "true",
+        '["mirror", "origin"]',
+        "true",
+        '["origin"]',
+        '[Option::None, Option::Some(value = "")]',
+        '[Option::Some(value = "main"), Option::Some(value = "side")]',
+        "1",
+        'Conflicted(paths = ["a.txt"])',
+        "Option::Some(value = Operation::Merging)",
+        "[true, true]",
+        'Conflicted(paths = ["a.txt"])',
+        "true",
+        "true",
+    ]

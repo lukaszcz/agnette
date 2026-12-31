@@ -16,7 +16,6 @@ import semver
 
 import agnette.agm.commands.pkg.info as info_command
 from agnette.agm.cli_support.args import PkgInfoArgs
-from agnette.config.context import ConfigContext
 from agnette.core import dry_run
 from agnette.core.pyenv import RequirementState
 from agnette.packages import python_deps
@@ -509,8 +508,9 @@ class TestRunTime:
         generation.mkdir(parents=True)
         (generation / python_deps.GENERATION_LOCK).touch()
         store.python_overlay_path.symlink_to(generation.name)
-        context = ConfigContext(home=tmp_path, proj_dir=tmp_path, cwd=tmp_path)
-        monkeypatch.setattr("agnette.config.context.current_config_context", lambda: context)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("PROJ_DIR", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
 
         assert overlay_for(self._package(store)) == generation.resolve()
         assert overlay_for(self._package(global_store(home=tmp_path))) is None
@@ -879,8 +879,8 @@ def test_an_installed_package_belongs_to_its_store_without_an_activation_context
     layers = StoreLayers(world.global_store) if scope is StoreScope.GLOBAL else world.layers
     source = write_python_package(world.tmp / "alpha-src", "alpha", _A)
     package = install_directory_with_plan(layers, source).package
-    context = ConfigContext(home=world.installer.home, proj_dir=None, cwd=world.tmp)
-    monkeypatch.setattr("agnette.config.context.current_config_context", lambda: context)
+    monkeypatch.setenv("HOME", str(world.installer.home))
+    monkeypatch.chdir(world.tmp)
 
     assert requirement_store(package) == layers.stores[0]
     assert overlay_for(package) == (world.current() if scope is StoreScope.PROJECT else None)

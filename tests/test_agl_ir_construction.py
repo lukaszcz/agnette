@@ -465,7 +465,6 @@ let p = Point(x = 3, y = 4)
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)) and isinstance(
@@ -489,7 +488,6 @@ let c = Color::Red()
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)) and isinstance(
@@ -509,7 +507,6 @@ let e = ArithmeticError(message = "oops", operation = "/")
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)) and isinstance(
@@ -535,7 +532,6 @@ let s = Score(name = "Bob", value = 5)
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)) and isinstance(
@@ -560,7 +556,6 @@ let mk = Pt
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)) and isinstance(

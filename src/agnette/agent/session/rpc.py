@@ -1081,12 +1081,11 @@ def _extension_ui_cancellation(event: dict[str, object]) -> dict[str, object] | 
 
 
 def _terminal_prompt_failure(event: dict[str, object]) -> str | None:
+    """The failure *event* reports of a prompt, unless Pi will retry it."""
     event_type = event["type"]
-    if event.get("willRetry") is True:
-        return None
     if event_type == "auto_retry_end" and event.get("success") is False:
         return _event_error_message(event, "Pi's automatic retry failed")
-    if event_type == "compaction_end" and event.get("willRetry") is not True:
+    if event_type == "compaction_end":
         if event.get("result") is None and event.get("aborted") is False:
             return _event_error_message(event, "Pi's compaction failed")
     messages: object

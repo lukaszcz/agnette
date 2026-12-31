@@ -808,9 +808,6 @@ def dumps_exact(obj: JsonShaped, *, indent: int | None = 2) -> str:
 
 
 def _emit(obj: JsonShaped, *, indent: int | None, level: int) -> str:
-    # ``bool`` must be checked before ``int`` (bool is a subclass of int).
-    if isinstance(obj, bool):
-        return "true" if obj else "false"
     if isinstance(obj, Decimal):
         return _decimal_text(obj)
     if isinstance(obj, (str, int, float)) or obj is None:

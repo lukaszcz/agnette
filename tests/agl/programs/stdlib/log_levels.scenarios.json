@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "levels_convert_to_numbers_and_back",
+      "expect": {
+        "stdout": "Level::Silent: 0 true\nLevel::Error: 1 true\nLevel::Warn: 2 true\nLevel::Info: 3 true\nLevel::Debug: 4 true\n[Level::Debug, Level::Debug]\n"
+      }
+    }
+  ]
+}

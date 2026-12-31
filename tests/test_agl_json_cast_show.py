@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.diagnostics import AglTypeError
-from agnette.agl.semantics.values import TextValue
+from agnette.agl.semantics.values import JsonValue, TextValue
 from tests._agl_helpers import (
     check_agl_program,
     eval_ok,
@@ -36,7 +36,9 @@ def test_a_value_without_a_show_is_encoded() -> None:
     session = repl_session()
     eval_ok(session, _UNBOUNDED)
 
-    assert eval_ok(session, "(sprouting as json) == (sprouting as? json).unwrap()").ok
+    encoded = {"value": {"item": True}, "next": {"$case": "None"}}
+    assert eval_ok(session, "sprouting as json").value == JsonValue(encoded)
+    assert eval_ok(session, "(sprouting as? json).unwrap()").value == JsonValue(encoded)
 
 
 def test_rendering_that_value_is_still_rejected(tmp_path: Path) -> None:

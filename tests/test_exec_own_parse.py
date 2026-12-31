@@ -337,8 +337,9 @@ program def main(tag: Tag, other: int = 0, @arg-named need: text) = ()
             (["x", "--need=n", "--nope"], "--nope"),
             (["x", "1", "2", "--need=n"], "positional"),
             (["x", "--need=n", "--timeout=never"], "timeout"),
+            (["x", "1", "--need=n", "--other=2"], "other"),
         ],
-        ids=["missing", "unknown", "too-many", "engine-setting"],
+        ids=["missing", "unknown", "too-many", "engine-setting", "duplicate"],
     )
     def test_no_parse_runs_once_the_invocation_is_refused(
         self, run: Run, capsys: pytest.CaptureFixture[str], tokens: list[str], named: str
@@ -349,6 +350,20 @@ program def main(tag: Tag, other: int = 0, @arg-named need: text) = ()
         captured = capsys.readouterr()
         assert "reading" not in captured.out
         assert named in captured.err
+
+    def test_no_parse_runs_once_a_config_attribute_is_refused(
+        self, run: Run, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        source = "import std/config\n\n" + self._NOISY.replace(
+            "program def", "@config(config::timeout = Some(0))\nprogram def"
+        )
+
+        with pytest.raises(SystemExit):
+            run(source, "x", "--need=n")
+
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "timeout" in captured.err
 
     def test_no_parse_runs_once_a_host_names_a_positional_only_argument(
         self, capsys: pytest.CaptureFixture[str]
@@ -596,6 +611,25 @@ class TestWhatAParseMayDo:
 
         assert run(source, "loud") == "LOUD\n"
 
+    def test_an_undecodable_environment_is_refused_before_it_runs(
+        self, run: Run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("LEGACY", "a\udc80b")
+        source = (
+            "record Tag\n  text: text\n"
+            "instance Parse[Tag]\n"
+            "  def parse(source, origin) =\n"
+            '    print("reading")\n'
+            "    Tag(source)\n"
+            "program def main(tag: Tag) = print(tag.text)\n"
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            run(source, "x")
+
+        assert exc_info.value.code == 1
+        assert capsys.readouterr().out == ""
+
     def test_a_companion_that_fails_to_import_stops_the_reading(
         self, run: Run, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -691,6 +725,7 @@ record Job
             ('list = ["2s", { total = 3, from = "f" }]', '["2s config", "3s f"]'),
             ('one = ["3s"]', 'Option::Some(value = ["3s config"])'),
             ('table = { "4s" = "5s" }', '{"4s config": "5s config"}'),
+            ('table = [{ key = "4s", value = "5s" }]', '{"4s config": "5s config"}'),
             ('whole = { waits = ["6s"] }', 'Option::Some(value = Job(waits = ["6s config"]))'),
             ('deep = [["7s"], []]', '[["7s config"], []]'),
             ('same = ["8s"]', 'Option::Some(value = ["8s config"])'),

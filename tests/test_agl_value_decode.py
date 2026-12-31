@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from unittest.mock import create_autospec
 
@@ -309,25 +310,21 @@ class TestRecordDecode:
         with pytest.raises(ValueDecodeError):
             value_node_to_json(read_value("Other(x = 1, y = 2)"), schema, defs)
 
-    def test_rejects_an_unknown_field(self) -> None:
-        schema, defs = _last_expr_plan(_RECORD_SRC)
-        with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value("Point(x = 1, y = 2, z = 3)"), schema, defs)
-
     def test_rejects_a_missing_field(self) -> None:
         schema, defs = _last_expr_plan(_RECORD_SRC)
         with pytest.raises(ValueDecodeError):
             value_node_to_json(read_value("Point(x = 1)"), schema, defs)
 
-    def test_rejects_a_duplicate_field(self) -> None:
+    @pytest.mark.parametrize(
+        ("source", "offset"),
+        [("Point(1, 2, 3)", 12), ("Point(1, x = 2)", 9), ("Point(1, zz = 2)", 9)],
+        ids=["too-many", "duplicate", "unknown"],
+    )
+    def test_a_rejected_argument_is_located(self, source: str, offset: int) -> None:
         schema, defs = _last_expr_plan(_RECORD_SRC)
-        with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value("Point(1, x = 2, y = 3)"), schema, defs)
-
-    def test_rejects_too_many_positional_arguments(self) -> None:
-        schema, defs = _last_expr_plan(_RECORD_SRC)
-        with pytest.raises(ValueDecodeError):
-            value_node_to_json(read_value("Point(1, 2, 3)"), schema, defs)
+        with pytest.raises(ValueDecodeError) as error:
+            value_node_to_json(read_value(source), schema, defs)
+        assert re.search(rf"\b{offset}\b", str(error.value))
 
     def test_qualified_spelling_matching_its_scope_is_accepted(self) -> None:
         schema, defs = _last_expr_plan(_QUALIFIED_RECORD_SRC)

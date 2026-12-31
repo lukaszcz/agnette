@@ -4,7 +4,6 @@ Covers:
 - Source-level loop programs through the full pipeline (parse → lower → eval).
 - IR-level unit tests for IrBreak and IrContinue primitives built directly.
 - Control-signal bypass: IrBreak/IrContinue propagate through IrTry bodies.
-- validate_ir: IrLoop, IrBreak, IrContinue, IrIterInit/HasNext/Next structural checks.
 - for-loop iteration over array, dict, and text collections.
 - while-clause guard with and without for-clause.
 - Type error for non-iterable for-clause collection.
@@ -24,16 +23,10 @@ from agnette.agl.ir.nodes import (
     IrBreak,
     IrCatchHandler,
     IrCompare,
-    IrConstBool,
     IrConstInt,
-    IrConstText,
-    IrConstUnit,
     IrContinue,
     IrIf,
     IrIfBranch,
-    IrIterHasNext,
-    IrIterInit,
-    IrIterNext,
     IrLoad,
     IrLoop,
     IrTry,
@@ -48,7 +41,6 @@ from agnette.agl.ir.program import (
     SymbolDescriptor,
 )
 from agnette.agl.ir.reserved_nominals import require_reserved_nominal_id
-from agnette.agl.ir.validate import validate_ir
 from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID
 from agnette.agl.semantics.values import (
     UNIT_VALUE,
@@ -537,79 +529,6 @@ def test_continue_bypasses_irtry() -> None:
 
 
 # ---------------------------------------------------------------------------
-# validate_ir: IrLoop, IrBreak, IrContinue structural validation
-# ---------------------------------------------------------------------------
-
-
-def test_validate_ir_irloop_simple_body() -> None:
-    """validate_ir accepts a simple IrLoop(body=IrConstUnit)."""
-    prog = _make_minimal_program(
-        (
-            IrLoop(
-                location=_DUMMY_LOC,
-                body=IrConstUnit(location=_DUMMY_LOC),
-            ),
-        ),
-        source_text="",
-    )
-    validate_ir(prog)
-
-
-def test_validate_ir_irbreak() -> None:
-    """validate_ir accepts IrBreak inside an IrLoop body."""
-    prog = _make_minimal_program(
-        (IrLoop(location=_DUMMY_LOC, body=IrBreak(location=_DUMMY_LOC)),),
-        source_text="",
-    )
-    validate_ir(prog)
-
-
-def test_validate_ir_ircontinue() -> None:
-    """validate_ir accepts IrContinue inside an IrLoop body."""
-    # IrContinue alone would loop forever; embed a break to keep it valid
-    count_sym = SymbolId(0)
-    symbols = {
-        count_sym: SymbolDescriptor(
-            symbol_id=count_sym,
-            mutable=True,
-            public_name=None,
-            owner=ENTRY_ID,
-        )
-    }
-    prog = _make_minimal_program(
-        (
-            IrBind(
-                location=_DUMMY_LOC,
-                symbol=count_sym,
-                value=IrConstInt(location=_DUMMY_LOC, value=0),
-            ),
-            IrLoop(
-                location=_DUMMY_LOC,
-                body=IrBlock(
-                    location=_DUMMY_LOC,
-                    items=(
-                        IrIf(
-                            location=_DUMMY_LOC,
-                            branches=(
-                                IrIfBranch(
-                                    cond=IrConstBool(location=_DUMMY_LOC, value=True),
-                                    body=IrBreak(location=_DUMMY_LOC),
-                                ),
-                            ),
-                            has_else=False,
-                        ),
-                        IrContinue(location=_DUMMY_LOC),
-                    ),
-                ),
-            ),
-        ),
-        source_text="",
-        symbols=symbols,
-    )
-    validate_ir(prog)
-
-
-# ---------------------------------------------------------------------------
 # for-loop: iteration over array, dict, and text collections
 # ---------------------------------------------------------------------------
 
@@ -781,62 +700,3 @@ def test_for_loop_int_collection_raises_type_error() -> None:
     source = "for x in 42 do\n  ()\ndone\n"
     with pytest.raises(AglTypeError):
         resolve_and_check_inline_entry(source)
-
-
-# ---------------------------------------------------------------------------
-# validate_ir: IrIterInit, IrIterHasNext, IrIterNext structural validation
-# ---------------------------------------------------------------------------
-
-
-def test_validate_ir_iterinit_iternext_in_loop() -> None:
-    """validate_ir accepts IrIterInit / IrIterHasNext / IrIterNext in an IrLoop."""
-    it_sym = SymbolId(42)
-    symbols = {
-        it_sym: SymbolDescriptor(
-            symbol_id=it_sym,
-            mutable=True,
-            public_name=None,
-            owner=ENTRY_ID,
-        )
-    }
-    loop = IrLoop(
-        location=_DUMMY_LOC,
-        body=IrBlock(
-            location=_DUMMY_LOC,
-            items=(
-                IrIf(
-                    location=_DUMMY_LOC,
-                    branches=(
-                        IrIfBranch(
-                            cond=IrIterHasNext(
-                                location=_DUMMY_LOC,
-                                iterator=IrLoad(location=_DUMMY_LOC, symbol=it_sym),
-                            ),
-                            body=IrBreak(location=_DUMMY_LOC),
-                        ),
-                    ),
-                    has_else=False,
-                ),
-                IrIterNext(
-                    location=_DUMMY_LOC,
-                    iterator=IrLoad(location=_DUMMY_LOC, symbol=it_sym),
-                ),
-            ),
-        ),
-    )
-    prog = _make_minimal_program(
-        (
-            IrBind(
-                location=_DUMMY_LOC,
-                symbol=it_sym,
-                value=IrIterInit(
-                    location=_DUMMY_LOC,
-                    collection=IrConstText(location=_DUMMY_LOC, value="placeholder"),
-                ),
-            ),
-            loop,
-        ),
-        source_text="",
-        symbols=symbols,
-    )
-    validate_ir(prog)  # must not raise

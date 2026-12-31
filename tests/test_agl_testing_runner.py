@@ -425,6 +425,36 @@ def leaves-a-process() -> unit = start()
     assert result["alive"] == "up\n"
 
 
+def test_what_a_test_leaves_running_is_ended_while_the_run_goes_on(tmp_path: Path) -> None:
+    # The process left behind holds the lock the next test needs.
+    companion = """import fcntl, os, subprocess
+
+def lock() -> int:
+    descriptor = os.open(os.environ["ORDER"], os.O_CREAT | os.O_RDWR)
+    fcntl.flock(descriptor, fcntl.LOCK_EX)
+    return descriptor
+
+def start() -> None:
+    subprocess.Popen(["sleep", "600"], pass_fds=[lock()])
+
+def wait() -> None:
+    lock()
+"""
+    source = """extern def start() -> unit
+extern def wait() -> unit
+
+@test
+def leaves-a-process() -> unit = start()
+
+@test
+def needs-its-end() -> unit = wait()
+"""
+
+    result = _run(tmp_path, {"suite.agl": source, "suite.py": companion}, "suite.agl", jobs=1)
+
+    assert _statuses(result) == {"leaves-a-process": "passed", "needs-its-end": "passed"}
+
+
 def test_a_file_that_does_not_compile_fails_alone(tmp_path: Path) -> None:
     files = {
         "a_broken.agl": '@test\ndef t() -> unit = 1 + "a"\n',

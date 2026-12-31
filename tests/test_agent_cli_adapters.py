@@ -2,32 +2,29 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
 
-from agnette.agent.session.cli_adapters import AgentCommandSessionBackend, open_cli_session
+from agnette.agent.session.cli_adapters import open_cli_session
 from agnette.agent.session.protocol import (
-    BackendSettings,
     SessionAskError,
     SessionAskRequest,
     SessionHostError,
 )
 from agnette.agent.session.service import SessionService
 from agnette.agent.spec import AgentCommand, SessionTransport
-from agnette.core.process import CapturedOutput, ProcessCaptureResult
+from tests._agent_cli_helpers import AgentOutput, FakeAgentCli, open_cli_backend
 from tests._agl_helpers import unavailable_sandbox_context
+from tests._timeouts import DEADLOCK_TIMEOUT
 
 
-def _open(command: str, *, name: str = "") -> AgentCommandSessionBackend:
-    return AgentCommandSessionBackend.open(
-        AgentCommand(command),
-        BackendSettings(env={}, get_sandbox_context=unavailable_sandbox_context),
-        name=name,
-    )
+def _open(command: str, *, name: str = "", env: dict[str, str] | None = None) -> Any:
+    return open_cli_backend(AgentCommand(command), name=name, env=env)
 
 
 def _command_service() -> SessionService:
@@ -35,17 +32,6 @@ def _command_service() -> SessionService:
         lambda request: open_cli_session(
             request, idle_timeout=None, get_sandbox_context=unavailable_sandbox_context
         )
-    )
-
-
-def _capture_result() -> ProcessCaptureResult:
-    return ProcessCaptureResult(
-        returncode=0,
-        stdout=CapturedOutput(data=b"answer", truncated=False),
-        stderr=CapturedOutput(data=b"", truncated=False),
-        elapsed=0.1,
-        timed_out=False,
-        spawn_error=None,
     )
 
 
@@ -68,15 +54,9 @@ def test_open_requires_a_session_id_placeholder() -> None:
 
 
 def test_single_prompt_command_session_does_not_require_a_session_id_placeholder(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    captured: list[list[str]] = []
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured.append(argv)
-        return _capture_result()
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("answer")])
     service = _command_service()
 
     response = service.with_ephemeral(
@@ -84,23 +64,37 @@ def test_single_prompt_command_session_does_not_require_a_session_id_placeholder
         SessionTransport.CLI,
         lambda handle: service.ask(handle, SessionAskRequest(prompt="question")),
         single_prompt=True,
-        env={},
+        env=cli.env,
     )
 
     assert response.content == "answer"
-    assert _non_prompt_args(captured[0]) == ["runner", "--quiet"]
+    [call] = cli.calls
+    assert _non_prompt_args(call.argv) == ["runner", "--quiet"]
+    assert call.prompt == "question"
+
+
+def test_a_single_prompt_gets_a_session_id_of_its_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The placeholder never takes a ``SESSION_ID`` variable of the environment."""
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()])
+    backend = open_cli_backend(
+        AgentCommand("runner %{SESSION_ID}"),
+        single_prompt=True,
+        env={**cli.env, "SESSION_ID": "of-the-host"},
+    )
+
+    backend.ask(SessionAskRequest(prompt="question"))
+
+    [call] = cli.calls
+    UUID(call.argv[1])
+    assert call.env["SESSION_ID"] == "of-the-host"
 
 
 def test_ephemeral_command_session_without_placeholder_serves_independent_prompts(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    captured: list[list[str]] = []
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured.append(argv)
-        return _capture_result()
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()] * 2)
     service = _command_service()
 
     def action(handle: str) -> bool:
@@ -109,11 +103,16 @@ def test_ephemeral_command_session_without_placeholder_serves_independent_prompt
         return service.continues_conversation(handle)
 
     continues = service.with_ephemeral(
-        AgentCommand("runner --quiet"), SessionTransport.CLI, action, single_prompt=False, env={}
+        AgentCommand("runner --quiet"),
+        SessionTransport.CLI,
+        action,
+        single_prompt=False,
+        env=cli.env,
     )
 
     assert continues is False
-    assert [_non_prompt_args(argv) for argv in captured] == [["runner", "--quiet"]] * 2
+    assert [_non_prompt_args(call.argv) for call in cli.calls] == [["runner", "--quiet"]] * 2
+    assert [call.prompt for call in cli.calls] == ["first", "second"]
 
 
 def test_ephemeral_command_session_with_placeholder_continues_its_conversation() -> None:
@@ -168,79 +167,49 @@ def test_open_rejects_a_backend_visible_name() -> None:
 
 
 def test_asks_reuse_one_underlying_id_with_a_symmetric_command_shape(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    captured: list[list[str]] = []
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured.append(argv)
-        return _capture_result()
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("one"), AgentOutput("two")])
     backend = _open("runner --session %{SESSION_ID}")
 
     first = backend.ask(SessionAskRequest(prompt="first"))
     second = backend.ask(SessionAskRequest(prompt="second"))
 
-    assert first.content == "answer"
-    assert second.content == "answer"
-    assert len(captured) == 2
-    assert _non_prompt_args(captured[0]) == _non_prompt_args(captured[1])
-    assert captured[0][:2] == ["runner", "--session"]
-    UUID(captured[0][2])
+    assert (first.content, second.content) == ("one", "two")
+    started, resumed = (_non_prompt_args(call.argv) for call in cli.calls)
+    assert started == resumed
+    assert started[:2] == ["runner", "--session"]
+    UUID(started[2])
 
 
 def test_ask_runs_the_process_under_the_environment_fixed_at_open(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The env supplied to ``open`` reaches the underlying process, verbatim."""
-    captured_envs: list[dict[str, str] | None] = []
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured_envs.append(kwargs.get("env"))
-        return _capture_result()
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
-    backend = AgentCommandSessionBackend.open(
-        AgentCommand("runner --session %{SESSION_ID}"),
-        BackendSettings(get_sandbox_context=unavailable_sandbox_context, env={"ONLY": "this"}),
-    )
+    monkeypatch.setenv("AGM_SESSION_TEST_HOST_ONLY", "host")
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()])
+    backend = _open("runner --session %{SESSION_ID}", env={"CHOSEN": "this", **cli.env})
 
     backend.ask(SessionAskRequest(prompt="question"))
 
-    assert captured_envs == [{"ONLY": "this"}]
+    assert [call.env for call in cli.calls] == [{"CHOSEN": "this", **cli.env}]
 
 
 def test_ask_runs_the_process_under_an_explicitly_empty_environment(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """``env = {}`` at open means an empty environment, never the AgM process's own."""
-    captured_envs: list[dict[str, str] | None] = []
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured_envs.append(kwargs.get("env"))
-        return _capture_result()
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
-    backend = _open("runner --session %{SESSION_ID}")
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()])
+    backend = _open(f"'{cli.bin / 'runner'}' --session %{{SESSION_ID}}", env={})
 
     backend.ask(SessionAskRequest(prompt="question"))
 
-    assert captured_envs == [{}]
+    assert [call.env for call in cli.calls] == [{}]
 
 
 def test_ask_interpolates_mixed_prompt_session_and_escaped_placeholders(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    captured: list[list[str]] = []
-    prompts: list[str] = []
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured.append(argv)
-        prompts.append(Path(argv[3].removeprefix("--input=")).read_text(encoding="utf-8"))
-        return _capture_result()
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()])
     backend = _open(
         r"runner --session=%{SESSION_ID} --literal='\%{SESSION_ID}' "
         "--input=%{PROMPT_FILE}",
@@ -248,56 +217,68 @@ def test_ask_interpolates_mixed_prompt_session_and_escaped_placeholders(
 
     backend.ask(SessionAskRequest(prompt="question"))
 
-    [argv] = captured
-    UUID(argv[1].removeprefix("--session="))
-    assert argv[2] == "--literal=%{SESSION_ID}"
-    assert prompts == ["question"]
-    assert not Path(argv[3].removeprefix("--input=")).exists()
-    assert not any(arg.startswith("@") for arg in argv)
+    [call] = cli.calls
+    _, session, literal, prompt_file = call.argv
+    UUID(session.removeprefix("--session="))
+    assert literal == "--literal=%{SESSION_ID}"
+    assert call.prompt == "question"
+    assert not Path(prompt_file.removeprefix("--input=")).exists()
 
 
-@pytest.mark.parametrize(
-    ("cause", "returncode", "timed_out", "spawn_error"),
-    [
-        ("spawn_failure", None, False, "not found"),
-        ("timeout", None, True, None),
-        ("nonzero_exit", 2, False, None),
-    ],
-)
-def test_ask_preserves_failed_process_diagnostics(
-    monkeypatch: pytest.MonkeyPatch,
-    cause: str,
-    returncode: int | None,
-    timed_out: bool,
-    spawn_error: str | None,
+def test_ask_reports_the_diagnostics_of_a_failed_process(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    stderr = "" if spawn_error is not None else "runner failure " * 50
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        return ProcessCaptureResult(
-            returncode=returncode,
-            stdout=CapturedOutput(data=b"partial answer", truncated=False),
-            stderr=CapturedOutput(data=stderr.encode(), truncated=False),
-            elapsed=0.1,
-            timed_out=timed_out,
-            spawn_error=spawn_error,
-        )
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+    stderr = "runner failure " * 50
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("partial answer", 2, stderr)])
     backend = _open("runner --session %{SESSION_ID}")
 
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest(prompt="question"))
 
     error = raised.value
-    assert error.cause == cause
-    assert error.exit_code == returncode
-    assert error.stderr_tail == (stderr or spawn_error or "")[-500:]
-    assert error.elapsed == 0.1
-    assert error.call_info.argv[:2] == ["runner", "--session"]
+    assert error.cause == "nonzero_exit"
+    assert error.exit_code == error.call_info.exit_code == 2
+    assert stderr.endswith(error.stderr_tail)
+    assert 0 < len(error.stderr_tail) < len(stderr)
+    assert error.elapsed == error.call_info.elapsed > 0
+    [call] = cli.calls
+    assert error.call_info.argv == call.argv
     assert error.call_info.prompt_via_stdin is False
-    assert error.call_info.elapsed == 0.1
-    assert error.call_info.exit_code == returncode
+
+
+def test_ask_reports_an_agent_that_cannot_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    FakeAgentCli(monkeypatch, tmp_path, [], installed=False)
+    backend = _open("runner --session %{SESSION_ID}")
+
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(SessionAskRequest(prompt="question"))
+
+    error = raised.value
+    assert error.cause == "spawn_failure"
+    assert error.exit_code is error.call_info.exit_code is None
+    assert "runner" in error.stderr_tail
+    assert error.call_info.argv[:2] == ["runner", "--session"]
+
+
+def test_ask_reports_an_agent_that_goes_silent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pass_time: Callable[[float], None]
+) -> None:
+    FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("", None, "still thinking")])
+    backend = open_cli_backend(
+        AgentCommand("runner --session %{SESSION_ID}"), idle_timeout=DEADLOCK_TIMEOUT
+    )
+
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(
+            SessionAskRequest(
+                prompt="question", output_callback=lambda *_args, **_: pass_time(DEADLOCK_TIMEOUT)
+            )
+        )
+
+    assert raised.value.cause == "timeout"
+    assert raised.value.stderr_tail == "still thinking"
 
 
 @contextmanager
@@ -322,19 +303,9 @@ def _assert_cleaned(removed: list[Path]) -> None:
 
 
 def test_ask_preserves_failed_process_diagnostics_when_cleanup_fails(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        return ProcessCaptureResult(
-            returncode=2,
-            stdout=CapturedOutput(data=b"partial answer", truncated=False),
-            stderr=CapturedOutput(data=b"runner failure", truncated=False),
-            elapsed=0.1,
-            timed_out=False,
-            spawn_error=None,
-        )
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+    FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("partial answer", 2, "runner failure")])
     backend = _open("runner --session %{SESSION_ID}")
 
     with _failing_unlink(monkeypatch) as removed, pytest.raises(SessionAskError) as raised:
@@ -346,22 +317,10 @@ def test_ask_preserves_failed_process_diagnostics_when_cleanup_fails(
     _assert_cleaned(removed)
 
 
-def test_ask_reports_protocol_failure_for_undecodable_stdout_on_an_otherwise_successful_run(
-    monkeypatch: pytest.MonkeyPatch,
+def test_an_answer_that_is_not_utf8_is_a_protocol_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Invalid UTF-8 in an exit-0 process's stdout is a protocol failure, not a success."""
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        return ProcessCaptureResult(
-            returncode=0,
-            stdout=CapturedOutput(data=b"ok \xff bad", truncated=False),
-            stderr=CapturedOutput(data=b"", truncated=False),
-            elapsed=0.1,
-            timed_out=False,
-            spawn_error=None,
-        )
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+    FakeAgentCli(monkeypatch, tmp_path, [AgentOutput(b"ok \xff bad")])
     backend = _open("runner --session %{SESSION_ID}")
 
     with pytest.raises(SessionAskError) as raised:
@@ -370,20 +329,10 @@ def test_ask_reports_protocol_failure_for_undecodable_stdout_on_an_otherwise_suc
     assert raised.value.cause == "protocol_failure"
 
 
-def test_ask_undecodable_stderr_tail_gives_empty_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A stderr tail that is not valid UTF-8 reports as empty, not garbled text."""
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        return ProcessCaptureResult(
-            returncode=1,
-            stdout=CapturedOutput(data=b"", truncated=False),
-            stderr=CapturedOutput(data=b"\xff bad", truncated=False),
-            elapsed=0.1,
-            timed_out=False,
-            spawn_error=None,
-        )
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+def test_a_stderr_that_is_not_utf8_has_no_tail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("", 1, b"\xff bad")])
     backend = _open("runner --session %{SESSION_ID}")
 
     with pytest.raises(SessionAskError) as raised:
@@ -407,27 +356,24 @@ def test_ask_preserves_an_interpolation_failure_when_cleanup_fails(
 
 
 def test_ask_cleans_up_after_an_interrupt_without_masking_it(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    def interrupted_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", interrupted_run_capture_result)
+    FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("", None, "started")])
     backend = _open("runner --session %{SESSION_ID}")
 
+    def interrupt(*_args: object, **_metadata: object) -> None:
+        raise KeyboardInterrupt
+
     with _failing_unlink(monkeypatch) as removed, pytest.raises(KeyboardInterrupt):
-        backend.ask(SessionAskRequest(prompt="question"))
+        backend.ask(SessionAskRequest(prompt="question", output_callback=interrupt))
 
     _assert_cleaned(removed)
 
 
 def test_ask_surfaces_cleanup_failure_after_a_successful_process(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        return _capture_result()
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+    FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()])
     backend = _open("runner --session %{SESSION_ID}")
 
     with _failing_unlink(monkeypatch) as removed, pytest.raises(OSError, match="cleanup failed"):
@@ -436,23 +382,16 @@ def test_ask_surfaces_cleanup_failure_after_a_successful_process(
     _assert_cleaned(removed)
 
 
-def test_reset_mints_a_new_underlying_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: list[list[str]] = []
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured.append(argv)
-        return _capture_result()
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+def test_reset_mints_a_new_underlying_id(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()] * 2)
     backend = _open("runner --session %{SESSION_ID}")
 
     backend.ask(SessionAskRequest(prompt="first"))
     backend.reset()
     backend.ask(SessionAskRequest(prompt="second"))
 
-    assert captured[0][2] != captured[1][2]
+    first, second = cli.calls
+    assert first.argv[2] != second.argv[2]
 
 
 @pytest.mark.parametrize(

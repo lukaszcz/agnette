@@ -1,0 +1,316 @@
+{
+  "scenarios": [
+    {
+      "name": "passing_tests_need_no_attempt",
+      "params": {
+        "command": "just test",
+        "root": "$TEMP_ROOT"
+      },
+      "filesystem": {},
+      "shell": [
+        {
+          "command": "just test"
+        }
+      ],
+      "agents": {
+        "fixer": {
+          "responses": []
+        }
+      },
+      "expect": {
+        "stdout": "repaired after 0 attempts\n\n",
+        "sessions": [
+          {
+            "agent": "fixer",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true
+          }
+        ],
+        "calls": {
+          "fixer": 0
+        }
+      }
+    },
+    {
+      "name": "a_malformed_answer_is_corrected_and_the_second_edit_passes",
+      "params": {
+        "command": "just test",
+        "root": "$TEMP_ROOT",
+        "limit": 3
+      },
+      "filesystem": {},
+      "shell": [
+        {
+          "command": "just test",
+          "returncode": 1,
+          "stderr": "test_parse failed\n"
+        },
+        {
+          "command": "just test",
+          "returncode": 2,
+          "stderr": "test_load failed\n"
+        },
+        {
+          "command": "just test"
+        }
+      ],
+      "agents": {
+        "fixer": {
+          "responses": [
+            "I fixed it.",
+            "{\"$case\": \"Edited\", \"files\": [\"src/a.py\", \"src/b.py\"], \"note\": \"fixed the parser\"}",
+            "{\"$case\": \"Edited\", \"files\": [], \"note\": \"restored a file\"}"
+          ]
+        }
+      },
+      "expect": {
+        "stdout": "repaired after 2 attempts\nexit code 1: test_parse failed -> fixed the parser in 2 files\nexit code 2: test_load failed -> restored a file in 0 files\n\n",
+        "sessions": [
+          {
+            "agent": "fixer",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "fixer",
+            "session": "session-1",
+            "call": 0,
+            "contains": [
+              "Attempt 1.",
+              "exit code 1: test_parse failed"
+            ]
+          },
+          {
+            "agent": "fixer",
+            "session": "session-1",
+            "call": 1,
+            "not_contains": [
+              "Attempt 1."
+            ]
+          },
+          {
+            "agent": "fixer",
+            "session": "session-1",
+            "call": 2,
+            "contains": [
+              "Attempt 2.",
+              "exit code 2: test_load failed"
+            ],
+            "not_contains": [
+              "test_parse"
+            ]
+          }
+        ],
+        "calls": {
+          "fixer": 0
+        }
+      }
+    },
+    {
+      "name": "giving_up_reports_every_attempt",
+      "params": {
+        "command": "just test",
+        "root": "$TEMP_ROOT"
+      },
+      "filesystem": {},
+      "shell": [
+        {
+          "command": "just test",
+          "returncode": 1,
+          "stderr": "test_parse failed\n"
+        },
+        {
+          "command": "just test",
+          "returncode": 2,
+          "stderr": "test_load failed\n"
+        }
+      ],
+      "agents": {
+        "fixer": {
+          "responses": [
+            "{\"$case\": \"Edited\", \"files\": [\"src/a.py\", \"src/b.py\"], \"note\": \"fixed the parser\"}",
+            "{\"$case\": \"GaveUp\", \"reason\": \"needs a design decision\"}"
+          ]
+        }
+      },
+      "expect": {
+        "stdout": "exit code 1: test_parse failed -> fixed the parser in 2 files\nexit code 2: test_load failed -> gave up: needs a design decision\n\n",
+        "sessions": [
+          {
+            "agent": "fixer",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "fixer",
+            "session": "session-1",
+            "call": 0,
+            "contains": [
+              "Attempt 1."
+            ]
+          },
+          {
+            "agent": "fixer",
+            "session": "session-1",
+            "call": 1,
+            "contains": [
+              "Attempt 2."
+            ]
+          }
+        ],
+        "raises": {
+          "type": "Unrepaired",
+          "message_contains": [
+            "needs a design decision"
+          ],
+          "fields": {
+            "attempts": [
+              {
+                "failure": "exit code 1: test_parse failed",
+                "step": {
+                  "$case": "Edited",
+                  "files": [
+                    "src/a.py",
+                    "src/b.py"
+                  ],
+                  "note": "fixed the parser"
+                }
+              },
+              {
+                "failure": "exit code 2: test_load failed",
+                "step": {
+                  "$case": "GaveUp",
+                  "reason": "needs a design decision"
+                }
+              }
+            ]
+          }
+        },
+        "calls": {
+          "fixer": 0
+        }
+      }
+    },
+    {
+      "name": "tests_failing_after_the_last_attempt_are_reported",
+      "params": {
+        "command": "just test",
+        "root": "$TEMP_ROOT",
+        "limit": 1
+      },
+      "filesystem": {},
+      "shell": [
+        {
+          "command": "just test",
+          "returncode": 1,
+          "stderr": "test_parse failed\n"
+        }
+      ],
+      "agents": {
+        "fixer": {
+          "responses": [
+            "{\"$case\": \"Edited\", \"files\": [\"src/a.py\", \"src/b.py\"], \"note\": \"fixed the parser\"}"
+          ]
+        }
+      },
+      "expect": {
+        "stdout": "exit code 1: test_parse failed -> fixed the parser in 2 files\n\n",
+        "sessions": [
+          {
+            "agent": "fixer",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "fixer",
+            "session": "session-1",
+            "call": 0,
+            "contains": [
+              "Attempt 1."
+            ]
+          }
+        ],
+        "raises": {
+          "type": "Unrepaired",
+          "message_contains": [
+            "still failing"
+          ]
+        },
+        "calls": {
+          "fixer": 0
+        }
+      }
+    },
+    {
+      "name": "an_answer_that_stays_malformed_ends_the_run_with_a_report",
+      "params": {
+        "command": "just test",
+        "root": "$TEMP_ROOT"
+      },
+      "filesystem": {},
+      "shell": [
+        {
+          "command": "just test",
+          "returncode": 1,
+          "stderr": "test_parse failed\n"
+        }
+      ],
+      "agents": {
+        "fixer": {
+          "responses": [
+            "no",
+            "still no"
+          ]
+        }
+      },
+      "expect": {
+        "stdout": "\n",
+        "sessions": [
+          {
+            "agent": "fixer",
+            "tag": "session-1",
+            "opened": true,
+            "closed": true
+          }
+        ],
+        "session_prompts": [
+          {
+            "agent": "fixer",
+            "session": "session-1",
+            "call": 0,
+            "contains": [
+              "Attempt 1."
+            ]
+          },
+          {
+            "agent": "fixer",
+            "session": "session-1",
+            "call": 1,
+            "not_contains": [
+              "Attempt 1."
+            ]
+          }
+        ],
+        "raises": {
+          "type": "AgentParseError",
+          "fields": {
+            "raw": "still no"
+          }
+        },
+        "calls": {
+          "fixer": 0
+        }
+      }
+    }
+  ]
+}

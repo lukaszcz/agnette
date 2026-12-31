@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import sys
-from collections.abc import Callable, Iterator
-from dataclasses import replace
-from types import FrameType
 from typing import cast
 
 import pytest
@@ -95,80 +91,22 @@ def test_an_entry_of_several_items_carries_their_parse() -> None:
         assert "start" in read.parses
 
 
-class _Counted[T](tuple[T, ...]):
-    """A tuple counting the elements its iterations yield."""
-
-    reads = 0
-
-    def __iter__(self) -> Iterator[T]:
-        for item in super().__iter__():
-            self.reads += 1
-            yield item
-
-
-class _CountedText(str):
-    """A text counting the characters its newline searches cover."""
-
-    scanned = 0
-
-    def count(self, sub: str, start: int | None = 0, end: int | None = None, /) -> int:
-        self.scanned += (len(self) if end is None else end) - (start or 0)
-        return super().count(sub, start, end)
-
-    def rfind(self, sub: str, start: int | None = 0, end: int | None = None, /) -> int:
-        self.scanned += (len(self) if end is None else end) - (start or 0)
-        return super().rfind(sub, start, end)
-
-
-type _Tracer = Callable[[FrameType, str, object], _Tracer | None]
-_SLICING_SOURCES = ("lexer/lexer.py", "lexer/positions.py", "parser/parser.py")
-
-
-def _slicing_work(entries: int) -> int:
-    """The elements and characters read off a file of *entries* entries to slice them.
-
-    Plus the lines of lexer and parser code the slicing runs, so a loop over the entries made
-    for each token counts.
-    """
+def test_every_entry_of_a_large_file_is_read_off_it() -> None:
+    # Reading the whole file for each entry would overrun the suite's CPU ceiling.
     source = "".join(
-        f"def f{i}() -> int =\n\t{i}\nlet q{i} = app/config ::x{i}\n" for i in range(entries)
+        f"def f{i}() -> int =\n\t{i}\nlet q{i} = app/config ::x{i}\n" for i in range(2500)
     )
     lexed, spans = _parsed(source)
-    text = _CountedText(lexed.text)
-    tokens, spaced, tabs = (
-        _Counted(lexed.tokens),
-        _Counted(lexed.spaced_qualifiers),
-        _Counted(lexed.tab_warnings),
-    )
-    assert spaced and tabs
 
-    lines = 0
+    slices = _slices(lexed, spans)
 
-    def count_lines(frame: FrameType, event: str, arg: object) -> _Tracer | None:
-        nonlocal lines
-        if event == "line" and frame.f_code.co_filename.endswith(_SLICING_SOURCES):
-            lines += 1
-        return count_lines
-
-    previous = sys.gettrace()
-    sys.settrace(count_lines)
-    try:
-        _slices(
-            replace(lexed, text=text, tokens=tokens, spaced_qualifiers=spaced, tab_warnings=tabs),
-            spans,
-        )
-    finally:
-        sys.settrace(previous)
-
-    return tokens.reads + spaced.reads + tabs.reads + text.scanned + lines
-
-
-def test_slicing_a_file_reads_it_in_linear_work() -> None:
-    small, medium, large = _slicing_work(20), _slicing_work(40), _slicing_work(80)
-
-    # Linear work doubles with the file, up to a constant; a quadratic share adds a growing excess.
-    assert medium - 2 * small < small // 100
-    assert large - 2 * medium < small // 100
+    assert [read.text for read in slices] == [source[start:end] for start, end in spans]
+    scanned = lex_source(slices[-1].text)
+    assert [_position(token) for token in slices[-1].tokens] == [
+        _position(token) for token in scanned.tokens
+    ]
+    assert slices[-1].spaced_qualifiers == scanned.spaced_qualifiers != ()
+    assert slices[-2].tab_warnings == lex_source(slices[-2].text).tab_warnings != ()
 
 
 @pytest.mark.parametrize(

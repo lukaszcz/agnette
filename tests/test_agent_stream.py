@@ -41,6 +41,7 @@ def test_claude_stream_separates_progress_from_final_response() -> None:
     stream = ClaudeOutputStream(_output_collector(output))
     events = [
         {"type": "stream_event"},
+        {"type": "stream_event", "event": {"type": "content_block_start", "content_block": "x"}},
         {
             "type": "stream_event",
             "event": {
@@ -58,6 +59,10 @@ def test_claude_stream_separates_progress_from_final_response() -> None:
                 "type": "content_block_delta",
                 "delta": {"type": "text_delta", "text": "Inspecting"},
             },
+        },
+        {
+            "type": "stream_event",
+            "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": 2}},
         },
         {"type": "assistant", "message": {"stop_reason": "tool_use"}},
         {"type": "assistant", "message": {"stop_reason": "end_turn"}},
@@ -96,6 +101,7 @@ def test_claude_stream_separates_progress_from_final_response() -> None:
                     None,
                     {"type": "other"},
                     {"type": "tool_result", "content": ""},
+                    {"type": "tool_result", "tool_use_id": "", "content": "unattributed"},
                     {"type": "tool_result", "tool_use_id": "tool-1", "content": "file contents"},
                     {
                         "type": "tool_result",
@@ -124,6 +130,7 @@ def test_claude_stream_separates_progress_from_final_response() -> None:
             "text": "[Read]\n",
         },
         {"phase": "progress", "type": "message", "text": "Inspecting"},
+        {"phase": "progress", "type": "tool_result", "text": "unattributed"},
         {
             "phase": "progress",
             "type": "tool_result",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import stat
 import subprocess
 from pathlib import Path
@@ -16,7 +17,6 @@ import agnette.agm.commands.tmux.open as tmux_open_cmd
 import agnette.agm.commands.workspace.setup as setup_cmd
 import agnette.agm.commands.worktree.new as worktree_new_cmd
 import agnette.agm.commands.worktree.remove as worktree_remove_cmd
-import agnette.agm.tmux.layout as tmux_layout
 from agnette.agm.cli_support.args import (
     ConfigCopyArgs,
     ConfigEnvArgs,
@@ -29,6 +29,7 @@ from agnette.agm.cli_support.args import (
 from agnette.core import dry_run as dry_run_module
 from tests._dry_run_helpers import unplanned_lines
 from tests._git_helpers import commit_file, git_output, git_rev, init_repo
+from tests._tmux_helpers import install_fake_tmux, logged_tmux_commands
 
 # ---------------------------------------------------------------------------
 # agnette.agm.commands.tmux.close
@@ -73,26 +74,20 @@ class TestTmuxOpenRun:
 
 
 class TestTmuxLayoutRun:
-    def test_applies_layout_to_resolved_window(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        commands: list[list[str]] = []
-
-        def fake_require_capture(cmd: list[str]) -> str:
-            if "#{window_width}" in cmd:
-                return "200\n"
-            if "#{window_height}" in cmd:
-                return "50\n"
-            return "@1\n"
-
-        monkeypatch.setattr(tmux_layout, "require_capture", fake_require_capture)
-        monkeypatch.setattr(
-            tmux_layout, "require_success", lambda cmd, **_kwargs: commands.append(cmd)
-        )
+    def test_applies_layout_to_resolved_window(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        log = tmp_path / "tmux.log"
+        env = {"PATH": os.environ["PATH"]}
+        install_fake_tmux(tmp_path / "bin", log, env)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
 
         tmux_layout_cmd.run(TmuxLayoutArgs(pane_count="4", window_id="@1"))
 
-        assert len(commands) == 1
-        assert commands[0][:4] == ["tmux", "select-layout", "-t", "@1"]
-        assert "200x50" in commands[0][-1]
+        [applied] = [line for line in logged_tmux_commands(log) if "select-layout" in line]
+        assert applied.startswith("select-layout -t @1 ")
+        assert "200x50" in applied
 
 
 # ---------------------------------------------------------------------------
