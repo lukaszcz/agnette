@@ -2889,13 +2889,10 @@ class TestTabWarnings:
         assert len(warnings) == 1
         assert warnings[0].line == 2
 
-    def test_tab_in_trailing_whitespace_only_line_warned_once(self) -> None:
-        # A whitespace-only EOF tail containing a TAB is reported exactly once
-        # (the indentation probe rolls back so the code-mode rescan does not
-        # double-count it).
-        warnings = _tab_warnings("let x = 1\n\t")
-        assert len(warnings) == 1
-        assert warnings[0].line == 2
+    @pytest.mark.parametrize("blank_lines", (0, 1, 2))
+    def test_tab_in_trailing_whitespace_only_line_warned_once(self, blank_lines: int) -> None:
+        (warning,) = _tab_warnings("let x = 1\n" + "\n" * blank_lines + "\t")
+        assert (warning.line, warning.column) == (2 + blank_lines, 1)
 
     def test_warnings_are_named_tab_indentation(self) -> None:
         warnings = _tab_warnings("\tx = 1\n\ty = 2")

@@ -97,6 +97,7 @@ def test_a_syntax_error_no_known_habit_explains_gets_no_hint(tmp_path: Path) -> 
     message = rejection(tmp_path, "import std/text\n\ndef f(x: int | text) -> int = 1\n")
     assert message.count(". ") == 0
     assert "import" not in rejection(tmp_path, "import std/text\n) + 1\n")
+    assert "if cond" not in rejection(tmp_path, "let x = f(?, ? 1)\n")
 
 
 _LIBRARY = """\
