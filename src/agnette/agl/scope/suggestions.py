@@ -177,10 +177,18 @@ class Suggestions:
         return name_hint(chain.member, members, "known members")
 
     def qualifier(self, chain: QualifierChain) -> str:
-        """The advice for *chain*, whose first segment names nothing that qualifies."""
+        """The advice for *chain*, which names nothing that qualifies.
+
+        None when its first segment does: the rest is what is wrong.
+        """
         name = chain.segments[0].name if chain.segments else chain.member
+        route = tuple(name.split("/"))
+        if not chain.anchored and self._qualifies(replace(chain, segments=(), member=name)):
+            return ""
         if chain.anchor is not QualifierAnchor.CURRENT_MODULE:
-            module = self.importable.module(tuple(name.split("/")))
+            if (route, chain.anchored) in self._imported_routes():
+                return ""
+            module = self.importable.module(route)
             if module is not None:
                 return f" Module '{module}' exists but is not imported here; add 'import {module}'."
         routes = {"/".join(route) for route in self.sources.imported_routes()}
@@ -188,6 +196,14 @@ class Suggestions:
             name for name in self._declared_names() if self._qualifies(self._chain((), name))
         }
         return self._import_of(name, None) or close_name_hint(name, routes | declared)
+
+    def _imported_routes(self) -> set[tuple[ScopePath, bool]]:
+        """The routes naming a module imported here, each with whether it is anchored."""
+        return {
+            route
+            for contribution in self.sources.contributions()
+            for route in contribution_routes(contribution)
+        }
 
     def _declared_names(self) -> set[str]:
         """The names of the program's declarations and of the scopes holding them."""
