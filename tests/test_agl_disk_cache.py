@@ -8,6 +8,7 @@ import pickle
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -84,10 +85,20 @@ def _execute_in_process(
     )
 
 
-@pytest.mark.parametrize("damage", [b"", b"incomplete cached artifact"])
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda _data: b"",
+        lambda _data: b"incomplete cached artifact",
+        lambda data: data[: len(data) // 2],
+        lambda data: data[:-1] + bytes([data[-1] ^ 1]),
+        lambda data: data.replace(pickle.BININT1 + b"\x29", pickle.BININT1 + b"\x2a"),
+    ],
+    ids=["empty", "foreign", "truncated", "last-byte", "41-as-42"],
+)
 def test_corrupt_cache_rebuilds_without_changing_output(
     tmp_path: Path,
-    damage: bytes,
+    damage: Callable[[bytes], bytes],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -96,10 +107,10 @@ def test_corrupt_cache_rebuilds_without_changing_output(
     assert _execute_in_process(tmp_path, cache, monkeypatch).ok
     assert capsys.readouterr().out == "41\n"
     finish_prune()
-    entries = list((cache / "agm" / "agl").rglob("*.cache"))
-    assert entries
+    entries = [path for path in (cache / "agm" / "agl").iterdir() if path.suffix]
+    assert {".cache", ".scope", ".checked", ".ir"} <= {entry.suffix for entry in entries}
     for entry in entries:
-        entry.write_bytes(damage)
+        entry.write_bytes(damage(entry.read_bytes()))
     repaired = _execute_in_process(tmp_path, cache, monkeypatch)
     assert repaired.ok, repaired.diagnostics
     assert capsys.readouterr().out == "41\n"
