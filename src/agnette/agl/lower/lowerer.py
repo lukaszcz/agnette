@@ -3477,7 +3477,8 @@ class _Lowerer:
         if op is BinOp.EQ or op is BinOp.NEQ:
             return self._lower_equality(op, lhs, rhs, loc), BoolType()
         if op is BinOp.LT or op is BinOp.LE or op is BinOp.GT or op is BinOp.GE:
-            return self._lower_ordering(op, lhs, rhs, loc), BoolType()
+            # Both are text, or numbers ordered exactly as they are: nothing is coerced.
+            return IrCompare(location=loc, op=_CMP_OP_MAP[op], lhs=lhs.ir, rhs=rhs.ir), BoolType()
         assert_never(op)  # pragma: no cover
 
     def _coerce_operand(self, operand: _Operand, expected: Type, *, operation: str) -> IrExpr:
@@ -3493,7 +3494,7 @@ class _Lowerer:
     def _compared_operand(self, operand: _Operand, expected: Type) -> IrExpr:
         """Coerce a compared operand to *expected*, leaving an int compared with decimals as is.
 
-        Equality, ordering, and membership compare an int with a decimal
+        Equality and membership compare an int with a decimal
         exactly, so the int is never widened through the range-checked
         int-to-decimal coercion; no other coercion a comparison needs can fail.
         """
@@ -3541,21 +3542,6 @@ class _Lowerer:
         return IrCompare(
             location=loc,
             op=CmpOp.EQ if op is BinOp.EQ else CmpOp.NEQ,
-            lhs=self._compared_operand(lhs, common),
-            rhs=self._compared_operand(rhs, common),
-        )
-
-    def _lower_ordering(self, op: BinOp, lhs: _Operand, rhs: _Operand, loc: Location) -> IrCompare:
-        """Lower LT/LE/GT/GE over the operands' common type."""
-        if isinstance(lhs.type, TextType) and isinstance(rhs.type, TextType):
-            common: Type = TextType()
-        elif isinstance(lhs.type, DecimalType) or isinstance(rhs.type, DecimalType):
-            common = DecimalType()
-        else:
-            common = IntType()
-        return IrCompare(
-            location=loc,
-            op=_CMP_OP_MAP[op],
             lhs=self._compared_operand(lhs, common),
             rhs=self._compared_operand(rhs, common),
         )

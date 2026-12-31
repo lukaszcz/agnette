@@ -603,17 +603,11 @@ def _load_into_graph(
     so no module is re-resolved when SCCs are computed.
 
     Returns the assembled :class:`ModuleGraph`, the next free node id, and the
-    dict of modules loaded during this call (those not in *seed_modules*).  A named
-    entry is among them: it was loaded now, under a module id anything else in
-    the graph may name, so a caller asking what this call made available must
-    see it exactly as it would had an import reached the same file.  An
-    anonymous entry is not, since no id names it.
+    dict of library modules loaded during this call (those not in *seed_modules*).
     """
     modules: dict[ModuleId, LoadedModule] = dict(seed_modules)
     modules[entry_id] = entry_loaded
     newly_loaded: dict[ModuleId, LoadedModule] = {}
-    if not entry_id.is_entry:
-        newly_loaded[entry_id] = entry_loaded
     adj: dict[ModuleId, list[ModuleId]] = {}
     source_adj: dict[ModuleId, list[ModuleId]] = {}
     next_id = start_id
@@ -874,8 +868,7 @@ def build_repl_graph(
     tuple[ModuleGraph, int, dict[ModuleId, LoadedModule]]
         - The full :class:`ModuleGraph` (entry + all library modules).
         - The updated ``next_start_id`` after loading any new modules.
-        - A dict of newly-loaded modules (not in *cached*) for promotion,
-          including the entry when a package names it.
+        - A dict of newly-loaded library modules (not in *cached*) for promotion.
     """
     canonical_entry_path = path.resolve() if path is not None else None
 

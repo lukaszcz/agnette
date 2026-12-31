@@ -20,7 +20,6 @@ __all__ = [
     "is_nominal_type_expr",
     "member_chain",
     "owner_member_selection",
-    "owner_type_expr",
     "selection_node_id",
 ]
 
@@ -51,10 +50,7 @@ def selection_node_id(spelling: NameT | AppliedT | VariantRef) -> int:
 
 
 def member_chain(owner: NameT | AppliedT, path: ScopePath) -> QualifierChain:
-    """Return the chain spelling ``owner::path``, *owner* as written; *owner* alone for no *path*.
-
-    The inverse of :func:`owner_type_expr` for a one-name *path*.
-    """
+    """Return the chain spelling ``owner::path``, *owner* alone for no *path*."""
     qualifier = owner.qualifier
     written = (
         (owner.name, owner.args if isinstance(owner, AppliedT) else None),
@@ -70,37 +66,6 @@ def member_chain(owner: NameT | AppliedT, path: ScopePath) -> QualifierChain:
         member=written[-1][0],
         span=owner.span,
         node_id=owner.node_id,
-    )
-
-
-def owner_type_expr(qualifier: QualifierChain) -> NameT | AppliedT:
-    """Return the type expression a non-empty qualifier's last segment names as an owner."""
-    owner_segment = qualifier.segments[-1]
-    prefix_segments = qualifier.segments[:-1]
-    owner_qualifier = (
-        None
-        if not prefix_segments and qualifier.anchor is None
-        else QualifierChain(
-            anchor=qualifier.anchor,
-            segments=prefix_segments,
-            member=owner_segment.name,
-            span=qualifier.span,
-            node_id=qualifier.node_id,
-        )
-    )
-    if owner_segment.type_args is None:
-        return NameT(
-            name=owner_segment.name,
-            qualifier=owner_qualifier,
-            span=owner_segment.span,
-            node_id=owner_segment.node_id,
-        )
-    return AppliedT(
-        name=owner_segment.name,
-        args=owner_segment.type_args,
-        qualifier=owner_qualifier,
-        span=owner_segment.span,
-        node_id=owner_segment.node_id,
     )
 
 
