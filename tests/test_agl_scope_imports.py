@@ -206,6 +206,8 @@ def test_a_glob_exposes_a_scoped_member_beneath_its_bare_owner(tmp_path: Path) -
 _LIB = """\
 def f() -> int = 1
 def print() -> int = 2
+let limit = 6
+var count = 7
 record Rec
   n: int
 
@@ -242,6 +244,8 @@ def _rejected_at_its_declaration(tmp_path: Path, entry: str, lib: str = _LIB) ->
         "import lib::{f as exec}\n()",
         "import lib::f as print\n()",
         "import lib::{Rec as exec}\n()",
+        "import lib::{limit as exec}\n()",
+        "import lib::count as print\n()",
         "import lib::{S::g as render}\n()",
         "import lib::{print}\n()",
         "import lib::print\n()",
@@ -251,6 +255,8 @@ def _rejected_at_its_declaration(tmp_path: Path, entry: str, lib: str = _LIB) ->
         "import lib\nuse lib::S::g as exec\n()",
         "import lib\nuse lib::S::{g as ask}\n()",
         "import lib\nuse lib::{Rec as copy}\n()",
+        "import lib\nuse lib::{limit as exec}\n()",
+        "import lib\nuse lib::count as print\n()",
         "import lib\nuse lib::{print}\n()",
         "import lib\nuse lib::print\n()",
         "import lib\nuse lib::S::{print}\n()",
