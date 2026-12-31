@@ -8,9 +8,8 @@ import pytest
 
 from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import ArrayValue, IntValue, TextValue
-from tests._agl_helpers import repl_session_with_root
+from tests._agl_helpers import repl_session, repl_session_with_root
 from tests._agl_interrupted_import import SLOW_PARAMETER, session_after_interrupted_import
-from tests.test_agl_repl_session import open_session
 
 _SHOW = "trait Show[A]\n  def show(x: A) -> text"
 _SHOW_INT = 'instance show-int: Show[int]\n  def show(x) = "i%{x}"'
@@ -20,7 +19,7 @@ _SHOW_ARRAY = (
 
 
 def _session_with_show() -> ReplSession:
-    session = open_session()
+    session = repl_session()
     assert session.eval_entry(_SHOW).ok
     return session
 
@@ -261,7 +260,7 @@ def test_an_instance_value_reading_itself_is_rejected() -> None:
 
 
 def test_an_instance_of_a_record_declared_after_a_failure_is_not_kept() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry('trait D[A]\n  def d(x: A) -> text = "dflt"').ok
 
     failed = s.eval_entry("instance sr: D[R]\nlet boom = [1][9]\nrecord R\n  v: int")
@@ -275,7 +274,7 @@ def test_an_instance_of_a_record_declared_after_a_failure_is_not_kept() -> None:
 
 
 def test_an_instance_of_an_array_of_a_record_declared_after_a_failure_is_not_kept() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry('trait D[A]\n  def d(x: A) -> text = "dflt"').ok
 
     failed = s.eval_entry("instance sr: D[array[R]]\nlet boom = [1][9]\nrecord R\n  v: int")
@@ -350,7 +349,7 @@ def test_an_instance_value_reading_itself_through_any_route_is_rejected(entry: s
 
 
 def test_an_initializer_cycle_through_a_trait_member_is_a_runtime_error() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry("trait G[T]\n  def get(x: T) -> int").ok
 
     failed = s.eval_entry("let n: int = get(1)\ninstance G[int]\n  def get(x) = n")
@@ -464,7 +463,7 @@ def test_an_unnamed_instance_redeclared_under_another_spelling_supersedes_the_ea
 def test_an_unnamed_instance_redeclared_with_renamed_parameters_supersedes_the_earlier_one() -> (
     None
 ):
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry("trait P[A, B]\n  def p(x: A, y: B) -> text").ok
     assert s.eval_entry('instance[X, Y] P[X, array[Y]]\n  def p(x, y) = "1"').ok
 
@@ -577,7 +576,7 @@ def test_instances_of_a_redeclared_trait_keep_the_trait_they_were_declared_for()
 
 
 def test_a_redeclared_trait_updates_members_and_defaults_for_later_instances() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry('trait D[A]\n  def d(x: A) -> text = "one"').ok
     assert s.eval_entry("instance old: D[int]").ok
 
@@ -592,7 +591,7 @@ def test_a_redeclared_trait_updates_members_and_defaults_for_later_instances() -
 
 
 def test_a_redeclared_trait_drops_removed_qualified_members() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry('trait D[A]\n  def d(x: A) -> text = "old"').ok
     assert s.eval_entry("instance old: D[int]").ok
     assert s.eval_entry("def retained(x: int) -> text = D::d(x)").ok
@@ -626,7 +625,7 @@ def test_a_redeclared_supertrait_leaves_a_retained_subtrait_on_the_old_one() -> 
 
 
 def test_a_runtime_failed_trait_redeclaration_leaves_the_earlier_trait_intact() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry("trait T[A]\n  def d(x: A) -> text").ok
 
     failed = s.eval_entry("let boom = [1][9]\nrecord Q\n  b: text\ntrait T[A]\n  def e(x: A) -> Q")
@@ -643,7 +642,7 @@ def test_a_runtime_failed_trait_redeclaration_leaves_the_earlier_trait_intact() 
 
 
 def test_a_runtime_failed_record_and_trait_redeclaration_leaves_the_earlier_ones_intact() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry("record Q\n  b: text\ntrait T[A]\n  def d(x: A) -> Q").ok
 
     failed = s.eval_entry("let boom = [1][9]\nrecord Q\n  c: int\ntrait T[A]\n  def d(x: A) -> Q")
@@ -655,7 +654,7 @@ def test_a_runtime_failed_record_and_trait_redeclaration_leaves_the_earlier_ones
 
 
 def test_a_trait_member_named_like_a_built_in_leaves_the_bare_name_the_built_in() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry("trait Pretty[A]\n  def render(self) -> text").ok
     assert s.eval_entry('instance Pretty[int]\n  def render(self) = "int"').ok
 
@@ -788,7 +787,7 @@ _CODE = (
 
 
 def test_show_instances_render_values_and_exceptions_in_later_entries() -> None:
-    s = open_session()
+    s = repl_session()
     for entry in _CODE:
         declared = s.eval_entry(entry)
         assert declared.ok, declared.diagnostics
@@ -807,7 +806,7 @@ def test_show_instances_render_values_and_exceptions_in_later_entries() -> None:
 
 
 def test_exceptions_render_instances_needing_evidence_declared_in_later_entries() -> None:
-    s = open_session()
+    s = repl_session()
     for entry in (
         "record Tag[T]\n  item: T",
         "exception Failed\n  held: Tag[bool]",
@@ -820,7 +819,7 @@ def test_exceptions_render_instances_needing_evidence_declared_in_later_entries(
 
 
 def test_a_redeclared_parse_instance_reads_in_place_of_the_earlier_one() -> None:
-    s = open_session()
+    s = repl_session()
     declaration = "instance Parse[Mark]\n  def parse(source: text, origin) = Mark({})"
     read = "parse::[array[Mark]]('[\"x\"]')[0].n"
     assert s.eval_entry("record Mark\n  n: int").ok
@@ -834,7 +833,7 @@ def test_a_redeclared_parse_instance_reads_in_place_of_the_earlier_one() -> None
 
 
 def test_an_alias_gets_its_notation_and_rendering_entry_by_entry() -> None:
-    session = open_session()
+    session = repl_session()
     for entry in (
         "import std/time::duration",
         "type estimate = duration",

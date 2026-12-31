@@ -6,8 +6,7 @@ from pathlib import Path
 
 from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import IntValue, TextValue
-from tests._agl_helpers import repl_session_with_root
-from tests.test_agl_repl_session import open_session
+from tests._agl_helpers import repl_session, repl_session_with_root
 
 _DISPLAY = "trait Display[A]\n  def display(self) -> text"
 _DISPLAY_INT = 'instance Display[int]\n  def display(self) = "i%{self}"'
@@ -16,7 +15,7 @@ _LOUD = "def loud[A]{Display[A]}(x: A) -> text = x.shout()"
 
 
 def _session_with_display() -> ReplSession:
-    session = open_session()
+    session = repl_session()
     assert session.eval_entry(_DISPLAY).ok
     assert session.eval_entry(_DISPLAY_INT).ok
     return session
@@ -86,7 +85,7 @@ def test_a_constraint_alias_keeps_its_trait_after_redeclaration() -> None:
 
 
 def test_a_trait_method_reaches_a_concrete_receiver_through_a_later_instance() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry(_DISPLAY).ok
     assert s.eval_entry(_SHOUT).ok
 
@@ -159,7 +158,7 @@ def test_a_record_replacing_a_trait_hides_its_methods_from_concrete_receivers() 
 
 
 def test_operator_named_members_are_declared_and_used_across_entries() -> None:
-    s = open_session()
+    s = repl_session()
     entries = [
         "trait Cat[A]\n  def +++(self, other: A) -> A",
         "instance Cat[int]\n  def +++(self, other) = self * 10 + other",
@@ -174,7 +173,7 @@ def test_operator_named_members_are_declared_and_used_across_entries() -> None:
 
 
 def test_a_member_named_after_a_builtin_exception_does_not_shadow_its_constructor() -> None:
-    s = open_session()
+    s = repl_session()
     entries = [
         "trait Cast[A]\n  def Abort(self) -> int",
         "instance Cast[int]\n  def Abort(self) = self",
@@ -191,7 +190,7 @@ _PAIR = "record Pair[A, B]\n  first: A\n  second: B"
 
 
 def test_an_enum_method_is_not_selected_for_a_member_over_a_redeclared_nested_record() -> None:
-    s = open_session()
+    s = repl_session()
     for entry in (_TAG, _PAIR, "enum S[U] = ::Pair[Tag, U]", "def S::m[U](self) -> int = 1"):
         assert s.eval_entry(entry).ok
     assert s.eval_entry("Pair(Tag(1), 2).m()").value == IntValue(1)
@@ -205,7 +204,7 @@ def test_an_enum_method_is_not_selected_for_a_member_over_a_redeclared_nested_re
 
 
 def test_a_constructor_pattern_through_an_alias_rejects_a_redeclared_nested_record() -> None:
-    s = open_session()
+    s = repl_session()
     for entry in (_TAG, _PAIR, "type TP[U] = Pair[Tag, U]"):
         assert s.eval_entry(entry).ok
     case = "case Pair(Tag(5), 2) of\n  | TP(first, second) => first.n + second"
@@ -219,7 +218,7 @@ def test_a_constructor_pattern_through_an_alias_rejects_a_redeclared_nested_reco
 
 
 def test_a_failed_entry_declaring_a_trait_leaves_its_methods_unselectable() -> None:
-    s = open_session()
+    s = repl_session()
 
     failed = s.eval_entry(f'{_DISPLAY}\n  def extra(self) -> text\nlet n: int = "x"')
     called = s.eval_entry("4.extra()")
@@ -257,7 +256,7 @@ def test_trait_dispatchers_survive_an_import_initializer_failure(tmp_path: Path)
 
 
 def test_a_method_of_a_redeclared_trait_is_selected_only_from_the_new_one() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry(_DISPLAY).ok
     assert s.eval_entry(_DISPLAY_INT).ok
     assert s.eval_entry("trait Display[A]\n  def other(self) -> text").ok
@@ -268,7 +267,7 @@ def test_a_method_of_a_redeclared_trait_is_selected_only_from_the_new_one() -> N
 
 
 def test_later_entries_supply_what_an_earlier_traits_default_body_renders_with() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry(
         "trait Named[T]\n"
         "  def name(self) -> text = show(self)\n"
@@ -287,7 +286,7 @@ def test_later_entries_supply_what_an_earlier_traits_default_body_renders_with()
 
 
 def test_bindings_list_named_instances_with_their_heads() -> None:
-    s = open_session()
+    s = repl_session()
     assert s.eval_entry("trait Named[T]\n  def name(self) -> text").ok
     assert s.eval_entry('instance plain: Named[int]\n  def name(self) = "p"').ok
     assert s.eval_entry('instance listed[T]: Named[array[T]]\n  def name(self) = "a"').ok
@@ -298,7 +297,7 @@ def test_bindings_list_named_instances_with_their_heads() -> None:
 
 
 def test_a_live_trait_value_keeps_its_behaviour_when_what_it_uses_is_redefined() -> None:
-    s = open_session()
+    s = repl_session()
     for entry in (
         'def helper[T](x: T) -> text = "x"',
         "trait Named[T]\n  def name(self) -> text = helper(self)",

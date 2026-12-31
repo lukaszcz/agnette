@@ -10,7 +10,7 @@ from agnette.agl.repl import ReplSession, meta
 from agnette.agl.repl.render import render_entry_result
 from agnette.agl.semantics.type_table import TypeTable
 from agnette.agl.semantics.types import ArrayType, InferenceVarType, IntType
-from tests.test_agl_repl_session import open_session
+from tests._agl_helpers import repl_session
 
 # Per kind: the declaration, a definition typed by it, then a use of that definition that
 # the redeclared name must reject.
@@ -43,7 +43,7 @@ def _error(session: ReplSession, entry: str) -> str:
 @pytest.mark.parametrize("kind", _KINDS)
 def test_a_superseded_declaration_is_spelled_apart_from_its_successor(kind: str) -> None:
     declaration, make, use = _KINDS[kind]
-    session = open_session()
+    session = repl_session()
     for entry in (declaration, make, declaration):
         assert session.eval_entry(entry).ok
 
@@ -55,7 +55,7 @@ def test_a_superseded_declaration_is_spelled_apart_from_its_successor(kind: str)
 
 def test_each_superseded_generation_is_spelled_distinctly() -> None:
     declaration, make, use = _KINDS["record"]
-    session = open_session()
+    session = repl_session()
     for entry in (declaration, make, declaration, "def again() -> P = P(x = 2)", declaration):
         assert session.eval_entry(entry).ok
 
@@ -67,7 +67,7 @@ def test_each_superseded_generation_is_spelled_distinctly() -> None:
 
 
 def test_generations_count_the_declarations_the_session_kept() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "record P\n  x: int", "let v = P(x = 1)")
     # Fails at run time before the declaration of P takes effect: it is released, never kept.
     assert not session.eval_entry("let bad: int = [1][5]\nrecord P\n  y: int").ok
@@ -80,7 +80,7 @@ def test_generations_count_the_declarations_the_session_kept() -> None:
 
 
 def test_a_declaration_is_spelled_plainly_when_nothing_supersedes_it() -> None:
-    session = open_session()
+    session = repl_session()
     for entry in ("record P\n  x: int", "def make() -> P = P(x = 1)"):
         assert session.eval_entry(entry).ok
 
@@ -101,7 +101,7 @@ _SHAPE = (
 
 
 def test_a_match_on_a_superseded_enum_spells_it_apart() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "enum E = A | B", "def mk() -> E = A", "enum E = A | C")
 
     message = _error(session, "case mk() of\n  A => 1")
@@ -110,7 +110,7 @@ def test_a_match_on_a_superseded_enum_spells_it_apart() -> None:
 
 
 def test_a_binding_of_a_superseded_type_is_described_apart() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")
 
     description = session.info_of("v")
@@ -120,21 +120,21 @@ def test_a_binding_of_a_superseded_type_is_described_apart() -> None:
 
 
 def test_a_missing_member_of_a_superseded_record_spells_it_apart() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")
 
     assert "P#1" in _error(session, "v.y")
 
 
 def test_a_with_update_of_a_superseded_record_spells_it_apart() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")
 
     assert "P#1" in _error(session, "v with y = 2")
 
 
 def test_the_echo_of_a_binding_of_a_superseded_type_labels_its_type() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")
 
     result = session.eval_entry("let w = v")
@@ -146,7 +146,7 @@ def test_the_echo_of_a_binding_of_a_superseded_type_labels_its_type() -> None:
 
 
 def test_the_echo_of_a_binding_of_a_current_type_is_plain() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "record P\n  x: int")
 
     echo = render_entry_result(session.eval_entry("let w = P(x = 1)"), echo=True)
@@ -156,7 +156,7 @@ def test_the_echo_of_a_binding_of_a_current_type_is_plain() -> None:
 
 
 def test_a_member_record_labels_its_superseded_owner() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "enum P = A | B", "def make() -> P::A = A", "enum P = A | C")
 
     message = _error(session, "def use() -> P::A = make()")
@@ -166,21 +166,21 @@ def test_a_member_record_labels_its_superseded_owner() -> None:
 
 
 def test_a_member_record_of_a_redeclared_enum_without_it_is_labelled() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "enum P = A | C", "def make() -> P::C = C", "enum P = A | B")
 
     assert "P#1::C" in _error(session, "def use() -> P = make()")
 
 
 def test_the_enum_hint_names_a_current_enum() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, *_SHAPE)
 
     assert "show::[S]" in _error(session, "show(Ci(r = 1))")
 
 
 def test_the_enum_hint_is_withheld_for_a_superseded_enum() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, *_SHAPE, "def mk() -> S::Ci = Ci(r = 1)", "enum S = Ci(r: int) | Sq(s: int)")
 
     message = _error(session, "show(mk())")
@@ -190,7 +190,7 @@ def test_the_enum_hint_is_withheld_for_a_superseded_enum() -> None:
 
 
 def test_the_enum_hint_is_not_code_when_another_type_argument_is_not_nameable() -> None:
-    session = open_session()
+    session = repl_session()
     _run(
         session,
         *_SHAPE,
@@ -208,14 +208,14 @@ def test_the_enum_hint_is_not_code_when_another_type_argument_is_not_nameable() 
 
 
 def test_the_enum_hint_is_offered_at_an_infix_operator_call() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, *_SHAPE, "infixl <+> at 20\ndef <+>[B, A]{D[A]}(b: B, a: A) -> text = a.d()")
 
     assert "<+>::[int, S]" in _error(session, "1 <+> Ci(r = 1)")
 
 
 def test_the_enum_hint_does_not_spell_the_enum_as_a_type_parameter_that_shadows_it() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, *_SHAPE, "def pair[B, A]{D[A]}(b: B, a: A) -> text = a.d()")
 
     message = _error(session, "def shadow[S](t: S) -> text = pair(t, Ci(r = 2))")
@@ -224,14 +224,14 @@ def test_the_enum_hint_does_not_spell_the_enum_as_a_type_parameter_that_shadows_
 
 
 def test_the_constraint_suggestion_names_a_current_trait() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, *_SHAPE)
 
     assert "{D[T]}" in _error(session, "def k[T](t: T) -> text = show(t)")
 
 
 def test_the_constraint_suggestion_is_not_code_for_a_superseded_trait() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, *_SHAPE, "trait D[A]\n  def d(self) -> text")
 
     message = _error(session, "def k[T](t: T) -> text = show(t)")
@@ -241,7 +241,7 @@ def test_the_constraint_suggestion_is_not_code_for_a_superseded_trait() -> None:
 
 
 def test_runtime_names_never_carry_supersession_labels() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int")
 
     result = session.eval_entry("v")
@@ -261,7 +261,7 @@ _SHOW = "def show[A]{D[A]}(a: A) -> text = a.d()"
 
 
 def test_no_widening_is_offered_when_the_member_leaves_an_enum_parameter_open() -> None:
-    session = open_session()
+    session = repl_session()
     _run(
         session,
         "trait D[A]\n  def d(self) -> text",
@@ -275,7 +275,7 @@ def test_no_widening_is_offered_when_the_member_leaves_an_enum_parameter_open() 
 
 
 def test_no_widening_is_offered_when_no_instance_solves_the_enum() -> None:
-    session = open_session()
+    session = repl_session()
     _run(session, "trait D[A]\n  def d(self) -> text", "enum S = Ci(r: int) | Sq(s: int)", _SHOW)
     _run(session, "let c = Ci(r = 1)")
 
@@ -286,7 +286,7 @@ def test_no_widening_is_offered_when_no_instance_solves_the_enum() -> None:
 def test_widening_to_an_enum_instantiated_at_a_superseded_type_is_withheld(
     superseded: bool, offered: bool
 ) -> None:
-    session = open_session()
+    session = repl_session()
     _run(
         session,
         "trait D[A]\n  def d(self) -> text",

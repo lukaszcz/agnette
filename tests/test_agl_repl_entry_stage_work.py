@@ -10,12 +10,7 @@ from agnette.agl.lexer import LexedSource, lex_source
 from agnette.agl.repl.loop import has_runnable_statements, is_incomplete
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.semantics.values import IntValue
-
-
-def _session() -> ReplSession:
-    session = ReplSession()
-    session.open()
-    return session
+from tests._agl_helpers import repl_session
 
 
 def test_a_file_that_is_no_program_loads_into_a_session_that_was_never_opened(
@@ -32,7 +27,7 @@ def test_a_file_that_is_no_program_loads_into_a_session_that_was_never_opened(
 def test_a_syntax_error_file_reports_the_error_at_file_positions(
     tmp_path: Path,
 ) -> None:
-    session = _session()
+    session = repl_session()
     path = tmp_path / "bad.agl"
     path.write_text("let a = 1\nlet b = (\n")
 
@@ -44,7 +39,7 @@ def test_a_syntax_error_file_reports_the_error_at_file_positions(
 
 @pytest.mark.parametrize("text", ["int;", "Option[int];", "int -> int;"])
 def test_a_bare_type_entry_may_end_with_a_semicolon(text: str) -> None:
-    session = _session()
+    session = repl_session()
 
     result = session.eval_entry(text)
 
@@ -53,7 +48,7 @@ def test_a_bare_type_entry_may_end_with_a_semicolon(text: str) -> None:
 
 
 def test_an_unknown_name_followed_by_a_semicolon_is_rejected_not_crashed() -> None:
-    session = _session()
+    session = repl_session()
 
     result = session.eval_entry("nope;")
 
@@ -71,7 +66,7 @@ def test_an_entry_and_its_lex_are_classified_alike(text: str) -> None:
 @pytest.mark.parametrize("text", ["def f() -> int =\n\t1\n", "let = 5", "let a = 1\n\tbad"])
 def test_an_entry_classified_first_reports_what_an_unclassified_one_does(text: str) -> None:
     def report(lexed: LexedSource | None) -> tuple[object, ...]:
-        result = _session().eval_entry(text, lexed=lexed)
+        result = repl_session().eval_entry(text, lexed=lexed)
         return (
             result.ok,
             [d.message for d in result.diagnostics],
@@ -87,7 +82,7 @@ def test_an_entry_classified_first_reports_what_an_unclassified_one_does(text: s
 def test_a_loaded_entry_reports_file_positions_after_other_entries_on_its_line(
     tmp_path: Path,
 ) -> None:
-    session = _session()
+    session = repl_session()
     path = tmp_path / "t.agl"
     path.write_text("let a = 1; let b: text = 1\nlet c = 2\n")
 
@@ -100,7 +95,7 @@ def test_a_loaded_entry_reports_file_positions_after_other_entries_on_its_line(
 
 
 def test_a_loaded_entry_with_a_tab_warns_at_its_file_position(tmp_path: Path) -> None:
-    session = _session()
+    session = repl_session()
     path = tmp_path / "t.agl"
     path.write_text("let a = 1\ndef f() -> int =\n\ta\nf()\n")
 
@@ -112,7 +107,7 @@ def test_a_loaded_entry_with_a_tab_warns_at_its_file_position(tmp_path: Path) ->
 
 
 def test_loaded_entries_with_tabs_warn_at_their_file_positions(tmp_path: Path) -> None:
-    session = _session()
+    session = repl_session()
     path = tmp_path / "t.agl"
     path.write_text("let a = 1\ndef f() -> int =\n\ta\nlet b = 2\ndef g() -> int =\n\tb\ng()\n")
 
@@ -123,7 +118,7 @@ def test_loaded_entries_with_tabs_warn_at_their_file_positions(tmp_path: Path) -
 
 
 def test_a_loaded_entry_with_a_spaced_qualifier_reports_file_positions(tmp_path: Path) -> None:
-    session = _session()
+    session = repl_session()
     path = tmp_path / "t.agl"
     path.write_text("let a = 1\nlet z = 2\nlet b = app/config ::x\nlet c = 3\n")
 
@@ -155,7 +150,7 @@ def test_a_loaded_transcript_stops_at_its_first_failing_entry(
     path = tmp_path / "t.agl"
     path.write_text(transcript)
 
-    results = _session().load_file(path)
+    results = repl_session().load_file(path)
 
     assert [r.ok for r in results] == oks
 
@@ -181,7 +176,7 @@ def test_a_transcript_of_multi_item_entries_evaluates_each_entry_whole(tmp_path:
     path = tmp_path / "t.agl"
     path.write_text(_MULTI_ITEM)
 
-    results = _session().load_file(path)
+    results = repl_session().load_file(path)
 
     assert [r.ok for r in results] == [True] * 3
     assert results[-1].value == IntValue(3)
@@ -191,7 +186,7 @@ def test_a_transcript_entry_that_does_not_parse_fails_alone(tmp_path: Path) -> N
     path = tmp_path / "t.agl"
     path.write_text(_transcript("let a = 1", "let b = = 1", "let c = 2"))
 
-    results = _session().load_file(path)
+    results = repl_session().load_file(path)
 
     assert [r.ok for r in results] == [True, False]
 
@@ -212,7 +207,7 @@ _DEEP = "(" * 1500 + "1" + ")" * 1500
 def test_a_deeply_nested_item_fails_its_entry_without_crashing_the_load(
     tmp_path: Path, source: str, oks: list[bool]
 ) -> None:
-    session = _session()
+    session = repl_session()
     path = tmp_path / "t.agl"
     path.write_text(source)
 
@@ -276,18 +271,18 @@ def test_a_transcript_evaluates_entries_holding_blocks(tmp_path: Path, name: str
     path = tmp_path / "t.agl"
     path.write_text(_transcript(*_BLOCK_ENTRIES[name]))
 
-    results = _session().load_file(path)
+    results = repl_session().load_file(path)
 
     assert [r.ok for r in results] == [True] * len(_BLOCK_ENTRIES[name])
 
 
 def test_a_transcript_pairs_each_entry_with_its_own_items(tmp_path: Path) -> None:
-    saved = _session()
+    saved = repl_session()
     for entry in ('@!allow("unused-module-doc")', "let a = 1; let b = a + 1", "let c = b * 10"):
         assert saved.eval_entry(entry).ok
     path = tmp_path / "t.agl"
     path.write_text(saved.dump_source())
-    loaded = _session()
+    loaded = repl_session()
 
     results = loaded.load_file(path)
 
@@ -339,6 +334,6 @@ def test_a_transcript_entry_ending_in_a_block_loads_beside_an_entry_that_does_no
     path = tmp_path / "t.agl"
     path.write_text(_transcript("def g() -> int =\n  0", "let e = )", "g()"))
 
-    results = _session().load_file(path)
+    results = repl_session().load_file(path)
 
     assert [(r.ok, r.name) for r in results] == [(True, "g"), (False, None)]

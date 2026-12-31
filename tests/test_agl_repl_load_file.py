@@ -15,22 +15,16 @@ from agnette.agl.repl.session import ReplSession
 from agnette.agl.runtime.types import HostParamInfo
 from agnette.agl.semantics.values import IntValue
 from agnette.core.origin import HostValue
-from tests._agl_helpers import declared_value
+from tests._agl_helpers import declared_value, repl_session
 
 HOLE = "unquoted-exec-hole"
 UNUSED_MODULE_DOC = "unused-module-doc"
 
 
-def _session() -> ReplSession:
-    session = ReplSession()
-    session.open()
-    return session
-
-
 def _load(tmp_path: Path, source: str, session: ReplSession | None = None) -> list[EntryResult]:
     path = tmp_path / "f.agl"
     path.write_text(source, encoding="utf-8")
-    return (session or _session()).load_file(path)
+    return (session or repl_session()).load_file(path)
 
 
 def _names(results: list[EntryResult]) -> list[str | None]:
@@ -64,7 +58,7 @@ def test_a_file_holding_only_a_module_doc_warns(tmp_path: Path) -> None:
 @pytest.mark.parametrize("typed", [True, False])
 def test_attributes_may_head_a_bare_type(tmp_path: Path, typed: bool) -> None:
     source = '@!doc("x")\nint'
-    results = [_session().eval_entry(source)] if typed else _load(tmp_path, source + "\n")
+    results = [repl_session().eval_entry(source)] if typed else _load(tmp_path, source + "\n")
 
     assert all(result.ok for result in results)
     assert [result.kind for result in results] == ["type"]
@@ -72,7 +66,7 @@ def test_attributes_may_head_a_bare_type(tmp_path: Path, typed: bool) -> None:
 
 
 def test_allow_silences_the_warning_of_an_attributed_bare_type() -> None:
-    result = _session().eval_entry(f'@!allow("{UNUSED_MODULE_DOC}")\n@!doc("x")\nint')
+    result = repl_session().eval_entry(f'@!allow("{UNUSED_MODULE_DOC}")\n@!doc("x")\nint')
 
     assert result.ok
     assert result.warnings == []
@@ -82,7 +76,7 @@ def test_static_diagnostics_name_the_file_and_use_file_positions(tmp_path: Path)
     path = tmp_path / "f.agl"
     path.write_text("let a = 1\n\nlet b = zz\n", encoding="utf-8")
 
-    results = _session().load_file(path)
+    results = repl_session().load_file(path)
 
     assert [result.ok for result in results] == [True, False]
     assert render_entry_result(results[-1], echo=True, echo_unit=False) == (
@@ -94,7 +88,7 @@ def test_warnings_name_the_file_and_use_file_positions(tmp_path: Path) -> None:
     path = tmp_path / "f.agl"
     path.write_text('let v = "x"\n\n\nexec $ echo %{v}\n', encoding="utf-8")
 
-    results = _session().load_file(path)
+    results = repl_session().load_file(path)
 
     warning = results[-1].warnings[0]
     assert (warning.source_label, warning.line) == (str(path), 4)
@@ -104,7 +98,7 @@ def test_runtime_errors_name_the_file_and_use_file_positions(tmp_path: Path) -> 
     path = tmp_path / "f.agl"
     path.write_text("let a = 1\n\nlet b = 1 / 0\n", encoding="utf-8")
 
-    results = _session().load_file(path)
+    results = repl_session().load_file(path)
 
     error = results[-1].error
     assert error is not None
@@ -205,7 +199,7 @@ def test_a_runtime_error_in_an_earlier_loaded_entry_keeps_its_own_place(tmp_path
     path = tmp_path / "rt.agl"
     path.write_text(RUNTIME_ERROR_FILE, encoding="utf-8")
 
-    error = _session().load_file(path)[-1].error
+    error = repl_session().load_file(path)[-1].error
 
     assert error is not None
     assert (error.source, error.line) == (str(path), 3)
@@ -214,7 +208,7 @@ def test_a_runtime_error_in_an_earlier_loaded_entry_keeps_its_own_place(tmp_path
 def test_a_runtime_error_in_a_loaded_function_called_from_a_typed_entry(tmp_path: Path) -> None:
     path = tmp_path / "rt.agl"
     path.write_text(RUNTIME_ERROR_FILE.split("\n\n")[0] + "\n", encoding="utf-8")
-    session = _session()
+    session = repl_session()
     session.load_file(path)
 
     error = session.eval_entry("f(7)").error
@@ -226,7 +220,7 @@ def test_a_runtime_error_in_a_loaded_function_called_from_a_typed_entry(tmp_path
 def test_a_runtime_error_in_a_typed_function_has_entry_positions(tmp_path: Path) -> None:
     path = tmp_path / "pad.agl"
     path.write_text("let pad = 1\n\n\n\nlet pad2 = 2\n", encoding="utf-8")
-    session = _session()
+    session = repl_session()
     session.load_file(path)
     session.eval_entry("def f(x: int) -> int =\n  let y = [1]\n  y[x]")
 
@@ -242,7 +236,7 @@ def test_a_loaded_transcript_reports_file_positions(tmp_path: Path) -> None:
     path = tmp_path / "t.agl"
     path.write_text(text, encoding="utf-8")
 
-    result = _session().load_file(path)[-1]
+    result = repl_session().load_file(path)[-1]
 
     assert not result.ok
     assert result.diagnostics[0].source_label == str(path)
@@ -254,7 +248,7 @@ def test_a_loaded_transcript_runtime_error_names_the_file(tmp_path: Path) -> Non
     path = tmp_path / "t.agl"
     path.write_text(text, encoding="utf-8")
 
-    error = _session().load_file(path)[-1].error
+    error = repl_session().load_file(path)[-1].error
 
     assert error is not None
     assert (error.source, error.line) == (str(path), text.split("\n").index("let b = 1 / 0") + 1)
@@ -271,7 +265,7 @@ def test_a_file_may_be_one_bare_type(tmp_path: Path, attributes: str, type_text:
 
 @pytest.mark.parametrize("later", ["let = 2", '@!doc("m")'], ids=("grammar", "module-attribute"))
 def test_a_file_with_a_syntax_error_runs_nothing(tmp_path: Path, later: str) -> None:
-    session = _session()
+    session = repl_session()
 
     results = _load(tmp_path, f"let a = 1\n{later}\n", session)
 
@@ -283,12 +277,12 @@ def test_a_file_with_a_syntax_error_runs_nothing(tmp_path: Path, later: str) -> 
 
 def test_a_saved_transcript_keeps_the_loaded_files_allow(tmp_path: Path) -> None:
     source = f'@!allow("{HOLE}")\n\n{HOLES}'
-    session = _session()
+    session = repl_session()
     assert all(result.ok for result in _load(tmp_path, source, session))
     saved = tmp_path / "saved.agl"
     saved.write_text(session.dump_source(), encoding="utf-8")
 
-    replayed = _load(tmp_path, saved.read_text(), _session())
+    replayed = _load(tmp_path, saved.read_text(), repl_session())
 
     assert all(result.ok for result in replayed)
     assert _names(replayed) == _names(_load(tmp_path, source)) == []
@@ -297,7 +291,7 @@ def test_a_saved_transcript_keeps_the_loaded_files_allow(tmp_path: Path) -> None
 
 
 def _session_dump_after(tmp_path: Path, saved: Path) -> str:
-    session = _session()
+    session = repl_session()
     session.load_file(saved)
     return session.dump_source()
 
