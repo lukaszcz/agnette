@@ -1674,10 +1674,17 @@ class TypeTable:
         ``n`` counts the declarations the session kept under that path (of one kind: types and
         aliases, or traits), oldest first, so each earlier declaration of a redeclared name spells
         apart from the current one and from the others; one released after its entry failed
-        (:meth:`orphan`) counts for nothing. An identity this table does not declare
-        (a host-reserved one) is never superseded.
+        (:meth:`orphan`) counts for nothing, as does an identity this table does not declare. A
+        host-reserved type precedes every declaration of its name, and is superseded once the
+        session loads one.
         """
         declaration = self.declaration_by_id(decl_id)
+        if (
+            isinstance(declaration, TypeDef)
+            and declaration.module_id.is_reserved
+            and self.builtin_declaration(declaration.name) is not None
+        ):
+            return "#1"
         if declaration is None or self.is_current(declaration):
             return ""
         generations = (

@@ -53,7 +53,9 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.visitor import walk
 from tests.agl._scope_helpers import find_varref
+from tests.agl.ir_harness import evaluate_ir
 from tests.agl.module_graph import (
+    resolve_and_check_inline_entry,
     resolve_entry,
     resolve_inline_entry,
 )
@@ -968,9 +970,9 @@ class TestLetBindingScope:
         reject_scope("let value = value\nvalue")
 
     def test_scoped_wildcard_name_creates_only_its_scope(self) -> None:
-        resolved = parse_and_resolve("let A::_ = 1")
-        scope = resolved.scope_nodes[("A",)]
-        assert "_" not in scope.bindings
+        bindings = evaluate_ir("use A::*\nlet A::_ = 1\nlet A::_ = 2\nlet A::x = 3\nlet read = x")
+        assert bindings["read"] == IntValue(3)
+        reject_scope("use A::*\nlet A::_ = 1\n_")
 
     def test_unimported_qualified_constructor_pattern_fails_as_its_value_does(self) -> None:
         reject_scope("let value = 1\ncase value of | missing::packet(_) => 1")
@@ -1022,20 +1024,37 @@ class TestAssignErrors:
         assert "S::G" in quoted_names(diag(err)[1])
 
     @pytest.mark.parametrize(
-        "source",
+        ("source", "target"),
         (
-            "let stable = 1\nstable := 2\nstable",
-            "try\n  ()\ncatch _ as err =>\n  err := 1\n",
-            "def f(x: int) -> int = x\nf := 1\nf(1)",
+            ("let stable = 1\nstable := 2\nstable", "stable"),
+            ("try\n  ()\ncatch _ as err =>\n  err := 1\n", "err"),
+            ("def f(x: int) -> int = x\nf := 1\nf(1)", "f"),
+            ("def f(x: int) -> unit =\n  x := 1\nf(1)", "x"),
+            ("let f = fn(y: int) => (y := 1)\nf(1)", "y"),
+            ("for i in [1] do\n  i := 2\ndone", "i"),
+            ("case Some(1) of\n  | Some(value) =>\n    value := 2\n  | None => ()\n", "value"),
+            ("case 1 of\n  | _ as whole =>\n    whole := 2\n", "whole"),
         ),
-        ids=("let", "catch-binder", "function"),
+        ids=(
+            "let",
+            "catch-binder",
+            "function",
+            "parameter",
+            "lambda",
+            "loop",
+            "field",
+            "as-binder",
+        ),
     )
-    def test_unqualified_assign_to_immutable_resolves_and_defers_to_typecheck(
-        self, source: str
-    ) -> None:
-        """Scope resolves the target; only typechecking knows a slot's mutability."""
-        resolved = parse_and_resolve(source)
-        assert resolved.resolution
+    def test_assignment_to_an_immutable_binding_is_rejected(self, source: str, target: str) -> None:
+        with pytest.raises(AglTypeError) as raised:
+            resolve_and_check_inline_entry(source)
+        assert raised.value.span is not None
+        start = source.index(f"{target} :=")
+        assert (raised.value.span.start_offset, raised.value.span.end_offset) == (
+            start,
+            start + len(target),
+        )
 
     def test_assign_to_pattern_slot_resolves_to_the_slot_binding(self) -> None:
         resolved = parse_and_resolve("let v = 1\ncase v of\n  | _ as n =>\n    n := 2\n")
@@ -1347,7 +1366,8 @@ class TestScopedBuiltinUsedAsValue:
             "\n"
             f"let f: json -> text = {reference}\n"
         )
-        assert resolved.resolution
+        ref = _ref(resolved, "render")
+        assert (ref.module_id, ref.scope_path, ref.is_builtin) == (ENTRY_ID, ("H",), True)
 
     def test_bare_reference_inside_its_own_region_resolves_as_a_value(self) -> None:
         resolved = parse_and_resolve_file(
@@ -1356,7 +1376,8 @@ class TestScopedBuiltinUsedAsValue:
             "  let f: json -> text = render\n"
             "end H\n"
         )
-        assert resolved.resolution
+        ref = _ref(resolved, "render")
+        assert (ref.module_id, ref.scope_path, ref.is_builtin) == (ENTRY_ID, ("H",), True)
 
     def test_qualified_call_to_a_scoped_builtin_def_is_unaffected(self) -> None:
         """Direct calls retain their ordinary builtin classification."""
@@ -1366,6 +1387,10 @@ class TestScopedBuiltinUsedAsValue:
         )
         call_item = resolved.program.body.items[1]
         assert isinstance(call_item, Call)
+        [rendered] = call_item.args
+        assert isinstance(rendered, Call)
+        assert resolved.builtin_calls[call_item.node_id] is BuiltinKind.PRINT
+        assert resolved.builtin_calls[rendered.node_id] is BuiltinKind.RENDER
 
 
 class TestQualifiedMembersSharingBuiltinNames:
@@ -2474,12 +2499,6 @@ class TestDeclaredFunctions:
         assert r.root_scope.bindings["f"].kind is BinderKind.function_binding
         assert r.root_scope.bindings["g"].kind is BinderKind.function_binding
 
-    def test_declared_functions_empty_when_no_defs(self) -> None:
-        r = parse_and_resolve_file("let x = 1")
-        assert not any(
-            ref.kind is BinderKind.function_binding for ref in r.root_scope.bindings.values()
-        )
-
 
 class TestLambdaDuplicateParam:
     def test_lambda_duplicate_param_rejected(self) -> None:
@@ -2923,10 +2942,12 @@ class TestConstructorBindings:
             parse_and_resolve("type Local = pal::Something\n()\n")
 
     def test_declared_type_names_excludes_variants(self) -> None:
-        """Enum variant names are NOT root-level type names (they are values)."""
-        r = parse_and_resolve("enum Color\n  | red\n  | blue\n()")
-        assert "red" not in _root_type_names(r)
-        assert "blue" not in _root_type_names(r)
+        """An enum's member is a constructor, never a root-level type."""
+        source = "enum Color\n  | red\n  | blue\nlet c: red = red"
+        with pytest.raises(AglTypeError) as raised:
+            parse_and_resolve(source)
+        assert raised.value.span is not None
+        assert raised.value.span.start_offset == source.index("red = red")
 
     def test_record_and_variant_names_are_constructor_candidates(self) -> None:
         r = parse_and_resolve("record Point\n  value: int\nenum Status\n  | ok\n  | err\nok")

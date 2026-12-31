@@ -1744,11 +1744,6 @@ BUILTIN_FALLBACK_TYPE_NAMES: frozenset[str] = frozenset(BUILTIN_EXCEPTIONS) | (
 )
 
 
-def is_builtin_type_name(name: str) -> bool:
-    """Whether bare *name* names a built-in type when no declaration is selected for it."""
-    return name in BUILTIN_FALLBACK_TYPE_NAMES or name in BUILTIN_ALIAS_TARGETS
-
-
 # Every bare name the host recognizes as a built-in exception, alias or prelude
 # record/enum — used by ``spells_bare`` to recognize a standard-library
 # declaration of one of them, as opposed to an ordinary, non-builtin

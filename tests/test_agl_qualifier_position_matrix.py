@@ -18,6 +18,7 @@ route and both anchors.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -559,8 +560,8 @@ _SCENARIOS: dict[str, Scenario] = {
 class TestQualifierPositionMatrix:
     """Each qualifier's decision is the same in every position, mode and entry-boundary split."""
 
-    @pytest.mark.parametrize(
-        "scenario", scenario_params(_SCENARIOS, cross_product=True, stdlib=True)
-    )
+    @pytest.mark.parametrize("scenario", scenario_params(_SCENARIOS, cross_product=True))
     def test_file_and_repl_entry_boundaries_agree(self, tmp_path: Path, scenario: Scenario) -> None:
-        assert_scenario(tmp_path, scenario)
+        # A rejection reads no library, and advising on one tries every loaded declaration.
+        accepts = any(probe.phase == "accepted" for probe in scenario.probes.values())
+        assert_scenario(tmp_path, replace(scenario, stdlib=accepts))

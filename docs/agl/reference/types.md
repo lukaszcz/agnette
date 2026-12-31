@@ -1601,6 +1601,9 @@ a superseded enum is spelled through it, as in `P#1::A`.
   stops injecting the superseded member.
 - **Inline members.** Redeclaring an enum creates new inline member types, and
   a scope nested under a superseded member becomes unspellable.
+- **Built-in types.** In a `--no-stdlib` session, the entry that first loads
+  the standard library's declaration of a built-in type redeclares that type,
+  also for library modules imported before.
 
 ## REPL trait and instance redeclaration
 

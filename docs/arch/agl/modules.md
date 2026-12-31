@@ -14,7 +14,7 @@ Scope resolves what imports, `use`, `hiding`, and re-exports contribute ([fronte
 ## Prelude and Built-in Declarations
 
 - Every module except `std/prelude` receives the prelude unless the host disables it. The prelude only re-exports other standard modules. Outside the loader, only the parser names it, as the target of template-hole sugar ([frontend/syntax.md](frontend/syntax.md)).
-- A built-in's standard declaration is its `builtin` declaration, in whichever standard-library module holds it. A `builtin` declaration outside the standard library overrides it, and a built-in that no loaded module declares has a reserved identity.
+- A built-in's standard declaration is its `builtin` declaration, in whichever standard-library module holds it. A `builtin` declaration outside the standard library overrides it, and a built-in that no loaded module declares has a reserved identity. A module importing the prelude reads built-in types only as that import brings them; any other module reads them bare.
 - Modules with `extern def` declarations have Python companions ([execution/ffi.md](execution/ffi.md)).
 
 ## Compilation Caches

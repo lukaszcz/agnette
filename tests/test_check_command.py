@@ -857,6 +857,30 @@ class TestPackageOwnedEntry:
         assert exc_info.value.code == 1
         assert capsys.readouterr().err
 
+    @pytest.mark.parametrize(
+        ("header", "options", "accepted"),
+        [
+            ("import std/prelude\n\n", [], False),
+            ("import std/prelude\n\n", ["--no-stdlib"], False),
+            ("", [], True),
+            ("", ["--no-stdlib"], True),
+        ],
+        ids=["qualified", "qualified-no-stdlib", "implicit", "no-stdlib"],
+    )
+    def test_a_built_in_exception_is_read_as_the_prelude_import_brings_it(
+        self, runner: CliRunner, tmp_path: Path, header: str, options: list[str], accepted: bool
+    ) -> None:
+        source = tmp_path / "entry.agl"
+        source.write_text(
+            header + "def safe(f: () -> int) -> int = try f() catch Abort as e => 0\n",
+            encoding="utf-8",
+        )
+
+        result = invoke(runner, ["check", *options, str(source)])
+
+        assert (result.exit_code == 0) is accepted
+        assert ("entry.agl:3:" in result.stderr) is not accepted
+
     def _check_ok(self, path: Path, capsys: pytest.CaptureFixture[str]) -> bool:
         """Return whether checking *path* alone reported no error."""
         try:

@@ -42,7 +42,7 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
     UnknownQualifierError,
 )
-from agnette.agl.semantics.values import BoolValue, IntValue
+from agnette.agl.semantics.values import BoolValue, IntValue, TextValue
 from agnette.agl.syntax.nodes import (
     AssignStmt,
     Block,
@@ -622,16 +622,19 @@ class TestClashDeferred:
         assert (span.start_line, span.start_col, span.end_line, span.end_col) == (3, 9, 3, 12)
 
     def test_scopes_renamed_to_one_spelling_combine_under_a_use(self, tmp_path: Path) -> None:
-        files = {
-            "entry": "import lib\nuse lib::{One as X, Two as X}\nuse X::*\nfirst() + second()",
-            "lib": (
-                "scope One\n  def first() -> int = 1\nend One\n"
-                "\n"
-                "scope Two\n  def second() -> int = 2\nend Two"
-            ),
-        }
+        bindings = evaluate_ir_graph(
+            "import lib\nuse lib::{One as X, Two as X}\nuse X::*\nlet result = first() + second()",
+            {
+                "lib": (
+                    "scope One\n  def first() -> int = 1\nend One\n"
+                    "\n"
+                    "scope Two\n  def second() -> int = 2\nend Two"
+                ),
+            },
+            tmp_path,
+        )
 
-        check_program(resolve_program(_make_graph_from_files(tmp_path, files)))
+        assert bindings["result"] == IntValue(3)
 
     def test_use_deduplicates_routes_to_same_reexport_origin(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
@@ -1727,16 +1730,13 @@ class TestWildcardImports:
         assert ref.module_id == ModuleId.from_path("foo/alpha")
 
     def test_repeated_identical_wildcard_alias_preserves_facade(self, tmp_path: Path) -> None:
-        graph = _make_graph_from_files(
+        bindings = evaluate_ir_graph(
+            "import pkg/* as F\nimport pkg/* as F\nuse F::*\nlet result = first() + second()\n",
+            {"pkg/a": "def first() -> int = 1", "pkg/b": "def second() -> int = 2"},
             tmp_path,
-            {
-                "entry": ("import pkg/* as F\nimport pkg/* as F\nuse F::*\nfirst() + second()"),
-                "pkg/a": "def first() -> int = 1",
-                "pkg/b": "def second() -> int = 2",
-            },
         )
 
-        resolve_program(graph)
+        assert bindings["result"] == IntValue(3)
 
     def test_wildcard_facade_accepts_duplicate_routes_to_the_same_origin(
         self, tmp_path: Path
@@ -1758,52 +1758,60 @@ class TestWildcardImports:
         assert ref.module_id == ModuleId.from_path("core")
 
     @pytest.mark.parametrize(
-        "modules",
+        ("entry", "modules"),
         (
-            {
-                "entry": "import alpha as F\nimport beta as F\nuse F::*\nfirst() + second()",
-                "alpha": "def first() -> int = 1",
-                "beta": "def second() -> int = 2",
-            },
-            {
-                "entry": "import alpha/* as F\nimport beta/* as F\nuse F::*\nfirst() + second()",
-                "alpha/one": "def first() -> int = 1",
-                "beta/two": "def second() -> int = 2",
-            },
-            {
-                "entry": "import pkg/* as F\nimport other::{F}\nuse F::*\nfirst() + third()",
-                "pkg/alpha": "def first() -> int = 1",
-                "pkg/beta": "def second() -> int = 2",
-                "other": "scope F\n  def third() -> int = 3\nend F",
-            },
+            (
+                "import alpha as F\nimport beta as F\nuse F::*\nlet result = first() + second()",
+                {
+                    "alpha": "def first() -> int = 1",
+                    "beta": "def second() -> int = 2",
+                },
+            ),
+            (
+                "import alpha/* as F\nimport beta/* as F\nuse F::*\n"
+                "let result = first() + second()",
+                {
+                    "alpha/one": "def first() -> int = 1",
+                    "beta/two": "def second() -> int = 2",
+                },
+            ),
+            (
+                "import pkg/* as F\nimport other::{F}\nuse F::*\nlet result = first() + third()",
+                {
+                    "pkg/alpha": "def first() -> int = 1",
+                    "pkg/beta": "def second() -> int = 7",
+                    "other": "scope F\n  def third() -> int = 2\nend F",
+                },
+            ),
         ),
         ids=("aliases", "wildcard-aliases", "wildcard-alias-and-scope"),
     )
     def test_every_scope_a_use_target_spells_combines(
-        self, tmp_path: Path, modules: dict[str, str]
+        self, tmp_path: Path, entry: str, modules: dict[str, str]
     ) -> None:
-        check_program(resolve_program(_make_graph_from_files(tmp_path, modules)))
+        assert evaluate_ir_graph(entry, modules, tmp_path)["result"] == IntValue(3)
 
     def test_own_type_beats_a_same_named_import_route(self, tmp_path: Path) -> None:
         """``Color::Red`` is the own enum member, not the aliased route's ``Red``."""
-        graph = _make_graph_from_files(
+        bindings = evaluate_ir_graph(
+            "import lib as Color\n"
+            "enum Color | Red\n"
+            "let x: Color = Color::Red\n"
+            "let result = x is ::Color::Red\n",
+            {"lib": "def Red() -> int = 1"},
             tmp_path,
-            {
-                "entry": "import lib as Color\nenum Color | Red\nlet x: Color = Color::Red\nx",
-                "lib": "def Red() -> int = 1",
-            },
         )
-        check_program(resolve_program(graph))
+
+        assert bindings["result"] == BoolValue(True)
 
     def test_route_supplies_a_path_a_same_named_own_type_lacks(self, tmp_path: Path) -> None:
-        graph = _make_graph_from_files(
+        bindings = evaluate_ir_graph(
+            "import lib as Color\nrecord Color\nlet result = Color::make()\n",
+            {"lib": "def make() -> int = 1"},
             tmp_path,
-            {
-                "entry": "import lib as Color\nrecord Color\nlet y: int = Color::make()\ny",
-                "lib": "def make() -> int = 1",
-            },
         )
-        check_program(resolve_program(graph))
+
+        assert bindings["result"] == IntValue(1)
 
     def test_own_root_anchor_misses_an_unknown_member_of_an_own_type(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
@@ -2670,6 +2678,16 @@ class TestQualifiedConstructorReferences:
         graph = _make_graph_from_files(tmp_path, modules)
         assert _graph_rejection(graph, modules) == (UnknownMemberError, "mylib::NonExistent::Red")
 
+    @pytest.mark.parametrize(
+        "test", ["1 is mylib::one", "case 1 of\n  | mylib::one() => 1\n  | _ => 0"]
+    )
+    def test_an_exported_function_is_known_but_no_constructor_in_a_pattern(
+        self, tmp_path: Path, test: str
+    ) -> None:
+        modules = {"mylib": "def one() -> int = 1", "entry": f"import mylib\n{test}"}
+
+        assert _rejection(tmp_path, modules, "entry") == (AglScopeError, "mylib::one")
+
     def test_non_constructible_qualified_type_owns_no_member(self, tmp_path: Path) -> None:
         """A structural alias owns no member, as a local one does not."""
         graph = _make_graph_from_files(
@@ -2785,33 +2803,25 @@ class TestExceptionDefInGraph:
 
         assert ENTRY_ID in resolve_program(graph).modules
 
-    def test_scoped_exception_suppresses_sibling_enum_variant_in_imported_use(
-        self, tmp_path: Path
+    @pytest.mark.parametrize(
+        "header",
+        (
+            "import library\nuse library::A::*",
+            "import library::{A::E as E, A::X as X}",
+        ),
+        ids=("imported-use", "import-tail"),
+    )
+    def test_scoped_exception_suppresses_sibling_enum_variant(
+        self, tmp_path: Path, header: str
     ) -> None:
-        graph = _make_graph_from_files(
+        bindings = evaluate_ir_graph(
+            f'{header}\nlet error: library::A::X = X(message = "boom")\n'
+            "let result = error.message\n",
+            {"library": "scope A\n  enum E | X | Y\n  exception X extends Exception\nend A"},
             tmp_path,
-            {
-                "entry": ('import library\nuse library::A::*\nlet error = X(message = "boom")'),
-                "library": ("scope A\n  enum E | X | Y\n  exception X extends Exception\nend A"),
-            },
         )
 
-        check_program(resolve_program(graph))
-
-    def test_scoped_exception_suppresses_sibling_enum_variant_in_import_tail(
-        self, tmp_path: Path
-    ) -> None:
-        graph = _make_graph_from_files(
-            tmp_path,
-            {
-                "entry": (
-                    'import library::{A::E as E, A::X as X}\nlet error = X(message = "boom")'
-                ),
-                "library": ("scope A\n  enum E | X | Y\n  exception X extends Exception\nend A"),
-            },
-        )
-
-        check_program(resolve_program(graph))
+        assert bindings["result"] == TextValue("boom")
 
     @pytest.mark.parametrize(
         "entry",
@@ -2922,7 +2932,9 @@ class TestReachableDeclarations:
             tmp_path,
             {
                 "entry": "import metrics hiding Point::norm\n()",
-                "metrics": "scope Point\n  def norm() -> int = 1\nend Point",
+                "metrics": (
+                    "scope Point\n  def norm() -> int = 1\n  def other() -> int = 2\nend Point"
+                ),
             },
             default_stdlib=False,
         )
@@ -2930,6 +2942,7 @@ class TestReachableDeclarations:
         reachable = resolve_program(graph).modules[ENTRY_ID].resolved.reachable_declarations
 
         assert (ModuleId.from_path("metrics"), ("Point",), "norm") not in reachable
+        assert (ModuleId.from_path("metrics"), ("Point",), "other") in reachable
 
     def test_use_adds_no_declaration_identities(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
@@ -3146,14 +3159,14 @@ class TestExportDecl:
             {
                 "entry": "import facade\n()",
                 "facade": "export lib hiding Empty",
-                "lib": "scope Empty\nend Empty",
+                "lib": "scope Empty\nend Empty\n\nscope Kept\nend Kept",
             },
             default_stdlib=False,
         )
 
         result = resolve_program(graph)
 
-        assert "Empty" not in result.modules[ModuleId.from_path("facade")].scope_exports
+        assert set(result.modules[ModuleId.from_path("facade")].scope_exports) == {"Kept"}
 
     @pytest.mark.parametrize(
         "declaration",
@@ -3196,21 +3209,16 @@ class TestExportDecl:
     def test_scope_hidden_on_one_import_route_remains_a_use_target_on_another(
         self, tmp_path: Path
     ) -> None:
-        graph = _make_graph_from_files(
+        bindings = evaluate_ir_graph(
+            "import lib hiding Public\n"
+            "import lib as visible\n"
+            "use visible::Public::*\n"
+            "let result = member()\n",
+            {"lib": "scope Public\n  def member() -> int = 1\nend Public"},
             tmp_path,
-            {
-                "entry": (
-                    "import lib hiding Public\n"
-                    "import lib as visible\n"
-                    "use visible::Public::*\n"
-                    "member()"
-                ),
-                "lib": "scope Public\n  def member() -> int = 1\nend Public",
-            },
-            default_stdlib=False,
         )
 
-        resolve_program(graph)
+        assert bindings["result"] == IntValue(1)
 
     def test_reexport_origin_is_preserved_through_chain(self, tmp_path: Path) -> None:
         """Re-export is transparent: B re-exports from A, C uses B — origin is A, not B."""
@@ -3452,6 +3460,39 @@ class TestExportDecl:
             ModuleId.from_path("c"),
             "value",
         )
+
+    @pytest.mark.parametrize(
+        ("modules", "expression", "value"),
+        [
+            pytest.param(
+                {
+                    "a": "export b\nexport c",
+                    "b": "export c",
+                    "c": "export a\nexport d",
+                    "d": "def x() -> int = 3",
+                },
+                "a::x()",
+                3,
+                id="wildcard",
+            ),
+            pytest.param(
+                {
+                    "a": "export b::{G::q}",
+                    "b": "export c::{G::q}\nexport a",
+                    "c": "export a\nrecord Base\ndef Base::q() -> int = 4\ntype G = Base",
+                },
+                "a::G::q()",
+                4,
+                id="selected-beneath-an-alias",
+            ),
+        ],
+    )
+    def test_a_reexport_cycle_passes_a_declaration_through_all_its_members(
+        self, tmp_path: Path, modules: dict[str, str], expression: str, value: int
+    ) -> None:
+        bindings = evaluate_ir_graph(f"import a\nlet r = {expression}", modules, tmp_path)
+
+        assert bindings["r"] == IntValue(value)
 
     def test_an_imported_alias_cycle_clashes_with_another_import_of_its_name(
         self, tmp_path: Path
@@ -3759,13 +3800,10 @@ class TestExportDecl:
             "facade::Public",
         )
 
-    def test_reexported_type_can_own_a_local_scope_namespace(self, tmp_path: Path) -> None:
-        graph = _make_graph_from_files(
-            tmp_path,
+    @pytest.mark.parametrize(
+        "modules",
+        (
             {
-                "entry": (
-                    "import facade\nlet value = facade::Public(value = 1)\nfacade::Public::read()"
-                ),
                 "facade": (
                     "export lib::{Source as Public}\n"
                     "\n"
@@ -3775,25 +3813,25 @@ class TestExportDecl:
                 ),
                 "lib": "record Source\n  value: int",
             },
-            default_stdlib=False,
-        )
-
-        resolve_program(graph)
-
-    def test_local_type_can_own_a_reexported_scope_namespace(self, tmp_path: Path) -> None:
-        graph = _make_graph_from_files(
-            tmp_path,
             {
-                "entry": (
-                    "import facade\nlet value = facade::Public(value = 1)\nfacade::Public::read()"
-                ),
                 "facade": "export lib::{Source as Public}\nrecord Public\n  value: int",
                 "lib": "scope Source\n  def read() -> int = 1\nend Source",
             },
-            default_stdlib=False,
+        ),
+        ids=("reexported-type", "reexported-scope"),
+    )
+    def test_a_reexport_and_an_own_declaration_share_a_type_and_its_scope(
+        self, tmp_path: Path, modules: dict[str, str]
+    ) -> None:
+        bindings = evaluate_ir_graph(
+            "import facade\n"
+            "let field = facade::Public(2).value\n"
+            "let member = facade::Public::read()\n",
+            modules,
+            tmp_path,
         )
 
-        resolve_program(graph)
+        assert (bindings["field"], bindings["member"]) == (IntValue(2), IntValue(1))
 
     def test_export_brace_tail_selects_reexports_through_chain(self, tmp_path: Path) -> None:
         """A brace-tail export resolves after its target's re-exports populate."""

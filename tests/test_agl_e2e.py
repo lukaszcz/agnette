@@ -36,7 +36,6 @@ RunResult surface asserted:
 from __future__ import annotations
 
 import re
-import shutil
 import unittest.mock
 from collections.abc import Callable
 from pathlib import Path
@@ -885,7 +884,13 @@ def _scoped_stdlib_root(tmp_path: Path) -> Path:
         "result.agl",
         "sandbox.agl",
     ):
-        shutil.copyfile(STDLIB_MODULES_DIR / name, std_dir / name)
+        # The prelude brings ``Exception`` only as ``Std::Exception``.
+        source = (STDLIB_MODULES_DIR / name).read_text(encoding="utf-8")
+        imports = re.match(r"(?:import .*\n)*", source)
+        assert imports is not None
+        (std_dir / name).write_text(
+            f"{imports[0]}use Std::{{Exception}}\n{source[imports.end() :]}", encoding="utf-8"
+        )
     return scoped_stdlib_root
 
 

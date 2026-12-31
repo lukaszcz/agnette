@@ -535,7 +535,10 @@ program def main() -> unit =
   methods.
 - **`--no-stdlib`.** The option disables the implicit prelude; an explicit
   import of `std/prelude`, or of any module exporting a method, still works
-  under it.
+  under it. A module that imports no prelude still reads the built-in
+  exceptions, records, and enum members (`Abort`, `ShellResult`, `AgentPi`, …)
+  bare; they denote the standard library's declarations whenever the program
+  loads them.
 
 ## Standard library modules
 

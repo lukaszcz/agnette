@@ -21,7 +21,7 @@ from agnette.agl.scope.symbols import (
     UnknownQualifierError,
     UseDeclarationOrigin,
 )
-from agnette.agl.semantics.values import BoolValue, IntValue, Value
+from agnette.agl.semantics.values import BoolValue, IntValue, TextValue, Value
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.typecheck.program import check_program
 from tests._agl_helpers import agl_roots
@@ -32,6 +32,7 @@ from tests.agl.ir_harness import (
     run_inline_ir,
     write_module_file,
 )
+from tests.agl.qualifier_support import span_text
 
 
 def _make_graph_without_prelude(tmp_path: Path, modules: dict[str, str]) -> ModuleGraph:
@@ -71,30 +72,30 @@ def test_scope_resolves_suffix_anchor_and_tail_contributions(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize(
-    "expression",
+    ("expression", "expected"),
     [
-        "case value of | X::E::A(_ as item) => item | _ => 0",
-        "value is X::E::A",
+        ("case value of | X::E::A(_ as item) => item | _ => 0", IntValue(5)),
+        ("value is X::E::A", BoolValue(True)),
+        ("value is X::E::B", BoolValue(False)),
     ],
 )
-def test_constructor_consumers_resolve_whole_use_aliases(tmp_path: Path, expression: str) -> None:
-    graph = make_graph_from_files(
+def test_constructor_consumers_resolve_whole_use_aliases(
+    tmp_path: Path, expression: str, expected: Value
+) -> None:
+    bindings = _evaluate_without_prelude(
+        "use S as X\n"
+        "\n"
+        "scope S\n"
+        "  enum E\n    | A(value: int)\n    | B\n"
+        "end S\n"
+        "\n"
+        "let value: X::E = X::E::A(5)\n"
+        f"let result = {expression}\n",
+        {},
         tmp_path,
-        {
-            "entry": (
-                "use S as X\n"
-                "\n"
-                "scope S\n"
-                "  enum E\n    | A(value: int)\n    | B\n"
-                "end S\n"
-                "\n"
-                "let value: X::E = X::E::A(1)\n"
-                f"{expression}\n"
-            ),
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == expected
 
 
 def test_bare_renamed_constructor_must_belong_to_matched_enum(tmp_path: Path) -> None:
@@ -194,104 +195,88 @@ def test_ambiguous_whole_use_alias_constructor_qualifier_is_rejected(tmp_path: P
     ],
 )
 def test_constructor_consumers_honor_use_hiding(tmp_path: Path, expression: str) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "use S::* hiding E::A\n"
-                "\n"
-                "scope S\n"
-                "  enum E\n    | A(value: int)\n    | B\n"
-                "end S\n"
-                "\n"
-                "let value = S::E::A(1)\n"
-                f"{expression}\n"
-            ),
-        },
+    entry = (
+        "use S::* hiding E::A\n"
+        "\n"
+        "scope S\n"
+        "  enum E\n    | A(value: int)\n    | B\n"
+        "end S\n"
+        "\n"
+        "let value = S::E::A(1)\n"
+        f"{expression}\n"
     )
+    graph = make_graph_from_files(tmp_path, {"entry": entry})
 
-    with pytest.raises((AglScopeError, AglTypeError)):
-        check_program(resolve_program(graph))
+    with pytest.raises(HiddenMemberError) as raised:
+        resolve_program(graph)
+    assert span_text(entry, raised.value.span) == "E::A"
 
 
 def test_use_contributions_keep_type_and_value_namespaces_separate(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "use Types::*\n"
+        "use Values::*\n"
+        "\n"
+        "scope Types\n"
+        "  enum T\n    | member\n"
+        "end Types\n"
+        "\n"
+        "scope Values\n"
+        "  def T() -> int = 7\n"
+        "end Values\n"
+        "\n"
+        "let typed: T = member\n"
+        "let result = T()\n",
+        {},
         tmp_path,
-        {
-            "entry": (
-                "use Types::*\n"
-                "use Values::*\n"
-                "\n"
-                "scope Types\n"
-                "  enum T\n    | member\n"
-                "end Types\n"
-                "\n"
-                "scope Values\n"
-                "  def T() -> int = 7\n"
-                "end Values\n"
-                "\n"
-                "T()\n"
-            ),
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(7)
 
 
 def test_import_tails_keep_type_and_value_namespaces_separate(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import types::*\nimport values::*\nlet typed: T = member\nlet result = T()\n",
+        {"types": "enum T\n  | member\n", "values": "def T() -> int = 7\n"},
         tmp_path,
-        {
-            "entry": "import types::*\nimport values::*\nT()\n",
-            "types": "enum T\n  | member\n",
-            "values": "def T() -> int = 7\n",
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(7)
 
 
 def test_root_use_value_ignores_same_named_imported_type(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import types::*\n"
+        "use Values::*\n"
+        "\n"
+        "scope Values\n"
+        "  record T\n"
+        "    value: int\n"
+        "end Values\n"
+        "\n"
+        "let result = T(7).value\n",
+        {"types": "enum T | member\n"},
         tmp_path,
-        {
-            "entry": (
-                "import types::*\n"
-                "use Values::*\n"
-                "\n"
-                "scope Values\n"
-                "  record T\n"
-                "    value: int\n"
-                "end Values\n"
-                "\n"
-                "T(7)\n"
-            ),
-            "types": "enum T | member\n",
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(7)
 
 
 def test_imported_value_ignores_same_named_root_use_type(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import values::*\n"
+        "use Types::*\n"
+        "\n"
+        "scope Types\n"
+        "  enum T | member\n"
+        "end Types\n"
+        "\n"
+        "let result = T()\n",
+        {"values": "def T() -> int = 7\n"},
         tmp_path,
-        {
-            "entry": (
-                "import values::*\n"
-                "use Types::*\n"
-                "\n"
-                "scope Types\n"
-                "  enum T | member\n"
-                "end Types\n"
-                "\n"
-                "T()\n"
-            ),
-            "values": "def T() -> int = 7\n",
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(7)
 
 
 def test_inner_type_only_use_does_not_hide_root_imported_value(tmp_path: Path) -> None:
@@ -344,196 +329,142 @@ def test_inner_type_only_use_preserves_outer_value_ambiguity(tmp_path: Path) -> 
 
 
 def test_type_use_lookup_continues_past_inner_value_contribution(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "use Types::*\n"
+        "\n"
+        "scope Inner\n"
+        "  use Values::*\n"
+        "  def identity(value: T) -> T = value\n"
+        "  def call() -> int = T()\n"
+        "end Inner\n"
+        "\n"
+        "scope Types\n"
+        "  enum T\n    | member\n"
+        "end Types\n"
+        "\n"
+        "scope Values\n"
+        "  def T() -> int = 7\n"
+        "end Values\n"
+        "\n"
+        "let same = Inner::identity(Types::T::member) is Types::T::member\n"
+        "let called = Inner::call()\n",
+        {},
         tmp_path,
-        {
-            "entry": (
-                "use Types::*\n"
-                "\n"
-                "scope Inner\n"
-                "  use Values::*\n"
-                "  def identity(value: T) -> T = value\n"
-                "end Inner\n"
-                "\n"
-                "scope Types\n"
-                "  enum T\n    | member\n"
-                "end Types\n"
-                "\n"
-                "scope Values\n"
-                "  def T() -> int = 7\n"
-                "end Values\n"
-                "\n"
-                "Inner::identity(Types::T::member)\n"
-            ),
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert (bindings["same"], bindings["called"]) == (BoolValue(True), IntValue(7))
 
 
 def test_constructor_lookup_continues_past_inner_value_contribution(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "use Types::{E::A as X}\n"
+        "\n"
+        "scope Inner\n"
+        "  use Values::{X}\n"
+        "  def selected(value: Types::E) -> int =\n"
+        "    case value of | X => 1 | _ => 0\n"
+        "  def matches(value: Types::E) -> bool = value is X\n"
+        "  def call() -> int = X()\n"
+        "end Inner\n"
+        "\n"
+        "scope Types\n"
+        "  enum E | A | B\n"
+        "end Types\n"
+        "\n"
+        "scope Values\n"
+        "  def X() -> int = 7\n"
+        "end Values\n"
+        "\n"
+        "let hit = Inner::selected(Types::E::A)\n"
+        "let miss = Inner::selected(Types::E::B)\n"
+        "let matched = Inner::matches(Types::E::A)\n"
+        "let called = Inner::call()\n",
+        {},
         tmp_path,
-        {
-            "entry": (
-                "use Types::{E::A as X}\n"
-                "\n"
-                "scope Inner\n"
-                "  use Values::{X}\n"
-                "  def selected(value: Types::E) -> int =\n"
-                "    case value of | X => 1 | _ => 0\n"
-                "  def matches(value: Types::E) -> bool = value is X\n"
-                "  def call() -> int = X()\n"
-                "end Inner\n"
-                "\n"
-                "scope Types\n"
-                "  enum E | A\n"
-                "end Types\n"
-                "\n"
-                "scope Values\n"
-                "  def X() -> int = 7\n"
-                "end Values\n"
-                "\n"
-                "Inner::selected(Types::E::A)\n"
-            ),
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert (bindings["hit"], bindings["miss"]) == (IntValue(1), IntValue(0))
+    assert (bindings["matched"], bindings["called"]) == (BoolValue(True), IntValue(7))
 
 
-def test_unbraced_single_member_use_tail_can_be_renamed(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "use Scope::member as Alias\n"
-                "\n"
-                "scope Scope\n"
-                "  def member() -> int = 1\n"
-                "end Scope\n"
-                "\n"
-                "Alias()\n"
-            ),
-        },
-    )
-
-    check_program(resolve_program(graph))
-
-
-def test_whole_target_alias_preserves_an_empty_local_scope(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": ("use Empty as Alias\nuse Alias::*\n\nscope Empty\nend Empty\n\n()\n"),
-        },
-    )
-
-    check_program(resolve_program(graph))
-
-
-def test_local_use_can_expose_empty_nested_scope(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "use Outer::{Empty}\n"
-                "use Empty::*\n"
-                "\n"
-                "scope Outer\n"
-                "\n"
-                "  scope Empty\n"
-                "  end Empty\n"
-                "end Outer\n"
-                "\n"
-                "()\n"
-            ),
-        },
-    )
-
-    check_program(resolve_program(graph))
-
-
-def test_local_use_can_rename_empty_nested_scope(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "use Outer::{Empty as E}\n"
-                "use E::*\n"
-                "\n"
-                "scope Outer\n"
-                "\n"
-                "  scope Empty\n"
-                "  end Empty\n"
-                "end Outer\n"
-                "\n"
-                "()\n"
-            ),
-        },
-    )
-
-    check_program(resolve_program(graph))
-
-
-def test_single_member_alias_can_follow_local_scope_alias(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "use Outer as O\n"
-                "use O::member as Alias\n"
-                "\n"
-                "scope Outer\n"
-                "  def member() -> int = 1\n"
-                "end Outer\n"
-                "\n"
-                "Alias()\n"
-            ),
-        },
-    )
-
-    check_program(resolve_program(graph))
-
-
-def test_single_member_alias_can_follow_imported_scope_alias(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": "import lib\nuse lib::Outer as O\nuse O::member as Alias\nAlias()\n",
-            "lib": "scope Outer\n  def member() -> int = 1\nend Outer\n",
-        },
-    )
-
-    check_program(resolve_program(graph))
-
-
-def test_unbraced_ordered_binding_use_tail_can_be_renamed(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "use Scope::member as Alias\n\nscope Scope\n  var member = 1\nend Scope\n\nAlias\n"
-            ),
-        },
-    )
-
-    check_program(resolve_program(graph))
+_IMPORTED_MEMBER = {
+    "lib": ("def member() -> int = 2\n\nscope Outer\n  def member() -> int = 1\nend Outer\n")
+}
 
 
 @pytest.mark.parametrize(
-    "use_decl",
-    (
-        "import lib\nuse /lib::Scope::member as Alias\n",
-        "import lib::{Scope::member}\nuse Scope::member as Alias\n",
-    ),
+    ("entry", "modules"),
+    [
+        pytest.param(
+            "use Outer::member as Alias\n"
+            "\n"
+            "scope Outer\n"
+            "  def member() -> int = 1\n"
+            "end Outer\n"
+            "\n"
+            "let result = Alias()\n",
+            {},
+            id="local-function",
+        ),
+        pytest.param(
+            "use Outer::member as Alias\n"
+            "\n"
+            "scope Outer\n"
+            "  var member = 1\n"
+            "end Outer\n"
+            "\n"
+            "let result = Alias\n",
+            {},
+            id="local-binding",
+        ),
+        pytest.param(
+            "use Outer as O\n"
+            "use O::member as Alias\n"
+            "\n"
+            "scope Outer\n"
+            "  def member() -> int = 1\n"
+            "end Outer\n"
+            "\n"
+            "let result = Alias()\n",
+            {},
+            id="through-local-scope-alias",
+        ),
+        pytest.param(
+            "import lib\nuse lib::Outer as O\nuse O::member as Alias\nlet result = Alias()\n",
+            _IMPORTED_MEMBER,
+            id="through-imported-scope-alias",
+        ),
+        pytest.param(
+            "import lib\nuse /lib::Outer::member as Alias\nlet result = Alias()\n",
+            _IMPORTED_MEMBER,
+            id="anchored-route",
+        ),
+        pytest.param(
+            "import lib::{Outer::member}\nuse Outer::member as Alias\nlet result = Alias()\n",
+            _IMPORTED_MEMBER,
+            id="import-tail-scope",
+        ),
+    ],
 )
-def test_unbraced_imported_member_use_tail_can_be_renamed(tmp_path: Path, use_decl: str) -> None:
+def test_unbraced_single_member_use_tail_can_be_renamed(
+    tmp_path: Path, entry: str, modules: dict[str, str]
+) -> None:
+    assert _evaluate_without_prelude(entry, modules, tmp_path)["result"] == IntValue(1)
+
+
+@pytest.mark.parametrize(
+    "uses",
+    [
+        pytest.param("use Outer::Empty as E\nuse E::*\n", id="whole-target-alias"),
+        pytest.param("use Outer::{Empty}\nuse Empty::*\n", id="selected"),
+        pytest.param("use Outer::{Empty as E}\nuse E::*\n", id="renamed"),
+    ],
+)
+def test_an_empty_scope_a_use_exposes_can_be_a_later_use_target(tmp_path: Path, uses: str) -> None:
     graph = make_graph_from_files(
         tmp_path,
         {
-            "entry": f"{use_decl}Alias()\n",
-            "lib": "scope Scope\n  def member() -> int = 1\nend Scope\n",
+            "entry": (f"{uses}\nscope Outer\n\n  scope Empty\n  end Empty\nend Outer\n\n()\n"),
         },
     )
 
@@ -593,15 +524,13 @@ def test_qualified_use_collision_preserves_ambiguous_import_verdict(tmp_path: Pa
 
 
 def test_qualified_use_and_import_route_deduplicate_the_same_origin(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import lib\nuse /lib as lib\nlet result = lib::x()\n",
+        {"lib": "def x() -> int = 1\n"},
         tmp_path,
-        {
-            "entry": "import lib\nuse /lib as lib\nlib::x()\n",
-            "lib": "def x() -> int = 1\n",
-        },
     )
 
-    resolve_program(graph)
+    assert bindings["result"] == IntValue(1)
 
 
 def test_qualified_constructor_use_and_import_route_collision_is_ambiguous(
@@ -635,39 +564,36 @@ def test_qualified_constructor_pattern_use_and_import_routes_deduplicate_same_or
     tmp_path: Path,
 ) -> None:
     """The same deduplication applies to a pattern spelling."""
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import lib\n"
+        "use /lib as lib\n"
+        "\n"
+        "let item = lib::X(3)\n"
+        "let result = case item of\n"
+        "  | lib::X(value) => value\n",
+        {"lib": "record X\n  value: int\n"},
         tmp_path,
-        {
-            "entry": (
-                "import lib\n"
-                "use /lib as lib\n"
-                "\n"
-                "let item = lib::X(value = 1)\n"
-                "case item of\n"
-                "  | lib::X(value) => value\n"
-            ),
-            "lib": "record X\n  value: int\n",
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(3)
 
 
 def test_qualified_constructor_is_use_and_import_routes_deduplicate_same_origin(
     tmp_path: Path,
 ) -> None:
     """The same deduplication applies to an ``is`` spelling."""
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import lib\n"
+        "use /lib as lib\n"
+        "\n"
+        "let item: lib::E = lib::E::A\n"
+        "let is-a = item is lib::E::A\n"
+        "let is-b = item is lib::E::B\n",
+        {"lib": "enum E | A | B\n"},
         tmp_path,
-        {
-            "entry": (
-                "import lib\nuse /lib as lib\n\nlet item: lib::E = lib::E::A\nitem is lib::E::A\n"
-            ),
-            "lib": "enum E | A\n",
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert (bindings["is-a"], bindings["is-b"]) == (BoolValue(True), BoolValue(False))
 
 
 def test_nested_constructor_use_and_import_route_collision_is_ambiguous(
@@ -1220,31 +1146,29 @@ def test_qualified_type_use_route_collides_with_an_ambiguous_import_route(
 
 
 def test_qualified_type_use_and_import_routes_deduplicate_same_origin(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import lib\n"
+        "use /lib as lib\n"
+        "def identity(value: lib::T) -> lib::T = value\n"
+        "let result = identity(lib::T(4)).value\n",
+        {"lib": "record T\n  value: int\n"},
         tmp_path,
-        {
-            "entry": "import lib\nuse /lib as lib\ndef identity(value: lib::T) -> lib::T = value\n",
-            "lib": "record T\n  value: int\n",
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(4)
 
 
 def test_qualified_applied_type_routes_deduplicate_same_origin(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import lib\n"
+        "use /lib as lib\n"
+        "def identity(value: lib::T[int]) -> lib::T[int] = value\n"
+        "let result = identity(lib::T(4)).value\n",
+        {"lib": "record T[A]\n  value: A\n"},
         tmp_path,
-        {
-            "entry": (
-                "import lib\n"
-                "use /lib as lib\n"
-                "def identity(value: lib::T[int]) -> lib::T[int] = value\n"
-            ),
-            "lib": "record T[A]\n  value: A\n",
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(4)
 
 
 def test_inner_use_shadows_root_import_and_use_contributions(tmp_path: Path) -> None:
@@ -1266,22 +1190,43 @@ def test_inner_use_shadows_root_import_and_use_contributions(tmp_path: Path) -> 
     assert bindings["result"] == IntValue(2)
 
 
+# Each ``probe`` returns the bare ``R`` where the declaration route ``ROUTE`` names is required.
 _BARE_TYPE_USES = [
-    ("record R\n  value: text\n", "def identity(value: R) -> R = value\n"),
-    ("record R\n  value: text\n", 'let decoded = "{\\"value\\":\\"ok\\"}" as R\n'),
-    ("record R[A]\n  value: A\n", "def identity(value: R[int]) -> R[int] = value\n"),
-    ("record R[A]\n  value: A\n", 'let decoded = "{\\"value\\":1}" as R[int]\n'),
+    (
+        "record R\n  value: text\n",
+        'def identity(value: R) -> R = value\ndef probe() -> ROUTE::R = identity(ROUTE::R("ok"))\n',
+        TextValue("ok"),
+    ),
+    (
+        "record R\n  value: text\n",
+        'def probe() -> ROUTE::R = "{\\"value\\":\\"ok\\"}" as R\n',
+        TextValue("ok"),
+    ),
+    (
+        "record R[A]\n  value: A\n",
+        "def identity(value: R[int]) -> R[int] = value\n"
+        "def probe() -> ROUTE::R[int] = identity(ROUTE::R(1))\n",
+        IntValue(1),
+    ),
+    (
+        "record R[A]\n  value: A\n",
+        'def probe() -> ROUTE::R[int] = "{\\"value\\":1}" as R[int]\n',
+        IntValue(1),
+    ),
 ]
 
 
-@pytest.mark.parametrize(("declaration", "type_use"), _BARE_TYPE_USES)
+@pytest.mark.parametrize(("declaration", "type_use", "expected"), _BARE_TYPE_USES)
 def test_root_use_and_import_tail_type_collision_is_ambiguous(
-    tmp_path: Path, declaration: str, type_use: str
+    tmp_path: Path, declaration: str, type_use: str, expected: Value
 ) -> None:
     graph = make_graph_from_files(
         tmp_path,
         {
-            "entry": ("import lib::*\nuse S::*\nscope S\n" + declaration + "end S\n" + type_use),
+            "entry": "import lib::*\nuse S::*\nscope S\n"
+            + declaration
+            + "end S\n"
+            + type_use.replace("ROUTE", "lib"),
             "lib": declaration,
         },
     )
@@ -1290,77 +1235,76 @@ def test_root_use_and_import_tail_type_collision_is_ambiguous(
         resolve_program(graph)
 
 
-@pytest.mark.parametrize(("declaration", "type_use"), _BARE_TYPE_USES)
+@pytest.mark.parametrize(("declaration", "type_use", "expected"), _BARE_TYPE_USES)
 def test_root_use_and_import_tail_type_routes_deduplicate_same_origin(
-    tmp_path: Path, declaration: str, type_use: str
+    tmp_path: Path, declaration: str, type_use: str, expected: Value
 ) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import lib::*\nuse lib::*\n"
+        + type_use.replace("ROUTE", "lib")
+        + "let result = probe().value\n",
+        {"lib": declaration},
         tmp_path,
-        {
-            "entry": "import lib::*\nuse lib::*\n" + type_use,
-            "lib": declaration,
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == expected
 
 
-@pytest.mark.parametrize(("declaration", "type_use"), _BARE_TYPE_USES)
+@pytest.mark.parametrize(("declaration", "type_use", "expected"), _BARE_TYPE_USES)
 def test_regional_use_type_shadows_root_import_tail(
-    tmp_path: Path, declaration: str, type_use: str
+    tmp_path: Path, declaration: str, type_use: str, expected: Value
 ) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "import lib::*\nimport selected\nscope Inner\nuse selected::*\n"
+        + type_use.replace("ROUTE", "selected")
+        + "end Inner\nlet result = Inner::probe().value\n",
+        {"lib": declaration, "selected": declaration},
         tmp_path,
-        {
-            "entry": (
-                "import lib::*\n"
-                "import selected\n"
-                "scope Inner\n"
-                "use selected::*\n" + type_use + "end Inner\n"
-            ),
-            "lib": declaration,
-            "selected": declaration,
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == expected
 
 
 def test_use_can_target_local_scope_exposed_by_an_earlier_use(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "use Outer::*\n"
+        "use Inner::*\n"
+        "\n"
+        "scope Outer\n"
+        "  def value() -> int = 0\n"
+        "\n"
+        "  scope Inner\n"
+        "    def nested() -> int = 1\n"
+        "  end Inner\n"
+        "end Outer\n"
+        "\n"
+        "let outer = value()\n"
+        "let inner = nested()\n",
+        {},
         tmp_path,
-        {
-            "entry": (
-                "use Outer::*\n"
-                "use Inner::*\n"
-                "\n"
-                "scope Outer\n"
-                "  def unrelated() -> int = 0\n"
-                "\n"
-                "  scope Inner\n"
-                "    def value() -> int = 1\n"
-                "  end Inner\n"
-                "end Outer\n"
-                "\n"
-                "value()\n"
-            ),
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert (bindings["outer"], bindings["inner"]) == (IntValue(0), IntValue(1))
 
 
 def test_use_can_target_type_scope_exposed_by_an_earlier_use(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "use Outer::*\n"
+        "use R::*\n"
+        "\n"
+        "scope Outer\n"
+        "  record R\n"
+        "    value: int\n"
+        "\n"
+        "  def R::make() -> R = R(6)\n"
+        "end Outer\n"
+        "\n"
+        "let result = make().value\n",
+        {},
         tmp_path,
-        {
-            "entry": (
-                "use Outer::*\nuse R::*\n\nscope Outer\n  record R\n    value: int\nend Outer\n"
-            ),
-        },
     )
 
-    resolve_program(graph)
+    assert bindings["result"] == IntValue(6)
 
 
 def test_use_rejects_an_ordinary_member_exposed_by_an_earlier_use(tmp_path: Path) -> None:
@@ -1378,41 +1322,37 @@ def test_use_rejects_an_ordinary_member_exposed_by_an_earlier_use(tmp_path: Path
 
 
 def test_use_combines_scopes_exposed_by_earlier_uses(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
+    bindings = _evaluate_without_prelude(
+        "use First::*\n"
+        "use Second::*\n"
+        "use Shared::*\n"
+        "\n"
+        "scope First\n"
+        "\n"
+        "  scope Shared\n"
+        "    def first() -> int = 1\n"
+        "  end Shared\n"
+        "end First\n"
+        "\n"
+        "scope Second\n"
+        "\n"
+        "  scope Shared\n"
+        "    def second() -> int = 2\n"
+        "  end Shared\n"
+        "end Second\n"
+        "\n"
+        "let result = first() + second()\n",
+        {},
         tmp_path,
-        {
-            "entry": (
-                "use First::*\n"
-                "use Second::*\n"
-                "use Shared::*\n"
-                "\n"
-                "scope First\n"
-                "\n"
-                "  scope Shared\n"
-                "    def first() -> int = 1\n"
-                "  end Shared\n"
-                "end First\n"
-                "\n"
-                "scope Second\n"
-                "\n"
-                "  scope Shared\n"
-                "    def second() -> int = 2\n"
-                "  end Shared\n"
-                "end Second\n"
-                "\n"
-                "first() + second()\n"
-            ),
-        },
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(3)
 
 
 def test_use_can_target_imported_scope_exposed_by_an_earlier_use(tmp_path: Path) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
+    bindings = _evaluate_without_prelude(
+        "import library\nuse library::Outer::*\nuse Inner::*\nlet result = member()\n",
         {
-            "entry": ("import library\nuse library::Outer::*\nuse Inner::*\nmember()\n"),
             "library": (
                 "scope Outer\n"
                 "\n"
@@ -1422,23 +1362,21 @@ def test_use_can_target_imported_scope_exposed_by_an_earlier_use(tmp_path: Path)
                 "end Outer\n"
             ),
         },
+        tmp_path,
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(1)
 
 
 def test_use_can_target_renamed_nested_imported_scope_exposed_by_an_earlier_use(
     tmp_path: Path,
 ) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
+    bindings = _evaluate_without_prelude(
+        "import library\n"
+        "use library::Outer::{Inner::Nested as Selected}\n"
+        "use Selected::*\n"
+        "let result = member()\n",
         {
-            "entry": (
-                "import library\n"
-                "use library::Outer::{Inner::Nested as Selected}\n"
-                "use Selected::*\n"
-                "member()\n"
-            ),
             "library": (
                 "scope Outer\n"
                 "\n"
@@ -1451,9 +1389,10 @@ def test_use_can_target_renamed_nested_imported_scope_exposed_by_an_earlier_use(
                 "end Outer\n"
             ),
         },
+        tmp_path,
     )
 
-    check_program(resolve_program(graph))
+    assert bindings["result"] == IntValue(1)
 
 
 def test_use_cannot_target_imported_scope_hidden_by_an_earlier_use(tmp_path: Path) -> None:
@@ -2100,17 +2039,11 @@ def test_wildcard_facade_use_hiding_keeps_a_variant_constructor_hidden(tmp_path:
         ModuleId.from_path("facade/one"),
     )
 
-    hidden = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "import facade/* as api\nuse api::* hiding E::A\nlet value = E::A(1)\nvalue\n"
-            ),
-            **modules,
-        },
-    )
-    with pytest.raises((AglScopeError, AglTypeError)):
-        check_program(resolve_program(hidden))
+    entry = "import facade/* as api\nuse api::* hiding E::A\nlet value = E::A(1)\nvalue\n"
+    hidden = make_graph_from_files(tmp_path, {"entry": entry, **modules})
+    with pytest.raises(HiddenMemberError) as raised:
+        resolve_program(hidden)
+    assert span_text(entry, raised.value.span) == "E::A"
 
 
 # ---------------------------------------------------------------------------

@@ -228,6 +228,15 @@ _SCENARIOS = {
             "unrelated-alias": accepted("fn(p: Uh) => p", "base::Oops -> base::Oops"),
         },
     ),
+    "hiding-a-type-keeps-an-alias-with-parameters-of-its-own": Scenario(
+        modules={"lib": "record Rec\n  x: int\ntype Same = Rec\ntype Tagged[T] = Rec\n"},
+        header=("import lib::* hiding Rec",),
+        probes={
+            "tagged": accepted("fn(p: Tagged[int]) => p.x", "lib::Rec -> int"),
+            "tagged-value": accepted("Tagged(x = 1).x", "int"),
+            "same": rejected("fn(p: Same) => p.x", HiddenMemberError, "Same"),
+        },
+    ),
     "an-item-path-through-an-alias-names-a-declaration": Scenario(
         modules=_MODULES,
         header=(),

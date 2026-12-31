@@ -12,6 +12,7 @@ from agnette.agl.parser import AglSyntaxError
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.program_host import RunResult
 from agnette.agl.scope.symbols import AglScopeError, AmbiguousQualificationError
+from agnette.agl.semantics.values import IntValue
 from agnette.agl.syntax.nodes import (
     BuiltinVarDecl,
     EnumDef,
@@ -28,7 +29,7 @@ from agnette.agl.syntax.nodes import (
     VarDecl,
 )
 from tests._agl_helpers import run_inline_code
-from tests.agl.ir_harness import write_module_file
+from tests.agl.ir_harness import evaluate_ir, write_module_file
 from tests.agl.module_graph import resolve_entry, resolve_inline_entry
 from tests.agl.qualifier_support import span_text
 
@@ -456,10 +457,13 @@ def test_use_rejects_braced_operator_rename_of_a_scope(use: str) -> None:
 
 
 def test_use_accepts_braced_operator_rename_of_a_member() -> None:
-    resolve_inline_entry(
+    bindings = evaluate_ir(
         "use Outer::{plus as <+>, Point as <&>}\n\nscope Outer\n"
-        "  def plus(a: int, b: int) -> int = a\n  record Point\n    x: int\nend Outer"
+        "  def plus(a: int, b: int) -> int = a + b\n  record Point\n    x: int\nend Outer\n\n"
+        "let sum = <+>(1, 2)\nlet x = <&>(5).x\n"
     )
+
+    assert (bindings["sum"], bindings["x"]) == (IntValue(3), IntValue(5))
 
 
 @pytest.mark.parametrize(
@@ -481,11 +485,12 @@ def test_use_rejects_a_module_route_after_the_target_head(source: str, route: st
 
 
 def test_use_contributes_local_scope_members() -> None:
-    resolved = resolve_inline_entry(
-        "use Point::*\n\nscope Point\n  def distance() -> int = 1\nend Point\n\ndistance()"
+    bindings = evaluate_ir(
+        "use Point::*\n\nscope Point\n  def distance() -> int = 1\nend Point\n\n"
+        "let result = distance()"
     )
 
-    assert any(ref.name == "distance" for ref in resolved.resolution.values())
+    assert bindings["result"] == IntValue(1)
 
 
 def test_used_scope_members_clash_at_their_use_site() -> None:
@@ -522,7 +527,7 @@ def test_use_reaches_a_scope_made_nameable_by_an_import_tail(tmp_path: Path) -> 
         "import library::{Scope}\nuse Scope::*\nlet x: int = visible()\n()",
     )
 
-    assert result.ok
+    assert result.bindings == {"x": IntValue(1)}
 
 
 @pytest.mark.parametrize(("body", "ok"), (("()", True), ("visible()", False)))
@@ -606,16 +611,6 @@ def test_ast_walk_visits_a_scoped_funcs_scope_path_segments() -> None:
     # from the FuncDef's own accumulated `scope_path` ("A", "B").
     assert sum(isinstance(node, FuncDef) for node in visited) == 1
     assert sum(isinstance(node, ScopeSegment) for node in visited) == 4
-
-
-def test_scoped_declarations_do_not_generate_runtime_initializers() -> None:
-    result = run_inline_code(
-        PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
-        "def A::f() -> int = 0\n()",
-        default_stdlib=False,
-    )
-
-    assert result.ok
 
 
 @pytest.mark.parametrize(

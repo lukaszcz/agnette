@@ -378,6 +378,38 @@ _SCENARIOS = {
             "outside-the-region-the-import-brings-it": accepted(_OUTSIDE_THE_REGION, _ONE_RED),
         },
     ),
+    "a-use-of-an-alias-with-parameters-exposes-its-target-members": Scenario(
+        modules={"lib": "enum Opt[T]\n  | Som(v: T)\n  | Non\ntype Same[X] = Opt[X]\n"},
+        header=("import lib",),
+        probes={
+            "every-member": accepted(_in_region("use lib::Same::*", "Som(v = 1).v"), "int"),
+            "selected-member": accepted(_in_region("use lib::Same::{Som}", "Som(v = 1).v"), "int"),
+            "hidden-member": rejected(
+                _in_region("use lib::Same::* hiding Som", "Som(v = 1).v"), HiddenMemberError, "Som"
+            ),
+        },
+    ),
+    "a-use-reaches-a-scope-beneath-an-alias-of-its-record": Scenario(
+        modules={
+            "lib": (
+                "record Base\n  x: int\n\nscope Base::Sub\n  def g() -> int = 3\n"
+                "end Base::Sub\n\ntype C = Base\n"
+            )
+        },
+        header=("import lib",),
+        probes={
+            "glob-beneath-the-scope": accepted(_in_region("use lib::C::Sub::*", "g()"), "int"),
+            "glob-of-the-alias": accepted(_in_region("use lib::C::*", "Sub::g()"), "int"),
+        },
+    ),
+    "a-hidden-member-is-no-pattern-constructor": Scenario(
+        modules={"lib": "enum E\n  | A\n  | B\n"},
+        header=("import lib::* hiding E::A",),
+        probes={
+            "hidden": rejected("case E::B as E of\n  | A => 1\n  | _ => 2", HiddenMemberError, "A"),
+            "kept": accepted("case E::B as E of\n  | B => 1\n  | _ => 2", "int"),
+        },
+    ),
     "a-use-of-a-routed-alias-brings-its-target-members-to-its-region": Scenario(
         modules={"one": _ALIASED_ENUM},
         header=("import one",),
@@ -1731,6 +1763,107 @@ _SCENARIOS = {
                 "Agent::f",
             ),
             "qualified-kept": accepted(_in_nested("use M::* hiding Agent::f", "Agent::g()"), "int"),
+        },
+    ),
+    "a-hiding-in-a-region-removes-only-what-its-source-declares": Scenario(
+        modules={"lib": "scope Geo\n  def a() -> int = 1\nend Geo\n"},
+        header=("scope Geo\n  def b() -> int = 2\nend Geo",),
+        probes={
+            "hidden-beside-the-own-scope": rejected(
+                "scope S\n  import lib::* hiding Geo\n  def f() -> int = Geo::a()\nend S\n\nS::f()",
+                HiddenMemberError,
+                "Geo::a",
+            ),
+            "declared-nowhere": rejected(
+                "scope S\n  import lib::* hiding Geo\n  def f() -> int = Geo::none()\nend S\n\n"
+                "S::f()",
+                UnknownMemberError,
+                "Geo::none",
+            ),
+            "own-member": accepted(
+                "scope S\n  import lib::* hiding Geo\n  def f() -> int = Geo::b()\nend S\n\nS::f()",
+                "int",
+            ),
+        },
+    ),
+    "an-own-root-scope-wins-over-a-module-of-its-name-in-a-region": Scenario(
+        modules={"lib": "enum Color\n  | Red\n  | Green\n"},
+        header=("import lib", "scope lib\n  record Red\n    x: int\nend lib"),
+        probes={
+            "value": accepted(
+                "scope S\n  def f() = lib::Red(x = 1)\nend S\n\nS::f()", "record lib::Red\n  x: int"
+            ),
+            "type": accepted(
+                "scope S\n  def f(r: lib::Red) -> int = r.x\nend S\n\nS::f", "lib::Red -> int"
+            ),
+        },
+    ),
+    "a-refusal-tells-of-a-declaration-of-another-kind": Scenario(
+        modules={
+            "p/a": "def f() -> int = 1\n\nscope T\n  def h() -> int = 3\nend T\n",
+            "p/b": "def f() -> int = 11\n",
+        },
+        header=("import p/* as api\nimport p/a::* hiding T::h",),
+        probes={
+            "ambiguous-functions-as-a-type": rejected(
+                "fn(v: api::f) => 1", AmbiguousQualificationError, "api::f"
+            ),
+            "ambiguous-functions-in-a-pattern": rejected(
+                "case 1 of | api::f(_) => 1 | _ => 2", AmbiguousQualificationError, "api::f"
+            ),
+            "hidden-function-as-a-type": rejected("fn(v: T::h) => 1", HiddenMemberError, "T::h"),
+        },
+    ),
+    "a-use-exposes-nested-scopes-beneath-its-tail-or-alias": Scenario(
+        modules={
+            "M": (
+                "scope T\n  def h() -> int = 3\n\n"
+                '  scope U\n    def k() -> text = "k"\n  end U\nend T\n'
+            ),
+        },
+        header=("import M",),
+        probes={
+            "glob": accepted(_in_region("use M::*", "T::U::k()"), "text"),
+            "glob-of-a-scope": accepted(_in_region("use M::T::*", "U::k()"), "text"),
+            "glob-of-a-scope-omits-it": rejected(
+                _in_region("use M::T::*", "T::h()"), UnknownQualifierError, "T::h"
+            ),
+            "selected": accepted(_in_region("use M::{T::U}", "T::U::k()"), "text"),
+            "selected-without-its-siblings": rejected(
+                _in_region("use M::{T::U}", "T::h()"), UnknownMemberError, "T::h"
+            ),
+            "selected-by-its-path-alone": rejected(
+                _in_region("use M::{T::U}", "U::k()"), UnknownQualifierError, "U::k"
+            ),
+            "renamed": accepted(_in_region("use M::{T::U as W}", "W::k()"), "text"),
+            "module-alias": accepted(_in_region("use M as N", "N::T::U::k()"), "text"),
+            "scope-alias": accepted(_in_region("use M::T as N", "N::U::k()"), "text"),
+            "scope-alias-replaces-its-name": rejected(
+                _in_region("use M::T as N", "T::h()"), UnknownQualifierError, "T::h"
+            ),
+            "scope-alias-exposes-nothing-bare": rejected(
+                _in_region("use M::T as N", "h()"), AglScopeError, "h"
+            ),
+        },
+    ),
+    "a-type-is-a-member-of-its-own-scope-but-an-alias-is-none": Scenario(
+        modules={"lib": "record Rec\n  x: int\n"},
+        header=("import lib", "enum Color\n  | Red", "type C = Color"),
+        probes={
+            "record-in-itself": accepted("lib::Rec::Rec(x = 1)", "record lib::Rec\n  x: int"),
+            "selected-by-a-use": accepted(
+                _in_region("use lib::Rec::{Rec}", "Rec(x = 1)"), "record lib::Rec\n  x: int"
+            ),
+            "renamed-by-a-use": accepted(
+                _in_region("use lib::Rec::Rec as Q", "Q(x = 1)"), "record lib::Rec\n  x: int"
+            ),
+            "exposed-by-a-use": accepted(
+                _in_region("use lib::Rec::*", "Rec(x = 1)"), "record lib::Rec\n  x: int"
+            ),
+            "alias-in-itself": rejected("C::C", UnknownMemberError, "C::C"),
+            "alias-in-itself-tested": rejected(
+                "fn(c: Color) => c is C::C", UnknownMemberError, "C::C"
+            ),
         },
     ),
 }

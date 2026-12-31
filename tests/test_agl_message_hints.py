@@ -192,3 +192,19 @@ def test_a_misused_attribute_is_answered_with_what_works(
     tmp_path: Path, source: str, advice: str
 ) -> None:
     assert advice in rejection(tmp_path, f"{source}\n")
+
+
+@pytest.mark.parametrize("chain", ["lib::f::x", "/lib::f::x", "S::f::x", "::S::f::x"])
+def test_a_chain_through_a_function_is_not_told_to_reach_the_qualifier_it_starts_with(
+    tmp_path: Path, chain: str
+) -> None:
+    source = f"import lib\n\nscope S\n  def f() -> int = 1\nend S\n\nlet y = {chain}\n"
+    message = rejection(tmp_path, source, lib="def f() -> int = 1\n")
+    assert "import" not in message.replace("imported", "")
+    assert "'lib'" not in message
+    assert "'S'" not in message
+
+
+def test_a_method_of_a_missing_imported_type_names_the_type(tmp_path: Path) -> None:
+    source = "import lib\ndef lib::Nope::m(self) -> int = 1\nprogram def main() -> unit = ()"
+    assert "lib::Nope" in rejection(tmp_path, source, lib="record Base\n  x: int")

@@ -20,6 +20,7 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
     UnknownQualifierError,
 )
+from agnette.agl.semantics.values import BoolValue, IntValue
 from agnette.agl.syntax.nodes import (
     Block,
     Call,
@@ -32,6 +33,8 @@ from agnette.agl.syntax.nodes import (
 )
 from agnette.agl.syntax.qualifiers import enclosing_scope_bases
 from agnette.agl.syntax.visitor import SyntaxNode, walk
+from tests.agl.ir_harness import evaluate_ir_graph, make_graph_from_files
+from tests.agl.module_graph import resolve_inline_entry
 from tests.agl.qualifier_support import inline_verdict, span_text
 
 _NodeT = TypeVar("_NodeT")
@@ -44,17 +47,8 @@ def _find_nodes(program: SyntaxNode, node_type: type[_NodeT]) -> list[_NodeT]:
     return found
 
 
-def resolve_inline_entry(source: str) -> ModuleResolution:
-    """Resolve inline source through the program-level test helper lazily."""
-    from tests.agl.module_graph import resolve_inline_entry as resolve
-
-    return resolve(source)
-
-
 def _entry_resolution(tmp_path: Path, modules: dict[str, str]) -> ModuleResolution:
     """Resolve a multi-module program and return the entry module's resolution."""
-    from tests.agl.ir_harness import make_graph_from_files
-
     resolved = resolve_program(make_graph_from_files(tmp_path, modules))
     return resolved.modules[resolved.entry_id].resolved
 
@@ -441,36 +435,36 @@ def test_explicit_module_route_use_is_not_masked_by_a_same_named_local_scope(
 
 
 def test_use_resolves_aliases_suffixes_anchored_routes_and_nested_scopes(tmp_path: Path) -> None:
-    _entry_resolution(
-        tmp_path,
+    bindings = evaluate_ir_graph(
+        "import pkg/tools\n"
+        "import pkg/tools as Alias\n"
+        "use tools::{ping as probe, Nested}\n"
+        "use Alias::Nested::*\n"
+        "use /pkg/tools as P\n"
+        "let selected = probe()\n"
+        "let retained-path = Nested::child()\n"
+        "let nested = child()\n"
+        "let renamed-route = P::ping()\n",
         {
-            "entry": (
-                "import pkg/tools\n"
-                "import pkg/tools as Alias\n"
-                "use tools::{ping as probe, Nested}\n"
-                "use Alias::Nested::*\n"
-                "use /pkg/tools as P\n"
-                "def selected() -> int = probe()\n"
-                "def retained-path() -> int = Nested::child()\n"
-                "def nested() -> int = child()\n"
-                "def renamed-route() -> int = P::ping()\n"
-            ),
             "pkg/tools": (
                 "def ping() -> int = 1\n\nscope Nested\n  def child() -> int = 2\nend Nested\n"
             ),
         },
+        tmp_path,
     )
+
+    assert (bindings["selected"], bindings["renamed-route"]) == (IntValue(1), IntValue(1))
+    assert (bindings["retained-path"], bindings["nested"]) == (IntValue(2), IntValue(2))
 
 
 def test_use_wildcard_alias_facade_combines_module_members(tmp_path: Path) -> None:
-    _entry_resolution(
+    bindings = evaluate_ir_graph(
+        "import pkg/* as Facade\nuse Facade::*\nlet result = first() + second()\n",
+        {"pkg/a": "def first() -> int = 1\n", "pkg/b": "def second() -> int = 2\n"},
         tmp_path,
-        {
-            "entry": "import pkg/* as Facade\nuse Facade::*\nfirst() + second()\n",
-            "pkg/a": "def first() -> int = 1\n",
-            "pkg/b": "def second() -> int = 2\n",
-        },
     )
+
+    assert bindings["result"] == IntValue(3)
 
 
 def test_use_wildcard_alias_facade_preserves_member_ambiguity(tmp_path: Path) -> None:
@@ -532,13 +526,17 @@ def test_use_aliases_and_hiding_do_not_leak_enum_variants(tmp_path: Path, use_de
 def test_wildcard_use_of_a_facade_reaches_a_referenced_enum_member(tmp_path: Path) -> None:
     """A bare-exposed enum's referenced (``::Name``) member is as reachable
     through a facade's wildcard ``use`` as an inline member already is."""
-    _entry_resolution(
+    bindings = evaluate_ir_graph(
+        "import lib\n"
+        "use lib::*\n"
+        "def selected() -> lib::Rec = Rec(1)\n"
+        "let as-member: E = selected()\n"
+        "let result = as-member is Rec\n",
+        {"lib": "record Rec\n  x: int\n\nenum E = ::Rec | Other"},
         tmp_path,
-        {
-            "entry": "import lib\nuse lib::*\ndef selected() -> Rec = Rec(x = 1)",
-            "lib": "record Rec\n  x: int\n\nenum E = ::Rec | Other",
-        },
     )
+
+    assert bindings["result"] == BoolValue(True)
 
 
 def test_import_hiding_does_not_reintroduce_bare_enum_variant(tmp_path: Path) -> None:
@@ -576,10 +574,9 @@ def test_selective_import_does_not_expose_unselected_nested_scope_to_later_use(
 def test_selective_import_keeps_unselected_nested_scope_qualified_use_route(
     tmp_path: Path,
 ) -> None:
-    _entry_resolution(
-        tmp_path,
+    bindings = evaluate_ir_graph(
+        "import lib::{A::ok}\nuse A::*\nuse lib::A::Secret::*\nlet result = hidden()\n",
         {
-            "entry": ("import lib::{A::ok}\nuse A::*\nuse lib::A::Secret::*\nhidden()"),
             "lib": (
                 "scope A\n"
                 "  def ok() -> int = 1\n"
@@ -590,7 +587,10 @@ def test_selective_import_keeps_unselected_nested_scope_qualified_use_route(
                 "end A"
             ),
         },
+        tmp_path,
     )
+
+    assert bindings["result"] == IntValue(2)
 
 
 @pytest.mark.parametrize(
@@ -612,17 +612,17 @@ def test_use_rejects_ordinary_function_targets(tmp_path: Path, entry: str) -> No
 
 
 def test_use_accepts_one_facade_scope_with_multiple_defining_modules(tmp_path: Path) -> None:
-    _entry_resolution(
-        tmp_path,
+    bindings = evaluate_ir_graph(
+        "import facade::{Scope}\nuse Scope::*\nlet result = alpha() + beta()\n",
         {
-            "entry": (
-                "import facade::{Scope}\nuse Scope::*\ndef selected() -> int = alpha() + beta()"
-            ),
             "facade": "export source/a::{Scope}\nexport source/b::{Scope}",
             "source/a": "scope Scope\n  def alpha() -> int = 1\nend Scope",
             "source/b": "scope Scope\n  def beta() -> int = 2\nend Scope",
         },
+        tmp_path,
     )
+
+    assert bindings["result"] == IntValue(3)
 
 
 def test_use_keeps_distinct_targets_from_one_module_ambiguous(tmp_path: Path) -> None:
@@ -839,8 +839,6 @@ def test_unrelated_nested_scope_does_not_mask_a_root_import_route(tmp_path: Path
 def test_type_arguments_are_rejected_on_imported_route_and_scope_segments(
     tmp_path: Path, entry_source: str
 ) -> None:
-    from tests.agl.ir_harness import make_graph_from_files
-
     with pytest.raises(TypeArgumentsError):
         resolve_program(
             make_graph_from_files(

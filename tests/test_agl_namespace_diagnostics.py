@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -16,8 +17,13 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
     UnknownQualifierError,
 )
+from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, UnitValue, Value
 from agnette.agl.typecheck.program import check_program
-from tests.agl.ir_harness import make_repl_graph_from_files, resolve_repl_graph
+from tests.agl.ir_harness import (
+    evaluate_ir_graph,
+    make_repl_graph_from_files,
+    resolve_repl_graph,
+)
 
 
 def _graph(tmp_path: Path, entry: str, modules: dict[str, str] | None = None) -> ModuleGraph:
@@ -218,91 +224,95 @@ def test_spaced_slash_qualifier_near_miss_uses_the_full_route_despite_suffix_col
     assert raised.value.repair == "app/config::x"
 
 
+_CONFIG = {"app/config": "def x() -> int = 9"}
+_CONFIG_COMMAND = {**_CONFIG, "app/commands": "def config(value: int) -> int = value"}
+
+
 @pytest.mark.parametrize(
-    ("entry", "modules"),
+    ("header", "expression", "modules", "value"),
     (
         (
-            "import app/config\nlet config = fn(value: int) -> int => value\nlet x = 1\nconfig ::x",
-            {"app/config": "def x() -> int = 1"},
+            "import app/config\nlet config = fn(value: int) -> int => value\nlet x = 1",
+            "config ::x",
+            _CONFIG,
+            IntValue(1),
         ),
         (
-            (
-                "import app/config\nlet app = 8\nlet x = 1\n"
-                "def config(value: int) -> int = value\napp/config ::x"
-            ),
-            {"app/config": "def x() -> int = 1"},
+            "import app/config\nimport app/commands::config\nlet x = 1",
+            "config ::x",
+            _CONFIG_COMMAND,
+            IntValue(1),
         ),
         (
-            "import app/config\nimport app/commands::config\nlet x = 1\nconfig ::x",
-            {
-                "app/config": "def x() -> int = 1",
-                "app/commands": "def config(value: int) -> int = value",
-            },
+            "import app/config\nimport app/commands::*\nlet x = 1",
+            "config ::x",
+            _CONFIG_COMMAND,
+            IntValue(1),
         ),
         (
-            "import app/config\nimport app/commands::*\nlet x = 1\nconfig ::x",
-            {
-                "app/config": "def x() -> int = 1",
-                "app/commands": "def config(value: int) -> int = value",
-            },
-        ),
-        (
-            "import app/print\nlet x = 1\nprint ::x",
-            {"app/print": "def x() -> int = 1"},
+            "import app/print\nlet x = 1",
+            "print ::x",
+            {"app/print": "def x() -> int = 9"},
+            UnitValue(),
         ),
         (
             (
                 "import app/config\nrecord R\n  field: int\n"
                 "def x() -> R = R(field = 1)\n"
-                "def config(value: int) -> int = value\nconfig ::x().field"
+                "def config(value: int) -> int = value"
             ),
-            {"app/config": "def x() -> int = 1"},
+            "config ::x().field",
+            _CONFIG,
+            IntValue(1),
         ),
         (
             (
                 "import app/config\ndef xs() -> array[int] = [1]\n"
-                "def config(value: int) -> int = value\nconfig ::xs()[0]"
+                "def config(value: int) -> int = value"
             ),
-            {"app/config": "def xs() -> array[int] = [1]"},
+            "config ::xs()[0]",
+            {"app/config": "def xs() -> array[int] = [9]"},
+            IntValue(1),
         ),
         (
-            "import app/config\nenum E\n  | X\ndef config(value: E) -> E = value\nconfig ::E::X",
+            "import app/config\nenum E\n  | X\ndef config(value: E) -> bool = value is ::E::X",
+            "config ::E::X",
             {"app/config": "enum E\n  | X"},
+            BoolValue(True),
         ),
     ),
 )
 def test_spaced_qualifier_preserves_resolvable_juxtaposition(
-    tmp_path: Path, entry: str, modules: dict[str, str]
+    tmp_path: Path, header: str, expression: str, modules: dict[str, str], value: Value
 ) -> None:
-    resolved = resolve_repl_graph(_graph(tmp_path, entry, modules))
-    check_program(resolved)
+    bindings = evaluate_ir_graph(f"{header}\nlet result = {expression}", modules, tmp_path)
+
+    assert bindings["result"] == value
 
 
 @pytest.mark.parametrize(
-    "expression",
+    ("expression", "value"),
     (
-        "app / config(x)",
-        "app / config ::x",
-        "app / base/config ::x",
-        "(app + base)/config ::x",
-        "app / (base + extra)/config ::x",
-        "::app/config ::x",
+        ("app/config ::x", 8),
+        ("app / config(x)", 8),
+        ("app / config ::x", 8),
+        ("app / base/config ::x", 4),
+        ("(app + base)/config ::x", 10),
+        ("app / (base + extra)/config ::x", 2),
+        ("::app/config ::x", 8),
     ),
 )
 def test_spaced_slash_qualifier_preserves_non_route_division_forms(
-    tmp_path: Path, expression: str
+    tmp_path: Path, expression: str, value: int
 ) -> None:
-    resolved = resolve_repl_graph(
-        _graph(
-            tmp_path,
-            (
-                "import app/config\nlet app = 8\nlet base = 2\nlet extra = 2\nlet x = 1\n"
-                f"def config(value: int) -> int = value\n{expression}"
-            ),
-            {"app/config": "def x() -> int = 1"},
-        )
+    entry = (
+        "import app/config\nlet app = 8\nlet base = 2\nlet extra = 2\nlet x = 1\n"
+        f"def config(value: int) -> int = value\nlet result = {expression}"
     )
-    check_program(resolved)
+
+    bindings = evaluate_ir_graph(entry, _CONFIG, tmp_path)
+
+    assert bindings["result"] == DecimalValue(Decimal(value))
 
 
 @pytest.mark.parametrize(

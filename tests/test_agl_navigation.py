@@ -73,6 +73,7 @@ program def main() -> unit =
 _MORE = """\
 import lib
 import lib::{area as surface}
+import lib::{Shape::Square as Quad}
 import lib as l
 use lib::geo as g
 import std/json
@@ -315,6 +316,8 @@ def _at(
         ("more.agl", "import lib as l", 14, "lib.agl", "record Point", 0),
         ("more.agl", "l::area", 0, "lib.agl", "record Point", 0),
         ("more.agl", "area as", 0, "lib.agl", "def area", 4),
+        ("more.agl", "Shape::Square as", 0, "lib.agl", "enum Shape", 5),
+        ("more.agl", "Shape::Square as", 7, "lib.agl", "Square(side: int)", 0),
         ("more.agl", "surface}", 0, "lib.agl", "def area", 4),
         ("more.agl", "surface(f", 0, "lib.agl", "def area", 4),
         ("reexport.agl", "area as", 0, "lib.agl", "def area", 4),
