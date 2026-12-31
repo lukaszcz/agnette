@@ -9998,6 +9998,22 @@ class TestImports:
         assert new_selection.ok, new_selection.diagnostics
         assert new_selection.value == IntValue(2)
 
+    def test_a_root_import_may_follow_a_region_with_its_own_import(self, tmp_path: Path) -> None:
+        (tmp_path / "a.agl").write_text("def f() -> int = 1\n")
+        (tmp_path / "b.agl").write_text("def g() -> int = 2\n")
+
+        *_, first, _, second = loop_output(
+            open_session(cwd=tmp_path),
+            "import a",
+            "scope Region\n  import b::*\n  let k = g()\nend Region",
+            "scope Region\n  let sum = a::f() + g()\nend Region",
+            "Region::sum",
+            "import a::*",
+            "f() + Region::k",
+        )
+
+        assert (first, second) == ("3", "3")
+
     def test_region_scoped_import_still_does_not_leak_bare_names_to_the_root(
         self, tmp_path: Path
     ) -> None:

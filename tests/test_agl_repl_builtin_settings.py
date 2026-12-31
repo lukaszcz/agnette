@@ -651,7 +651,7 @@ class TestLiveHostReconfiguration:
         assert s.info_of("item") is not None
         assert trace_path.exists()
 
-    def test_trace_file_write_repoints_later_repl_entries(self, tmp_path: Path) -> None:
+    def test_trace_file_write_repoints_later_repl_entries_until_reset(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
         policy = HostSettingsPolicy(
             resolve_trace_path=lambda enabled, trace_file: (
@@ -659,7 +659,11 @@ class TestLiveHostReconfiguration:
             ),
         )
         first_path = tmp_path / "first.jsonl"
-        s = _session(host_settings_policy=policy, trace_path=first_path)
+        s = _session(
+            host_settings_policy=policy,
+            trace_path=first_path,
+            engine_base=engine_config_values({"trace-file": str(first_path)}),
+        )
         _ok(s, "import std/config")
         _ok(s, f'std/config::trace-file := Some("{trace_path}")')
         before = trace_records(first_path)
@@ -668,6 +672,16 @@ class TestLiveHostReconfiguration:
         kinds = [record["kind"] for record in trace_records(trace_path)]
         assert kinds[-3:] == ["run_start", "print", "run_end"]
         assert trace_records(first_path) == before
+
+        s.reset()
+        written = trace_records(trace_path)
+        _ok(s, 'print "after"')
+        assert trace_records(trace_path) == written
+        assert [record["kind"] for record in trace_records(first_path)[len(before) :]] == [
+            "run_start",
+            "print",
+            "run_end",
+        ]
 
     def test_trace_false_settles_into_no_trace_for_later_entries(self, tmp_path: Path) -> None:
         """A deliberate ``trace := false`` keeps later entries untraced."""
