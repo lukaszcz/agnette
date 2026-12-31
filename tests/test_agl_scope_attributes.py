@@ -233,7 +233,11 @@ class TestAttributeDiagnostics:
         assert resolution.attributes.docs[enums[0].node_id] == "shapes"
 
     def test_a_doc_attribute_on_a_lambda_parameter_is_admitted(self) -> None:
-        resolve_entry('def f() -> int =\n  let g = fn(@doc("d") a: int) => a\n  g(1)\n')
+        resolution = resolve_entry(
+            'def f() -> int =\n  let g = fn(@doc("d") a: int) => a\n  g(1)\n'
+        )
+
+        assert "d" in resolution.attributes.docs.values()
 
     def test_a_zone_attribute_on_an_enum_declaration_is_rejected(self) -> None:
         assert _rejected_span("@arg-named\nenum Shape =\n  | Dot\n  | Dash\n") == "@arg-named"
