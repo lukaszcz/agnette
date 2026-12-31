@@ -5600,29 +5600,49 @@ enum Agent
         assert nested.descriptors is not None
         assert nested.descriptors.nominals[nested.value.nominal].display_name == "Color::Meta"
 
-    def test_redeclaring_an_enum_retires_types_nested_under_an_old_member(self) -> None:
+    @pytest.mark.parametrize("use", ["Color::Old::Meta(value = 1)", "fn(x: Color::Old::Meta) => 1"])
+    @pytest.mark.parametrize("same_entry", [True, False])
+    def test_redeclaring_an_enum_retires_a_type_nested_under_an_old_member(
+        self, use: str, same_entry: bool
+    ) -> None:
+        """Neither the entry redeclaring the enum nor a later one reaches the nested type."""
         session = open_session()
         assert session.eval_entry("enum Color | Old").ok
         assert session.eval_entry("record Color::Old::Meta\n  value: int").ok
 
-        assert session.eval_entry("enum Color | New").ok
+        if same_entry:
+            retired = session.eval_entry(f"enum Color | New\n{use}")
+        else:
+            assert session.eval_entry("enum Color | New").ok
+            retired = session.eval_entry(use)
+            assert session.eval_entry("Color::New").ok
 
-        retired = session.eval_entry("Color::Old::Meta(value = 1)")
-        fresh = session.eval_entry("Color::New")
-        assert not retired.ok
-        assert fresh.ok, fresh.diagnostics
+        assert isinstance(retired.failure, UnknownMemberError)
 
-    def test_redeclaring_an_enum_retires_a_type_nested_under_an_old_member(self) -> None:
-        """A retired member scope's record is also gone as a type, not only as a constructor."""
+    @pytest.mark.parametrize("same_entry", [True, False])
+    def test_redeclaring_a_trait_retires_a_member_it_no_longer_has(self, same_entry: bool) -> None:
         session = open_session()
-        assert session.eval_entry("enum Color | Old").ok
-        assert session.eval_entry("record Color::Old::Meta\n  value: int").ok
+        narrowed = "trait T[A]\n  def kept(self) -> int"
+        assert session.eval_entry(f"{narrowed}\n  def dropped(self) -> int").ok
 
-        assert session.eval_entry("enum Color | New").ok
+        def failure_calling(member: str) -> AglError | None:
+            user = f"def g[X]{{T[X]}}(x: X) -> int = {member}(x)"
+            return session.eval_entry(f"{narrowed}\n{user}" if same_entry else user).failure
 
-        retired = session.eval_entry("fn(x: Color::Old::Meta) => 1")
-        assert not retired.ok
-        assert retired.diagnostics
+        if not same_entry:
+            assert session.eval_entry(narrowed).ok
+        assert isinstance(failure_calling("T::dropped"), UnknownMemberError)
+        assert type(failure_calling("dropped")) is AglScopeError
+        assert failure_calling("T::kept") is None
+
+    def test_a_binding_takes_the_name_of_an_earlier_entrys_alias(self) -> None:
+        session = open_session()
+        assert session.eval_entry("type A = int").ok
+
+        rebound = session.eval_entry("let A = 1")
+
+        assert rebound.ok, rebound.diagnostics
+        assert session.eval_entry("A").value == IntValue(1)
 
     def test_a_runtime_failed_redeclaration_does_not_retire_an_unpromoted_members_scope(
         self,

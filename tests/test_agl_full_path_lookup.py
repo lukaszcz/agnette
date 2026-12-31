@@ -1733,6 +1733,59 @@ _SCENARIOS = {
             "qualified-kept": accepted(_in_nested("use M::* hiding Agent::f", "Agent::g()"), "int"),
         },
     ),
+    "a-hiding-in-a-region-removes-only-what-its-source-declares": Scenario(
+        modules={"lib": "scope Geo\n  def a() -> int = 1\nend Geo\n"},
+        header=("scope Geo\n  def b() -> int = 2\nend Geo",),
+        probes={
+            "hidden-beside-the-own-scope": rejected(
+                "scope S\n  import lib::* hiding Geo\n  def f() -> int = Geo::a()\nend S\n\nS::f()",
+                HiddenMemberError,
+                "Geo::a",
+            ),
+            "declared-nowhere": rejected(
+                "scope S\n  import lib::* hiding Geo\n  def f() -> int = Geo::none()\nend S\n\n"
+                "S::f()",
+                UnknownMemberError,
+                "Geo::none",
+            ),
+            "own-member": accepted(
+                "scope S\n  import lib::* hiding Geo\n  def f() -> int = Geo::b()\nend S\n\nS::f()",
+                "int",
+            ),
+        },
+    ),
+    "an-own-root-scope-wins-over-a-module-of-its-name-in-a-region": Scenario(
+        modules={"lib": "enum Color\n  | Red\n  | Green\n"},
+        header=("import lib", "scope lib\n  record Red\n    x: int\nend lib"),
+        probes={
+            "value": accepted(
+                "scope S\n  def f() = lib::Red(x = 1)\nend S\n\nS::f()", "record lib::Red\n  x: int"
+            ),
+            "type": accepted(
+                "scope S\n  def f(r: lib::Red) -> int = r.x\nend S\n\nS::f", "lib::Red -> int"
+            ),
+        },
+    ),
+    "a-type-is-a-member-of-its-own-scope-but-an-alias-is-none": Scenario(
+        modules={"lib": "record Rec\n  x: int\n"},
+        header=("import lib", "enum Color\n  | Red", "type C = Color"),
+        probes={
+            "record-in-itself": accepted("lib::Rec::Rec(x = 1)", "record lib::Rec\n  x: int"),
+            "selected-by-a-use": accepted(
+                _in_region("use lib::Rec::{Rec}", "Rec(x = 1)"), "record lib::Rec\n  x: int"
+            ),
+            "renamed-by-a-use": accepted(
+                _in_region("use lib::Rec::Rec as Q", "Q(x = 1)"), "record lib::Rec\n  x: int"
+            ),
+            "exposed-by-a-use": accepted(
+                _in_region("use lib::Rec::*", "Rec(x = 1)"), "record lib::Rec\n  x: int"
+            ),
+            "alias-in-itself": rejected("C::C", UnknownMemberError, "C::C"),
+            "alias-in-itself-tested": rejected(
+                "fn(c: Color) => c is C::C", UnknownMemberError, "C::C"
+            ),
+        },
+    ),
 }
 
 

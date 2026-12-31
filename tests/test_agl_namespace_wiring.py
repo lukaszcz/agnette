@@ -32,6 +32,7 @@ from tests.agl.ir_harness import (
     run_inline_ir,
     write_module_file,
 )
+from tests.agl.qualifier_support import span_text
 
 
 def _make_graph_without_prelude(tmp_path: Path, modules: dict[str, str]) -> ModuleGraph:
@@ -194,24 +195,21 @@ def test_ambiguous_whole_use_alias_constructor_qualifier_is_rejected(tmp_path: P
     ],
 )
 def test_constructor_consumers_honor_use_hiding(tmp_path: Path, expression: str) -> None:
-    graph = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "use S::* hiding E::A\n"
-                "\n"
-                "scope S\n"
-                "  enum E\n    | A(value: int)\n    | B\n"
-                "end S\n"
-                "\n"
-                "let value = S::E::A(1)\n"
-                f"{expression}\n"
-            ),
-        },
+    entry = (
+        "use S::* hiding E::A\n"
+        "\n"
+        "scope S\n"
+        "  enum E\n    | A(value: int)\n    | B\n"
+        "end S\n"
+        "\n"
+        "let value = S::E::A(1)\n"
+        f"{expression}\n"
     )
+    graph = make_graph_from_files(tmp_path, {"entry": entry})
 
-    with pytest.raises((AglScopeError, AglTypeError)):
-        check_program(resolve_program(graph))
+    with pytest.raises(HiddenMemberError) as raised:
+        resolve_program(graph)
+    assert span_text(entry, raised.value.span) == "E::A"
 
 
 def test_use_contributions_keep_type_and_value_namespaces_separate(tmp_path: Path) -> None:
@@ -2041,17 +2039,11 @@ def test_wildcard_facade_use_hiding_keeps_a_variant_constructor_hidden(tmp_path:
         ModuleId.from_path("facade/one"),
     )
 
-    hidden = make_graph_from_files(
-        tmp_path,
-        {
-            "entry": (
-                "import facade/* as api\nuse api::* hiding E::A\nlet value = E::A(1)\nvalue\n"
-            ),
-            **modules,
-        },
-    )
-    with pytest.raises((AglScopeError, AglTypeError)):
-        check_program(resolve_program(hidden))
+    entry = "import facade/* as api\nuse api::* hiding E::A\nlet value = E::A(1)\nvalue\n"
+    hidden = make_graph_from_files(tmp_path, {"entry": entry, **modules})
+    with pytest.raises(HiddenMemberError) as raised:
+        resolve_program(hidden)
+    assert span_text(entry, raised.value.span) == "E::A"
 
 
 # ---------------------------------------------------------------------------

@@ -30,10 +30,11 @@ from agnette.agl.scope.imports import (
     qualifier_member_ways,
 )
 from agnette.agl.scope.program import resolve_program
+from agnette.agl.semantics.values import BoolValue
 from agnette.agl.syntax.nodes import ImportDecl, ImportItem, ScopeSegment
 from tests._agl_helpers import dummy_span
 from tests._timeouts import DEADLOCK_TIMEOUT
-from tests.agl.ir_harness import make_file_graph_from_files
+from tests.agl.ir_harness import evaluate_ir_graph, make_file_graph_from_files
 
 _MODULE = ModuleId.from_path("pkg/lib")
 
@@ -373,13 +374,17 @@ def test_direct_import_env_depth_includes_independent_path_tables(table: str) ->
 def test_scoped_reexport_hiding_and_root_replacement_are_observable(tmp_path: Path) -> None:
     for index, member in enumerate(("left", "right")):
         files = {
-            "entry": f"import facade::*\nlet selected = Public::Owner::{member}\n",
+            "entry": (
+                "import facade::*\nimport lib\n"
+                f"let owner: lib::Owner = Public::Owner::{member}\n"
+                f"let selected = owner is lib::Owner::{member}\n"
+            ),
             "facade": "scope Public\n  export lib hiding Owner::secret\nend Public\n",
             "lib": f"enum Owner\n  | {member}\n  | secret\n",
         }
         root = tmp_path / str(index)
-        resolved = resolve_program(make_file_graph_from_files(root, files))
-        assert resolved.modules
+        entry = files.pop("entry")
+        assert evaluate_ir_graph(entry, files, root)["selected"] == BoolValue(True)
         files["entry"] = "import facade::*\nlet selected = Public::Owner::secret\n"
         with pytest.raises(HiddenMemberError):
             resolve_program(make_file_graph_from_files(root, files))

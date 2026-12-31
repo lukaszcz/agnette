@@ -2678,6 +2678,16 @@ class TestQualifiedConstructorReferences:
         graph = _make_graph_from_files(tmp_path, modules)
         assert _graph_rejection(graph, modules) == (UnknownMemberError, "mylib::NonExistent::Red")
 
+    @pytest.mark.parametrize(
+        "test", ["1 is mylib::one", "case 1 of\n  | mylib::one() => 1\n  | _ => 0"]
+    )
+    def test_an_exported_function_is_known_but_no_constructor_in_a_pattern(
+        self, tmp_path: Path, test: str
+    ) -> None:
+        modules = {"mylib": "def one() -> int = 1", "entry": f"import mylib\n{test}"}
+
+        assert _rejection(tmp_path, modules, "entry") == (AglScopeError, "mylib::one")
+
     def test_non_constructible_qualified_type_owns_no_member(self, tmp_path: Path) -> None:
         """A structural alias owns no member, as a local one does not."""
         graph = _make_graph_from_files(
@@ -2922,7 +2932,9 @@ class TestReachableDeclarations:
             tmp_path,
             {
                 "entry": "import metrics hiding Point::norm\n()",
-                "metrics": "scope Point\n  def norm() -> int = 1\nend Point",
+                "metrics": (
+                    "scope Point\n  def norm() -> int = 1\n  def other() -> int = 2\nend Point"
+                ),
             },
             default_stdlib=False,
         )
@@ -2930,6 +2942,7 @@ class TestReachableDeclarations:
         reachable = resolve_program(graph).modules[ENTRY_ID].resolved.reachable_declarations
 
         assert (ModuleId.from_path("metrics"), ("Point",), "norm") not in reachable
+        assert (ModuleId.from_path("metrics"), ("Point",), "other") in reachable
 
     def test_use_adds_no_declaration_identities(self, tmp_path: Path) -> None:
         graph = _make_graph_from_files(
@@ -3146,14 +3159,14 @@ class TestExportDecl:
             {
                 "entry": "import facade\n()",
                 "facade": "export lib hiding Empty",
-                "lib": "scope Empty\nend Empty",
+                "lib": "scope Empty\nend Empty\n\nscope Kept\nend Kept",
             },
             default_stdlib=False,
         )
 
         result = resolve_program(graph)
 
-        assert "Empty" not in result.modules[ModuleId.from_path("facade")].scope_exports
+        assert set(result.modules[ModuleId.from_path("facade")].scope_exports) == {"Kept"}
 
     @pytest.mark.parametrize(
         "declaration",
@@ -3447,6 +3460,39 @@ class TestExportDecl:
             ModuleId.from_path("c"),
             "value",
         )
+
+    @pytest.mark.parametrize(
+        ("modules", "expression", "value"),
+        [
+            pytest.param(
+                {
+                    "a": "export b\nexport c",
+                    "b": "export c",
+                    "c": "export a\nexport d",
+                    "d": "def x() -> int = 3",
+                },
+                "a::x()",
+                3,
+                id="wildcard",
+            ),
+            pytest.param(
+                {
+                    "a": "export b::{G::q}",
+                    "b": "export c::{G::q}\nexport a",
+                    "c": "export a\nrecord Base\ndef Base::q() -> int = 4\ntype G = Base",
+                },
+                "a::G::q()",
+                4,
+                id="selected-beneath-an-alias",
+            ),
+        ],
+    )
+    def test_a_reexport_cycle_passes_a_declaration_through_all_its_members(
+        self, tmp_path: Path, modules: dict[str, str], expression: str, value: int
+    ) -> None:
+        bindings = evaluate_ir_graph(f"import a\nlet r = {expression}", modules, tmp_path)
+
+        assert bindings["r"] == IntValue(value)
 
     def test_an_imported_alias_cycle_clashes_with_another_import_of_its_name(
         self, tmp_path: Path

@@ -1032,7 +1032,7 @@ class TestAssignErrors:
             ("def f(x: int) -> unit =\n  x := 1\nf(1)", "x"),
             ("let f = fn(y: int) => (y := 1)\nf(1)", "y"),
             ("for i in [1] do\n  i := 2\ndone", "i"),
-            ("case Some(1) of\n  | Some(n) =>\n    n := 2\n  | None => ()\n", "n"),
+            ("case Some(1) of\n  | Some(value) =>\n    value := 2\n  | None => ()\n", "value"),
             ("case 1 of\n  | _ as whole =>\n    whole := 2\n", "whole"),
         ),
         ids=(
@@ -1049,7 +1049,12 @@ class TestAssignErrors:
     def test_assignment_to_an_immutable_binding_is_rejected(self, source: str, target: str) -> None:
         with pytest.raises(AglTypeError) as raised:
             resolve_and_check_inline_entry(source)
-        assert span_text(source, raised.value.span) == target
+        assert raised.value.span is not None
+        start = source.index(f"{target} :=")
+        assert (raised.value.span.start_offset, raised.value.span.end_offset) == (
+            start,
+            start + len(target),
+        )
 
     def test_assign_to_pattern_slot_resolves_to_the_slot_binding(self) -> None:
         resolved = parse_and_resolve("let v = 1\ncase v of\n  | _ as n =>\n    n := 2\n")

@@ -15,7 +15,7 @@ import pytest
 
 from agnette.agl.diagnostics import AglError
 from agnette.agl.scope.program import resolve_program
-from agnette.agl.scope.symbols import AglScopeError
+from agnette.agl.scope.symbols import AglScopeError, UnknownMemberError, UnknownQualifierError
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.typecheck.program import check_program
 from tests.agl.ir_harness import make_file_graph_from_files
@@ -455,6 +455,15 @@ class TestRejectedFunctionParameterTargets:
         assert _rejected(
             AglScopeError, "@config(nothing::steps = 7)\nprogram def main() -> unit = ()\n"
         ) == (1, "nothing::steps")
+
+    def test_a_qualifier_that_is_no_function_reaches_no_parameter(self) -> None:
+        main = "program def main() -> unit = ()\n"
+        assert _rejected(
+            UnknownQualifierError, f"let steps = 1\n\n@config(steps::x = 7)\n{main}"
+        ) == (3, "steps::x")
+        assert _rejected(
+            UnknownMemberError, f"record Plan\n  steps: int\n\n@config(Plan::steps = 7)\n{main}"
+        ) == (4, "Plan::steps")
 
     def test_an_unknown_parameter_of_a_def_is_unresolved(self) -> None:
         assert _rejected(

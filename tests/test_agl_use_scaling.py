@@ -125,8 +125,10 @@ def test_a_glob_use_reads_a_scoped_binding_only_from_where_the_walk_binds_it(
     (tmp_path / "m.agl").write_text("def g() -> int = 1\n", encoding="utf-8")
 
     text = (
-        "import m\nuse m::*\nscope S\n  use T::*\n  let a = g()\n"
-        "  scope T\n    let g = 7\n  end T\n  let b = g\nend S\n"
+        "import m\nuse m::*\n\nscope S\n  use T::*\n  let a = g()\n"
+        "\n"
+        "  scope T\n    let g = 7\n  end T\n\n  let b = g\nend S\n"
+        "\n"
         "let above = S::a\nlet below = S::b\n"
     )
 
@@ -142,6 +144,7 @@ def test_a_first_name_beneath_globs_is_read_before_and_after_a_scope_binds_it(
     text = (
         "import m\nuse m::*\nuse T::*\n\n"
         "scope T\n  let a = K::x()\n  let K = 2\n  let b = K\nend T\n"
+        "\n"
         "let before = T::a\nlet after = T::b\n"
     )
 

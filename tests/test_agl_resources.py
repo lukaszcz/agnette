@@ -16,6 +16,7 @@ from agnette.agl.lower.program import lower_program
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.repl import ReplSession
+from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.values import IntValue, TextValue
 from agnette.agl.syntax.resources import ResourceError, resolve_resource
 from agnette.packages.discipline import DisciplineError, validate_package
@@ -218,6 +219,17 @@ def test_repl_resource_error_is_a_source_diagnostic() -> None:
         2,
         23,
     )
+
+
+@pytest.mark.parametrize("entry", ["resource", "let f = resource"])
+def test_resource_is_no_function_value(entry: str) -> None:
+    session = ReplSession()
+
+    result = session.eval_entry(entry)
+
+    assert type(result.failure) is AglScopeError
+    diagnostic = result.diagnostics[0]
+    assert entry[diagnostic.column - 1 : diagnostic.end_column - 1] == "resource"
 
 
 def test_repl_resource_error_restores_link_state() -> None:
