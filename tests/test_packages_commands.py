@@ -566,7 +566,14 @@ def test_list_reports_every_stored_version_and_each_editable_package(
     lines = capsys.readouterr().out.splitlines()
     assert lines == ["alpha 1.0.0 installed", "alpha 2.0.0 active", "bravo 1.0.0 editable"]
 
-    _write_command_manifest(bravo, "bravo", version="1.1.0", commands=("bravo updated",))
+    # The sources, which a listing does not read, register the group's commands.
+    (bravo / "package.toml").write_text(
+        '[package]\nname = "bravo"\nversion = "1.1.0"\n\n[commands]\nbravo = { doc = "Tools" }\n',
+        encoding="utf-8",
+    )
+    (bravo / MODULE_TREE_DIRNAME / "main.agl").write_text(
+        '@command("bravo updated")\nprogram def main() -> unit = ()\n', encoding="utf-8"
+    )
     list_command.run(PkgListArgs())
     assert "bravo 1.1.0 editable" in capsys.readouterr().out
 
@@ -875,6 +882,9 @@ def test_a_file_left_by_an_earlier_uninstall_is_kept_without_blocking_the_next(
 
     assert result.exit_code == 0
     assert _kept_notes(store) == "mine"
+    if state != "deleted-tree":
+        # The file was moved to a new place, which the command names.
+        assert next(store.rglob("my-notes.txt")).parents[1].name in result.stderr
     assert not (store / "1.0.1").exists()
     assert (store / "1.0.2").exists() == (state == "inactive")
 
