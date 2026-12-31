@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 2, "message_contains": ["let _ ="]}}
+{"diagnostic": {"line": 2, "message_contains": ["|> ignore"]}}

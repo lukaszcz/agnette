@@ -9105,7 +9105,7 @@ class _Checker:
         if hint := json_cast_hint(value_type, target_type, table):
             return hint
         if isinstance(target_type, UnitType):
-            return " To discard the value, bind it in a block: 'let _ = …'."
+            return " To discard the value, write '… |> ignore'."
         if isinstance(value_type, UnitType):
             return (
                 " The value of a block is its last item; end it with the wanted value."

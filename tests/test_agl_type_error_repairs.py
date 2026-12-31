@@ -32,7 +32,7 @@ _BOX = "record Box\n  width: int\ndef Box::area(self) -> int = self.width\nlet b
             "last item",
             "def f() -> int =\n  let x = 1\n  x",
         ),
-        ("", "def f() -> unit =\n  1\n  ()", "let _ = …", "def f() -> unit =\n  let _ = 1\n  ()"),
+        ("", "def f() -> unit =\n  1\n  ()", "|> ignore", "def f() -> unit =\n  1 |> ignore\n  ()"),
         ("", "Some(1) == None", "as Option[int]", "(Some(1) as Option[int]) == None"),
         ("", '"a" + 1', "interpolation", '"%{"a"}%{1}"'),
         ("", "raise 1", "Abort(message = …)", 'raise Abort(message = "1")'),
