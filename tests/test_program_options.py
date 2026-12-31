@@ -1679,14 +1679,18 @@ class TestModuleParameterOptions:
 
     def test_module_param_value_equals_form_and_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         program = self._program()
-        count = _module_param(program.module, "count", IntType(), env="TOOL_COUNT")
+        count = _module_param(
+            program.module, "count", IntType(), env="TOOL_COUNT", doc="How many to make."
+        )
         command = _command_with_module_params(program, count)
 
         assert command.parse([]).params == {}
         assert raw_values(command.parse(["--count=3"]).params) == {count.key: "3"}
         monkeypatch.setenv("TOOL_COUNT", "4")
         assert raw_values(command.parse([]).params) == {count.key: "4"}
-        assert "TOOL_COUNT" in command.render_help("agm exec tool.agl")
+        help_text = command.render_help("agm exec tool.agl")
+        assert "TOOL_COUNT" in help_text
+        assert "How many to make." in help_text
 
     def test_module_option_param_supports_present_and_absent_forms(self) -> None:
         program = self._program()
@@ -1752,6 +1756,14 @@ class TestModuleParameterOptions:
         for error in (parse_error.value, click_error.value):
             assert left.declaration_path in str(error)
             assert right.declaration_path in str(error)
+
+    def test_a_separated_argument_is_no_ambiguous_short_spelling(self) -> None:
+        program = self._program()
+        left = _module_param(ModuleId(("A", "one")), "level", BoolType(), short="t")
+        right = _module_param(ModuleId(("B", "two")), "level", BoolType(), short="t")
+        command = _command_with_module_params(program, left, right)
+
+        assert command.parse(["--", "-tok"]).arguments.positional == ("-tok",)
 
     def test_attached_value_for_a_preceding_short_option_owns_an_ambiguous_letter(self) -> None:
         program = self._program()

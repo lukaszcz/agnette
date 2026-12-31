@@ -428,6 +428,19 @@ class TestEnsureWorktree:
         # The branch's own commit is present: it was reused, not recreated.
         assert (result / "feat-a.txt").is_file()
 
+    def test_a_new_branch_must_not_exist_unless_it_may_be_reused(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_project(tmp_path, env)
+        _git("branch", "feat", cwd=project / "repo", env=env)
+
+        with pytest.raises(SystemExit):
+            ensure_worktree(
+                new_branch="feat", worktrees_dir=None, branch=None, cwd=project / "repo", env=env
+            )
+
+        assert len(_worktree_paths(project / "repo", env)) == 1
+
     def test_reuse_existing_branch_still_creates_a_missing_branch(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:

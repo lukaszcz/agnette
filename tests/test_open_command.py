@@ -294,6 +294,31 @@ class TestNewSession:
         assert "worktree add -b feature" in capsys.readouterr().out
         assert not (project / "worktrees" / "feature").exists()
 
+    def test_a_new_workspace_starts_with_its_parents_commits_and_config(
+        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _make_git_project(tmp_path, env)
+        dependency = init_repo(project / "deps" / "mylib" / "main", env)
+        add_linked_worktree(dependency, dependency.parent / "v2", env, branch="v2")
+        develop = add_linked_worktree(
+            project / "repo", project / "worktrees" / "develop", env, branch="develop"
+        )
+        commit_file(develop, env, name="develop.txt", content="develop\n")
+        parent_config = project / "config" / "worktrees" / "develop"
+        parent_config.mkdir(parents=True)
+        (parent_config / "config.toml").write_text('[deps]\nmylib = "v2"\n', encoding="utf-8")
+        # Sourced in the new workspace, before its files are checked out.
+        (parent_config / "env.sh").write_text('basename "$PWD" > "$PROJ_DIR/sourced-in"\n')
+        monkeypatch.chdir(project)
+
+        result = invoke_agm("open", "-d", "-p", "develop", "topic")
+
+        assert result.exit_code == 0
+        assert (project / "worktrees" / "topic" / "develop.txt").is_file()
+        config = (project / "config" / "worktrees" / "topic" / "config.toml").read_text()
+        assert tomllib.loads(config) == {"deps": {"mylib": "v2"}}
+        assert (project / "sourced-in").read_text() == "topic\n"
+
     def test_plans_new_worktree_from_parent_start_point(
         self,
         tmp_path: Path,

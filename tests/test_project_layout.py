@@ -775,11 +775,12 @@ def test_a_source_directory_with_a_directory_named_repo_is_no_project(
     assert discover_current_project_dir(sources) == project
 
 
+@pytest.mark.parametrize("directory", ["plain", "worktrees/feat"])
 def test_current_project_root_candidate_falls_back_when_no_markers_and_not_git(
-    tmp_path: Path,
+    tmp_path: Path, directory: str
 ) -> None:
-    plain = tmp_path / "plain"
-    plain.mkdir()
+    plain = tmp_path / directory
+    plain.mkdir(parents=True)
 
     assert discover_current_project_dir(plain) is None
     assert current_workspace_or_project_root(plain) == plain
