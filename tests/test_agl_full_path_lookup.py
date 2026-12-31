@@ -1768,7 +1768,7 @@ _SCENARIOS = {
     ),
     "a-refusal-tells-of-a-declaration-of-another-kind": Scenario(
         modules={
-            "p/a": "def f() -> int = 1\nscope T\n  def h() -> int = 3\nend T\n",
+            "p/a": "def f() -> int = 1\n\nscope T\n  def h() -> int = 3\nend T\n",
             "p/b": "def f() -> int = 11\n",
         },
         header=("import p/* as api\nimport p/a::* hiding T::h",),
@@ -1780,6 +1780,38 @@ _SCENARIOS = {
                 "case 1 of | api::f(_) => 1 | _ => 2", AmbiguousQualificationError, "api::f"
             ),
             "hidden-function-as-a-type": rejected("fn(v: T::h) => 1", HiddenMemberError, "T::h"),
+        },
+    ),
+    "a-use-exposes-nested-scopes-beneath-its-tail-or-alias": Scenario(
+        modules={
+            "M": (
+                "scope T\n  def h() -> int = 3\n\n"
+                '  scope U\n    def k() -> text = "k"\n  end U\nend T\n'
+            ),
+        },
+        header=("import M",),
+        probes={
+            "glob": accepted(_in_region("use M::*", "T::U::k()"), "text"),
+            "glob-of-a-scope": accepted(_in_region("use M::T::*", "U::k()"), "text"),
+            "glob-of-a-scope-omits-it": rejected(
+                _in_region("use M::T::*", "T::h()"), UnknownQualifierError, "T::h"
+            ),
+            "selected": accepted(_in_region("use M::{T::U}", "T::U::k()"), "text"),
+            "selected-without-its-siblings": rejected(
+                _in_region("use M::{T::U}", "T::h()"), UnknownMemberError, "T::h"
+            ),
+            "selected-by-its-path-alone": rejected(
+                _in_region("use M::{T::U}", "U::k()"), UnknownQualifierError, "U::k"
+            ),
+            "renamed": accepted(_in_region("use M::{T::U as W}", "W::k()"), "text"),
+            "module-alias": accepted(_in_region("use M as N", "N::T::U::k()"), "text"),
+            "scope-alias": accepted(_in_region("use M::T as N", "N::U::k()"), "text"),
+            "scope-alias-replaces-its-name": rejected(
+                _in_region("use M::T as N", "T::h()"), UnknownQualifierError, "T::h"
+            ),
+            "scope-alias-exposes-nothing-bare": rejected(
+                _in_region("use M::T as N", "h()"), AglScopeError, "h"
+            ),
         },
     ),
     "a-type-is-a-member-of-its-own-scope-but-an-alias-is-none": Scenario(
