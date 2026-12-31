@@ -1654,9 +1654,13 @@ class TypeTable:
         unpromoted REPL entry both remain registered under their own
         identity (:meth:`get_by_id` still reaches them), but neither one is
         what :meth:`get` resolves their shared name path to any more, so
-        this returns ``False`` for both.
+        this returns ``False`` for both. An inline member record is superseded
+        with the enum declaring it, whether or not a later enum declares the name.
         """
         match declaration:
+            case TypeDef(is_inline_enum_member=True):
+                enum_def = self._declaring_enum(declaration)
+                return self._name_index.get(enum_def.declaration_key) == enum_def.decl_node_id
             case TypeDef():
                 index = self._name_index
             case AliasDef():
@@ -1696,14 +1700,18 @@ class TypeTable:
         """
         typedef = self._defs.get(decl_id)
         if typedef is not None and typedef.is_inline_enum_member:
-            owner = (typedef.module_id, typedef.scope_path)
-            enum_def = next(
-                enum_def
-                for enum_def in self._enum_defs_owning_id(decl_id)
-                if (enum_def.module_id, (*enum_def.scope_path, enum_def.name)) == owner
-            )
+            enum_def = self._declaring_enum(typedef)
             return NominalLabels(owner=self._supersession_label(enum_def.decl_node_id))
         return NominalLabels(name=self._supersession_label(decl_id))
+
+    def _declaring_enum(self, member: TypeDef) -> TypeDef:
+        """Return the enum declaring the inline *member* record."""
+        owner = (member.module_id, member.scope_path)
+        return next(
+            enum_def
+            for enum_def in self._enum_defs_owning_id(member.decl_node_id)
+            if (enum_def.module_id, (*enum_def.scope_path, enum_def.name)) == owner
+        )
 
     def is_nameable(self, typ: Type) -> bool:
         """Return whether source can write *typ*: nothing in it is unknown or superseded."""
