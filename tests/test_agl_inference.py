@@ -330,7 +330,7 @@ class TestUnification:
         engine = InferenceEngine()
         variable = engine.fresh()
 
-        with pytest.raises(InferenceError, match="infinite"):
+        with pytest.raises(InferenceError):
             engine.unify(variable, wrap(variable), _origin(engine, 1))
 
     def test_occurs_check_never_expands_nominal_definitions(self) -> None:

@@ -1,1 +1,12 @@
-{"module_roots": ["program_modules/traits/trait_methods"], "diagnostic": {"line": 4, "message_contains": ["banner", "not visible"]}}
+{
+  "module_roots": [
+    "program_modules/traits/trait_methods"
+  ],
+  "diagnostic": {
+    "line": 4,
+    "message_contains": [
+      "banner",
+      "import extras"
+    ]
+  }
+}

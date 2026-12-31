@@ -63,7 +63,7 @@ reference itself at ever-larger arguments (polymorphic recursion), which
 never blocks construction/matching/equality but does mean no finite schema
 exists. Backed by ``semantics.analyses.compute_finite_closure``, cached and
 invalidated the same way as the declaration-flags fixpoints above.
-:meth:`TypeTable.first_infinite_declaration`/:meth:`TypeTable.no_finite_schema_message`
+:meth:`TypeTable.first_infinite_declaration`/:meth:`TypeTable.no_finite_schema_reason`
 build on the same query to name the culprit declaration for a use-site
 diagnostic (agent output target, decoding target, parameter type).
 """
@@ -72,7 +72,7 @@ from __future__ import annotations
 
 import enum
 import string
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import chain
@@ -1861,6 +1861,20 @@ class TypeTable:
             for method in self._method_level(self._methods.get(decl_id, {}).get(name, {}))
         )
 
+    def method_names(self, owner: Type) -> tuple[str, ...]:
+        """Return, sorted, every name of a method some receiver type like *owner* may select.
+
+        A name is no proof of a candidate for *owner* itself (:meth:`method_candidates`), nor
+        that a trait of that name's method (:meth:`trait_methods_named`) applies to it.
+        """
+        constructor = self._builtin_constructor(owner)
+        levels = (
+            self._methods.values()
+            if constructor is None
+            else (self._builtin_methods.get(constructor, {}),)
+        )
+        return tuple(sorted({*self._trait_methods_by_name, *chain.from_iterable(levels)}))
+
     def declared_methods(self, owner_id: DeclId) -> Mapping[str, tuple[MethodDef, ...]]:
         """Return every method directly declared for each name on *owner_id*."""
         return {
@@ -2175,22 +2189,18 @@ class TypeTable:
             for enum_def, match in self._enum_membership_matches(owner_defs, record)
         )
 
-    def records_share_enum_membership(self, records: tuple[RecordType, ...]) -> bool:
-        """Return whether *records* belong to one currently nameable enum instantiation.
+    def shared_enum(self, records: Sequence[RecordType]) -> EnumType | None:
+        """Return the currently nameable enum instantiation *records*, at least one, all belong to.
 
         A member record captures only the enum parameters its fields use. The
         records therefore share an enum instantiation when they belong to the
         same current enum and their captured arguments give every shared
-        parameter the same value; parameters none of them captures may take
-        any value. Superseded enums remain available by identity for retained
-        values, but their reused name cannot annotate a new expression.
+        parameter the same value; a parameter none of them captures may take
+        any value, and is an unsolved variable in the result. Superseded enums remain
+        available by identity for retained values, but their reused name cannot annotate
+        a new expression. Of several such enums, the first in name path order is returned.
         """
-        candidates = (
-            self._enum_defs_owning(records[0])
-            if records
-            else tuple(enum_def for enum_def in self._defs.values() if enum_def.kind == "enum")
-        )
-        for enum_def in candidates:
+        for enum_def in sorted(self._enum_defs_owning(records[0]), key=decl_def_sort_key):
             if not self.is_current(enum_def):
                 continue
             members = {member.decl_id: member for member in enum_def.members}
@@ -2210,8 +2220,10 @@ class TypeTable:
                     continue
                 break
             else:
-                return True
-        return False
+                return enum_def.enum_handle(
+                    tuple(bindings.get(param, InferenceVarType()) for param in enum_def.type_params)
+                )
+        return None
 
     def record_matches_enum_member(
         self, enum: EnumType, type_params: tuple[str, ...], member_name: str, record: RecordType
@@ -3147,35 +3159,18 @@ class TypeTable:
             for pname, arg in zip(typedef.type_params, t.type_args)
         )
 
-    def no_finite_schema_message(self, t: Type, *, use: str) -> str | None:
-        """Return the use-site diagnostic for *t* if it has no finite JSON schema.
+    def no_finite_schema_reason(self, t: Type) -> str | None:
+        """Return why *t* has no finite JSON schema, as a diagnostic clause.
 
-        Returns ``None`` when *t* has a finite schema (:meth:`has_finite_schema`
-        is true) — the call site should proceed normally in that case. *use*
-        is spliced into one user-facing sentence describing why a schema is
-        needed at this use site (e.g. ``"an agent output type"``,
-        ``"a decoding target"``, ``"a parameter type"``). When the culprit
-        declaration IS *t*'s own (e.g. *t* is directly ``Perfect[int]``), only
-        *t* is named; when it is reached through a nested field (e.g. a
-        non-recursive record containing a ``Perfect[int]`` field), both *t*
-        and the culprit declaration's name are mentioned.
+        ``None`` when *t* has one (:meth:`has_finite_schema`). Names the declaration at
+        fault, which may be *t*'s own or one it reaches through a field.
         """
         culprit = self.first_infinite_declaration(t)
         if culprit is None:
             return None
-        is_own_declaration = (
-            isinstance(t, (RecordType, EnumType, ExceptionType))
-            and t.decl_id == culprit.decl_node_id
-        )
-        if is_own_declaration:
-            return (
-                f"type '{t!r}' cannot be used as {use}: its recursive instantiations "
-                "never close, so it has no finite JSON schema."
-            )
         return (
-            f"type '{t!r}' cannot be used as {use}: it contains "
-            f"'{qualified_decl_name(culprit)}', whose recursive instantiations never "
-            "close, so it has no finite JSON schema."
+            f"'{qualified_decl_name(culprit)}' contains itself at ever larger type arguments, "
+            f"so '{t!r}' has no finite JSON schema"
         )
 
     def json_representation_obstacle(self, t: Type) -> str | None:

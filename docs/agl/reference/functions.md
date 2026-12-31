@@ -549,7 +549,8 @@ static type `T` of `x`:
    method, the trait level is searched.
 5. **Failure.** When neither level selects a method: if the own level has
    candidates, the error reports that the method exists but is not visible
-   here; with no candidates there is no such member.
+   here, and the import that makes it visible; with no candidates there is no
+   such member.
 
 **The own level.** Method candidates for a name form **one level**, fixed by
 `T`:

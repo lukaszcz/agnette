@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 9, "message_contains": ["belong"]}}
+{"diagnostic": {"line": 9, "message_contains": ["Other", "Result::Ok", "Result::Err"]}}

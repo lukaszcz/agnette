@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 6, "message_contains": ["annotate the literal", "enum type"]}}
+{"diagnostic": {"line": 6, "message_contains": ["annotate the literal", "enum type 'Tree'"]}}

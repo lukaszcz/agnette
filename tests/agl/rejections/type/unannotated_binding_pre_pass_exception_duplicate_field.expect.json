@@ -1,4 +1,12 @@
 {
-  "module_roots": ["program_modules/type/unannotated_binding_pre_pass_exception_duplicate_field"],
-  "diagnostic": {"line": 9, "message_contains": ["duplicate"]}
+  "module_roots": [
+    "program_modules/type/unannotated_binding_pre_pass_exception_duplicate_field"
+  ],
+  "diagnostic": {
+    "line": 9,
+    "message_contains": [
+      "code",
+      "Base"
+    ]
+  }
 }

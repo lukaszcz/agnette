@@ -1,9 +1,1 @@
-{
-  "diagnostic": {
-    "line": 6,
-    "message_contains": [
-      "missing",
-      "method"
-    ]
-  }
-}
+{"diagnostic": {"line": 6, "message_contains": ["missing", "'x'", "'show'"]}}

@@ -1,9 +1,1 @@
-{
-  "diagnostic": {
-    "line": 7,
-    "message_contains": [
-      "z",
-      "field"
-    ]
-  }
-}
+{"diagnostic": {"line": 7, "message_contains": ["'z'", "'x', 'y'"]}}

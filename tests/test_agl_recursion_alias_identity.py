@@ -8,7 +8,7 @@ from tests.agl.module_graph import resolve_and_check_inline_entry
 
 @pytest.mark.parametrize("call", ["recur::[Id[T]](x, n - 1)", "recur(x as Id[T], n - 1)"])
 def test_inferred_return_rejects_recursion_at_an_alias_of_its_parameter(call: str) -> None:
-    with pytest.raises(AglTypeError, match="changes its generic type arguments"):
+    with pytest.raises(AglTypeError, match="type parameters"):
         resolve_and_check_inline_entry(f"""
           type Id[T] = T
           def recur[T](x: T, n: int) =
@@ -17,7 +17,7 @@ def test_inferred_return_rejects_recursion_at_an_alias_of_its_parameter(call: st
 
 
 def test_inferred_return_rejects_recursion_at_an_alias_in_a_deferred_lambda() -> None:
-    with pytest.raises(AglTypeError, match="changes its generic type arguments"):
+    with pytest.raises(AglTypeError, match="type parameters"):
         resolve_and_check_inline_entry("""
           type Id[T] = T
           def recur[T](x: T, n: int) =

@@ -1,6 +1,1 @@
-{
-  "diagnostic": {
-    "line": 2,
-    "message_contains": ["annotation"]
-  }
-}
+{"diagnostic": {"line": 2, "message_contains": ["Option::None", "annotate"]}}
