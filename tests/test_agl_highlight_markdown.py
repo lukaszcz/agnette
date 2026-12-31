@@ -145,6 +145,7 @@ def test_relaxed_header_validation_does_not_discard_context(header: str) -> None
         "Code `` a ` <!-- ` b `` end.",
         "Escaped \\` tick, then `<!--` in code.",
         "Escaped backslash \\\\`<!--` before code.",
+        "`<!--` in code on a line ending in a break\\",
         "Write \\<!-- literally.",
     ],
 )

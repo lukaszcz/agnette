@@ -403,6 +403,14 @@ def test_kde_generic_capture_backtracking_optional_empty_and_background() -> Non
         assert _render(grammar, source) == _expected(grammar, source)
 
 
+@pytest.mark.parametrize("consuming", ["a+?", "a{2}", "a{1,}?", "a??a"])
+def test_kde_captures_may_repeat_what_they_consume(consuming: str) -> None:
+    rule = Rule(f"({consuming})(b?)", captures=(Capture(1, Category.NAME),))
+    grammar = Grammar((State("root", (rule,)),))
+    for source in ("aab", "aa", "aac"):
+        assert _render(grammar, source) == _expected(grammar, source)
+
+
 @pytest.mark.parametrize("optional", ["?", "??"])
 def test_kde_optional_captures_keep_their_greediness(optional: str) -> None:
     rule = Rule(
@@ -437,7 +445,8 @@ def test_kde_capture_action_after_empty_tail_at_line_end() -> None:
 
 
 @pytest.mark.parametrize(
-    "pattern", [r"(?:(a))", r"(a)+", r"(a)|(b)", r"x(?:(a)|b)y", r"(a)?", r"(?<=x)(a)?"]
+    "pattern",
+    [r"(?:(a))", r"(a)+", r"(a)|(b)", r"x(?:(a)|b)y", r"(a)?", r"(?<=x)(a)?", r"(a{0,2})"],
 )
 def test_kde_rejects_captures_outside_linear_partition_subset(pattern: str) -> None:
     grammar = Grammar((State("root", (Rule(pattern, captures=(Capture(1, Category.NAME),)),)),))

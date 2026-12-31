@@ -587,6 +587,16 @@ def test_unexpected_frontend_failure_is_total(
             [Category.BUILTIN_CALL],
         ),
         (
+            "def f(x: Option[int]) = x is Option::Some\n",
+            "Option::",
+            [Category.TYPE],
+        ),
+        (
+            "scope S\n  enum S =\n    | A\nend S\n\nlet a = S::S::A\n",
+            "S::",
+            [Category.MODULE, Category.TYPE],
+        ),
+        (
             "def f() =\n  var obj = Some(1)\n  obj.int := 2\n  obj with int = 1\n",
             "int",
             [Category.NAME, Category.NAME],
