@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from agnette.agent.runner import PromptDelivery
+from agnette.agent.runner import (
+    PromptDelivery,
+    PromptRunResult,
+    cleanup_temp_files,
+    command_with_prompt_target,
+    prepare_rendered_prompt_run,
+    prompt_run_result_error,
+    result_stderr_tail,
+    run_prepared_prompt_result,
+)
 from agnette.agent.spec import (
     AgentClaude,
     AgentCodex,
@@ -20,9 +31,10 @@ from agnette.agl.runtime.agents import decode_agent_value
 from agnette.agl.semantics.values import RecordValue
 from agnette.config.general import CommandSetting, RunConfig
 from agnette.sandbox.prepare import SandboxContext, SandboxRun
-from agnette.sandbox.request import PreparedSandboxCommand, SandboxSpec
+from agnette.sandbox.request import SandboxSpec
+from tests._agent_cli_helpers import AgentOutput, FakeAgentCli
 from tests._agl_helpers import agent_value
-from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON, settings_path_of
+from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON
 
 
 def _sandbox_context(
@@ -146,145 +158,61 @@ def test_agent_prompt_via_stdin_flag_per_spec() -> None:
     assert AgentCodex("o3", "high").prompt_via_stdin is True
 
 
-def test_built_argv_feeds_shared_prompt_preparation() -> None:
-    from agnette.agent.runner import cleanup_temp_files, prepare_rendered_prompt_run
-
+def _run(
+    prompt: str,
+    agent: AgentSpec,
+    env: dict[str, str],
+    *,
+    delivery: PromptDelivery = PromptDelivery.FILE,
+    sandbox: SandboxRun | None = None,
+    stderr_callback: Callable[[str], None] | None = None,
+) -> PromptRunResult:
+    """Prepare and run *agent* on *prompt*, removing its prompt file afterwards."""
     temp_files: list[Path] = []
     try:
         prepared = prepare_rendered_prompt_run(
-            "prompt",
-            runner=AgentClaude("sonnet", "high").argv(),
+            prompt,
+            runner=agent.argv(permission_mode=PermissionMode.UNRESTRICTED),
             temp_files=temp_files,
-            env={},
+            env=env,
+            delivery=delivery,
+            sandbox=sandbox,
+        )
+        return run_prepared_prompt_result(
+            prepared, idle_timeout=None, stderr_callback=stderr_callback
         )
     finally:
         cleanup_temp_files(temp_files)
-
-    assert prepared.argv[:-1] == ["claude", "-p", "--model", "sonnet", "--effort", "high"]
-    assert prepared.prompt_via_stdin is False
+        assert not any(path.exists() for path in temp_files)
 
 
-def test_cleanup_temp_files_ignores_missing_files(tmp_path: Path) -> None:
-    from agnette.agent.runner import cleanup_temp_files
+def test_cleanup_continues_past_a_missing_file(tmp_path: Path) -> None:
+    remaining = tmp_path / "prompt.md"
+    remaining.touch()
 
-    cleanup_temp_files([tmp_path / "missing.md"])
+    cleanup_temp_files([tmp_path / "missing.md", remaining])
 
-
-def test_prepare_rendered_prompt_run_records_the_stdin_delivery_flag() -> None:
-    from agnette.agent.runner import cleanup_temp_files, prepare_rendered_prompt_run
-
-    temp_files: list[Path] = []
-    try:
-        prepared = prepare_rendered_prompt_run(
-            "prompt",
-            runner=AgentCodex("o3", "high").argv(),
-            temp_files=temp_files,
-            env={},
-            delivery=PromptDelivery.STDIN,
-        )
-    finally:
-        cleanup_temp_files(temp_files)
-
-    assert prepared.prompt_via_stdin is True
+    assert not remaining.exists()
 
 
-def test_stdin_delivered_run_sends_prompt_as_stdin_and_appends_no_target(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_prompt_is_delivered_on_stdin_or_in_an_attached_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A prepared codex run sends the rendered prompt via stdin, not ``@<path>``."""
-    from agnette.agent.runner import (
-        cleanup_temp_files,
-        prepare_rendered_prompt_run,
-        run_prepared_prompt_result,
-    )
-    from agnette.core.process import CapturedOutput, ProcessCaptureResult
+    """Interpolation syntax inside the prompt reaches the agent unchanged either way."""
+    prompt = "rendered $HOME %{HOME} %%"
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()] * 2)
 
-    captured: dict[str, object] = {}
+    _run(prompt, AgentCodex("o3", "high"), cli.env, delivery=PromptDelivery.STDIN)
+    _run(prompt, AgentClaude("sonnet", "high"), cli.env)
 
-    def fake_run_capture_result(cmd: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured["cmd"] = cmd
-        captured["stdin_text"] = kwargs.get("stdin_text")
-        return ProcessCaptureResult(
-            returncode=0,
-            stdout=CapturedOutput(data=b"ok", truncated=False),
-            stderr=CapturedOutput(data=b"", truncated=False),
-            elapsed=0.1,
-            timed_out=False,
-            spawn_error=None,
-        )
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
-
-    temp_files: list[Path] = []
-    try:
-        prepared = prepare_rendered_prompt_run(
-            "rendered prompt text",
-            runner=AgentCodex("o3", "high").argv(),
-            temp_files=temp_files,
-            env={},
-            delivery=PromptDelivery.STDIN,
-        )
-        # The prompt goes from memory to stdin: no temp file holds it.
-        assert temp_files == []
-        run_prepared_prompt_result(prepared, idle_timeout=None)
-    finally:
-        cleanup_temp_files(temp_files)
-
-    cmd = captured["cmd"]
-    assert isinstance(cmd, list)
-    assert not any(str(element).startswith("@") for element in cmd)
-    assert cmd[-1] == "-"
-    assert captured["stdin_text"] == "rendered prompt text"
-
-
-def test_file_delivered_run_is_unchanged_by_the_stdin_delivery_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Claude/Pi (and any non-stdin spec) keep appending ``@<path>`` with no stdin text."""
-    from agnette.agent.runner import (
-        cleanup_temp_files,
-        prepare_rendered_prompt_run,
-        run_prepared_prompt_result,
-    )
-    from agnette.core.process import CapturedOutput, ProcessCaptureResult
-
-    captured: dict[str, object] = {}
-
-    def fake_run_capture_result(cmd: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured["cmd"] = cmd
-        captured["stdin_text"] = kwargs.get("stdin_text")
-        return ProcessCaptureResult(
-            returncode=0,
-            stdout=CapturedOutput(data=b"ok", truncated=False),
-            stderr=CapturedOutput(data=b"", truncated=False),
-            elapsed=0.1,
-            timed_out=False,
-            spawn_error=None,
-        )
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
-
-    temp_files: list[Path] = []
-    try:
-        prepared = prepare_rendered_prompt_run(
-            "rendered prompt text",
-            runner=AgentClaude("sonnet", "high").argv(),
-            temp_files=temp_files,
-            env={},
-        )
-        run_prepared_prompt_result(prepared, idle_timeout=None)
-    finally:
-        cleanup_temp_files(temp_files)
-
-    cmd = captured["cmd"]
-    assert isinstance(cmd, list)
-    assert cmd[-1].startswith("@")
-    assert captured["stdin_text"] is None
+    codex, claude = cli.calls
+    assert (codex.stdin, codex.prompt) == (prompt, None)
+    assert codex.argv[-1] == "-"
+    assert (claude.stdin, claude.prompt) == ("", prompt)
+    assert claude.argv[-1].startswith("@")
 
 
 def test_agent_command_preserves_prompt_file_substitution() -> None:
-    from agnette.agent.runner import command_with_prompt_target
-
     command = AgentCommand("runner --input=%{PROMPT_FILE} --copy=%%").argv()
 
     assert command_with_prompt_target(command, Path("prompt.md"), {}) == [
@@ -295,8 +223,6 @@ def test_agent_command_preserves_prompt_file_substitution() -> None:
 
 
 def test_agent_command_appends_prompt_file_without_placeholder() -> None:
-    from agnette.agent.runner import command_with_prompt_target
-
     command = AgentCommand("runner --quiet").argv()
 
     assert command_with_prompt_target(command, Path("prompt.md"), {}) == [
@@ -308,8 +234,6 @@ def test_agent_command_appends_prompt_file_without_placeholder() -> None:
 
 def test_command_with_prompt_target_can_suppress_the_append_fallback() -> None:
     """A stdin-delivered command still interpolates argv but never gets ``@<target>``."""
-    from agnette.agent.runner import command_with_prompt_target
-
     command = AgentCommand("runner --quiet").argv()
 
     assert (
@@ -319,8 +243,6 @@ def test_command_with_prompt_target_can_suppress_the_append_fallback() -> None:
 
 def test_command_with_prompt_target_still_resolves_the_hole_when_append_is_suppressed() -> None:
     """A ``%{PROMPT_FILE}`` hole still resolves even with the ``@<target>`` fallback off."""
-    from agnette.agent.runner import command_with_prompt_target
-
     command = AgentCommand("runner --input=%{PROMPT_FILE}").argv()
 
     assert command_with_prompt_target(command, Path("prompt.md"), {}, append_target=False) == [
@@ -339,56 +261,23 @@ def test_agent_command_rejects_malformed_shell_words() -> None:
         AgentCommand('runner "unterminated').argv()
 
 
-@pytest.mark.parametrize("spawn_error,timed_out", [("not found", False), (None, True)])
-def test_prepared_runner_maps_process_capture_result(
-    monkeypatch: pytest.MonkeyPatch, spawn_error: str | None, timed_out: bool
+def test_a_promptless_run_does_not_read_the_hosts_stdin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from agnette.agent.runner import PreparedPromptRun, run_prepared_prompt_result
-    from agnette.core.process import CapturedOutput, ProcessCaptureResult
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()])
+    typed = tmp_path / "typed"
+    typed.write_text("typed at the terminal")
+    host_stdin = os.dup(0)
+    try:
+        with typed.open() as file:
+            os.dup2(file.fileno(), 0)
+        _run("", AgentClaude("", ""), cli.env, delivery=PromptDelivery.NONE)
+    finally:
+        os.dup2(host_stdin, 0)
+        os.close(host_stdin)
 
-    capture = ProcessCaptureResult(
-        returncode=None,
-        stdout=CapturedOutput(data=b"out", truncated=timed_out),
-        stderr=CapturedOutput(data=b"err", truncated=timed_out),
-        elapsed=1.0,
-        timed_out=timed_out,
-        spawn_error=spawn_error,
-    )
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", lambda *args, **kwargs: capture)
-    prepared = PreparedPromptRun(env={}, argv=["runner", "@prompt.md"])
-
-    result = run_prepared_prompt_result(prepared, idle_timeout=None)
-
-    assert result.spawn_error == spawn_error
-    assert result.timed_out is timed_out
-
-
-def test_prepared_result_closes_stdin_for_no_prompt_delivery(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from agnette.agent.runner import PreparedPromptRun, run_prepared_prompt_result
-    from agnette.core.process import CapturedOutput, ProcessCaptureResult
-
-    captured: dict[str, object] = {}
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured["argv"] = argv
-        captured["stdin_text"] = kwargs.get("stdin_text")
-        return ProcessCaptureResult(
-            0,
-            CapturedOutput(data=b"", truncated=False),
-            CapturedOutput(data=b"", truncated=False),
-            0.0,
-            False,
-            None,
-        )
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
-    prepared = PreparedPromptRun(env={}, argv=["runner", "--fork"], delivery=PromptDelivery.NONE)
-
-    run_prepared_prompt_result(prepared, idle_timeout=None)
-
-    assert captured == {"argv": ["runner", "--fork"], "stdin_text": ""}
+    [call] = cli.calls
+    assert (call.stdin, call.prompt) == ("", None)
 
 
 # ---------------------------------------------------------------------------
@@ -595,201 +484,71 @@ def test_agent_call_info_trace_carries_sandbox_and_permission_mode() -> None:
     }
 
 
-def test_sandboxed_prepared_run_wraps_the_prompt_bearing_argv(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("agent", "delivery"),
+    [
+        (AgentClaude("sonnet", "high"), PromptDelivery.FILE),
+        (AgentCodex("o3", "high"), PromptDelivery.STDIN),
+    ],
+)
+def test_a_sandboxed_run_starts_the_agent_inside_the_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, agent: AgentSpec, delivery: PromptDelivery
 ) -> None:
-    """A sandboxed run's argv is ``limits prefix + srt --settings … -- <agent argv>``."""
-    from agnette.agent.runner import cleanup_temp_files, prepare_rendered_prompt_run
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("answer")])
+    cli.install_sandbox()
+    sandbox = _sandbox_run(tmp_path)
 
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
+    result = _run("prompt", agent, cli.env, delivery=delivery, sandbox=sandbox)
 
-    temp_files: list[Path] = []
-    prepared = prepare_rendered_prompt_run(
-        "prompt",
-        runner=AgentClaude("sonnet", "high").argv(permission_mode=PermissionMode.UNRESTRICTED),
-        temp_files=temp_files,
-        env={"PATH": "/bin"},
-        sandbox=_sandbox_run(tmp_path, profile_name="claude"),
-    )
-    try:
-        assert isinstance(prepared.sandbox, PreparedSandboxCommand)
-        argv = prepared.argv
-        assert argv is not None
-        assert argv[:4] == ["systemd-run", "--user", "--scope", "-q"]
-        srt_index = argv.index("srt")
-        assert argv[srt_index : srt_index + 2] == ["srt", "--settings"]
-        assert argv[srt_index + 3] == "--"
-        tail = argv[srt_index + 4 :]
-        assert tail[0:2] == ["claude", "-p"]
-        assert "--dangerously-skip-permissions" in tail
-        assert tail[-1].startswith("@")
-    finally:
-        if isinstance(prepared.sandbox, PreparedSandboxCommand):
-            prepared.sandbox.close()
-        cleanup_temp_files(temp_files)
-
-
-def test_sandboxed_prepared_run_wraps_a_non_file_delivery_argv(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The non-``FILE`` delivery branch also routes its argv through the sandbox."""
-    from agnette.agent.runner import cleanup_temp_files, prepare_rendered_prompt_run
-
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-
-    temp_files: list[Path] = []
-    prepared = prepare_rendered_prompt_run(
-        "prompt",
-        runner=AgentCodex("o3", "high").argv(permission_mode=PermissionMode.UNRESTRICTED),
-        temp_files=temp_files,
-        env={"PATH": "/bin"},
-        delivery=PromptDelivery.STDIN,
-        sandbox=_sandbox_run(tmp_path, profile_name="codex"),
-    )
-    try:
-        assert isinstance(prepared.sandbox, PreparedSandboxCommand)
-        assert temp_files == []
-        argv = prepared.argv
-        assert argv is not None
-        srt_index = argv.index("srt")
-        tail = argv[srt_index + 4 :]
-        assert tail[0:3] == ["codex", "--no-daemon", "exec"]
-        assert "--dangerously-bypass-approvals-and-sandbox" in tail
-        assert tail[-1] == "-"
-        assert not any(part.startswith("@") for part in tail)
-    finally:
-        if isinstance(prepared.sandbox, PreparedSandboxCommand):
-            prepared.sandbox.close()
-        cleanup_temp_files(temp_files)
+    assert result.stdout.text() == "answer"
+    assert cli.sandbox_settings == [tmp_path / "home" / ".agm" / "sandbox" / "default.json"]
+    [call] = cli.calls
+    assert (call.stdin if delivery is PromptDelivery.STDIN else call.prompt) == "prompt"
+    assert ("--no-daemon" in call.argv) is isinstance(agent, AgentCodex)
+    # Node agents honour the sandbox's proxy only with this variable.
+    assert call.env.items() >= {**cli.env, "NODE_USE_ENV_PROXY": "1"}.items()
 
 
 @pytest.mark.parametrize("scenario", ["success", "nonzero_exit", "keyboard_interrupt"])
-def test_sandbox_is_closed_on_success_failure_and_interrupt(
+def test_sandbox_artifacts_and_scope_are_released_however_the_run_ends(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
 ) -> None:
-    from agnette.agent.runner import (
-        cleanup_temp_files,
-        prepare_rendered_prompt_run,
-        run_prepared_prompt_result,
-    )
-    from agnette.core.process import CapturedOutput, ProcessCaptureResult
-
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-    sandbox = _sandbox_run(tmp_path, profile_name="claude")
+    returncode = {"success": 0, "nonzero_exit": 1, "keyboard_interrupt": None}[scenario]
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("", returncode, "started")])
+    cli.install_sandbox()
+    stopped = tmp_path / "stopped"
+    systemctl = cli.bin / "systemctl"
+    systemctl.write_text(f"#!/bin/sh\necho \"$@\" > '{stopped}'\n")
+    systemctl.chmod(0o755)
+    sandbox = _sandbox_run(tmp_path)
     # A second settings candidate makes preparation write a merged temporary settings file.
     (tmp_path / "work" / ".sandbox").mkdir()
     (tmp_path / "work" / ".sandbox" / "default.json").write_text("{}", encoding="utf-8")
 
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        del argv
-        if scenario == "keyboard_interrupt":
-            raise KeyboardInterrupt
-        returncode = 0 if scenario == "success" else 1
-        return ProcessCaptureResult(
-            returncode=returncode,
-            stdout=CapturedOutput(data=b"ok", truncated=False),
-            stderr=CapturedOutput(data=b"", truncated=False),
-            elapsed=0.1,
-            timed_out=False,
-            spawn_error=None,
-        )
+    def interrupt(_text: str) -> None:
+        assert cli.sandbox_settings[0].exists()
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
+    if scenario == "keyboard_interrupt":
+        with pytest.raises(KeyboardInterrupt):
+            _run(
+                "prompt",
+                AgentClaude("", ""),
+                cli.env,
+                sandbox=sandbox,
+                stderr_callback=interrupt,
+            )
+    else:
+        result = _run("prompt", AgentClaude("", ""), cli.env, sandbox=sandbox)
+        assert result.returncode == returncode
 
-    temp_files: list[Path] = []
-    try:
-        prepared = prepare_rendered_prompt_run(
-            "prompt",
-            runner=AgentClaude("sonnet", "high").argv(),
-            temp_files=temp_files,
-            env={"PATH": "/bin"},
-            sandbox=sandbox,
-        )
-        assert isinstance(prepared.sandbox, PreparedSandboxCommand)
-        settings = settings_path_of(prepared.sandbox)
-        assert settings.exists()
-        if scenario == "keyboard_interrupt":
-            with pytest.raises(KeyboardInterrupt):
-                run_prepared_prompt_result(prepared, idle_timeout=None)
-        else:
-            run_prepared_prompt_result(prepared, idle_timeout=None)
-    finally:
-        cleanup_temp_files(temp_files)
-
+    [settings] = cli.sandbox_settings
+    assert settings.parent != tmp_path / "home" / ".agm" / "sandbox"
     assert not settings.exists()
-
-
-def test_sandboxed_run_reaches_the_process_primitive_with_the_prepared_wrap(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The sandboxed argv/env/cwd/cleanup-cmd reaching the process primitive are
-    exactly the ones the sandbox library prepared -- not the runner's own
-    (unwrapped) argv or ambient env/cwd, and not silently dropped.
-    """
-    from agnette.agent.runner import (
-        cleanup_temp_files,
-        prepare_rendered_prompt_run,
-        run_prepared_prompt_result,
-    )
-    from agnette.core.process import CapturedOutput, ProcessCaptureResult
-
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-
-    captured: dict[str, object] = {}
-
-    def fake_run_capture_result(argv: list[str], **kwargs: object) -> ProcessCaptureResult:
-        captured["argv"] = argv
-        captured["env"] = kwargs.get("env")
-        captured["cwd"] = kwargs.get("cwd")
-        captured["interrupt_cleanup_cmd"] = kwargs.get("interrupt_cleanup_cmd")
-        return ProcessCaptureResult(
-            returncode=0,
-            stdout=CapturedOutput(data=b"ok", truncated=False),
-            stderr=CapturedOutput(data=b"", truncated=False),
-            elapsed=0.1,
-            timed_out=False,
-            spawn_error=None,
-        )
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fake_run_capture_result)
-
-    temp_files: list[Path] = []
-    try:
-        prepared = prepare_rendered_prompt_run(
-            "prompt",
-            runner=AgentClaude("sonnet", "high").argv(),
-            temp_files=temp_files,
-            env={"PATH": "/bin"},
-            sandbox=_sandbox_run(tmp_path, profile_name="claude"),
-        )
-        sandbox = prepared.sandbox
-        assert isinstance(sandbox, PreparedSandboxCommand)
-        run_prepared_prompt_result(prepared, idle_timeout=None)
-    finally:
-        cleanup_temp_files(temp_files)
-
-    argv = captured["argv"]
-    assert argv == prepared.argv
-    assert isinstance(argv, list)
-    assert argv[:4] == ["systemd-run", "--user", "--scope", "-q"]
-    srt_index = argv.index("srt")
-    assert argv[srt_index : srt_index + 4] == [
-        "srt",
-        "--settings",
-        str(settings_path_of(sandbox)),
-        "--",
-    ]
-
-    env = captured["env"]
-    assert env is sandbox.env
-    assert env is not None
-    assert "NODE_USE_ENV_PROXY" in env
-
-    assert captured["cwd"] == sandbox.cwd
-
-    cleanup_cmd = captured["interrupt_cleanup_cmd"]
-    assert isinstance(cleanup_cmd, list)
-    assert cleanup_cmd[:3] == ["systemctl", "--user", "--no-block"]
+    # Killing the wrapper leaves its systemd scope running, so an interrupt stops the scope.
+    assert stopped.exists() is (scenario == "keyboard_interrupt")
+    if stopped.exists():
+        assert stopped.read_text().split()[-1] == cli.sandbox_scope
 
 
 def test_sandboxed_run_follows_the_process_working_directory(
@@ -798,98 +557,44 @@ def test_sandboxed_run_follows_the_process_working_directory(
     """A sandboxed agent runs in the process's current directory (e.g. after
     `os::chdir`), not the directory its sandbox context was built in.
     """
-    from agnette.agent.runner import cleanup_temp_files, prepare_rendered_prompt_run
-
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
+    cli = FakeAgentCli(monkeypatch, tmp_path, [])
+    cli.install_sandbox()
     moved = tmp_path / "moved"
     moved.mkdir()
+    sandbox = _sandbox_run(tmp_path)
     monkeypatch.chdir(moved)
 
-    temp_files: list[Path] = []
-    try:
-        prepared = prepare_rendered_prompt_run(
-            "prompt",
-            runner=AgentClaude("sonnet", "high").argv(),
-            temp_files=temp_files,
-            env={"PATH": "/bin"},
-            sandbox=_sandbox_run(tmp_path, profile_name="claude"),
-        )
-        assert isinstance(prepared.sandbox, PreparedSandboxCommand)
-        assert prepared.sandbox.cwd == Path.cwd()
-    finally:
-        cleanup_temp_files(temp_files)
+    result = _run("prompt", AgentCommand("sh -c pwd"), cli.env, sandbox=sandbox)
+
+    assert result.stdout.text().strip() == str(moved)
 
 
-def test_sandbox_preparation_failure_becomes_a_sandbox_failure_without_stderr_prints(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+@pytest.mark.parametrize("problem", ["no-systemd-run", "removed-directory"])
+def test_a_sandbox_that_cannot_be_prepared_is_a_reported_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    problem: str,
 ) -> None:
-    from agnette.agent.runner import (
-        SandboxPreparationFailure,
-        cleanup_temp_files,
-        prepare_rendered_prompt_run,
-        prompt_run_result_error,
-        result_stderr_tail,
-        run_prepared_prompt_result,
-    )
+    """Preparation neither raises, prints, nor falls back to running the agent unsandboxed."""
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()])
+    sandbox = _sandbox_run(tmp_path)
+    if problem == "removed-directory":
+        cli.install_sandbox()
+        gone = tmp_path / "gone"
+        gone.mkdir()
+        monkeypatch.chdir(gone)
+        gone.rmdir()
 
-    # `systemd-run` unavailable: the library's resource-limit step fails before
-    # any backend or process is touched.
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: None)
+    result = _run("prompt", AgentClaude("sonnet", "high"), cli.env, sandbox=sandbox)
 
-    def fail_run_capture_result(*args: object, **kwargs: object) -> None:
-        raise AssertionError("must not spawn a process when sandbox preparation failed")
-
-    monkeypatch.setattr("agnette.agent.runner.run_capture_result", fail_run_capture_result)
-
-    temp_files: list[Path] = []
-    try:
-        prepared = prepare_rendered_prompt_run(
-            "prompt",
-            runner=AgentClaude("sonnet", "high").argv(),
-            temp_files=temp_files,
-            env={"PATH": "/bin"},
-            sandbox=_sandbox_run(tmp_path, profile_name="claude"),
-        )
-        assert isinstance(prepared.sandbox, SandboxPreparationFailure)
-
-        result = run_prepared_prompt_result(prepared, idle_timeout=None)
-    finally:
-        cleanup_temp_files(temp_files)
-
+    assert cli.calls == []
     assert result.returncode is None
-    assert result.stdout.text() == ""
-    assert result.stderr.text() == ""
+    assert (result.stdout.text(), result.stderr.text()) == ("", "")
     failure = prompt_run_result_error(result)
     assert failure is not None
     assert failure.cause == "sandbox_failure"
-    assert "systemd-run" in result_stderr_tail(result)
-    assert capsys.readouterr() == ("", "")
-
-
-def test_sandboxed_run_with_removed_working_directory_is_a_sandbox_failure(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from agnette.agent.runner import (
-        SandboxPreparationFailure,
-        cleanup_temp_files,
-        prepare_rendered_prompt_run,
-    )
-
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
-    gone = tmp_path / "gone"
-    gone.mkdir()
-    monkeypatch.chdir(gone)
-    gone.rmdir()
-
-    temp_files: list[Path] = []
-    try:
-        prepared = prepare_rendered_prompt_run(
-            "prompt",
-            runner=AgentClaude("sonnet", "high").argv(),
-            temp_files=temp_files,
-            env={"PATH": "/bin"},
-            sandbox=_sandbox_run(tmp_path, profile_name="claude"),
-        )
-    finally:
-        cleanup_temp_files(temp_files)
-    assert isinstance(prepared.sandbox, SandboxPreparationFailure)
+    assert result_stderr_tail(result)
+    if problem == "no-systemd-run":
+        assert "systemd-run" in result_stderr_tail(result)
+    assert capfd.readouterr() == ("", "")

@@ -24,7 +24,7 @@ from agnette.agm.cli_support.real_agents import host_real_agents
 from agnette.config.context import ConfigContext
 from agnette.core.record_log import read_records
 from agnette.sandbox.prepare import SandboxContext
-from tests._agent_cli_helpers import CaptureOutcome, CaptureTransport
+from tests._agent_cli_helpers import AgentOutput, FakeAgentCli
 from tests._agl_helpers import agl_roots
 from tests._agl_testing_helpers import fake_claude, run_the_test, source_of_test
 from tests._rpc_helpers import RpcStub, assert_exited
@@ -51,10 +51,8 @@ def _prompts(log: Path) -> list[str]:
     return [line.split()[-1] for line in log.read_text().splitlines()]
 
 
-def _cli(monkeypatch: pytest.MonkeyPatch, *replies: str) -> CaptureTransport:
-    transport = CaptureTransport([CaptureOutcome(reply) for reply in replies])
-    transport.install(monkeypatch)
-    return transport
+def _cli(monkeypatch: pytest.MonkeyPatch, *replies: str) -> FakeAgentCli:
+    return FakeAgentCli(monkeypatch, Path.cwd(), [AgentOutput(reply) for reply in replies])
 
 
 def _run(
@@ -101,7 +99,8 @@ def test_a_real_reply_is_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     _passes(
         tmp_path,
         """allow-real-agents()
-assert-eq(AgentCommand("tool").ask::[int]("count", sandbox = Disabled, parse-error-retries = 1), 3)
+let answer = AgentCommand("runner").ask::[int]("count", sandbox = Disabled, parse-error-retries = 1)
+assert-eq(answer, 3)
 """,
     )
 
@@ -160,7 +159,7 @@ assert-eq(calls.size(), 2)
     )
 
     # The real session keeps the agent's native output schema.
-    assert "--json-schema" in cli.calls[2][0]
+    assert "--json-schema" in cli.calls[2].argv
 
 
 def test_a_session_opened_fake_uses_the_newest_fake(tmp_path: Path) -> None:
@@ -260,8 +259,7 @@ assert-eq(first, "one")
 def test_the_last_of_fake_and_allow_decides_calls_outside_sessions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cli = _cli(monkeypatch, "one", "two")
-    log = fake_claude(tmp_path, monkeypatch)
+    cli = _cli(monkeypatch, "one", "two", "")
 
     _passes(
         tmp_path,
@@ -280,8 +278,9 @@ assert-eq(again.all().map(.prompt), ["b", "c"])
 """,
     )
 
-    assert len(cli.calls) == 2
-    assert _prompts(log) == ["e"]
+    *asks, chat = cli.calls
+    assert [call.prompt for call in asks] == ["a", "d"]
+    assert chat.argv[-1] == "e"
 
 
 def test_allowing_within_a_handler_takes_effect_when_it_returns(
@@ -449,7 +448,7 @@ let _ = session.ask("c")
     )
 
     assert len(cli.calls) == 2
-    assert all("configured" in argv for argv, _ in cli.calls)
+    assert all("configured" in call.argv for call in cli.calls)
 
 
 @pytest.mark.parametrize(
@@ -473,7 +472,7 @@ let _ = Session::open(AgentClaude()).ask("b")
         config=f'[agent.claude]\nsandbox = "Disabled"\n{setting}',
     )
 
-    assert [env and env[variable] for env in cli.envs] == [milliseconds] * 2
+    assert [call.env[variable] for call in cli.calls] == [milliseconds] * 2
 
 
 def test_a_program_setting_outranks_the_configured_sandbox(tmp_path: Path) -> None:

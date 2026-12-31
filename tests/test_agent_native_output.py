@@ -437,26 +437,27 @@ def test_codex_schema_file_is_removed_after_spawn_failure(
 
 
 def test_claude_schema_annotations_are_verbatim_command_data(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from agnette.agent.output_schema import native_output_schema
     from agnette.agent.session.protocol import SessionAskRequest
     from agnette.agent.spec import AgentClaude
-    from tests._agent_cli_helpers import CaptureOutcome, CaptureTransport, open_cli_backend
+    from tests._agent_cli_helpers import AgentOutput, FakeAgentCli, open_cli_backend
 
     description = r"Keep %{UNSET_SCHEMA_VARIABLE}, %% and \%{literal}."
     schema = native_output_schema(
         AgentClaude("", ""), json.dumps({"type": "integer", "description": description})
     )
     assert schema is not None
-    transport = CaptureTransport(
-        [CaptureOutcome(stdout='{"type":"result","structured_output":{"result":42}}')]
+    cli = FakeAgentCli(
+        monkeypatch,
+        tmp_path,
+        [AgentOutput('{"type":"result","structured_output":{"result":42}}')],
     )
-    transport.install(monkeypatch)
     backend = open_cli_backend(AgentClaude("", ""))
     response = backend.ask(SessionAskRequest("Count.", output_schema=schema))
     assert response.content == "42"
-    argv, _ = transport.calls[0]
+    argv = cli.calls[0].argv
     actual = json.loads(argv[argv.index("--json-schema") + 1])
     assert actual["properties"]["result"]["description"] == description
 

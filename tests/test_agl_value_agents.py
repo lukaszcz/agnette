@@ -26,7 +26,7 @@ from agnette.agl.semantics.type_table import BUILTIN_PRELUDE_TYPE_DEFS, create_s
 from agnette.agl.semantics.types import TextType
 from agnette.agl.semantics.values import IntValue
 from agnette.config.context import ConfigContext
-from tests._agent_cli_helpers import CaptureOutcome, CaptureTransport
+from tests._agent_cli_helpers import AgentOutput, FakeAgentCli
 from tests._agl_helpers import (
     agent_value,
     agl_roots,
@@ -550,22 +550,21 @@ def test_claude_agent_dispatch_echoes_progress_and_decodes_the_final_response(
 
 @pytest.mark.parametrize("ceiling", [None, "5000"])
 def test_claude_agent_dispatch_waits_for_background_subagents_by_default(
-    monkeypatch: pytest.MonkeyPatch, ceiling: str | None
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ceiling: str | None
 ) -> None:
     """The dispatched environment lifts Claude's print-mode limit unless the caller sets one."""
     from agnette.agl.runtime.request import AgentRequest
 
     variable = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
-    transport = CaptureTransport([CaptureOutcome("ok")])
-    transport.install(monkeypatch)
+    cli = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput("ok")])
     dispatch = value_driven_agent_factory(
         idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
     )
-    env = {} if ceiling is None else {variable: ceiling}
+    env = cli.env if ceiling is None else {**cli.env, variable: ceiling}
 
     dispatch(AgentRequest(agent=AgentClaude("", ""), prompt="hello", env=env))
 
-    assert transport.envs == [{variable: ceiling or "0"}]
+    assert [call.env for call in cli.calls] == [{**cli.env, variable: ceiling or "0"}]
 
 
 def test_claude_agent_dispatch_reports_malformed_echo_stream_as_protocol_failure(
