@@ -349,9 +349,8 @@ class TestNewSession:
         self,
         tmp_path: Path,
         env: dict[str, str],
-        monkeypatch: pytest.MonkeyPatch,
+        tmux_log: Path,
     ) -> None:
-        tmux_log = use_fake_tmux(tmp_path, monkeypatch)
         project = _make_git_project(tmp_path, env)
 
         with pytest.raises(SystemExit) as exc_info:
@@ -365,7 +364,7 @@ class TestNewSession:
 
         assert exc_info.value.code == 1
         assert not (project / "worktrees" / "feature").exists()
-        assert not any(line.startswith("new-session") for line in logged_tmux_commands(tmux_log))
+        assert running_tmux_sessions(tmux_log) == []
 
 
 # ===========================================================================
@@ -534,9 +533,8 @@ class TestSmartOpenSession:
         self,
         tmp_path: Path,
         env: dict[str, str],
-        monkeypatch: pytest.MonkeyPatch,
+        tmux_log: Path,
     ) -> None:
-        tmux_log = use_fake_tmux(tmp_path, monkeypatch)
         project = _make_git_project(tmp_path, env)
 
         with pytest.raises(SystemExit) as exc_info:
@@ -550,7 +548,7 @@ class TestSmartOpenSession:
 
         assert exc_info.value.code == 1
         assert not (project / "worktrees" / "feature").exists()
-        assert not any(line.startswith("new-session") for line in logged_tmux_commands(tmux_log))
+        assert running_tmux_sessions(tmux_log) == []
 
     def test_creates_create_workspace_when_branch_doesnt_exist(
         self,
