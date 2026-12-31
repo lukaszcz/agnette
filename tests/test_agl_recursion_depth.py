@@ -344,8 +344,6 @@ class TestEveryGuardedPassReportsStackExhaustion:
         assert not result.ok
         assert result.error is None
         assert len(result.diagnostics) == 1
-        assert result.error is None
-        assert result.diagnostics
         assert all(isinstance(d, Diagnostic) for d in result.diagnostics)
 
     def test_repl_lowering_stack_exhaustion_becomes_a_diagnostic(
