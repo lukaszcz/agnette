@@ -70,3 +70,29 @@ let consumer: Consumer[Growing[bool]] = Consumer(Tag, fn(x) => 1)
 print(show(consumer).starts-with("Consumer(tag = \\"tag\\""))
 """
     assert evaluate_ir_output(source) == "true\n"
+
+
+def test_each_function_field_is_shown_with_the_instance_of_its_own_argument() -> None:
+    source = f"""\
+{_COMPLETIONS_OF_ARGUMENT}
+record Handlers[A, B, C]
+  first: Fn[A]
+  second: Fn[B]
+  third: Fn[C]
+
+def described[A, B, C](a: A, b: B, c: C) -> text =
+  let first: Fn[A] = fn(x) => 1
+  let second: Fn[B] = fn(x) => 1
+  let third: Fn[C] = fn(x) => 1
+  show(Handlers(first, second, third))
+
+print(described(true, 1, "a"))
+print(described(1, true, "a"))
+print(described(1, "a", true))
+"""
+    flags = r'"[\"true\", \"false\"]"'
+    assert evaluate_ir_output(source) == (
+        f'Handlers(first = {flags}, second = "[]", third = "[]")\n'
+        f'Handlers(first = "[]", second = {flags}, third = "[]")\n'
+        f'Handlers(first = "[]", second = "[]", third = {flags})\n'
+    )
