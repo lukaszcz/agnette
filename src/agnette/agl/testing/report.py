@@ -72,7 +72,7 @@ class TextReport:
         warnings = {format_diagnostic(warning): None for warning in compilation.warnings}
         self._write(self._err, list(warnings))
         for target in compilation.selection.unmatched:
-            self._write(self._err, [f"error: nothing matches '{target}'"])
+            self._write(self._err, [f"error: nothing matches '{target.text}'; {target.hint}"])
         reported: dict[str, str] = {}  # error -> the file it is written under
         for failure in compilation.failures:
             name = shlex.quote(display_path(failure.file))

@@ -21,6 +21,7 @@ from agnette.util.unicode import visible_text
 __all__ = [
     "character_name",
     "first_paragraph",
+    "index_out_of_range",
     "format_description_column",
     "keep_indented_paragraphs",
     "matching_candidates",
@@ -61,6 +62,16 @@ def one_of(alternatives: Iterable[str]) -> str:
     """Spell the non-empty *alternatives* of an expectation: ``a``, ``a or b``, ``a, b or c``."""
     *rest, last = alternatives
     return " or ".join(filter(None, (", ".join(rest), last)))
+
+
+def index_out_of_range(kind: str, index: int, length: int, *, last: int | None = None) -> str:
+    """Say that *index* misses a *kind* of *length*, and which indexes it has.
+
+    *last* is the highest valid index, by default that of the last element.
+    """
+    highest = length - 1 if last is None else last
+    valid = f"; valid indexes are {-length} to {highest}" if highest >= 0 else ""
+    return f"{kind} index {index} out of range for length {length}{valid}"
 
 
 def character_name(ch: str) -> str:

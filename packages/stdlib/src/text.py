@@ -4,6 +4,7 @@ from agl import AglException, array, nominals, option_none, option_some
 
 from agnette.agl.runtime.boundary import raise_index_error
 from agnette.util.interp import interp
+from agnette.util.text import quoted_excerpt
 
 IndexError = nominals.std.errors.IndexError
 RangeError = nominals.std.errors.RangeError
@@ -79,7 +80,9 @@ def contains(value: str, substring: str) -> bool:
 def index_of(value: str, substring: str) -> int:
     index = value.find(substring)
     if index < 0:
-        raise_index_error(IndexError, "Text substring not found", -1, len(value))
+        raise_index_error(
+            IndexError, f"Text has no substring {quoted_excerpt(substring)}", -1, len(value)
+        )
     return index
 
 

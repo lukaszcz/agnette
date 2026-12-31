@@ -303,7 +303,7 @@ def test_recursion_depth_custom_limit_indirect() -> None:
         interp.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     exc = exc_info.value.exc
     assert exc.nominal == nominal_id_for(executable, "RecursionError")
-    assert exc.fields["message"] == TextValue("Maximum call depth (5) exceeded")
+    assert "--max-call-depth" in str(exc.fields["message"])
     assert exc.fields["limit"] == IntValue(5)
 
 

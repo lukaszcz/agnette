@@ -38,6 +38,7 @@ from agnette.agent.transport import (
     AgentOutputCallback,
     AgentTransportFailureCause,
     stderr_tail,
+    unreadable_output,
 )
 from agnette.core.cleanup import cleanup_on_failure, preserve_primary_error
 from agnette.core.process import CapturedOutput, deferred_interrupts, stop_process
@@ -47,7 +48,6 @@ from agnette.sandbox.prepare import sandbox_run_for
 from agnette.sandbox.profile import profile_name
 from agnette.sandbox.request import PreparedSandboxCommand
 from agnette.util.decimal import decimal_in_range, parse_json_decimal
-from agnette.util.text import quoted_excerpt
 from agnette.util.unicode import loads_exact_json
 
 _RpcOperation = Literal[
@@ -113,6 +113,8 @@ class _RpcChild:
         default_factory=lambda: codecs.getincrementaldecoder("utf-8")("replace")
     )
     output_callback: AgentOutputCallback | None = None
+    #: The record read last, which a protocol violation quotes.
+    record: bytes = b""
 
     def close_stdout(self) -> None:
         self.stdout_stream, stream = None, self.stdout_stream
@@ -388,11 +390,13 @@ class PiRpcSessionBackend(SandboxFixture):
         except _RpcIdleTimeout as exc:
             self.close()
             self._raise_transport_or_host(
-                operation, "Pi RPC stdin write timed out", started, exc, child
+                operation, "Pi did not read its input within the idle timeout", started, exc, child
             )
         except (BrokenPipeError, OSError) as exc:
             self.close()
-            self._raise_transport_or_host(operation, "Pi RPC stdin closed", started, exc, child)
+            self._raise_transport_or_host(
+                operation, "Pi closed its input before the operation completed", started, exc, child
+            )
 
     def _send(
         self,
@@ -451,18 +455,28 @@ class PiRpcSessionBackend(SandboxFixture):
                 raise
             except (BrokenPipeError, OSError) as exc:
                 self.close()
-                self._raise_transport_or_host(operation, "Pi RPC stdin closed", started, exc, child)
+                self._raise_transport_or_host(
+                    operation,
+                    "Pi closed its input before the operation completed",
+                    started,
+                    exc,
+                    child,
+                )
             except _RpcIdleTimeout as exc:
                 self.close()
-                self._raise_transport_or_host(operation, "Pi RPC idle timeout", started, exc, child)
+                self._raise_transport_or_host(
+                    operation, "Pi wrote no output within the idle timeout", started, exc, child
+                )
             except _RpcProcessExited as exc:
                 self.close()
                 self._raise_transport_or_host(
-                    operation, "Pi RPC process exited", started, exc, child
+                    operation, "Pi exited before the operation completed", started, exc, child
                 )
             except _RpcProtocolError as exc:
                 self.close()
-                self._raise_transport_or_host(operation, str(exc), started, exc, child)
+                self._raise_transport_or_host(
+                    operation, _violation(child, exc), started, exc, child
+                )
 
             event_type = event["type"]
             if event_type == "response":
@@ -487,12 +501,9 @@ class PiRpcSessionBackend(SandboxFixture):
                     streaming = cast(bool, streaming_state)
                 else:
                     self.close()
+                    unexpected = _RpcProtocolError("Pi answered a request that was not sent")
                     self._raise_transport_or_host(
-                        operation,
-                        "Pi RPC returned an unexpected response",
-                        started,
-                        _RpcProtocolError("Pi RPC returned an unexpected response"),
-                        child,
+                        operation, _violation(child, unexpected), started, unexpected, child
                     )
             if wait_for_settled:
                 if event.get("willRetry") is True:
@@ -511,12 +522,12 @@ class PiRpcSessionBackend(SandboxFixture):
                         text_length += len(delta)
                     if text_length > _MAX_PROMPT_CHARS:
                         self.close()
+                        excess = _RpcProtocolError(
+                            f"Pi's answer is longer than {_MAX_PROMPT_CHARS} characters, "
+                            "the most a session on the Rpc transport accepts"
+                        )
                         self._raise_transport_or_host(
-                            operation,
-                            "Pi RPC prompt output exceeded the protocol limit",
-                            started,
-                            _RpcProtocolError("Pi RPC prompt output exceeded the protocol limit"),
-                            child,
+                            operation, str(excess), started, excess, child
                         )
                     if failure is not None:
                         terminal_error = failure
@@ -539,21 +550,26 @@ class PiRpcSessionBackend(SandboxFixture):
         try:
             return parser(response, _operation_name(operation))
         except _RpcProtocolError as exc:
+            message = _violation(cast(_RpcChild, self._child), exc)
             # A process that has already exited must not mask the violation that
             # was diagnosed.
             self.close()
-            raise SessionHostError(str(exc), _operation_name(operation)) from exc
+            raise SessionHostError(message, _operation_name(operation)) from exc
 
     def _live_child(self, operation: _RpcOperation) -> _RpcChild:
         child = self._child
         if child is None:
             raise SessionHostError(
-                "Pi RPC session process was terminated by an earlier failure",
+                "The Pi process of this session was stopped by an earlier failure; "
+                "open a new session",
                 _operation_name(operation),
             )
         if child.process.poll() is not None:
             self.close()
-            raise SessionHostError("Pi RPC session process has exited", _operation_name(operation))
+            raise SessionHostError(
+                "The Pi process of this session has exited; open a new session",
+                _operation_name(operation),
+            )
         return child
 
     def _next_event(self, child: _RpcChild) -> dict[str, object]:
@@ -561,15 +577,13 @@ class PiRpcSessionBackend(SandboxFixture):
         try:
             decoded: object = loads_exact_json(line)
         except ValueError as exc:
-            raise _RpcProtocolError(
-                f"Pi RPC returned malformed JSONL: {quoted_excerpt(line)}"
-            ) from exc
+            raise _RpcProtocolError("Pi printed a line that is not JSON") from exc
         if not isinstance(decoded, dict):
-            raise _RpcProtocolError("Pi RPC JSONL event was not an object")
+            raise _RpcProtocolError("Pi printed an event that is not an object")
         event = cast(dict[str, object], decoded)
         event_type = event.get("type")
         if not isinstance(event_type, str) or not event_type:
-            raise _RpcProtocolError("Pi RPC JSONL event had no type")
+            raise _RpcProtocolError("Pi printed an event without a type")
         return event
 
     def _next_line(self, child: _RpcChild) -> str:
@@ -595,12 +609,13 @@ class PiRpcSessionBackend(SandboxFixture):
         del buffer[: newline + 1]
         if line.endswith(b"\r"):
             line = line[:-1]
+        child.record = line
         if not line:
-            raise _RpcProtocolError("Pi RPC returned an empty JSONL record")
+            raise _RpcProtocolError("Pi printed an empty line")
         try:
             return line.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise _RpcProtocolError("Pi RPC returned non-UTF-8 JSONL") from exc
+            raise _RpcProtocolError("Pi printed a line that is not UTF-8") from exc
 
     def _raise_transport_or_host(
         self,
@@ -611,13 +626,7 @@ class PiRpcSessionBackend(SandboxFixture):
         child: _RpcChild,
     ) -> None:
         if operation == "prompt":
-            self._raise_ask_error(
-                _transport_cause(cause),
-                message,
-                started,
-                child,
-                include_protocol_message=isinstance(cause, _RpcProtocolError),
-            )
+            self._raise_ask_error(_transport_cause(cause), message, started, child)
         raise SessionHostError(_host_failure(child, message), _operation_name(operation))
 
     def _raise_ask_error(
@@ -626,14 +635,12 @@ class PiRpcSessionBackend(SandboxFixture):
         message: str,
         started: float,
         child: _RpcChild,
-        *,
-        include_protocol_message: bool = False,
     ) -> None:
         elapsed = time.monotonic() - started
         raise SessionAskError(
             cause=cause,
             exit_code=child.process.poll(),
-            stderr_tail=stderr_tail(_stderr(child, message, include_protocol_message)),
+            stderr_tail=stderr_tail(_stderr(child, message)),
             elapsed=elapsed,
             call_info=AgentCallInfo(
                 argv=child.command.copy(),
@@ -643,6 +650,7 @@ class PiRpcSessionBackend(SandboxFixture):
                 sandboxed=child.prepared is not None,
                 permission_mode=self._settings.permission_mode.value,
             ),
+            detail=message,
         )
 
 
@@ -790,7 +798,7 @@ def _write_command(
 def _start_failure(
     exc: Exception, operation: str, cause: SessionAgentFailureCause
 ) -> SessionAgentError:
-    return SessionAgentError(f"Could not start Pi RPC session: {exc}", operation, cause)
+    return SessionAgentError(f"Could not start the Pi session: {exc}", operation, cause)
 
 
 def _spawn(
@@ -913,15 +921,15 @@ def _validate_response(event: dict[str, object]) -> None:
     command = event.get("command")
     success = event.get("success")
     if not isinstance(identifier, str) or not identifier:
-        raise _RpcProtocolError("Pi RPC response had no id")
+        raise _RpcProtocolError("Pi's response had no id")
     if not isinstance(command, str) or not command:
-        raise _RpcProtocolError("Pi RPC response had no command")
+        raise _RpcProtocolError("Pi's response had no command")
     if not isinstance(success, bool):
-        raise _RpcProtocolError("Pi RPC response had no boolean success")
+        raise _RpcProtocolError("Pi's response had no boolean success")
     if success is False:
         error = event.get("error")
         if not isinstance(error, str) or not error:
-            raise _RpcProtocolError("Pi RPC failure response had no error")
+            raise _RpcProtocolError("Pi's failure response had no error")
 
 
 def _event_assistant_text(event: dict[str, object]) -> str | None:
@@ -935,16 +943,16 @@ def _event_assistant_text(event: dict[str, object]) -> str | None:
         return None
     content = message.get("content")
     if not isinstance(content, list):
-        raise _RpcProtocolError("Pi RPC assistant message had malformed content")
+        raise _RpcProtocolError("Pi's assistant message had malformed content")
     text: list[str] = []
     for raw_block in content:
         if not isinstance(raw_block, dict):
-            raise _RpcProtocolError("Pi RPC assistant message had a malformed content block")
+            raise _RpcProtocolError("Pi's assistant message had a malformed content block")
         block = cast(dict[str, object], raw_block)
         if block.get("type") == "text":
             value = block.get("text")
             if not isinstance(value, str):
-                raise _RpcProtocolError("Pi RPC assistant message text block was not text")
+                raise _RpcProtocolError("Pi's assistant message text block was not text")
             text.append(value)
     return "".join(text)
 
@@ -952,7 +960,7 @@ def _event_assistant_text(event: dict[str, object]) -> str | None:
 def _response_streaming_state(response: dict[str, object]) -> bool:
     data = response.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("isStreaming"), bool):
-        raise _RpcProtocolError("Pi RPC returned malformed streaming state")
+        raise _RpcProtocolError("Pi returned malformed streaming state")
     return cast(bool, data["isStreaming"])
 
 
@@ -961,15 +969,15 @@ def _event_text_delta(event: dict[str, object]) -> str | None:
         return None
     update = event.get("assistantMessageEvent")
     if not isinstance(update, dict):
-        raise _RpcProtocolError("Pi RPC message update had no assistant event")
+        raise _RpcProtocolError("Pi's message update had no assistant event")
     update_type = update.get("type")
     if not isinstance(update_type, str) or not update_type:
-        raise _RpcProtocolError("Pi RPC message update had no assistant event type")
+        raise _RpcProtocolError("Pi's message update had no assistant event type")
     if update_type != "text_delta":
         return None
     delta = update.get("delta")
     if not isinstance(delta, str):
-        raise _RpcProtocolError("Pi RPC text delta was not text")
+        raise _RpcProtocolError("Pi's text delta was not text")
     return delta
 
 
@@ -1068,7 +1076,7 @@ def _extension_ui_cancellation(event: dict[str, object]) -> dict[str, object] | 
         return None
     request_id = event.get("id")
     if not isinstance(request_id, str) or not request_id:
-        raise _RpcProtocolError("Pi RPC extension UI request had no id")
+        raise _RpcProtocolError("Pi's extension UI request had no id")
     return {"type": "extension_ui_response", "id": request_id, "cancelled": True}
 
 
@@ -1077,10 +1085,10 @@ def _terminal_prompt_failure(event: dict[str, object]) -> str | None:
     if event.get("willRetry") is True:
         return None
     if event_type == "auto_retry_end" and event.get("success") is False:
-        return _event_error_message(event, "Pi RPC automatic retry failed")
+        return _event_error_message(event, "Pi's automatic retry failed")
     if event_type == "compaction_end" and event.get("willRetry") is not True:
         if event.get("result") is None and event.get("aborted") is False:
-            return _event_error_message(event, "Pi RPC compaction failed")
+            return _event_error_message(event, "Pi's compaction failed")
     messages: object
     if event_type == "message_end":
         messages = [event.get("message")]
@@ -1089,10 +1097,10 @@ def _terminal_prompt_failure(event: dict[str, object]) -> str | None:
     else:
         return None
     if not isinstance(messages, list):
-        raise _RpcProtocolError("Pi RPC terminal event had no messages")
+        raise _RpcProtocolError("Pi's terminal event had no messages")
     for message in messages:
         if not isinstance(message, dict):
-            raise _RpcProtocolError("Pi RPC terminal event had a malformed message")
+            raise _RpcProtocolError("Pi's terminal event had a malformed message")
         stop_reason = message.get("stopReason")
         if stop_reason in {"error", "aborted"}:
             return _event_error_message(
@@ -1122,30 +1130,30 @@ def _session_id(response: dict[str, object]) -> str | None:
 def _required_session_id(response: dict[str, object], operation: str) -> str:
     session_id = _session_id(response)
     if session_id is None:
-        raise _RpcProtocolError("Pi RPC did not report a session id")
+        raise _RpcProtocolError("Pi did not report a session id")
     return session_id
 
 
 def _resumed_session_id(response: dict[str, object], operation: str, expected_id: str) -> str:
     session_id = _required_session_id(response, operation)
     if session_id != expected_id:
-        raise _RpcProtocolError("Pi RPC did not resume the requested session")
+        raise _RpcProtocolError("Pi did not resume the requested session")
     return session_id
 
 
 def _forked_session_id(response: dict[str, object], operation: str, parent_id: str) -> str:
     session_id = _required_session_id(response, operation)
     if session_id == parent_id:
-        raise _RpcProtocolError("Pi RPC clone did not create an independent session")
+        raise _RpcProtocolError("Pi clone did not create an independent session")
     return session_id
 
 
 def _require_not_cancelled(response: dict[str, object], operation: str) -> None:
     data = response.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("cancelled"), bool):
-        raise _RpcProtocolError("Pi RPC returned malformed cancellation state")
+        raise _RpcProtocolError("Pi returned malformed cancellation state")
     if data["cancelled"] is True:
-        raise SessionHostError("Pi RPC cancelled the session operation", operation)
+        raise SessionHostError("Pi or one of its extensions cancelled the operation", operation)
 
 
 def _stats_from_response(response: dict[str, object]) -> SessionStats:
@@ -1202,7 +1210,7 @@ def _bounded_decimal(value: object) -> Decimal | None:
 
 
 def _malformed_stats() -> _RpcProtocolError:
-    return _RpcProtocolError("Pi RPC returned malformed session statistics")
+    return _RpcProtocolError("Pi returned malformed session statistics")
 
 
 def _operation_name(operation: _RpcOperation) -> str:
@@ -1225,6 +1233,11 @@ def _transport_cause(error: BaseException) -> AgentTransportFailureCause:
     return "nonzero_exit"
 
 
+def _violation(child: _RpcChild, error: _RpcProtocolError) -> str:
+    """Word a protocol violation with the record that shows it."""
+    return unreadable_output("pi", str(error), child.record.decode("utf-8", "backslashreplace"))
+
+
 def _host_failure(child: _RpcChild, message: str) -> str:
     """*message*, then the tail of what Pi wrote to stderr before the failure, if anything."""
     text, note = child.stderr.captured().text_or_note("stderr")
@@ -1232,10 +1245,8 @@ def _host_failure(child: _RpcChild, message: str) -> str:
     return f"{message}\n{tail}" if tail else message
 
 
-def _stderr(child: _RpcChild, fallback: str, include_fallback: bool = False) -> str:
+def _stderr(child: _RpcChild, fallback: str) -> str:
     text, note = child.stderr.captured().text_or_note("stderr")
     if not text:
         return f"{fallback}; {note}" if note else fallback
-    if include_fallback:
-        return f"{text}\n{fallback}"
     return text

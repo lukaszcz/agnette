@@ -422,7 +422,8 @@ def create_agl_session_host(
             )
         if not isinstance(request.agent, AgentPi):
             raise SessionHostError(
-                f"RPC transport is only supported by AgentPi, got {type(request.agent).__name__}",
+                "The Rpc transport is only supported by AgentPi, got "
+                f"{type(request.agent).__name__}; open the session on the Cli transport",
                 "open",
             )
         from agnette.agent.session.rpc import PiRpcSessionBackend

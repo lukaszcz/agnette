@@ -13,6 +13,7 @@ from agnette.agl.testing.selection import (
     SelectedTest,
     Selection,
     TargetError,
+    Unmatched,
     resolve_targets,
     select_tests,
     target_files,
@@ -45,6 +46,10 @@ def _test(*path: str, cases: tuple[str, ...] | None = None) -> DiscoveredTest:
         start_line=1, start_col=1, end_line=1, end_col=1, start_offset=0, end_offset=0
     )
     return DiscoveredTest(path=path, node_id=0, span=span, doc=None, case_labels=cases)
+
+
+def _texts(unmatched: Sequence[Unmatched]) -> list[str]:
+    return [target.text for target in unmatched]
 
 
 def _select(
@@ -303,35 +308,36 @@ class TestSelection:
         assert selection.tests == (SelectedTest(file=file, test=test, case=None),)
 
     @pytest.mark.parametrize(
-        "text",
+        ("text", "offered"),
         [
-            "a.agl::absent",
-            "a.agl::one::deeper",
-            "a.agl::t[absent]",
-            "a.agl::one[x]",
-            "a.agl::s[x]",
+            ("a.agl::absent", "'s::u'"),
+            ("a.agl::one::deeper", "'t'"),
+            ("a.agl::t[absent]", "'x'"),
+            ("a.agl::one[x]", "'one'"),
+            ("a.agl::s[x]", "'s::u'"),
         ],
     )
-    def test_target_matching_nothing_is_reported(self, root: Path, text: str) -> None:
+    def test_target_matching_nothing_is_reported(self, root: Path, text: str, offered: str) -> None:
         _write(root / "a.agl")
         tests = (_test("one"), _test("t", cases=("x",)), _test("s", "u", cases=("x",)))
 
         selection = _select(root, [text, "a.agl::one"], {"a.agl": tests})
 
-        assert selection.unmatched == (text,)
+        assert _texts(selection.unmatched) == [text]
+        assert offered in selection.unmatched[0].hint
         assert _names(root, selection) == [("a.agl", "one", None)]
 
     def test_directories_without_tests_are_reported(self, root: Path) -> None:
         _package(root / "pkg")
         (root / "empty").mkdir()
 
-        assert _select(root, ["pkg", "empty"], {}).unmatched == ("pkg", "empty")
+        assert _texts(_select(root, ["pkg", "empty"], {}).unmatched) == ["pkg", "empty"]
 
     def test_package_without_tests_is_reported_when_no_target_is_given(self, root: Path) -> None:
         package = _package(root / "pkg")
         targets = resolve_targets([], cwd=package, package_root=package)
 
-        assert select_tests(targets, {}).unmatched == (str(package),)
+        assert _texts(select_tests(targets, {}).unmatched) == [str(package)]
 
     def test_file_that_did_not_compile_is_not_reported(self, root: Path) -> None:
         _write(root / "dir" / "a.agl")
@@ -343,5 +349,5 @@ class TestSelection:
             {"dir/b.agl": (_test("one"),)},
         )
 
-        assert selection.unmatched == ("dir/b.agl::absent",)
+        assert _texts(selection.unmatched) == ["dir/b.agl::absent"]
         assert _names(root, selection) == [("dir/b.agl", "one", None)]

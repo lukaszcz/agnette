@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from decimal import Decimal, DecimalException
 from types import MappingProxyType
 from typing import TYPE_CHECKING, assert_never, cast
@@ -70,7 +70,7 @@ from agnette.util.decimal import (
     narrows_to_int,
     parse_json_decimal,
 )
-from agnette.util.text import bounded, quoted
+from agnette.util.text import bounded, name_clause, quoted
 from agnette.util.unicode import loads_exact_json
 
 if TYPE_CHECKING:
@@ -257,19 +257,39 @@ def enum_member_mismatch(schema: EnumDecode, instance: object) -> str:
     )
 
 
+def _schema_fields(error: JsonschemaValidationError) -> tuple[str, ...]:
+    """The fields of the object the schema *error* violates describes; empty if it names none."""
+    return tuple(cast("dict[str, dict[str, object]]", error.schema).get("properties", {}))
+
+
+def unknown_fields(obj: Mapping[str, object], known: Collection[str]) -> str:
+    """Say which fields of *obj* are not among the *known* ones, and which are."""
+    unknown = [key for key in obj if key not in known]
+    several = len(unknown) > 1
+    # Only a lone unknown field is matched to a similar name.
+    clause = name_clause("" if several else unknown[0], known, "known fields")
+    names = f"unknown field{'s' if several else ''} {', '.join(map(quoted, unknown))}"
+    return f"{names} ({clause})" if clause else names
+
+
 def validation_message(error: JsonschemaValidationError) -> str:
     """Word one jsonschema *error* as expected-then-got, without Python reprs.
 
     jsonschema's own messages embed the ``repr`` of the offending instance
-    (``Decimal('3.5')``, ``{'a': 1}``, ``None``). A ``type``, ``enum`` or
-    ``oneOf``/``anyOf`` failure is reworded around the instance's JSON text; any
+    (``Decimal('3.5')``, ``{'a': 1}``, ``None``). A ``type``, ``enum``,
+    ``oneOf``/``anyOf`` or field-name failure is reworded, an instance as JSON text; any
     other message is kept, with ``Decimal(...)`` reprs reduced to the number.
     """
     validator = cast("str | None", error.validator)
     expected: object = error.validator_value
     if validator == "type":
         names = [expected] if isinstance(expected, str) else cast("list[str]", expected)
-        return f"expected {' or '.join(names)}, got {json_excerpt(error.instance)}"
+        fields = _schema_fields(error)
+        shape = f" with fields {', '.join(map(quoted, fields))}" if fields else ""
+        return f"expected {' or '.join(names)}{shape}, got {json_excerpt(error.instance)}"
+    if validator == "additionalProperties" and expected is False:
+        fields = _schema_fields(error)
+        return unknown_fields(cast("dict[str, object]", error.instance), fields)
     if validator == "enum":
         members = ", ".join(json_excerpt(member) for member in cast("list[object]", expected))
         return f"expected one of {members}, got {json_excerpt(error.instance)}"
@@ -422,9 +442,9 @@ def decode_value(
 
 
 def _refuse_unknown_keys(obj: Mapping[str, object], known: Iterable[str]) -> None:
-    names = frozenset(known)
-    if unknown := [key for key in obj if key not in names]:
-        raise ValueError(f"unknown field {quoted(min(unknown))}")
+    names = tuple(known)
+    if not obj.keys() <= frozenset(names):
+        raise ValueError(unknown_fields(obj, names))
 
 
 def _decode_dict(

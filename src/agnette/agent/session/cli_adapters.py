@@ -50,12 +50,12 @@ from agnette.agent.transport import (
     AgentOutputCallback,
     AgentTransportFailureCause,
     stderr_tail,
+    unreadable_output,
 )
 from agnette.core.cleanup import preserve_primary_error
 from agnette.sandbox.prepare import SandboxContext, sandbox_run_for
 from agnette.sandbox.request import PreparedSandboxCommand
 from agnette.util.interp import InterpolationError
-from agnette.util.text import quoted_excerpt
 from agnette.util.unicode import loads_json
 
 
@@ -621,7 +621,8 @@ class CodexCliSessionBackend(_CliPromptBackend):
         else:
             if session.session_id is None and session.started:
                 raise SessionHostError(
-                    "Codex session start did not produce a resumable thread",
+                    "The first ask of this Codex session failed before Codex reported a session "
+                    "id, so the session cannot continue; reset it or open a new one",
                     SessionOperation.ASK.value,
                 )
             starting = session.session_id is None
@@ -663,9 +664,9 @@ class CodexCliSessionBackend(_CliPromptBackend):
             if failure := self._settle_failed_turn(turn, starting=starting):
                 raise _codex_ask_error(response, "nonzero_exit", failure)
             if turn.thread_id is None:
-                raise _CodexProtocolError("Codex did not report a session id")
+                raise _codex_violation("Codex reported no session id", response.content)
             if turn.reply is None:
-                raise _CodexProtocolError("Codex did not complete an assistant message")
+                raise _CodexProtocolError("Codex ended its turn without an assistant message")
         except _CodexProtocolError as exc:
             raise _codex_ask_error(
                 response, "protocol_failure", _ReportedFailure(str(exc))
@@ -782,7 +783,8 @@ def _require_claude_session_id(output: str) -> str:
     session_id = payload.get("session_id")
     if not isinstance(session_id, str) or not session_id:
         raise SessionHostError(
-            "Claude did not report a fork session id", SessionOperation.FORK.value
+            unreadable_output("claude", "Claude did not report the fork's session id", output),
+            SessionOperation.FORK.value,
         )
     return session_id
 
@@ -825,22 +827,20 @@ def _parse_codex_jsonl(output: str) -> _CodexTurn:
         try:
             event = loads_json(line)
         except json.JSONDecodeError as exc:
-            raise _CodexProtocolError(
-                f"Codex returned malformed JSONL: {quoted_excerpt(line)}"
-            ) from exc
+            raise _codex_violation("Codex printed a line that is not JSON", line) from exc
         if not isinstance(event, dict):
-            raise _CodexProtocolError("Codex JSONL event was not an object")
+            raise _codex_violation("Codex printed an event that is not an object", line)
         event_object = cast(dict[str, object], event)
         payload = event_object.get("payload")
         if event_object.get("type") == "event_msg" and isinstance(payload, dict):
             event_object = cast(dict[str, object], payload)
         event_type = event_object.get("type")
         if not isinstance(event_type, str):
-            raise _CodexProtocolError("Codex JSONL event had no type")
+            raise _codex_violation("Codex printed an event without a type", line)
         if event_type == "thread.started":
             candidate = event_object.get("thread_id")
             if thread_id is not None or not isinstance(candidate, str) or not candidate:
-                raise _CodexProtocolError("Codex reported an invalid thread id")
+                raise _codex_violation("Codex reported an invalid or second thread id", line)
             thread_id = candidate
         elif event_type in _CODEX_FAILURE_EVENTS:
             error = event_object.get("error")
@@ -849,15 +849,15 @@ def _parse_codex_jsonl(output: str) -> _CodexTurn:
         elif event_type == "item.completed":
             item = event_object.get("item")
             if not isinstance(item, dict):
-                raise _CodexProtocolError("Codex completed item was malformed")
+                raise _codex_violation("Codex reported a completed item without a type", line)
             item_object = cast(dict[str, object], item)
             item_type = item_object.get("type")
             if not isinstance(item_type, str):
-                raise _CodexProtocolError("Codex completed item was malformed")
+                raise _codex_violation("Codex reported a completed item without a type", line)
             if item_type == "agent_message":
                 text = item_object.get("text")
                 if not isinstance(text, str):
-                    raise _CodexProtocolError("Codex assistant message had no text")
+                    raise _codex_violation("Codex reported an assistant message without text", line)
                 reply = text
     return _CodexTurn(thread_id, reply, failure)
 
@@ -888,6 +888,7 @@ def _codex_ask_error(
         stderr_tail=stderr_tail(failure.reason),
         elapsed=call_info.elapsed,
         call_info=call_info,
+        detail=failure.reason,
         server_overloaded=failure.server_overloaded,
     )
 
@@ -896,18 +897,27 @@ class _CodexProtocolError(Exception):
     """Codex output did not satisfy its JSONL response protocol."""
 
 
+def _codex_violation(problem: str, output: str) -> _CodexProtocolError:
+    return _CodexProtocolError(unreadable_output("codex", problem, output))
+
+
 def _json_object(output: str, *, operation: SessionOperation) -> dict[str, object]:
     """Decode the one JSON object returned by a Claude lifecycle command."""
     try:
         payload: object = loads_json(output)
     except json.JSONDecodeError as exc:
         raise SessionHostError(
-            f"Claude did not return JSON for {operation.value}: {quoted_excerpt(output)}",
+            unreadable_output(
+                "claude", f"Claude did not return JSON for {operation.value}", output
+            ),
             operation.value,
         ) from exc
     if not isinstance(payload, dict):
         raise SessionHostError(
-            f"Claude did not return a JSON object for {operation.value}", operation.value
+            unreadable_output(
+                "claude", f"Claude did not return a JSON object for {operation.value}", output
+            ),
+            operation.value,
         )
     return cast(dict[str, object], payload)
 

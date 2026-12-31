@@ -15,6 +15,7 @@ class ValidationError(Exception):
     message: str
     validator: str
     validator_value: object
+    schema: object
     instance: object
     path: Sequence[object]
     absolute_path: Sequence[object]

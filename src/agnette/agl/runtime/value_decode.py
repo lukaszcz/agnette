@@ -76,6 +76,7 @@ from agnette.agl.value_syntax.nodes import (
     ValueNode,
 )
 from agnette.agl.value_syntax.reader import read_ctor_head, read_value
+from agnette.util.text import counted, name_clause
 
 __all__ = [
     "host_data_to_json",
@@ -122,7 +123,7 @@ def _node_kind(node: ValueNode) -> str:
         case DictNode():
             return "a dict"
         case CtorNode(qualifier=None, name=name, args=None):
-            return f"the unquoted word {name!r}"
+            return f"the word {name!r}"
         case CtorNode(name=name):
             return f"constructor {name!r}"
         case _ as unreachable:  # pragma: no cover
@@ -193,6 +194,8 @@ def _convert_scalar(node: ValueNode, kind: ScalarKind) -> object:
                 return node.value
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
+    if kind is ScalarKind.TEXT and isinstance(node, CtorNode):
+        raise ValueDecodeError(f"expected text in quotes, got {_node_kind(node)}", node.start)
     expected = kind.name.lower()
     raise ValueDecodeError(f"expected {expected}, got {_node_kind(node)}", node.start)
 
@@ -403,12 +406,16 @@ def _convert_ctor_args(
             continue
         declared = alias_map.get(arg.name)
         if declared is None:
-            raise ValueDecodeError(f"{type_label} has no field {arg.name!r}", arg.start)
+            clause = name_clause(arg.name, [f.name for f in fields], "its fields")
+            raise ValueDecodeError(
+                f"{type_label} has no field {arg.name!r}" + (f" ({clause})" if clause else ""),
+                arg.start,
+            )
         named.append((declared, arg))
     try:
         bound = bind_arguments(bind_params, positional, named)
     except ArgumentBindingError as exc:
-        raise _binding_error(exc, node, positional, named, type_label) from exc
+        raise _binding_error(exc, node, positional, named, fields, type_label) from exc
     # In the order of the text, which is the order planned slots are read in.
     supplied = sorted(
         ((field, arg) for field, arg in zip(fields, bound, strict=True) if arg is not None),
@@ -438,6 +445,7 @@ def _binding_error(
     node: CtorNode,
     positional: "list[ValueArg]",
     named: "list[tuple[str, ValueArg]]",
+    fields: "tuple[FieldDecode, ...]",
     type_label: str,
 ) -> ValueDecodeError:
     """Translate one zone-binding violation from a constructor call into a domain error."""
@@ -456,9 +464,12 @@ def _binding_error(
         case ArgumentBindingErrorKind.DUPLICATE:
             message = f"{type_label} field {exc.name!r} supplied more than once"
         case ArgumentBindingErrorKind.POSITIONAL_ONLY_BY_NAME:
-            message = f"{type_label} field {exc.name!r} cannot be supplied by name"
+            message = (
+                f"{type_label} field {exc.name!r} is positional; write its value without the name"
+            )
         case ArgumentBindingErrorKind.TOO_MANY_POSITIONAL:
-            message = f"{type_label} given too many arguments"
+            given = len(positional) + len(named)
+            message = f"{type_label} takes {counted(len(fields), 'argument')}, got {given}"
         case ArgumentBindingErrorKind.POSITIONAL_IN_NAMED_ONLY:
             message = f"{type_label} arguments must be supplied by name"
         case _ as unreachable:  # pragma: no cover
@@ -835,4 +846,7 @@ def _decode_agent_text(
         return agent_spec_shape(shorthand)
     if agent_command_fallback:
         return agent_spec_shape(AgentCommand(text))
-    raise ValueDecodeError(f"cannot read {text!r} as an Agent value")
+    raise ValueDecodeError(
+        f"cannot read {text!r} as an Agent value; expected a constructor such as "
+        'AgentCommand("...") or a shorthand such as claude[/MODEL][@EFFORT]'
+    )

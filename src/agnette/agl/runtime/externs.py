@@ -385,11 +385,8 @@ class ExternImportError(AglError):
     """A companion module raised while its top-level code was executed.
 
     Raised by :meth:`ExternRegistry.load_companion`; the pipeline converts it
-    into a load-time diagnostic naming the AgL module.
+    into a load-time diagnostic.
     """
-
-    def __init__(self, module_id: ModuleId, message: str) -> None:
-        super().__init__(f"module {module_id.display()!r}: {message}")
 
 
 class ExternResolutionError(AglError):
@@ -401,8 +398,9 @@ class ExternResolutionError(AglError):
 
     def __init__(self, module_id: ModuleId, name: str, companion: str) -> None:
         super().__init__(
-            f"module {module_id.display()!r} extern {name!r}: companion {companion} has no "
-            "callable attribute of that name"
+            f"The Python companion {companion} of module {module_id.display()!r} defines no "
+            f"function {name!r}; define it there, or name another function with '@extern-name' "
+            "on the 'extern def'."
         )
 
 
@@ -885,7 +883,10 @@ class ExternRegistry:
     @staticmethod
     def _import_error(module_id: ModuleId, canonical: Path, cause: Exception) -> ExternImportError:
         reason = _python_error_text(cause, visible_text(str(cause)))
-        return ExternImportError(module_id, f"companion {canonical} failed to import: {reason}")
+        return ExternImportError(
+            f"The Python companion {canonical} of module {module_id.display()!r} "
+            f"failed to import: {reason}"
+        )
 
     def _bind_companion(self, key: tuple[ModuleId, int], companion: _Companion) -> ModuleType:
         """Bind a module generation to *companion*, dropping its resolved callables."""

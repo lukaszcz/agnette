@@ -268,7 +268,8 @@ def _require_exact_fields(
     constructs outside every call too (companion import, companion threads).
     """
     if fields.keys() != cls._agl_field_set:
-        raise TypeError(f"expected fields {cls._agl_fields!r}")
+        expected, got = (", ".join(names) or "none" for names in (cls._agl_fields, fields))
+        raise TypeError(f"{cls.__name__} takes exactly the fields {expected}; got {got}")
 
 
 def _decode_written_value(value: object) -> Value:

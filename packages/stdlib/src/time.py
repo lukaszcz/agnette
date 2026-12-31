@@ -109,8 +109,9 @@ def parse(raw: str, fmt: str) -> Decimal:
     """Parse a strptime value, interpreting offset-free input as UTC."""
     try:
         return _epoch_seconds(datetime.strptime(raw, fmt))
-    except (OverflowError, ValueError):
-        _parse_error(raw, f"it does not match the format {fmt!r}")
+    except (OverflowError, ValueError) as exc:
+        # Python says whether the text or the format itself is wrong.
+        _parse_error(raw, f"{exc} (format {fmt!r})")
 
 
 __all__ = [

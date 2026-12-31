@@ -9,6 +9,7 @@ from typing import NoReturn, Protocol
 from agl import array, nominals, option, option_none, option_some
 
 from agnette.agl.runtime.boundary import raise_index_error
+from agnette.util.text import index_out_of_range
 
 IndexError = nominals.std.errors.IndexError
 Pair = nominals.std.pair.Pair
@@ -21,7 +22,7 @@ class _Comparator(Protocol):
 def _index_error(index: int, length: int, message: str | None = None) -> NoReturn:
     """Raise ``IndexError``; the default message is the one a native index failure carries."""
     if message is None:
-        message = f"Array index {index} out of range for length {length}"
+        message = index_out_of_range("Array", index, length)
     raise_index_error(IndexError, message, index, length)
 
 
@@ -59,7 +60,8 @@ def push(values: object, value: object) -> None:
 def _insert_index(values: object, index: int) -> int:
     length = len(values)
     if not -length <= index <= length:
-        _index_error(index, length)
+        message = index_out_of_range("Array insertion", index, length, last=length)
+        _index_error(index, length, message)
     return index
 
 

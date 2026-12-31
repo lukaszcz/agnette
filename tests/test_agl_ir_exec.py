@@ -187,7 +187,9 @@ def test_shell_returns_streams_as_is() -> None:
 def test_shell_still_raises_exec_error_when_the_command_does_not_complete(
     outcome: ProcessCaptureResult, timed_out: bool
 ) -> None:
-    error = evaluate_ir_raises_with_shell('let r = shell("cmd")\nr', {"cmd": outcome})
+    error = evaluate_ir_raises_with_shell(
+        'let r = shell("cmd", timeout = Some(5))\nr', {"cmd": outcome}
+    )
 
     assert error.type_name == "ExecError"
     assert error.fields["timed-out"] is timed_out
@@ -345,11 +347,12 @@ def test_unit_exec_still_raises_on_nonzero_exit() -> None:
 
 def test_text_exec_timeout_raises_exec_error() -> None:
     """Parsed exec that times out raises ExecError with timed_out=True."""
-    source = 'let result: text = exec("sleep 999")\nresult'
+    source = 'let result: text = exec("sleep 999", timeout = Some(5))\nresult'
     commands = {"sleep 999": _timed_out()}
     ir_exc = evaluate_ir_raises_with_shell(source, commands)
     assert ir_exc.type_name == "ExecError"
     assert ir_exc.fields["timed-out"] is True
+    assert "5s" in str(ir_exc.fields["message"])
 
 
 # ---------------------------------------------------------------------------
@@ -650,7 +653,7 @@ def test_a_failing_retry_attempt_raises_exec_error_for_that_attempt(
         del args
         return next(results)
 
-    source = 'let n: int = exec("cmd", parse-error-retries = 1)\nn'
+    source = 'let n: int = exec("cmd", timeout = Some(5), parse-error-retries = 1)\nn'
     exc = uncaught_error(run_inline_ir_with_shell(source, fake_shell))
 
     assert exc.type_name == "ExecError"
@@ -766,7 +769,7 @@ def test_parsed_form_undecodable_stdout_raises_without_retrying() -> None:
 
 def test_timeout_drops_only_an_incomplete_trailing_utf8_sequence() -> None:
     """An idle-timeout kill mid-character drops that incomplete tail, not the rest."""
-    source = 'let result: text = exec("sleep 999")\nresult'
+    source = 'let result: text = exec("sleep 999", timeout = Some(5))\nresult'
     commands = {
         "sleep 999": ProcessCaptureResult(
             returncode=-1,
@@ -784,7 +787,7 @@ def test_timeout_drops_only_an_incomplete_trailing_utf8_sequence() -> None:
 
 def test_timeout_with_invalid_bytes_elsewhere_still_raises_a_decode_note() -> None:
     """A truncated stream still raises on invalid bytes that are not just an incomplete tail."""
-    source = 'let result: text = exec("sleep 999")\nresult'
+    source = 'let result: text = exec("sleep 999", timeout = Some(5))\nresult'
     commands = {
         "sleep 999": ProcessCaptureResult(
             returncode=-1,
@@ -956,7 +959,7 @@ def test_sandboxed_exec_without_a_host_sandbox_context_raises_exec_error(
     assert ir_exc.type_name == "ExecError"
     assert ir_exc.fields["exit-code"] == -1
     assert ir_exc.fields["stdout"] == ""
-    assert "sandbox context" in ir_exc.fields["stderr"]
+    assert "sandbox" in ir_exc.fields["stderr"]
     assert ir_exc.fields["timed-out"] is False
 
 
@@ -1146,7 +1149,7 @@ def test_sandboxed_exec_removes_its_mount_point_artifacts(
         mount_point.touch()
         return outcome
 
-    source = 'let result: text = exec("cmd", sandbox = Some(Sandbox()))\nresult'
+    source = 'let result: text = exec("cmd", timeout = Some(5), sandbox = Some(Sandbox()))\nresult'
     run_inline_ir_with_shell(
         source, sandbox_shell, get_sandbox_context=session_sandbox_context(home)
     )

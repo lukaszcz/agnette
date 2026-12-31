@@ -26,6 +26,7 @@ from agnette.util.interp import (
     interp_segments,
     split_template,
 )
+from agnette.util.text import quoted
 
 # The variable a runner command uses to name the prepared prompt file, and its
 # shorthand alias.
@@ -168,12 +169,21 @@ def result_stderr_tail(result: PromptRunResult) -> str:
     )
 
 
+def _split_problem(error: ValueError) -> str:
+    """Say what ``shlex`` found wrong with a command."""
+    if "quotation" in str(error):
+        return "a quote is not closed"
+    return "it ends in an unescaped backslash"
+
+
 def parse_command(command: str, *, kind: str) -> list[str]:
     """Split a command, raising ``ValueError`` without host-process side effects."""
     try:
         split = shlex.split(command)
     except ValueError as exc:
-        raise ValueError(f"invalid {kind} command: {exc}") from exc
+        raise ValueError(
+            f"{kind} command cannot be split into words: {_split_problem(exc)}"
+        ) from exc
     if not split:
         raise ValueError(f"{kind} command is empty")
     return split
@@ -217,7 +227,7 @@ def command_targets_session_id(command: list[str]) -> bool:
         try:
             segments = _split_command_element(arg)
         except InterpolationError as exc:
-            exc.context = f"in command element {arg!r}"
+            exc.context = f"in command word {quoted(arg)}"
             raise
         targets_session_id = targets_session_id or any(
             isinstance(segment, Hole) and segment.name == SESSION_ID_VAR for segment in segments
@@ -255,7 +265,7 @@ def _interpolate_command(
             targeted = targeted or _targets_prompt_file(segments)
             interpolated.append(interp_segments(segments, variables))
         except InterpolationError as exc:
-            exc.context = f"in command element {arg!r}"
+            exc.context = f"in command word {quoted(arg)}"
             raise
 
     return interpolated, targeted

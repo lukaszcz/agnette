@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from agnette.agl.repl.info_sections import SECTION_BOUNDARY_RE, SECTION_RE
 from agnette.agl.repl.theme_selection import THEME_NAMES
+from agnette.util.text import name_clause
 
 if TYPE_CHECKING:
     from agnette.agl.diagnostics import Diagnostic
@@ -417,5 +418,6 @@ def dispatch_meta(line: str, ctx: MetaContext) -> MetaOutcome:
 
     command = _COMMAND_INDEX.get(name)
     if command is None:
-        return MetaOutcome(text=f"Unknown command ':{name}'. Type :help for the command list.")
+        clause = name_clause(f":{name}", _COMMAND_NAMES, "known commands")
+        return MetaOutcome(text=f"Unknown command ':{name}'; {clause} (:help describes them)")
     return command.handler(arg, ctx)

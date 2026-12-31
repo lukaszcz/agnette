@@ -258,7 +258,7 @@ from agnette.core.heap import resume_collection
 from agnette.core.process import TERMINATIONS
 from agnette.util.decimal import AGL_DECIMAL_CONTEXT, integral_to_int
 from agnette.util.recursion import raised_recursion_limit
-from agnette.util.text import matching_candidates
+from agnette.util.text import bounded, matching_candidates
 
 if TYPE_CHECKING:
     from agnette.agent.spec_defaults import AgentSpecResolver
@@ -374,6 +374,10 @@ _MAX_PYTHON_RECURSION_LIMIT = 1_000_000
 # (``KeyboardInterrupt``, including an interrupted agent call's ``AgentCancelled``).
 # A ``finally`` body runs on them, and they take precedence over any raise it makes.
 _HOST_TERMINATIONS = (KeyboardInterrupt, SystemExit)
+
+#: Keys a missing-key message lists at most, and the characters it quotes of each.
+_LISTED_KEYS = 12
+_LISTED_KEY_LENGTH = 60
 
 _TEXT_TERM = ScalarTerm(ScalarKind.TEXT)
 
@@ -933,13 +937,23 @@ class IrInterpreter:
                 return AglRaise(
                     _make_exc_value(
                         "KeyError",
-                        f"Dict key {rendered_key} is missing",
+                        f"Dict key {rendered_key} is missing{self._listed_keys(err.container)}",
                         nominals=self._program.builtin_nominals,
                         fields={"key": TextValue(rendered_key)},
                     ),
                 )
             case _ as unreachable:  # pragma: no cover
                 assert_never(unreachable)
+
+    def _listed_keys(self, container: DictValue) -> str:
+        """The clause naming the keys a small dict has, empty for a large one."""
+        if len(container) > _LISTED_KEYS:
+            return ""
+        keys = ", ".join(
+            bounded(render_key_value_syntax(key, self._descriptors), limit=_LISTED_KEY_LENGTH)
+            for key, _value in container.items()
+        )
+        return f"; the dict has {keys}" if keys else "; the dict is empty"
 
     def _duplicate_key_failure(self, key: Value) -> AglRaise:
         """Build the ``AglRaise`` for a dict literal key computed twice at runtime."""
@@ -1512,9 +1526,13 @@ class IrInterpreter:
             except AglFinalCastConversion:
                 raise
             except AglCastConversion as exc:
-                reasons.append(exc.message)
+                if not reasons:
+                    reasons.append(exc.message)
+                elif not isinstance(planned.descriptor.term, ScalarTerm):
+                    # A scalar's reading adds nothing to why its ``parse`` refused the text.
+                    reasons.append(f"read as data: {exc.message}")
         if parse is None and planned is None:
-            reasons.append("the type has no JSON form")
+            reasons.append("the type has no Parse instance and no JSON form")
         raise AglCastConversion("; ".join(reasons))
 
     def encode_slot(self, value: Value, descriptor: TypeDescriptor) -> object:
@@ -1732,7 +1750,7 @@ class IrInterpreter:
                     case _:
                         continue
 
-    def _recursion_error(self) -> AglRaise:
+    def _recursion_error(self, message: str | None = None) -> AglRaise:
         """Build the catchable AgL ``RecursionError`` for an exceeded call depth.
 
         Shared by the ``max_call_depth`` guard and the backstop that converts a
@@ -1742,7 +1760,9 @@ class IrInterpreter:
         return AglRaise(
             _make_exc_value(
                 "RecursionError",
-                f"Maximum call depth ({self._max_call_depth}) exceeded",
+                message
+                or "Evaluation is nested too deeply for the interpreter, "
+                f"before the maximum call depth ({self._max_call_depth})",
                 nominals=self._program.builtin_nominals,
                 fields={
                     "limit": IntValue(self._max_call_depth),
@@ -1770,7 +1790,10 @@ class IrInterpreter:
         A dispatcher is not an activation: ``max_call_depth`` counts user functions.
         """
         if not desc.is_dispatcher and self._call_depth >= self._max_call_depth:
-            raise self._recursion_error()
+            raise self._recursion_error(
+                f"Maximum call depth ({self._max_call_depth}) exceeded; check the recursion, "
+                "or raise the limit with --max-call-depth or [exec] max-call-depth"
+            )
 
     def _eval_expr_in_frame(self, expr: IrExpr, frame: Frame) -> Value:
         """Evaluate *expr* with *frame* pushed as the active frame."""
@@ -2270,7 +2293,7 @@ class IrInterpreter:
             raise AglRaise(
                 _make_exc_value(
                     "CyclicValueError",
-                    f"Cyclic initializer for {name}",
+                    f"The initializer of '{name}' depends on its own value",
                     nominals=self._program.builtin_nominals,
                 )
             )

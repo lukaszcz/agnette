@@ -229,8 +229,6 @@ def test_closure_value_normalized() -> None:
 
 def test_call_depth_guard_ir_only() -> None:
     """IR call-depth guard raises RecursionError at a custom low depth (IR-side only)."""
-    from agnette.agl.semantics.values import TextValue
-
     source = "def inf(n: int) -> int = inf(n + 1)\nlet result = inf(0)\n()"
     executable = lower_inline_ir(source)
     interp = IrInterpreter(executable, max_call_depth=10)
@@ -238,7 +236,7 @@ def test_call_depth_guard_ir_only() -> None:
         interp.run(entry=executable.program_functions[executable.synthetic_main_symbol])
     exc = exc_info.value.exc
     assert exc.nominal == nominal_id_for(executable, "RecursionError")
-    assert exc.fields["message"] == TextValue("Maximum call depth (10) exceeded")
+    assert "--max-call-depth" in str(exc.fields["message"])
     assert exc.fields["limit"] == IntValue(10)
 
 

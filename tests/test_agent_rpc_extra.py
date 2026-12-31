@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import resource
 import signal
 import subprocess
@@ -361,6 +362,8 @@ def test_protocol_error_is_retained_alongside_stderr(
         backend.ask(SessionAskRequest("hello"))
     assert raised.value.cause == "protocol_failure"
     assert "Pi diagnostic" in raised.value.stderr_tail
+    assert raised.value.detail is not None
+    assert "[]" in raised.value.detail
     backend.close()
 
 
@@ -468,6 +471,7 @@ def test_a_failure_reports_the_end_of_a_long_stderr(
         backend.ask(SessionAskRequest("hello"))
     backend.close()
 
+    assert raised.value.detail == "no"
     tail = raised.value.stderr_tail
     assert tail.endswith("éx")
     assert written.endswith(tail)
@@ -842,7 +846,8 @@ def test_malformed_payload_reports_the_protocol_violation_not_the_child_exit(
         with pytest.raises(SessionHostError) as raised:
             backend.stats()
         backend.close()
-        return raised.value.message
+        # The violation quotes the record, whose request id differs between runs.
+        return re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}", "ID", raised.value.message)
 
     running = reported()
     stub.script({"get_session_stats": [malformed, {"exit": True}]})
@@ -850,6 +855,7 @@ def test_malformed_payload_reports_the_protocol_violation_not_the_child_exit(
     reap_once(monkeypatch, lambda: len(command_types(stub)) > asked)
 
     assert reported() == running
+    assert "tokens" in running
 
 
 def _stats_response(data: str | None) -> dict[str, object]:

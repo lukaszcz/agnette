@@ -23,7 +23,7 @@ from agnette.agl.testing.runner import (
     TimedOut,
     Verdict,
 )
-from agnette.agl.testing.selection import SelectedTest, Selection, resolve_targets
+from agnette.agl.testing.selection import SelectedTest, Selection, Unmatched, resolve_targets
 
 
 @pytest.fixture(autouse=True)
@@ -166,7 +166,7 @@ def test_compilation_problems_are_reported(project: Path) -> None:
     broken = project / "broken.agl"
     compilation = Compilation(
         {},
-        Selection((), ("nothing.agl::gone",)),
+        Selection((), (Unmatched("nothing.agl::gone", "its cases: 'x'"),)),
         (FileFailure(broken, (Diagnostic("type mismatch", 2, 5),)),),
         (Diagnostic("suspicious", 1, 1, severity="warning"),),
     )

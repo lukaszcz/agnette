@@ -695,9 +695,16 @@ def test_escaped_command_hole_reaches_the_host_interpolator() -> None:
     assert run.error is not None
     assert run.error.type_name == "AgentCallError"
     assert run.error.fields["cause"] == "interpolation_failure"
+    message = str(run.error.fields["message"])
+    assert "%{AGM_NO_SUCH_VARIABLE}" in message
+    assert "interpolation_failure" not in message
 
 
-def test_invalid_agent_value_becomes_typed_error() -> None:
+@pytest.mark.parametrize(
+    ("command", "problem"),
+    [("", "empty"), ("runner 'x", "quote"), ("runner \\\\", "backslash")],
+)
+def test_invalid_agent_value_becomes_typed_error(command: str, problem: str) -> None:
     runtime = PipelineDriver(
         resolve_agent_spec=None,
         agent_dispatcher=value_driven_agent_factory(
@@ -708,13 +715,14 @@ def test_invalid_agent_value_becomes_typed_error() -> None:
 
     run = run_inline_code(
         runtime,
-        'let answer: text = ask("hello", agent = AgentCommand(""))\nanswer',
+        f'let answer: text = ask("hello", agent = AgentCommand("{command}"))\nanswer',
     )
 
     assert not run.ok
     assert run.error is not None
     assert run.error.type_name == "AgentCallError"
     assert run.error.fields["cause"] == "invalid_agent"
+    assert problem in str(run.error.fields["message"])
 
 
 def test_default_session_keeps_the_agent_snapshotted_at_first_use() -> None:

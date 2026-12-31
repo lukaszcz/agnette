@@ -341,7 +341,7 @@ def decode_param_value(
                     payload_derived_text=encoded,
                 )
             except ValueError as derived:
-                raise ValueError(f"{exc}; {derived}") from derived
+                raise ValueError(f"{exc}; read as data: {derived}") from derived
         if not reader.wraps:
             return value
         return RecordValue(nominal=dict(decoder.envelopes)["Some"], fields={"value": value})
