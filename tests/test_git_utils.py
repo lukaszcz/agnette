@@ -12,10 +12,13 @@ from agnette.vcs.git import (
     WorktreeInfo,
     branch_can_delete,
     branch_delete,
+    branch_upstream,
     checkout_root,
     containing_root,
     create_tracking_branch,
     current_branch,
+    default_branch_from_remote,
+    default_branch_from_repo,
     default_remote_branch_ref,
     exact_repo_root,
     fetch,
@@ -30,11 +33,14 @@ from agnette.vcs.git import (
     local_branch_exists,
     ls_remote_head,
     merge,
+    names_commit,
     remote_unmerged_branches,
     remotes_with_branch,
     repo_name_from_url,
     unique_remote_branch_ref,
     worktree_add,
+    worktree_has_submodules,
+    worktree_is_clean,
     worktree_list,
     worktree_prune,
     worktree_remove,
@@ -1182,3 +1188,42 @@ class TestRemoteBranchResolution:
             check=True,
         )
         assert upstream.stdout.strip() == "fork"
+
+
+# ---------------------------------------------------------------------------
+# The environment git runs in
+# ---------------------------------------------------------------------------
+
+
+def test_operations_run_git_in_the_supplied_environment(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _source, repo = clone_local_remote(tmp_path, env, branches=("work",))
+    tree = tmp_path / "tree"
+    # Only the supplied environment finds git.
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    assert containing_root(repo, env=env) == repo
+    assert exact_repo_root(repo, env=env) == repo
+    assert has_commits(repo, env=env)
+    assert not has_staged_changes(repo, ["README.md"], env=env)
+    assert current_branch(repo, env=env) == "main"
+    assert names_commit(repo, "main", env=env)
+    merge(repo, env=env)
+    assert branch_upstream(repo, env=env) == "origin/main"
+    assert unique_remote_branch_ref(repo, "work", env=env) == "origin/work"
+    assert remote_unmerged_branches(repo, base_ref="main", env=env) == ["origin/work"]
+    assert default_branch_from_repo(repo, env=env) == "main"
+    assert default_branch_from_remote(str(repo), env=env) == "main"
+
+    worktree_add(repo, tree, "added", create=True, start_point="work", env=env)
+    assert len(worktree_list(repo, env=env)) == 2
+    assert worktree_is_clean(tree, env=env)
+    assert not worktree_has_submodules(tree, env=env)
+    worktree_remove(repo, tree, env=env)
+    worktree_prune(repo, env=env)
+
+    create_tracking_branch(repo, "work", "origin/work", env=env)
+    assert local_branch_exists(repo, "work", env=env)
+    assert branch_can_delete(repo, "work", env=env)
+    branch_delete(repo, "work", env=env)
