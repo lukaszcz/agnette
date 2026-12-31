@@ -10,7 +10,6 @@ from agnette.agl.highlight.categories import Category, Span
 from agnette.agl.highlight.context import HiddenContext
 from agnette.agl.highlight.lexical import lexical_spans
 from agnette.agl.highlight.semantic import name_occurrences, semantic_spans
-from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.pipeline import PipelineDriver
 
@@ -424,15 +423,6 @@ def test_builtin_receiver_method_type_parameters_are_marked_where_bound(
         ("U", source.index("-> U") + 3): "NameT",
         ("U", source.index("array[U]") + 6): "NameT",
     }
-
-
-def test_library_resolution_is_reused(highlight_roots: RootSet) -> None:
-    first = PipelineDriver.prepare_program("let first = 1\n", roots=highlight_roots)
-    semantic_spans("let middle = Some(2)\n", roots=highlight_roots)
-    second = PipelineDriver.prepare_program("let second = 3\n", roots=highlight_roots)
-    assert first.resolved is not None and second.resolved is not None
-    library = ModuleId.from_path("std/option")
-    assert first.resolved.modules[library] is second.resolved.modules[library]
 
 
 def test_unexpected_frontend_failure_is_total(

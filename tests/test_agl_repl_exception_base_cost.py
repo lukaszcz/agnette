@@ -36,7 +36,7 @@ def test_a_deep_chain_of_bases_is_spelled() -> None:
 
 def test_a_scoped_base_without_an_alias_keeps_its_bare_name() -> None:
     session = repl_session()
-    eval_ok(session, "scope sc\n  exception E\n  exception F extends E\nend sc\ntype A = int")
+    eval_ok(session, "scope sc\n  exception E\n  exception F extends E\nend sc\n\ntype A = int")
 
     assert _extends_line(session.info_of("sc::F")) == "exception sc::F extends E"
 

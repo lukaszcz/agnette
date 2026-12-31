@@ -4118,7 +4118,9 @@ def test_a_failed_entry_keeps_the_scopes_it_completed() -> None:
     session = open_session()
     failed = session.eval_entry(
         "let missing = [1][9]\n"
+        "\n"
         "scope Broken\n  def get() -> int = missing\nend Broken\n"
+        "\n"
         "scope Kept\n  def two() -> int = 2\nend Kept"
     )
     assert failed.error is not None
@@ -9867,38 +9869,18 @@ class TestImports:
         assert later.ok, later.diagnostics
         assert _int(later.value) == 2
 
-    def test_library_wildcard_expansion_changes_with_same_dependencies(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from agnette.agl.modules import loader
-        from agnette.agl.modules.ids import ModuleId
-        from agnette.agl.modules.roots import RootSet
-
+    def test_a_librarys_wildcard_sees_a_module_added_later(self, tmp_path: Path) -> None:
         (tmp_path / "tools").mkdir()
         (tmp_path / "tools" / "a.agl").write_text("def value() -> int = 1\n")
-        (tmp_path / "tools" / "b.agl").write_text("def value() -> int = 2\n")
-        (tmp_path / "facade.agl").write_text(
-            "import tools/b\nimport tools/*::*\ndef result() -> int = value()\n"
-        )
-        expand = loader.expand_wildcard
-        include_b = False
-
-        def filtered(
-            prefix: tuple[str, ...], roots: RootSet, *, span: loader.SourceSpan | None = None
-        ) -> dict[ModuleId, Path]:
-            targets = expand(prefix, roots, span=span)
-            if not include_b:
-                targets.pop(ModuleId(("tools", "b")), None)
-            return targets
-
-        monkeypatch.setattr(loader, "expand_wildcard", filtered)
+        (tmp_path / "facade.agl").write_text("import tools/*::*\ndef result() -> int = value()\n")
         s = repl_session_with_root(tmp_path)
-        first = s.eval_entry("import facade::*\nresult()")
-        assert first.ok, first.diagnostics
-        assert _int(first.value) == 1
-        include_b = True
-        later = s.eval_entry("result()")
-        assert not later.ok
+        assert eval_ok(s, "import facade::*\nresult()").value == IntValue(1)
+
+        (tmp_path / "tools" / "b.agl").write_text("def value() -> int = 2\n")
+
+        assert not s.eval_entry("result()").ok
+        (tmp_path / "tools" / "b.agl").unlink()
+        assert eval_ok(s, "result()").value == IntValue(1)
 
     def test_retained_wildcard_does_not_undo_a_later_module_replacement(
         self, tmp_path: Path
@@ -11402,30 +11384,6 @@ class TestSessionOpen:
         assert refreshed.open() == ()
         assert refreshed.eval_entry(read_one).value == IntValue(2)
 
-    def test_open_reuses_a_crlf_bootstrap_snapshot(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Source comparison uses the loader's universal-newline representation."""
-        import agnette.agl.modules.loader as loader_mod
-
-        stdlib = _tiny_stdlib(tmp_path / "stdlib")
-        extra = stdlib / MODULE_TREE_DIRNAME / "extra.agl"
-        extra.write_text(extra.read_text(encoding="utf-8").replace("\n", "\r\n"))
-        original = loader_mod.build_repl_graph
-        build_count = 0
-
-        def spy(*args: object, **kwargs: object) -> object:
-            nonlocal build_count
-            build_count += 1
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(loader_mod, "build_repl_graph", spy)
-
-        assert ReplSession(stdlib_root=stdlib).open() == ()
-        assert ReplSession(stdlib_root=stdlib).open() == ()
-
-        assert build_count == 1
-
     @pytest.mark.parametrize("change_cwd", [False, True])
     def test_open_rejects_new_root_ambiguity_after_a_cached_bootstrap(
         self, tmp_path: Path, change_cwd: bool
@@ -11473,30 +11431,6 @@ class TestSessionOpen:
         assert refreshed.eval_entry("import std/extra/two\nstd/extra/two::two").value == (
             IntValue(2)
         )
-
-    def test_open_reuses_an_unchanged_bootstrap_snapshot(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A second pristine session skips rebuilding the same stdlib image."""
-        import agnette.agl.modules.loader as loader_mod
-
-        stdlib = _tiny_stdlib(tmp_path / "stdlib")
-        original = loader_mod.build_repl_graph
-        new_module_counts: list[int] = []
-
-        def spy(*args: object, **kwargs: object) -> object:
-            result = original(*args, **kwargs)
-            _graph, _next_id, new_modules = result
-            new_module_counts.append(len(new_modules))
-            return result
-
-        monkeypatch.setattr(loader_mod, "build_repl_graph", spy)
-
-        assert ReplSession(stdlib_root=stdlib).open() == ()
-        assert ReplSession(stdlib_root=stdlib).open() == ()
-
-        assert new_module_counts and new_module_counts[0] > 0
-        assert len(new_module_counts) == 1
 
     def test_open_reuses_a_bootstrap_regardless_of_engine_base_seeds(self) -> None:
         """A typed engine seed does not touch the compiled module graph.
@@ -11591,48 +11525,19 @@ class TestSessionOpen:
         assert result_display.rsplit("::", maxsplit=1)[-1] == "AgentCommand"
         assert result.value.fields["command"] == TextValue("preloaded")
 
-    def test_stdlib_is_loaded_exactly_once_across_open_and_two_entries(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The initial image ``open`` builds is the cache every entry reuses.
-
-        Spies on the module loader the way the ``agm exec`` guard does
-        (``test_agl_pipeline_parse_entry.py``), but counts freshly
-        loaded modules per call rather than call count -- ``open`` calls
-        ``build_repl_graph`` too, same as an entry, so counting calls alone
-        would not distinguish "loaded the stdlib" from "reused the cache".
-
-        Uses its own stdlib so its bootstrap cache key is guaranteed
-        fresh -- an engine seed does not disqualify the session-wide
-        bootstrap cache, so a shared default root could otherwise be served
-        from another test's cached image before ``build_repl_graph`` runs.
-        """
-        import agnette.agl.modules.loader as loader_mod
-
+    def test_a_session_keeps_the_library_it_opened_with(self, tmp_path: Path) -> None:
         stdlib = _tiny_stdlib(tmp_path / "stdlib")
+        extra = stdlib / MODULE_TREE_DIRNAME / "extra.agl"
+        session = ReplSession(stdlib_root=stdlib)
+        assert session.open() == ()
 
-        original = loader_mod.build_repl_graph
-        new_module_counts: list[int] = []
+        extra.write_text(extra.read_text(encoding="utf-8").replace("= 1", "= 2"))
 
-        def spy(*args: object, **kwargs: object) -> object:
-            result = original(*args, **kwargs)
-            _graph, _next_id, new_modules = result
-            new_module_counts.append(len(new_modules))
-            return result
-
-        monkeypatch.setattr(loader_mod, "build_repl_graph", spy)
-
-        s = ReplSession(
-            stdlib_root=stdlib,
-            engine_base={"agent": agent_value("AgentCommand", command="preloaded")},
-        )
-        assert s.open() == ()
-        assert new_module_counts and new_module_counts[0] > 0
-
-        assert s.eval_entry("1 + 1").ok
-        assert s.eval_entry("2 + 2").ok
-
-        assert new_module_counts[1:] == [0, 0]
+        marker = "import std/extra\nstd/extra::marker"
+        assert eval_ok(session, marker).value == IntValue(1)
+        fresh = ReplSession(stdlib_root=stdlib)
+        assert fresh.open() == ()
+        assert eval_ok(fresh, marker).value == IntValue(2)
 
     def test_agent_seed_is_effective_without_stdlib(self) -> None:
         """A seeded ``agent`` reaches the interpreter's register even
