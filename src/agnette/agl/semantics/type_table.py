@@ -3434,8 +3434,8 @@ class _Visit:
     """A declaration reference the culprit search reached.
 
     *identity* is what the search deduplicates on: the declaration for a reference its
-    parent's field names literally (revisiting a declaration's own recursion adds nothing,
-    however its arguments grow), else the reference itself. *ref* is the owner,
+    parent's field names literally at arguments that grow without end (revisiting such a
+    recursion adds nothing), else the reference itself. *ref* is the owner,
     schema-canonical and interned. *via* is the field of *parent*'s owner that carries it
     (``None`` for a seed or an exception's base or descendant).
     """
@@ -3568,8 +3568,13 @@ class _CulpritSearch:
         literal: bool = False,
     ) -> _Visit:
         interned = cast(_Nominal, self.pool.intern(ref))
+        growing = literal and any(
+            self.table.reaches_infinite(part.decl_id)
+            for part in iter_distinct_types(interned)
+            if isinstance(part, (RecordType, EnumType, ExceptionType))
+        )
         return _Visit(
-            interned.decl_id if literal else self.pool.identity(interned), interned, parent, via
+            interned.decl_id if growing else self.pool.identity(interned), interned, parent, via
         )
 
     def blame(self, visit: _Visit) -> TraitCulprit | None:

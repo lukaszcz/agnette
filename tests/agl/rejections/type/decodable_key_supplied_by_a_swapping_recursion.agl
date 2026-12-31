@@ -1,0 +1,6 @@
+record Links[A, B]
+  forward: Option[dict[A, B]]
+  back: Option[Links[B, A]]
+
+program def main(source: text) -> unit =
+  print(source as Links[int, array[int]])
