@@ -1,16 +1,14 @@
 # Configuration
 
-Project configuration lives in `linkcheck/config/`, outside the repository: it applies to
-every workspace and never shows up in a diff. `agm init` made the directory a git repository
-of its own, and AgM commits the changes it makes there. Commit your own edits as in any
-repository.
+Project configuration lives in `linkcheck/config/`, outside the repository: it applies to every workspace. `agm init` made the directory a git repository
+of its own, and AgM commits the changes it makes there.
 
 ```text
 config/
 ├── config.toml    settings: this chapter and the following ones
 ├── setup.sh       runs once in each new workspace
 ├── env.sh         environment variables that need shell logic
-└── .env           environment variables in dotenv syntax (you create it)
+└── .env           environment variables in dotenv syntax
 ```
 
 ## Set up new workspaces

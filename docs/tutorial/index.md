@@ -27,8 +27,7 @@ You need:
 - **Agnette.** `just install` in a checkout of the
   [repository](https://github.com/lukaszcz/agm) installs `agm`, the AgL standard library, and
   the `devel` package used in the last chapter.
-- **`git`, `tmux`, and [`uv`](https://docs.astral.sh/uv/)**, which manages the example's Python
-  environment.
+- **`git`, `tmux`, and [`uv`](https://docs.astral.sh/uv/)**.
 - **An agent CLI** you are signed in to: Claude Code (`claude`), Codex (`codex`), or Pi (`pi`).
   The examples use Claude Code; [Configuration](configuration.md#choose-the-agents) shows how
   to select another.
@@ -41,7 +40,8 @@ Check the installation:
 agm --version
 ```
 
-The tutorial assumes you know the shell, git, and how to work with a coding agent; it explains
-AgL from scratch. The agent output shown is indicative only.
+**Note**: For using AgM, it pays to have a reasonable terminal (we recommend [Ghostty](https://ghostty.org) or [Kitty](https://sw.kovidgoyal.net/kitty/)), [configure tmux](https://github.com/lukaszcz/config/blob/main/tmux/.tmux.conf), and install some CLI/TUI tooling, like editors and diff viewers, to avoid switching away from the terminal too often. This [example config](https://github.com/lukaszcz/config) installs [micro](https://micro-editor.github.io), [mcat](https://github.com/Skardyy/mcat), [bat](https://github.com/sharkdp/bat), [yazi](https://yazi-rs.github.io), [fd](https://github.com/sharkdp/fd), [ripgrep](https://github.com/burntsushi/ripgrep), [fzf](https://junegunn.github.io/fzf/), and custom forks of [DiffNav](https://github.com/lukaszcz/diffnav-extra) and [JLess](https://github.com/lukaszcz/jless-extra).
+
+The tutorial assumes you know the shell, git, and basic programming; it explains AgL from scratch. The agent output shown is indicative only.
 
 Start: [Projects and workspaces](projects.md).
