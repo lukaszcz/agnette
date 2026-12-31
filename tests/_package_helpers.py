@@ -87,13 +87,15 @@ def write_installed_package(
     *,
     source: str = "program def main(level: text) -> unit = ()\n",
     commands: Mapping[str, str] | None = None,
+    doc: str | None = None,
     module_path: str = "main",
     version: str = "1.0.0",
 ) -> Path:
     """Install and activate a one-module package named *name* at *version* under *home*.
 
-    *commands* registers manifest command paths against program references, so
-    a test can exercise a package that owns CLI commands.  *module_path* is the
+    *commands* registers manifest command paths, each documented by *doc*, against
+    program references, so a test can exercise a package that owns CLI commands.
+    *module_path* is the
     module's ``/``-separated path below the package name, so a test can install
     a module nested inside the module tree.
 
@@ -104,8 +106,10 @@ def write_installed_package(
     package_root = home / ".agm" / "packages" / name / version
     module = package_root.joinpath(MODULE_TREE_DIRNAME, *module_path.split("/")).with_suffix(".agl")
     module.parent.mkdir(parents=True)
+    documentation = "" if doc is None else f', doc = "{doc}"'
     registrations = "".join(
-        f'"{path}" = {{ program = "{program}" }}\n' for path, program in (commands or {}).items()
+        f'"{path}" = {{ program = "{program}"{documentation} }}\n'
+        for path, program in (commands or {}).items()
     )
     command_table = f"\n[commands]\n{registrations}" if registrations else ""
     (package_root / "package.toml").write_text(

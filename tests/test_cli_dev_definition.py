@@ -19,7 +19,9 @@ _MAIN = "import lib::*\n\nprogram def main() -> unit =\n  print(double(21))\n"
 
 
 def invoke(argv: list[str], stdin: str | None = None) -> Result:
-    return CliRunner().invoke(_AGM_COMMAND, argv, input=stdin, prog_name="agm")
+    return CliRunner().invoke(
+        _AGM_COMMAND, argv, input=stdin, prog_name="agm", catch_exceptions=False
+    )
 
 
 @pytest.fixture()

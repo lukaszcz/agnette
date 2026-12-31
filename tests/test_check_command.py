@@ -621,51 +621,24 @@ class TestCheckCommand:
         assert captured.out == ""
         assert captured.err == ""
 
-    def test_invalid_module_root_configuration_reports_error_and_continues(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    def test_a_file_of_an_unreadable_package_is_an_error_and_the_next_is_still_checked(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        # Inject the failure at the lower-level ``effective_exec_roots`` (in
-        # ``agnette.agm.cli_support.exec_roots``) so ``check.py``'s own call to the
-        # ``_or_none`` wrapper exercises the real error-reporting path,
-        # instead of the test reimplementing it.
-        from agnette.agm.cli_support import exec_roots as exec_roots_module
-        from agnette.config.module_roots import StdlibResolutionError
-
-        bad = tmp_path / "bad.agl"
-        clean = tmp_path / "clean.agl"
+        broken = tmp_path / "broken"
+        (broken / "src").mkdir(parents=True)
+        (broken / "package.toml").write_text("[package\n")
+        bad = broken / "src" / "bad.agl"
         bad.write_text("def value() -> int = 1\n")
-        clean.write_text("def other() -> int = 2\n")
-
-        original = exec_roots_module.effective_exec_roots
-
-        def flaky(
-            *,
-            entry_path: Path | None,
-            module_paths: list[str],
-            cwd: Path,
-            home: Path,
-            proj_dir: Path | None,
-        ) -> exec_roots_module.ExecRoots:
-            if entry_path == bad:
-                raise StdlibResolutionError("corrupt active std package")
-            return original(
-                entry_path=entry_path,
-                module_paths=module_paths,
-                cwd=cwd,
-                home=home,
-                proj_dir=proj_dir,
-            )
-
-        monkeypatch.setattr(exec_roots_module, "effective_exec_roots", flaky)
+        wrong = tmp_path / "wrong.agl"
+        wrong.write_text("def other() -> int = missing-name\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            check_command.run(CheckArgs(files=[str(bad), str(clean)]))
-        assert exc_info.value.code == 1
+            check_command.run(CheckArgs(files=[str(bad), str(wrong)]))
 
-        captured = capsys.readouterr()
-        assert captured.err
-        # The second, clean file was still checked and produced no diagnostics.
-        assert "clean.agl" not in captured.err
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert "package.toml" in err
+        assert "missing-name" in err
 
 
 def test_check_searches_the_development_std_checkout_holding_the_entry(

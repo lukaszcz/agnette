@@ -5,10 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
-from typer.main import get_command
 
-from agnette.agm.cli import app
+from tests._agm_helpers import invoke_agm
 from tests._git_helpers import (
     add_linked_worktree,
     clone_local_remote,
@@ -47,7 +45,7 @@ def test_sync_updates_tracking_refs_and_only_pull_merges_checkouts(
             remote_heads.append(git_output(source, ["rev-parse", "HEAD"], env))
 
     monkeypatch.chdir(project)
-    result = CliRunner().invoke(get_command(app), ["sync", command], catch_exceptions=False)
+    result = invoke_agm("sync", command)
 
     assert result.exit_code == 0
     for index, checkout in enumerate(checkouts):
@@ -65,7 +63,7 @@ def test_sync_rejects_non_git_main_repo(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PROJ_DIR", str(tmp_path))
 
-    result = CliRunner().invoke(get_command(app), ["sync", command], catch_exceptions=False)
+    result = invoke_agm("sync", command)
 
     assert result.exit_code != 0
     assert not (tmp_path / "repo" / ".git").exists()
@@ -90,7 +88,7 @@ def test_pull_skips_a_checkout_without_an_upstream_and_merges_the_rest(
     head = git_output(skipped, ["rev-parse", "HEAD"], env)
     monkeypatch.chdir(tmp_path / "project")
 
-    result = CliRunner().invoke(get_command(app), ["sync", "pull"], catch_exceptions=False)
+    result = invoke_agm("sync", "pull")
 
     assert result.exit_code == 0
     assert any(

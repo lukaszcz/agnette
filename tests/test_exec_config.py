@@ -16,15 +16,16 @@ from agnette.agm.cli_support.engine_seeds import (
     trace_decision,
 )
 from agnette.agm.commands import exec_program as exec_engine
-from agnette.config.context import ConfigContext
 from agnette.config.general import (
     ConfigKeyError,
     exec_options_from_merged,
     load_general_config,
 )
 from agnette.core.log import TraceDecision
+from agnette.core.path import display_path
+from tests._agm_helpers import invoke_agm
 from tests._engine_settings import resolve_every_setting
-from tests._exec_helpers import use_home
+from tests._exec_helpers import use_home, write_home_config
 from tests._package_helpers import exec_args, write_installed_package
 
 
@@ -155,6 +156,32 @@ class TestExecConfigOptions:
         assert captured.out == ""
 
     @pytest.mark.parametrize(
+        ("configured", "option", "exit_code"),
+        [(8, None, 2), (64, None, 0), (8, "64", 0), (64, "8", 2)],
+    )
+    def test_the_call_depth_option_overrides_the_configured_limit(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        configured: int,
+        option: str | None,
+        exit_code: int,
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, f"[exec]\nmax-call-depth = {configured}\n")
+        program = tmp_path / "prog.agl"
+        program.write_text(
+            "def countdown(n: int) -> int = if n <= 0 => 0 else => countdown(n - 1)\n\n"
+            "program def main() -> unit = print(countdown(20))\n",
+            encoding="utf-8",
+        )
+        options = [] if option is None else ["--max-call-depth", option]
+
+        result = invoke_agm("exec", *options, "--no-trace", str(program))
+
+        assert result.exit_code == exit_code, result.output
+        assert ("RecursionError" in result.stderr) is (exit_code == 2)
+
+    @pytest.mark.parametrize(
         ("toml", "key"),
         [
             ('[exec]\nmax-call-depth = "deep"\n', "exec.max-call-depth"),
@@ -184,11 +211,7 @@ class TestExecConfigOptions:
         defining.write_text(toml)
         program = tmp_path / "prog.agl"
         program.write_text('program def main() -> unit =\n  print("ran")\n')
-        monkeypatch.setattr(
-            exec_engine,
-            "current_config_context",
-            lambda: ConfigContext(home=home, proj_dir=None, cwd=cwd),
-        )
+        use_home(monkeypatch, home, cwd)
 
         with pytest.raises(SystemExit) as raised:
             exec_engine.run(ExecArgs(file=str(program), argument_tokens=["--no-trace"]))
@@ -197,7 +220,7 @@ class TestExecConfigOptions:
         assert raised.value.code == 1
         assert err.count("\n") == 1
         assert key in err
-        assert str(defining) in err
+        assert f" {display_path(defining)}: " in err
         assert str(home) not in err
 
 

@@ -5,15 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
-from typer.main import get_command
 
-from agnette.agm.cli import app
+from tests._agm_helpers import invoke_agm
 from tests._git_helpers import add_linked_worktree, commit_file, git_output, git_run, init_repo
-
-
-def _worktree(*argv: str) -> Result:
-    return CliRunner().invoke(get_command(app), ["worktree", *argv], prog_name="agm")
 
 
 @pytest.fixture
@@ -39,7 +33,7 @@ def test_new_commits_the_workspace_config_of_a_worktree_outside_the_project(
     commit_file(config, env, name="config.toml", content='[deps]\nmylib = "main"\n')
     monkeypatch.chdir(project)
 
-    result = _worktree("new", "-d", str(tmp_path / "elsewhere"), "topic")
+    result = invoke_agm("worktree", "new", "-d", str(tmp_path / "elsewhere"), "topic")
 
     assert result.exit_code == 0
     assert (tmp_path / "elsewhere" / "topic" / "README.md").is_file()
@@ -53,7 +47,7 @@ def test_new_run_in_a_worktree_keeps_the_existing_worktree_of_its_branch(
     worktree = project / "worktrees" / "feature"
     monkeypatch.chdir(worktree)
 
-    result = _worktree("new", "feature")
+    result = invoke_agm("worktree", "new", "feature")
 
     assert result.exit_code == 0
     assert git_output(worktree, ["branch", "--show-current"], env) == "feature"
@@ -74,7 +68,7 @@ def test_remove_run_in_the_worktree_removes_it_and_its_branch(
     worktree = project / ("worktrees" if in_project else "checkouts") / "feature"
     monkeypatch.chdir(worktree)
 
-    result = _worktree("remove", "feature")
+    result = invoke_agm("worktree", "remove", "feature")
 
     assert result.exit_code == 0
     assert not worktree.exists()
@@ -86,7 +80,7 @@ def test_remove_run_in_a_worktree_rejects_the_main_workspace(
 ) -> None:
     monkeypatch.chdir(project / "worktrees" / "feature")
 
-    result = _worktree("remove", "main")
+    result = invoke_agm("worktree", "remove", "main")
 
     assert result.exit_code == 1
     assert "main workspace" in result.stderr
@@ -101,9 +95,9 @@ def test_only_a_forced_remove_overrides_a_lock(
     git_run(project / "repo", ["worktree", "lock", str(worktree)], env)
     monkeypatch.chdir(project)
 
-    assert _worktree("remove", "feature").exit_code != 0
+    assert invoke_agm("worktree", "remove", "feature").exit_code != 0
     assert (worktree / "README.md").is_file()
 
-    assert _worktree("remove", "-f", "feature").exit_code == 0
+    assert invoke_agm("worktree", "remove", "-f", "feature").exit_code == 0
     assert not worktree.exists()
     assert _branches(project, env) == ["main"]

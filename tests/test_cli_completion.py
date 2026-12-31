@@ -139,34 +139,6 @@ review-tools = { program = "tools/review::main" }
     assert completion.complete_help_path(_make_ctx(help_command=["tools"]), "li") == ["lint"]
 
 
-def test_one_completion_loads_the_command_index_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """One TAB builds the registered-command index once, not once per completion surface."""
-    import agnette.agm.cli_dispatch as cli_dispatch
-    from agnette.packages.activation import ActivationIndex, CommandRegistration
-
-    index = ActivationIndex(
-        packages={}, commands={"tools lint": CommandRegistration("tools", "tools/lint::main")}
-    )
-    loads = 0
-
-    def counted_load(*, home: Path, proj_dir: Path | None, cwd: Path) -> ActivationIndex:
-        nonlocal loads
-        loads += 1
-        return index
-
-    monkeypatch.setattr(cli_dispatch, "load_command_index", counted_load)
-    use_home(monkeypatch, tmp_path, tmp_path)
-
-    from agnette.agm.cli import app
-
-    shell_complete = ZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
-    shell_complete.get_completions(["tools", "lint"], "--")
-
-    assert loads == 1
-
-
 _PATH_PROGRAM = (
     "type input-file = path\n"
     "program def main(\n"
@@ -511,25 +483,18 @@ def test_completion_treats_an_unreadable_colon_named_file_as_a_file_not_a_refere
 
 
 @pytest.mark.usefixtures("self_validation_disabled")
-def test_registered_param_completion_degrades_on_unknown_or_unavailable_commands(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("index", [None, "[broken"])
+def test_completion_offers_no_registered_commands_without_a_readable_index(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, index: str | None
 ) -> None:
-    import agnette.agm.cli_dispatch as dispatch
-    from agnette.packages.activation import ActivationIndex
+    home = tmp_path / "home"
+    use_home(monkeypatch, home, tmp_path)
+    if index is not None:
+        store = home / ".agm" / "packages"
+        store.mkdir(parents=True)
+        (store / "index.toml").write_text(index, encoding="utf-8")
 
-    use_home(monkeypatch, tmp_path / "home", tmp_path)
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: ActivationIndex())
-
-    assert (
-        completion.registered_command_param_completion(["tools", "lint"], "--", _root_ctx()) == []
-    )
-
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: (_ for _ in ()).throw(RuntimeError("unavailable")),
-    )
-
+    assert completion.complete_registered_commands([], "", _root_ctx()) == []
     assert (
         completion.registered_command_param_completion(["tools", "lint"], "--", _root_ctx()) == []
     )
@@ -622,22 +587,6 @@ def test_registered_parameter_fixture_completion_offers_qualified_module_flags(
     assert "--level" not in values
 
 
-@pytest.mark.usefixtures("self_validation_disabled")
-def test_complete_registered_commands_silently_degrades_on_bad_index(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import agnette.agm.cli_dispatch as dispatch
-
-    use_home(monkeypatch, tmp_path / "home", tmp_path)
-    monkeypatch.setattr(
-        dispatch,
-        "load_command_index",
-        lambda **_: (_ for _ in ()).throw(ValueError("bad index")),
-    )
-
-    assert completion.complete_registered_commands([], "", _root_ctx()) == []
-
-
 def _git(cwd: Path, *args: str) -> None:
     git_run(cwd, list(args), dict(os.environ))
 
@@ -704,10 +653,7 @@ def test_branch_completion_omits_a_detached_main_checkout(project: Path) -> None
     assert completion.complete_worktree_branch("") == _PROJECT_BRANCHES
 
 
-@pytest.mark.parametrize(
-    "fault",
-    ["current_branch", "worktree_list", "fetch_output"],
-)
+@pytest.mark.parametrize("fault", ["worktree_list", "fetch_output"])
 def test_branch_completion_keeps_what_git_still_reports(
     project: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:

@@ -774,6 +774,7 @@ class TestRunDryRun:
 
         out = capsys.readouterr().out
         assert _dry_run_command(out) == ["mycommand", "arg"]
+        assert f"dry-run:   cwd: {Path.cwd()}" in out.splitlines()
         assert "dry-run:   memory limit: disabled" in out.splitlines()
         assert "dry-run:   swap limit: disabled" in out.splitlines()
 

@@ -518,6 +518,26 @@ class TestSmartOpenSession:
         assert [path.name for path in settings.parent.iterdir()] == ["default.json"]
         assert (project / "worktrees" / "sandbox").is_dir()
 
+    def test_a_new_workspace_gets_its_own_config_wherever_it_is_opened_from(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+    ) -> None:
+        project = _make_git_project(tmp_path, env)
+        current = add_linked_worktree(
+            project / "repo", project / "worktrees" / "current", env, branch="current"
+        )
+        for branch in ("current", "new"):
+            config = project / "config" / "worktrees" / branch
+            config.mkdir(parents=True)
+            (config / f".{branch}-tool").write_text(branch)
+        (project / "config" / ".shared-tool").write_text("shared")
+        use_fake_tmux(tmp_path, monkeypatch)
+        monkeypatch.chdir(current)
+
+        assert invoke_agm("open", "--detach", "new").exit_code == 0
+
+        copied = {path.name for path in (project / "worktrees" / "new").glob(".*-tool")}
+        assert copied == {".shared-tool", ".new-tool"}
+
 
 # ===========================================================================
 # run (entry point)

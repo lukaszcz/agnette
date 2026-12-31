@@ -145,6 +145,20 @@ def test_attached_value_starting_with_dash_is_completed(
 
 
 @pytest.mark.parametrize("name", SHELLS)
+def test_a_program_value_spelled_like_an_exec_option_is_completed_after_a_separator(
+    name: str, tmp_path: Path, work: Path, env: dict[str, str]
+) -> None:
+    (work / "p.agl").write_text(
+        'record Branch\ninstance Complete[Branch]\n  def completions(prefix) = ["--warning"]\n'
+        "program def main(@arg-named branch: Branch) -> unit = ()\n",
+        encoding="utf-8",
+    )
+    with CompletionShell(name, tmp_path, work, env) as shell:
+        line = shell.tab("agm exec -- p.agl --branch --war")
+        assert shell.words(line) == ["agm", "exec", "--", "p.agl", "--branch", "--warning"], line
+
+
+@pytest.mark.parametrize("name", SHELLS)
 @pytest.mark.parametrize(
     "body",
     [

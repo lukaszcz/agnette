@@ -1998,6 +1998,8 @@ class TestModuleParameterOptions:
         monkeypatch.setenv("RIGHT_LEVEL", "false")
 
         assert raw_values(command.parse([]).params) == {left.key: True, right.key: False}
+        # Their qualified flags are listed; the ambiguous one is not.
+        assert "--level" not in command.render_help("agm exec tool.agl")
 
     def test_all_hidden_module_params_omit_their_help_section(self) -> None:
         program = self._program()

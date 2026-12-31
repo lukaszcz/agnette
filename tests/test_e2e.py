@@ -1588,6 +1588,30 @@ class TestMkWt:
         assert "Setup complete" in result.stdout
         assert "true" not in result.stdout
 
+    def test_a_failed_setup_stops_there_and_can_be_repeated(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        bare = make_bare_repo(tmp_path / "origin.git", env)
+        project = _make_project(tmp_path, bare, env)
+        setup = project / "config" / "setup.sh"
+        setup.write_text("echo project >> ran\ntest -e fixed || exit 3\n")
+        setup.chmod(0o755)
+        workspace = project / "repo"
+        own = workspace / ".setup.sh"
+        own.write_text("echo own >> ran\n")
+        own.chmod(0o755)
+
+        failed = run_agm(["workspace", "setup"], env=env, cwd=workspace, check=False)
+
+        assert failed.returncode != 0
+        assert "complete" not in failed.stdout
+        assert (workspace / "ran").read_text() == "project\n"
+
+        (workspace / "fixed").touch()
+        run_agm(["workspace", "setup"], env=env, cwd=workspace)
+
+        assert (workspace / "ran").read_text() == "project\nproject\nown\n"
+
     def test_setup_runs_dot_setup_sh(self, tmp_path: Path, env: dict[str, str]) -> None:
         """A .setup.sh copied into the worktree should be executed."""
         bare = make_bare_repo(tmp_path / "origin.git", env)
@@ -8084,6 +8108,73 @@ class TestWorkflows:
             env=env,
         ).stdout.strip()
         assert head == "branch-keep"
+
+    def test_a_feature_is_developed_merged_and_closed(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """init → open → traced exec → commit → close is refused until merged → close."""
+        bare = make_bare_repo(tmp_path / "origin.git", env)
+        install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+        run_agm(["init", "proj", str(bare)], env=env, cwd=tmp_path)
+        project = tmp_path / "proj"
+        run_agm(["open", "-d", "feat/work"], env=env, cwd=project)
+        workspace = project / "worktrees" / "feat/work"
+
+        # What AgM itself writes into a workspace is no change of the user's.
+        run_agm(["exec", "--trace", "-c", "print 1"], env=env, cwd=workspace)
+        assert list((workspace / ".agent-files" / "logs").glob("exec-*.jsonl"))
+        assert _git("status", "--porcelain", cwd=workspace, env=env).stdout == ""
+
+        (workspace / "feature.txt").write_text("done\n", encoding="utf-8")
+        dirty = run_agm(["close", "feat/work"], env=env, cwd=project, check=False)
+        _git("add", ".", cwd=workspace, env=env)
+        _git("commit", "-m", "add feature", cwd=workspace, env=env)
+        unmerged = run_agm(["close", "feat/work"], env=env, cwd=project, check=False)
+        assert 0 not in (dirty.returncode, unmerged.returncode)
+        assert (workspace / "feature.txt").read_text() == "done\n"
+
+        _git("merge", "feat/work", cwd=project / "repo", env=env)
+        run_agm(["close", "feat/work"], env=env, cwd=project)
+
+        assert not workspace.exists()
+        assert (project / "repo" / "feature.txt").read_text() == "done\n"
+        assert _git("branch", "--list", "feat/*", cwd=project / "repo", env=env).stdout == ""
+        assert _git("status", "--porcelain", cwd=project / "config", env=env).stdout == ""
+
+    def test_each_workspace_uses_its_own_dependency_checkout(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """dep new → open → dep switch affects one workspace, until the checkout is removed."""
+        main_bare = make_bare_repo(tmp_path / "origin.git", env)
+        dep_bare = make_bare_repo(tmp_path / "my-lib.git", env)
+        dep_clone = make_working_repo(tmp_path / "dep-clone", dep_bare, env)
+        _push_branch(dep_clone, dep_bare, "v2", "v2.txt", env)
+        install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+        run_agm(["init", "proj", str(main_bare)], env=env, cwd=tmp_path)
+        project = tmp_path / "proj"
+        repo, workspace = project / "repo", project / "worktrees" / "feat"
+
+        def used_checkout(directory: Path) -> str:
+            variable = run_agm(
+                ["run", "--no-sandbox", "sh", "-c", 'eval "$(agm config env)"; echo "$MY_LIB_DIR"'],
+                env=env,
+                cwd=directory,
+            ).stdout
+            return Path(variable.strip()).relative_to(project / "deps").as_posix()
+
+        run_agm(["dep", "new", str(dep_bare)], env=env, cwd=project)
+        run_agm(["open", "-d", "feat"], env=env, cwd=project)
+        assert [used_checkout(repo), used_checkout(workspace)] == ["my-lib/main"] * 2
+
+        absent = run_agm(["dep", "switch", "my-lib", "v3"], env=env, cwd=workspace, check=False)
+        assert absent.returncode != 0
+        assert used_checkout(workspace) == "my-lib/main"
+
+        run_agm(["dep", "switch", "my-lib", "v2"], env=env, cwd=workspace)
+        assert [used_checkout(repo), used_checkout(workspace)] == ["my-lib/main", "my-lib/v2"]
+
+        run_agm(["dep", "rm", "my-lib/v2"], env=env, cwd=project)
+        assert [used_checkout(repo), used_checkout(workspace)] == ["my-lib/main"] * 2
 
 
 class TestAgentWorkflows:

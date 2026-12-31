@@ -15,7 +15,6 @@ from typer.main import get_command
 import agnette.agm.cli as cli
 import agnette.agm.cli_dispatch as dispatch
 from agnette.agm.cli_support.args import ExecArgs
-from agnette.config.context import ConfigContext
 from agnette.packages.activation import (
     ActivationIndex,
     ActivePackage,
@@ -25,7 +24,7 @@ from agnette.packages.activation import (
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
-from tests._exec_helpers import ORIGIN_TAG
+from tests._exec_helpers import ORIGIN_TAG, put_replying_agent_on_path
 from tests._help_helpers import assert_lists_engine_settings
 from tests._package_helpers import install_directory, write_installed_package
 from tests.conftest import FakeAgentTransport
@@ -154,31 +153,44 @@ def test_command_index_loader_uses_project_selected_package_commands(tmp_path: P
     assert index.commands == {"new": CommandRegistration("tools", "tools/main::main")}
 
 
-def test_registered_command_dispatches_trailing_arguments(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def install_lint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str, *, doc: str | None = None
 ) -> None:
-    import agnette.agm.commands.exec_program as exec_program
+    """Install, in a home of its own, a package registering ``tools lint`` for *source*'s ``main``.
 
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    index = ActivationIndex(
-        packages={"tools": ActivePackage(semver.Version.parse("1.0.0"))},
-        commands={"tools lint": CommandRegistration("tools", "tools/lint::main")},
+    *doc* is the registration's own description.
+    """
+    home = tmp_path / "home"
+    commands = {"tools lint": "tools/main::main"}
+    write_installed_package(home, "tools", source=source, commands=commands, doc=doc)
+    monkeypatch.setenv("HOME", str(home))
+
+
+@pytest.mark.parametrize(
+    ("argv", "printed"),
+    [
+        (["--level", "strict"], ["strict", False]),
+        # No spelling but the listed run options is the command's own.
+        (["--level=--dry-run"], ["--dry-run", False]),
+        (["--level", "strict", "--dry-run"], ["strict", True]),
+    ],
+)
+def test_registered_command_gives_the_program_its_trailing_arguments(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str], printed: list[object]
+) -> None:
+    install_lint(
+        monkeypatch,
+        tmp_path,
+        "program def main(@arg-named level: text, @arg-named dry-run: bool = false) -> unit =\n"
+        "  print level\n"
+        "  print dry-run\n",
     )
-    monkeypatch.setattr(dispatch, "current_config_context", lambda: context)
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
-    calls: list[tuple[str, list[str], str, str]] = []
-    monkeypatch.setattr(
-        exec_program,
-        "run_registered",
-        lambda program, *, package, command_path, args, **_kwargs: calls.append(
-            (program, args.argument_tokens, package, command_path)
-        ),
-    )
 
-    result = invoke(CliRunner(), ["tools", "lint", "--level", "strict"])
+    result = invoke(CliRunner(), ["tools", "lint", *argv])
 
-    assert result.exit_code == 0
-    assert calls == [("tools/lint::main", ["--level", "strict"], "tools", "tools lint")]
+    assert result.exit_code == 0, result.output
+    level, dry_run = printed
+    assert result.stdout == f"{level}\n{str(dry_run).lower()}\n"
 
 
 def test_registered_command_reports_agent_cancellation_without_traceback(
@@ -209,13 +221,11 @@ def test_a_stored_manifest_field_this_build_does_not_know_still_dispatches(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """One unreadable field in one installed package must not disable the CLI."""
-    import agnette.agm.commands.exec_program as exec_program
-
     home = tmp_path / "home"
     write_installed_package(
         home,
         "tools",
-        source="program def main() -> unit = ()\n",
+        source='program def main() -> unit = print "ran"\n',
         commands={"tools run": "tools/main::main"},
     )
     manifest = home / ".agm" / "packages" / "tools" / "1.0.0" / "package.toml"
@@ -225,194 +235,50 @@ def test_a_stored_manifest_field_this_build_does_not_know_still_dispatches(
         encoding="utf-8",
     )
     monkeypatch.setenv("HOME", str(home))
-    calls: list[str] = []
-    monkeypatch.setattr(
-        exec_program,
-        "run_registered",
-        lambda program, **_kwargs: calls.append(program),
-    )
 
     result = invoke(CliRunner(), ["tools", "run"])
 
     assert result.exit_code == 0
-    assert calls == ["tools/main::main"]
+    assert result.stdout == "ran\n"
 
 
-def test_plain_registered_command_does_not_discover_during_outer_parsing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(("options", "exit_code"), [([], 0), (["--max-call-depth", "8"], 2)])
+def test_registered_command_applies_the_call_depth_option(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], exit_code: int
 ) -> None:
-    import agnette.agm.commands.exec_program as exec_program
-
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    index = ActivationIndex(
-        packages={"tools": ActivePackage(semver.Version.parse("1.0.0"))},
-        commands={"tools lint": CommandRegistration("tools", "tools/lint::main")},
-    )
-    monkeypatch.setattr(dispatch, "current_config_context", lambda: context)
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
-    monkeypatch.setattr(
-        exec_program,
-        "registered_program_declaration",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("unexpected discovery")),
-    )
-    calls: list[list[str]] = []
-    monkeypatch.setattr(
-        exec_program,
-        "run_registered",
-        lambda _program, *, args, **_kwargs: calls.append(args.argument_tokens),
+    install_lint(
+        monkeypatch,
+        tmp_path,
+        "def countdown(n: int) -> int = if n <= 0 => 0 else => countdown(n - 1)\n\n"
+        "program def main() -> unit = print(countdown(20))\n",
     )
 
-    result = invoke(CliRunner(), ["tools", "lint", "input"])
+    result = invoke(CliRunner(), ["tools", "lint", *options])
 
-    assert result.exit_code == 0
-    assert calls == [["input"]]
+    assert result.exit_code == exit_code
+    assert ("RecursionError" in result.stderr) is (exit_code == 2)
 
 
-def test_registered_command_passes_dry_run_spelling_to_program(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("options", "echoed"),
+    [([], True), (["--no-echo"], False), (["--echo"], True), (["--no-echo", "--echo"], True)],
+)
+def test_registered_command_echo_option_overrides_the_configured_echo(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], echoed: bool
 ) -> None:
-    """A ``--dry-run``-looking token is forwarded as an ordinary program argument.
-
-    Registered commands reserve no ``--dry-run`` flag of their own, so this
-    spelling is never intercepted, whether as an option value or a bare token.
-    """
-    import agnette.agm.commands.exec_program as exec_program
-
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    index = ActivationIndex(
-        commands={"tools lint": CommandRegistration("tools", "tools/lint::main")}
+    agent = put_replying_agent_on_path(tmp_path, monkeypatch, "streamed-reply")
+    install_lint(
+        monkeypatch,
+        tmp_path,
+        "program def main() -> unit =\n"
+        f'  let _ = {agent}.ask("hi", sandbox = AgentSandbox::Disabled)\n',
     )
-    monkeypatch.setattr(dispatch, "current_config_context", lambda: context)
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
-    calls: list[list[str]] = []
-    monkeypatch.setattr(
-        exec_program,
-        "run_registered",
-        lambda _program, *, args, **_kwargs: calls.append(args.argument_tokens),
-    )
+    (tmp_path / "home" / ".agm" / "config.toml").write_text("[exec]\necho = true\n")
 
-    value_result = invoke(CliRunner(), ["tools", "lint", "--level=--dry-run"])
-    flag_result = invoke(CliRunner(), ["tools", "lint", "--level", "strict", "--dry-run"])
-
-    assert value_result.exit_code == 0
-    assert flag_result.exit_code == 0
-    assert calls == [
-        ["--level=--dry-run"],
-        ["--level", "strict", "--dry-run"],
-    ]
-
-
-def test_registered_command_preserves_a_host_looking_program_option_value(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import agnette.agm.commands.exec_program as exec_program
-
-    home = tmp_path / "home"
-    context = ConfigContext(home=home, proj_dir=None, cwd=tmp_path)
-    write_installed_package(
-        home,
-        "tools",
-        source="program def main(@arg-named message: text) -> unit = ()\n",
-        commands={"tools lint": "tools/lint::main"},
-        module_path="lint",
-    )
-    index = ActivationIndex(
-        commands={"tools lint": CommandRegistration("tools", "tools/lint::main")}
-    )
-    monkeypatch.setattr(dispatch, "current_config_context", lambda: context)
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
-    monkeypatch.setattr(exec_program, "current_config_context", lambda: context)
-    calls: list[tuple[list[str], object]] = []
-
-    def run_registered(
-        _program: str, *, args: ExecArgs, pipeline_cache: object, **_kwargs: object
-    ) -> None:
-        calls.append((args.argument_tokens, pipeline_cache))
-
-    monkeypatch.setattr(exec_program, "run_registered", run_registered)
-
-    result = invoke(CliRunner(), ["tools", "lint", "--message", "--no-echo"])
+    result = invoke(CliRunner(), ["tools", "lint", *options, "--no-trace"])
 
     assert result.exit_code == 0, result.output
-    assert calls[0][1] is not None, calls
-    assert calls[0][0] == ["--message", "--no-echo"]
-
-
-def _record_registered_exec_args(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> list[ExecArgs | None]:
-    """Register ``tools lint`` (``level: text``) and record the execution arguments it runs with."""
-    import agnette.agm.commands.exec_program as exec_program
-    from tests._agl_helpers import discover_program_declarations_from_source
-
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    index = ActivationIndex(
-        commands={"tools lint": CommandRegistration("tools", "tools/lint::main")}
-    )
-    monkeypatch.setattr(dispatch, "current_config_context", lambda: context)
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
-    (program,) = discover_program_declarations_from_source(
-        'program def main(level: text = "x") -> unit = ()'
-    )
-    monkeypatch.setattr(exec_program, "registered_program_declaration", lambda *_a, **_k: program)
-    calls: list[ExecArgs | None] = []
-
-    def run_registered(_program: str, *, args: ExecArgs, **_kwargs: object) -> None:
-        calls.append(args)
-
-    monkeypatch.setattr(exec_program, "run_registered", run_registered)
-    return calls
-
-
-def test_registered_command_forwards_exec_run_time_options(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The echo and call-depth options are lifted; engine-setting flags stay program tokens."""
-    calls = _record_registered_exec_args(monkeypatch, tmp_path)
-
-    full = invoke(
-        CliRunner(),
-        [
-            "tools",
-            "lint",
-            "--echo",
-            "--no-strict-json",
-            "--level",
-            "strict",
-            "--max-call-depth",
-            "9",
-            "--agent",
-            "claude",
-            "--timeout",
-            "30s",
-            "--trace-file",
-            "trace.jsonl",
-        ],
-    )
-    negated = invoke(CliRunner(), ["tools", "lint", "--no-echo", "--trace", "--no-timeout"])
-    plain = invoke(CliRunner(), ["tools", "lint", "--no-trace", "--level=--timeout"])
-
-    assert [result.exit_code for result in (full, negated, plain)] == [0, 0, 0]
-    assert calls == [
-        ExecArgs(
-            file="tools/lint::main",
-            argument_tokens=[
-                "--no-strict-json",
-                "--level",
-                "strict",
-                "--agent",
-                "claude",
-                "--timeout",
-                "30s",
-                "--trace-file",
-                "trace.jsonl",
-            ],
-            echo=True,
-            max_call_depth=9,
-        ),
-        ExecArgs(file="tools/lint::main", echo=False, argument_tokens=["--trace", "--no-timeout"]),
-        ExecArgs(file="tools/lint::main", argument_tokens=["--no-trace", "--level=--timeout"]),
-    ]
+    assert ("streamed-reply" in result.stderr) is echoed
 
 
 @pytest.mark.parametrize(
@@ -468,10 +334,11 @@ def test_registered_command_conflict_help_includes_module_parameters(
     [
         ("message", ["--message", "--no-echo"], "--no-echo\n"),
         ("tag", ["--tag", "-h"], "-h\n"),
+        ("tag", ["--tag", "plain"], "plain\n"),
     ],
-    ids=("run-option-spelling", "short-help-spelling"),
+    ids=("run-option-spelling", "short-help-spelling", "plain"),
 )
-def test_a_host_shaped_registered_value_reuses_static_pipeline_artifacts(
+def test_a_registered_run_discovers_its_program_once(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, parameter: str, argv: list[str], output: str
 ) -> None:
     from agnette.agl.pipeline import PipelineDriver, PreparedProgram, ProgramDiscovery
@@ -541,109 +408,48 @@ def test_a_registered_command_reads_its_packages_configured_value_with_its_parse
     assert result.output == f"config m in {manifest.parent}\n"
 
 
-def test_registered_command_help_does_not_dispatch_program(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+_DOCUMENTED_LINT = (
+    "program def main(\n"
+    '  @arg-named level: text = "",\n'
+    "  @arg-named verbose: bool = false,\n"
+    '  @arg-named message: text = "",\n'
+    ") -> unit = print message\n"
+)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["tools", "lint", "--help"],
+        ["tools", "lint", "-h"],
+        ["tools", "lint", "--level", "strict", "-h"],
+        ["tools", "lint", "--verbose", "-h"],
+        ["help", "tools", "lint"],
+    ],
+)
+def test_registered_command_help_replaces_the_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str]
 ) -> None:
-    import agnette.agm.commands.exec_program as exec_program
-    from tests._agl_helpers import discover_program_declarations_from_source
+    install_lint(monkeypatch, tmp_path, _DOCUMENTED_LINT, doc="Lint package inputs")
 
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    index = ActivationIndex(
-        commands={
-            "tools lint": CommandRegistration("tools", "tools/lint::main", "Lint package inputs")
-        }
-    )
-    monkeypatch.setattr(dispatch, "current_config_context", lambda: context)
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
-    (program,) = discover_program_declarations_from_source(
-        "program def main(\n"
-        "  @arg-named level: text,\n"
-        "  @arg-named verbose: bool,\n"
-        "  @arg-named message: text\n"
-        ") -> unit = ()"
-    )
-    monkeypatch.setattr(exec_program, "registered_program_declaration", lambda *_a, **_k: program)
-    calls: list[object] = []
-    monkeypatch.setattr(
-        exec_program,
-        "run_registered",
-        lambda *args, **kwargs: calls.append((args[0], kwargs["args"].argument_tokens)),
-    )
-
-    result = invoke(CliRunner(), ["tools", "lint", "--help"])
-    short_result = invoke(CliRunner(), ["tools", "lint", "-h"])
-    value_option_result = invoke(CliRunner(), ["tools", "lint", "--level", "strict", "-h"])
-    bool_option_result = invoke(CliRunner(), ["tools", "lint", "--verbose", "-h"])
-    value_result = invoke(CliRunner(), ["tools", "lint", "--message", "-h"])
+    result = invoke(CliRunner(), argv)
 
     assert result.exit_code == 0
-    assert short_result.exit_code == 0
-    assert value_option_result.exit_code == 0
-    assert bool_option_result.exit_code == 0
-    assert value_result.exit_code == 0
-    assert "agm tools lint" in result.output
+    assert result.output.startswith("Usage: agm tools lint")
     assert "Lint package inputs" in result.output
+    assert "--message" in result.output
     assert "--dry-run" not in result.output
-    assert "agm tools lint" in value_option_result.output
-    assert "agm tools lint" in bool_option_result.output
-    assert calls == [("tools/lint::main", ["--message", "-h"])]
 
 
-def test_registered_command_help_recognizes_program_value_argument_flags(
+def test_a_help_flag_given_as_a_registered_option_value_is_the_value(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """``-h`` disambiguation and help rendering also cover a program's own
-    value parameters: a bare ``-h`` is short help, but ``-h`` supplied as a
-    value-taking flag's own VALUE is not.
-    """
-    import agnette.agm.commands.exec_program as exec_program
-    from tests._agl_helpers import discover_program_declarations_from_source
+    install_lint(monkeypatch, tmp_path, _DOCUMENTED_LINT)
 
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    index = ActivationIndex(
-        commands={"tools lint": CommandRegistration("tools", "tools/lint::main")}
-    )
-    monkeypatch.setattr(dispatch, "current_config_context", lambda: context)
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
-    (program,) = discover_program_declarations_from_source(
-        "program def main(@arg-named tag: text) -> unit = print tag"
-    )
-    monkeypatch.setattr(exec_program, "registered_program_declaration", lambda *_a, **_k: program)
-    calls: list[object] = []
-    monkeypatch.setattr(
-        exec_program,
-        "run_registered",
-        lambda *args, **kwargs: calls.append((args[0], kwargs["args"].argument_tokens)),
-    )
-
-    bare_short = invoke(CliRunner(), ["tools", "lint", "-h"])
-    value_short = invoke(CliRunner(), ["tools", "lint", "--tag", "-h"])
-
-    assert bare_short.exit_code == 0
-    assert "agm tools lint" in bare_short.output
-    assert "--tag" in bare_short.output
-    assert value_short.exit_code == 0
-    assert calls == [("tools/lint::main", ["--tag", "-h"])]
-
-
-def test_help_command_renders_registered_command_help(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-
-    context = ConfigContext(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
-    index = ActivationIndex(
-        commands={
-            "tools lint": CommandRegistration("tools", "tools/lint::main", "Lint package inputs")
-        }
-    )
-    monkeypatch.setattr(dispatch, "current_config_context", lambda: context)
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
-
-    result = invoke(CliRunner(), ["help", "tools", "lint"])
+    result = invoke(CliRunner(), ["tools", "lint", "--message", "-h"])
 
     assert result.exit_code == 0
-    assert "agm tools lint" in result.output
-    assert "Lint package inputs" in result.output
+    assert result.output == "-h\n"
 
 
 def test_registered_command_help_degrades_when_program_discovery_fails() -> None:

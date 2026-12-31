@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-import agnette.agm.project.layout as layout_module
 import agnette.core.dry_run as dry_run
 from agnette.agm.project.layout import (
     branch_session_name,
@@ -32,12 +31,10 @@ from tests._git_helpers import add_linked_worktree, init_repo
 
 
 def test_expected_branch_worktree_path_resolves_branch_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, env: dict[str, str]
 ) -> None:
     project_dir = tmp_path / "project"
-    repo_dir = project_dir / "repo"
-    repo_dir.mkdir(parents=True)
-    monkeypatch.setattr(layout_module.git_helpers, "current_branch", lambda _repo: "main")
+    init_repo(project_dir / "repo", env)
 
     result = expected_branch_worktree_path(project_dir, "feature")
 
@@ -407,53 +404,19 @@ def test_branch_session_name_sanitizes_dots_for_tmux(tmp_path: Path) -> None:
     assert branch_session_name(project, "repo") == "coq_hammer"
 
 
-def test_branch_session_name_for_worktree_branch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("embedded", [False, True])
+def test_branch_session_name_names_the_project_and_all_but_the_main_branch(
+    tmp_path: Path, env: dict[str, str], embedded: bool
 ) -> None:
-    project = tmp_path / "proj"
-    (project / "repo").mkdir(parents=True)
+    root = tmp_path / "proj"
+    init_repo(root if embedded else root / "repo", env, branch="trunk")
+    project = root / ".agm" if embedded else root
+    project.mkdir(exist_ok=True)
 
-    def fake_current_branch(_repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
-        del env
-        return "main"
-
-    monkeypatch.setattr(layout_module.git_helpers, "current_branch", fake_current_branch)
-
+    assert branch_session_name(project, "trunk") == "proj"
+    assert branch_session_name(project, "main") == "proj/main"
     assert branch_session_name(project, "feat/my-branch") == "proj/feat/my-branch"
     assert branch_session_name(project, "rocq-9.2") == "proj/rocq-9_2"
-
-
-def test_branch_session_name_for_main_branch_same_as_repo_branch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = tmp_path / "proj"
-    (project / "repo").mkdir(parents=True)
-
-    def fake_current_branch(_repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
-        del env
-        return "main"
-
-    monkeypatch.setattr(layout_module.git_helpers, "current_branch", fake_current_branch)
-
-    assert branch_session_name(project, "main") == "proj"
-
-
-def test_branch_session_name_for_embedded_project(
-    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = tmp_path / "myproject"
-    project.mkdir()
-    agm_dir = project / ".agm"
-    agm_dir.mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=project, env=env, check=True)
-
-    def fake_current_branch(_repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
-        del env
-        return "main"
-
-    monkeypatch.setattr(layout_module.git_helpers, "current_branch", fake_current_branch)
-    assert branch_session_name(agm_dir, "main") == "myproject"
-    assert branch_session_name(agm_dir, "feat/x") == "myproject/feat/x"
 
 
 # ---------------------------------------------------------------------------
@@ -1192,31 +1155,37 @@ class TestCheckoutsThatAreNoWorkspace:
 
 
 class TestCurrentWorkspaceWithRepoDirEnv:
-    def test_repo_dir_env_var_points_inside_project(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: dict[str, str]
+    @pytest.mark.parametrize("cwd", ["repo", "worktrees/other", "."])
+    def test_repo_dir_env_var_wins_over_the_directory(
+        self, tmp_path: Path, env: dict[str, str], cwd: str
     ) -> None:
-        """When REPO_DIR env var points to a git repo inside project."""
         project = tmp_path / "proj"
-        repo = project / "repo"
-        repo.mkdir(parents=True)
-        (project / "worktrees").mkdir()
+        repo = init_repo(project / "repo", env)
+        for branch in ("feat", "other"):
+            add_linked_worktree(repo, project / "worktrees" / branch, env, branch=branch)
+        inside = project / "worktrees" / "feat" / "src"
+        inside.mkdir()
 
-        worktree_dir = project / "worktrees" / "feat"
-        worktree_dir.mkdir(parents=True)
-        subprocess.run(["git", "init", "-b", "main"], cwd=worktree_dir, env=env, check=True)
+        result = current_workspace(project, cwd=project / cwd, env={**env, "REPO_DIR": str(inside)})
 
-        # current_branch is called with the REPO_DIR-only env dict, so stub to avoid
-        # git subprocess running with an incomplete environment.
-        monkeypatch.setattr(
-            layout_module.git_helpers,
-            "current_branch",
-            lambda p, env=None: "feat",
-        )
-
-        result = current_workspace(project, env={"REPO_DIR": str(worktree_dir)})
         assert result is not None
-        assert result.workspace_dir == worktree_dir.resolve(strict=False)
-        assert result.branch == "feat"
+        assert (result.workspace_dir, result.branch) == (inside.parent, "feat")
+
+    @pytest.mark.parametrize("named", ["outside", "deps/lib/main", "missing"])
+    def test_a_repo_dir_that_is_no_workspace_is_ignored(
+        self, tmp_path: Path, env: dict[str, str], named: str
+    ) -> None:
+        project = tmp_path / "proj"
+        repo = init_repo(project / "repo", env)
+        feat = add_linked_worktree(repo, project / "worktrees" / "feat", env, branch="feat")
+        init_repo(tmp_path / "outside", env)
+        init_repo(project / "deps" / "lib" / "main", env)
+        repo_dir = (tmp_path if named == "outside" else project) / named
+
+        result = current_workspace(project, cwd=feat, env={**env, "REPO_DIR": str(repo_dir)})
+
+        assert result is not None
+        assert (result.workspace_dir, result.branch) == (feat, "feat")
 
     def test_repo_dir_env_var_points_to_repo_dir(self, tmp_path: Path, env: dict[str, str]) -> None:
         """When REPO_DIR points to the main repo_dir, checkout is main."""

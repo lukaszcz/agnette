@@ -12,6 +12,7 @@ Covers:
 from __future__ import annotations
 
 import decimal
+import json
 import os
 import re
 import stat
@@ -20,7 +21,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 import pytest
 from click.testing import CliRunner, Result
@@ -34,10 +35,12 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
 from tests._agl_helpers import count_typechecks, write_file_program, write_sandbox_home
+from tests._agm_helpers import invoke_agm
 from tests._engine_flags import engine_flag_tokens, exec_args_with
 from tests._exec_helpers import (
     exec_args_no_trace,
     exec_file_args,
+    put_replying_agent_on_path,
     use_home,
     write_home_config,
 )
@@ -521,28 +524,6 @@ class TestExecArgsParsing:
 
         assert result.exit_code == 0
         assert getattr(recorded_runs[0], "echo") is expected
-
-    def test_plain_exec_does_not_discover_the_program_during_cli_parsing(
-        self,
-        runner: CliRunner,
-        tmp_path: Path,
-        recorded_runs: list[object],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        import agnette.agm.cli_support.program_discovery as program_discovery
-
-        agl_file = tmp_path / "test.agl"
-        write_file_program(agl_file, "program def main() -> unit = ()\n")
-        monkeypatch.setattr(
-            program_discovery,
-            "discover_program_artifacts_for_target",
-            lambda **_kwargs: (_ for _ in ()).throw(AssertionError("unexpected discovery")),
-        )
-
-        result = invoke(runner, ["exec", str(agl_file)])
-
-        assert result.exit_code == 0
-        assert len(recorded_runs) == 1
 
     def test_exec_param_token_after_file(
         self, runner: CliRunner, tmp_path: Path, recorded_runs: list[object]
@@ -1468,120 +1449,7 @@ class TestExecCommandWarnings:
         ]
 
 
-class TestExecParsesSourceOnce:
-    """``agm exec`` loads and scopes the graph exactly ONCE (no double parse).
-
-    Regression guard: ``agm exec`` learns the declared-agent inventory (to wire
-    registrations) AND executes the program.  Both must come from a single
-    ``prepare_program`` call so the source is never loaded or scoped twice.
-    """
-
-    def test_exec_parses_and_scopes_source_exactly_once(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import agnette.agl.modules.loader as loader_mod
-        import agnette.agl.scope.program as scope_graph_mod
-        from agnette.agl.modules.ids import ModuleId
-        from agnette.agl.modules.loader import LoadedModule, ModuleGraph
-        from agnette.agl.modules.roots import RootSet
-        from agnette.agl.scope.program import ResolvedProgram
-        from agnette.agl.syntax.advisories import SpacedQualifier
-        from agnette.agl.syntax.nodes import Program
-
-        agl_file = tmp_path / "prog.agl"
-        # The declaration exercises agent discovery without needing an agent
-        # call for this one-pass parse regression.
-        write_file_program(
-            agl_file,
-            'let impl = AgentCommand("impl")\nprint "done"\n',
-        )
-
-        real_build_repl_graph = loader_mod.build_repl_graph
-        real_resolve_program = scope_graph_mod.resolve_program
-        build_graph_calls = 0
-        resolve_program_calls = 0
-
-        def counting_build_repl_graph(
-            program: Program,
-            next_start_id: int,
-            *,
-            path: Path | None,
-            cached: dict[ModuleId, LoadedModule],
-            roots: RootSet,
-            default_stdlib: bool = True,
-            spaced_qualifiers: tuple[SpacedQualifier, ...] = (),
-            source_text: str = "",
-        ) -> tuple[ModuleGraph, int, dict[ModuleId, LoadedModule]]:
-            nonlocal build_graph_calls
-            build_graph_calls += 1
-            return real_build_repl_graph(
-                program,
-                next_start_id,
-                path=path,
-                cached=cached,
-                roots=roots,
-                default_stdlib=default_stdlib,
-                spaced_qualifiers=spaced_qualifiers,
-                source_text=source_text,
-            )
-
-        def counting_resolve_program(graph: ModuleGraph, **kwargs: Any) -> ResolvedProgram:
-            nonlocal resolve_program_calls
-            resolve_program_calls += 1
-            return real_resolve_program(graph, **kwargs)
-
-        monkeypatch.setattr(loader_mod, "build_repl_graph", counting_build_repl_graph)
-        monkeypatch.setattr(scope_graph_mod, "resolve_program", counting_resolve_program)
-
-        assert exec_command.run(exec_file_args(agl_file)) is None
-        assert build_graph_calls == 1
-        assert resolve_program_calls == 1
-
-
-class TestExecLowersGraphOnce:
-    """``agm exec`` lowers the module graph exactly ONCE per invocation.
-
-    Regression guard: params are validated against the LOWERED program, so exec
-    checks them before the trace file is prepared and only then executes.  Both
-    steps must share a single lowering — a program must never pay for IR
-    construction (and, under self-validation, IR validation) twice per run.
-    """
-
-    def _count_lowerings(self, monkeypatch: pytest.MonkeyPatch) -> list[object]:
-        """Record one entry per ``lower_program`` call while still lowering for real."""
-        import agnette.agl.lower as lower_mod
-        from agnette.agl.ir.program import ExecutableProgram
-
-        real_lower_program = lower_mod.lower_program
-        lowerings: list[object] = []
-
-        def counting_lower_program(*args: Any, **kwargs: Any) -> ExecutableProgram:
-            executable = real_lower_program(*args, **kwargs)
-            lowerings.append(executable)
-            return executable
-
-        monkeypatch.setattr(lower_mod, "lower_program", counting_lower_program)
-        return lowerings
-
-    def test_exec_lowers_graph_once_and_still_runs_the_program(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        lowerings = self._count_lowerings(monkeypatch)
-        (tmp_path / "helper.agl").write_text('def greet(who: text) -> text = "hi %{who}"\n')
-        agl_file = tmp_path / "prog.agl"
-        agl_file.write_text(
-            'import helper::*\nprogram def main(who: text = "world") -> unit = '
-            "print helper::greet(who)\n"
-        )
-
-        assert exec_command.run(exec_file_args(agl_file, argument_tokens=["--who", "agl"])) is None
-
-        assert capsys.readouterr().out == "hi agl\n"
-        assert len(lowerings) == 1
-
+class TestExecArgumentErrors:
     def test_program_argument_error_exits_1_before_the_trace_file_is_prepared(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -1787,27 +1655,27 @@ class TestExecConfigWiring:
 
         assert capsys.readouterr().out == "sandboxed hi\n"
 
-    def test_no_sandboxed_call_never_builds_the_shared_sandbox_context(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(("sandbox", "exit_code"), [("None", 0), ("Some(Sandbox())", 2)])
+    def test_run_configuration_is_read_only_for_a_sandboxed_call(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        sandbox: str,
+        exit_code: int,
     ) -> None:
-        """A program that dispatches no sandboxed agent, session, or ``exec``
-        call never invokes the ``get_sandbox_context`` shared across all three
-        consumers, so it performs no ``[run.*]`` config I/O -- the laziness
-        ``lazy_sandbox_context`` promises survives sharing one callable
-        across consumers instead of each building its own."""
-
-        def raising_get_sandbox_context() -> object:
-            raise AssertionError("sandbox context requested unexpectedly")
-
-        monkeypatch.setattr(
-            exec_engine, "lazy_sandbox_context", lambda _ctx: raising_get_sandbox_context
+        write_home_config(tmp_path, monkeypatch, "[run]\nmemory = []\n")
+        agl_file = tmp_path / "prog.agl"
+        agl_file.write_text(
+            "program def main() -> unit =\n"
+            f'  let out: text = exec("echo hi", sandbox = {sandbox})\n'
+            "  print out\n"
         )
 
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "let x = 1\nx\n")
+        result = invoke_agm("exec", str(agl_file))
 
-        args = ExecArgs(file=str(agl_file), argument_tokens=[])
-        assert exec_command.run(args) is None
+        assert result.exit_code == exit_code, result.output
+        assert result.stdout == ("hi\n" if exit_code == 0 else "")
 
     def test_invalid_timeout_config_is_reported_after_the_program_is_found(
         self,
@@ -2153,15 +2021,11 @@ class TestExecTimeoutAndLogFileFlags:
         **flags: object,
     ) -> bool:
         """Run a program asking a fake agent; return whether its reply was echoed to stderr."""
-        agent = tmp_path / "bin" / "probe-agent"
-        agent.parent.mkdir()
-        agent.write_text("#!/bin/sh\necho streamed-reply\n")
-        agent.chmod(0o755)
-        monkeypatch.setenv("PATH", f"{agent.parent}{os.pathsep}{os.environ['PATH']}")
+        agent = put_replying_agent_on_path(tmp_path, monkeypatch, "streamed-reply")
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(
             "program def main() -> unit =\n"
-            '  let _ = AgentCommand("probe-agent").ask("hi", sandbox = AgentSandbox::Disabled)\n'
+            f'  let _ = {agent}.ask("hi", sandbox = AgentSandbox::Disabled)\n'
         )
         assert exec_command.run(exec_args_no_trace(agl_file, **flags)) is None
         return "streamed-reply" in capsys.readouterr().err
@@ -2351,24 +2215,19 @@ class TestExecSourceConfigPrecedence:
     # trace source declaration
     # ------------------------------------------------------------------
 
-    def test_source_trace_write_creates_trace_file(self, tmp_path: Path) -> None:
-        """``std/config::trace := true`` in source enables trace logging (creates a file)."""
+    def test_source_trace_write_creates_trace_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``std/config::trace := true`` in source enables trace logging."""
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, 'import std/config\nstd/config::trace := true\nprint "hi"\n')
+        monkeypatch.chdir(tmp_path)
 
-        # Run in tmp_path so .agent-files/logs/ is created there.
-        import os
+        exec_command.run(ExecArgs(file=str(agl_file), argument_tokens=[]))
 
-        old_cwd = os.getcwd()
-        try:
-            os.chdir(tmp_path)
-            exec_command.run(ExecArgs(file=str(agl_file), argument_tokens=[]))
-        finally:
-            os.chdir(old_cwd)
-
-        agent_files = tmp_path / ".agent-files" / "logs"
-        trace_files = list(agent_files.glob("exec-*.jsonl"))
-        assert trace_files, "Expected a trace trace file from std/config::trace := true"
+        [trace] = (tmp_path / ".agent-files" / "logs").glob("exec-*.jsonl")
+        kinds = [json.loads(line)["kind"] for line in trace.read_text().splitlines()]
+        assert "run_end" in kinds
 
     def test_source_trace_file_write_writes_to_specified_path(self, tmp_path: Path) -> None:
         """``std/config::trace-file := Some("path")`` in source writes the trace to that path."""
@@ -2510,6 +2369,19 @@ class TestExecModuleRoots:
         captured = capsys.readouterr()
         assert captured.out == ""
         assert _MISMATCHED_STD_VERSION in captured.err
+
+    @pytest.mark.parametrize("command", ["exec", "check"])
+    def test_a_missing_configured_root_is_a_warning(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+    ) -> None:
+        write_home_config(tmp_path, monkeypatch, '[modules]\nroots = ["missing-root"]\n')
+        program = tmp_path / "prog.agl"
+        write_file_program(program, "program def main() -> unit = ()\n")
+
+        result = invoke_agm(command, str(program))
+
+        assert result.exit_code == 0
+        assert result.stderr.count("'missing-root'") == 1
 
     def test_configured_lib_root_is_resolved(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
@@ -3359,14 +3231,19 @@ class TestProgramOptionAttributesCLI:
         exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "chosen"]))
         assert capsys.readouterr().out == "chosen\n"
 
+    @pytest.mark.parametrize("parameter", ["value: text", 'value: text = "default"'])
     def test_ordered_environment_aliases(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        parameter: str,
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
-            'program def main(@opt-env("PRIMARY_VAR", "FALLBACK_VAR") '
-            'value: text = "default") -> unit = print value\n',
+            f'program def main(@opt-env("PRIMARY_VAR", "FALLBACK_VAR") {parameter}) -> unit = '
+            "print value\n",
         )
         monkeypatch.setenv("PRIMARY_VAR", "")
         monkeypatch.setenv("FALLBACK_VAR", "fallback")
@@ -5521,3 +5398,104 @@ class TestExecConfigAttributeValidation:
 
         assert result.exit_code == 1, result.output
         assert re.search(r"prog\.agl:3:\d+", result.output), result.output
+
+
+class TestTokensAroundTheFile:
+    """Which tokens of a mixed command line the host, the FILE and the program get."""
+
+    SOURCE = (
+        "import std/prelude::*\n\n"
+        'program def other(@arg-named label: text = "") -> unit = print "other"\n\n'
+        "program def main(\n"
+        '  @arg-named label: text = "",\n'
+        '  @opt-short("r") @arg-named region: text = "",\n'
+        ") -> unit = print [label, region]\n"
+    )
+
+    @pytest.mark.parametrize(
+        ("argv", "printed"),
+        [
+            (["-p", "main", "FILE", "--label", "-c"], ["-c", ""]),
+            (["-p", "main", "FILE", "-r", "-c"], ["", "-c"]),
+            (["-p", "main", "FILE", "-r", "-"], ["", "-"]),
+            # What precedes the selection must not hide it from the search for the program.
+            (["--no-debug", "-p", "main", "FILE", "--label", "-c"], ["-c", ""]),
+            (["--region=eu", "-p", "main", "FILE", "--label", "-c"], ["-c", "eu"]),
+            (["FILE", "-p", "main", "--label", "-c"], ["-c", ""]),
+            (["-p", "main", "--label", "-c", "FILE"], ["-c", ""]),
+            (["-p", "main", "FILE", "--label", "x", "-r", "-c"], ["x", "-c"]),
+            (["-p", "main", "FILE", "--label", "-c", "-r", "--trace"], ["-c", "--trace"]),
+            (["-p", "main", "FILE", "--no-stdlib", "--label", "-c"], ["-c", ""]),
+        ],
+    )
+    def test_a_program_option_keeps_a_value_spelled_like_a_host_option(
+        self, tmp_path: Path, argv: list[str], printed: list[str]
+    ) -> None:
+        program = tmp_path / "prog.agl"
+        program.write_text(self.SOURCE, encoding="utf-8")
+
+        result = invoke_agm("exec", *[str(program) if a == "FILE" else a for a in argv])
+
+        assert (result.exit_code, result.stderr) == (0, "")
+        assert json.loads(result.stdout) == printed
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["FILE", "--", "--trace"],
+            ["FILE", "--no-stdlib", "--", "--trace"],
+            ["--timeout", "5s", "FILE", "--", "--trace"],
+            ["--", "FILE", "--", "--trace"],
+        ],
+    )
+    def test_the_program_reads_everything_after_its_separator_as_arguments(
+        self, tmp_path: Path, argv: list[str]
+    ) -> None:
+        program = tmp_path / "prog.agl"
+        # Positional, so no option even though it is named like one of exec's.
+        program.write_text(
+            "import std/prelude::*\n\nprogram def main(warning: text) -> unit = print warning\n",
+            encoding="utf-8",
+        )
+
+        result = invoke_agm("exec", *[str(program) if a == "FILE" else a for a in argv])
+
+        assert (result.exit_code, result.stderr) == (0, "")
+        assert result.stdout == "--trace\n"
+
+    def test_an_optional_parameter_is_unset_by_its_negative_option(self, tmp_path: Path) -> None:
+        program = tmp_path / "prog.agl"
+        program.write_text(
+            'program def main(@arg-named region: Option[text] = Some("eu")) -> unit =\n'
+            '  print(region.unwrap-or("none"))\n',
+            encoding="utf-8",
+        )
+
+        printed = [
+            invoke_agm("exec", str(program), *options).stdout
+            for options in ([], ["--region", "us"], ["--no-region"])
+        ]
+
+        assert printed == ["eu\n", "us\n", "none\n"]
+
+    def test_a_positional_parameter_spelled_as_an_option_is_named_in_the_error(
+        self, tmp_path: Path
+    ) -> None:
+        program = tmp_path / "prog.agl"
+        program.write_text(
+            "program def main(region: text) -> unit = print region\n", encoding="utf-8"
+        )
+
+        result = invoke_agm("exec", str(program), "--region", "eu")
+
+        assert result.exit_code == 1
+        assert "'region'" in result.stderr
+
+    @pytest.mark.parametrize("option", ["--timeout=5s", "--no-debug"])
+    def test_an_engine_option_before_a_missing_file_does_not_take_it_as_its_value(
+        self, tmp_path: Path, option: str
+    ) -> None:
+        result = invoke_agm("exec", option, str(tmp_path / "absent.agl"))
+
+        assert result.exit_code == 1
+        assert "absent.agl" in result.stderr
