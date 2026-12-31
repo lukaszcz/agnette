@@ -400,8 +400,8 @@ def _run_cleanup_command(
         with contextlib.suppress(OSError):
             _write_stream(
                 sys.stderr,
-                "warning: could not confirm cleanup; command timed out: "
-                f"{dry_run.format_command(cmd)}\n",
+                "warning: stopping the rest of an interrupted command timed out, so some of its "
+                f"processes may still run; to stop them: {dry_run.format_command(cmd)}\n",
             )
 
 

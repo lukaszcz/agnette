@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from itertools import permutations
 
 import click
 import pytest
@@ -653,13 +654,13 @@ class TestParseBool:
         with pytest.raises(ValueError, match=r"'--verbose' specified more than once"):
             _command(_param("verbose", BoolType())).parse(["--verbose", "--verbose"])
 
-    def test_both_polarities_are_rejected_as_one_repetition(self) -> None:
-        with pytest.raises(ValueError, match=r"'--no-verbose' specified more than once"):
-            _command(_param("verbose", BoolType())).parse(["--verbose", "--no-verbose"])
-
-    def test_the_negative_then_positive_order_names_the_positive_spelling(self) -> None:
-        with pytest.raises(ValueError, match=r"'--verbose' specified more than once"):
-            _command(_param("verbose", BoolType())).parse(["--no-verbose", "--verbose"])
+    @pytest.mark.parametrize("tokens", permutations(["--verbose", "--no-verbose"]))
+    def test_both_polarities_are_named_when_supplied_together(
+        self, tokens: tuple[str, str]
+    ) -> None:
+        """Regression: one of the two was reported as specified more than once."""
+        with pytest.raises(ValueError, match="'--verbose' and '--no-verbose'"):
+            _command(_param("verbose", BoolType())).parse(tokens)
 
     def test_a_repeated_negative_flag_names_the_spelling_as_typed(self) -> None:
         with pytest.raises(ValueError, match=r"'--no-verbose' specified more than once"):
@@ -914,7 +915,7 @@ class TestParsePositional:
             _param("a", TextType(), ParamZone.STANDARD),
             _param("b", TextType(), cli_positional=True),
         )
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="'y'"):
             command.parse(["1", "x", "y"])
 
     @pytest.mark.parametrize("zone", [ParamZone.POSITIONAL_ONLY, ParamZone.STANDARD])

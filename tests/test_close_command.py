@@ -227,14 +227,22 @@ class TestCloseSession:
         assert not _branch_exists(repo_dir, branch, env)
         assert "kill-session -t =proj/rocq-9_2" in tmux_log.read_text(encoding="utf-8")
 
-    @pytest.mark.parametrize("branch", ["main", "missing"])
+    @pytest.mark.parametrize(
+        ("branch", "named"), [("main", "agm tmux close proj"), ("missing", "'feature'")]
+    )
     def test_invalid_close_preserves_the_main_checkout(
-        self, tmp_path: Path, env: dict[str, str], branch: str
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        capsys: pytest.CaptureFixture[str],
+        branch: str,
+        named: str,
     ) -> None:
         project, repo, worktree = _make_git_close_project(tmp_path, env)
         with pytest.raises(SystemExit) as raised:
             close_workspace(branch=branch, cwd=project)
         assert raised.value.code == 1
+        assert named in capsys.readouterr().err
         assert (repo / "README.md").read_text() == "# test\n"
         assert worktree.is_dir()
         assert _branch_exists(repo, "main", env)
@@ -269,7 +277,7 @@ class TestCloseSession:
         assert not _branch_exists(repo, "feature", env)
 
     def test_keeps_workspace_whose_branch_no_longer_exists(
-        self, tmp_path: Path, env: dict[str, str]
+        self, tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
     ) -> None:
         project, repo, worktree = _make_git_close_project(tmp_path, env)
         git_run(worktree, ["checkout", "-q", "-b", "other"], env)
@@ -279,6 +287,7 @@ class TestCloseSession:
             close_workspace(branch="feature", cwd=project)
 
         assert raised.value.code == 1
+        assert "--keep-branch" in capsys.readouterr().err
         assert worktree.is_dir()
 
     def test_exits_without_removing_worktree_when_branch_not_deletable(
@@ -373,7 +382,9 @@ class TestCloseSession:
             close_workspace(branch="nonexistent", keep_workspace=keep_workspace, cwd=project_dir)
 
         assert raised.value.code == 1
-        assert "nonexistent" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "nonexistent" in err
+        assert "'feature'" in err
         assert not tmux_log.exists()
 
 

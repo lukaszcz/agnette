@@ -353,7 +353,7 @@ class TestEnsureWorktree:
         assert len(_worktree_paths(project / "repo", env)) == 2
 
     def test_exits_when_the_worktree_already_exists(
-        self, tmp_path: Path, env: dict[str, str]
+        self, tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
     ) -> None:
         project = _make_project(tmp_path, env)
         ensure_worktree(
@@ -369,6 +369,8 @@ class TestEnsureWorktree:
                 cwd=project / "repo",
                 env=env,
             )
+
+        assert "worktrees/feat" in capsys.readouterr().err
 
     def test_ignores_worktrees_belonging_to_other_branches(
         self, tmp_path: Path, env: dict[str, str]
@@ -658,7 +660,7 @@ class TestRemoveWorktree:
         assert "feat" in _local_branches(repo, env)
 
     def test_exits_when_other_worktrees_exist_but_none_match(
-        self, tmp_path: Path, env: dict[str, str]
+        self, tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
     ) -> None:
         project, worktree = self._project_with_worktree(tmp_path, env, branch="other")
         repo = project / "repo"
@@ -666,6 +668,9 @@ class TestRemoveWorktree:
         with pytest.raises(SystemExit):
             remove_worktree(repo_dir=repo, force=False, branch="missing", env=env)
 
+        err = capsys.readouterr().err
+        assert "'other'" in err
+        assert "'main'" not in err
         assert worktree.is_dir()
 
     def test_exits_when_the_branch_is_the_main_workspace(

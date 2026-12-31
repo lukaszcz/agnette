@@ -93,7 +93,10 @@ def parse_engine_flags(
     command = engine_command()
     parsed = command.parse(tokens)
     if parsed.arguments.positional:
-        raise ValueError(f"unexpected argument: {parsed.arguments.positional[0].value!r}")
+        raise ValueError(
+            f"unexpected argument {parsed.arguments.positional[0].value!r}: "
+            "only options are accepted"
+        )
     reject_register_conflicts(parsed.params)
     return split_engine_values(parsed.params)[1]
 

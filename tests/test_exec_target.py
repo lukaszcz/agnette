@@ -93,6 +93,7 @@ class TestResolveInstalledReference:
             "1bad/main::main", home=tmp_path, proj_dir=None, cwd=tmp_path
         )
         assert isinstance(result, ExecTargetError)
+        assert "agm exec FILE -p main" in result.message
 
     def test_a_reference_naming_no_module_is_an_error(self, tmp_path: Path) -> None:
         """A bare package name names no module: the id needs a path beneath the tree.

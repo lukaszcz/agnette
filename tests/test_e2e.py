@@ -1847,7 +1847,7 @@ class TestMkWt:
             check=False,
         )
         assert result.returncode != 0
-        assert "not a git repository" in result.stderr.lower()
+        assert "git repository" in result.stderr
 
     def test_from_project_root_with_repo_subdir(self, tmp_path: Path, env: dict[str, str]) -> None:
         """checkout_root() should find repo/ subdirectory automatically."""
@@ -2902,7 +2902,7 @@ class TestDepSwitch:
             check=False,
         )
         assert result.returncode != 0
-        assert "does not exist" in result.stderr
+        assert "'nonexistent'" in result.stderr
 
     def test_switch_selects_existing_dependency_checkout_name(
         self, tmp_path: Path, env: dict[str, str]
@@ -3187,8 +3187,7 @@ class TestDepRemove:
 
         assert result.returncode != 0
         assert (project / "deps" / "mylib").is_dir()
-        output = (result.stdout + result.stderr).lower()
-        assert "other worktrees" in output
+        assert "feat/remove" in result.stderr
 
 
 # ── agm sync fetch ───────────────────────────────────────────────────────────────

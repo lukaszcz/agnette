@@ -35,8 +35,13 @@ def _load_settings_or_raise(path: Path, *, cwd: Path) -> JsonDict:
 
     try:
         return load_settings(path)
-    except (OSError, json.JSONDecodeError) as error:
-        reason = os_error_reason(error) if isinstance(error, OSError) else str(error)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        if isinstance(error, OSError):
+            reason = os_error_reason(error)
+        elif isinstance(error, UnicodeDecodeError):
+            reason = "file is not valid UTF-8 text"
+        else:
+            reason = f"invalid JSON: {error}"
         raise SandboxSettingsError(
             f"failed to load sandbox settings {display_path(path, cwd=cwd)}: {reason}"
         ) from error
@@ -75,14 +80,15 @@ class SrtBackend:
                     selected = request.config_cwd / selected
                 if not is_file(selected):
                     raise SandboxSettingsError(
-                        f"settings file not found: {display_path(selected, cwd=request.config_cwd)}"
+                        "sandbox settings file not found: "
+                        + display_path(selected, cwd=request.config_cwd)
                     )
             else:
                 candidates = self.settings_candidates(request)
                 found = [path for path in candidates if is_file(path)]
                 if not found:
                     raise SandboxSettingsError(
-                        "no sandbox settings file found; checked: "
+                        "no sandbox settings file found; create one of: "
                         + ", ".join(
                             display_path(path, cwd=request.config_cwd) for path in candidates
                         )

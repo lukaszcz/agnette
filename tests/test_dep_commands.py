@@ -289,7 +289,11 @@ class TestDepRemoveRun:
         assert (project_dir / "repo" / "README.md").is_file()
 
     def test_remove_all_keeps_everything_when_a_worktree_is_detached(
-        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         """A detached checkout has no branch to restore it from, so nothing is removed."""
         project_dir, dep_dir, repo = self._dep_project(tmp_path, env)
@@ -301,6 +305,7 @@ class TestDepRemoveRun:
         with pytest.raises(SystemExit):
             dep_remove.run(DepRemoveArgs(all=True, target="mylib"))
 
+        assert "agm dep rm mylib/detached" in capsys.readouterr().err
         assert _worktree_paths(repo, env) == {
             repo.resolve(),
             attached.resolve(),
@@ -430,19 +435,25 @@ class TestDepRemoveRun:
         assert "config/worktrees/feat/config.toml" in out
 
     def test_exits_when_dep_dir_does_not_exist(
-        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         project_dir, _dep_dir, _repo = self._dep_project(tmp_path, env)
 
         monkeypatch.chdir(project_dir)
         with pytest.raises(SystemExit):
-            dep_remove.run(DepRemoveArgs(all=False, target="nonexistent/feature"))
+            dep_remove.run(DepRemoveArgs(all=False, target="mylyb/feature"))
+        assert "did you mean 'mylib'" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
         ("target", "remove_all", "identifiers"),
         [
             ("mylib", False, ("DEP/BRANCH",)),
             ("mylib/", False, ("DEP/BRANCH",)),
+            ("mylib", False, ("agm dep rm --all mylib",)),
             ("mylib/branch", True, ("--all", "DEP")),
             ("/branch", False, ("/branch",)),
             ("", False, ("dependency",)),
@@ -480,7 +491,11 @@ class TestDepRemoveRun:
         assert not dep_dir.exists()
 
     def test_removing_the_main_checkout_exits_while_linked_worktrees_exist(
-        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         project_dir, dep_dir, repo = self._dep_project(tmp_path, env)
         worktree = add_linked_worktree(repo, dep_dir / "feature", env, branch="feature")
@@ -489,11 +504,18 @@ class TestDepRemoveRun:
         with pytest.raises(SystemExit):
             dep_remove.run(DepRemoveArgs(all=False, target="mylib/repo"))
 
+        err = capsys.readouterr().err
+        assert "deps/mylib/feature" in err
+        assert "agm dep rm --all mylib" in err
         assert (repo / "README.md").is_file()
         assert (worktree / "README.md").is_file()
 
     def test_exits_when_no_checkout_matches_the_target(
-        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         project_dir, dep_dir, repo = self._dep_project(tmp_path, env)
         other = add_linked_worktree(repo, dep_dir / "other-checkout", env, branch="other")
@@ -502,6 +524,7 @@ class TestDepRemoveRun:
         with pytest.raises(SystemExit):
             dep_remove.run(DepRemoveArgs(all=False, target="mylib/nonexistent"))
 
+        assert "'other-checkout'" in capsys.readouterr().err
         assert _worktree_paths(repo, env) == {repo.resolve(), other.resolve()}
 
 
@@ -631,7 +654,11 @@ class TestDepSwitchRun:
         assert (worktree / "README.md").is_file()
 
     def test_exits_when_dep_dir_missing(
-        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         project_dir, _dep_dir, _repo_path = self._setup_dep(tmp_path, env)
         config_head = git_rev(project_dir / "config", env)
@@ -641,6 +668,7 @@ class TestDepSwitchRun:
             dep_switch.run(DepSwitchArgs(dep="nonexistent", branch="feature", create_branch=False))
 
         assert raised.value.code == 1
+        assert "'mylib'" in capsys.readouterr().err
         assert not (project_dir / "deps" / "nonexistent").exists()
         self._assert_config(project_dir, env, "repo")
         assert git_rev(project_dir / "config", env) == config_head
@@ -666,7 +694,11 @@ class TestDepSwitchRun:
         assert git_rev(project_dir / "config", env) == config_head
 
     def test_failed_switch_to_a_nested_branch_leaves_no_directory(
-        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         project_dir, dep_dir, repo_path = self._setup_dep(tmp_path, env)
         before = sorted(path.name for path in dep_dir.iterdir())
@@ -676,6 +708,9 @@ class TestDepSwitchRun:
         with pytest.raises(SystemExit):
             dep_switch.run(DepSwitchArgs(dep="mylib", branch="feat/missing", create_branch=False))
 
+        err = capsys.readouterr().err
+        assert "'feat/missing'" in err
+        assert "--fetch" in err
         assert sorted(path.name for path in dep_dir.iterdir()) == before
         assert _worktree_paths(repo_path, env) == {repo_path.resolve()}
         self._assert_config(project_dir, env, "repo")

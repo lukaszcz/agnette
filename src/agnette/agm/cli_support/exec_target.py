@@ -20,6 +20,9 @@ from agnette.agl.modules.errors import AmbiguousModule
 from agnette.agl.modules.ids import ModuleId
 from agnette.packages.activation import select_active_packages
 from agnette.packages.model import PackageInfo
+from agnette.util.text import name_clause
+
+NO_PROGRAM_SOURCE = "a program is required: FILE, PACKAGE/MODULE::PROGRAM or -c/--code SOURCE"
 
 
 def is_installed_reference(file: str, *, code: str | None) -> bool:
@@ -96,7 +99,10 @@ def resolve_installed_reference(
     try:
         module_id = ModuleId.from_path(module_path)
     except ValueError as exc:
-        return ExecTargetError(f"invalid installed program reference {reference!r}: {exc}")
+        return ExecTargetError(
+            f"invalid installed program reference {reference!r}: {exc}; "
+            f"to run a program of a file, use: agm exec FILE -p {declaration_path}"
+        )
     try:
         packages = select_active_packages(home=home, proj_dir=proj_dir, cwd=cwd)
     except (OSError, ValueError) as exc:
@@ -104,16 +110,18 @@ def resolve_installed_reference(
     name = module_id.segments[0] if package_name is None else package_name
     package = next((candidate for candidate in packages if candidate.manifest.name == name), None)
     if package is None:
-        active = ", ".join(sorted(f"'{candidate.manifest.name}'" for candidate in packages))
+        active = sorted(candidate.manifest.name for candidate in packages)
+        hint = name_clause(name, active, "active packages") or "no package is active"
         return ExecTargetError(
-            f"installed program reference {reference!r}: no active package is named {name!r}; "
-            + (f"active packages: {active}" if active else "no package is active")
+            f"installed program reference {reference!r}: "
+            f"no active package is named {name!r}; {hint}"
         )
     try:
         entry_path = package.module_path(module_id.segments)
     except ValueError:
         return ExecTargetError(
-            f"installed program reference {reference!r} names no module of package {name!r}"
+            f"installed program reference {reference!r} names no module of package {name!r}, "
+            f"whose modules are named {name}/MODULE"
         )
     except AmbiguousModule as exc:
         return ExecTargetError(f"installed program reference {reference!r}: {exc}")
@@ -138,7 +146,7 @@ def resolve_exec_target(
     if code is not None:
         return InlineSource(code)
     if file is None:
-        return ExecTargetError("exec requires either a FILE or -c/--code")
+        return ExecTargetError(NO_PROGRAM_SOURCE)
     if not is_installed_reference(file, code=code):
         return FileEntry(Path(file))
     return resolve_installed_reference(file, home=home, proj_dir=proj_dir, cwd=cwd)

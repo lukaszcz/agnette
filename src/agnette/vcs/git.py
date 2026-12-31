@@ -79,7 +79,8 @@ def checkout_root(cwd: Path | None = None) -> Path:
         return root
     require_git()
     print(
-        "error: current directory is not a git repository and repo/ is not a git repository",
+        f"error: neither {current} nor its repo/ is in a git repository; "
+        "run this in a checkout of the repository",
         file=sys.stderr,
     )
     raise SystemExit(1)
@@ -300,6 +301,15 @@ def worktree_list(repo_dir: Path, *, env: dict[str, str] | None = None) -> list[
     return worktrees
 
 
+def names_commit(repo_dir: Path, name: str, *, env: dict[str, str] | None = None) -> bool:
+    """Return whether *name* is a local branch, tag or other revision naming a commit."""
+
+    returncode, _stdout, _stderr = capture_or_exit(
+        [*_git_args(repo_dir), "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"], env=env
+    )
+    return returncode == 0
+
+
 def branch_delete(
     repo_dir: Path,
     branch: str,
@@ -445,7 +455,10 @@ def default_remote_branch_ref(repo_dir: Path, *, env: dict[str, str] | None = No
         return default_ref
     path = display_path(repo_dir)
     if "origin" not in remote_names(repo_dir, env=env):
-        reason = "it has no remote named 'origin'"
+        reason = (
+            "it has no remote named 'origin'; "
+            f"add one with 'git -C {path} remote add origin URL' and fetch it"
+        )
     else:
         reason = (
             "refs/remotes/origin/HEAD is not set; "
@@ -529,7 +542,10 @@ def repo_name_from_url(repo_url: str) -> str:
         path = repo_url.split(":", 1)[1]
     name = path.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
     if name in {"", ".", ".."}:
-        raise ValueError(f"could not derive repository name from repo url: {repo_url}")
+        raise ValueError(
+            f"cannot derive a name from the repository URL '{repo_url}': expected it to end in "
+            "the repository's name, as https://example.com/org/name.git does"
+        )
     return name
 
 
@@ -577,7 +593,8 @@ def find_first_git_repo(parent_dir: Path, *, main_only: bool = False) -> Path:
     if repo_root is not None:
         return repo_root
     print(
-        f"error: {display_path(parent_dir)} must contain at least one checked out branch",
+        f"error: {display_path(parent_dir)} contains no git repository; "
+        "expected a clone in one of its subdirectories",
         file=sys.stderr,
     )
     raise SystemExit(1)

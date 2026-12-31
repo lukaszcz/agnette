@@ -17,6 +17,7 @@ from agnette.agm.project.layout import (
 )
 from agnette.core import dry_run
 from agnette.core.path import display_path
+from agnette.util.text import name_clause
 
 
 def sync_remote_tracking_branches(repo_dir: Path, *, env: dict[str, str] | None = None) -> None:
@@ -120,7 +121,11 @@ def ensure_worktree(
             and worktree.path.resolve(strict=False) == resolved_dirname
         ):
             if not existing_ok:
-                print(f"error: worktree already exists for branch '{branch_name}'", file=sys.stderr)
+                print(
+                    f"error: branch '{branch_name}' already has a worktree at "
+                    f"{display_path(worktree.path)}",
+                    file=sys.stderr,
+                )
                 raise SystemExit(1)
             return dirname
 
@@ -170,11 +175,10 @@ def remove_worktree(
             worktree_path = worktree.path
             break
     if worktree_path is None:
-        branches = ", ".join(wt.branch for wt in worktrees if wt.branch is not None) or "none"
-        print(
-            f"error: no worktree for branch '{branch}'; branches with worktrees: {branches}",
-            file=sys.stderr,
-        )
+        # The first worktree is the main one, which cannot be removed.
+        removable = [wt.branch for wt in worktrees[1:] if wt.branch is not None]
+        known = name_clause(branch, removable, "branches with worktrees") or "no branch has one"
+        print(f"error: no worktree for branch '{branch}'; {known}", file=sys.stderr)
         raise SystemExit(1)
 
     remove_worktree_at(

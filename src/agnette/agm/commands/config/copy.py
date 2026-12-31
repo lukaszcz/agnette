@@ -13,6 +13,6 @@ from agnette.core.path import display_path
 def run(args: ConfigCopyArgs) -> None:
     target = Path(args.dirname)
     if not target.is_dir():
-        print(f"error: {display_path(target)} is not a directory", file=sys.stderr)
+        print(f"error: {display_path(target)} is not an existing directory", file=sys.stderr)
         raise SystemExit(1)
     copy_config(target=target)

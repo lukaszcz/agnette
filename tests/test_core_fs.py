@@ -469,6 +469,13 @@ class TestFsWriteNormal:
         fs.mkdir(tmp_path)
         assert existing.read_text(encoding="utf-8") == "keep"
 
+    @pytest.mark.parametrize("below", [False, True])
+    def test_mkdir_names_the_file_in_its_way(self, tmp_path: Path, below: bool) -> None:
+        file = tmp_path / "afile"
+        file.touch()
+        with pytest.raises(NotADirectoryError, match="afile"):
+            fs.mkdir(file / "sub" if below else file)
+
     def test_write_text_creates_file(self, tmp_path: Path) -> None:
         f = tmp_path / "out.txt"
         fs.write_text(f, "content")

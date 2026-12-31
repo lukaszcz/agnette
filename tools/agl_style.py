@@ -938,7 +938,8 @@ def restyle(source: str, *, fields: bool = True) -> tuple[str, list[Violation]]:
                 Path(),
                 violations[0].line,
                 "manual",
-                "restyling this source would change what it means; fix it by hand",
+                f"{violations[0].message}; restyling this source would change what it means, "
+                "so fix it by hand",
             )
         ]
     return styled, violations
@@ -1373,7 +1374,8 @@ def _restyle_literals(
                         path,
                         run.start_line,
                         "manual",
-                        "an AgL snippet needs restyling that cannot be applied automatically",
+                        "this AgL snippet cannot be restyled automatically, so fix it by hand: "
+                        f"{found[0].message}",
                     )
                 ]
             )
@@ -1434,6 +1436,9 @@ def main(argv: Sequence[str]) -> int:
     fixing = flags == ["--fix"]
 
     given = [Path(argument).resolve() for argument in argv if not argument.startswith("-")]
+    if not_files := [str(path) for path in given if not path.is_file()]:
+        print(f"error: not an existing file: {', '.join(not_files)}", file=sys.stderr)
+        return 2
     violations: list[Violation] = []
     changed: list[Path] = []
     for path in given or list(_sources(REPO_ROOT)):

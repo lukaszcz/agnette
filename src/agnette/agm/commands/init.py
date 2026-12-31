@@ -44,12 +44,9 @@ def looks_like_repo_url(value: str) -> bool:
 def derive_project_name(repo_url: str) -> str:
     try:
         return git_helpers.repo_name_from_url(repo_url)
-    except ValueError:
-        print(
-            f"error: could not derive project name from repo url: {repo_url}",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
+    except ValueError as error:
+        print(f"error: {error}; or give PROJECT_NAME before the URL", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 def write_file_if_missing(path: Path, content: str) -> None:
@@ -206,11 +203,15 @@ def run(args: InitArgs) -> None:
         proj = positional[0]
         repo_url = positional[1]
 
-    if args.clone and not repo_url:
-        print("error: --clone requires REPO_URL", file=sys.stderr)
-        raise SystemExit(1)
-    if args.branch is not None and not repo_url:
-        print("error: --branch requires REPO_URL", file=sys.stderr)
+    needs_url = "--clone" if args.clone else "--branch" if args.branch is not None else None
+    if needs_url is not None and not repo_url:
+        # One argument is a URL only when it looks like one; of two, the second always is.
+        hint = (
+            f"; '{proj}' was read as PROJECT_NAME: if it is the URL, give PROJECT_NAME before it"
+            if proj
+            else ""
+        )
+        print(f"error: {needs_url} requires REPO_URL{hint}", file=sys.stderr)
         raise SystemExit(1)
     if args.clone and not proj:
         proj = derive_project_name(repo_url)

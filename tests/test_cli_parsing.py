@@ -1179,11 +1179,22 @@ class TestHelp:
         assert result.exit_code == 1
         assert "'bogus'" in result.output
 
-    def test_help_with_unknown_multi_segment_path(self, runner: CliRunner) -> None:
-        result = invoke(runner, ["help", "nonexistent", "sub"])
+    @pytest.mark.parametrize(
+        ("words", "named"),
+        [
+            (["dpe", "list"], "'dpe'"),
+            (["worktre"], "did you mean 'worktree'"),
+            (["dep", "swich"], "did you mean 'switch'"),
+            (["dep", "list", "extra"], "'dep list extra'"),
+        ],
+    )
+    def test_help_with_unknown_multi_segment_path(
+        self, runner: CliRunner, words: list[str], named: str
+    ) -> None:
+        result = invoke(runner, ["help", *words])
         assert result.exit_code == 1
         assert result.stdout == ""
-        assert result.stderr != ""
+        assert named in result.stderr
 
     def test_run_help_mentions_agm_home_relocation(self, runner: CliRunner) -> None:
         result = invoke(runner, ["help", "run"])
@@ -1291,9 +1302,10 @@ class TestInitEmbeddedAndWorkspaceMutualExclusion:
 class TestRunWithUnrecognizedFlags:
     def test_run_with_flag_before_command_exits(self) -> None:
         runner = CliRunner()
-        result = invoke(runner, ["run", "--unknown-flag"])
+        result = invoke(runner, ["run", "--no-sandbx"])
         assert result.exit_code == 1
-        assert "--unknown-flag" in result.output
+        assert "'--no-sandbx'" in result.output
+        assert "did you mean '--no-sandbox'" in result.output
 
 
 class TestParserHelpers:

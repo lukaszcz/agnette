@@ -8,37 +8,36 @@ from pathlib import Path
 import agnette.vcs.git as git_helpers
 from agnette.agm.cli_support.args import DepRemoveArgs
 from agnette.agm.project.config_git import commit_config_dir_changes
-from agnette.agm.project.dependency_checkout import main_dep_repo
+from agnette.agm.project.dependency_checkout import checkout_name, main_dep_repo, require_dep_dir
 from agnette.agm.project.dependency_env import (
     remove_dependency_entries,
     reselect_dependency_checkout,
 )
 from agnette.agm.project.layout import project_deps_dir, require_current_project_dir
 from agnette.core import dry_run
-from agnette.core.fs import is_dir, rmtree
+from agnette.core.fs import rmtree
 from agnette.core.path import display_path, is_portable_relative_path
+from agnette.util.text import name_clause
 
 
 def _parse_target(target: str, *, remove_all: bool) -> tuple[str, str | None]:
     dep, sep, ref = target.partition("/")
-    if not dep:
-        print(f"error: invalid dependency target: {target}", file=sys.stderr)
-        raise SystemExit(1)
-    if remove_all:
-        if sep:
-            print("error: --all expects DEP, not DEP/BRANCH", file=sys.stderr)
-            raise SystemExit(1)
-        if not is_portable_relative_path(dep):
-            print(f"error: invalid dependency target: {target}", file=sys.stderr)
-            raise SystemExit(1)
-        return dep, None
-    if not sep or not ref:
-        print("error: expected DEP/BRANCH, or use --all DEP", file=sys.stderr)
-        raise SystemExit(1)
-    if not is_portable_relative_path(target):
-        print(f"error: invalid dependency target: {target}", file=sys.stderr)
-        raise SystemExit(1)
-    return dep, ref
+    if remove_all and dep and sep:
+        problem = f"--all expects DEP, not DEP/BRANCH: use '--all {dep}'"
+    elif not remove_all and dep and not ref:
+        problem = (
+            f"expected DEP/BRANCH, got '{target}'; "
+            f"to remove the whole dependency, use 'agm dep rm --all {dep}'"
+        )
+    elif not is_portable_relative_path(target):
+        form = "DEP" if remove_all else "DEP/BRANCH"
+        problem = (
+            f"invalid dependency target '{target}': expected {form}, as 'agm dep list --all' shows"
+        )
+    else:
+        return dep, ref or None
+    print(f"error: {problem}", file=sys.stderr)
+    raise SystemExit(1)
 
 
 def _require_descendant(parent: Path, path: Path, *, description: str) -> Path:
@@ -47,7 +46,11 @@ def _require_descendant(parent: Path, path: Path, *, description: str) -> Path:
     resolved_parent = parent.resolve(strict=False)
     resolved_path = path.resolve(strict=False)
     if resolved_path == resolved_parent or not resolved_path.is_relative_to(resolved_parent):
-        print(f"error: {description} escapes {display_path(parent)}", file=sys.stderr)
+        print(
+            f"error: {description} {display_path(resolved_path)} lies outside "
+            f"{display_path(parent)}, so it is not removed",
+            file=sys.stderr,
+        )
         raise SystemExit(1)
     return resolved_path
 
@@ -101,7 +104,8 @@ def _require_removable(repo_path: Path, worktrees: list[git_helpers.WorktreeInfo
     for worktree in worktrees:
         reason = None
         if worktree.locked:
-            reason = "it is locked"
+            unlock = f"git -C {display_path(worktree.path)} worktree unlock ."
+            reason = f"it is locked; to unlock it, use '{unlock}'"
         elif not git_helpers.worktree_is_clean(worktree.path):
             reason = "it has uncommitted or untracked files"
         elif git_helpers.worktree_has_submodules(worktree.path):
@@ -156,9 +160,7 @@ def run(args: DepRemoveArgs) -> None:
     project_dir = require_current_project_dir()
     deps_dir = project_deps_dir(project_dir)
     dep_dir = _resolve_dependency_path(deps_dir, dep)
-    if not is_dir(dep_dir):
-        print(f"error: deps/{dep} does not exist", file=sys.stderr)
-        raise SystemExit(1)
+    require_dep_dir(deps_dir, dep, dep_dir)
 
     repo_path = main_dep_repo(dep_dir)
     linked_worktrees = _linked_worktrees(repo_path=repo_path)
@@ -172,7 +174,9 @@ def run(args: DepRemoveArgs) -> None:
             if worktree.branch is None:
                 path = display_path(worktree.path)
                 print(
-                    f"error: cannot remove detached dependency worktree at {path}",
+                    f"error: cannot remove dependency '{dep}': the HEAD of its checkout {path} is "
+                    "detached, so commits on no branch would be lost; to give them up, first use "
+                    f"'agm dep rm {dep}/{checkout_name(dep_dir, worktree.path)}'",
                     file=sys.stderr,
                 )
                 raise SystemExit(1)
@@ -186,7 +190,9 @@ def run(args: DepRemoveArgs) -> None:
     if ref == "repo" or target_path.resolve(strict=False) == repo_path.resolve(strict=False):
         if linked_worktrees:
             print(
-                f"error: cannot remove deps/{dep} while other worktrees exist",
+                f"error: cannot remove {dep}/{ref}, the main checkout of '{dep}', while others "
+                f"exist: {', '.join(display_path(wt.path) for wt in linked_worktrees)}; "
+                f"to remove the whole dependency, use 'agm dep rm --all {dep}'",
                 file=sys.stderr,
             )
             raise SystemExit(1)
@@ -197,7 +203,16 @@ def run(args: DepRemoveArgs) -> None:
     if selected_worktree is None:
         selected_worktree = _worktree_for_branch(linked_worktrees, ref)
     if selected_worktree is None:
-        print(f"error: dependency worktree does not exist: deps/{dep}/{ref}", file=sys.stderr)
+        checkouts = [
+            name
+            for path in (repo_path, *(worktree.path for worktree in linked_worktrees))
+            if (name := checkout_name(dep_dir, path)) is not None
+        ]
+        print(
+            f"error: dependency '{dep}' has no checkout '{ref}'; "
+            f"{name_clause(ref, checkouts, 'checkouts')}",
+            file=sys.stderr,
+        )
         raise SystemExit(1)
     _require_descendant(
         dep_dir,

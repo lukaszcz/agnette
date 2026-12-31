@@ -96,6 +96,7 @@ from agnette.packages.activation import select_package_roots
 from agnette.packages.development import discover_development_packages
 from agnette.packages.store import context_layers
 from agnette.sandbox.prepare import lazy_sandbox_context
+from agnette.util.text import sentence_case
 
 
 def _resolve_param_seeds(
@@ -110,11 +111,11 @@ def _resolve_param_seeds(
     """
     collision = colliding_declarations((*loaded, *new))
     if collision is not None:
-        raise AglError(collision)
+        raise AglError(sentence_case(f"{collision}."))
     try:
         return resolve_declaration_route_values(config, new, declaration_route_tables(loaded))
     except QualifiedConfigLookupError as exc:
-        raise AglError(str(exc)) from exc
+        raise AglError(sentence_case(f"{exc}.")) from exc
 
 
 def _engine_values(general_config: GeneralConfig, tokens: Sequence[str]) -> ProgramlessEngineValues:

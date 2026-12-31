@@ -1022,11 +1022,28 @@ def test_registered_command_help_degrades_when_the_index_is_unreadable(tmp_path:
     assert result.stdout == ""
 
 
-def test_unknown_command_without_registered_entry_keeps_click_error() -> None:
-    result = invoke(CliRunner(), ["not-a-command"])
+@pytest.mark.parametrize(
+    ("argv", "suggested"),
+    [
+        (["lnit"], "'lint'"),
+        (["help", "lnit"], "'lint'"),
+        (["opne"], "'open'"),
+        (["help", "tools", "chek"], "'check'"),
+        (["tools", "chek"], "'check'"),
+    ],
+)
+def test_an_unknown_command_suggests_built_in_and_registered_ones(
+    tmp_path: Path, argv: list[str], suggested: str
+) -> None:
+    home = tmp_path / "home"
+    commands = {"lint": "tools/main::main", "tools check": "tools/main::main"}
+    write_installed_package(home, "tools", commands=commands)
 
-    assert result.exit_code == 2
-    assert "not-a-command" in result.output
+    result = invoke(CliRunner(), argv, env={"HOME": str(home)})
+
+    assert result.exit_code == (1 if argv[0] == "help" else 2)
+    assert f"'{' '.join(argv[argv[0] == 'help' :])}'" in result.stderr
+    assert f"did you mean {suggested}" in result.stderr
 
 
 def test_builtin_commands_do_not_load_the_package_index(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1850,6 +1867,7 @@ def test_exec_rejects_missing_module_in_an_active_package(tmp_path: Path) -> Non
     assert result.exit_code == 1
     assert result.stdout == ""
     assert "tools/review::main" in result.stderr
+    assert "'tools/main'" in result.stderr
 
 
 def test_exec_unknown_installed_reference_exits_cleanly() -> None:

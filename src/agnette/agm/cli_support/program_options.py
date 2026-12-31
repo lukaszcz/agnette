@@ -76,6 +76,7 @@ from agnette.agm.cli_support.execution_options import (
     execution_option_flags,
     write_execution_options,
 )
+from agnette.agm.parser import error_clause
 from agnette.core.origin import UNNAMED_ARGUMENT, HostValue, ValueOrigin
 from agnette.host_params.projection import (
     ProjectedOption,
@@ -174,10 +175,10 @@ class ProgramHelpRequested(_HelpSignal):
 class CommandUsageError(Exception):
     """Raised when a command's arguments or engine-setting values are invalid.
 
-    Carries the message and, for a program command, the selected ``program def``'s
-    declaration and command (when known), so the caller renders the usage message
-    its invocation calls for -- a plain ``agm exec``/``agm repl`` usage error, or a
-    registered command's help -- without a second discovery pass.
+    Carries the message, as it reads after ``error: ``, and, for a program command, the
+    selected ``program def``'s declaration and command (when known), so the caller renders the
+    usage message its invocation calls for -- a plain ``agm exec``/``agm repl`` usage error, or
+    a registered command's help -- without a second discovery pass.
     """
 
     def __init__(
@@ -187,7 +188,7 @@ class CommandUsageError(Exception):
         command: "ProgramCommand | None" = None,
     ) -> None:
         super().__init__(message)
-        self.message = message
+        self.message = error_clause(message)
         self.program = program
         self.command = command
 
@@ -699,12 +700,18 @@ def _supplied_value(
     supplied; a negative one is a token and always stands.
     """
     positive = cast(tuple[object, ...], values.get(_positive_dest(index), ()))
+    typed_positive = [flag for flag in typed if flag not in negatives]
+    typed_negative = [flag for flag in typed if flag in negatives]
+    # A ``--no-x`` token against an environment-supplied positive is no
+    # contradiction, since a CLI token outranks the environment.
+    if typed_positive and typed_negative:
+        raise ValueError(
+            f"Options {typed_positive[0]!r} and {typed_negative[0]!r} cannot both be supplied"
+        )
     bool_form = projected.value_form is ValueForm.BOOL
     if bool_form and paired_polarities:
         _reject_repetition(positive, typed)
         return _NOT_SUPPLIED if suppress_positive or not positive else positive[0]
-    typed_positive = [flag for flag in typed if flag not in negatives]
-    typed_negative = [flag for flag in typed if flag in negatives]
     _reject_repetition(positive, typed_positive)
     if not bool_form and not is_nullable_value_form(projected.value_form):
         if suppress_positive or not positive:
@@ -712,16 +719,6 @@ def _supplied_value(
         return token_raw_value(projected, cast(str, positive[0]))
     negative = cast(tuple[object, ...], values.get(_negative_dest(index), ()))
     _reject_repetition(negative, typed_negative)
-    # Two Click parameters, so only their sources tell a supplied token from
-    # an ``@opt-env`` value. Both polarities typed together is the
-    # contradiction; a ``--no-x`` token against an environment-supplied
-    # positive is not, since a CLI token outranks the environment.
-    if _from_commandline(ctx, _positive_dest(index)) and _from_commandline(
-        ctx, _negative_dest(index)
-    ):
-        raise ValueError(
-            f"Options {typed_positive[0]!r} and {typed_negative[0]!r} cannot both be supplied"
-        )
     if negative:
         return False if bool_form else option_none_raw()
     if suppress_positive or not positive:
@@ -1227,13 +1224,14 @@ class ProgramCommand:
             or _from_commandline(ctx, _negative_dest(index))
         )
         slots = self._token_slots(len(cli_tokens), flagged)
-        if any(slot is None for slot, _by_name in slots) and any(
-            by_name for _slot, by_name in slots
-        ):
+        surplus = [
+            token for token, (slot, _) in zip(cli_tokens, slots, strict=True) if slot is None
+        ]
+        if surplus and any(by_name for _slot, by_name in slots):
             # Tokens routed by name leave the binder's positional list short
             # of the slots it walks, so it would pair a surplus token with a
             # slot already filled instead of reporting the overflow.
-            raise ValueError("Too many positional arguments")
+            raise ValueError(f"Too many positional arguments: {', '.join(map(repr, surplus))}")
         positionally_filled = frozenset(slot.name for slot, _by_name in slots if slot is not None)
         typed_options = self._read_tokens(tokens, frozenset())[3]
 
@@ -1613,7 +1611,9 @@ def _ambiguous_option_message(
         f"{candidate.declaration_path} ({', '.join(entries[candidate].option_spellings)})"
         for candidate in candidates
     )
-    return f"ambiguous option {spelling!r}: {descriptions}"
+    return (
+        f"option {spelling!r} is ambiguous; use a spelling of one parameter instead: {descriptions}"
+    )
 
 
 def _ambiguous_click_options(

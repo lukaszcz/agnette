@@ -87,6 +87,7 @@ from agnette.agm.cli_support.engine_seeds import (
 )
 from agnette.agm.cli_support.exec_roots import effective_exec_roots_or_none
 from agnette.agm.cli_support.exec_target import (
+    NO_PROGRAM_SOURCE,
     ExecTargetError,
     PackageProgramReference,
     resolve_installed_reference,
@@ -141,6 +142,7 @@ from agnette.packages.manifest import (
 )
 from agnette.packages.model import PackageInfo, owning_package
 from agnette.sandbox.prepare import lazy_sandbox_context
+from agnette.util.text import name_clause
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -331,13 +333,23 @@ def _package_program_route(
     return _PackageProgramRoute(package, command_paths_for_program(package.manifest, reference))
 
 
-def _registered_command_mismatch(command_path: str) -> NoReturn:
-    """Report a cached command that does not agree with its active package."""
+def _registered_command_mismatch(command_path: str, package: str) -> NoReturn:
+    """Report a command whose registration, just looked up, differs in its active package."""
     print(
-        f"error: registered command {command_path!r} does not match its active package",
+        f"error: the registration of command {command_path!r} in package {package!r} changed "
+        "while the command was starting; run it again",
         file=sys.stderr,
     )
     raise SystemExit(1)
+
+
+def _other_spelling(flag: str, subject: str) -> str:
+    """Return the advice to respell *subject*'s option, which now is *flag*."""
+    long = flag.startswith("--")
+    return (
+        f"give {subject} another "
+        f"{'option name' if long else 'letter'} with '{'@opt-name' if long else '@opt-short'}'"
+    )
 
 
 def _program_option_error_message(error: ProgramOptionError) -> str:
@@ -346,10 +358,13 @@ def _program_option_error_message(error: ProgramOptionError) -> str:
         case ReservedFlagError(parameter=parameter, flag=flag):
             return (
                 f"Program parameter {parameter!r} cannot take the option {flag!r}: "
-                "the command reserves it."
+                f"the command reserves it; {_other_spelling(flag, 'the parameter')}."
             )
         case DuplicateOptionFlagError(first_parameter=first, second_parameter=second, flag=flag):
-            return f"Program parameters {first!r} and {second!r} both take the option {flag!r}."
+            return (
+                f"Program parameters {first!r} and {second!r} both take the option {flag!r}; "
+                f"{_other_spelling(flag, 'one of them')}."
+            )
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 
@@ -448,7 +463,7 @@ def run(
         entry_path = Path(args.file)
         diagnostic_source_name = args.file
     else:
-        print("error: exec requires either a FILE or -c/--code", file=sys.stderr)
+        print(f"error: {NO_PROGRAM_SOURCE}", file=sys.stderr)
         raise SystemExit(1)
 
     ctx = current_config_context()
@@ -593,7 +608,11 @@ def run(
     selection = select_entry_program(discovery.programs, requested=args.program)
     entry_programs = selection.entry_programs
     if not entry_programs:
-        print(f"error: {args.file} declares no 'program def' to run", file=sys.stderr)
+        print(
+            f"error: {args.file} declares no 'program def' to run; "
+            "add one, such as: program def main() -> unit = ...",
+            file=sys.stderr,
+        )
         raise SystemExit(1)
 
     selected_program = selection.selected
@@ -794,29 +813,39 @@ def run_registered(
     if package is not None and command_path is not None:
         command = expanded_commands(target.package.manifest).get(command_path)
         if command is None or command.program is None:
-            _registered_command_mismatch(command_path)
+            _registered_command_mismatch(command_path, package)
         if command.program != program:
             # The index deliberately remains an install-time cache. Editable
             # packages are its one live exception: their manifest is reread
             # above with the active package selection, so follow a changed
             # registration while immutable cached entries stay fail-closed.
             if target.package.installed:
-                _registered_command_mismatch(command_path)
+                _registered_command_mismatch(command_path, package)
             program = command.program
             target = _resolve_installed_reference_or_exit(
                 program, context=context, package_name=package
             )
 
     if not target.entry_path.is_file():
+        modules = sorted(
+            "/".join(target.package.module_id_segments(file))
+            for tree in target.package.module_trees
+            for file in tree.root.rglob("*.agl")
+        )
+        hint = name_clause(target.module_id.path_str(), modules, "modules")
         print(
             f"error: installed program reference {program!r}: "
-            f"module file {display_path(target.entry_path)} does not exist",
+            f"module file {display_path(target.entry_path)} does not exist; {hint}",
             file=sys.stderr,
         )
         raise SystemExit(1)
-    if owning_package(target.entry_path, target.packages) is not target.package:
+    owner = owning_package(target.entry_path, target.packages)
+    if owner is not target.package:
         print(
-            f"error: installed program reference {program!r} is not owned by its active package",
+            f"error: installed program reference {program!r}: "
+            f"module file {display_path(target.entry_path)} belongs to "
+            f"{'no active package' if owner is None else f'package {owner.manifest.name!r}'}, "
+            f"not to {target.package.manifest.name!r}",
             file=sys.stderr,
         )
         raise SystemExit(1)
