@@ -1,0 +1,57 @@
+# One agent session repairs failing tests until they pass, and every outcome leaves a written
+# report behind.
+import std/fs
+import std/path
+
+enum Step
+  | Edited(files: array[path], note: text)
+  | GaveUp(reason: text)
+
+record Attempt
+  failure: text
+  step: Step
+
+exception Unrepaired extends Exception
+  attempts: array[Attempt]
+
+def failure-of(command: text) -> Option[text] =
+  try
+    exec(command)
+    None
+  catch ExecError as error =>
+    Some("exit code %{error.exit-code}: %{error.stderr.trim()}")
+
+def Attempt::line(self) -> text =
+  case self.step of
+    | Edited(files, note) => "%{self.failure} -> %{note} in %{files.size()} files"
+    | GaveUp(reason) => "%{self.failure} -> gave up: %{reason}"
+
+def repair(session: Session, command: text, limit: int, attempts: array[Attempt]) -> unit =
+  do[limit]
+    case failure-of(command) of
+      | None => return
+      | Some(_ as failure) =>
+          let step: Step = session.ask(
+            "Attempt %{attempts.size() + 1}. The tests fail with %{failure}. Fix them.",
+            parse-error-retries = 1,
+          )
+          attempts.push(Attempt(failure, step))
+          case step of
+            | Edited(_, _) => ()
+            | GaveUp(reason) => raise Unrepaired(message = reason, attempts = attempts)
+
+program def main(command: text, root: path, limit: int = 2) -> unit =
+  let report = path::join([root, "repair.log"])
+  let session = Session::open(AgentPi("fixer", "model", "high"))
+  let attempts: array[Attempt] = []
+  try
+    repair(session, command, limit, attempts)
+    print("repaired after %{attempts.size()} attempts")
+  catch MaxIterationsExceeded =>
+    raise Unrepaired(message = "still failing", attempts = attempts)
+  finally =>
+    session.close()
+    fs::write(report, "")
+    for attempt in attempts do
+      fs::append(report, attempt.line() ++ "\n")
+    print(fs::read(report))
