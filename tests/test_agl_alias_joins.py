@@ -241,16 +241,17 @@ def test_an_inferred_argument_is_checked_like_a_written_one(
 
 def test_generic_arguments_in_every_pair(tmp_path: Path) -> None:
     pool = {"p": ("P",), "r": ("R",), "pp": ("PP", "P"), "t": (), "ip": ("Id[P]", "P")}
-    for count, operands in enumerate(combinations_with_replacement(pool, 3)):
+    expected = {}
+    for operands in combinations_with_replacement(pool, 3):
         chains = [pool[operand] for operand in operands]
         common: tuple[str, ...] = chains[0]
         for chain in chains[1:]:
             while common and chain[-len(common) :] != common:
                 common = common[1:]
-        expected = common[0] if common else "text"
-        for order, chosen in enumerate(sorted(set(permutations(operands)))):
-            expression = "pick({0}, {1}, {2})".format(*chosen)
-            assert _joined(tmp_path / f"{count}-{order}", expression) == expected, expression
+        for order in permutations(operands):
+            expected[f"pick({', '.join(order)})"] = common[0] if common else "text"
+    typed = _let_types(tmp_path, _probe("", list(expected)))
+    assert dict(zip(expected, typed, strict=True)) == expected
 
 
 @pytest.mark.parametrize(
