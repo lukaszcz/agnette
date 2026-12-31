@@ -56,8 +56,6 @@ def write_file_if_missing(path: Path, content: str) -> None:
 
 
 def ensure_gitignore_entry(path: Path, entry: str) -> None:
-    if not entry:
-        return
     if exists(path):
         content = read_text(path, encoding="utf-8")
         existing_lines = content.splitlines()
@@ -187,9 +185,6 @@ def use_embedded_layout(args: InitArgs, *, project_dir: Path, repo_url: str) -> 
 
 def run(args: InitArgs) -> None:
     positional: list[str] = args.positional
-    if len(positional) > 2:
-        raise SystemExit(1)
-
     proj = ""
     repo_url = ""
     if not positional:
