@@ -127,7 +127,9 @@ def _matrix_batch_source(declarations: str, matrices: Sequence[Sequence[str]]) -
 def test_case_source_payload_selects_non_exhaustive_issue() -> None:
     _, _, case_compiled = _compile("case true of | false => 0")
     assert isinstance(case_compiled.normalized.source, CaseSite)
-    assert isinstance(case_compiled.issues[0], NonExhaustiveIssue)
+    issue = case_compiled.issues[0]
+    assert isinstance(issue, NonExhaustiveIssue)
+    assert issue.witness == BoolWitness(True)
 
 
 def _compile_graph_case(tmp_path: Path, modules: dict[str, str]) -> CompiledMatchSite:
@@ -961,6 +963,8 @@ def test_negative_alias_to_other_enum_is_not_selected_as_owner(tmp_path: Path) -
     issue = cast(NonExhaustiveIssue, unavailable.issues[0])
 
     assert isinstance(issue.witness, ConstructorWitness)
+    module_id, scope_path, member = issue.witness.constructor
+    assert (module_id.path_str(), scope_path, member) == ("library/remote", ("Remote",), "empty")
 
 
 def test_reexported_alias_chain_selects_its_target_enum(tmp_path: Path) -> None:
