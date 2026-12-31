@@ -85,6 +85,11 @@
       "expect": {"stdout": "true\ntrue\ntrue\ntrue\n", "calls": {}}
     },
     {
+      "name": "text_outside_ascii_is_written_as_itself",
+      "params": {"mode": 12},
+      "expect": {"stdout": "{\"ż\": \"naïve 日本\"}\n", "calls": {}}
+    },
+    {
       "name": "kind_names_every_value_category_and_size_counts_only_containers",
       "params": {"mode": 10},
       "expect": {

@@ -381,6 +381,7 @@ print [git::merge-base("main", "topic") == Some(first), git::is-ancestor("main",
 print git::branch::compare("topic", "main")
 
 fs::write("c.txt", "new\\n")
+print [git::is-clean(), git::is-clean(untracked = false)]
 git::add(["c.txt"])
 git::reset-files(["c.txt"])
 print git::status().entries.map(.state)
@@ -447,6 +448,7 @@ def test_a_local_history_is_managed_in_the_working_directory_by_default(
         "true",
         "[true, true]",
         "Divergence(ahead = 1, behind = 0)",
+        "[false, true]",
         "[EntryState::Untracked]",
         "[Change::Deleted]",
         "[true, false]",

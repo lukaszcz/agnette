@@ -307,8 +307,11 @@ def _outcome_kinds(workdir: Path) -> dict[str, Any]:
 
 
 def test_outcomes_are_classified_as_delivered_failed_or_ended(tmp_path: Path) -> None:
-    outcomes = run_callable(_outcome_kinds, tmp_path, timeout=RUN_TIMEOUT).value
+    result = run_callable(_outcome_kinds, tmp_path, timeout=RUN_TIMEOUT)
+    outcomes = result.value
 
+    # What a child says as it fails or exits is no output of the program.
+    assert result.stdout == ""
     assert outcomes["delivered"] == ["D", "payload"]
     failed = outcomes["failed"]
     assert failed[0] == "F"

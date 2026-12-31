@@ -30,6 +30,19 @@ instance Show[Tag]
 
 def shower[A]{Show[A]}(value: A) -> () -> text = fn() => "%{value}"
 
+record Box[A]
+  item: A
+
+instance[A]{Show[A]} Show[Box[A]]
+  def show(self) =
+    let shows = ps::wait(ps::fork(fn() => shower(self.item)))
+    shows()
+
+# The `Show` of the arrays in the boxes depends on `A`, bound where the tree is shown.
+record Tree[A]
+  box: Box[array[A]]
+  children: array[Tree[A]]
+
 # Both closures share the cell of the captured `var`.
 def make-meter() -> Meter =
   var n = 0
@@ -65,6 +78,9 @@ def scalars-and-closures() -> unit =
   # A closure keeps the `Show` instances it was made with.
   let shows: () -> text = ps::wait(ps::fork(fn() => shower([Tag("a"), Tag("b")])))
   check("show", shows() == '["#a", "#b"]')
+
+  # So does one made while showing a part of a recursive generic type.
+  print Tree(Box([Tag("a")]), [Tree(Box([Tag("b")]), [])])
 
   # A captured `var` travels as a cell: the closures still share it, apart from the parent.
   let meter: Meter = ps::wait(ps::fork(fn() => make-meter()))
