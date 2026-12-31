@@ -43,3 +43,32 @@ display::{normal, custom}(1, 2)
     result = run_inline_code(runtime, source)
     assert result.ok, result.error
     assert capsys.readouterr().out == '["normal"]\n["custom"]\n'
+
+
+def test_a_field_typed_by_an_alias_of_a_parameter_shows_by_the_alias(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source = """\
+type Secret[A] = A
+
+instance[A] Show[Secret[A]]
+  def show(self) = "***"
+
+record Login[A]
+  name: A
+  password: Secret[A]
+
+def shown[T](name: T) -> text = show(Login(name, name))
+
+print(Login("ann", "sesame"))
+print([Login(1, 2)])
+print(shown("ann"))
+"""
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    result = run_inline_code(runtime, source)
+    assert result.ok, result.error
+    assert capsys.readouterr().out == (
+        'Login(name = "ann", password = "***")\n'
+        '[Login(name = 1, password = "***")]\n'
+        'Login(name = "ann", password = "***")\n'
+    )
