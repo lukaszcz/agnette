@@ -1763,7 +1763,7 @@ class TestModuleParameterOptions:
         right = _module_param(ModuleId(("B", "two")), "level", BoolType(), short="t")
         command = _command_with_module_params(program, left, right)
 
-        assert command.parse(["--", "-tok"]).arguments.positional == ("-tok",)
+        assert _positional(command.parse(["--", "-tok"])) == ("-tok",)
 
     def test_attached_value_for_a_preceding_short_option_owns_an_ambiguous_letter(self) -> None:
         program = self._program()

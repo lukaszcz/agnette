@@ -68,6 +68,18 @@ def test_new_finds_a_branch_published_since_the_last_fetch_only_when_told_to_fet
     assert (worktree / "topic.txt").exists() is fetch
 
 
+def test_new_in_a_plain_repository_keeps_its_worktrees_inside(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = init_repo(tmp_path / "plain", env)
+    monkeypatch.chdir(repo)
+
+    result = invoke_agm("worktree", "new", "topic")
+
+    assert result.exit_code == 0
+    assert git_output(repo / "worktrees" / "topic", ["branch", "--show-current"], env) == "topic"
+
+
 def test_new_run_in_a_worktree_keeps_the_existing_worktree_of_its_branch(
     project: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

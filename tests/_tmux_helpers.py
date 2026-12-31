@@ -67,6 +67,12 @@ _dispatch() {
       # Real tmux exits 0 when the session exists and non-zero otherwise.
       _find_session "$@" || _status=1
       ;;
+    list-sessions)
+      cat "$log.sessions" 2>/dev/null || _status=1
+      ;;
+    list-windows)
+      printf '@0\n@1\n'
+      ;;
     display-message)
       # Real tmux expands #{var} in the format argument.
       # We return the hard-coded value for the requested variable.

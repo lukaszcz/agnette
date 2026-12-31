@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -24,6 +23,7 @@ from tests._exec_helpers import use_home
 from tests._fs_helpers import make_undecodable_file
 from tests._git_helpers import git_run, init_repo
 from tests._package_helpers import install_directory, write_installed_package
+from tests._tmux_helpers import use_fake_tmux
 
 _PARAM_SURFACE_PACKAGE = Path(__file__).parent / "agl" / "packages" / "param_surface"
 
@@ -864,33 +864,30 @@ def test_complete_run_command_ignores_an_unreadable_config(
     assert completion.complete_run_command(_make_ctx(), "") == ["npm"]
 
 
-def _fake_tmux(monkeypatch: pytest.MonkeyPatch, *, returncode: int = 0, stdout: str = "") -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        del args, kwargs
-        return subprocess.CompletedProcess(["tmux"], returncode, stdout=stdout, stderr="")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-
-def test_complete_tmux_session_reads_tmux_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    _fake_tmux(monkeypatch, stdout="alpha\nbeta\n")
+def test_tmux_targets_complete_from_the_running_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_fake_tmux(tmp_path, monkeypatch, running=["alpha", "beta"])
 
     assert completion.complete_tmux_session("a") == ["alpha"]
-
-
-def test_complete_tmux_window_reads_tmux_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    _fake_tmux(monkeypatch, stdout="@1\n@2\n")
-
-    assert completion.complete_tmux_window("@") == ["@1", "@2"]
+    assert completion.complete_tmux_window("@") == ["@0", "@1"]
 
 
 @pytest.mark.parametrize(
-    "complete", [completion.complete_tmux_session, completion.complete_tmux_window]
+    ("complete", "query"),
+    [
+        (completion.complete_tmux_session, "list-sessions"),
+        (completion.complete_tmux_window, "list-windows"),
+    ],
 )
 def test_tmux_completion_offers_nothing_when_tmux_fails(
-    monkeypatch: pytest.MonkeyPatch, complete: Callable[[str], list[str]]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    complete: Callable[[str], list[str]],
+    query: str,
 ) -> None:
-    _fake_tmux(monkeypatch, returncode=1, stdout="stale\n")
+    # The failing query still prints a line.
+    use_fake_tmux(tmp_path, monkeypatch, running=["alpha"], failing=query)
 
     assert complete("") == []
 
