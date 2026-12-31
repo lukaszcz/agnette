@@ -196,6 +196,14 @@ class TestHasExpectedWorktree:
 
         assert not has_expected_worktree(project, "feat", env=env)
 
+    def test_false_when_another_branch_sits_at_the_expected_path(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_project(tmp_path, env)
+        add_linked_worktree(project / "repo", project / "worktrees" / "feat", env, branch="other")
+
+        assert has_expected_worktree(project, "feat", env=env) is False
+
     def test_false_when_the_branch_is_not_checked_out_at_all(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:

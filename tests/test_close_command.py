@@ -15,6 +15,12 @@ from tests._git_helpers import add_linked_worktree, git_output, git_run, init_re
 from tests._tmux_helpers import running_tmux_sessions, use_fake_tmux
 
 
+@pytest.fixture(autouse=True)
+def fake_tmux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fake tmux in every test, also where the close is refused before reaching it."""
+    use_fake_tmux(tmp_path, monkeypatch)
+
+
 def _make_git_close_project(
     tmp_path: Path,
     env: dict[str, str],
