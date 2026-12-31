@@ -245,12 +245,11 @@ class _Fixpoint:
             for site in sites:
                 self.use(module, site.instance.decl_node_id, dict(site.type_args), caller, givens)
                 parts += tuple(part for part in site.context if takes_evidence(part[0], table))
-            if isinstance(request, TraitRequest | ReadingRequest):
-                for part in parts:
-                    self.visit(module, Recorded(TraitRequest(*part), givens, caller))
-                if instance is not None:
-                    decl = instance.instance.decl_node_id
-                    self.use(module, decl, dict(instance.type_args), caller, givens)
+            for part in parts:
+                self.visit(module, Recorded(TraitRequest(*part), givens, caller))
+            if instance is not None:
+                decl = instance.instance.decl_node_id
+                self.use(module, decl, dict(instance.type_args), caller, givens)
 
 
 def _component_uses(
