@@ -27,6 +27,11 @@ def run(args: PkgInstallArgs) -> None:
         if args.editable and args.reinstall:
             raise PackageInstallError("--reinstall cannot be used with --editable")
         source = Path(args.source)
+        if not source.exists():
+            raise PackageInstallError(
+                f"cannot install package from {args.source}: it does not exist; "
+                "expected a package directory or an .agmpkg archive"
+            )
         layers = pkg_target(context, project=args.project)
         if source.is_file() and not args.editable:
             plan = install_archive_with_plan(

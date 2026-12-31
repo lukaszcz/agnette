@@ -18,6 +18,7 @@ from agnette.agl.syntax.nodes import Attribute, Program
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.core import fs
+from agnette.core.path import display_path
 from agnette.packages.layout import TEST_TREE_DIRNAME
 from agnette.packages.walk import is_package, iter_module_files
 
@@ -161,7 +162,9 @@ def _resolve(text: str, cwd: Path, sources: _Sources) -> Target:
         return Target(text, _search(location, sources))
     if location.suffix != _MODULE_SUFFIX or not fs.is_file(location):
         expected = "an .agl file" if marker else "a directory or an .agl file"
-        raise TargetError(f"'{text}': not {expected}")
+        if fs.exists(location):
+            raise TargetError(f"'{text}': not {expected}")
+        raise TargetError(f"'{text}': {display_path(location)} does not exist; expected {expected}")
     files = sources.test_files([location])
     if not files:
         raise TargetError(f"'{text}': the file declares no test")

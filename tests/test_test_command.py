@@ -236,6 +236,12 @@ def later(item: Item) -> unit = assert(item.value == 2)
 
         assert (ran.code, ran.out) == (2, "")
 
+    def test_a_missing_target_is_told_from_one_of_the_wrong_kind(self, demo: Path) -> None:
+        write_file(demo / "notes.txt", "notes\n")
+
+        assert "does not exist" in _main(["test", "nowhere"]).err
+        assert "does not exist" not in _main(["test", "notes.txt"]).err
+
     def test_a_target_matching_nothing_fails_the_run(self, demo: Path) -> None:
         write_file(demo / "tests" / "a.agl", _PASSING)
 

@@ -254,6 +254,19 @@ def test_a_dry_run_reports_only_its_plan(tmp_path: Path, argv: list[str]) -> Non
     assert load_activation_index(global_store(home=home)) == persisted
 
 
+def test_installing_a_missing_source_names_the_source_not_a_manifest_in_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "no-such-source"
+
+    with pytest.raises(SystemExit):
+        install_command.run(PkgInstallArgs(str(source), editable=False, shadow=False))
+
+    error = capsys.readouterr().err
+    assert str(source) in error
+    assert "package.toml" not in error
+
+
 @pytest.mark.parametrize("operation", ["install", "uninstall"])
 def test_missing_package_is_rejected_without_activating_it(tmp_path: Path, operation: str) -> None:
     with pytest.raises(SystemExit) as raised:
