@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -15,8 +16,9 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
     UnknownQualifierError,
 )
+from agnette.agl.semantics.values import TextValue
 from tests.agl._scope_helpers import find_varref
-from tests.agl.ir_harness import make_inline_graph_from_files
+from tests.agl.ir_harness import evaluate_ir_graph, make_inline_graph_from_files
 from tests.agl.qualifier_support import span_text
 
 _TEXT = "def trim() -> int = 1\ndef split() -> int = 2\ndef debug() -> int = 3"
@@ -314,8 +316,57 @@ def test_constructing_alias_may_not_take_a_built_in_name(tmp_path: Path, entry: 
     _rejected_at_its_declaration(tmp_path, entry, _CONSTRUCTING_ALIAS_LIB)
 
 
-def test_built_in_definitions_are_still_reached_through_the_prelude(tmp_path: Path) -> None:
-    _resolve(tmp_path, "print(1)\nlet s = render(1)\n()", stdlib=True)
+_OWN_RENDER = "def render(value: int) -> int = value"
+
+
+@pytest.mark.parametrize(
+    ("header", "lib"),
+    [
+        ("import std/prelude::{render}\n", _OWN_RENDER),
+        ("import std/prelude\nuse std/prelude::*\n", _OWN_RENDER),
+        ("import std/prelude\nuse std/prelude::render\n", _OWN_RENDER),
+        ("import std/prelude::{render}\nimport lib::*\n", _OWN_RENDER),
+        ("import std/prelude::{render}\nimport lib\nuse lib::*\n", _OWN_RENDER),
+        ("import std/prelude\nimport lib::*\n", "export std/prelude::{render}"),
+        ("import std/prelude\nimport lib\nuse lib::*\n", "export std/prelude::{render}"),
+    ],
+)
+@pytest.mark.parametrize("region", [False, True])
+def test_a_built_in_is_read_bare_wherever_a_tail_or_use_exposes_it(
+    tmp_path: Path, header: str, lib: str, region: bool
+) -> None:
+    """A library's own function of its name, exposed beside it, does not compete."""
+    body = f"{header}let shown = render(1)\n"
+    entry = (
+        f"scope S\n{textwrap.indent(body, '  ')}end S\n\nlet result = S::shown"
+        if region
+        else f"{body}let result = shown"
+    )
+
+    bindings = evaluate_ir_graph(entry, {"lib": lib}, tmp_path)
+
+    assert bindings["result"] == TextValue("1")
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "import std/prelude\n",
+        "import std/prelude\nuse std/prelude::{print}\n",
+        "import std/prelude\nimport lib::*\n",
+        "import std/prelude::{render}\nuse std/prelude::{print as render}\n",
+        "import std/prelude\n\nscope S\n  use std/prelude::*\nend S\n\n",
+        "import std/prelude\n\nscope S\n  import std/prelude::{render}\nend S\n\n",
+    ],
+)
+def test_a_built_in_no_tail_or_use_exposes_is_not_defined(tmp_path: Path, header: str) -> None:
+    entry = f"{header}render(1)"
+    graph = make_inline_graph_from_files(tmp_path, {"entry": entry, "lib": _OWN_RENDER})
+
+    with pytest.raises(AglScopeError) as raised:
+        resolve_program(graph)
+
+    assert span_text(entry, raised.value.span) == "render"
 
 
 @pytest.mark.parametrize(

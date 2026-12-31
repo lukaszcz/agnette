@@ -1766,6 +1766,22 @@ _SCENARIOS = {
             ),
         },
     ),
+    "a-refusal-tells-of-a-declaration-of-another-kind": Scenario(
+        modules={
+            "p/a": "def f() -> int = 1\nscope T\n  def h() -> int = 3\nend T\n",
+            "p/b": "def f() -> int = 11\n",
+        },
+        header=("import p/* as api\nimport p/a::* hiding T::h",),
+        probes={
+            "ambiguous-functions-as-a-type": rejected(
+                "fn(v: api::f) => 1", AmbiguousQualificationError, "api::f"
+            ),
+            "ambiguous-functions-in-a-pattern": rejected(
+                "case 1 of | api::f(_) => 1 | _ => 2", AmbiguousQualificationError, "api::f"
+            ),
+            "hidden-function-as-a-type": rejected("fn(v: T::h) => 1", HiddenMemberError, "T::h"),
+        },
+    ),
     "a-type-is-a-member-of-its-own-scope-but-an-alias-is-none": Scenario(
         modules={"lib": "record Rec\n  x: int\n"},
         header=("import lib", "enum Color\n  | Red", "type C = Color"),

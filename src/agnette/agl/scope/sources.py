@@ -1979,15 +1979,6 @@ class ModuleSources(SourcesHost):
             node_id,
         )
 
-    def tail_exposed(self, exposed: NameAtom) -> tuple[QName, ...]:
-        """The declarations the root import tails expose as *exposed* that none removes."""
-        ways = self._import_env.unqualified_ways.get(exposed, {})
-        return tuple(
-            qname
-            for qname in self._import_env.unqualified.get(exposed, ())
-            if not self._ways_remove(ways.get(qname, ()), qname)
-        )
-
     def reachable_exports(self) -> Iterator[QName]:
         """Yield the exports of every contributing route no import's ``hiding`` removes."""
         for contribution in self._import_env.contributions.values():

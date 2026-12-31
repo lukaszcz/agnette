@@ -81,6 +81,7 @@ from agnette.agl.modules.ids import (
     spell_scope_path,
 )
 from agnette.agl.scope.attributes import recognize_attributes, resolvable_case_expression
+from agnette.agl.scope.hiding import removed
 from agnette.agl.scope.imports import (
     ImportEnv,
     ItemDeclaration,
@@ -97,6 +98,7 @@ from agnette.agl.scope.lookup import (
     lookup_bare_hidden,
     lookup_declared,
     lookup_qualified,
+    lookup_steps,
     shadowed_by_type_parameter,
     unknown_member,
 )
@@ -3249,10 +3251,11 @@ class _Resolver(ModuleSources):
             if ref is not None:
                 return QualifiedTarget(None, ref, None)
         reserved = name in _BUILTIN_CALL_NAMES
+        site = self._named_scope_path(start)
         found = lookup_bare(
             self,
             name,
-            self._named_scope_path(start),
+            site,
             LookupKind.VALUE,
             span=span,
             contributions=not reserved,
@@ -3262,7 +3265,7 @@ class _Resolver(ModuleSources):
             return found
         if found is not None and self._is_builtin_function_ref(found.ref):
             return found
-        builtin = self._bare_builtin_ref(name)
+        builtin = self._bare_builtin_ref(name, site)
         return None if builtin is None else QualifiedTarget(None, builtin, None)
 
     def _record_bare_value(
@@ -3734,15 +3737,22 @@ class _Resolver(ModuleSources):
     def _is_builtin_function_ref(self, ref: BindingRef | None) -> bool:
         return ref is not None and ref.kind is BinderKind.function_binding and ref.is_builtin
 
-    def _bare_builtin_ref(self, name: str) -> BindingRef | None:
-        """Find the host builtin made visible by the standard-library prelude."""
-        builtin_refs = [
-            ref
-            for qname in self.tail_exposed(name)
-            if self._is_builtin_function_ref(ref := self._cross_module_binding_ref(qname))
-        ]
-        if len(builtin_refs) == 1:
-            return builtin_refs[0]
+    def _bare_builtin_ref(self, name: str, site: ScopePath) -> BindingRef | None:
+        """The host built-in the import tails and uses expose as bare *name* in region *site*.
+
+        The nearest step exposing any decides; no other declaration of the name competes.
+        """
+        for step in lookup_steps(site):
+            exposed = {
+                candidate.target.key: candidate.target.ref
+                for candidate in self.contributed_at(
+                    step, (*step, name), LookupKind.VALUE
+                ).candidates
+                if self._is_builtin_function_ref(candidate.target.ref)
+                and not removed(candidate.hiding, candidate.target.key, self)
+            }
+            if exposed:
+                return next(iter(exposed.values())) if len(exposed) == 1 else None
         return None
 
     def _resolve_call(self, node: Call) -> None:
