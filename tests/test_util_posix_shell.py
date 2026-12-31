@@ -17,6 +17,8 @@ OPAQUE = HoleKind.OPAQUE
     [
         # No holes, one hole, plain states.
         (["echo hi"], ()),
+        (["echo \\"], ()),
+        (["echo ", " \\"], (U,)),
         (["echo ", ""], (U,)),
         (["echo '", "'"], (S,)),
         (['echo "', '"'], (D,)),

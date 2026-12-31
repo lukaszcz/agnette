@@ -65,25 +65,24 @@ def hole_quote_states(
                 if kinds[index - 1] is HoleKind.OPAQUE:
                     raise _Unmodeled
                 previous = None
-            state, previous = _scan(fragment, state, previous, index + 1 < len(fragments))
+            state, previous = _scan(fragment, state, previous)
     except _Unmodeled:
         states.extend([QuoteState.UNKNOWN] * (len(fragments) - 1 - len(states)))
     return tuple(states)
 
 
-def _scan(
-    fragment: str, state: QuoteState, previous: str | None, hole_follows: bool
-) -> tuple[QuoteState, str | None]:
+def _scan(fragment: str, state: QuoteState, previous: str | None) -> tuple[QuoteState, str | None]:
     """Scan *fragment* from *state*; return the state and the last unquoted-context char.
 
     *previous* is the char before the fragment: :data:`_START` at the template start, ``None``
-    right after a hole. Raises :class:`_Unmodeled` at an unmodelled construct.
+    right after a hole. Raises :class:`_Unmodeled` at an unmodelled construct, taking the end of
+    *fragment* to border a hole; after the last hole, the outcome no longer matters.
     """
     position = 0
     while position < len(fragment):
         char = fragment[position]
         following = fragment[position + 1 : position + 2]
-        at_end = not following and hole_follows
+        at_end = not following
         if state is QuoteState.SINGLE:
             if char == "'":
                 state = QuoteState.UNQUOTED
