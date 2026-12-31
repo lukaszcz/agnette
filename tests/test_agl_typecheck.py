@@ -4963,6 +4963,11 @@ class TestFuncDef:
     def test_funcdef_return_mismatch_rejected(self) -> None:
         reject_at('def f() -> int =\n  return "bad"\n  0', 'return "bad"')
 
+    def test_a_bare_return_gives_a_function_without_a_return_type_a_unit_result(self) -> None:
+        source = "def log(n: int) =\n  if n == 0 =>\n    return\n  print(n)\n"
+        assert_type(f"{source}log(1)", "unit")
+        reject_at(f"{source}let n: int = log(1)\nn", "let n: int = log(1)", framed_by=("log",))
+
     def test_funcdef_bare_return_requires_unit(self) -> None:
         reject_at("def f() -> int =\n  return\n  1", "return")
 

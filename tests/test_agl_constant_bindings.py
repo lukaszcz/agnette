@@ -58,6 +58,12 @@ def test_a_dict_key_is_compared_by_the_text_its_chain_folds_to(
     assert span_text(source, caught.value.span) == f"{key}: 2"
 
 
+def test_keys_with_no_comparable_constant_value_are_left_to_run_time() -> None:
+    resolve_and_check_entry(
+        'let one: json = 1\nlet two: json = 2\nlet d = {"%{one}": 1, "%{two}": 2, "3": 3}\n'
+    )
+
+
 _TAG = "record Tag\n  name: text\n"
 _OWN_TEXT = "instance Show[Tag]\n  def show(self) = self.name\n"
 _DEFAULT = 'let label = "%{Tag("a")}"\nrecord Note\n  title: text = label\n'
