@@ -523,9 +523,8 @@ class InferenceEngine:
                 parameter = origin.type_param and repr(TypeVarType(origin.type_param))
                 if origin.role is ConstraintRole.RECEIVER_WIDENING:
                     raise InferenceError(
-                        f"Cannot infer type argument '{parameter}' of '{origin.subject}' "
-                        "for this widened method receiver; annotate the receiver's type or "
-                        "cast it with 'as'.",
+                        f"Cannot infer type argument '{parameter}' of enum '{origin.subject}' from "
+                        "this receiver; annotate the receiver's type or cast it with 'as'.",
                         span=origin.span,
                     )
                 if origin.role is ConstraintRole.METHOD_RECEIVER:
@@ -537,7 +536,10 @@ class InferenceEngine:
                 if origin.type_param is None:
                     raise InferenceError(
                         f"Cannot infer type of {origin.subject}; add an explicit container "
-                        "type annotation.",
+                        "type annotation."
+                        if origin.role is ConstraintRole.LITERAL_ELEMENT
+                        else f"Cannot infer the type of a '?' in this call of '{origin.subject}'; "
+                        "annotate the function it makes.",
                         span=origin.span,
                     )
                 evidence = (
@@ -844,7 +846,7 @@ class InferenceEngine:
         evidence: _Evidence,
     ) -> None:
         self._raise_error(
-            f"Cannot unify '{left!r}' with '{right!r}'.",
+            f"Type mismatch: '{left!r}' and '{right!r}' must be the same type here.",
             origin,
             evidence,
         )
@@ -857,7 +859,9 @@ class InferenceEngine:
         evidence: _Evidence,
     ) -> None:
         del variable, typ
-        self._raise_error("Cannot infer an infinite type.", origin, evidence)
+        self._raise_error(
+            "Cannot infer a type here: it would have to contain itself.", origin, evidence
+        )
 
     def _raise_error(
         self,
@@ -878,8 +882,12 @@ class InferenceEngine:
         if earlier:
             bindings = [origin_ for origin_ in earlier if evidence[origin_]]
             first = bindings[0] if bindings else earlier[0]
-            subject = f"'{first.subject}'" if first.named else first.subject
-            cause = f"constrained by {first.role.value} {subject}"
+            constraint = (
+                f"{first.role.value} '{first.subject}'"
+                if first.named
+                else f"the {first.subject[:1].lower()}{first.subject[1:]}"
+            )
+            cause = f"constrained by {constraint}"
             related_message = (
                 f"First {cause}."
                 if first.type_param is None

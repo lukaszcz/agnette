@@ -1,8 +1,1 @@
-{
-  "diagnostic": {
-    "line": 2,
-    "message_contains": [
-      "numeric"
-    ]
-  }
-}
+{"diagnostic": {"line": 2, "message_contains": ["numeric", "interpolation"]}}

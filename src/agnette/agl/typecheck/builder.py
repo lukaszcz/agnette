@@ -50,12 +50,13 @@ to anchor a cycle — by the existing alias-cycle check in
 
 from __future__ import annotations
 
-from collections.abc import Callable, Container, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack
 from dataclasses import replace
 from typing import NamedTuple, cast
 
-from agnette.agl.builtin_traits import builtin_trait_of
+from agnette.agl.builtin_traits import BuiltinTrait, builtin_trait_of
+from agnette.agl.diagnostics import name_hint
 from agnette.agl.ir.reserved_nominals import RESERVED_ALIAS_IDS
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.scope.symbols import RESERVED_BUILTIN_TYPE_NAMES, AttributeFacts, field_facts
@@ -392,7 +393,12 @@ class _TypeBuilder:
             if trait.is_builtin:
                 kind = builtin_trait_of(trait)
                 if kind is None:
-                    raise AglTypeError(f"Unknown builtin trait '{trait.name}'.", span=trait.span)
+                    hint = name_hint(
+                        trait.name, [kind.value for kind in BuiltinTrait], "known builtin traits"
+                    )
+                    raise AglTypeError(
+                        f"Unknown builtin trait '{trait.name}'.{hint}", span=trait.span
+                    )
                 self._env.bind_builtin_trait(TraitBinding(trait.node_id, key, kind))
                 continue
             if not scope_path:
@@ -729,7 +735,7 @@ class _TypeBuilder:
         span: SourceSpan,
         *,
         is_builtin: bool = False,
-        expected_contracts: Container[str] | None = None,
+        expected_contracts: Collection[str] | None = None,
     ) -> None:
         # `name` carries its scope path joined with "::" (see
         # `_static_type_items`) when the declaration is scoped, so the check
@@ -745,7 +751,8 @@ class _TypeBuilder:
         bare_name = _bare_name(name)
         if is_builtin and expected_contracts is not None and bare_name not in expected_contracts:
             raise AglTypeError(
-                f"Unknown builtin type '{name}'.",
+                f"Unknown builtin type '{name}'."
+                f"{name_hint(bare_name, sorted(expected_contracts), 'builtin names of this kind')}",
                 span=span,
             )
         # Scope resolution rejects a duplicate declaration.
@@ -968,8 +975,8 @@ class _TypeBuilder:
                 )
             if record_member.name in seen_names:
                 raise AglTypeError(
-                    "Enum members must have distinct terminal names; "
-                    f"'{record_member.name}' is repeated.",
+                    "Enum members need distinct names, even when declared in different scopes; "
+                    f"two are named '{record_member.name}'.",
                     span=span,
                 )
             seen_declarations.add(record_member.decl_id)
@@ -1076,7 +1083,8 @@ class _TypeBuilder:
                 for fd in item.fields:
                     if fd.name in base_fields:
                         raise AglTypeError(
-                            f"Duplicate field '{fd.name}' in exception '{item.name}'.",
+                            f"Exception '{item.name}' already has the field '{fd.name}', "
+                            f"inherited from '{base_handle!r}'.",
                             span=fd.span,
                         )
                 base_external_names = self._env.type_table.field_external_names(base_handle)

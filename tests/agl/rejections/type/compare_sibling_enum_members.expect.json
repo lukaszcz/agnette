@@ -1,8 +1,1 @@
-{
-  "diagnostic": {
-    "message_contains": [
-      "Equality operands"
-    ],
-    "line": 4
-  }
-}
+{"diagnostic": {"message_contains": ["Equality operands", "as Option[int]"], "line": 4}}

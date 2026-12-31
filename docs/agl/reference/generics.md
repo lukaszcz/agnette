@@ -861,8 +861,8 @@ enum Perfect[T]
 program def main() -> unit =
   let bad: Perfect[int] = AgentPi().ask("Give me a value.")
   # static error: 'ask' needs 'Decodable[Perfect[int]]', which does not hold:
-  # type 'Perfect[int]' cannot be used as a decoding target: its recursive
-  # instantiations never close, so it has no finite JSON schema.
+  # 'Perfect' contains itself at ever larger type arguments, so 'Perfect[int]'
+  # has no finite JSON schema.
 ```
 
 A cast `source as Perfect[int]` reports the same unsolved `Decodable` goal.

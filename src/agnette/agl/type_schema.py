@@ -161,7 +161,7 @@ def build_param_decoder(
     table = builder.type_table
     if (
         not satisfies(typ, BuiltinTrait.DECODABLE, table, no_builtin_given)
-        or table.no_finite_schema_message(typ, use="a parameter type") is not None
+        or table.no_finite_schema_reason(typ) is not None
     ):
         if label is None:
             label = render_term(builder.display_term(typ), builder.world.shapes)

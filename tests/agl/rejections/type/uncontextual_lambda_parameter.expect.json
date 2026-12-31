@@ -1,6 +1,1 @@
-{
-  "diagnostic": {
-    "line": 2,
-    "message_contains": ["infer", "value"]
-  }
-}
+{"diagnostic": {"line": 2, "message_contains": ["infer", "fn (value: T)"]}}

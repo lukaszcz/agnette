@@ -846,7 +846,7 @@ class BuiltinCallChecker:
             warning_diagnostic(
                 NOOP_PARSE_RETRIES,
                 "'parse-error-retries' has no effect on a text target: a text result "
-                "never fails parsing, so no retry can ever fire.",
+                "never fails parsing, so no retry can ever fire. Remove the option.",
                 obligation.span,
             )
         )

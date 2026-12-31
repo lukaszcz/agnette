@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 7, "message_contains": ["pick", "escapes"]}}
+{"diagnostic": {"line": 7, "message_contains": ["pick", "type parameter"]}}

@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 3, "message_contains": ["generic type arguments"]}}
+{"diagnostic": {"line": 3, "message_contains": ["type parameters", "annotation"]}}

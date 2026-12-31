@@ -62,6 +62,7 @@ from agnette.agl.diagnostics import (
     AglError,
     Diagnostic,
     dollar_spacing_hint,
+    name_hint,
     static_root_message,
     wrong_type_argument_count,
 )
@@ -141,6 +142,7 @@ from agnette.agl.semantics.type_table import (
     TypeDef,
     TypeTable,
     as_cast_classification,
+    cast_classification,
     comparable_shape,
     decode_source_of,
     has_widening_sources,
@@ -352,7 +354,7 @@ from agnette.agl.typecheck.inference import (
     InferenceError,
 )
 from agnette.agl.typecheck.instance_members import instance_member_signatures
-from agnette.agl.typecheck.instances import prepare_module_instances
+from agnette.agl.typecheck.instances import head_home, prepare_module_instances
 from agnette.agl.typecheck.member_evidence import initialization_bindings
 from agnette.agl.typecheck.references import compute_references
 from agnette.agl.typecheck.shell_holes import check_command_holes
@@ -365,7 +367,7 @@ from agnette.agl.typecheck.trait_members import (
 )
 from agnette.agl.value_syntax.lexical import quote_text, scalar_text
 from agnette.agl.zones import NAME_ADDRESSABLE_ZONES, ParamZone
-from agnette.util.text import counted
+from agnette.util.text import counted, one_of
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -466,24 +468,6 @@ def _owning_trait(method: MethodDef) -> DeclId:
     return method.trait_owner
 
 
-def _no_member(obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
-    """Return the diagnostic for a member the receiver declares neither way.
-
-    Appends :func:`~agnette.agl.diagnostics.dollar_spacing_hint` when *field*
-    looks like a verbatim literal written without a space (``a.ask$ "hi"``).
-    """
-    if isinstance(obj_type, TypeVarType):
-        return _no_type_var_members(obj_type, "fields or methods", span)
-    if isinstance(obj_type, (RecordType, EnumType, ExceptionType)):
-        subject = f"{obj_type.kind.capitalize()} '{obj_type!r}'"
-    elif isinstance(obj_type, TraitType):
-        subject = f"Trait value '{obj_type!r}'"
-    else:
-        subject = f"Built-in receiver '{obj_type!r}'"
-    hint = dollar_spacing_hint(field) or ""
-    return AglTypeError(f"{subject} has no field or method '{field}'.{hint}", span=span)
-
-
 def _no_type_var_members(obj_type: TypeVarType, members: str, span: SourceSpan) -> AglTypeError:
     """Return the diagnostic for selecting *members* from a bare type variable.
 
@@ -504,9 +488,24 @@ def _not_permitted_on_type_var(what: str, typ: TypeVarType, span: SourceSpan) ->
     )
 
 
-def _pattern_outside_owner(name: str, owner: RecordType, span: SourceSpan) -> AglTypeError:
-    """Return the diagnostic for a constructor pattern *name* no candidate of *owner* has."""
-    return AglTypeError(f"Constructor pattern '{name}' does not belong to '{owner!r}'.", span=span)
+def _pattern_outside_owner(
+    name: str, owner: RecordType, span: SourceSpan, *, reader: Reader
+) -> AglTypeError:
+    """Return the diagnostic for a constructor pattern *name* that constructs no *owner*."""
+    return AglTypeError(
+        f"Constructor pattern '{name}' cannot match a value of type '{owner!r}'; "
+        f"only '{_spell_declared(owner, reader)}' matches it.",
+        span=span,
+    )
+
+
+def _unmatchable_scrutinee(name: str, scrutinee: Type, span: SourceSpan) -> AglTypeError:
+    """Return the diagnostic for a constructor pattern *name* on a value no constructor builds."""
+    return AglTypeError(
+        f"Cannot match constructor pattern '{name}' against '{scrutinee!r}', "
+        "which is neither a record nor an enum type.",
+        span=span,
+    )
 
 
 def _type_argument_mismatch(
@@ -575,19 +574,29 @@ def _enum_owner_mismatch(
     if resolved.decl_id == actual.decl_id:
         return _type_argument_mismatch(owner, resolved, actual, span)
     return EnumOwnerMismatchError(
-        owner, _spell_enum(resolved, reader), _spell_enum(actual, reader), span=span
+        owner, _spell_declared(resolved, reader), _spell_declared(actual, reader), span=span
     )
 
 
-def _spell_enum(enum_type: EnumType, reader: Reader) -> str:
-    """Spell *enum_type*'s declaration as *reader* would write it."""
-    return spell_nominal(
-        enum_type.module_id,
-        enum_type.scope_path,
-        enum_type.name,
-        enum_type.decl_id,
-        reader=reader,
+def _spell_declared(typ: RecordType | EnumType, reader: Reader) -> str:
+    """Spell *typ*'s declaration, without type arguments, as *reader* would write it."""
+    return spell_nominal(typ.module_id, typ.scope_path, typ.name, typ.decl_id, reader=reader)
+
+
+def _value_type_arguments_error(value: Expr, given: int, span: SourceSpan) -> AglTypeError:
+    """The rejection of *given* type arguments to *value*, which names no generic declaration."""
+    name, _ids = _evidence_occurrence(value)
+    if name:
+        return _type_argument_count_error(name, 0, given, span)
+    return AglTypeError(
+        "Only a function, method or constructor name takes explicit type arguments.", span=span
     )
+
+
+def _called_value(callee: Expr) -> str:
+    """Name the function value a call calls, to begin a message."""
+    name, _ids = _evidence_occurrence(callee)
+    return f"Function value '{name}'" if name else "The called function value"
 
 
 def _evidence_occurrence(callee: Expr) -> tuple[str, tuple[int, ...]]:
@@ -787,7 +796,12 @@ def _goal_failure_message(
             hint = _parse_constraint_hint(failed, missing)
         alternative = f", or {repair}" if repair else ""
         return f"{needs}, {detail}. {hint}{alternative}.{widening}"
-    return f"{needs}, {detail}{also}.{widening}"
+    own = any(
+        (home := head_home(part, table)) is not None and not home.is_standard_library
+        for part in (failed, *failed.type_args)
+    )
+    ways = " or ".join(way for way in (own and "declare an instance of it", repair) if way)
+    return f"{needs}, {detail}{f'; {ways}' if ways else ''}.{widening}"
 
 
 def _enum_widening_hint(
@@ -1353,7 +1367,7 @@ def require_static_root_constant(
     raise AglTypeError(
         static_root_message(
             "Module-level let and var initializers must be constant expressions "
-            f"({_CONSTANT_EXPRESSION_SHAPE}).",
+            f"({_CONSTANT_EXPRESSION_SHAPE}); compute other values inside a function.",
             subject="bindings",
             file_backed=resolved.origin_path is not None,
             declares_program_entry=declares_source_entry(resolved.program.body.items),
@@ -1404,15 +1418,19 @@ def _reads_generically(source: Type, target: Type) -> bool:
 def _unbounded_message(action: str, typ: Type, instance: InstanceDef, needed: str) -> str:
     """The message that no finite plan can *action* *typ*, as *instance* needs *needed*."""
     return (
-        f"cannot {action} '{typ!r}': 'instance {instance.head!r}' needs {needed}, "
-        "for unboundedly many types"
+        f"Cannot {action} '{typ!r}': it involves a type that contains itself at ever larger type "
+        f"arguments, so 'instance {instance.head!r}' would need {needed} for unboundedly many "
+        "types."
     )
 
 
 def _unbounded_show_message(unbounded: UnboundedShow) -> str:
     needing = unbounded.needing
     if needing is None:
-        return f"cannot render '{unbounded.typ!r}': its 'Show' evidence would contain itself"
+        return (
+            f"Cannot render '{unbounded.typ!r}': the constraints of the instances showing it need "
+            "the same 'Show' again."
+        )
     required = needing.required
     if isinstance(required, TermRequest):
         needed, typ = "the run-time type", required.type
@@ -1648,10 +1666,8 @@ class _Checker:
         reject_builtin_type_name(node)
         if not is_method and node.is_builtin and node.name not in _BUILTIN_FUNC_NAMES:
             if static_kind is None and builtin_call_kind(node.name) is None:
-                raise AglTypeError(
-                    f"Unknown builtin function '{node.name}'.",
-                    span=node.span,
-                )
+                hint = name_hint(node.name, sorted(_BUILTIN_FUNC_NAMES), "known builtin functions")
+                raise AglTypeError(f"Unknown builtin function '{node.name}'.{hint}", span=node.span)
 
     def _validate_entry_signature(self, node: FuncDef, sig: FunctionSignature) -> None:
         """Ensure a function a host runs, a ``program def`` or test, has the signature it needs.
@@ -1723,9 +1739,9 @@ class _Checker:
 
     def _reject_unbounded_extern_type(self, typ: Type, *, span: SourceSpan, use: str) -> None:
         """Reject an extern type whose recursive declaration shape cannot close."""
-        message = self._env.type_table.no_finite_schema_message(typ, use=use)
-        if message is not None:
-            raise AglTypeError(message, span=span)
+        reason = self._env.type_table.no_finite_schema_reason(typ)
+        if reason is not None:
+            raise AglTypeError(f"'{typ!r}' cannot be used as {use}: {reason}.", span=span)
 
     def _reject_non_keyable_extern_type(self, typ: Type, *, span: SourceSpan, use: str) -> None:
         """Reject an extern type containing a dict keyed by a non-``Hashable`` type.
@@ -1836,7 +1852,9 @@ class _Checker:
         )
         if not signature_matches(sig, expected, self._env.type_table):
             raise AglTypeError(
-                f"Builtin receiver method '{node.name}' has an invalid signature.", span=node.span
+                f"Builtin receiver method '{node.name}' has an invalid signature; expected "
+                f"{expected_signature(node.name, expected)}.",
+                span=node.span,
             )
 
     # ------------------------------------------------------------------
@@ -2342,17 +2360,15 @@ class _Checker:
 
     def _check_builtin_var(self, node: BuiltinVarDecl) -> None:
         """Check a host-backed binding and preserve ``std/config`` engine rules."""
-        from agnette.agl.semantics.engine_keys import get_engine_key_type
+        from agnette.agl.semantics.engine_keys import ENGINE_KEY_NAMES, get_engine_key_type
 
         declared = self._env.resolve_type_expr(node.type_ann, span=node.span, type_vars=frozenset())
         node_scope_path = scope_names(node.scope_path)
         if is_std_config_root(self._module_id, node_scope_path):
             key_type = get_engine_key_type(node.name)
             if key_type is None:
-                raise AglTypeError(
-                    f"Unknown builtin var '{node.name}'.",
-                    span=node.span,
-                )
+                hint = name_hint(node.name, ENGINE_KEY_NAMES, "known builtin vars")
+                raise AglTypeError(f"Unknown builtin var '{node.name}'.{hint}", span=node.span)
             if isinstance(key_type, (RecordType, EnumType, ExceptionType)):
                 standard = self._env.type_table.standard_builtin_declaration(key_type.name)
                 if standard is not None:
@@ -2514,7 +2530,9 @@ class _Checker:
         if variables:
             names = ", ".join(sorted(variables))
             raise AglTypeError(
-                f"Parameter type '{typ!r}' contains free type variables: {names}.", span=span
+                f"A parameter set by the host needs a concrete type, but '{typ!r}' mentions the "
+                f"type parameters: {names}.",
+                span=span,
             )
         self._record_host_evidence(typ, span, node_id)
 
@@ -2659,7 +2677,8 @@ class _Checker:
             return ann_type
         if isinstance(value_type, BottomType):
             raise AglTypeError(
-                "Cannot infer type of binding: value always raises. Add a type annotation.",
+                "Cannot infer type of binding: its initializer never yields a value. "
+                "Add a type annotation.",
                 span=stmt.span,
             )
         return value_type
@@ -2671,8 +2690,8 @@ class _Checker:
         """
         if _mentions_narrow_enum_member_type(value_type, self._env.type_table):
             raise AglTypeError(
-                "Cannot infer a usable type for this 'var': its initializer names a single "
-                "enum case. Add a type annotation.",
+                f"The inferred type '{value_type!r}' lets this 'var' hold only one enum member. "
+                "Annotate it with the enum type.",
                 span=stmt.span,
             )
 
@@ -2767,7 +2786,8 @@ class _Checker:
             )
         if isinstance(receiver_type, ExceptionType):
             raise AglTypeError(
-                f"Field assignment is not permitted on exception type '{receiver_type!r}'.",
+                f"Field assignment is not permitted on exception type '{receiver_type!r}'; "
+                f"build an updated copy, as in '… with {target.field} = …'.",
                 span=target.span,
             )
         if isinstance(receiver_type, TypeVarType):
@@ -2805,7 +2825,7 @@ class _Checker:
         self._record_node_type(target_node_id, slot_type)
         value_type = self._check_boundary_expr(stmt.value, expected=slot_type)
         with self._frame_direct_candidate_use(exprs=(stmt.value, obj_expr)):
-            self._assert_assignable(value_type, slot_type, stmt.span)
+            self._assert_assignable(value_type, slot_type, stmt.span, stmt.value)
         return self._binder_result(value_type)
 
     # ------------------------------------------------------------------
@@ -4018,8 +4038,9 @@ class _Checker:
             rigid & free_type_vars(engine.zonk(arg), alias_args=True) for arg in variables.values()
         ):
             raise AglTypeError(
-                f"A type parameter of member '{subject}' escapes into the type arguments of "
-                f"{error_subject}.",
+                f"The argument for member '{subject}' makes a type argument of {error_subject} "
+                f"depend on a type parameter of '{subject}' itself, which stands for a different "
+                "type at each call.",
                 span=arg_expr.span,
             )
         return checked, MemberScheme(tuple(skolem.name for skolem in skolems.values()), own)
@@ -4243,19 +4264,13 @@ class _Checker:
             )
 
         if not isinstance(node.expr, VarRef):
-            raise AglTypeError(
-                "Explicit type arguments can only be applied to a generic function value.",
-                span=node.span,
-            )
+            raise _value_type_arguments_error(node.expr, len(node.type_args), node.span)
 
         ref = self._binding_for(node.expr.node_id)
         if ref.kind is BinderKind.instance_binding:
             return self._check_instance_type_apply(node, node.expr, ref)
         if ref.kind is not BinderKind.function_binding:
-            raise AglTypeError(
-                "Explicit type arguments can only be applied to a generic function value.",
-                span=node.span,
-            )
+            raise _type_argument_count_error(ref.name, 0, len(node.type_args), node.span)
 
         sig = self._env.function_signature_of(ref.decl_node_id)
         builtin_kind = (
@@ -4922,7 +4937,7 @@ class _Checker:
     ) -> None:
         """Validate a final boundary using evidence from its direct participants."""
         with self._frame_direct_candidate_use(exprs=(expr,), binding_node_ids=binding_node_ids):
-            self._assert_assignable(value_type, target_type, span)
+            self._assert_assignable(value_type, target_type, span, expr)
 
     def _generic_function_result_dependencies(
         self, signature: FunctionSignature
@@ -5194,6 +5209,8 @@ class _Checker:
             )
 
         # Value call (lambda or higher-order).
+        if node.type_args:
+            raise _value_type_arguments_error(node.callee, len(node.type_args), node.span)
         return self._check_value_call(node, expected=expected, hole_indices=hole_indices)
 
     # --- built-in calls ---
@@ -5744,24 +5761,26 @@ class _Checker:
 
     def _judge_value_call_head(self, node: Call | CompleteCall, callee_type: Type) -> FunctionType:
         """Require the known callee type of a value call to be a function of matching arity."""
-        if node.named_args:
-            raise AglTypeError(
-                "Named arguments are not allowed when calling a function value; "
-                "they are only allowed at declared-function call sites.",
-                span=node.span,
-            )
         with self._frame_direct_candidate_use(exprs=(node.callee,)):
             if not isinstance(callee_type, FunctionType):
                 # No builtin default is a function type: settling only clarifies the report.
                 got = self._describe_failed_operand(self._known_operand_type(callee_type))
+                name, _ids = _evidence_occurrence(node.callee)
                 raise AglTypeError(
-                    f"Callee is not a function; got '{got}'.",
+                    f"{f"'{name}'" if name else 'The called value'} is not a function; "
+                    f"got '{got}'.",
                     span=node.callee.span,
+                )
+            if node.named_args:
+                raise AglTypeError(
+                    f"{_called_value(node.callee)} takes no named arguments; "
+                    "pass every argument by position.",
+                    span=node.span,
                 )
             if len(node.args) != len(callee_type.params):
                 expected = len(callee_type.params)
                 raise AglTypeError(
-                    f"Arity mismatch: function expects {counted(expected, 'argument')}, "
+                    f"{_called_value(node.callee)} takes {counted(expected, 'argument')}, "
                     f"got {len(node.args)}.",
                     span=node.span,
                 )
@@ -5833,29 +5852,25 @@ class _Checker:
             or contains_inference_var(expected.params[0])
         ):
             raise AglTypeError(
-                "Cannot infer the receiver type for a leading-dot expression; provide a concrete "
-                "unary function context, or write a lambda with an annotated parameter.",
+                "Cannot infer the receiver type for a leading-dot expression: it needs an expected "
+                "type of a function with one parameter. Write a lambda with an annotated "
+                "parameter instead, as in 'fn (x: T) => x.…'.",
                 span=node.span,
             )
 
-        if omitted and (
-            not isinstance(expected, FunctionType) or len(expected.params) != len(node.params)
-        ):
-            param = node.params[omitted[0]]
-            raise AglTypeError(
-                f"Cannot infer type of lambda parameter '{param.name}'; "
-                "annotate it, or provide a matching function context.",
-                span=param.span,
-            )
-        if isinstance(expected, FunctionType):
-            for index in omitted:
-                if contains_inference_var(expected.params[index]):
-                    param = node.params[index]
-                    raise AglTypeError(
-                        f"Cannot infer type of lambda parameter '{param.name}'; "
-                        "annotate it, or provide a concrete function context.",
-                        span=param.span,
-                    )
+        known = (
+            expected.params
+            if isinstance(expected, FunctionType) and len(expected.params) == len(node.params)
+            else None
+        )
+        for index in omitted:
+            if known is None or contains_inference_var(known[index]):
+                param = node.params[index]
+                raise AglTypeError(
+                    f"Cannot infer type of lambda parameter '{param.name}': no function type "
+                    f"known here gives it. Annotate it, as in 'fn ({param.name}: T) => …'.",
+                    span=param.span,
+                )
 
         # Lambda annotations may reference the rigid type variables of an
         # enclosing generic ``def`` body (the body is checked with them in scope).
@@ -5932,7 +5947,7 @@ class _Checker:
                         engine.origin(
                             node.body.span,
                             role=ConstraintRole.EXPECTED_RESULT,
-                            subject="the lambda's result",
+                            subject="lambda's result",
                             named=False,
                         ),
                     )
@@ -5944,7 +5959,7 @@ class _Checker:
             else:
                 if isinstance(body_type, BottomType) and not collected:
                     raise AglTypeError(
-                        "Cannot infer return type of lambda: body always raises. "
+                        "Cannot infer return type of lambda: its body never yields a value. "
                         "Add a return type annotation.",
                         span=node.span,
                     )
@@ -6207,7 +6222,7 @@ class _Checker:
             if earlier_type is None or table.is_builtin_exception_root(earlier_type.decl_id):
                 raise AglTypeError(
                     "This catch handler can never match: an earlier handler already"
-                    " catches everything.",
+                    " catches everything. Move this one before it.",
                     span=clause.span,
                 )
             if clause_type is not None and (
@@ -6228,7 +6243,8 @@ class _Checker:
         exc_type = self._check_operand(node.exc)
         if not isinstance(exc_type, ExceptionType):
             error = AglTypeError(
-                f"'raise' requires an exception value; got '{exc_type!r}'.",
+                f"'raise' requires an exception value, such as 'Abort(message = …)'; "
+                f"got '{exc_type!r}'.",
                 span=node.exc.span,
             )
             raise self._frame_inferred_return_error(error, exprs=(node.exc,)) from error
@@ -6583,7 +6599,8 @@ class _Checker:
         if not comparable_shape(left_type, right_type, self._env.type_table):
             left, right = map(self._describe_failed_operand, operands)
             raise AglTypeError(
-                f"Equality operands must have the same type; got '{left}' and '{right}'.",
+                f"Equality operands must have the same type; got '{left}' and '{right}'."
+                f"{self._enum_cast_hint(left_type, right_type)}",
                 span=span,
             )
         self._require_builtin_trait(
@@ -6619,7 +6636,7 @@ class _Checker:
         return DecimalType()
 
     def _judge_arithmetic(self, operands: tuple[Type, Type], span: SourceSpan, symbol: str) -> Type:
-        self._require_numeric_operands(operands, span, symbol, text_hint=True)
+        self._require_numeric_operands(operands, span, symbol)
         if any(isinstance(typ, DecimalType) for typ in operands):
             return DecimalType()
         return IntType()
@@ -6637,23 +6654,22 @@ class _Checker:
         operands: tuple[Type, Type],
         span: SourceSpan,
         symbol: str,
-        *,
-        text_hint: bool = False,
     ) -> None:
-        """Require ``int``/``decimal`` (or bottom) operands; *text_hint* may suggest ``++``."""
+        """Require ``int``/``decimal`` (or bottom) operands."""
         self._reject_abstract_operands(operands, span, f"Operation '{symbol}'")
         left_type, right_type = operands
         if not (
             self._is_type_or_bottom(left_type, IntType, DecimalType)
             and self._is_type_or_bottom(right_type, IntType, DecimalType)
         ):
-            hint = (
-                " Use '++' to concatenate text."
-                if text_hint
-                and isinstance(left_type, TextType)
-                and isinstance(right_type, TextType)
-                else ""
-            )
+            hint = ""
+            if symbol == BinOp.ADD.symbol:
+                texts = sum(isinstance(typ, TextType) for typ in operands)
+                hint = (
+                    "",
+                    " Build text by interpolation, as in '\"%{x}%{y}\"'.",
+                    " Use '++' to concatenate text.",
+                )[texts]
             raise AglTypeError(
                 f"'{symbol}' requires numeric operands; got '{left_type!r}' and "
                 f"'{right_type!r}'.{hint}",
@@ -6802,7 +6818,8 @@ class _Checker:
         )
         if related is None:
             raise AglTypeError(
-                f"'is' target '{node.variant}' names no exception related to '{exception_type!r}'.",
+                f"This test can never hold: '{node.variant}' is neither '{exception_type!r}' "
+                "nor an ancestor or descendant of it.",
                 span=node.span,
             )
         self._record_selected_constructor_ref(node.node_id, ConstructorRef.for_nominal(related))
@@ -7169,17 +7186,87 @@ class _Checker:
                     ]
                 ),
             )
-        not_visible = AglTypeError(
-            f"Method '{name}' exists for '{obj_type!r}' but is not visible here.", span=span
-        )
         if candidates:
-            raise not_visible
+            raise self._method_not_visible(obj_type, name, candidates, span)
         if visible_trait_methods:
             raise self._no_instance_for_method(obj_type, name, visible_trait_methods, span)
         hidden = tuple(method for method in trait_candidates if method not in visible_trait_methods)
-        if self._applicable_trait_methods(obj_type, hidden):
-            raise not_visible
-        raise _no_member(obj_type, name, span)
+        applying = self._applicable_trait_methods(obj_type, hidden)
+        if applying:
+            raise self._method_not_visible(
+                obj_type, name, [selected.method for selected in applying], span
+            )
+        raise self._no_member(obj_type, name, span)
+
+    def _method_not_visible(
+        self, obj_type: Type, name: str, methods: Sequence[MethodDef], span: SourceSpan
+    ) -> AglTypeError:
+        """Return the diagnostic for the *methods* a receiver has that no import brings here."""
+        # No module can import the entry.
+        modules = sorted({m.module_id.path_str() for m in methods if not m.module_id.is_entry})
+        hint = f"; add {one_of([f"'import {module}'" for module in modules])}" if modules else ""
+        return AglTypeError(
+            f"Method '{name}' exists for '{obj_type!r}' but is not visible here{hint}.",
+            span=span,
+            related=self._declaration_related(methods),
+        )
+
+    def _no_member(self, obj_type: Type, field: str, span: SourceSpan) -> AglTypeError:
+        """Return the diagnostic for a member the receiver declares neither way.
+
+        It tells what to write instead: a space where *field* looks like a verbatim literal
+        written without one (``a.ask$ "hi"``), the enum member that has the field, or the
+        members the receiver has.
+        """
+        if isinstance(obj_type, TypeVarType):
+            return _no_type_var_members(obj_type, "fields or methods", span)
+        if isinstance(obj_type, (RecordType, EnumType, ExceptionType)):
+            subject = f"{obj_type.kind.capitalize()} '{obj_type!r}'"
+        elif isinstance(obj_type, TraitType):
+            subject = f"Trait value '{obj_type!r}'"
+        else:
+            subject = f"Type '{obj_type!r}'"
+        hint = dollar_spacing_hint(field) or (
+            self._enum_member_field_hint(obj_type, field)
+            or name_hint(field, self._member_names(obj_type), "known fields and methods")
+        )
+        return AglTypeError(f"{subject} has no field or method '{field}'.{hint}", span=span)
+
+    def _enum_member_field_hint(self, obj_type: Type, field: str) -> str:
+        """Say which members of the enum *obj_type* have *field*; empty if none, or no enum."""
+        if not isinstance(obj_type, EnumType):
+            return ""
+        table = self._env.type_table
+        owners = [
+            f"'{_spell_declared(member, self._reader())}'"
+            for member in table.enum_members(obj_type)
+            if field in table.record_fields(member)
+        ]
+        if not owners:
+            return ""
+        return f" It belongs to {one_of(owners)}; select the member first, with 'case' or 'as'."
+
+    def _member_names(self, obj_type: Type) -> tuple[str, ...]:
+        """The fields, then the visible methods, that can be selected on *obj_type*."""
+        table = self._env.type_table
+        fields: Iterable[str] = ()
+        if isinstance(obj_type, TraitType):
+            trait = table.traits_by_id()[obj_type.decl_id]
+            names = {member.name for other in table.traits() for member in other.members}
+            fields = sorted(name for name in names if find_trait_member(trait, name, table))
+        elif isinstance(obj_type, ExceptionType):
+            fields = table.exception_fields(obj_type)
+        elif isinstance(obj_type, RecordType):
+            fields = table.record_fields(obj_type)
+        methods = (
+            name
+            for name in table.method_names(obj_type)
+            if self._visible_methods(table.method_candidates(obj_type, name))
+            or self._applicable_trait_methods(
+                obj_type, self._visible_methods(self._trait_methods_named(name))
+            )
+        )
+        return (*fields, *methods)
 
     def _select_trait_methods(
         self, obj_type: Type, methods: tuple[MethodDef, ...]
@@ -7450,10 +7537,7 @@ class _Checker:
             selected = self._select_member(obj_type, node.field, node.span)
             if not isinstance(selected, _SelectedMethod):
                 if type_args is not None:
-                    raise AglTypeError(
-                        "Explicit type arguments can only be applied to a generic method.",
-                        span=node.span,
-                    )
+                    raise _type_argument_count_error(node.field, 0, len(type_args), node.span)
                 if isinstance(obj_type, RecordType):
                     self._set_inferred_return_expr_provenance(
                         node.node_id,
@@ -7527,8 +7611,9 @@ class _Checker:
                     )
                 seen.add(update.name)
                 if update.name not in fields:
+                    hint = name_hint(update.name, fields, "known fields")
                     raise AglTypeError(
-                        f"{kind_label} '{obj_type!r}' has no field '{update.name}'.",
+                        f"{kind_label} '{obj_type!r}' has no field '{update.name}'.{hint}",
                         span=update.span,
                     )
                 field_type = fields[update.name]
@@ -7632,7 +7717,7 @@ class _Checker:
             return obj_type.value
 
         error = AglTypeError(
-            f"Indexing requires an array or dict or text; got '{obj_type!r}'.",
+            f"Indexing requires an array, dict or text; got '{obj_type!r}'.",
             span=span,
         )
         raise self._frame_inferred_return_error(error, exprs=(obj_expr,)) from error
@@ -7918,22 +8003,34 @@ class _Checker:
         )
         return DictType(key=key_type, value=unified)
 
-    def _enum_annotation_hint(self, *types: Type, noun: str = "literal") -> str:
-        """Prompt an explicit enum slot for sibling member records, or an enum and its members.
+    def _common_enum(self, types: Sequence[Type]) -> EnumType | None:
+        """The enum that sibling member records, or an enum and its members, have in common.
 
         Without a known enum slot, neither joins the other (no widening while inferring).
         """
         table = self._env.type_table
         records = tuple(typ for typ in types if isinstance(typ, RecordType))
         enums = tuple(typ for typ in types if isinstance(typ, EnumType))
-        if len(records) + len(enums) != len(types) or len(enums) > 1:
+        if not records or len(records) + len(enums) != len(types):
+            return None
+        if not enums:
+            return table.shared_enum(records)
+        joined = all(is_assignable_in(table, record, enums[0]) for record in records)
+        return enums[0] if joined else None
+
+    def _enum_annotation_hint(self, *types: Type, elements: bool) -> str:
+        """Prompt an annotation with the enum the *types* of branches or *elements* share."""
+        enum = self._common_enum(types)
+        if enum is None:
             return ""
-        if enums:
-            if not all(table.enum_member_by_decl(enums[0], r.decl_id) for r in records):
-                return ""
-        elif not table.records_share_enum_membership(records):
-            return ""
-        return f" Annotate the {noun} with its enum type."
+        if elements:
+            return f" Annotate the literal so that its elements have the enum type '{enum!r}'."
+        return f" Annotate the expression with its enum type '{enum!r}'."
+
+    def _enum_cast_hint(self, *types: Type) -> str:
+        """Prompt a cast to the enum the compared *types* share."""
+        enum = self._common_enum(types)
+        return "" if enum is None else f" Cast one of them to the enum, as in '… as {enum!r}'."
 
     def _unify_elements(
         self, elements: Sequence[Expr], *, kind: str, parts: str, span: SourceSpan, node_id: int
@@ -7988,12 +8085,12 @@ class _Checker:
         """Return the error for the branches or elements *subject* names lacking a common type."""
         if branches:
             mismatch = "incompatible"
-            hint = self._enum_annotation_hint(first, second, noun="expression")
+            hint = self._enum_annotation_hint(first, second, elements=False)
         else:
             mismatch = "inconsistent"
             table = self._env.type_table
             hint = json_cast_hint(first, second, table) or json_cast_hint(second, first, table)
-            hint += self._enum_annotation_hint(first, second)
+            hint += self._enum_annotation_hint(first, second, elements=True)
         return AglTypeError(
             f"{subject} have {mismatch} types: '{first!r}' and '{second!r}'.{hint}",
             span=span,
@@ -8283,20 +8380,6 @@ class _Checker:
                 candidate_provenance=candidate_provenance,
             )
 
-    @staticmethod
-    def _require_enum_scrutinee(name: str, subj_type: Type, span: SourceSpan) -> EnumType:
-        """Return *subj_type* as an ``EnumType``, rejecting a non-enum scrutinee.
-
-        Constructor spellings — bare or applied — only match enum values, so
-        both pattern forms share this guard.
-        """
-        if not isinstance(subj_type, EnumType):
-            raise AglTypeError(
-                f"Cannot match constructor pattern '{name}' against non-enum type '{subj_type!r}'.",
-                span=span,
-            )
-        return subj_type
-
     def _resolve_nominal_pattern_constructor(
         self, pattern: ConstructorPattern, subj_type: Type
     ) -> tuple[RecordType, Mapping[str, Type], str, ConstructorRef]:
@@ -8346,22 +8429,18 @@ class _Checker:
                     and not type_params
                     and not convertible(with_aliases(local_owner, ()), with_aliases(subj_type, ()))
                 ):
-                    raise AglTypeError(
-                        f"Qualified constructor pattern '{pattern.name}' does not belong to "
-                        f"'{subj_type!r}'.",
-                        span=pattern.span,
+                    raise _pattern_outside_owner(
+                        pattern.name, subj_type, pattern.span, reader=self._reader()
                     )
             owner_type = subj_type
             fields = self._env.type_table.record_fields(owner_type)
             noun = "constructor"
         else:
-            raise AglTypeError(
-                f"Cannot match constructor pattern '{pattern.name}' against '{subj_type!r}', "
-                "which is neither a record nor an enum type.",
-                span=pattern.span,
-            )
+            raise _unmatchable_scrutinee(pattern.name, subj_type, pattern.span)
         if constructor_ref is None:
-            raise _pattern_outside_owner(pattern.name, owner_type, pattern.span)
+            raise _pattern_outside_owner(
+                pattern.name, owner_type, pattern.span, reader=self._reader()
+            )
         return owner_type, fields, noun, constructor_ref
 
     def _pattern_constructor_candidates(
@@ -8509,9 +8588,8 @@ class _Checker:
         )
         return selected if isinstance(selected, RecordType) else None
 
-    @staticmethod
     def _require_selected_member(
-        variant: str, selected: RecordType, member: RecordType, span: SourceSpan
+        self, variant: str, selected: RecordType, member: RecordType, span: SourceSpan
     ) -> None:
         """Require the applied owner's *selected* member to be the matched *member*, its type
         arguments convertible."""
@@ -8519,10 +8597,7 @@ class _Checker:
             return
         if selected.decl_id == member.decl_id:
             raise _type_argument_mismatch(variant, selected, member, span)
-        raise AglTypeError(
-            f"Qualified constructor pattern '{variant}' does not belong to '{member!r}'.",
-            span=span,
-        )
+        raise _pattern_outside_owner(variant, member, span, reader=self._reader())
 
     def _constructor_outside_enum(
         self,
@@ -8542,9 +8617,15 @@ class _Checker:
                 member = self._env.type_table.enum_member_by_decl(enum_type, constructed.decl_id)
                 if member is not None:
                     return _type_argument_mismatch(variant, constructed, member, span)
+        reader = self._reader()
+        members = [
+            _spell_declared(member, reader)
+            for member in self._env.type_table.enum_members(enum_type)
+        ]
         return AglTypeError(
-            f"Visible constructor '{variant}' does not belong to enum "
-            f"'{_spell_enum(enum_type, self._reader())}'.",
+            f"Constructor '{variant}' is not a member of enum "
+            f"'{_spell_declared(enum_type, reader)}'."
+            f"{name_hint(variant, members, 'known members')}",
             span=span,
         )
 
@@ -8644,16 +8725,19 @@ class _Checker:
         if isinstance(subj_type, RecordType):
             candidate = self._record_constructor_pattern_ref(pattern, subj_type)
             if candidate is None:
-                raise _pattern_outside_owner(pattern.name, subj_type, pattern.span)
+                raise _pattern_outside_owner(
+                    pattern.name, subj_type, pattern.span, reader=self._reader()
+                )
             self._require_nullary_bare_constructor(pattern, subj_type)
             self._record_pattern_classification(pattern.node_id, (candidate, subj_type))
             return
-        enum_type = self._require_enum_scrutinee(pattern.name, subj_type, pattern.span)
+        if not isinstance(subj_type, EnumType):
+            raise _unmatchable_scrutinee(pattern.name, subj_type, pattern.span)
         candidate, member = self._select_enum_member(
             pattern.node_id,
             None,
             pattern.name,
-            enum_type,
+            subj_type,
             self._pattern_constructor_candidates(pattern),
             pattern.span,
             subject="Constructor pattern",
@@ -8744,7 +8828,8 @@ class _Checker:
                 span=pattern.span,
             )
         raise AglTypeError(
-            f"'{pattern.name}' is neither field '{field_name}' nor a constructor of its type.",
+            f"'{pattern.name}' is neither field '{field_name}' nor a constructor of its type. "
+            f"Write '_ as {pattern.name}' to bind '{field_name}' under that name.",
             span=pattern.span,
         )
 
@@ -8975,7 +9060,10 @@ class _Checker:
     # Assignability helpers
     # ------------------------------------------------------------------
 
-    def _assert_assignable(self, value_type: Type, target_type: Type, span: SourceSpan) -> None:
+    def _assert_assignable(
+        self, value_type: Type, target_type: Type, span: SourceSpan, expr: Expr | None = None
+    ) -> None:
+        """Reject a value, of *expr* if given, whose type does not fit *target_type*."""
         # Candidate return inference is definition-local: a use-site assignability
         # check (an annotation or a callee's parameter slot) must not pin a
         # still-flexible provisional result. Exact unification would drop a widening
@@ -8983,11 +9071,13 @@ class _Checker:
         # authoritative pass validates once the result is concrete.
         self._when_solved(
             [value_type, target_type],
-            lambda value, target: self._judge_assignable(value, target, span),
+            lambda value, target: self._judge_assignable(value, target, span, expr),
             lambda: None,
         )
 
-    def _judge_assignable(self, value_type: Type, target_type: Type, span: SourceSpan) -> None:
+    def _judge_assignable(
+        self, value_type: Type, target_type: Type, span: SourceSpan, expr: Expr | None
+    ) -> None:
         if self._inference_region is not None and (
             contains_inference_var(value_type) or contains_inference_var(target_type)
         ):
@@ -8995,14 +9085,71 @@ class _Checker:
             return
         if is_assignable_in(self._env.type_table, value_type, target_type):
             return
-        raise self._type_mismatch(value_type, target_type, span)
+        raise self._type_mismatch(value_type, target_type, span, expr)
 
-    def _type_mismatch(self, value_type: Type, target_type: Type, span: SourceSpan) -> AglTypeError:
+    def _type_mismatch(
+        self, value_type: Type, target_type: Type, span: SourceSpan, expr: Expr | None = None
+    ) -> AglTypeError:
         return AglTypeError(
             f"Type mismatch: expected '{target_type!r}', got '{value_type!r}'."
-            f"{json_cast_hint(value_type, target_type, self._env.type_table)}",
+            f"{self._mismatch_hint(value_type, target_type, expr)}",
             span=span,
         )
+
+    def _mismatch_hint(self, value_type: Type, target_type: Type, expr: Expr | None) -> str:
+        """Say how to turn a value, of *expr* if known, into one of *target_type*.
+
+        Empty unless a change certain to give that type is known.
+        """
+        table = self._env.type_table
+        if hint := json_cast_hint(value_type, target_type, table):
+            return hint
+        if isinstance(target_type, UnitType):
+            return " To discard the value, bind it in a block: 'let _ = …'."
+        if isinstance(value_type, UnitType):
+            return (
+                " The value of a block is its last item; end it with the wanted value."
+                if isinstance(expr, Block)
+                else ""
+            )
+        if is_standard_option_enum(target_type):
+            if is_assignable_in(table, value_type, target_type.type_args[0]):
+                some = table.enum_member_names(target_type)["Some"]
+                return f" Wrap the value: '{_spell_declared(some, self._reader())}(…)'."
+        elif is_standard_option_enum(value_type) and is_assignable_in(
+            table, value_type.type_args[0], target_type
+        ):
+            return " Take the value out of the option with 'case', or 'unwrap-or' and a default."
+        if isinstance(value_type, FunctionType) and is_assignable_in(
+            table, value_type.result, target_type
+        ):
+            return " Call it to use its result."
+        if isinstance(expr, (StringLit, IntLit, DecimalLit, BoolLit)):
+            # Another literal is meant, and a constant position takes no cast.
+            return ""
+        return self._cast_hint(value_type, target_type)
+
+    def _cast_hint(self, value_type: Type, target_type: Type) -> str:
+        """Suggest the cast between two scalar types, or from ``json``; empty if none fits."""
+        table = self._env.type_table
+        scalars = (TextType, IntType, DecimalType, BoolType)
+        if contains_inference_var(target_type) or not (
+            isinstance(value_type, scalars)
+            and isinstance(target_type, scalars)
+            or isinstance(value_type, JsonType)
+            and satisfies(target_type, BuiltinTrait.DECODABLE, table, no_builtin_given)
+        ):
+            return ""
+        match cast_classification(value_type, target_type, table):
+            case CastKind.TOTAL_RENDER if not isinstance(value_type, JsonType):
+                return " Convert it with 'as text'."
+            case CastKind.FALLIBLE:
+                return (
+                    f" Convert it with 'as {target_type!r}', which raises 'CastError' if the "
+                    "value does not fit."
+                )
+            case _:
+                return ""
 
     def _unify_flexible_boundary(
         self, value_type: Type, target_type: Type, span: SourceSpan

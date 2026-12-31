@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 7, "message_contains": ["field"]}}
+{"diagnostic": {"line": 7, "message_contains": ["Status::Open", "Status::Closed"]}}

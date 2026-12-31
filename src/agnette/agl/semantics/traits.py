@@ -605,7 +605,7 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> GoalObstac
     """Return what keeps *typ* from being ``Decodable`` under *givens*; ``None`` if it is.
 
     ``unit`` is, as the whole type. Otherwise *typ* needs a finite JSON schema
-    (:meth:`~agnette.agl.semantics.type_table.TypeTable.no_finite_schema_message`) and a wire
+    (:meth:`~agnette.agl.semantics.type_table.TypeTable.no_finite_schema_reason`) and a wire
     form, whose absence the culprit search under the ``Decodable`` policy
     (:meth:`~agnette.agl.semantics.type_table.TypeTable.representation_culprit`) explains. Every
     type variable *typ* mentions, a phantom argument's included, must be ``Decodable`` by a given.
@@ -613,9 +613,9 @@ def decoding_obstacle(typ: Type, table: TypeTable, givens: Givens) -> GoalObstac
     if isinstance(typ, UnitType):
         return None
     oracle = given_oracle(givens, table)
-    message = table.no_finite_schema_message(typ, use="a decoding target")
-    if message is not None:
-        return GoalObstacle(message.removesuffix("."))
+    reason = table.no_finite_schema_reason(typ)
+    if reason is not None:
+        return GoalObstacle(reason)
     culprit = table.representation_culprit(typ, DataProperty.DECODABLE, oracle)
     if culprit is None:
         return None

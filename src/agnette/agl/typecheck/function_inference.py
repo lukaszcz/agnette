@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, Final, NamedTuple, cast
 
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.symbols import DeclarationKey
@@ -576,6 +576,11 @@ def _check_candidate_bodies(
                 ) from exc
 
 
+_NO_RESULT_TYPE: Final = (
+    "no path returns a value whose type is known, as when every path recurses or raises"
+)
+
+
 def _infer_function_component(
     component: ModuleCandidateComponent,
     functions: tuple[_CandidateFunction, ...],
@@ -652,18 +657,18 @@ def _infer_function_component(
     if len(unresolved) == 1:
         _, node = unresolved[0]
         raise AglTypeError(
-            f"Cannot infer return type of function '{node.name}': insufficient concrete return "
-            "evidence. Add a return type annotation.",
+            f"Cannot infer return type of function '{node.name}': {_NO_RESULT_TYPE}. "
+            "Add a return type annotation.",
             span=node.span,
         )
     if unresolved:
         names = ", ".join(f"'{node.name}'" for _, node in unresolved)
         raise AglTypeError(
-            f"Cannot infer return types for functions {names}: insufficient concrete return "
-            "evidence. Add return type annotations.",
+            f"Cannot infer return types for functions {names}: {_NO_RESULT_TYPE}. "
+            "Add return type annotations.",
             span=unresolved[0][1].span,
             related=tuple(
-                (f"function '{node.name}' also has insufficient return evidence", node.span)
+                (f"function '{node.name}' needs a return type annotation too", node.span)
                 for _, node in unresolved[1:]
             ),
         )
@@ -697,8 +702,8 @@ def _infer_function_component(
 def non_uniform_recursion_error(caller: str, callee: str, span: SourceSpan) -> AglTypeError:
     """The rejection of a recursive call that changes its generic type arguments."""
     return AglTypeError(
-        f"Cannot infer return type of function '{caller}': recursive call to "
-        f"'{callee}' changes its generic type arguments. Add a return type annotation.",
+        f"Cannot infer return type of function '{caller}': its recursive call to '{callee}' "
+        "does not pass on the type parameters unchanged. Add a return type annotation.",
         span=span,
     )
 
@@ -747,8 +752,9 @@ def _close_generic_candidate_edges(
             )
         except InferenceError as exc:
             raise AglTypeError(
-                f"Cannot infer return type of function '{callee.name}': recursive return "
-                "evidence is incompatible. Add a return type annotation.",
+                f"Cannot infer return type of function '{callee.name}': the result type this "
+                "recursive call needs differs from the one the function returns. "
+                "Add a return type annotation.",
                 span=edge.span,
                 related=exc.related,
             ) from exc
@@ -898,7 +904,8 @@ def _check_receiver_slots(node: FuncDef, arity: int, requirer: str = "its receiv
         raise AglTypeError(
             f"Method '{node.name}' declares "
             f"{counted(len(node.type_param_slots), 'type parameter')}, "
-            f"but {requirer} requires {arity}.",
+            f"but {requirer} requires {arity}; write them after the method's name, "
+            f"as in '{node.name}[{', '.join(['_'] * arity)}]', naming those it uses.",
             span=node.span,
         )
     for index in range(arity, len(node.type_param_slots)):
