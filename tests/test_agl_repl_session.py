@@ -6854,6 +6854,36 @@ class TestFailureEffects:
         assert not failed.ok
         assert not session.eval_entry("use Ghost::*").ok
 
+    def test_runtime_failure_retains_a_nested_region_it_followed(self) -> None:
+        session = open_session(default_stdlib=False)
+
+        failed = session.eval_entry(
+            "scope Kept\n\n  scope Inner\n  end Inner\nend Kept\n\n"
+            "let z: decimal = 1 / 0\n\n"
+            "scope Ghost\n\n  scope Inner\n  end Inner\nend Ghost"
+        )
+
+        assert not failed.ok
+        assert session.eval_entry("use Kept::Inner::*").ok
+        assert not session.eval_entry("use Ghost::Inner::*").ok
+
+    def test_runtime_failure_excludes_what_names_a_later_type(self) -> None:
+        session = open_session(default_stdlib=False)
+
+        failed = session.eval_entry(
+            "def first() -> int = 1\n"
+            "type Box = Item\n"
+            "def twice(count: Count) -> int = count * 2\n"
+            "let z: decimal = 1 / 0\n"
+            "record Item\n"
+            "type Count = int"
+        )
+
+        assert not failed.ok
+        assert failed.installed == ("first",)
+        assert not session.eval_entry("def open(box: Box) -> int = 1").ok
+        assert not session.eval_entry("twice(2)").ok
+
     def test_runtime_failure_excludes_function_with_unpromoted_nominal_dependency(self) -> None:
         session = open_session()
 
