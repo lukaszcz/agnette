@@ -20,7 +20,6 @@ import pytest
 import semver
 
 import agnette.agm.commands.pkg.install as install_command
-import agnette.packages.fetch as package_fetch
 import agnette.packages.install as package_install
 import agnette.packages.model as package_model
 import agnette.stdlib_locator as stdlib_locator
@@ -36,7 +35,6 @@ from agnette.packages.activation import (
     write_activation_index,
 )
 from agnette.packages.archive import extract_archive, write_archive
-from agnette.packages.errors import FetchError
 from agnette.packages.install import (
     PackageInstallError,
     install_archive_with_plan,
@@ -58,6 +56,7 @@ from agnette.packages.record import (
 )
 from agnette.packages.store import StoreLayers, global_store
 from agnette.version import AGM_VERSION
+from tests._http_helpers import install
 from tests._package_fault_helpers import fail_atomic_writes
 from tests._package_helpers import (
     InstalledPackageSnapshot,
@@ -97,6 +96,13 @@ def _package(root: Path, name: str, version: str, dependencies: str = "") -> Pat
         "program def main() -> unit = ()\n", encoding="utf-8"
     )
     return root
+
+
+#: The dependency table of a package that may download bravo.
+_BRAVO_BY_URL = (
+    '\n[dependencies]\nbravo = { version = "1", url = "https://example.test/bravo.agmpkg", '
+    'hash = "sha256=' + "0" * 64 + '" }\n'
+)
 
 
 def _stdlib_source() -> Path:
@@ -2043,6 +2049,7 @@ def test_install_refuses_cyclic_and_mismatched_path_dependencies(tmp_path: Path)
     with pytest.raises(PackageInstallError, match="bravo"):
         install_directory(mismatched, home=home, env={})
     assert wrong.is_dir()
+    assert load_activation_index(global_store(home=home, env={})).packages == {}
 
 
 @pytest.mark.parametrize("staging_parent_relation", ("equal", "inside"))
@@ -2973,35 +2980,24 @@ def test_install_archive_refuses_tampering_without_publishing_a_tree(tmp_path: P
     assert not (tmp_path / "home" / ".agm" / "packages" / "alpha").exists()
 
 
-def test_url_dependency_hands_verified_archive_to_the_installer(
+def test_a_url_dependency_is_downloaded_only_when_nothing_installed_satisfies_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bravo = _package(tmp_path / "bravo", "bravo", "1.0.0")
     archive = tmp_path / "bravo.agmpkg"
-    write_archive(bravo, archive)
-    source = _package(
-        tmp_path / "source",
-        "alpha",
-        "1.0.0",
-        '\n[dependencies]\nbravo = { version = "1", url = "https://example.test/bravo.agmpkg", '
-        'hash = "sha256=' + "0" * 64 + '" }\n',
-    )
-    fetched: list[str] = []
+    write_archive(_package(tmp_path / "bravo", "bravo", "1.0.0"), archive)
+    content = archive.read_bytes()
+    dependency = _BRAVO_BY_URL.replace("0" * 64, hashlib.sha256(content).hexdigest())
+    home = tmp_path / "home"
+    http = install(monkeypatch, [{"status": 200, "body_hex": content.hex()}])
 
-    def fake_fetch(**kwargs: object) -> object:
-        fetched.append(str(kwargs["requirement"]))
-        handoff = kwargs["handoff"]
-        assert callable(handoff)
-        return handoff(archive)
+    for name in ("alpha", "charlie"):
+        install_directory(_package(tmp_path / name, name, "1.0.0", dependency), home=home, env={})
 
-    monkeypatch.setattr(package_fetch, "fetch_archive", fake_fetch)
-    installed = install_directory(source, home=tmp_path / "home", env={})
-
-    assert installed.manifest.name == "alpha"
-    assert fetched == ["bravo >= 1.0.0"]
-    assert set(load_activation_index(global_store(home=tmp_path / "home", env={})).packages) == {
+    assert [request.url for request in http.sent] == ["https://example.test/bravo.agmpkg"]
+    assert set(load_activation_index(global_store(home=home, env={})).packages) == {
         "alpha",
         "bravo",
+        "charlie",
     }
 
 
@@ -3501,26 +3497,14 @@ def test_dry_run_install_selects_prior_transient_dependencies(tmp_path: Path) ->
 def test_dry_run_url_dependency_never_fetches_or_creates_scratch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = _package(
-        tmp_path / "source",
-        "alpha",
-        "1.0.0",
-        '\n[dependencies]\nbravo = { version = "1", url = "https://example.test/bravo.agmpkg", '
-        'hash = "sha256=' + "0" * 64 + '" }\n',
-    )
-    fetched = False
-
-    def fail_fetch(**_: object) -> None:
-        nonlocal fetched
-        fetched = True
-
-    monkeypatch.setattr(package_fetch, "fetch_archive", fail_fetch)
+    source = _package(tmp_path / "source", "alpha", "1.0.0", _BRAVO_BY_URL)
+    http = install(monkeypatch, [])
     dry_run.set_enabled(True)
 
     with pytest.raises(PackageInstallError, match=r"bravo >= 1\.0\.0"):
         install_directory(source, home=tmp_path / "dry-home", env={})
 
-    assert not fetched
+    assert http.sent == []
     assert not (tmp_path / "dry-home").exists()
 
 
@@ -3531,8 +3515,7 @@ def test_url_fetch_scratch_creation_failure_names_the_requirement(
         tmp_path / "source",
         "alpha",
         "1.0.0",
-        '\n[dependencies]\nbravo = { version = "1", url = "https://example.test/bravo.agmpkg", '
-        'hash = "sha256=' + "0" * 64 + '" }\n',
+        _BRAVO_BY_URL,
     )
     monkeypatch.setattr(
         package_install.fs,
@@ -3544,27 +3527,16 @@ def test_url_fetch_scratch_creation_failure_names_the_requirement(
         install_directory(source, home=tmp_path / "home", env={})
 
 
-def test_fetch_failure_and_dry_run_use_clean_dependency_errors(
+def test_a_failed_dependency_download_names_the_requirement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = _package(
-        tmp_path / "source",
-        "alpha",
-        "1.0.0",
-        '\n[dependencies]\nbravo = { version = "1", url = "https://example.test/bravo.agmpkg", '
-        'hash = "sha256=' + "0" * 64 + '" }\n',
-    )
-    monkeypatch.setattr(
-        package_fetch,
-        "fetch_archive",
-        lambda **_: (_ for _ in ()).throw(FetchError("fetch failed for bravo >= 1.0.0: offline")),
-    )
+    source = _package(tmp_path / "source", "alpha", "1.0.0", _BRAVO_BY_URL)
+    install(monkeypatch, [{"fail": "connection"}])
+
     with pytest.raises(PackageInstallError, match=r"bravo >= 1\.0\.0"):
         install_directory(source, home=tmp_path / "home", env={})
 
-    dry_run.set_enabled(True)
-    with pytest.raises(PackageInstallError, match=r"bravo >= 1\.0\.0"):
-        install_directory(source, home=tmp_path / "dry-home", env={})
+    assert load_activation_index(global_store(home=tmp_path / "home", env={})).packages == {}
 
 
 def test_install_and_uninstall_use_dry_run_filesystem_primitives(tmp_path: Path) -> None:

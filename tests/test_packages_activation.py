@@ -990,6 +990,7 @@ def test_missing_activation_index_reads_as_empty(tmp_path: Path) -> None:
         "commands = 1\n",
         '[commands.launch]\nprogram = "alpha/main::main"\n',
         '[commands.launch]\npackage = "alpha"\nprogram = 1\n',
+        '[commands.launch]\npackage = 1\nprogram = "alpha/main::main"\n',
         '[commands.launch]\npackage = ""\nprogram = "alpha/main::main"\n',
         '[commands.launch]\npackage = "alpha"\ndoc = 1\n',
         '[commands.launch]\npackage = "alpha"\ndoc = ""\n',
