@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.semantics.values import TextValue
 from agnette.agl.typecheck.env import AglTypeError
-from tests._agl_helpers import check_agl_program
-from tests.agl.ir_harness import run_inline_ir
+from tests.agl.ir_harness import evaluate_ir_graph, run_inline_ir
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
 _ERASING_ALIAS = "type C[a] = text\n"
@@ -50,13 +50,14 @@ def test_a_member_naming_a_later_or_earlier_alias_parameterized_member_resolves_
 def test_a_member_naming_an_alias_parameterized_member_of_another_module_resolves(
     tmp_path: Path, referrer: str
 ) -> None:
-    check_agl_program(
-        tmp_path,
-        {
-            referrer: "import lib\nenum F\n  | A(v: lib::E::M[int])\n  | B\n()",
-            "lib": _ERASING_ALIAS + _GENERIC_ENUM,
-        },
-    )
+    modules = {"lib": _ERASING_ALIAS + _GENERIC_ENUM}
+    declaration = "enum F\n  | A(v: lib::E::M[int])\n  | B\n"
+    if referrer == "zzz":
+        modules["zzz"] = "import lib\n" + declaration
+        declaration = "import zzz::*\n"
+    source = f'import lib\n{declaration}let f = A(v = lib::M(x = "member"))\nlet x = f.v.x'
+
+    assert evaluate_ir_graph(source, modules, tmp_path)["x"] == TextValue("member")
 
 
 def test_members_naming_each_other_through_arrays_settle_together() -> None:
@@ -83,11 +84,13 @@ def test_a_member_naming_itself_settles() -> None:
 
 
 def test_applied_owner_of_fieldless_member_does_not_capture_parameter() -> None:
-    resolve_and_check_inline_entry(
+    source = (
         "enum E[T]\n  | Empty\n  | Value(value: T)\n"
         "enum F[T]\n  | Item(value: E[T]::Empty)\n"
-        "let item: F::Item = Item(value = Empty)\n()"
+        "let item: F::Item = Item(value = Empty)\nprint(item.value)"
     )
+
+    assert _run(source) == "E::Empty\n"
 
 
 def test_a_member_that_keeps_a_parameter_still_requires_its_argument() -> None:

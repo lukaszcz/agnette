@@ -103,11 +103,19 @@ def test_not_before_an_operand_start_is_the_operator_whatever_it_names(source: s
 
 
 @pytest.mark.parametrize(
-    "source",
-    ["(not)(x)", "(not)[0]", "(not) - 1", "(not).size", "(not) and x", "(not) |> f", "f(step)"],
+    ("source", "word"),
+    [
+        ("(not)(x)", "not"),
+        ("(not)[0]", "not"),
+        ("(not) - 1", "not"),
+        ("(not).size", "not"),
+        ("(not) and x", "not"),
+        ("(not) |> f", "not"),
+        ("f(step)", "step"),
+    ],
 )
-def test_parentheses_make_an_operator_word_a_name(source: str) -> None:
-    assert {("NAME", "not"), ("NAME", "step")} & set(_non_layout_tokens(source))
+def test_parentheses_make_an_operator_word_a_name(source: str, word: str) -> None:
+    assert ("NAME", word) in _non_layout_tokens(source)
 
 
 def test_operator_words_after_a_loop_bound_open_the_body() -> None:

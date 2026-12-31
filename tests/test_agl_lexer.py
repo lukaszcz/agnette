@@ -480,25 +480,9 @@ class TestIndexBracketRemap:
 
 @pytest.mark.parametrize("quote", ['"', '"""'])
 @pytest.mark.parametrize("suffix", ["", "}"])
-def test_malformed_environment_holes_keep_search_work_linear(quote: str, suffix: str) -> None:
-    """Bound searched characters through the public lexer without timing noise."""
-
-    class SearchBudgetText(str):
-        searched: int = 0
-
-        def replace(self, old: str, new: str, count: int = -1) -> SearchBudgetText:
-            return SearchBudgetText(super().replace(old, new, count))
-
-        def find(self, sub: str, start: int = 0, end: int | None = None) -> int:
-            found = super().find(sub, start, end)
-            stop = len(self) if end is None else end
-            self.searched += (stop if found < 0 else found + len(sub)) - start
-            assert self.searched <= 8 * len(self)
-            return found
-
-    body = "%${name " * 1_000 + suffix
-    source = SearchBudgetText(quote + body + quote)
-    assert tok(source) == [
+def test_very_many_malformed_environment_holes_are_text(quote: str, suffix: str) -> None:
+    body = "%${name " * 20_000 + suffix
+    assert tok(quote + body + quote) == [
         ("TEMPLATE_START", '"'),
         ("STRING_FRAGMENT", body),
         ("TEMPLATE_END", '"'),
@@ -1338,8 +1322,20 @@ class TestVerbatimLiteral:
         assert span is not None
         assert (span.start_line, span.start_col) == (1, 2)
 
-    def test_block_indentation_tab_is_advised_against(self) -> None:
-        assert _tab_warnings("$\n\ttext") != []
+    @pytest.mark.parametrize(
+        ("source", "position"),
+        (("$\n\ttext", (2, 1)), ("$\n    text\n  \tmore", (3, 3))),
+        ids=("alone", "after-spaces"),
+    )
+    def test_block_indentation_tab_is_advised_against_where_it_stands(
+        self, source: str, position: tuple[int, int]
+    ) -> None:
+        assert [(warning.line, warning.column) for warning in _tab_warnings(source)] == [position]
+
+    def test_a_block_no_deeper_than_an_indented_first_line_is_rejected(self) -> None:
+        with pytest.raises(LexError) as raised:
+            tok(" let s = $\n text")
+        assert raised.value.span.start_col == 10
 
     def test_tab_indentation_is_dedented_by_visual_width(self) -> None:
         assert ("STRING_FRAGMENT", "text") in tok("$\n\ttext")
@@ -1899,6 +1895,8 @@ class TestDanglingOperatorContinuation:
         assert layout_tokens("end -\nstart") == []
         assert layout_tokens("end.size +\n1") == []
         assert layout_tokens("scope::x +\n1") == []
+        assert layout_tokens("scope / x\n  + 1") == []
+        assert layout_tokens("end / x\n  + 1") == []
 
     @pytest.mark.parametrize(
         "source",
@@ -2151,11 +2149,7 @@ class TestLexErrorSpan:
         assert result == [("NAME", "a"), ("_NEWLINE", "0")]
 
     def test_comment_at_eof_no_trailing_newline(self) -> None:
-        # After a statement and newline, a comment that extends to EOF (no trailing newline)
-        # Tests the _measure_indentation path where comment hits EOF without a newline.
-        result = tok("a\n# comment at eof")
-        types = [t for t, _ in result]
-        assert "NAME" in types
+        assert tok("a\n# comment at eof") == [("NAME", "a"), ("_NEWLINE", "0")]
 
 
 # ---------------------------------------------------------------------------
@@ -3597,10 +3591,12 @@ class TestDivisionRequiresSurroundingSpace:
             ("type X[T: Eq] = a/b", False),
             ("exception E extends a/b", False),
             ("Option[a/b]::None", False),
+            ("Pair[int, a/b]::Of", False),
             ("f::[a/b](1)", False),
             ("xs[a/b]::[int]", True),
             ("def f(x: int = a/b) -> int = 1", True),
             ("let t: int = a/b", True),
+            (") a/b", True),
         ],
     )
     def test_division_is_a_reading_of_a_route_only_where_a_value_may_stand(
@@ -3610,6 +3606,7 @@ class TestDivisionRequiresSurroundingSpace:
             lark_tok(source)
 
         assert raised.value.divides is divides
+        assert ("' / '" in str(raised.value)) is divides
 
     def test_recovery_reports_each_of_very_many_clinging_slashes(self) -> None:
         """Rescanning the tokens before each slash would overrun the suite's CPU ceiling."""

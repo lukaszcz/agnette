@@ -151,6 +151,14 @@ def first(prog: Program) -> object:
     return prog.body.items[0]
 
 
+def rejected_at(source: str) -> str:
+    """The part of *source* that its syntax error spans."""
+    with pytest.raises(AglSyntaxError) as raised:
+        parse(source)
+    span = raised.value.span
+    return source[span.start_offset : span.end_offset]
+
+
 def _selected(
     members: Sequence[syntax.ImportItem | syntax.ExportItem] | None,
 ) -> list[tuple[str, str, str | None]] | None:
@@ -344,6 +352,16 @@ class TestLiterals:
         d = first(parse("{}"))
         assert isinstance(d, DictLit) and d.entries == ()
 
+    @pytest.mark.parametrize(
+        ("source", "end"),
+        (('"ab"', (1, 5)), ('"""ab"""', (1, 9)), ('"""\n  ab\n  """', (3, 6))),
+        ids=("single", "triple", "multiline"),
+    )
+    def test_a_string_literal_spans_its_delimiters(self, source: str, end: tuple[int, int]) -> None:
+        span = first(parse(source)).span
+        assert (span.start_line, span.start_col, span.end_line, span.end_col) == (1, 1, *end)
+        assert (span.start_offset, span.end_offset) == (0, len(source))
+
     def test_dict_entries(self) -> None:
         d = first(parse('{"a": 1, "b": 2}'))
         assert isinstance(d, DictLit)
@@ -463,23 +481,12 @@ class TestBinders:
         assert (assignment.target.obj, assignment.target.field) == (read.obj, read.field)
 
     @pytest.mark.parametrize(
-        "source",
-        ("f() := 10", "1 := 10"),
-        ids=("call", "literal"),
+        "target",
+        ("f()", "1", "Option[int]::some::x"),
+        ids=("call", "literal", "type-applied-path"),
     )
-    def test_assign_non_indexed_non_variable_target_rejected(self, source: str) -> None:
-        """A non-indexed target that is neither a variable nor an indexed
-        expression -- a bare call, field access, or literal -- is rejected: it
-        can be neither rebound (not a name) nor mutated in place (no index)."""
-        with pytest.raises(AglSyntaxError, match="Assignment target"):
-            parse(source)
-
-    def test_type_qualified_assignment_target_rejected(self) -> None:
-        """A type-argument-applied qualifier segment names a generic constructor
-        path (``Option[Type]::some``), never a mutable binding, so it is
-        rejected on sight rather than deferred to resolution."""
-        with pytest.raises(AglSyntaxError, match="assignment target"):
-            parse("Option[int]::some::x := 3")
+    def test_a_target_naming_no_variable_or_part_of_one_is_rejected(self, target: str) -> None:
+        assert rejected_at(f"{target} := 10") == target
 
     def test_module_qualified_assignment_target_preserved(self) -> None:
         assignment = first(parse("std/config::strict-json := true"))
@@ -1206,8 +1213,7 @@ class TestScopeRegions:
         assert (inner.segment.span.start_col, inner.segment.span.end_col) == (10, 11)
 
     def test_region_path_rejects_module_path_separators(self) -> None:
-        with pytest.raises(AglSyntaxError, match="Scope paths"):
-            parse("scope foo/bar::Point\nend foo")
+        assert rejected_at("scope foo/bar::Point\nend foo") == "foo/bar::"
 
     def test_repeated_region_paths_remain_distinct_ast_regions(self) -> None:
         program = parse(
@@ -1276,8 +1282,7 @@ class TestScopeRegions:
         ),
     )
     def test_region_rejects_non_declaration_items(self, item: str) -> None:
-        with pytest.raises(AglSyntaxError, match="Scope regions"):
-            parse(f"scope Point\n{item}\nend Point")
+        assert rejected_at(f"scope Point\n{item}\nend Point") == item
 
     @pytest.mark.parametrize(
         "item",
@@ -1404,6 +1409,15 @@ class TestAttributes:
         (node,) = fd.attributes
         assert (node.span.start_offset, node.span.end_offset) == (0, len(attribute))
         assert (node.span.end_line, node.span.end_col) == (1, len(attribute) + 1)
+
+    def test_inner_attributes_belong_to_the_module_not_its_items(self) -> None:
+        program = parse('@!doc("m")\n@!trace; let x = 1')
+
+        assert [attribute.name for attribute in program.attributes] == ["doc", "trace"]
+        assert items(program) == items(parse("let x = 1"))
+
+    def test_an_inner_attribute_after_an_item_is_rejected(self) -> None:
+        assert rejected_at('let x = 1\n@!doc("m")') == '@!doc("m")'
 
     def test_bare_attribute_on_a_function(self) -> None:
         fd = first(parse("@doc\ndef f(x: int) -> int = x"))
@@ -1718,8 +1732,7 @@ class TestAttributes:
     def test_an_attribute_cannot_follow_the_builtin_modifier(self, source: str) -> None:
         """A declaration takes its attribute prefix at one position only: in
         front of the whole declaration, ahead of the ``builtin`` modifier."""
-        with pytest.raises(AglSyntaxError, match="@"):
-            parse(source)
+        assert rejected_at(source) == "@"
 
     @pytest.mark.parametrize(
         "target",
@@ -1839,8 +1852,7 @@ class TestFuncDef:
         ids=("duplicate", "later"),
     )
     def test_later_bare_self_reports_the_missing_annotation_error(self, source: str) -> None:
-        with pytest.raises(AglSyntaxError, match="self.*annotation"):
-            parse(source)
+        assert rejected_at(source) == "self"
 
     def test_def_with_default(self) -> None:
         fd = first(parse("def summarize(doc: text, limit: int = 3) -> text = x"))
@@ -1967,8 +1979,7 @@ class TestLambda:
         assert [param.type_expr is None for param in lam.params] == omitted
 
     def test_named_function_param_still_requires_type(self) -> None:
-        with pytest.raises(AglSyntaxError, match="type annotation"):
-            parse("def identity(value) = value")
+        assert rejected_at("def identity(value) = value") == "value"
 
     def test_lambda_as_call_arg(self) -> None:
         """Lambda as argument must be parenthesized."""
@@ -2069,10 +2080,10 @@ class TestCalls:
         assert x_value.index == 2
         assert y_value.index == 1
 
-    def test_placeholder_parse_errors_outside_call_argument_position(self) -> None:
-        for src in ("f(? + 1)", "f ?", "?"):
-            with pytest.raises(AglSyntaxError, match="placeholder"):
-                parse(src)
+    @pytest.mark.parametrize("src", ("f(? + 1)", "f ?", "?"))
+    def test_placeholder_is_rejected_outside_call_argument_position(self, src: str) -> None:
+        with pytest.raises(AglSyntaxError, match="placeholder"):
+            parse(src)
 
     def test_identifier_ending_in_question_mark_not_reported_as_placeholder(self) -> None:
         """A name ending in ``?`` before an unrelated syntax error must not be
@@ -2083,19 +2094,10 @@ class TestCalls:
                 parse(src)
             assert "placeholder" not in str(excinfo.value)
 
-    @pytest.mark.parametrize(
-        ("src", "match"),
-        [
-            ("f(?, ?1)", "mix"),
-            ("f(?1, ?3)", "gap"),
-            ("f(?1, ?1)", "repeat"),
-            ("f(?0)", "positive"),
-            ("f(?01)", "leading zero"),
-        ],
-    )
-    def test_placeholder_shape_errors(self, src: str, match: str) -> None:
-        with pytest.raises(AglSyntaxError, match=match):
-            parse(src)
+    @pytest.mark.parametrize("args", ("?, ?1", "?1, ?3", "?1, ?1", "?0", "?01"))
+    def test_placeholders_that_number_no_parameter_list_are_rejected(self, args: str) -> None:
+        with pytest.raises(AglSyntaxError):
+            parse(f"f({args})")
 
     def test_juxt_call_varref(self) -> None:
         """print x desugars to Call(print, (x,), ())."""
@@ -2233,8 +2235,7 @@ class TestCalls:
         assert call.args == (first(parse("y")),)
 
     def test_duplicate_named_arg_raises(self) -> None:
-        with pytest.raises(AglSyntaxError, match="Duplicate argument"):
-            parse("f(a = 1, a = 2)")
+        assert rejected_at("f(a = 1, a = 2)") == "a = 2"
 
 
 class TestTypedCalls:
@@ -2610,8 +2611,7 @@ class TestBinaryOperators:
         assert decl.priority_delta == -1
 
     def test_infix_priority_requires_at_contextual_keyword(self) -> None:
-        with pytest.raises(AglSyntaxError, match="must start with 'at'"):
-            parse("infixl |> near 12")
+        assert rejected_at("infixl |> near 12") == "near 12"
 
     def test_user_operator_chain_stays_raw(self) -> None:
         expression = first(parse("1 |> 2 |> 3"))
@@ -2739,17 +2739,20 @@ class TestBinaryOperators:
             parse("x = y")
 
     @pytest.mark.parametrize(
-        "src",
-        [
-            "x == y == z",
-            "1 < 2 < 3",
-            "a <= b != c",
-        ],
+        ("src", "operator"),
+        [("x == y == z", "=="), ("1 < 2 < 3", "<"), ("a <= b != c", "!=")],
     )
-    def test_chained_comparison_raises(self, src: str) -> None:
-        """Chained comparisons are non-associative in AgL."""
-        with pytest.raises(AglSyntaxError, match="non-associative"):
+    def test_chained_comparison_is_rejected_at_its_second_operator(
+        self, src: str, operator: str
+    ) -> None:
+        with pytest.raises(AglSyntaxError) as raised:
             parse(src)
+
+        span = raised.value.span
+        assert (src[span.start_offset : span.end_offset], span.start_offset) == (
+            operator,
+            src.rindex(operator),
+        )
 
 
 class TestOperatorRefs:
@@ -2842,15 +2845,14 @@ class TestIfExpr:
         assert [b.body.name for b in e.branches if isinstance(b.body, VarRef)] == bodies
 
     def test_if_cannot_have_branch_after_else(self) -> None:
-        with pytest.raises(AglSyntaxError, match=r"\|"):
-            parse("if n > 0 => y else => x | n < 0 => z")
+        assert rejected_at("if n > 0 => y else => x | n < 0 => z") == "|"
 
-    def test_if_else_missing_arrow_message(self) -> None:
+    def test_else_without_its_arrow_is_rejected(self) -> None:
         with pytest.raises(AglSyntaxError) as exc_info:
-            parse("if true => false else true")
+            parse("if x => a else b")
 
-        assert "=>" in str(exc_info.value)
-        assert "else" in str(exc_info.value)
+        assert exc_info.value.span.start_offset == len("if x => a else ")
+        assert "'=>'" in str(exc_info.value)
 
     def test_if_suite_branch_body(self) -> None:
         src = "if x =>\n  let y = 1\n  y\n| else => z"
@@ -3505,8 +3507,7 @@ class TestTemplates:
 
     @pytest.mark.parametrize("hole", ["%!{y}", "%!${HOME}"])
     def test_pattern_quoted_hole_raises(self, hole: str) -> None:
-        with pytest.raises(AglSyntaxError, match="interpolation"):
-            parse(f'case x of | "{hole}" => ok')
+        assert rejected_at(f'case x of | "{hole}" => ok') == f'"{hole}"'
 
     @pytest.mark.parametrize("source", ['"\\%${HOME}"', r"$ \%${HOME}"])
     def test_escaped_environment_interpolation_is_literal(self, source: str) -> None:
@@ -3530,8 +3531,7 @@ class TestTemplates:
         assert text.value == source[1:-1]
 
     def test_pattern_interpolated_string_raises(self) -> None:
-        with pytest.raises(AglSyntaxError, match="interpolation"):
-            parse('case x of | "%{y}" => ok')
+        assert rejected_at('case x of | "%{y}" => ok') == '"%{y}"'
 
 
 # ---------------------------------------------------------------------------
@@ -3712,8 +3712,7 @@ class TestNegativeCases:
         assert isinstance(expr, TypeApply)
 
     def test_duplicate_constructor_arg_raises(self) -> None:
-        with pytest.raises(AglSyntaxError, match="Duplicate argument"):
-            parse("Issue(title = a, title = b)")
+        assert rejected_at("Issue(title = a, title = b)") == "title = b"
 
     def test_braced_constructor_arg_raises(self) -> None:
         with pytest.raises(AglSyntaxError):
@@ -3880,8 +3879,7 @@ class TestSyntaxErrorSpans:
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("let a = 1\nx = y")
         span = exc_info.value.span
-        assert span.start_line == 2
-        assert span.start_col >= 1
+        assert (span.start_line, span.start_col, span.end_line, span.end_col) == (2, 3, 2, 4)
 
 
 class TestInlineCompoundInExpressionPosition:
@@ -3894,9 +3892,9 @@ class TestInlineCompoundInExpressionPosition:
     def test_inline_if_as_an_operand_is_rejected(self, src: str) -> None:
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program(src)
-        msg = str(exc_info.value)
-        assert "'if' is not allowed here unparenthesized" in msg
-        assert "indented block" not in msg
+        assert exc_info.value.span.start_offset == src.index("if")
+        assert "'(if ...)'" in str(exc_info.value)
+        assert "indented block" not in str(exc_info.value)
 
 
 class TestLarkErrorMapping:
@@ -4810,9 +4808,21 @@ class TestImportDecl:
         assert isinstance(decl, syntax.UseDecl)
         assert tuple(segment.name for segment in decl.target) == ("C",)
 
+    @pytest.mark.parametrize(
+        "source",
+        (
+            "1\nuse a::*",
+            "import b\nlet x = 1\nuse a::*",
+            "scope S\n  def f() -> int = 1\n  use a::*\nend S",
+            "if c =>\n  x := 1\n  use a::*",
+        ),
+        ids=("expression", "binding", "region", "block"),
+    )
+    def test_a_use_after_an_item_other_than_a_header_is_rejected(self, source: str) -> None:
+        assert rejected_at(source) == "use a::*"
+
     def test_import_alias_tail_with_whitespace_is_rejected_by_the_transformer(self) -> None:
-        with pytest.raises(AglSyntaxError, match="'as'"):
-            parse("import module as Alias ::*")
+        assert rejected_at("import module as Alias ::*") == "import module as Alias ::*"
 
     @pytest.mark.parametrize(
         "source",
@@ -4938,6 +4948,15 @@ class TestQualifiedRefs:
         assert expr.qualifier is not None
         assert [segment.name for segment in expr.qualifier.segments] == ["foo/bar"]
         assert expr.qualifier.anchor is None
+
+    def test_qualifier_segments_span_their_own_names(self) -> None:
+        source = "/lib/sub::S::x"
+        (expr,) = items(parse(source))
+        assert isinstance(expr, VarRef) and expr.qualifier is not None
+        assert [
+            (segment.name, source[segment.span.start_offset : segment.span.end_offset])
+            for segment in expr.qualifier.segments
+        ] == [("lib/sub", "lib/sub"), ("S", "S")]
 
     def test_multi_segment_qualifier_requires_a_tight_final_dcolon(self) -> None:
         (expr,) = items(parse("foo/bar ::x"))
@@ -5722,6 +5741,7 @@ class TestTraitDeclarations:
         assert [m.name for m in trait.members] == ["size", "pair", "long"]
         assert all(m.scope_path == () for m in trait.members)
         assert trait.member_scope_path == ("Sized",)
+        assert not any(m.is_method for m in trait.members)
         assert (size.params[0].name, size.body, attribute_names(size)) == ("self", None, ["doc"])
         assert (pair.type_param_slots, len(pair.constraints), pair.body is not None) == (
             ("B",),

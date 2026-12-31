@@ -84,6 +84,11 @@ class TestEvidenceParsing:
         assert isinstance(node.expr, VarRef)
         assert names(node.entries) == ["d", None]
 
+    def test_only_the_bare_underscore_is_the_hole(self) -> None:
+        node = body("g::{_, m::_}")
+        assert isinstance(node, EvidenceApply)
+        assert names(node.entries) == [None, "_"]
+
     def test_an_evidence_application_wraps_type_arguments(self) -> None:
         node = body("g::[int]::{d}")
         assert isinstance(node, EvidenceApply)

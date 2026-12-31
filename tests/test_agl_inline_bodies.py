@@ -115,19 +115,20 @@ class TestRaiseAndReturnInlineInBranchBody:
     """``raise`` and ``return`` are admitted inline in branch bodies."""
 
     def test_raise_inline_in_case_arm(self) -> None:
-        """The program compiles and fails at runtime, not statically."""
-        ok, _out, diags = _run(
+        ok, out, diags = _run(
             """\
-exception Halt extends Exception
-  code: int
+    exception Halt extends Exception
+      code: int
 
-case 1 of
-  | 1 => raise Halt(code = 1, message = "stop")
-  | _ => ()
-"""
+    try
+      case 1 of
+        | 1 => raise Halt(code = 7, message = "stop")
+        | _ => ()
+    catch Halt as halt => print halt.code
+    """
         )
-        assert diags == []
-        assert not ok
+        assert ok, diags
+        assert out.strip() == "7"
 
     def test_raise_inline_in_if_branch_is_bottom_typed(self) -> None:
         """A diverging inline branch unifies with the other branch's type."""
@@ -279,8 +280,9 @@ class TestParenthesizedBlock:
         assert out.strip() == "9"
 
     def test_block_in_parens_can_end_in_a_binder(self) -> None:
-        ok, _out, diags = _run("let v = (let x = 4; let y = 5)\nprint v\n")
+        ok, out, diags = _run("let v = (let x = 4; let y = 5)\nprint v\n")
         assert ok, diags
+        assert out.strip() == "()"
 
     def test_lone_binder_in_parens_evaluates_to_unit(self) -> None:
         ok, out, diags = _run("let value = (let x = 1)\nprint value\n")
@@ -324,14 +326,14 @@ print v
         assert out.strip() == "2"
 
     @pytest.mark.parametrize(
-        "tail",
-        ["if true => 1 else => 2", "case 1 of | _ => 5", "7"],
+        ("tail", "expected"),
+        [("if true => 1 else => 2", "1"), ("case 1 of | _ => 5", "5"), ("7", "7")],
     )
-    def test_open_forms_allowed_as_the_final_item(self, tail: str) -> None:
+    def test_open_forms_allowed_as_the_final_item(self, tail: str, expected: str) -> None:
         """Only a nested `try` is barred from the final position."""
         ok, out, diags = _run(f"let v = try {tail} catch _ => 0\nprint v\n")
         assert ok, diags
-        assert out.strip() != ""
+        assert out.strip() == expected
 
     def test_nested_try_as_the_final_item_is_rejected(self) -> None:
         """`catch` is repeatable, so an inner `try` there would take them all."""
