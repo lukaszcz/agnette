@@ -393,6 +393,18 @@ class TestInitAgain:
         assert unplanned_lines(planned.stdout) == []
         assert "git init" not in planned.stdout
 
+    def test_dry_run_plans_the_repositories_it_would_create(self, cwd: Path) -> None:
+        planned = invoke_agm("init", "--dry-run", "demo")
+        assert not (cwd / "demo").exists()
+        assert invoke_agm("init", "demo").exit_code == 0
+
+        prefix = "dry-run: git init -q "
+        assert {
+            Path(line.removeprefix(prefix)).relative_to(cwd)
+            for line in planned.stdout.splitlines()
+            if line.startswith(prefix)
+        } == {marker.parent.relative_to(cwd) for marker in cwd.rglob(".git")}
+
     def test_replaces_a_git_directory_left_by_an_interrupted_run(
         self, cwd: Path, env: dict[str, str]
     ) -> None:

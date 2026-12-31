@@ -18,7 +18,6 @@ from agnette.agm.project.layout import (
     project_config_dir,
     project_deps_dir,
     project_notes_dir,
-    project_repo_dir,
     project_scripts_dir,
 )
 from agnette.core import dry_run
@@ -134,7 +133,7 @@ def configure_project_dir(
     for dirname in layout_dirs:
         mkdir(dirname)
     if not embedded:
-        repo_dir = project_repo_dir(project_dir)
+        repo_dir = project_dir / "repo"
         if not skip_repo_git:
             ensure_git_repo(repo_dir)
         if git_helpers.is_git_repo(repo_dir):
