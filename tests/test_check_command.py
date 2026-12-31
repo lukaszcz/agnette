@@ -526,18 +526,16 @@ class TestCheckCommand:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         missing = tmp_path / "missing.agl"
-        clean = tmp_path / "clean.agl"
-        clean.write_text("def value() -> int = 1\n")
+        wrong = tmp_path / "wrong.agl"
+        wrong.write_text("def value() -> int = missing-name\n")
 
         with pytest.raises(SystemExit) as exc_info:
-            check_command.run(CheckArgs(files=[str(missing), str(clean)]))
+            check_command.run(CheckArgs(files=[str(missing), str(wrong)]))
         assert exc_info.value.code == 1
 
         captured = capsys.readouterr()
-        assert captured.err
         assert "missing.agl" in captured.err
-        # The second, clean file was still checked and produced no diagnostics.
-        assert "clean.agl" not in captured.err
+        assert "wrong.agl:1:" in captured.err
 
     def test_unreadable_file_exits_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

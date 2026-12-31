@@ -358,6 +358,7 @@ def test_bash_offers_what_replaces_the_word_it_split(
     [
         ("agm  config cp a", ("agm", "config", "cp", "a"), "a' 'b"),
         ("agm config cp 'a", ("agm", "config", "cp", "'a"), "a b"),
+        ("agm config cp 'a ", ("agm", "config", "cp", "'a "), "a b"),
         ("agm config cp ", ("agm", "config", "cp", ""), "a' 'b"),
         ("agm config cp a\\ b", ("agm", "config", "cp", "a\\ b"), "a' 'b"),
     ],
