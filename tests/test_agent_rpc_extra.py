@@ -96,6 +96,11 @@ def _assistant_end(**message: object) -> dict[str, object]:
             }
         ),
         _prompt({"type": "extension_ui_request", "method": "confirm"}),
+        _prompt(
+            _PROMPT_ACK,
+            {"type": "extension_ui_request", "id": "", "method": "confirm"},
+            {"type": "agent_settled"},
+        ),
         _prompt({"type": "message_end", "message": None}),
         _prompt(_assistant_end(content=None)),
         _prompt(_assistant_end(content=[None])),
@@ -133,6 +138,10 @@ def test_malformed_protocol_records_kill_the_session(
             "failed",
         ),
         ({"type": "auto_retry_end", "success": False, "finalError": "failed"}, "failed"),
+        (
+            {"type": "auto_retry_end", "success": False, "errorMessage": 5, "error": "failed"},
+            "failed",
+        ),
         ({"type": "compaction_end", "result": None, "aborted": False}, None),
         ({"type": "agent_end", "messages": [{"stopReason": "aborted"}]}, None),
     ],
@@ -173,6 +182,7 @@ def test_events_without_a_reply_or_progress_leave_both_untouched(
                 "assistantMessageEvent": {"type": "text_delta", "delta": "a"},
             },
             _assistant_end(stopReason="stop", content=[{"type": "text", "text": "answer"}]),
+            {"type": "auto_retry_end", "success": True},
             {"type": "compaction_end", "result": {"summary": "kept"}, "aborted": False},
             {"type": "compaction_end", "result": None, "aborted": True},
             {"type": "agent_settled"},
@@ -252,6 +262,37 @@ def test_retry_discards_failed_attempt_output(
     backend = open_backend()
 
     assert backend.ask(SessionAskRequest("hello")).content == "new"
+    backend.close()
+
+
+def test_a_retried_attempt_echoes_its_tool_output_anew(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = {
+        "type": "tool_execution_end",
+        "toolCallId": "call-1",
+        "result": {"content": [{"type": "text", "text": "listing"}]},
+    }
+    RpcStub(
+        tmp_path,
+        monkeypatch,
+        _prompt(
+            _PROMPT_ACK,
+            result,
+            {"type": "auto_retry_start", "willRetry": True},
+            result,
+            _assistant_end(stopReason="stop", content=[{"type": "text", "text": "answer"}]),
+            {"type": "agent_settled"},
+        ),
+    )
+    backend = open_backend()
+    output: list[str] = []
+
+    backend.ask(
+        SessionAskRequest("hello", output_callback=lambda _p, text, **_m: output.append(text))
+    )
+
+    assert output == ["listing", "listing"]
     backend.close()
 
 
