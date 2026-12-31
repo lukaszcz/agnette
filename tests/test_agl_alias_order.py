@@ -671,6 +671,27 @@ call({", ".join(argument for _, argument in order)})
     assert ran == {expected}
 
 
+@pytest.mark.parametrize("arguments", list(permutations(('voice("t")', "gid(known)"))))
+def test_a_trait_value_is_made_for_the_exact_argument_its_sibling_states(
+    arguments: tuple[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    program = f"""
+trait Voice[A]
+  def speak() -> unit
+def gid[V](v: V) -> V = v
+def voice[V](v: V) -> Voice[V] = Voice(speak = fn() => print "%{{v}}")
+def both[U](first: Voice[U], second: Voice[U]) -> unit =
+  first.speak()
+  second.speak()
+let known: Voice[R] = voice("r")
+both({", ".join(arguments)})
+"""
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+    result = run_inline_code(runtime, _PROGRAM + program)
+    assert result.ok, result.diagnostics
+    assert sorted(capsys.readouterr().out.splitlines()) == ["R<r>", "R<t>"]
+
+
 _TAGGED = """
 def tagged[A](x: A, f: A -> Tag[A]) -> Tag[A] = f(x)
 def fixed(v: P) -> P = v
@@ -993,6 +1014,29 @@ def _in_both_orders(
         call = f"call({', '.join(argument for _, argument in order)})"
         typed.add(_types(tmp_path / str(index), definitions, f"{body}  let joined = {call}\n"))
     return typed
+
+
+@pytest.mark.parametrize(
+    "arguments", list(permutations((("Choice[U, V]", "Made(pk2(check, key))"), ("V -> U", "back"))))
+)
+def test_functions_feeding_each_other_aliases_of_their_own_results_are_accepted(
+    tmp_path: Path, arguments: tuple[tuple[str, str], ...]
+) -> None:
+    params = ", ".join(f"x{i}: {typ}" for i, (typ, _) in enumerate(arguments))
+    definitions = f"""
+type Key[T] = text
+enum Choice[A, B]
+  | Made(run: A -> B)
+  | Other
+def key[T](x: T) -> Key[T] = "k"
+def unwrapped[A, B](f: Id[A] -> B) -> A -> B = f
+def call[U, V]({params}) -> array[U] = []
+"""
+    given = ", ".join(argument for _, argument in arguments).replace("back", "unwrapped(check)")
+
+    typed = _types(tmp_path, _CONSUMERS + definitions, f"  let joined = call({given})\n")
+
+    assert typed is not None and typed.startswith("array[")
 
 
 def test_a_cycle_being_valued_does_not_take_the_alias_of_its_context(tmp_path: Path) -> None:
