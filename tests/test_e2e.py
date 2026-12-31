@@ -9623,6 +9623,28 @@ class TestExecCommand:
 class TestCheckCommand:
     """agm check: static AgL diagnostics without executing anything."""
 
+    def test_a_program_saved_with_windows_line_endings(
+        self, env: dict[str, str], tmp_path: Path
+    ) -> None:
+        """CRLF line endings neither reach a multi-line text nor shift a diagnostic."""
+        program = tmp_path / "report.agl"
+        source = (
+            "program def main() -> unit =\r\n"
+            "  let notes = $\r\n"
+            "    first\r\n"
+            "      second\r\n"
+            '  if notes == "first\\n  second" =>\r\n'
+            "    print notes\r\n"
+        )
+        program.write_bytes(source.encode())
+        executed = run_agm(["exec", str(program)], env=env, cwd=tmp_path)
+        assert executed.stdout == "first\n  second\n"
+
+        program.write_bytes(source.replace("==", "== =").encode())
+        checked = run_agm(["check", str(program)], env=env, cwd=tmp_path, check=False)
+        assert checked.returncode == 1
+        assert "report.agl:5:15" in checked.stderr
+
     def test_check_clean_file_exits_0_silently(self, tmp_path: Path, env: dict[str, str]) -> None:
         work = tmp_path / "work"
         work.mkdir()
