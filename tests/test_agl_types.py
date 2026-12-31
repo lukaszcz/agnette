@@ -31,6 +31,7 @@ from agnette.agl.semantics.type_table import (
     is_assignable_in,
 )
 from agnette.agl.semantics.types import (
+    AliasRef,
     ArrayType,
     BoolType,
     BottomType,
@@ -61,6 +62,7 @@ from agnette.agl.semantics.types import (
     match_type_template,
     substitute,
     types_can_unify,
+    with_aliases,
 )
 from agnette.agl.typecheck.env import TypeEnvironment
 from tests._agl_helpers import eq_comparable, next_decl_id
@@ -370,6 +372,9 @@ class TestFunctionType:
 # ---------------------------------------------------------------------------
 
 
+_CALLBACK = FunctionType((), IntType())
+
+
 class TestTypeRepr:
     @pytest.mark.parametrize(
         ("typ", "spelling"),
@@ -392,6 +397,13 @@ class TestTypeRepr:
             (EnumType("Agent", module_id=ModuleId.from_path("std/agent")), "Agent"),
             (FunctionType((IntType(), TextType()), BoolType()), "(int, text) -> bool"),
             (FunctionType((), IntType()), "() -> int"),
+            (FunctionType((_CALLBACK,), IntType()), "(() -> int) -> int"),
+            (
+                FunctionType(
+                    (with_aliases(_CALLBACK, (AliasRef("Callback", ENTRY_ID, (), 1),)),), IntType()
+                ),
+                "Callback -> int",
+            ),
         ],
         ids=lambda value: value if isinstance(value, str) else "",
     )
