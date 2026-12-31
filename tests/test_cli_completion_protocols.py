@@ -191,7 +191,7 @@ def test_zsh_keeps_what_precedes_an_attached_or_home_value(
         ("agm exec --max-call-depth ", "_files"),
         ("agm exec --max-call-depth=", "compset -P '[^=]#=' && _files"),
         # Only an option takes an attached value.
-        ("agm config cp --no-such=", "compset -P '[^=]#=' && _files"),
+        ("agm help --no-such=", "compset -P '[^=]#=' && _files"),
     ],
 )
 def test_zsh_completes_files_when_nothing_is_offered(
