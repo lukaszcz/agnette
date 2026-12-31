@@ -460,16 +460,14 @@ class _Scanner:
         except ValueSyntaxError as exc:
             self._advance()  # backslash
             esc_line, esc_col = self._line, self._col
-            newline_state: tuple[int, int, int, int] | None = None
+            last_state = self._pos, self._line, self._col, self._line_start_pos
             while self._pos < exc.end:
-                if self._recover and self._peek() == "\n":
-                    newline_state = self._pos, self._line, self._col, self._line_start_pos
+                last_state = self._pos, self._line, self._col, self._line_start_pos
                 self._advance()
             span = SourceSpan(esc_line, esc_col, self._line, self._col, exc.start, self._pos)
-            if newline_state is not None:
-                # Keep the strict diagnostic, but leave the break for layout.
-                # Restore measured columns, including tab-expanded indentation.
-                self._pos, self._line, self._col, self._line_start_pos = newline_state
+            # The offending character may be the line break or the closing quote: leave it to
+            # recovery, with its measured columns, including tab-expanded indentation.
+            self._pos, self._line, self._col, self._line_start_pos = last_state
             escaped = self._src[backslash_offset + 1 : exc.end]
             hint = "" if escaped[:1] in ("", "u") else f" Write '\\\\{escaped}' for a backslash."
             raise LexError(f"{sentence(exc.message)}{hint}", span=span) from None

@@ -137,16 +137,21 @@ def test_strict_accepted_tokens_are_identical(source: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "source",
-    ['"bad\\q" le', '"bad\\q trailing\\', '"bad\\q trailing\\\nlater'],
+    ("source", "closed"),
+    [
+        ('"bad\\q" le', True),
+        ('"bad\\u12" le', True),
+        ('"bad\\q trailing\\', False),
+        ('"bad\\q trailing\\\nlater', False),
+    ],
 )
-def test_malformed_string_recovery_retains_real_quote_closers(source: str) -> None:
+def test_malformed_string_recovery_retains_real_quote_closers(source: str, closed: bool) -> None:
     with pytest.raises(LexError) as strict:
         list(tokenize(source))
     tokens, errors = tokenize_recover(source)
     assert errors[0].span == strict.value.span
     real_closers = [t for t in tokens if t.type == "TEMPLATE_END" and t.end_pos > t.start_pos]
-    assert bool(real_closers) == source.startswith('"bad\\q"')
+    assert [str(t) for t in real_closers] == ['"'] * closed
     assert_source_coverage(source, tokens)
 
 
@@ -498,3 +503,9 @@ def test_a_line_below_the_base_of_the_source_is_flagged_and_read_at_level_zero()
 
     assert len(errors) == 1
     assert [str(t) for t in tokens if t.type == "NAME"] == ["a", "b", "c"]
+
+
+def test_an_unmatched_closer_leaves_later_brackets_joining_their_lines() -> None:
+    tokens, _ = tokenize_recover(")(a,\n  b)\nlater")
+
+    assert [(t.type, str(t)) for t in tokens if t.type.startswith("_")] == [("_NEWLINE", "0")]
