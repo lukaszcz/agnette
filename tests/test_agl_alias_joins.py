@@ -315,9 +315,22 @@ def test_joins_in_context(tmp_path: Path, expression: str, expected: str) -> Non
     assert _joined(tmp_path, expression, _HELPERS) == expected
 
 
-def test_a_context_gives_its_aliases_to_an_unknown_argument(tmp_path: Path) -> None:
-    source = f"{_DECLARATIONS}def probe() -> unit =\n  let v: array[P] = none()\n  ()\n()\n"
-    assert _let_types(tmp_path, source) == ["array[P]"]
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        pytest.param("none()", "array[P]", id="element"),
+        pytest.param("blank()", "Tag[P]", id="phantom"),
+        pytest.param("[blank()]", "array[Tag[P]]", id="phantom-element"),
+    ],
+)
+def test_a_context_gives_its_aliases_to_an_unknown_argument(
+    tmp_path: Path, expression: str, expected: str
+) -> None:
+    source = (
+        f'{_DECLARATIONS}def blank[A]() -> Tag[A] = ""\n'
+        f"def probe() -> unit =\n  let v: {expected} = {expression}\n  ()\n()\n"
+    )
+    assert _let_types(tmp_path, source) == [expected]
 
 
 _SOLVER_CASES = """
