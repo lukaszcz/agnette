@@ -11,12 +11,9 @@ Covers:
 - Control flow: if/case/do/try expressions; suite bodies; multi-line branches.
 - Binders: let/var/assignment.
 - Input/agent/config declarations.
-- Error cases: == produces friendly AglSyntaxError; bad syntax raises AglSyntaxError.
+- Error cases: bad syntax raises AglSyntaxError at the offending source.
 - REPL seam: parse_program_seeded and is_incomplete_source.
 - Negative cases: f a b (juxt does not chain).
-
-NOTE: This file must NOT modify tests/test_agl_e2e.py or tests/agl/.
-      No static-analysis suppression comments in this file.
 """
 
 from __future__ import annotations
