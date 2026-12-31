@@ -1,29 +1,23 @@
-"""Tests for agnette.agl.ir.validate — structural IR validator.
-
-TDD: these tests were written before the implementation.  Each invariant from
-the C task spec has at least one failing case to exercise the error path.
-
-Sections:
-- Helpers / factories
-- Valid program — passes both cheap and deep
-- Cheap tier invariants (no tables needed)
-- Deep tier invariants (cross-reference checks)
-- deep=False skips cross-reference checks
-- assert_never dispatch (closed IrExpr union)
-"""
+"""The structural IR validator accepts what lowering produces and rejects corrupted programs."""
 
 from __future__ import annotations
 
 import decimal
-from dataclasses import replace
+from collections.abc import Callable, Iterator
+from dataclasses import fields, is_dataclass, replace
+from typing import Any, cast, get_args
 
 import pytest
 
 from agnette.agl.ir.contracts import (
+    EnumDecode,
     JsonContractRequest,
+    RecordDecode,
+    RecordEncode,
     ScalarDecode,
     ScalarKind,
     TypeDescriptor,
+    VariantDecode,
 )
 from agnette.agl.ir.ids import (
     HOST_SOURCE_ID,
@@ -43,7 +37,6 @@ from agnette.agl.ir.nodes import (
     IrCapture,
     IrCase,
     IrCaseArm,
-    IrCatchHandler,
     IrCoerce,
     IrConstBool,
     IrConstDecimal,
@@ -57,9 +50,6 @@ from agnette.agl.ir.nodes import (
     IrField,
     IrFieldSet,
     IrFunctionParam,
-    IrIndex,
-    IrIndexSet,
-    IrIndirectCall,
     IrLiteralCaseKey,
     IrLiteralKind,
     IrLoad,
@@ -71,17 +61,15 @@ from agnette.agl.ir.nodes import (
     IrMakeJsonObject,
     IrMakeRecord,
     IrNominalCaseKey,
+    IrParseReading,
     IrParseScope,
-    IrRenderTemplate,
     IrSequence,
-    IrTemplateText,
-    IrTemplateValue,
     IrTry,
     IrTypeDescriptor,
     IrTypeTerm,
     UseDefault,
 )
-from agnette.agl.ir.operations import IndexKind, IntToDecimal
+from agnette.agl.ir.operations import IntToDecimal
 from agnette.agl.ir.program import (
     EvidenceCallable,
     ExecutableModule,
@@ -112,7 +100,7 @@ from agnette.agl.ir.type_terms import (
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
 from agnette.agl.modules.ids import STD_CONFIG_ID, ModuleId
 from agnette.agl.zones import ParamZone
-from tests.agl.ir_harness import int_descriptor, output_operands
+from tests.agl.ir_harness import int_descriptor, ir_nodes, lower_inline_ir, output_operands
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -507,31 +495,6 @@ def test_case_without_default_allows_nominal_member_keys() -> None:
     validate_ir(program)
 
 
-def test_case_without_default_allows_nominal_member_domain() -> None:
-    enum_nominal = NominalId(15)
-    program = _make_program(
-        initializers=(
-            IrCase(
-                location=LOC,
-                subject=IrConstInt(location=LOC, value=1),
-                arms=(
-                    IrCaseArm(
-                        key=IrNominalCaseKey(nominal=enum_nominal),
-                        field_bindings=(),
-                        body=IrConstUnit(location=LOC),
-                    ),
-                ),
-                default=None,
-            ),
-        ),
-        nominals={
-            enum_nominal: NominalDescriptor(enum_nominal, MOD_A, (), "Result", NominalKind.RECORD)
-        },
-    )
-
-    validate_ir(program)
-
-
 # ===========================================================================
 # Valid program
 # ===========================================================================
@@ -539,10 +502,6 @@ def test_case_without_default_allows_nominal_member_domain() -> None:
 
 class TestValidProgram:
     """A well-formed program passes validate_ir in both tiers."""
-
-    def test_empty_initializers(self) -> None:
-        prog = _make_program()
-        validate_ir(prog)  # no exception
 
     def test_with_various_nodes(self) -> None:
         nodes = (
@@ -592,31 +551,6 @@ class TestValidProgram:
 
         validate_ir(program, deep=True)
 
-    def test_index_set_container_and_value(self) -> None:
-        index_set = IrIndexSet(
-            location=LOC,
-            container=_load_sym0(),
-            kind=IndexKind.ARRAY,
-            index=_int(0),
-            value=_int(99),
-        )
-        prog = _make_program(initializers=(index_set,))
-        validate_ir(prog)
-
-    def test_nested_sequence_in_block(self) -> None:
-        seq = IrSequence(
-            location=LOC,
-            items=(IrConstInt(location=LOC, value=1), IrConstBool(location=LOC, value=False)),
-        )
-        block = IrBlock(location=LOC, items=(seq,))
-        prog = _make_program(initializers=(block,))
-        validate_ir(prog)
-
-    def test_coerce_with_nested_load(self) -> None:
-        coerce = IrCoerce(location=LOC, value=_load_sym0(), operation=IntToDecimal())
-        prog = _make_program(initializers=(coerce,))
-        validate_ir(prog)
-
 
 # ===========================================================================
 # Cheap tier — location invariants
@@ -654,31 +588,339 @@ class TestCheapTierLocation:
         with pytest.raises(InvalidIrError, match="start_col"):
             validate_ir(prog, deep=False)
 
-    def test_index_set_bad_location(self) -> None:
-        bad_loc = loc(start_offset=-5, end_offset=0)
-        index_set = IrIndexSet(
-            location=bad_loc,
-            container=_load_sym0(),
-            kind=IndexKind.ARRAY,
-            index=_int(0),
-            value=_int(),
-        )
-        prog = _make_program(initializers=(index_set,))
-        with pytest.raises(InvalidIrError, match="start_offset"):
-            validate_ir(prog, deep=False)
 
-    def test_index_set_index_bad_location(self) -> None:
-        bad_loc = loc(start_offset=10, end_offset=5)
-        index_set = IrIndexSet(
-            location=LOC,
-            container=_load_sym0(),
-            kind=IndexKind.ARRAY,
-            index=IrConstInt(location=bad_loc, value=0),
-            value=_int(),
+# ===========================================================================
+# Every node kind
+# ===========================================================================
+
+#: Lowers to every kind of expression node, with its optional operands.
+_EVERY_NODE = """\
+import std/config
+
+record Box
+  var value: int
+  label: text = "box"
+
+enum Shape
+  | @json-name("round")
+    Circle(radius: int)
+  | Square(side: int)
+
+exception Spill extends Exception
+  box: Box
+
+record Tree[T]
+  value: T
+  children: array[Tree[T]]
+
+record Pinned[T]
+  value: T
+  shape: Shape
+
+def encoded[T](x: T) -> json = x as json
+
+instance shape-show: Show[Shape]
+  def show(self) -> text = "shape"
+
+def shown[T]{Show[T]}(x: T) -> text = show(Pinned(x, Circle(radius = 1)))
+
+def answers[T]{Decodable[T]}(source: text) -> array[Tree[T]] =
+  if source == "" => return []
+  let read: Tree[T] = parse(source)
+  if source == "again" => return ask(source)
+  ask(source, agent = AgentCommand("worker"), sandbox = AgentSandbox::Native)
+
+let missing: json = null
+let data: json = {"items": [1, 2], "missing": missing}
+let numbers = [1, 2, 3]
+numbers[0] := 4
+let first = numbers[0]
+print("first %{first} of %{numbers}")
+let names = {1: "one"}
+print(1 in numbers and not false or -1 < 0)
+let box = Box(value = 1)
+box.value := 2
+let updated = box with value = 3
+let make = Box
+let shape: Shape = Circle(radius = 1)
+print(shape is Circle)
+print((shape as Shape::Circle).radius)
+print("1" as int + 1)
+print(1 as text)
+for number in numbers do
+  if number == 1 => continue
+  print(number)
+try
+  raise Abort(message = "bad")
+catch Abort as error =>
+  print(error)
+finally =>
+  print(encoded([box]))
+print(copy(box))
+print(shown(box))
+print(resource-dir())
+let session = Session::open(
+  AgentCommand("worker"),
+  transport = Option[SessionTransport]::Some(SessionTransport::Rpc),
+  name = "review",
+  sandbox = AgentSandbox::Native,
+)
+let answer: int = session.ask("question", strict-json = true)
+print(ask-request::[int]("question", strict-json = true, sandbox = AgentSandbox::Native))
+let output: int = exec("echo 1", strict-json = true)
+print(shell("true").exit-code)
+std/config::strict-json := true
+print(answers::[int]("prompt"))
+let read-shape: Shape = parse("Circle(1)")
+let read-box: Box = parse("Box(1)")
+case read-box.value of
+  | 1 => print("one")
+  | _ => print("more")
+"""
+
+
+@pytest.fixture(scope="module")
+def every_node_program(tmp_path_factory: pytest.TempPathFactory) -> ExecutableProgram:
+    program = lower_inline_ir(_EVERY_NODE, origin_path=tmp_path_factory.mktemp("ir") / "main.agl")
+    validate_ir(program)
+    return program
+
+
+def _misplaced(value: object) -> Iterator[tuple[tuple[str, ...], object]]:
+    """Every copy of *value* giving one location it holds directly, or that of one expression
+    it holds directly, an invalid start; each with the fields leading there.
+    """
+    if isinstance(value, Location):
+        yield (), replace(value, start_line=0)
+    elif isinstance(value, tuple):
+        for index, item in enumerate(value):
+            for path, changed in _misplaced_part(item):
+                yield path, (*value[:index], changed, *value[index + 1 :])
+    elif is_dataclass(value) and not isinstance(value, type):
+        for field in fields(value):
+            for path, changed in _misplaced_part(getattr(value, field.name)):
+                yield (field.name, *path), replace(value, **{field.name: changed})
+
+
+def _misplaced_part(value: object) -> Iterator[tuple[tuple[str, ...], object]]:
+    if isinstance(value, IrExpr):
+        yield (), replace(value, location=replace(value.location, start_line=0))
+    else:
+        yield from _misplaced(value)
+
+
+def test_an_invalid_location_anywhere_in_any_node_is_rejected(
+    every_node_program: ExecutableProgram,
+) -> None:
+    program = every_node_program
+    tables = (program.modules, program.functions, program.parse_definitions)
+    held = [node for table in tables for entry in table.values() for node in ir_nodes(entry)]
+    absent = set(get_args(IrExpr)) - {type(node) for node in held}
+    assert absent == set()
+
+    def accepts(node: IrExpr) -> bool:
+        module = ExecutableModule(program.entry_module, (node,))
+        alone = replace(
+            program,
+            modules={program.entry_module: module},
+            parse_definitions={},
+            builtin_setting_defaults={},
         )
-        prog = _make_program(initializers=(index_set,))
-        with pytest.raises(InvalidIrError, match="start_offset"):
-            validate_ir(prog, deep=False)
+        try:
+            validate_ir(alone, deep=False)
+        except InvalidIrError:
+            return False
+        return True
+
+    unnoticed: set[tuple[str, ...]] = set()
+    checked: set[tuple[str, ...]] = set()
+    for node in held:
+        if not isinstance(node, IrExpr):
+            continue
+        slots = {(type(node).__name__, *path): changed for path, changed in _misplaced(node)}
+        new = slots.keys() - checked
+        if new:
+            assert accepts(node)
+        checked |= new
+        unnoticed |= {slot for slot in new if accepts(cast(IrExpr, slots[slot]))}
+
+    assert unnoticed == set()
+
+
+# ===========================================================================
+# One disagreement in an otherwise valid program
+# ===========================================================================
+
+
+def _changed(value: object, kind: type, change: Callable[[Any], object]) -> object:
+    """*value* with *change* applied to every *kind* in it."""
+    if isinstance(value, kind):
+        return change(value)
+    if isinstance(value, dict):
+        return {key: _changed(item, kind, change) for key, item in value.items()}
+    if isinstance(value, tuple):
+        items = tuple(_changed(item, kind, change) for item in value)
+        return items if any(new is not old for new, old in zip(items, value)) else value
+    if is_dataclass(value) and not isinstance(value, type):
+        old = {field.name: getattr(value, field.name) for field in fields(value) if field.init}
+        new = {name: _changed(item, kind, change) for name, item in old.items()}
+        return replace(value, **{name: new[name] for name in new if new[name] is not old[name]})
+    return value
+
+
+def _nominal(program: ExecutableProgram, name: str) -> NominalDescriptor:
+    (found,) = [d for d in program.nominals.values() if d.declared_name == name]
+    return found
+
+
+_Corruption = Callable[[ExecutableProgram], ExecutableProgram]
+
+
+def _in(table: str, kind: type, change: Callable[[Any], object]) -> _Corruption:
+    """The corruption applying *change* to every *kind* in the program's *table*."""
+    return lambda program: replace(
+        program, **{table: _changed(getattr(program, table), kind, change)}
+    )
+
+
+def _box_descriptor(**changes: Any) -> _Corruption:
+    """The corruption making *changes* to the descriptor of ``Box``, which no output reads."""
+    return _in(
+        "type_descriptors",
+        TypeDescriptor,
+        lambda descriptor: (
+            replace(descriptor, **changes) if descriptor.label == "Box" else descriptor
+        ),
+    )
+
+
+def _enum_decode_of_a_record(program: ExecutableProgram) -> ExecutableProgram:
+    box = _nominal(program, "Box")
+    decode = EnumDecode(box.nominal, box.display_name, (), box.declared_name, host_agent=False)
+    return _in("type_descriptors", RecordDecode, lambda _: decode)(program)
+
+
+def _foreign_parse_scope(program: ExecutableProgram) -> ExecutableProgram:
+    (reader,) = [
+        function
+        for function in program.functions.values()
+        if any(isinstance(node, IrParseScope) for node in ir_nodes(function))
+    ]
+    foreign = next(
+        symbol
+        for symbol, descriptor in program.symbols.items()
+        if isinstance(descriptor.owner, FunctionId) and descriptor.owner != reader.function_id
+    )
+    return _in("functions", IrParseScope, lambda scope: replace(scope, symbol=foreign))(program)
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        pytest.param(
+            _in("type_descriptors", EnumDecode, lambda d: replace(d, name="Other")),
+            id="enum-decode-name",
+        ),
+        pytest.param(
+            _in("type_descriptors", EnumDecode, lambda d: replace(d, display_name="Other")),
+            id="enum-decode-display-name",
+        ),
+        pytest.param(
+            _in("type_descriptors", VariantDecode, lambda v: replace(v, json_name="other")),
+            id="variant-decode-json-name",
+        ),
+        pytest.param(
+            _box_descriptor(codec="none"),
+            id="descriptor-decode-without-codec",
+        ),
+        pytest.param(
+            _box_descriptor(decode=None),
+            id="descriptor-codec-without-decode",
+        ),
+        pytest.param(
+            _in(
+                "exception_field_encodes",
+                RecordEncode,
+                lambda e: replace(e, nominal=NominalId(999)),
+            ),
+            id="exception-field-of-unknown-record",
+        ),
+        pytest.param(
+            _in(
+                "parse_definitions",
+                IrParseReading,
+                lambda node: replace(node, definition=SymbolId(999)),
+            ),
+            id="parse-reading-definition",
+        ),
+        pytest.param(_enum_decode_of_a_record, id="enum-decode-of-a-record"),
+        pytest.param(_foreign_parse_scope, id="parse-scope-of-another-function"),
+    ],
+)
+def test_one_disagreement_in_a_valid_program_is_rejected(
+    every_node_program: ExecutableProgram, corrupt: _Corruption
+) -> None:
+    corrupted = corrupt(every_node_program)
+    assert corrupted != every_node_program
+
+    with pytest.raises(InvalidIrError):
+        validate_ir(corrupted)
+
+
+def _case_program(*arms: IrCaseArm) -> ExecutableProgram:
+    case = IrCase(LOC, _int(), arms, default=IrConstUnit(LOC))
+    return _make_program(initializers=(case,))
+
+
+def _case_arm(key: IrNominalCaseKey | IrLiteralCaseKey) -> IrCaseArm:
+    return IrCaseArm(key=key, field_bindings=(), body=IrConstUnit(LOC))
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        (IrNominalCaseKey(NOM0), IrLiteralCaseKey(IrLiteralKind.BOOL, True)),
+        (
+            IrLiteralCaseKey(IrLiteralKind.TEXT, "1"),
+            IrLiteralCaseKey(IrLiteralKind.NUMERIC, decimal.Decimal(1)),
+        ),
+        (IrLiteralCaseKey(IrLiteralKind.TEXT, "1"), IrLiteralCaseKey(IrLiteralKind.TEXT, "1")),
+    ],
+    ids=["member-and-literal", "literals-of-two-kinds", "repeated"],
+)
+def test_case_arms_have_distinct_keys_of_one_family(
+    keys: tuple[IrNominalCaseKey | IrLiteralCaseKey, ...],
+) -> None:
+    arms = [_case_arm(key) for key in keys]
+    for arm in arms:
+        validate_ir(_case_program(arm), deep=False)
+
+    with pytest.raises(InvalidIrError):
+        validate_ir(_case_program(*arms), deep=False)
+
+
+def test_a_literal_case_arm_binds_no_field() -> None:
+    arm = _case_arm(IrLiteralCaseKey(IrLiteralKind.TEXT, "1"))
+
+    with pytest.raises(InvalidIrError):
+        validate_ir(_case_program(replace(arm, field_bindings=(("value", SYM0),))), deep=False)
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [
+        (IrLiteralKind.NUMERIC, 1),
+        (IrLiteralKind.NUMERIC, decimal.Decimal("NaN")),
+        (IrLiteralKind.BOOL, "true"),
+        (IrLiteralKind.TEXT, None),
+        (IrLiteralKind.NULL, False),
+    ],
+)
+def test_a_literal_case_key_holds_the_canonical_scalar_of_its_kind(
+    kind: IrLiteralKind, value: Any
+) -> None:
+    with pytest.raises(InvalidIrError):
+        validate_ir(_case_program(_case_arm(IrLiteralCaseKey(kind, value))), deep=False)
 
 
 # ===========================================================================
@@ -698,16 +940,6 @@ class TestCheapTierNonEmpty:
         prog = _make_program(initializers=(node,))
         with pytest.raises(InvalidIrError, match="IrBlock"):
             validate_ir(prog, deep=False)
-
-    def test_nonempty_sequence_passes(self) -> None:
-        node = IrSequence(location=LOC, items=(IrConstUnit(location=LOC),))
-        prog = _make_program(initializers=(node,))
-        validate_ir(prog, deep=False)  # no exception
-
-    def test_nonempty_block_passes(self) -> None:
-        node = IrBlock(location=LOC, items=(IrConstUnit(location=LOC),))
-        prog = _make_program(initializers=(node,))
-        validate_ir(prog, deep=False)  # no exception
 
 
 # ===========================================================================
@@ -1019,15 +1251,6 @@ class TestDeepTierSymbolResolution:
         with pytest.raises(InvalidIrError, match="888"):
             validate_ir(prog)
 
-    def test_ir_bind_child_value_also_checked(self) -> None:
-        """IrBind.value is recursively validated."""
-        dangling = SymbolId(value=777)
-        child = IrLoad(location=LOC, symbol=dangling)
-        node = IrBind(location=LOC, symbol=SYM0, value=child)
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError, match="777"):
-            validate_ir(prog)
-
     def test_ir_assign_dangling_symbol(self) -> None:
         dangling = SymbolId(value=666)
         node = IrAssign(location=LOC, symbol=dangling, value=_int())
@@ -1124,20 +1347,6 @@ class TestDeepTierLocationSourceId:
         prog = _make_program(initializers=(node,), sources={SID0: sf})
         validate_ir(prog)  # no exception
 
-    def test_index_set_location_source_id_missing(self) -> None:
-        """IrIndexSet.location source_id is also validated."""
-        bad_loc = loc(source_id=SID1)
-        index_set = IrIndexSet(
-            location=bad_loc,
-            container=_load_sym0(),
-            kind=IndexKind.ARRAY,
-            index=_int(),
-            value=_int(),
-        )
-        prog = _make_program(initializers=(index_set,))
-        with pytest.raises(InvalidIrError, match="source_id"):
-            validate_ir(prog)
-
 
 # ===========================================================================
 # Deep tier — multi-module programs
@@ -1176,124 +1385,13 @@ class TestDeepTierMultiModule:
             validate_ir(prog)
 
 
-# ===========================================================================
-# Recursive child traversal
-# ===========================================================================
-
-
-class TestChildTraversal:
-    """Validator must recurse into child expressions to find violations."""
-
-    def test_make_array_item_bad_location(self) -> None:
-        bad_loc = loc(start_offset=-1, end_offset=0)
-        item = IrConstInt(location=bad_loc, value=1)
-        node = IrMakeArray(location=LOC, items=(item,))
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError):
-            validate_ir(prog, deep=False)
-
-    def test_make_dict_key_bad_location(self) -> None:
-        bad_loc = loc(start_line=0)
-        key = IrConstText(location=bad_loc, value="k")
-        val = _int(1)
-        node = IrMakeDict(location=LOC, entries=((key, val),))
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError):
-            validate_ir(prog, deep=False)
-
-    def test_make_dict_value_bad_location(self) -> None:
-        bad_loc = loc(start_col=-1)
-        key = IrConstText(location=LOC, value="k")
-        val = IrConstInt(location=bad_loc, value=1)
-        node = IrMakeDict(location=LOC, entries=((key, val),))
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError):
-            validate_ir(prog, deep=False)
-
-    def test_make_json_array_item_bad_location(self) -> None:
-        bad_loc = loc(start_offset=-1, end_offset=0)
-        item = IrConstInt(location=bad_loc, value=1)
-        node = IrMakeJsonArray(location=LOC, items=(item,))
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError):
-            validate_ir(prog, deep=False)
-
-    def test_make_json_object_key_bad_location(self) -> None:
-        bad_loc = loc(start_line=0)
-        key = IrConstText(location=bad_loc, value="k")
-        val = _int(1)
-        node = IrMakeJsonObject(location=LOC, entries=((key, val),))
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError):
-            validate_ir(prog, deep=False)
-
-    def test_make_json_object_value_bad_location(self) -> None:
-        bad_loc = loc(start_col=-1)
-        key = IrConstText(location=LOC, value="k")
-        val = IrConstInt(location=bad_loc, value=1)
-        node = IrMakeJsonObject(location=LOC, entries=((key, val),))
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError):
-            validate_ir(prog, deep=False)
-
-    def test_sequence_item_bad_location(self) -> None:
-        bad_loc = loc(start_offset=5, end_offset=2)
-        child = IrConstBool(location=bad_loc, value=False)
-        node = IrSequence(location=LOC, items=(child,))
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError):
-            validate_ir(prog, deep=False)
-
-    def test_block_item_bad_location(self) -> None:
-        bad_loc = loc(start_line=0)
-        child = IrConstText(location=bad_loc, value="x")
-        node = IrBlock(location=LOC, items=(child,))
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError):
-            validate_ir(prog, deep=False)
-
-    def test_coerce_child_dangling_symbol(self) -> None:
-        dangling = SymbolId(value=555)
-        child = IrLoad(location=LOC, symbol=dangling)
-        node = IrCoerce(location=LOC, value=child, operation=IntToDecimal())
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError, match="555"):
-            validate_ir(prog)
-
-    def test_assign_value_dangling_symbol(self) -> None:
-        dangling = SymbolId(value=444)
-        child = IrLoad(location=LOC, symbol=dangling)
-        node = IrAssign(location=LOC, symbol=SYM_MUT, value=child)
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError, match="444"):
-            validate_ir(prog)
-
-
 # ---------------------------------------------------------------------------
-# IrField / IrIndex / IrRenderTemplate validation
+# IrField validation
 # ---------------------------------------------------------------------------
 
 
 class TestIrFieldValidation:
     """Structural validation for IrField nodes."""
-
-    def test_ir_field_valid_passes(self) -> None:
-        """IrField with valid location and sub-expr passes validation."""
-        prog = _make_program(
-            initializers=(IrBind(LOC, SYM0, IrField(LOC, IrConstInt(LOC, 1), NOM0, "x")),)
-        )
-        validate_ir(prog, deep=False)  # no exception
-
-    def test_ir_field_bad_location_raises(self) -> None:
-        """IrField with an invalid location raises InvalidIrError."""
-        bad_loc = Location(
-            source_id=SourceId(999), start_offset=0, end_offset=1, start_line=1, start_col=0
-        )
-        prog = _make_program(
-            initializers=(IrBind(LOC, SYM0, IrField(bad_loc, IrConstInt(LOC, 1), NOM0, "x")),)
-        )
-        with pytest.raises(InvalidIrError, match="source_id"):
-            validate_ir(prog, deep=True)
 
     @pytest.mark.parametrize(
         "descriptor",
@@ -1466,90 +1564,6 @@ class TestIrFieldSetValidation:
         )
         with pytest.raises(InvalidIrError, match="non-empty"):
             validate_ir(prog, deep=False)
-
-
-class TestIrIndexValidation:
-    """Structural validation for IrIndex nodes."""
-
-    def test_ir_index_valid_passes(self) -> None:
-        """IrIndex with valid sub-expressions passes validation."""
-        prog = _make_program(
-            initializers=(
-                IrBind(
-                    LOC,
-                    SYM0,
-                    IrIndex(LOC, IndexKind.ARRAY, IrMakeArray(LOC, ()), IrConstInt(LOC, 0)),
-                ),
-            )
-        )
-        validate_ir(prog, deep=False)  # no exception
-
-    def test_ir_index_bad_location_raises(self) -> None:
-        """IrIndex with an invalid location raises InvalidIrError."""
-        bad_loc = Location(
-            source_id=SourceId(999), start_offset=0, end_offset=1, start_line=1, start_col=0
-        )
-        prog = _make_program(
-            initializers=(
-                IrBind(
-                    LOC,
-                    SYM0,
-                    IrIndex(bad_loc, IndexKind.ARRAY, IrMakeArray(LOC, ()), IrConstInt(LOC, 0)),
-                ),
-            )
-        )
-        with pytest.raises(InvalidIrError, match="source_id"):
-            validate_ir(prog, deep=True)
-
-
-class TestIrRenderTemplateValidation:
-    """Structural validation for IrRenderTemplate nodes."""
-
-    def test_ir_render_template_text_only_passes(self) -> None:
-        """IrRenderTemplate with only text segments passes validation."""
-        prog = _make_program(
-            initializers=(
-                IrBind(
-                    LOC,
-                    SYM0,
-                    IrRenderTemplate(LOC, (IrTemplateText("hello"),)),
-                ),
-            )
-        )
-        validate_ir(prog, deep=False)  # no exception
-
-    def test_ir_render_template_with_value_passes(self) -> None:
-        """IrRenderTemplate with an IrTemplateValue segment passes validation."""
-        prog = _make_program(
-            initializers=(
-                IrBind(
-                    LOC,
-                    SYM0,
-                    IrRenderTemplate(
-                        LOC,
-                        (IrTemplateText("n="), IrTemplateValue(IrConstInt(LOC, 7))),
-                    ),
-                ),
-            )
-        )
-        validate_ir(prog, deep=False)  # no exception
-
-    def test_ir_render_template_bad_location_raises(self) -> None:
-        """IrRenderTemplate with an invalid location raises InvalidIrError."""
-        bad_loc = Location(
-            source_id=SourceId(999), start_offset=0, end_offset=1, start_line=1, start_col=0
-        )
-        prog = _make_program(
-            initializers=(
-                IrBind(
-                    LOC,
-                    SYM0,
-                    IrRenderTemplate(bad_loc, (IrTemplateText("hi"),)),
-                ),
-            )
-        )
-        with pytest.raises(InvalidIrError, match="source_id"):
-            validate_ir(prog, deep=True)
 
 
 # ===========================================================================
@@ -2530,204 +2544,6 @@ class TestExternEvidenceOperands:
 
 
 # ===========================================================================
-# IrIndirectCall validation invariants
-# ===========================================================================
-
-
-def _make_indirect_call(
-    callee: "IrConstInt | IrLoad | IrMakeClosure | None" = None,
-    args: "tuple" = (),
-) -> IrIndirectCall:
-    """Build an IrIndirectCall with a default callee (IrConstInt as placeholder)."""
-    _callee = callee if callee is not None else IrConstInt(location=LOC, value=42)
-    return IrIndirectCall(location=LOC, callee=_callee, arguments=args)
-
-
-class TestIrIndirectCall:
-    """IrIndirectCall validation invariants."""
-
-    def test_valid_indirect_call_passes(self) -> None:
-        """IrIndirectCall with valid callee and positional args passes (cheap tier)."""
-        callee = IrLoad(location=LOC, symbol=SYM0)
-        arg = IrConstInt(location=LOC, value=5)
-        call = IrIndirectCall(location=LOC, callee=callee, arguments=(arg,))
-        prog = _make_program(initializers=(call,))
-        validate_ir(prog, deep=False)  # no exception
-
-    def test_indirect_call_validates_callee(self) -> None:
-        """IrIndirectCall validator recurses into the callee expression."""
-        # A callee with an invalid location (start_offset > end_offset) must raise.
-        bad_loc = Location(
-            source_id=SID0,
-            start_offset=10,
-            end_offset=5,  # bad: start > end
-            start_line=1,
-            start_col=0,
-        )
-        bad_callee = IrConstInt(location=bad_loc, value=1)
-        call = IrIndirectCall(location=LOC, callee=bad_callee, arguments=())
-        prog = _make_program(initializers=(call,))
-        with pytest.raises(InvalidIrError, match="start_offset"):
-            validate_ir(prog, deep=False)
-
-    def test_indirect_call_validates_args(self) -> None:
-        """IrIndirectCall validator recurses into each argument expression."""
-        bad_loc = Location(
-            source_id=SID0,
-            start_offset=10,
-            end_offset=5,  # bad: start > end
-            start_line=1,
-            start_col=0,
-        )
-        bad_arg = IrConstInt(location=bad_loc, value=7)
-        callee = IrConstInt(location=LOC, value=1)
-        call = IrIndirectCall(location=LOC, callee=callee, arguments=(bad_arg,))
-        prog = _make_program(initializers=(call,))
-        with pytest.raises(InvalidIrError, match="start_offset"):
-            validate_ir(prog, deep=False)
-
-    def test_indirect_call_invalid_location_raises(self) -> None:
-        """IrIndirectCall with an invalid own location raises InvalidIrError."""
-        bad_loc = Location(
-            source_id=SID0,
-            start_offset=10,
-            end_offset=3,  # bad
-            start_line=1,
-            start_col=0,
-        )
-        call = IrIndirectCall(
-            location=bad_loc,
-            callee=IrConstInt(location=LOC, value=1),
-            arguments=(),
-        )
-        prog = _make_program(initializers=(call,))
-        with pytest.raises(InvalidIrError, match="start_offset"):
-            validate_ir(prog, deep=False)
-
-    def test_indirect_call_deep_mode_validates_args_symbols(self) -> None:
-        """IrIndirectCall with deep=True validates arg symbol cross-references."""
-        # Arg loads a symbol not in program.symbols
-        bad_load = IrLoad(location=LOC, symbol=SymbolId(value=9999))
-        call = IrIndirectCall(
-            location=LOC, callee=IrConstInt(location=LOC, value=1), arguments=(bad_load,)
-        )
-        prog = _make_program(initializers=(call,))
-        with pytest.raises(InvalidIrError, match="9999"):
-            validate_ir(prog, deep=True)
-
-    def test_indirect_call_no_args_valid(self) -> None:
-        """IrIndirectCall with zero arguments passes validation."""
-        call = _make_indirect_call(args=())
-        prog = _make_program(initializers=(call,))
-        validate_ir(prog, deep=False)  # no exception
-
-
-# ===========================================================================
-# IrPrint validation
-# ===========================================================================
-
-
-class TestPrintParseJsonValidation:
-    """Negative validation tests for IrPrint nodes."""
-
-    def test_ir_print_valid(self) -> None:
-        """IrPrint with valid location and inner expr passes validation."""
-        from agnette.agl.ir.nodes import IrPrint
-
-        node = IrPrint(location=LOC, value=IrConstInt(location=LOC, value=42))
-        prog = _make_program(initializers=(node,))
-        validate_ir(prog, deep=False)  # no exception
-
-    def test_ir_print_bad_location_raises(self) -> None:
-        """IrPrint with invalid own location raises InvalidIrError."""
-        from agnette.agl.ir.nodes import IrPrint
-
-        bad_loc = Location(
-            source_id=SID0,
-            start_offset=10,
-            end_offset=3,  # bad: start > end
-            start_line=1,
-            start_col=0,
-        )
-        node = IrPrint(location=bad_loc, value=IrConstInt(location=LOC, value=1))
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError, match="start_offset"):
-            validate_ir(prog, deep=False)
-
-    def test_ir_print_bad_inner_location_raises(self) -> None:
-        """IrPrint validator recurses into the inner value expression."""
-        from agnette.agl.ir.nodes import IrPrint
-
-        bad_loc = Location(
-            source_id=SID0,
-            start_offset=10,
-            end_offset=3,  # bad
-            start_line=1,
-            start_col=0,
-        )
-        inner = IrConstInt(location=bad_loc, value=1)
-        node = IrPrint(location=LOC, value=inner)
-        prog = _make_program(initializers=(node,))
-        with pytest.raises(InvalidIrError, match="start_offset"):
-            validate_ir(prog, deep=False)
-
-
-# ===========================================================================
-# IrCopyValue validation
-# ===========================================================================
-
-
-class TestCopyValidation:
-    """Negative validate tests for IrCopyValue nodes."""
-
-    def test_ir_copy_value_valid_for_both_kinds(self) -> None:
-        """Both copy kinds with valid locations and inner expressions pass validation."""
-        from agnette.agl.ir.nodes import IrCopyValue
-        from agnette.agl.ir.operations import CopyKind
-
-        for kind in CopyKind:
-            node = IrCopyValue(location=LOC, kind=kind, value=IrConstInt(location=LOC, value=42))
-            validate_ir(_make_program(initializers=(node,)), deep=False)
-
-    def test_ir_copy_value_bad_location_raises(self) -> None:
-        """An IrCopyValue with an invalid own location raises InvalidIrError."""
-        from agnette.agl.ir.nodes import IrCopyValue
-        from agnette.agl.ir.operations import CopyKind
-
-        bad_loc = Location(
-            source_id=SID0,
-            start_offset=10,
-            end_offset=3,  # bad: start > end
-            start_line=1,
-            start_col=0,
-        )
-        node = IrCopyValue(
-            location=bad_loc,
-            kind=CopyKind.SHALLOW,
-            value=IrConstInt(location=LOC, value=1),
-        )
-        with pytest.raises(InvalidIrError, match="start_offset"):
-            validate_ir(_make_program(initializers=(node,)), deep=False)
-
-    def test_ir_copy_value_bad_inner_location_raises(self) -> None:
-        """An IrCopyValue validator recurses into the inner value expression."""
-        from agnette.agl.ir.nodes import IrCopyValue
-        from agnette.agl.ir.operations import CopyKind
-
-        bad_loc = Location(
-            source_id=SID0,
-            start_offset=10,
-            end_offset=3,  # bad
-            start_line=1,
-            start_col=0,
-        )
-        inner = IrConstInt(location=bad_loc, value=1)
-        node = IrCopyValue(location=LOC, kind=CopyKind.DEEP, value=inner)
-        with pytest.raises(InvalidIrError, match="start_offset"):
-            validate_ir(_make_program(initializers=(node,)), deep=False)
-
-
-# ===========================================================================
 # IrExec validation
 # ===========================================================================
 
@@ -2883,13 +2699,6 @@ class TestIrTryValidation:
     def test_handlerless_try_with_finalizer_is_valid(self) -> None:
         node = IrTry(location=LOC, body=_int(), handlers=(), finalizer=_int())
         validate_ir(_make_program(initializers=(node,)))
-
-    def test_invalid_finalizer_subtree_is_reported(self) -> None:
-        bad = IrConstInt(location=loc(start_offset=-1, end_offset=0), value=1)
-        handler = IrCatchHandler(nominal=None, symbol=None, body=_int())
-        node = IrTry(location=LOC, body=_int(), handlers=(handler,), finalizer=bad)
-        with pytest.raises(InvalidIrError):
-            validate_ir(_make_program(initializers=(node,)), deep=False)
 
 
 def test_derived_evidence_passes_shallow_validation() -> None:
@@ -3083,8 +2892,8 @@ class TestValidatedModules:
         )
         return _make_program(
             modules={
-                MOD_A: ExecutableModule(module_id=MOD_A, initializers=entry_initializers),
                 MOD_B: ExecutableModule(module_id=MOD_B, initializers=(missing,)),
+                MOD_A: ExecutableModule(module_id=MOD_A, initializers=entry_initializers),
             },
             symbols={**_default_symbols(), SYM1: _fn_sym_desc()},
             functions={FN0: function},
