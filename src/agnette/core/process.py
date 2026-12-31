@@ -604,8 +604,6 @@ def _start_process_with_readers(
     cwd: Path | None,
     env: dict[str, str] | None,
     capture_output: bool,
-    stdout_callback: Callable[[str], None] | None,
-    stderr_callback: Callable[[str], None] | None,
     isolate_process_group: bool,
     stdin_text: str | None,
     interrupt_cleanup_cmd: list[str] | None = None,
@@ -623,9 +621,6 @@ def _start_process_with_readers(
     ``stdin_writer`` is a separate thread that writes *stdin_text* to the process
     stdin pipe — it does NOT post to *queue* and must be joined separately after
     draining.  It is ``None`` when *stdin_text* is ``None``."""
-    need_stdout_pipe = capture_output or stdout_callback is not None
-    need_stderr_pipe = capture_output or stderr_callback is not None
-
     stdin_pipe = subprocess.PIPE if stdin_text is not None else None
 
     process: subprocess.Popen[bytes] | None = None
@@ -636,7 +631,7 @@ def _start_process_with_readers(
         if stdout_to_file:
             stdout_file = TemporaryFile()
         stdout_target: IO[bytes] | int | None = stdout_file
-        if stdout_target is None and need_stdout_pipe:
+        if stdout_target is None and capture_output:
             stdout_target = subprocess.PIPE
         # core.env imports this module, so it cannot import resolve_env here without a cycle
         process = subprocess.Popen(
@@ -644,7 +639,7 @@ def _start_process_with_readers(
             cwd=cwd,
             env=os.environ if env is None else env,
             stdout=stdout_target,
-            stderr=subprocess.PIPE if need_stderr_pipe else None,
+            stderr=subprocess.PIPE if capture_output else None,
             stdin=stdin_pipe,
             text=False,
             start_new_session=isolate_process_group,
@@ -730,8 +725,6 @@ def _running_process(
     cwd: Path | None,
     env: dict[str, str] | None,
     capture_output: bool,
-    stdout_callback: Callable[[str], None] | None,
-    stderr_callback: Callable[[str], None] | None,
     isolate_process_group: bool,
     stdin_text: str | None,
     interrupt_cleanup_cmd: list[str] | None,
@@ -749,8 +742,6 @@ def _running_process(
                 cwd=cwd,
                 env=env,
                 capture_output=capture_output,
-                stdout_callback=stdout_callback,
-                stderr_callback=stderr_callback,
                 isolate_process_group=isolate_process_group,
                 stdin_text=stdin_text,
                 interrupt_cleanup_cmd=interrupt_cleanup_cmd,
@@ -800,8 +791,6 @@ def run_subprocess(
             cwd=cwd,
             env=env,
             capture_output=False,
-            stdout_callback=None,
-            stderr_callback=None,
             isolate_process_group=isolate_process_group,
             stdin_text=None,
             interrupt_cleanup_cmd=interrupt_cleanup_cmd,
@@ -853,8 +842,6 @@ def run_foreground_ignoring_signals(
             cwd=cwd,
             env=env,
             capture_output=False,
-            stdout_callback=None,
-            stderr_callback=None,
             isolate_process_group=False,
             stdin_text=None,
             interrupt_cleanup_cmd=interrupt_cleanup_cmd,
@@ -1007,8 +994,6 @@ def _run_capture_result_impl(
                     cwd=cwd,
                     env=env,
                     capture_output=True,
-                    stdout_callback=stdout_callback,
-                    stderr_callback=stderr_callback,
                     stdout_to_file=stdout_to_file,
                     isolate_process_group=isolate_process_group,
                     stdin_text=stdin_text,
