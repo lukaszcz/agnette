@@ -30,7 +30,10 @@
     "denyRead": [
       "~/.ssh",
       "~/.aws",
-      "~/.gnupg"
+      "~/.gnupg",
+      "~/.netrc",
+      "~/.config/gh",
+      "~/.kube"
     ],
     "allowWrite": [
       ".",
