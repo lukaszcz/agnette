@@ -2678,9 +2678,12 @@ class TestAnnotatedWildcardBinder:
     @pytest.mark.parametrize("binder", ("let", "var"))
     def test_annotation_is_the_expected_type_of_the_initializer(self, binder: str) -> None:
         # Neither initializer types without an expected type.
-        for initializer in ("array[int] = []", "int -> int = fn(x) => x"):
-            resolve_and_check_repl_entry(f"{binder} _: {initializer}")
-            reject_type(f"{binder} _ = {initializer.partition(' = ')[2]}")
+        for annotation, initializer, untyped in (
+            ("array[int]", "[]", "[]"),
+            ("int -> int", "fn(x) => x", "x"),
+        ):
+            resolve_and_check_repl_entry(f"{binder} _: {annotation} = {initializer}")
+            reject_at(f"{binder} _ = {initializer}", untyped)
 
     def test_annotation_may_name_an_enclosing_type_parameter(self) -> None:
         resolve_and_check_entry("def f[T](x: T) -> unit =\n  let _: T = x\n  ()\n")
@@ -3917,7 +3920,7 @@ class TestFuncDef:
     def test_literal_elements_made_concrete_by_earlier_elements_must_agree(
         self, elements: str
     ) -> None:
-        reject_type(self._recursive_pair_literal(elements))
+        reject_at(self._recursive_pair_literal(elements), f"[{elements}]")
 
     def test_direct_recursive_candidate_does_not_hide_concrete_body_errors(self) -> None:
         reject_at("def f(n: int) = if n == 0 => 0 else => f(n - 1) + true", "f(n - 1) + true")
@@ -4673,7 +4676,7 @@ class TestFuncDef:
             checked = resolve_and_check_repl_entry(source)
             assert checked.function_signatures["recurse"].result == BoolType()
         else:
-            reject_type(source)
+            reject_at(source, body)
 
     def test_candidate_expected_shape_mismatch_is_reported_during_discovery(self) -> None:
         reject_type(
@@ -6645,16 +6648,10 @@ class TestOperatorValues:
         )
         assert checked.node_types[checked.resolved.program.body.items[-1].node_id] == BoolType()
 
-    @pytest.mark.parametrize(
-        "source",
-        [
-            "let f = (+)",
-            "let f = (==)",
-            "(<)",
-        ],
-    )
-    def test_operand_types_must_be_inferable(self, source: str) -> None:
-        reject_type(source)
+    @pytest.mark.parametrize("operator", ["(+)", "(==)", "(<)"])
+    def test_operand_types_must_be_inferable(self, operator: str) -> None:
+        reject_at(operator, operator)
+        reject_at(f"let f = {operator}", operator)
 
     @pytest.mark.parametrize(
         "source",
@@ -6674,7 +6671,8 @@ class TestOperatorValues:
         ],
     )
     def test_invalid_specialization_is_rejected(self, source: str) -> None:
-        reject_type(source)
+        [operator] = re.findall(r"\([^\s\w()]+\)", source)
+        reject_at(source, operator)
 
     def test_abstract_type_variable_operands_are_rejected(self) -> None:
         reject_at("def same[T](a: T, b: T) -> bool = (==)(a, b)\n()", "(==)")
@@ -8892,27 +8890,15 @@ class TestProvisionalContainerLiterals:
         )
         assert checked.function_signatures["choose"].result == checked.type_env.get_type("Choice")
 
-    @pytest.mark.parametrize(
-        "source",
-        (
-            "[]",
-            "{}",
-            "def id[T](value: T) -> T = value\nid([])",
-            "def id[T](value: T) -> T = value\nid({})",
-        ),
-    )
-    def test_unresolved_empty_literals_fail_at_the_inference_boundary(self, source: str) -> None:
-        reject_type(source)
+    @pytest.mark.parametrize("expression", ("[]", "{}", "id([])", "id({})"))
+    def test_unresolved_empty_literals_fail_at_the_inference_boundary(
+        self, expression: str
+    ) -> None:
+        reject_at(f"def id[T](value: T) -> T = value\n{expression}", expression)
 
-    @pytest.mark.parametrize(
-        "source",
-        (
-            "let value: int = []\nvalue",
-            "let value: int = {}\nvalue",
-        ),
-    )
-    def test_empty_literals_reject_non_container_expectations(self, source: str) -> None:
-        reject_type(source)
+    @pytest.mark.parametrize("literal", ("[]", "{}"))
+    def test_empty_literals_reject_non_container_expectations(self, literal: str) -> None:
+        reject_at(f"let value: int = {literal}\nvalue", literal)
 
     def test_provisional_common_types_do_not_accept_conflicting_generic_values(self) -> None:
         reject_at(
@@ -9995,7 +9981,7 @@ class TestProgramFunctionDefinitions:
         ids=("type-parameters", "non-unit-result", "method"),
     )
     def test_program_func_def_rejects_invalid_headers(self, source: str) -> None:
-        reject_type(source)
+        reject_at(source, source[source.index("program def") :])
 
     def test_non_unit_program_result_is_rejected(self) -> None:
         reject_at("program def main() -> decimal = 1.5", "program def main() -> decimal = 1.5")
@@ -10664,9 +10650,10 @@ class TestResolveTypeExprTypeVars:
         ["Box[int, int]", "Wrapper[int, int]", "Plain[int]", "Unknown[int]", "Wrapper"],
     )
     def test_misapplied_type_is_rejected(self, annotation: str) -> None:
-        reject_type(
+        reject_at(
             "record Box[T]\n  value: T\ntype Wrapper[T] = array[T]\nrecord Plain\n  x: int\n"
-            f"def f(v: {annotation}) -> int = 1"
+            f"def f(v: {annotation}) -> int = 1",
+            annotation,
         )
 
     @pytest.mark.parametrize("target", ["array[T]", "Slot[T]"])
@@ -13704,20 +13691,9 @@ class TestSessionPreludeTypes:
     ) -> None:
         reject_at(source, offender)
 
-    @pytest.mark.parametrize(
-        "source",
-        (
-            "record Box\n"
-            "  session: Session\n"
-            "let box = Box(session = Session::default())\n"
-            "box as json",
-            "record Box\n"
-            "  session: Session\n"
-            "Box(session = Session::default()) == Box(session = Session::default())",
-        ),
-    )
-    def test_session_remains_opaque_inside_nominal_records(self, source: str) -> None:
-        reject_type(source)
+    @pytest.mark.parametrize("use", ("Box(session) as json", "Box(session) == Box(session)"))
+    def test_session_remains_opaque_inside_nominal_records(self, use: str) -> None:
+        reject_at(f"record Box\n  session: Session\nlet session = Session::default()\n{use}", use)
 
     def test_session_transport_and_stats_remain_json_serializable(self) -> None:
         checked = resolve_and_check_repl_entry(
