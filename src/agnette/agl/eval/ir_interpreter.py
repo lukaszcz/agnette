@@ -1168,15 +1168,10 @@ class IrInterpreter:
         value: Value,
         evidence: IrExpr | None,
         location: Location,
-        *,
-        pretty: bool = False,
-        quote_strings: bool = False,
     ) -> str:
         """Render a value, converting the rendering-cycle sentinel."""
         try:
-            return self._render(
-                value, evidence, location, pretty=pretty, quote_strings=quote_strings
-            )
+            return self._render(value, evidence, location)
         except AglCyclicValue:
             raise self._cyclic_failure()
 
