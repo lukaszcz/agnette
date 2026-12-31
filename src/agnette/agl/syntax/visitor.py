@@ -505,6 +505,8 @@ def _walk_scope_region(node: ScopeRegion, callback: Callback) -> None:
 
 def _walk_let_decl(node: LetDecl, callback: Callback) -> None:
     _walk_attributes(node.attributes, callback)
+    for scope_segment in node.scope_path:
+        walk(scope_segment, callback)
     if node.type_ann is not None:
         walk(node.type_ann, callback)
     walk(node.value, callback)
@@ -512,6 +514,8 @@ def _walk_let_decl(node: LetDecl, callback: Callback) -> None:
 
 def _walk_var_decl(node: VarDecl, callback: Callback) -> None:
     _walk_attributes(node.attributes, callback)
+    for scope_segment in node.scope_path:
+        walk(scope_segment, callback)
     if node.type_ann is not None:
         walk(node.type_ann, callback)
     walk(node.value, callback)
