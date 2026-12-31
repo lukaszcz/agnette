@@ -710,6 +710,7 @@ record Job
             ('list = ["2s", { total = 3, from = "f" }]', '["2s config", "3s f"]'),
             ('one = ["3s"]', 'Option::Some(value = ["3s config"])'),
             ('table = { "4s" = "5s" }', '{"4s config": "5s config"}'),
+            ('table = [{ key = "4s", value = "5s" }]', '{"4s config": "5s config"}'),
             ('whole = { waits = ["6s"] }', 'Option::Some(value = Job(waits = ["6s config"]))'),
             ('deep = [["7s"], []]', '[["7s config"], []]'),
             ('same = ["8s"]', 'Option::Some(value = ["8s config"])'),

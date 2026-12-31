@@ -110,9 +110,11 @@ def test_quoted_notations_and_numbers_are_read_side_by_side(
 let job = parse::[Job]('{"wait": "5s", "tags": ["#a", "#b"], "limit": 3}')
 print(job.wait.total)
 print(job.tags == [Tag(name = "a"), Tag(name = "b")])
-print(job.limit)"""
+print(job.limit)
+let table = parse::[dict[text, Secs]]('{"a": "5s"}')
+print(table == {"a": Secs(total = 5)})"""
 
-    assert _run(body, capsys) == "5\ntrue\n3\n"
+    assert _run(body, capsys) == "5\ntrue\n3\ntrue\n"
 
 
 def test_each_slot_is_read_once(capsys: pytest.CaptureFixture[str]) -> None:
@@ -558,6 +560,11 @@ print(read is Ok)"""
         ("dict[Secs, int]", '{"q": 2}', ["no unit"]),
         ("dict[Secs, int]", '[{"key": "q", "value": 2}]', ["no unit", "$[0].key"]),
         ("array[Step]", '[{"$case": "Sleep", "length": "q"}]', ["no unit"]),
+        (
+            "array[Option[Step]]",
+            '[{"$case": "Some", "value": {"$case": "Sleep", "length": "q"}}]',
+            ["no unit"],
+        ),
     ],
 )
 def test_a_refused_text_reports_why_at_its_path(

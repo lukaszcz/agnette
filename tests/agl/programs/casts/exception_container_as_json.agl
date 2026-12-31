@@ -22,3 +22,6 @@ program def main(code: int, note: text) -> unit =
 
   print((one as? json).is-some())
   print((many as? json).is-some())
+
+  # The same exception twice is shared, not cyclic.
+  print(([one, one] as json) == ([one as json, one as json] as json))

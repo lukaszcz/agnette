@@ -199,12 +199,14 @@ program def main(mode: text) -> unit =
           Pair(first = 1, second = "a"),
           Pair(first = 2, second = "b"),
           Pair(first = 1, second = "c"),
+          Pair(first = 3, second = "d"),
         ], dict::DuplicateKeys::KeepFirst))
     | "dup_keep_last" =>
         print(dict::from-entries([
           Pair(first = 1, second = "a"),
           Pair(first = 2, second = "b"),
           Pair(first = 1, second = "c"),
+          Pair(first = 3, second = "d"),
         ], dict::DuplicateKeys::KeepLast))
     | _ =>
         print "unknown mode"

@@ -1721,7 +1721,7 @@ class TestLenientParsing:
         typ = JsonType()
         result = _parse_typed('{"k": 1}', typ, strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
+        assert result.value == JsonValue({"k": 1})
 
     def test_fenced_json_block_extracted(self) -> None:
         result = _parse_typed("```json\n5\n```", IntType(), strict_json=False)
@@ -1732,13 +1732,13 @@ class TestLenientParsing:
         typ = JsonType()
         result = _parse_typed('```json\n{"k": 1}\n```', typ, strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
+        assert result.value == JsonValue({"k": 1})
 
     def test_prose_wrapped_json_extracted(self) -> None:
         typ = JsonType()
         result = _parse_typed("Here you go:\n[1, 2]", typ, strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
+        assert result.value == JsonValue([1, 2])
 
     def test_prose_and_fence(self) -> None:
         result = _parse_typed("Sure thing!\n```json\n5\n```", IntType(), strict_json=False)
@@ -1749,13 +1749,13 @@ class TestLenientParsing:
         typ = JsonType()
         result = _parse_typed('{"k": 1,}', typ, strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
+        assert result.value == JsonValue({"k": 1})
 
     def test_single_quoted_keys_repaired(self) -> None:
         typ = JsonType()
         result = _parse_typed("{'k': 1}", typ, strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
+        assert result.value == JsonValue({"k": 1})
 
     def test_gibberish_fails(self) -> None:
         result = _parse_typed("complete gibberish, no number here", IntType(), strict_json=False)
@@ -1771,8 +1771,7 @@ class TestLenientParsing:
     def test_bare_null_recovered_from_prose(self) -> None:
         result = _parse_typed("Answer: null", JsonType(), strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
-        assert result.value.raw is None
+        assert result.value == JsonValue(None)
 
     def test_bare_number_recovered_from_prose(self) -> None:
         result = _parse_typed("the count is 42 items", IntType(), strict_json=False)
@@ -1847,7 +1846,9 @@ class TestRecoveryRejectsDuplicateMembers:
         assert json.loads(extract_json_text(raw) or "") == json.loads(expected)
 
     def test_unterminated_string_and_stray_closers_do_not_hang(self) -> None:
-        assert extract_json_text('] } {"a": 1, "b": "x') is not None
+        repaired = extract_json_text('] } {"a": 1, "b": "x')
+        assert repaired is not None
+        assert json.loads(repaired) == {"a": 1, "b": "x"}
         assert extract_json_text('{"a\\q": 1, "a\\q": 2,}') is None
 
 
@@ -1941,11 +1942,6 @@ class TestDecimalExactness:
         assert result.ok is True
         assert isinstance(result.value, DecimalValue)
         assert result.value.value == Decimal("1.5")
-
-    def test_decimal_not_float(self) -> None:
-        result = _parse_typed("1.5", DecimalType(), strict_json=False)
-        assert isinstance(result.value, DecimalValue)
-        assert not isinstance(result.value.value, float)
 
     def test_int_widened_to_decimal_when_target_says_decimal(self) -> None:
         result = _parse_typed("3", DecimalType(), strict_json=False)
@@ -2092,11 +2088,6 @@ class TestTypedValueConstruction:
         assert isinstance(issues, ArrayValue)
         assert issues.elements == [TextValue("a"), TextValue("b")]
 
-    def test_json_value_wraps_raw(self) -> None:
-        result = _parse_typed('{"a": 1}', JsonType(), strict_json=False)
-        assert result.ok is True
-        assert isinstance(result.value, JsonValue)
-
     def test_nested_record(self) -> None:
         inner, inner_def = record_type("Inner", {"x": IntType()})
         outer, outer_def = record_type("Outer", {"inner": inner, "n": IntType()})
@@ -2108,7 +2099,8 @@ class TestTypedValueConstruction:
         assert isinstance(result.value, RecordValue)
         inner_val = result.value.fields["inner"]
         assert isinstance(inner_val, RecordValue)
-        assert inner_val.fields["x"] == IntValue(7)
+        assert inner_val.fields == {"x": IntValue(7)}
+        assert result.value.fields["n"] == IntValue(3)
 
     def test_array_in_record_field(self) -> None:
         typ, typedef = record_type("Doc", {"tags": ArrayType(elem=TextType())})
@@ -2120,57 +2112,6 @@ class TestTypedValueConstruction:
         tags = result.value.fields["tags"]
         assert isinstance(tags, ArrayValue)
         assert tags.elements == [TextValue("x"), TextValue("y")]
-
-
-# ---------------------------------------------------------------------------
-# 7. Schema validation errors (missing/unknown/wrong-type/$case)
-# ---------------------------------------------------------------------------
-
-
-class TestSchemaValidationErrors:
-    def test_missing_required_field_fails(self) -> None:
-        typ = _make_issue_type()
-        # missing severity and description
-        result = _parse_typed('{"title": "Bug"}', typ, strict_json=False)
-        assert result.ok is False
-        assert result.value is None
-
-    def test_unknown_field_fails(self) -> None:
-        typ = _make_issue_type()
-        raw = '{"title": "Bug", "severity": 1, "description": "x", "extra": true}'
-        result = _parse_typed(raw, typ, strict_json=False)
-        assert result.ok is False
-
-    def test_wrong_type_fails(self) -> None:
-        typ = _make_issue_type()
-        raw = '{"title": "Bug", "severity": "high", "description": "x"}'
-        result = _parse_typed(raw, typ, strict_json=False)
-        assert result.ok is False
-
-    def test_bad_case_tag_fails(self) -> None:
-        typ = _make_review_type()
-        result = _parse_typed('{"$case": "Unknown"}', typ, strict_json=False)
-        assert result.ok is False
-
-    def test_missing_case_field_fails(self) -> None:
-        typ = _make_review_type()
-        result = _parse_typed('{"issues": ["x"]}', typ, strict_json=False)
-        assert result.ok is False
-
-    def test_enum_missing_payload_field_fails(self) -> None:
-        typ = _make_review_type()
-        # Fail variant but missing issues
-        result = _parse_typed('{"$case": "Fail"}', typ, strict_json=False)
-        assert result.ok is False
-
-    def test_failure_result_has_no_value(self) -> None:
-        result = _parse_typed("{}", _make_issue_type(), strict_json=False)
-        assert result.value is None
-
-    def test_failure_result_has_error_msg(self) -> None:
-        result = _parse_typed("{}", _make_issue_type(), strict_json=False)
-        assert result.error_msg
-        assert isinstance(result.error_msg, str)
 
 
 # ---------------------------------------------------------------------------
@@ -2187,6 +2128,8 @@ class TestStructuredValidationErrors:
     def test_each_missing_field_is_named_once(self) -> None:
         result = _parse_typed('{"title": "Bug"}', _make_issue_type(), strict_json=False)
         assert result.ok is False
+        assert result.value is None
+        assert result.error_msg
         assert [(e.category, e.field, e.path) for e in result.errors] == [
             ("missing_field", "severity", "$"),
             ("missing_field", "description", "$"),
@@ -2410,27 +2353,23 @@ class TestMultiValueAmbiguity:
     def test_text_then_single_object_recovers(self) -> None:
         result = _parse_typed('text then {"a": 1}', JsonType(), strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
-        assert result.value.raw == {"a": 1}
+        assert result.value == JsonValue({"a": 1})
 
     def test_bare_array_parses(self) -> None:
         result = _parse_typed("[1, 2]", JsonType(), strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
-        assert result.value.raw == [1, 2]
+        assert result.value == JsonValue([1, 2])
 
     def test_fenced_array_parses(self) -> None:
         result = _parse_typed("```json\n[1, 2]\n```", JsonType(), strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
-        assert result.value.raw == [1, 2]
+        assert result.value == JsonValue([1, 2])
 
     def test_prose_wrapped_array_recovers(self) -> None:
         """A genuine single array wrapped in prose is recovered (not ambiguous)."""
         result = _parse_typed("Here you go:\n[1, 2]", JsonType(), strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
-        assert result.value.raw == [1, 2]
+        assert result.value == JsonValue([1, 2])
 
     def test_ambiguous_inside_fence_rejected(self) -> None:
         result = _parse_typed('```json\n{"a":1} {"b":2}\n```', JsonType(), strict_json=False)
@@ -2453,8 +2392,7 @@ class TestMultiValueAmbiguity:
         """a single object containing an array is one value (not ambiguous)."""
         result = _parse_typed('{"a": [1, 2]}', JsonType(), strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
-        assert result.value.raw == {"a": [1, 2]}
+        assert result.value == JsonValue({"a": [1, 2]})
 
 
 # ---------------------------------------------------------------------------
@@ -2536,8 +2474,7 @@ class TestPipelineDriverWireUp:
         """A call targeting json type should pass type checking and execute."""
         let_x = _let("x", _ask_call("Get data."), type_ann=_json_ty())
         scope = _run_with_json_codec((let_x,), agent_dispatcher=lambda req: '{"x": 1}')
-        x = scope.snapshot()["x"]
-        assert isinstance(x, JsonValue)
+        assert scope.snapshot()["x"] == JsonValue({"x": 1})
 
     def test_int_target_accepted_via_json_codec(self) -> None:
         let_n = _let("n", _ask_call("Get number."), type_ann=_int_ty())
@@ -2575,7 +2512,7 @@ class TestPipelineDriverWireUp:
         )
         x = scope.snapshot()["x"]
         assert isinstance(x, RecordValue)
-        assert x.fields["title"] == TextValue("Bug")
+        assert x.fields == {"title": TextValue("Bug"), "severity": IntValue(5)}
 
     def test_enum_target_accepted_via_json_codec(self) -> None:
         # enum Review | Pass | Fail(issues: array[text])
@@ -2743,20 +2680,6 @@ class TestCaseDispatch:
         assert isinstance(result.value, RecordValue)
         assert result.value.nominal == NominalId(table.enum_member_names(typ)["Running"].decl_id)
         assert result.value.fields["progress"] == IntValue(50)
-
-    def test_bad_case_fails(self) -> None:
-        typ, typedef = enum_type("Status", {"Done": {}, "Running": {"progress": IntType()}})
-        result = _parse_typed(
-            '{"$case": "Exploded"}', typ, strict_json=False, table=type_table_for(typedef)
-        )
-        assert result.ok is False
-
-    def test_missing_case_tag_fails(self) -> None:
-        typ, typedef = enum_type("Status", {"Done": {}, "Running": {"progress": IntType()}})
-        result = _parse_typed(
-            '{"done": true}', typ, strict_json=False, table=type_table_for(typedef)
-        )
-        assert result.ok is False
 
     def test_nullary_member_of_tagged_enum_has_no_extra_fields(self) -> None:
         typ, typedef = enum_type("Status", {"Done": {}, "Running": {"progress": IntType()}})
@@ -3252,12 +3175,13 @@ class TestFencedMalformedJson:
         raw = "```json\n{'k': 1}\n```"
         result = _parse_typed(raw, JsonType(), strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
+        assert result.value == JsonValue({"k": 1})
 
     def test_fenced_trailing_comma_repaired(self) -> None:
         raw = '```json\n{"a": 1,}\n```'
         result = _parse_typed(raw, JsonType(), strict_json=False)
         assert result.ok is True
+        assert result.value == JsonValue({"a": 1})
 
 
 # ---------------------------------------------------------------------------
@@ -3318,8 +3242,7 @@ class TestValidationErrorClassification:
         """A repaired array whose candidate already starts with '[' is not ambiguous."""
         result = _parse_typed("[1, 2,]", JsonType(), strict_json=False)
         assert result.ok is True
-        assert isinstance(result.value, JsonValue)
-        assert result.value.raw == [1, 2]
+        assert result.value == JsonValue([1, 2])
 
     def test_enum_two_field_variant_reports_first_missing(self) -> None:
         typ, typedef = enum_type("E", {"V": {"a": IntType(), "b": IntType()}})
