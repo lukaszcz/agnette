@@ -5,7 +5,7 @@
       "isolated": true,
       "params": {"part": "closures"},
       "expect": {
-        "stdout": "int: ok\ntext: ok\ndecimal: ok\nbool: ok\nunit: child ran\nclosure: ok\ncell: ok\nexception: ok\n"
+        "stdout": "int: ok\ntext: ok\ndecimal: ok\nbool: ok\nunit: child ran\nclosure: ok\nshow: ok\ncell: ok\nexception: ok\n"
       }
     },
     {

@@ -22,6 +22,14 @@ record Meter
   read: () -> int
   bump: () -> unit
 
+record Tag
+  label: text
+
+instance Show[Tag]
+  def show(self) = "#" ++ self.label
+
+def shower[A]{Show[A]}(value: A) -> () -> text = fn() => "%{value}"
+
 # Both closures share the cell of the captured `var`.
 def make-meter() -> Meter =
   var n = 0
@@ -53,6 +61,10 @@ def scalars-and-closures() -> unit =
   # A closure returned by the child keeps its own copy of the captured state.
   let add: (int) -> int = ps::wait(ps::fork(fn() => make-adder(10)))
   check("closure", add(5) == 15 and add(1) == 11)
+
+  # A closure keeps the `Show` instances it was made with.
+  let shows: () -> text = ps::wait(ps::fork(fn() => shower([Tag("a"), Tag("b")])))
+  check("show", shows() == '["#a", "#b"]')
 
   # A captured `var` travels as a cell: the closures still share it, apart from the parent.
   let meter: Meter = ps::wait(ps::fork(fn() => make-meter()))
