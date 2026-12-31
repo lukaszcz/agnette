@@ -1,0 +1,7 @@
+# By default a typed `exec` recovers JSON from surrounding text, and runs a command once even
+# when its output does not parse.
+program def main() -> unit =
+  try
+    let count: int = exec "count"
+    print "count: %{count}"
+  catch ExecError => print "no count"

@@ -19,6 +19,15 @@
       }
     },
     {
+      "name": "helpers_print_only_at_or_below_warn_level",
+      "module_params": {
+        "std/log::level": "warn"
+      },
+      "expect": {
+        "stdout": "e\n\n------------------------------------------\n\n## eh\n\n\n------------------------------------------\n\n## wh\n\n"
+      }
+    },
+    {
       "name": "helpers_print_only_at_or_below_info_level",
       "module_params": {
         "std/log::level": "info"

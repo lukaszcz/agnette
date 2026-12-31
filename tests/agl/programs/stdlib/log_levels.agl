@@ -1,0 +1,8 @@
+# std/log: a level and its number convert both ways; other numbers mean debug.
+import std/log::Level
+
+program def main() -> unit =
+  let levels: array[Level] = [Silent, Error, Warn, Info, Debug]
+  for level in levels do
+    print "%{level}: %{level.to-int()} %{Level::from-int(level.to-int()) == level}"
+  print [Level::from-int(-1), Level::from-int(5)]

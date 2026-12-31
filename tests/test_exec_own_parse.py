@@ -337,8 +337,9 @@ program def main(tag: Tag, other: int = 0, @arg-named need: text) = ()
             (["x", "--need=n", "--nope"], "--nope"),
             (["x", "1", "2", "--need=n"], "positional"),
             (["x", "--need=n", "--timeout=never"], "timeout"),
+            (["x", "1", "--need=n", "--other=2"], "other"),
         ],
-        ids=["missing", "unknown", "too-many", "engine-setting"],
+        ids=["missing", "unknown", "too-many", "engine-setting", "duplicate"],
     )
     def test_no_parse_runs_once_the_invocation_is_refused(
         self, run: Run, capsys: pytest.CaptureFixture[str], tokens: list[str], named: str
@@ -349,6 +350,20 @@ program def main(tag: Tag, other: int = 0, @arg-named need: text) = ()
         captured = capsys.readouterr()
         assert "reading" not in captured.out
         assert named in captured.err
+
+    def test_no_parse_runs_once_a_config_attribute_is_refused(
+        self, run: Run, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        source = "import std/config\n\n" + self._NOISY.replace(
+            "program def", "@config(config::timeout = Some(0))\nprogram def"
+        )
+
+        with pytest.raises(SystemExit):
+            run(source, "x", "--need=n")
+
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "timeout" in captured.err
 
     def test_no_parse_runs_once_a_host_names_a_positional_only_argument(
         self, capsys: pytest.CaptureFixture[str]

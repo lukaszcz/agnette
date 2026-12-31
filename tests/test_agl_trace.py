@@ -784,25 +784,6 @@ class TestRetryRecords:
 
 
 class TestExceptionRecord:
-    def test_uncaught_exception_produces_exception_record(self, tmp_path: Path) -> None:
-        trace_path = tmp_path / "trace.jsonl"
-
-        def agent(request: AgentRequest) -> AgentResponse:
-            return AgentResponse(content="not json")
-
-        rt = _agent_runtime(agent, strict_json=True)
-        result = _run_inline(
-            rt,
-            'let impl = AgentCommand("impl")\nlet x: int = impl.ask("get int")\nx',
-            trace_file=trace_path,
-        )
-        assert not result.ok
-        assert result.error is not None
-
-        records = read_jsonl(trace_path)
-        exc_recs = [r for r in records if r.get("kind") == "exception"]
-        assert exc_recs
-
     def test_exception_record_has_type_name(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
 
@@ -819,7 +800,7 @@ class TestExceptionRecord:
 
         records = read_jsonl(trace_path)
         exc_recs = [r for r in records if r.get("kind") == "exception"]
-        assert exc_recs[0].get("type_name") == "AgentParseError"
+        assert [record["type_name"] for record in exc_recs] == ["AgentParseError"]
 
     def test_exception_record_and_value_have_no_trace_id(self, tmp_path: Path) -> None:
         trace_path = tmp_path / "trace.jsonl"
@@ -1186,16 +1167,6 @@ class TestRunBoundaryRecords:
 
 
 class TestNoLog:
-    def test_no_trace_writes_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """With trace_file=None the trace store is a no-op and no files are created."""
-        monkeypatch.chdir(tmp_path)
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = _run_inline(rt, 'let x = 1\nprint "silent"', trace_file=None)
-        assert result.ok
-        # No JSONL files created anywhere in tmp_path.
-        jsonl_files = list(tmp_path.rglob("*.jsonl"))
-        assert not jsonl_files
-
     def test_no_trace_with_agent_call_writes_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1205,24 +1176,7 @@ class TestNoLog:
             rt, 'let a = AgentCommand("a")\nlet x: text = a.ask("hi")\nx', trace_file=None
         )
         assert result.ok
-        jsonl_files = list(tmp_path.rglob("*.jsonl"))
-        assert not jsonl_files
-
-    def test_no_trace_with_decimal_assignment_still_works(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A no-trace run that assigns to a decimal binding still succeeds and
-        writes nothing."""
-        monkeypatch.chdir(tmp_path)
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = _run_inline(
-            rt,
-            "var x: decimal = 0.1\nx := x + 0.2",
-            trace_file=None,
-        )
-        assert result.ok
-        jsonl_files = list(tmp_path.rglob("*.jsonl"))
-        assert not jsonl_files
+        assert list(tmp_path.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------

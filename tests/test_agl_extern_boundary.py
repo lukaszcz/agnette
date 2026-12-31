@@ -613,7 +613,7 @@ def test_array_view_clear_empties_the_array() -> None:
 
     view.clear()
 
-    assert not view
+    assert list(view) == []
 
 
 def test_array_view_is_not_equal_to_a_non_view_object() -> None:
@@ -916,15 +916,23 @@ def test_encode_boundary_value_wraps_json_in_an_agl_json_object() -> None:
 
 
 def test_encode_boundary_value_wraps_array_in_a_live_array_view() -> None:
-    assert isinstance(
-        encode_boundary_value(ArrayValue([IntValue(1)]), _NO_DESCRIPTORS), AglArrayView
-    )
+    array_value = ArrayValue([IntValue(1)])
+
+    view = encode_boundary_value(array_value, _NO_DESCRIPTORS)
+
+    assert isinstance(view, AglArrayView)
+    view.append(2)
+    assert array_value == ArrayValue([IntValue(1), IntValue(2)])
 
 
 def test_encode_boundary_value_wraps_dict_in_a_live_dict_view() -> None:
-    assert isinstance(
-        encode_boundary_value(DictValue({"x": IntValue(1)}), _NO_DESCRIPTORS), AglDictView
-    )
+    dict_value = DictValue({"x": IntValue(1)})
+
+    view = encode_boundary_value(dict_value, _NO_DESCRIPTORS)
+
+    assert isinstance(view, AglDictView)
+    view["y"] = 2
+    assert dict_value == DictValue({"x": IntValue(1), "y": IntValue(2)})
 
 
 def test_decode_boundary_value_returns_the_array_views_wrapped_value() -> None:

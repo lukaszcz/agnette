@@ -1,0 +1,14 @@
+{
+  "scenarios": [
+    {
+      "name": "fenced_json_is_recovered",
+      "shell": [{"command": "count", "stdout": "The count:\n```json\n7\n```"}],
+      "expect": {"stdout": "count: 7\n"}
+    },
+    {
+      "name": "a_command_with_unparsable_output_is_not_repeated",
+      "shell": [{"command": "count", "stdout": "none"}],
+      "expect": {"stdout": "no count\n"}
+    }
+  ]
+}

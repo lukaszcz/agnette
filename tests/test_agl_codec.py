@@ -1808,6 +1808,7 @@ class TestPublicJsonRecoveryAdapter:
     def test_recovers_fenced_json_and_hides_ambiguous_output(self) -> None:
         assert extract_json_text("```json\n[1, 2]\n```") == "[1, 2]"
         assert extract_json_text("maybe true or maybe false") is None
+        assert extract_json_text("{} {}") is None
 
     def test_a_repaired_fenced_value_wins_over_json_in_the_surrounding_prose(self) -> None:
         raw = 'Result:\n```json\n{"a": 1,}\n```\nAlso {"b": 2}'

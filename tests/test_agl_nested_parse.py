@@ -110,11 +110,19 @@ def test_quoted_notations_and_numbers_are_read_side_by_side(
 let job = parse::[Job]('{"wait": "5s", "tags": ["#a", "#b"], "limit": 3}')
 print(job.wait.total)
 print(job.tags == [Tag(name = "a"), Tag(name = "b")])
-print(job.limit)
-let table = parse::[dict[text, Secs]]('{"a": "5s"}')
-print(table == {"a": Secs(total = 5)})"""
+print(job.limit)"""
 
-    assert _run(body, capsys) == "5\ntrue\n3\ntrue\n"
+    assert _run(body, capsys) == "5\ntrue\n3\n"
+
+
+def test_text_keys_of_json_objects_are_kept_beside_quoted_notations(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    body = """\
+let jobs = parse::[dict[text, Job]]('{"a": {"wait": "5s", "tags": ["#a"], "limit": 3}}')
+print(jobs["a"].wait.total)"""
+
+    assert _run(body, capsys) == "5\n"
 
 
 def test_each_slot_is_read_once(capsys: pytest.CaptureFixture[str]) -> None:

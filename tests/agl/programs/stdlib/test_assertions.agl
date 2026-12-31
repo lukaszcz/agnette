@@ -59,6 +59,8 @@ def several-lines() -> unit =
   print "--"
   print details-of(fn() => assert-eq([0, 1], [1]))
   print "--"
+  print details-of(fn() => assert-eq([1, 1, 1], [1, 1]))
+  print "--"
   print details-of(fn() => assert-eq(Point(1, 2), Point(1, 3)))
 
 def one-side-several-lines() -> unit =

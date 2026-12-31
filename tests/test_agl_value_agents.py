@@ -66,13 +66,6 @@ def test_host_specs_match_declared_agent_variants() -> None:
     )
 
 
-def test_decode_accepts_every_declared_agent_variant() -> None:
-    for variant, payload in _agent_member_fields().items():
-        value = agent_value(variant, **{name: name for name in payload})
-
-        assert isinstance(decode_agent_value(value, NO_BUILTIN_DECLARATIONS), AGENT_SPECS[variant])
-
-
 def test_agent_value_encodes_the_inverse_of_decode_agent_value() -> None:
     """``agent_value`` round-trips every declared ``Agent`` variant's host spec."""
     for variant, payload in _agent_member_fields().items():

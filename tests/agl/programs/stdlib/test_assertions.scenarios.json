@@ -33,7 +33,7 @@
         "mode": "several-lines"
       },
       "expect": {
-        "stdout": "  [\n    1,\n-   2,\n+   5,\n    3\n  ]\n--\n  [\n    1,\n-   2,\n-   3\n+   2\n  ]\n--\n  [\n-   1\n+   1,\n+   2,\n+   3\n  ]\n--\n  [\n+   0,\n    1\n  ]\n--\n  Point(\n    x = 1,\n-   y = 3\n+   y = 2\n  )\n"
+        "stdout": "  [\n    1,\n-   2,\n+   5,\n    3\n  ]\n--\n  [\n    1,\n-   2,\n-   3\n+   2\n  ]\n--\n  [\n-   1\n+   1,\n+   2,\n+   3\n  ]\n--\n  [\n+   0,\n    1\n  ]\n--\n  [\n    1,\n+   1,\n    1\n  ]\n--\n  Point(\n    x = 1,\n-   y = 3\n+   y = 2\n  )\n"
       }
     },
     {
@@ -62,7 +62,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 85
+          "line": 87
         }
       }
     },
@@ -74,7 +74,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 86
+          "line": 88
         }
       }
     },
