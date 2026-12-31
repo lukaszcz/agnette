@@ -29,7 +29,7 @@ module id its owning package declares for its file, and by
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -117,6 +117,11 @@ class LoadedModule:
     source_text: str
     spaced_qualifiers: tuple[SpacedQualifier, ...]
     companion_path: Path | None
+
+    @property
+    def imports_prelude(self) -> bool:
+        """Whether an import here, written or implicit, names or matches the prelude."""
+        return _import_prelude(self.imports)
 
 
 class EntryParseSyntaxError(AglSyntaxError):
@@ -382,17 +387,21 @@ def _synthetic_stdlib_import(node_id: int) -> ImportDecl:
     )
 
 
+def _import_prelude(imports: Iterable[ImportDecl]) -> bool:
+    """Whether one of *imports* names the prelude, or is a wildcard matching it."""
+    return any(
+        decl.module_path == STD_PRELUDE_ID.segments
+        or (decl.wildcard and STD_PRELUDE_ID.segments[: len(decl.module_path)] == decl.module_path)
+        for decl in imports
+    )
+
+
 def _with_default_stdlib_import(
     program: syntax.Program,
     *,
     import_node_id: int,
 ) -> syntax.Program:
-    imports = _extract_imports(program)
-    if any(
-        decl.module_path == STD_PRELUDE_ID.segments
-        or (decl.wildcard and STD_PRELUDE_ID.segments[: len(decl.module_path)] == decl.module_path)
-        for decl in imports
-    ):
+    if _import_prelude(_extract_imports(program)):
         return program
     std_import = _synthetic_stdlib_import(import_node_id)
     body = syntax.Block(

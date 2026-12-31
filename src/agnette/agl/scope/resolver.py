@@ -181,7 +181,6 @@ from agnette.agl.semantics.types import (
     BUILTIN_PRELUDE_TYPES,
     COMPATIBILITY_PRELUDE_TYPE_NAMES,
     EnumType,
-    is_builtin_type_name,
 )
 from agnette.agl.syntax.advisories import SpacedQualifier
 
@@ -607,6 +606,7 @@ class _Resolver(ModuleSources):
         module_id: ModuleId,
         import_env: ImportEnv,
         all_public_types: dict[tuple[ModuleId, NameAtom], TypeNamespaceDeclaration],
+        builtin_types: Mapping[str, QName],
         type_owners: TypeOwnerIndex,
         decl_info: dict[tuple[ModuleId, NameAtom], DeclInfo],
         cross_module_constructor_refs: Mapping[tuple[ModuleId, NameAtom], ConstructorRef],
@@ -616,6 +616,7 @@ class _Resolver(ModuleSources):
         importable: Importable,
         *,
         source_text: str,
+        imports_prelude: bool,
         builtin_static_decl_node_ids: frozenset[int] = frozenset(),
         allow_root_statements: bool = False,
         is_standard_library_module: bool = False,
@@ -639,6 +640,7 @@ class _Resolver(ModuleSources):
         # ImportEnv/dict for a module with no imports or no public types).
         self._module_id: ModuleId = module_id
         self._import_env: ImportEnv = import_env
+        self._imports_prelude = imports_prelude
         # What reads beneath an alias read where the alias is declared.
         self._site_sources = site_sources
         # The fixity a module gives its declarations of an operator name.
@@ -694,6 +696,7 @@ class _Resolver(ModuleSources):
         # Whole-program public-type table, used to follow a type alias's
         # target across an import when deciding whether the alias has a
         # variant-less constructor.
+        self._builtin_types = builtin_types
         self._all_public_types: dict[tuple[ModuleId, NameAtom], TypeNamespaceDeclaration] = (
             all_public_types
         )
@@ -1957,86 +1960,71 @@ class _Resolver(ModuleSources):
         key = (ref.owner_module_id, ref.owner_decl_node_id)
         return self._constructor_metadata_by_decl_id.setdefault(key, ref)
 
-    def _seed_builtin_constructor_candidates(self) -> None:
-        """Seed constructor candidates for built-in types (exceptions and prelude types).
+    def _seed_builtin_constructor_candidates(self, owners: Mapping[ScopePath, TypeOwner]) -> None:
+        """Offer bare the constructors of the built-in types this module reads undeclared.
 
-        Built-in exception types (Abort, AgentParseError, …) and prelude record
-        types (ShellResult, AgentRequest) are available without a source-level
-        declaration.  We register each as a constructor candidate so that
-        VarRef nodes that refer to them (e.g. ``Abort(message: …)``) resolve
-        correctly and are placed in ``constructor_refs``.
-
-        For builtin prelude ENUM types (e.g. Agent), each variant is registered
-        as a bare constructor candidate.
-
-        Seeded handles and member ``TypeDef`` values provide the same stable
-        declaration identities as source member records.
+        Those :meth:`reads_builtin_type` tells of, but for its own *owners*: a
+        record's or exception's own, an enum's members'. Each is that of the
+        program's declaration of the type, or of the host's reserved one where
+        it loads none.
         """
-        for exc_name, exc_type in BUILTIN_EXCEPTIONS.items():
-            self._add_constructor_candidate(
-                exc_name,
-                self._canonical_constructor_ref(
-                    ConstructorRef(
-                        owner_name=exc_name,
-                        owner_decl_node_id=exc_type.decl_id,
-                        type_params=(),
-                        owner_module_id=RESERVED_ID,
-                        is_builtin=True,
-                    )
-                ),
-            )
 
+        def seeds(type_name: str) -> bool:
+            return (type_name,) not in owners and self.reads_builtin_type(type_name)
+
+        for exc_name, exc_type in BUILTIN_EXCEPTIONS.items():
+            if seeds(exc_name):
+                self._seed_builtin_constructor(exc_name, exc_type.decl_id)
         for type_name, type_val in BUILTIN_PRELUDE_TYPES.items():
-            if type_name in COMPATIBILITY_PRELUDE_TYPE_NAMES:
+            if type_name in COMPATIBILITY_PRELUDE_TYPE_NAMES or not seeds(type_name):
                 continue
             if isinstance(type_val, EnumType):
                 # Variant names come from the shared prelude TypeDef literal —
                 # the handle itself carries no shape data.
-                typedef = BUILTIN_PRELUDE_TYPE_DEFS[type_name]
-                for member in typedef.members:
+                for member in BUILTIN_PRELUDE_TYPE_DEFS[type_name].members:
                     member_def = BUILTIN_PRELUDE_MEMBER_TYPE_DEFS[member.decl_id]
-                    variant_name = member.name
-                    self._add_constructor_candidate(
-                        variant_name,
-                        self._canonical_constructor_ref(
-                            ConstructorRef(
-                                owner_name=variant_name,
-                                owner_decl_node_id=member.decl_id,
-                                type_params=member_def.type_params,
-                                owner_module_id=RESERVED_ID,
-                                can_match_bare_pattern=not member_def.fields,
-                                owner_path=(type_name,),
-                                is_builtin=True,
-                            )
-                        ),
+                    self._seed_builtin_constructor(
+                        type_name,
+                        member.decl_id,
+                        member=member.name,
+                        type_params=member_def.type_params,
+                        can_match_bare_pattern=not member_def.fields,
                     )
             else:
-                self._add_constructor_candidate(
-                    type_name,
-                    self._canonical_constructor_ref(
-                        ConstructorRef(
-                            owner_name=type_name,
-                            owner_decl_node_id=type_val.decl_id,
-                            type_params=(),
-                            owner_module_id=RESERVED_ID,
-                            is_builtin=True,
-                        )
-                    ),
-                )
+                self._seed_builtin_constructor(type_name, type_val.decl_id)
 
-    def _remove_seeded_builtin_candidate(self, name: str) -> None:
-        """Let a source root builtin declaration replace the seeded host constructor."""
-        self._constructor_candidates[name] = [
-            ref
-            for ref in self._constructor_candidates.get(name, [])
-            if not ref.owner_module_id.is_reserved
-        ]
-        key = ((), name)
-        self._scoped_constructor_candidates[key] = [
-            ref
-            for ref in self._scoped_constructor_candidates.get(key, [])
-            if not ref.owner_module_id.is_reserved
-        ]
+    def _seed_builtin_constructor(
+        self,
+        type_name: str,
+        decl_id: int,
+        *,
+        member: str | None = None,
+        type_params: tuple[str, ...] = (),
+        can_match_bare_pattern: bool = False,
+    ) -> None:
+        """Seed one constructor of built-in *type_name*: its own, or that of its *member*.
+
+        The rest describes the reserved declaration.
+        """
+        declared = self._builtin_types.get(type_name)
+        if declared is None:
+            cref = ConstructorRef(
+                owner_name=type_name if member is None else member,
+                owner_decl_node_id=decl_id,
+                type_params=type_params,
+                owner_module_id=RESERVED_ID,
+                can_match_bare_pattern=can_match_bare_pattern,
+                owner_path=() if member is None else (type_name,),
+                is_builtin=True,
+            )
+        else:
+            module_id, atom = declared
+            path = _bare_path(atom) if member is None else (*_bare_path(atom), member)
+            found = self._cross_module_constructor_refs.get((module_id, _bare_atom(path)))
+            if found is None:
+                return
+            cref = found
+        self._add_constructor_candidate(cref.owner_name, cref)
 
     def _add_constructor_candidate(
         self,
@@ -2062,7 +2050,7 @@ class _Resolver(ModuleSources):
     def _place_candidate(
         existing: list[ConstructorRef], cref: ConstructorRef
     ) -> list[ConstructorRef]:
-        """Return *existing* with *cref* joining it, or replacing a built-in in place.
+        """Return *existing* with *cref* joining it.
 
         The same declaration contributed twice (over overlapping import
         routes) joins once: under one name, a declaration contributes one
@@ -2074,30 +2062,10 @@ class _Resolver(ModuleSources):
             for candidate in existing
         ):
             return existing
-        index = next(
-            (
-                index
-                for index, candidate in enumerate(existing)
-                if cref.is_builtin
-                and candidate.is_builtin
-                and candidate.owner_path == cref.owner_path
-            ),
-            None,
-        )
-        if index is not None:
-            # The built-ins joined so far are the seeded standard-library
-            # ones: a standard-library declaration never displaces an
-            # override, and an override displaces the seeded one.
-            if cref.owner_module_id.owns_standard_builtins:
-                return existing
-            return [*existing[:index], cref, *existing[index + 1 :]]
         return [*existing, cref]
 
     def _collect_constructor_candidates(self, owners: Mapping[ScopePath, TypeOwner]) -> None:
-        self._seed_builtin_constructor_candidates()
-        for item, path in self._type_declarations:
-            if isinstance(item, RecordDef) and item.is_builtin and not path:
-                self._remove_seeded_builtin_candidate(item.name)
+        self._seed_builtin_constructor_candidates(owners)
         for name, constructor, scope_path, bare in owned_constructors(self._module_id, owners):
             self._add_constructor_candidate(
                 name, constructor, scope_path=scope_path, inject_bare=bare
@@ -3209,12 +3177,12 @@ class _Resolver(ModuleSources):
             if kind is LookupKind.CONSTRUCTOR:
                 return bool(self.pattern_constructors(candidate, site))
             if kind is LookupKind.TYPE:
-                found = lookup_bare(self, candidate, site, kind, span=span)
+                found = self.lookup_bare(candidate, site, kind, span=span)
                 return (
                     isinstance(found, QualifiedTarget)
                     or candidate in type_params
                     or candidate in BUILTIN_TYPE_NAMES
-                    or is_builtin_type_name(candidate)
+                    or self.reads_builtin_type(candidate)
                 )
             found = self._bare_value_target(candidate, span, layer=layer)
             return isinstance(found, QualifiedTarget) and not (
@@ -3455,7 +3423,7 @@ class _Resolver(ModuleSources):
         is a built-in type's fallback name, else unknown.
         """
         found = self._type_target(None, name, span)
-        if found is None and not is_builtin_type_name(name):
+        if found is None and not self.reads_builtin_type(name):
             raise self._bare_hidden(name, LookupKind.TYPE, span) or self._advised(
                 unknown_type(name, span), name, LookupKind.TYPE
             )
@@ -3502,7 +3470,7 @@ class _Resolver(ModuleSources):
         self, name: str, kind: LookupKind, span: SourceSpan
     ) -> QualifiedTarget | AglError | None:
         """Return what bare *name* of *kind* selects in the current named scope (:mod:`lookup`)."""
-        return lookup_bare(self, name, self._named_scope_path(), kind, span=span)
+        return self.lookup_bare(name, self._named_scope_path(), kind, span=span)
 
     def _qualified_lookup(
         self, chain: QualifierChain, member: str, kind: LookupKind, span: SourceSpan
@@ -3608,7 +3576,7 @@ class _Resolver(ModuleSources):
             return type_name_not_a_value(
                 name, span, instead=f"convert a value to it with 'as', as in 'x as {name}'"
             )
-        if name in self._type_params_in_scope or is_builtin_type_name(name):
+        if name in self._type_params_in_scope or self.reads_builtin_type(name):
             return type_name_not_a_value(name, span)
         return None
 

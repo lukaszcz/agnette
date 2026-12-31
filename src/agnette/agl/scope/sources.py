@@ -119,6 +119,7 @@ from agnette.agl.scope.type_names import (
 )
 from agnette.agl.scope.type_owners import TypeOwnerIndex, is_current, root_type_names
 from agnette.agl.scope.uses import UseReader
+from agnette.agl.semantics.types import BUILTIN_ALIAS_TARGETS, BUILTIN_FALLBACK_TYPE_NAMES
 from agnette.agl.syntax.nodes import (
     EnumDef,
     Program,
@@ -272,7 +273,11 @@ class SourcesHost(Protocol):
     _module_id: ModuleId
     _program: Program
     _import_env: ImportEnv
+    # Whether an import of the module, written or implicit, brings the prelude.
+    _imports_prelude: bool
     _all_public_types: dict[tuple[ModuleId, NameAtom], TypeNamespaceDeclaration]
+    # Where the program declares each host-known built-in type it loads.
+    _builtin_types: Mapping[str, QName]
     _type_owners: TypeOwnerIndex
     _decl_info: dict[tuple[ModuleId, NameAtom], DeclInfo]
     _cross_module_constructor_refs: Mapping[tuple[ModuleId, NameAtom], ConstructorRef]
@@ -825,6 +830,36 @@ class ModuleSources(SourcesHost):
         sibling = _bare_atom((*_bare_path(atom)[:-1], member.name))
         return (module_id, sibling) in self._decl_info
 
+    def lookup_bare(
+        self,
+        name: str,
+        scope_path: ScopePath,
+        kind: LookupKind,
+        *,
+        span: SourceSpan,
+    ) -> QualifiedTarget | AglError | None:
+        """:func:`~agnette.agl.scope.lookup.lookup_bare`, here, else the built-in type *name*.
+
+        The latter only as a type, where :meth:`reads_builtin_type` holds and
+        the program declares it.
+        """
+        found = lookup_bare(self, name, scope_path, kind, span=span)
+        if found is None and kind is LookupKind.TYPE and self.reads_builtin_type(name):
+            declared = self._builtin_types.get(name)
+            if declared is not None:
+                return self._contributed_target(self._cross_module_binding_ref(declared))
+        return found
+
+    def reads_builtin_type(self, name: str) -> bool:
+        """Whether bare *name* denotes a built-in type where no declaration is visible by it.
+
+        A module importing the prelude, wherever and however, reads its
+        records, enums and exceptions only as that import brings them.
+        """
+        return name in BUILTIN_ALIAS_TARGETS or (
+            name in BUILTIN_FALLBACK_TYPE_NAMES and not self._imports_prelude
+        )
+
     def _seeded_constructors(self, name: str, found: Sequence[Candidate]) -> Iterator[Candidate]:
         """Yield the host-seeded constructors bare *name* reaches at the root.
 
@@ -1113,7 +1148,7 @@ class ModuleSources(SourcesHost):
                 for candidate in self.pattern_constructors(name, site)
             )
         return (
-            self._selected_declaration(lookup_bare(self, name, site, kind, span=span), kind) == decl
+            self._selected_declaration(self.lookup_bare(name, site, kind, span=span), kind) == decl
         )
 
     def _spellings_reaching(self, decl: DeclarationKey, kind: LookupKind) -> dict[_Spelling, None]:
@@ -2146,7 +2181,9 @@ class ResolvedSources(ModuleSources):
         resolved: ModuleResolution,
         import_env: ImportEnv,
         *,
+        imports_prelude: bool,
         all_public_types: dict[QName, TypeNamespaceDeclaration],
+        builtin_types: Mapping[str, QName],
         type_owners: TypeOwnerIndex,
         decl_info: dict[QName, DeclInfo],
         cross_module_constructor_refs: Mapping[QName, ConstructorRef],
@@ -2157,7 +2194,9 @@ class ResolvedSources(ModuleSources):
         self._module_id = module_id
         self._program = resolved.program
         self._import_env = import_env
+        self._imports_prelude = imports_prelude
         self._all_public_types = all_public_types
+        self._builtin_types = builtin_types
         self._type_owners = type_owners
         self._decl_info = decl_info
         self._cross_module_constructor_refs = cross_module_constructor_refs
@@ -2188,8 +2227,8 @@ class ResolvedSources(ModuleSources):
         with self._uses.view(every_use):
             found: QualifiedTarget | Misfit | AglError | None
             if not isinstance(spelling, VariantRef) and spelling.qualifier is None:
-                found = lookup_bare(
-                    self, spelling.name, scope_path, LookupKind.TYPE, span=spelling.span
+                found = self.lookup_bare(
+                    spelling.name, scope_path, LookupKind.TYPE, span=spelling.span
                 )
             else:
                 chain = (

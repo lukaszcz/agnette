@@ -106,6 +106,7 @@ from agnette.agl.scope.type_owners import (
     declared_member_scopes,
     retired_member_scopes,
 )
+from agnette.agl.semantics.types import BUILTIN_FALLBACK_TYPE_NAMES
 from agnette.agl.syntax.nodes import (
     BuiltinVarDecl,
     EnumDef,
@@ -1031,6 +1032,9 @@ class _ProgramTables:
     constructor_refs: dict[QName, ConstructorRef] = field(default_factory=dict)
     # Static declarations owned by a builtin record that registers statics.
     builtin_statics: set[int] = field(default_factory=set)
+    # The declaration of each host-known built-in type: one outside the
+    # standard library overrides the library's.
+    builtin_types: dict[str, QName] = field(default_factory=dict)
     # Per path, the paths relative to it of every declaration beneath it.
     beneath: dict[QName, tuple[ScopePath, ...]] = field(default_factory=dict)
     # Import and export declarations by node id.
@@ -1045,6 +1049,9 @@ class _ProgramTables:
         self.type_owners.update(share.type_owners)
         self.constructor_refs.update(share.constructor_refs)
         self.builtin_statics.update(share.builtin_statics)
+        for name, qname in share.builtin_types.items():
+            if name not in self.builtin_types or not qname[0].is_standard_library:
+                self.builtin_types[name] = qname
         self.beneath.update(share.beneath)
         self.targets.update(share.targets)
 
@@ -1070,6 +1077,13 @@ def _module_share(
         type_owners=table.type_owners,
         constructor_refs=table.constructor_refs,
         builtin_statics=set(_builtin_static_decl_node_ids(table.funcs, table.types)),
+        builtin_types={
+            declaration.name: qname
+            for qname, declaration in table.types.items()
+            if not isinstance(declaration, TypeAlias)
+            and declaration.is_builtin
+            and declaration.name in BUILTIN_FALLBACK_TYPE_NAMES
+        },
         beneath={qname: tuple(paths) for qname, paths in beneath.items()},
         targets={decl.node_id: _decl_to_import_target(decl, graph) for decl in declarations},
     )
@@ -1283,7 +1297,9 @@ def resolve_program(
             module_id,
             cached.resolved,
             cached.import_env,
+            imports_prelude=graph.modules[module_id].imports_prelude,
             all_public_types=all_public_types,
+            builtin_types=program_tables.builtin_types,
             type_owners=(
                 type_owners.with_retained(module_id, retained_type_owners)
                 if session and retained_type_owners is not None
@@ -1440,6 +1456,7 @@ def resolve_program(
             loaded.program,
             module_id=mid,
             import_env=import_envs[mid],
+            imports_prelude=loaded.imports_prelude,
             decl_info=decl_info,
             cross_module_constructor_refs=cross_module_constructor_refs,
             builtin_static_decl_node_ids=prelude_static_decl_node_ids,
@@ -1448,6 +1465,7 @@ def resolve_program(
             fixity_of=fixity_of,
             importable=_Importable(graph, mid, export_maps, scope_export_maps, all_public_types),
             all_public_types=all_public_types,
+            builtin_types=program_tables.builtin_types,
             type_owners=(
                 type_owners.with_retained(mid, retained_type_owners)
                 if is_entry and retained_type_owners is not None

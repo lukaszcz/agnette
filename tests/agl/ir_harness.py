@@ -511,11 +511,15 @@ def _checked(entry_source: str, modules: dict[str, str], tmp_path: Path) -> Chec
 
 
 def evaluate_ir_graph(
-    entry_source: str, modules: dict[str, str], tmp_path: Path
+    entry_source: str, modules: dict[str, str], tmp_path: Path, *, default_stdlib: bool = True
 ) -> dict[str, Value]:
-    """Run an inline entry that imports file-backed *modules*; return its bindings."""
+    """Run an inline entry that imports file-backed *modules*; return its bindings.
+
+    The standard library can be imported whether or not *default_stdlib* adds the prelude.
+    """
     roots = _roots(_write_module_root(tmp_path, modules))
-    return completed_bindings(run_inline_ir(entry_source, roots=roots))
+    run = run_inline_ir(entry_source, roots=roots, default_stdlib=default_stdlib)
+    return completed_bindings(run)
 
 
 def evaluate_ir_graph_raises(
