@@ -1,0 +1,25 @@
+{
+  "scenarios": [
+    {
+      "name": "both_types_are_read",
+      "params": {
+        "source": "4"
+      },
+      "expect": {
+        "stdout": "Pair(first = Box(item = 4), second = Wrap(item = Box(item = 40)))\nResult::Ok(value = Single(item = Wrap(item = Box(item = 40))))\n"
+      }
+    },
+    {
+      "name": "text_neither_reads",
+      "params": {
+        "source": "x"
+      },
+      "expect": {
+        "raises": {
+          "type": "ValueParseError",
+          "line": 31
+        }
+      }
+    }
+  ]
+}

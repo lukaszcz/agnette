@@ -1,0 +1,32 @@
+# Two types whose instances take the same evidence are each read with it.
+trait Named[A]
+  def named(source: text) -> A
+
+record Box[A]
+  item: A
+
+record Wrap[A]
+  item: A
+
+record Pair[A, B]
+  first: A
+  second: B
+
+record Single[A]
+  item: A
+
+instance[A]{Parse[A]} Named[Box[A]]
+  def named(source) = Box(parse::[A](source))
+
+instance[A]{Named[A]} Named[Wrap[A]]
+  def named(source) = Wrap(named(source ++ "0"))
+
+instance[A, B]{Named[A], Named[B]} Parse[Pair[A, B]]
+  def parse(source, origin) = Pair(named(source), named(source))
+
+instance[A]{Named[A]} Parse[Single[A]]
+  def parse(source, origin) = Single(named(source))
+
+program def main(source: text) -> unit =
+  print(parse::[Pair[Box[int], Wrap[Box[int]]]](source))
+  print(try-parse::[Single[Wrap[Box[int]]]](source))
