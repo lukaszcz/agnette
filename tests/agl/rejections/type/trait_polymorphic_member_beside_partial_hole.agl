@@ -1,0 +1,12 @@
+trait Reader[A]
+  def pick[B](owner: A, left: B) -> B
+  def name(owner: A) -> text
+
+def left-of[B](owner: int, left: B) -> B = left
+
+def build(name: int -> text) -> Reader[int] =
+  let make = Reader::[int](
+    pick = left-of,
+    name = ?,
+  )
+  make(name)
