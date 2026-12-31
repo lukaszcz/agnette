@@ -231,7 +231,10 @@ def _spelling_key(name: str) -> str:
 
 
 def close_names(name: str, known: Iterable[str]) -> list[str]:
-    """Return the *known* names spelled like *name*, closest first; none for an overlong *name*."""
+    """Return the *known* names spelled like *name*, closest first; none for an overlong *name*.
+
+    Names differing in case and separators alone come in alphabetical order.
+    """
     if len(name) > _MATCHED_NAME_LENGTH:
         return []
     from difflib import get_close_matches
@@ -242,7 +245,7 @@ def close_names(name: str, known: Iterable[str]) -> list[str]:
     return [
         candidate
         for key in get_close_matches(_spelling_key(name), list(spelled), cutoff=0.7)
-        for candidate in spelled[key]
+        for candidate in sorted(spelled[key])
     ]
 
 
