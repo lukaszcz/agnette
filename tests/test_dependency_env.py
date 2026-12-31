@@ -288,13 +288,20 @@ class TestEnsureProjectNameInConfig:
         [
             (None, {"project": {"name": "mine"}}),
             ('[deps]\nfoo = "bar"\n', {"deps": {"foo": "bar"}, "project": {"name": "mine"}}),
-            ('[project]\nname = "old"\n', {"project": {"name": "mine"}}),
+            ('[project]\nname = "old"\n', {"project": {"name": "old"}}),
+            ("[project]\nname = 42\n", {"project": {"name": "mine"}}),
             (
                 '[project]\nexisting = "yes"\n[deps]\nfoo = "bar"\n',
                 {"project": {"existing": "yes", "name": "mine"}, "deps": {"foo": "bar"}},
             ),
         ],
-        ids=["missing-file", "other-table", "replaces-name", "adds-before-next-table"],
+        ids=[
+            "missing-file",
+            "other-table",
+            "keeps-name",
+            "replaces-unusable-name",
+            "adds-before-next-table",
+        ],
     )
     def test_sets_the_name_and_keeps_the_rest(
         self, tmp_path: Path, existing: str | None, expected: dict[str, object]

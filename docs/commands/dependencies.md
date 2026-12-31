@@ -40,7 +40,8 @@ my-lib = "feat/app"
 Environment loading turns each entry into a `_DIR` path variable before `.env` and `env.sh`
 load: the entry above provides
 `MY_LIB_DIR=/path/to/proj/deps/my-lib/feat/app`. The variable name is
-the dependency name in upper case, with each run of other characters replaced by `_`.
+the dependency name in upper case, with each run of characters other than letters and digits
+replaced by `_`, and a `_` before a leading digit.
 
 A branch workspace also inherits the main workspace's entries: its dependencies are its own
 entries and the main workspace's, its own entry for a dependency overriding the main one.
@@ -106,18 +107,22 @@ Options:
 
 Targets:
 
-- `DEP/NAME_OR_BRANCH`: remove a dependency checkout by directory name under `deps/DEP/` or
-  by checked-out branch name.
-- `DEP/repo`: remove the main dependency checkout.
-- `DEP/MAIN_CHECKOUT`: remove the main dependency checkout by directory name.
+- `DEP/NAME_OR_BRANCH`: remove a linked worktree, by directory name under `deps/DEP/` or by
+  checked-out branch name, and delete its local branch with `git branch -d`.
+- `DEP/repo`, or `DEP/MAIN_CHECKOUT` with the main checkout's directory name: remove the main
+  checkout, and with it the dependency directory. This is an error while linked worktrees
+  exist.
 - `--all DEP`: remove the entire dependency directory, including the main checkout and any
-  linked worktrees.
+  linked worktrees with their local branches.
 
 Removing a whole dependency (`--all`, or its main checkout) deletes its entry from every
 `[deps]` table. Removing a worktree makes every entry that selected it select the main
 checkout instead. Each changed config file is reported.
 
 Removal targets must be relative paths without `.` or `..` components. A dependency must
-resolve below `deps/`, and its worktrees below that dependency's directory. With `--all`,
-AgM checks every linked worktree before removing any; a detached worktree or one outside
-the dependency stops removal.
+resolve below `deps/`, and its worktrees below that dependency's directory.
+
+AgM checks every worktree it is to remove before removing any. A worktree that is locked, has
+uncommitted or untracked files or initialized submodules, or is on a branch that is not fully
+merged is an error that changes nothing. With `--all`, so is a detached worktree or one outside
+the dependency.

@@ -357,6 +357,25 @@ class TestCloseSession:
         assert _branch_exists(repo_dir, "feature", env)
         assert "kill-session -t =proj/feature" in tmux_log.read_text(encoding="utf-8")
 
+    @pytest.mark.parametrize("keep_workspace", [False, True])
+    def test_an_unknown_workspace_is_an_error(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        keep_workspace: bool,
+    ) -> None:
+        project_dir, _, _ = _make_git_close_project(tmp_path, env)
+        tmux_log = _install_fake_tmux(tmp_path, monkeypatch, path=env["PATH"])
+
+        with pytest.raises(SystemExit) as raised:
+            close_workspace(branch="nonexistent", keep_workspace=keep_workspace, cwd=project_dir)
+
+        assert raised.value.code == 1
+        assert "nonexistent" in capsys.readouterr().err
+        assert not tmux_log.exists()
+
 
 # ===========================================================================
 # run (entry point)

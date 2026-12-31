@@ -13,6 +13,9 @@ from agnette.core.path import display_path
 
 def _merge_worktree(project_dir: Path, worktree_path: Path) -> None:
     del project_dir
+    if git_helpers.branch_upstream(worktree_path) is None:
+        dry_run.print_status(f"Skipping {display_path(worktree_path)}: no upstream branch")
+        return
     dry_run.print_status(f"Merging {display_path(worktree_path)}")
     git_helpers.merge(worktree_path)
 

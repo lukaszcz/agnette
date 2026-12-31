@@ -14,8 +14,9 @@ session and setup scripts; prefer those for everyday work.
 ## `agm worktree new`
 
 Creates a worktree for `BRANCH` at `<worktrees-dir>/BRANCH`, creating the branch when it
-does not exist, locally or on a remote. A worktree that already exists for the branch is an
-error.
+does not exist, locally or on a remote. A new branch starts from the commit checked out in the
+current directory's worktree. A worktree of the branch already at that path is kept as is; one
+elsewhere is an error.
 
 Inside a project, it also creates the workspace config of the branch and copies the
 project's dot config files into the worktree ([`agm config copy`](config.md#agm-config-copy)).
@@ -30,12 +31,13 @@ repository.
 
 ## `agm worktree remove`
 
-Removes the worktree that has `BRANCH` checked out and deletes the local branch with
-`git branch -d`. The branch of the main workspace is rejected. A branch that is not fully
-merged fails the deletion after its worktree is removed.
+Removes the worktree that has `BRANCH` checked out, even the current one, and deletes the local
+branch with `git branch -d`. The branch of the main workspace is rejected. A branch that is not
+fully merged fails the deletion after its worktree is removed.
 
 The workspace config and any tmux session stay in place;
 [`agm workspace close`](workspaces.md#agm-workspace-close) removes those too, and checks the
 branch before removing anything.
 
-- `-f`, `--force`: force removal even when git reports uncommitted or locked state.
+- `-f`, `--force`: remove the worktree despite uncommitted or untracked changes or a lock. The
+  branch deletion stays safe.

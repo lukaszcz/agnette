@@ -19,7 +19,6 @@ from agnette.agm.project.layout import (
     project_deps_dir,
     project_notes_dir,
     project_repo_dir,
-    project_root,
     project_scripts_dir,
 )
 from agnette.core import dry_run
@@ -76,11 +75,11 @@ def ensure_gitignore_entry(path: Path, entry: str) -> None:
 
 
 def ensure_git_exclude_entry(repo_dir: Path, entry: str) -> None:
-    """Ignore *entry* in every worktree of *repo_dir* without touching its tracked tree.
+    """Ignore *entry* in every worktree of *repo_dir* through its ``info/exclude``.
 
     A split-layout project clones the user's repository, so AgM must not commit an
-    ignore rule into their history; the generated ``.gitignore`` is left untracked
-    for them to adopt. Untracked files are invisible to branch worktrees, whose
+    ignore rule into their history; the entry added to ``.gitignore`` is left
+    uncommitted for them to adopt. It is invisible to branch worktrees, whose
     committed tree carries no such rule, so AgM's own ``.agent-files`` artifacts
     would make a fresh worktree look dirty and block ``close``. ``info/exclude``
     lives in the common git directory shared by every worktree, which is where a
@@ -108,10 +107,13 @@ def configure_project_dir(
     no_git_init: bool = False,
 ) -> None:
     layout_dirs: Sequence[Path]
+    skip_repo_git = no_repo_git or no_git_init
     if embedded:
         # project_dir is the .agm data directory; the git repo is its parent.
         mkdir(project_dir)
         repo_root = project_dir.parent
+        if not skip_repo_git and not git_helpers.is_git_repo(repo_root):
+            ensure_git_repo(repo_root)
         ensure_gitignore_entry(repo_root / ".gitignore", EMBEDDED_PROJECT_GITIGNORE_ENTRY)
         ensure_gitignore_entry(repo_root / ".gitignore", AGENT_FILES_GITIGNORE_ENTRY)
         config_dir = project_dir / "config"
@@ -124,6 +126,7 @@ def configure_project_dir(
         )
     else:
         mkdir(project_dir)
+        repo_root = project_dir
         config_dir = project_config_dir(project_dir)
         layout_dirs = (
             project_dir / "repo",
@@ -137,7 +140,6 @@ def configure_project_dir(
         mkdir(dirname)
     if not embedded:
         repo_dir = project_repo_dir(project_dir)
-        skip_repo_git = no_repo_git or no_git_init
         if not skip_repo_git:
             ensure_git_repo(repo_dir)
         if git_helpers.is_git_repo(repo_dir):
@@ -152,7 +154,7 @@ def configure_project_dir(
     if not (no_scripts_git or no_git_init):
         ensure_git_repo(project_scripts_dir(project_dir))
     update_dependency_configs(project_dir, None, adopt=True)
-    ensure_project_name_in_config(project_dir=project_dir, name=project_root(project_dir).name)
+    ensure_project_name_in_config(project_dir=project_dir, name=repo_root.name)
 
     write_file_if_missing(
         config_dir / "env.sh",

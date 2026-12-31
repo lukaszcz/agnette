@@ -25,7 +25,13 @@ from agnette.agm.commands.workspace.open import (
 from agnette.agm.project import workspace_shell
 from agnette.core import dry_run, process
 from tests._dry_run_helpers import unplanned_lines
-from tests._git_helpers import clone_with_fork_remote, git_output, git_run, init_repo
+from tests._git_helpers import (
+    add_linked_worktree,
+    clone_with_fork_remote,
+    git_output,
+    git_run,
+    init_repo,
+)
 from tests._tmux_helpers import install_fake_tmux, logged_tmux_commands
 
 
@@ -703,3 +709,33 @@ class TestOpenWorkspaceRunningSession:
         assert git_output(repo, ["for-each-ref"], env) == refs_before
         assert git_output(repo, ["worktree", "list", "--porcelain"], env) == worktrees_before
         assert project_files() == files_before
+
+
+@pytest.mark.parametrize(
+    ("target", "checked_out"),
+    [("feature", "other"), ("feature", None), ("other", "other")],
+    ids=["on-another-branch", "detached", "branch-in-another-workspace"],
+)
+def test_a_workspace_on_another_branch_is_reported_without_changing_anything(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: dict[str, str],
+    target: str,
+    checked_out: str | None,
+) -> None:
+    project = _make_git_project(tmp_path, env)
+    repo = project / "repo"
+    git_run(repo, ["branch", "other"], env)
+    worktree = add_linked_worktree(repo, project / "worktrees" / "feature", env, branch="feature")
+    git_run(worktree, ["checkout", "-q", checked_out or "--detach"], env)
+    tmux_log = _fake_tmux(tmp_path, monkeypatch)
+    monkeypatch.chdir(project)
+    paths = set(project.rglob("*"))
+
+    result = CliRunner().invoke(get_command(cli.app), ["open", "--detach", target], prog_name="agm")
+
+    assert result.exit_code == 1
+    assert (checked_out or "detached") in result.stderr
+    assert "worktrees/feature" in result.stderr
+    assert set(project.rglob("*")) == paths
+    assert "new-session" not in tmux_log.read_text(encoding="utf-8")

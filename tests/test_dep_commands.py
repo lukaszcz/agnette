@@ -308,6 +308,52 @@ class TestDepRemoveRun:
         }
         assert (attached / "README.md").is_file()
 
+    @pytest.mark.parametrize("state", ["unmerged", "dirty", "locked", "submodule"])
+    @pytest.mark.parametrize(
+        ("remove_all", "target"), [(True, "mylib"), (False, "mylib/feat-b")], ids=["all", "one"]
+    )
+    def test_refused_removal_changes_nothing(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        state: str,
+        remove_all: bool,
+        target: str,
+    ) -> None:
+        """Every worktree is checked first, so one that cannot go keeps the others too."""
+        project_dir, dep_dir, repo = self._dep_project(tmp_path, env)
+        config_dir = self._declare(project_dir, env, {"config.toml": 'mylib = "feat-b"\n'})
+        submodule = ["-c", "protocol.file.allow=always", "submodule", "--quiet"]
+        if state == "submodule":
+            library = init_repo(tmp_path / "library", env)
+            git_run(repo, [*submodule, "add", str(library), "library"], env)
+            git_run(repo, ["commit", "-q", "-m", "add a submodule"], env)
+        add_linked_worktree(repo, dep_dir / "feat-a", env, branch="feat-a")
+        kept = add_linked_worktree(repo, dep_dir / "feat-b", env, branch="feat-b")
+        if state == "submodule":
+            git_run(kept, [*submodule, "update", "--init"], env)
+        elif state == "unmerged":
+            commit_file(kept, env, name="work.txt")
+        elif state == "dirty":
+            (kept / "work.txt").write_text("work\n", encoding="utf-8")
+        else:
+            git_run(repo, ["worktree", "lock", str(kept)], env)
+        paths = _worktree_paths(repo, env)
+        branches = _branches(repo, env)
+        config_head = git_rev(config_dir, env)
+
+        monkeypatch.chdir(project_dir)
+        with pytest.raises(SystemExit) as exc_info:
+            dep_remove.run(DepRemoveArgs(all=remove_all, target=target))
+
+        assert exc_info.value.code == 1
+        assert _worktree_paths(repo, env) == paths
+        assert _branches(repo, env) == branches
+        assert all((path / "README.md").is_file() for path in paths)
+        assert git_rev(config_dir, env) == config_head
+        assert self._deps(config_dir, "config.toml") == {"mylib": "feat-b"}
+
     def _declare(self, project_dir: Path, env: dict[str, str], tables: dict[str, str]) -> Path:
         """Commit each ``[deps]`` body of *tables*, keyed by config path, in a config repo."""
         config_dir = init_repo(project_dir / "config", env)

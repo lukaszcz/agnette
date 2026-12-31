@@ -23,6 +23,7 @@ from agnette.core.process import (
 class WorktreeInfo:
     path: Path
     branch: str | None
+    locked: bool = False
 
 
 def _git_args(repo_dir: Path) -> list[str]:
@@ -227,15 +228,36 @@ def worktree_remove(
     path: Path,
     *,
     force: bool = False,
+    override_lock: bool = False,
     env: dict[str, str] | None = None,
 ) -> None:
-    """Remove a git worktree."""
+    """Remove a git worktree; *force* discards its changes, *override_lock* also its lock."""
 
     args = [*_git_args(repo_dir), "worktree", "remove"]
-    if force:
+    if override_lock:
+        args.extend(["--force", "--force"])
+    elif force:
         args.append("--force")
     args.append(str(path))
     require_success(args, env=env)
+
+
+def worktree_is_clean(path: Path, *, env: dict[str, str] | None = None) -> bool:
+    """Return whether the worktree at *path* has no changes that an unforced removal refuses."""
+
+    status = [*_git_args(path), "status", "--porcelain", "--ignore-submodules=none"]
+    return not require_capture(status, env=env)
+
+
+def worktree_has_submodules(path: Path, *, env: dict[str, str] | None = None) -> bool:
+    """Return whether the linked worktree at *path* holds submodule repositories of its own.
+
+    An unforced removal refuses such a worktree.
+    """
+
+    modules = require_capture([*_git_args(path), "rev-parse", "--git-path", "modules"], env=env)
+    directory = path / modules.strip()
+    return directory.is_dir() and any(directory.iterdir())
 
 
 def worktree_prune(repo_dir: Path, *, env: dict[str, str] | None = None) -> None:
@@ -245,19 +267,21 @@ def worktree_prune(repo_dir: Path, *, env: dict[str, str] | None = None) -> None
 
 
 def worktree_list(repo_dir: Path, *, env: dict[str, str] | None = None) -> list[WorktreeInfo]:
-    """Parse git worktree list --porcelain."""
+    """Parse git worktree list --porcelain, which lists the main worktree first."""
 
     output = require_capture([*_git_args(repo_dir), "worktree", "list", "--porcelain"], env=env)
     worktrees: list[WorktreeInfo] = []
     path: Path | None = None
     branch: str | None = None
+    locked = False
     prunable = False
     for line in output.splitlines():
         if not line:
             if path is not None and not prunable:
-                worktrees.append(WorktreeInfo(path=path, branch=branch))
+                worktrees.append(WorktreeInfo(path=path, branch=branch, locked=locked))
             path = None
             branch = None
+            locked = False
             prunable = False
             continue
         if line.startswith("worktree "):
@@ -265,12 +289,14 @@ def worktree_list(repo_dir: Path, *, env: dict[str, str] | None = None) -> list[
         elif line.startswith("branch "):
             ref = line.removeprefix("branch ")
             branch = ref.removeprefix("refs/heads/")
+        elif line.startswith("locked"):
+            locked = True
         elif line.startswith("prunable"):
             # git flags worktrees whose gitdir is missing/broken; their
             # directory no longer exists, so skip them rather than operate on it.
             prunable = True
     if path is not None and not prunable:
-        worktrees.append(WorktreeInfo(path=path, branch=branch))
+        worktrees.append(WorktreeInfo(path=path, branch=branch, locked=locked))
     return worktrees
 
 
@@ -285,10 +311,13 @@ def branch_delete(
     require_success([*_git_args(repo_dir), "branch", flag, branch], env=env)
 
 
-def _branch_upstream(
-    repo_dir: Path, branch: str, *, env: dict[str, str] | None = None
+def branch_upstream(
+    repo_dir: Path, branch: str = "", *, env: dict[str, str] | None = None
 ) -> str | None:
-    """Return the upstream branch name for *branch*, or None if not set."""
+    """Return the upstream of *branch* (default: the one checked out), or None without one.
+
+    An upstream whose remote-tracking ref is gone counts as none, as does a detached HEAD's.
+    """
 
     returncode, stdout, _ = capture_or_exit(
         [*_git_args(repo_dir), "rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}"],
@@ -330,7 +359,7 @@ def branch_can_delete(
         return False
     if force:
         return True
-    upstream = _branch_upstream(repo_dir, branch, env=env)
+    upstream = branch_upstream(repo_dir, branch, env=env)
     target = upstream if upstream is not None else "HEAD"
     return _is_ancestor(repo_dir, branch, target, env=env)
 

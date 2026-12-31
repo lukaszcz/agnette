@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner, Result
+from typer.main import get_command
 
 import agnette.agm.commands.init as init_module
 import agnette.vcs.git as git_helpers
+from agnette.agm.cli import app
 from agnette.agm.cli_support.args import InitArgs
 from agnette.agm.commands.init import (
     configure_project_dir,
@@ -855,3 +859,57 @@ class TestConfigureProjectDirRealGit:
         tracked = git_output(committed / "config", ["ls-files"], env).split()
         assert "env.sh" in tracked and "setup.sh" in tracked
         assert not (skipped / "config" / ".git").exists()
+
+
+def _agm(*argv: str) -> Result:
+    return CliRunner().invoke(get_command(app), list(argv), prog_name="agm")
+
+
+class TestInitEmbeddedWithoutRepository:
+    def test_creates_a_usable_project_named_after_its_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+
+        assert _agm("init", "--embedded", "demo").exit_code == 0
+
+        project = tmp_path / "demo"
+        assert git_output(project, ["show", "HEAD:.gitignore"], env).splitlines() == [
+            ".agm",
+            ".agent-files",
+        ]
+        assert _project_name(project / ".agm" / "config") == "demo"
+        monkeypatch.chdir(project)
+        assert _agm("workspace", "list").exit_code == 0
+
+    @pytest.mark.parametrize("flag", ["--no-git-init", "--no-repo-git"])
+    def test_creates_no_repository_when_told_not_to(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+
+        assert _agm("init", "--embedded", flag, "demo").exit_code == 0
+
+        assert not (tmp_path / "demo" / ".git").exists()
+        assert _project_name(tmp_path / "demo" / ".agm" / "config") == "demo"
+
+
+def _project_name(config_dir: Path) -> object:
+    config = tomllib.loads((config_dir / "config.toml").read_text(encoding="utf-8"))
+    return config["project"]["name"]
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"), [("custom", "custom"), ("", "demo")], ids=["set", "empty"]
+)
+def test_running_init_again_keeps_a_configured_project_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: str, expected: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert _agm("init", "demo").exit_code == 0
+    config_file = tmp_path / "demo" / "config" / "config.toml"
+    config_file.write_text(f'[project]\nname = "{configured}"\n', encoding="utf-8")
+
+    assert _agm("init", "demo").exit_code == 0
+
+    assert _project_name(config_file.parent) == expected

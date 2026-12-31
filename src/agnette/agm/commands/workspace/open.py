@@ -250,6 +250,23 @@ def checkout_workspace(
     )
 
 
+def _require_free_branch_and_path(project_dir: Path, branch: str, *, cwd: Path) -> None:
+    """Exit if *branch*'s workspace has something else checked out, or another worktree has it."""
+
+    expected = branch_path(project_dir, branch).resolve()
+    for worktree in git_helpers.worktree_list(project_repo_dir(project_dir)):
+        at_path = worktree.path.resolve() == expected
+        if at_path == (worktree.branch == branch):
+            continue
+        path = display_path(worktree.path, cwd=cwd)
+        if at_path:
+            actual = "a detached HEAD" if worktree.branch is None else f"branch '{worktree.branch}'"
+            print(f"error: {path} has {actual} checked out, not '{branch}'", file=sys.stderr)
+        else:
+            print(f"error: branch '{branch}' is checked out at {path}", file=sys.stderr)
+        raise SystemExit(1)
+
+
 def open_or_create_workspace(
     *,
     detached: bool,
@@ -271,8 +288,9 @@ def open_or_create_workspace(
         open_workspace(detached=detached, pane_count=pane_count, branch=None, cwd=current)
         return
 
-    # Reject occupied sessions before fetching or changing workspace state.
+    # Reject occupied sessions and checkouts before fetching or changing workspace state.
     require_session_absent(session_name=branch_session_name(proj_dir, branch), cwd=current)
+    _require_free_branch_and_path(proj_dir, branch, cwd=current)
     if not no_fetch:
         git_helpers.fetch(repo_dir)
     if has_expected_worktree(proj_dir, branch):

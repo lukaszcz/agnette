@@ -95,6 +95,27 @@ def _worktree_for_branch(
     return None
 
 
+def _require_removable(repo_path: Path, worktrees: list[git_helpers.WorktreeInfo]) -> None:
+    """Exit unless each of *worktrees* and its branch can go, before any is removed."""
+
+    for worktree in worktrees:
+        reason = None
+        if worktree.locked:
+            reason = "it is locked"
+        elif not git_helpers.worktree_is_clean(worktree.path):
+            reason = "it has uncommitted or untracked files"
+        elif git_helpers.worktree_has_submodules(worktree.path):
+            reason = "it has initialized submodules (use 'git worktree remove --force')"
+        elif worktree.branch is not None and not git_helpers.branch_can_delete(
+            repo_path, worktree.branch
+        ):
+            reason = f"its branch '{worktree.branch}' is not fully merged"
+        if reason is not None:
+            path = display_path(worktree.path)
+            print(f"error: cannot remove dependency worktree {path}: {reason}", file=sys.stderr)
+            raise SystemExit(1)
+
+
 def _remove_dep_worktree_by_path(
     *,
     repo_path: Path,
@@ -155,6 +176,7 @@ def run(args: DepRemoveArgs) -> None:
                     file=sys.stderr,
                 )
                 raise SystemExit(1)
+        _require_removable(repo_path, linked_worktrees)
         for worktree in linked_worktrees:
             _remove_dep_worktree_by_path(repo_path=repo_path, worktree=worktree)
         _remove_dependency(project_dir, dep, dep_dir)
@@ -182,6 +204,7 @@ def run(args: DepRemoveArgs) -> None:
         selected_worktree.path,
         description="dependency worktree",
     )
+    _require_removable(repo_path, [selected_worktree])
     _remove_dep_worktree_by_path(repo_path=repo_path, worktree=selected_worktree)
     main_checkout = repo_path.relative_to(dep_dir).as_posix()
     _commit_config_changes(

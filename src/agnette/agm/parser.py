@@ -44,7 +44,8 @@ _HELP_TEXTS: dict[str, str] = {
         as needed. Also: agm workspace open, agm wsp open.
 
         Options:
-          -d, --detach           Do not attach to the session.
+          -d, --detach, --detached
+                                 Do not attach to the session.
           -n, --num-panes PANES  Create the session with PANES panes.
           -p, --parent PARENT    Base a new branch on PARENT instead of the main
                                  workspace's branch.
@@ -60,7 +61,9 @@ _HELP_TEXTS: dict[str, str] = {
                             it); --parent is ignored with a warning.
           new branch        Created from PARENT or the main workspace's branch.
 
-        A workspace whose session is already running is an error; attach to it.
+        It is an error if the workspace's session is already running (attach to
+        it), if the workspace is not on TARGET, or if TARGET is checked out in
+        another worktree.
 
         Examples:
           agm open repo
@@ -90,13 +93,15 @@ _HELP_TEXTS: dict[str, str] = {
         agm init --clone ... [-b BRANCH] REPO_URL
 
         Initialize a project in the current directory, or in PROJECT_NAME/. With
-        REPO_URL, clone it into repo/ (split) or the project root (embedded).
+        REPO_URL, clone it into repo/ (split) or the project root (embedded). A
+        single argument is a REPO_URL if it contains ://, github.com/ or
+        github.com:, has the form git@HOST:PATH, or ends in .git.
         While no config.toml declares a dependency, the ones already under
         deps/ are recorded in the main config.toml [deps].
 
         The layout defaults to embedded when the project directory is already a
-        git repo, else split. An embedded repo without commits gets an initial
-        commit of the generated .gitignore.
+        git repo, else split. An embedded project outside any git repo gets one,
+        and one without commits an initial commit of the generated .gitignore.
 
         Options:
           --embedded           Embedded layout: AgM data under .agm/.
@@ -104,9 +109,9 @@ _HELP_TEXTS: dict[str, str] = {
                                worktrees/, config/.
           --clone              Name the project directory after REPO_URL.
           -b, --branch BRANCH  Clone BRANCH.
-          --no-git-init        Create no git repos in repo/, config/, notes/,
-                               scripts/.
-          --no-repo-git        Create no git repo in repo/.
+          --no-git-init        Create no git repos in repo/ (embedded: the project
+                               root), config/, notes/, scripts/.
+          --no-repo-git        Create no git repo in repo/ (or the project root).
           --no-config-git      Create no git repo in config/.
           --no-notes-git       Create no git repo in notes/.
           --no-scripts-git     Create no git repo in scripts/.
@@ -210,6 +215,7 @@ _HELP_TEXTS: dict[str, str] = {
 
         Run COMMAND in an Anthropic Sandbox Runtime (srt) sandbox.
         Sandboxed Codex launches include --no-daemon to keep execution inside srt.
+        Exits with COMMAND's status; 128+N if signal N killed it.
 
         Options:
           --no-sandbox         Run COMMAND directly, without srt or settings.
@@ -240,7 +246,7 @@ _HELP_TEXTS: dict[str, str] = {
         network and filesystem merge by key; lists append, deduplicated. A later
         deniedDomains entry removes an earlier allowedDomains one, and a later
         denyRead/denyWrite an earlier allowRead/allowWrite. ignoreViolations is
-        replaced; enabled and enableWeakerNestedSandbox override when set.
+        replaced, as is any other top-level key that is not null.
     """),
     "tmux": textwrap.dedent("""\
         agm tmux COMMAND
@@ -257,7 +263,7 @@ _HELP_TEXTS: dict[str, str] = {
 
         Statically check each AgL FILE, from parsing through lowering, without
         running anything. A FILE needs no `program def`. Every FILE is checked;
-        diagnostics go to stderr as `path:line:col[-[endline:]endcol]: error:
+        diagnostics go to stderr as `path:line[:col[-[endline:]endcol]]: error:
         message` (or `warning:`). For package structure, see agm pkg check.
 
         Options:
@@ -309,7 +315,7 @@ _HELP_TEXTS: dict[str, str] = {
           1      A test failed, a file did not compile, a TARGET matched nothing,
                  or nothing was selected.
           2      Command-line error.
-          128+N  Terminated by signal N, after cleanup.
+          128+N  Terminated by signal N (Ctrl-C: 130), after cleanup.
     """),
     "help": textwrap.dedent("""\
         agm help [COMMAND...]
@@ -489,7 +495,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         agm sync pull [--dry-run]
 
         Run agm sync fetch, then git merge in the main workspace, every branch
-        workspace, and every dependency worktree.
+        workspace, and every dependency worktree. A checkout whose branch has no
+        upstream is skipped; a merge that fails stops the command.
     """),
     ("config", "copy"): textwrap.dedent("""\
         agm config copy [--dry-run] DIRNAME
@@ -532,7 +539,8 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
     ("worktree", "remove"): textwrap.dedent("""\
         agm worktree remove [-f] [--dry-run] BRANCH
 
-        Remove BRANCH's worktree and delete its local branch. Alias: rm.
+        Remove BRANCH's worktree and safe-delete its local branch (git branch
+        -d). Alias: rm.
 
         Options:
           -f, --force  Remove despite uncommitted changes or a lock.
@@ -574,16 +582,19 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         agm dep rm --all [--dry-run] DEP
 
         Remove a dependency worktree (by directory name under deps/DEP/ or
-        checked-out branch), the main checkout (DEP/repo or its directory
-        name), or with --all the whole deps/DEP/ directory. Alias: remove.
+        checked-out branch) and its local branch, the main checkout (DEP/repo or
+        its directory name) when no worktree is linked to it, or with --all the
+        whole deps/DEP/ directory. Alias: remove.
 
         Removing a whole dependency deletes its config.toml [deps] entries;
         removing a worktree makes the entries selecting it select the main
         checkout. Each changed config file is reported.
 
         A target is a relative path without . or .. components, resolving below
-        deps/ (a worktree below its dependency). With --all, a detached or
-        out-of-dependency worktree stops removal before anything is removed.
+        deps/ (a worktree below its dependency). A worktree that is locked, has
+        uncommitted or untracked files or initialized submodules, or is on an
+        unmerged branch stops removal before anything is removed; with --all, so
+        does a detached or out-of-dependency one.
     """),
     ("pkg", "init"): textwrap.dedent("""\
         agm pkg init [--name NAME] [--version VERSION] [--dry-run] [DIR]
@@ -646,9 +657,10 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
     ("pkg", "uninstall"): textwrap.dedent("""\
         agm pkg uninstall [--project] [--dry-run] NAME[@VERSION]
 
-        Verify and remove a stored version (default: the active one), clearing
-        its activation. An editable package is only deactivated, as is a
-        selection whose store directory is already gone (with a warning).
+        Remove a stored version (default: the active one), clearing its
+        activation. One holding files that are not part of the package is refused
+        unchanged. An editable package is only deactivated, as is a selection
+        whose store directory is already gone (with a warning).
 
         Options:
           --project  Use the current project's store, not the global one; this

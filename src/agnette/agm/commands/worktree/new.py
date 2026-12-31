@@ -9,15 +9,14 @@ from agnette.agm.project.worktree import ensure_worktree
 
 
 def run(args: WorktreeNewArgs) -> None:
-    worktree_path = ensure_worktree(
+    ensure_worktree(
         new_branch=args.branch,
         worktrees_dir=args.worktrees_dir,
         branch=None,
-        existing_ok=False,
         reuse_existing_branch=True,
         fetch=not args.no_fetch,
     )
-    project_dir = discover_current_project_dir(worktree_path)
+    project_dir = discover_current_project_dir()
     if project_dir is not None:
         commit_config_dir_changes(
             project_dir,

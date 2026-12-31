@@ -130,9 +130,12 @@ def _set_toml_deps_value(content: str, dep_name: str, dep_branch: str) -> str:
 
 
 def _set_toml_project_name(content: str, name: str) -> str:
-    """Set ``name`` in ``[project]``, preserving formatting and comments."""
+    """Set ``name`` in ``[project]`` unless it has one, preserving formatting and comments."""
 
     doc = parse_toml_doc(content) if content.strip() else empty_toml_doc()
+    configured = toml_dict(doc.get("project")).get("name")
+    if isinstance(configured, str) and configured:
+        return content
     set_toml_table_value(doc, "project", "name", escape_env_refs(name))
     return dumps_toml(doc)
 

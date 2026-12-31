@@ -68,11 +68,12 @@ def close_workspace(
     # --force implies force_delete as well (git branch -D semantics).
     effective_force_delete = force or force_delete
 
+    workspace = next((ws for ws in project_workspaces(proj_dir) if ws.name == branch), None)
+    if workspace is None:
+        print(f"error: no workspace for branch '{branch}'", file=sys.stderr)
+        raise SystemExit(1)
+
     if not keep_workspace:
-        workspace = next((ws for ws in project_workspaces(proj_dir) if ws.name == branch), None)
-        if workspace is None:
-            print(f"error: no workspace for branch '{branch}'", file=sys.stderr)
-            raise SystemExit(1)
         # Pre-check: verify the branch can be deleted before removing the Git worktree.
         # Uses default environment; project-specific env is not needed for git checks.
         if not keep_branch and not git_helpers.branch_can_delete(

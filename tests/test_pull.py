@@ -69,3 +69,33 @@ def test_sync_rejects_non_git_main_repo(
 
     assert result.exit_code != 0
     assert not (tmp_path / "repo" / ".git").exists()
+
+
+@pytest.mark.parametrize("state", ["never-published", "deleted-upstream", "detached"])
+def test_pull_skips_a_checkout_without_an_upstream_and_merges_the_rest(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    source, repo = clone_local_remote(
+        tmp_path, env, clone_name="project/repo", branches=["a-feature", "b-feature"]
+    )
+    worktrees = tmp_path / "project" / "worktrees"
+    skipped = add_linked_worktree(repo, worktrees / "a-feature", env, branch="a-feature")
+    merged = add_linked_worktree(repo, worktrees / "b-feature", env, branch="b-feature")
+    git_run(repo, ["branch", "--set-upstream-to=origin/b-feature", "b-feature"], env)
+    if state == "deleted-upstream":
+        git_run(repo, ["branch", "--set-upstream-to=origin/a-feature", "a-feature"], env)
+        git_run(source, ["branch", "-D", "a-feature"], env)
+    elif state == "detached":
+        git_run(skipped, ["checkout", "-q", "--detach"], env)
+    head = git_output(skipped, ["rev-parse", "HEAD"], env)
+    monkeypatch.chdir(tmp_path / "project")
+
+    result = CliRunner().invoke(get_command(app), ["sync", "pull"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert any(
+        "worktrees/a-feature" in line and "Merging" not in line
+        for line in result.stdout.splitlines()
+    )
+    assert git_output(skipped, ["rev-parse", "HEAD"], env) == head
+    assert (merged / "b-feature.txt").is_file()

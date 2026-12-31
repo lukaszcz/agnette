@@ -59,6 +59,21 @@ def branch_exists(repo_dir: Path, branch: str, *, env: dict[str, str] | None = N
     return git_helpers.unique_remote_branch_ref(repo_dir, branch, env=env) is not None
 
 
+def _project_managing_branch(cwd: Path, branch: str, *, env: dict[str, str] | None) -> Path | None:
+    """Return the project of *cwd*, warning without one; exit if *branch* is its main workspace."""
+
+    project_dir = discover_current_project_dir(cwd, env=env)
+    if project_dir is None:
+        print(
+            "warning: no AgM project found; running git worktree operation only",
+            file=sys.stderr,
+        )
+        return None
+    repo_branch = git_helpers.current_branch(project_repo_dir(project_dir), env=env)
+    exit_if_main_workspace_branch(project_dir, branch, repo_branch=repo_branch)
+    return project_dir
+
+
 def ensure_worktree(
     *,
     new_branch: str | None,
@@ -80,15 +95,7 @@ def ensure_worktree(
         raise SystemExit(1)
 
     repo_dir = git_helpers.checkout_root(current)
-    project_dir = discover_current_project_dir(current, env=env)
-    repo_branch = git_helpers.current_branch(repo_dir, env=env)
-    if project_dir is None:
-        print(
-            "warning: no AgM project found; running git worktree operation only",
-            file=sys.stderr,
-        )
-    else:
-        exit_if_main_workspace_branch(project_dir, branch_name, repo_branch=repo_branch)
+    project_dir = _project_managing_branch(current, branch_name, env=env)
     worktrees_path = (
         default_worktrees_dir(project_dir) if project_dir is not None else repo_dir / "worktrees"
     )
@@ -149,17 +156,12 @@ def remove_worktree(
     branch: str,
     env: dict[str, str] | None = None,
 ) -> None:
-    """Remove a worktree from *repo_dir* and delete its branch."""
+    """Remove *branch*'s worktree and delete the branch; *force* overrides changes and a lock.
 
-    project_dir = discover_current_project_dir(repo_dir, env=env)
-    repo_branch = git_helpers.current_branch(repo_dir, env=env)
-    if project_dir is None:
-        print(
-            "warning: no AgM project found; running git worktree operation only",
-            file=sys.stderr,
-        )
-    else:
-        exit_if_main_workspace_branch(project_dir, branch, repo_branch=repo_branch)
+    *repo_dir* is any worktree of the repository, even the one to remove.
+    """
+
+    _project_managing_branch(repo_dir, branch, env=env)
 
     worktree_path: Path | None = None
     worktrees = git_helpers.worktree_list(repo_dir, env=env)
@@ -176,10 +178,12 @@ def remove_worktree(
         raise SystemExit(1)
 
     remove_worktree_at(
-        repo_dir=repo_dir,
+        # The main worktree, since *repo_dir* may be the one removed.
+        repo_dir=worktrees[0].path,
         worktree_path=worktree_path,
         branch=branch,
         force=force,
+        override_lock=force,
         env=env,
     )
 
@@ -190,13 +194,16 @@ def remove_worktree_at(
     worktree_path: Path,
     branch: str,
     force: bool,
+    override_lock: bool = False,
     force_delete: bool = False,
     delete_branch: bool = True,
     env: dict[str, str] | None = None,
 ) -> None:
     """Remove the worktree at *worktree_path* and optionally delete *branch*."""
 
-    git_helpers.worktree_remove(repo_dir, worktree_path, force=force, env=env)
+    git_helpers.worktree_remove(
+        repo_dir, worktree_path, force=force, override_lock=override_lock, env=env
+    )
     dry_run.print_result(f"Removed worktree for branch '{branch}': {display_path(worktree_path)}")
     if delete_branch:
         git_helpers.branch_delete(repo_dir, branch, force=force_delete, env=env)
