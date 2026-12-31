@@ -142,8 +142,10 @@ type Placement = tuple[str | None, int, int | None]
 
 
 REPL_LABEL = "<repl>"
-ENTRY_INTERRUPTED = "Entry interrupted — entry aborted."
 """The source label users see for text typed at the prompt."""
+
+ENTRY_INTERRUPTED = "Entry interrupted — entry aborted."
+"""The diagnostic of an entry an interrupt ends."""
 
 
 class Place(Protocol):
