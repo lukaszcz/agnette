@@ -8952,6 +8952,21 @@ class TestDictLiterals:
             '"b": 2',
         )
 
+    @pytest.mark.parametrize("repeats", [False, True])
+    def test_keys_reaching_a_long_chain_of_constants_are_compared(self, repeats: bool) -> None:
+        """Each constant names the previous one twice, so unfolding them all takes 2^64 steps."""
+        links = "".join(f"let c{n}: Tree = Node(c{n - 1}, c{n - 1})\n" for n in range(1, 65))
+        second = "Node(right = c63, left = c63)" if repeats else "c63"
+        source = (
+            "enum Tree | Leaf | Node(left: Tree, right: Tree)\n"
+            f"let c0: Tree = Leaf\n{links}"
+            f"let counts: dict[Tree, int] = {{c64: 1, {second}: 2}}\ncounts"
+        )
+        if repeats:
+            reject_at(source, f"{second}: 2")
+        else:
+            resolve_and_check_repl_entry(source)
+
 
 # ---------------------------------------------------------------------------
 # json is never implicitly narrowed, and a container is never implicitly

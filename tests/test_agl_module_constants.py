@@ -6,11 +6,12 @@ import pytest
 
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.syntax.module_constants import (
+    ConstantKeys,
     FoldFailure,
     ModuleConstants,
-    constant_key,
 )
 from agnette.agl.syntax.nodes import Expr, FuncDef, LetDecl, static_items
+from tests._agl_helpers import doubling_texts
 
 
 def _fold(source: str, expression: str, *, scope: str = "") -> str | FoldFailure:
@@ -39,7 +40,7 @@ def _probe_expr(expression: str) -> Expr:
     """Parse *expression* as a module-root constant's initializer, unchecked.
 
     Bypasses typecheck entirely, so a syntactically valid but ill-typed
-    expression (an undeclared callee) parses fine: :func:`constant_key` is a
+    expression (an undeclared callee) parses fine: :class:`ConstantKeys` is a
     pure structural function over an ``Expr``, documented to answer ``None``
     for a shape it cannot compare, independent of whether the expression
     would type-check.
@@ -59,24 +60,28 @@ def test_a_decimal_constant_initialized_by_an_int_folds_as_a_decimal() -> None:
     assert _fold(source, '"%{-zero} %{-other}"') == "-0 -0"
 
 
-class TestConstantKeyNoneCases:
-    """``constant_key`` on shapes no real, already-typechecked program reaches.
+def test_a_long_chain_of_constants_each_naming_the_previous_twice_folds() -> None:
+    """Following every reference separately would take 2^64 steps."""
+    assert _fold(doubling_texts(), '"<%{t64}>"') == "<>"
 
-    Every dict-literal key ``constant_key`` sees in the checker already
+
+class TestConstantKeyNoneCases:
+    """``ConstantKeys`` on shapes no real, already-typechecked program reaches.
+
+    Every dict-literal key ``ConstantKeys`` sees in the checker already
     type-checked, so these structural ``None`` cases -- documented as part of
-    ``constant_key``'s own contract -- are exercised directly against the
+    ``ConstantKeys``'s own contract -- are exercised directly against the
     pure function, with hand-fed callbacks, rather than through a rejected or
     accepted AgL program.
     """
 
     @staticmethod
     def _key(expr: Expr) -> object:
-        return constant_key(
-            expr,
+        return ConstantKeys(
             initializer_for=lambda _node_id: None,
             constructor_ref_for=lambda _ref: None,
             call_binding=lambda _call: None,
-        )
+        ).key(expr)
 
     def test_a_call_with_no_comparable_binding_is_none(self) -> None:
         """Neither a constructor nor a constant builtin: no comparable key."""

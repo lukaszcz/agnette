@@ -45,7 +45,7 @@ other annotation (``json``, an alias, a generic instantiation, ...) may
 render the binding's value differently from its initializer literal's own
 text (coercion, wrapping) — folding through it would silently mis-render.
 
-``constant_key`` builds on the same mechanics: the canonical, hashable
+``ConstantKeys`` builds on the same mechanics: the canonical, hashable
 comparison key for a dict-literal key expression known to be constant, used
 to detect a static duplicate key. Two keys compare equal exactly when AgL
 equality would consider them equal — ``null`` is a singleton key, bool never
@@ -109,9 +109,9 @@ from agnette.agl.value_syntax.lexical import scalar_text
 from agnette.util.text import quoted
 
 __all__ = [
+    "ConstantKeys",
     "FoldFailure",
     "ModuleConstants",
-    "constant_key",
     "fold_hole_text",
     "var_not_constant",
 ]
@@ -299,16 +299,10 @@ def fold_hole_text(
     return scalar_text(folded)
 
 
-def constant_key(
-    expr: Expr,
-    *,
-    initializer_for: Callable[[int], tuple[Expr, TypeExpr | None] | None],
-    constructor_ref_for: Callable[[VarRef], Hashable | None],
-    call_binding: Callable[[CompleteCall], tuple[Hashable, Mapping[str, Expr]] | None],
-) -> Hashable | None:
-    """Canonical comparison key for a constant dict-literal key expression.
+class ConstantKeys:
+    """Canonical comparison keys of constant dict-literal key expressions.
 
-    Two constant keys compare equal under this key exactly when AgL equality
+    Two constant keys compare equal under :meth:`key` exactly when AgL equality
     would consider them equal: ``null`` is a singleton key; a bool never
     equals a number; int and decimal literals compare numerically; text
     compares after folding templates and constant references (through
@@ -319,16 +313,8 @@ def constant_key(
     normalized to field names (positional and named alike, via
     ``call_binding``).
 
-    Returns ``None`` when *expr* has no comparable structural form (an
-    interpolation hole reading something other than a scalar-annotated
-    constant, an ordinary function call, ...), leaving such a key to a
-    runtime ``DuplicateKeyError`` only — this never produces a false
-    positive.
-
-    Must be called only on an expression already known constant
-    (``is_constant_expression``): a module-constant reference it reaches is
-    then guaranteed acyclic, since classifying the whole expression constant
-    already walked — and would have rejected — any cycle.
+    Keys of one instance alone are comparable. It keys each constant once and
+    stands one object for all equal calls, so keys nest no deeper than one call.
 
     ``initializer_for`` resolves a constant ``VarRef``'s ``node_id`` to its
     initializer expression and declared type, or ``None`` when it does not
@@ -341,61 +327,81 @@ def constant_key(
     ``None`` when the callee denotes neither.
     """
 
-    def recur(sub_expr: Expr) -> Hashable | None:
-        return constant_key(
-            sub_expr,
-            initializer_for=initializer_for,
-            constructor_ref_for=constructor_ref_for,
-            call_binding=call_binding,
-        )
+    def __init__(
+        self,
+        *,
+        initializer_for: Callable[[int], tuple[Expr, TypeExpr | None] | None],
+        constructor_ref_for: Callable[[VarRef], Hashable | None],
+        call_binding: Callable[[CompleteCall], tuple[Hashable, Mapping[str, Expr]] | None],
+    ) -> None:
+        self._initializer_for = initializer_for
+        self._constructor_ref_for = constructor_ref_for
+        self._call_binding = call_binding
+        self._of_initializers: dict[int, Hashable | None] = {}
+        self._calls: dict[_CallKey, object] = {}
 
-    if isinstance(expr, NullLit):
-        return _NullKey()
-    if isinstance(expr, VarRef):
-        ctor_id = constructor_ref_for(expr)
-        if ctor_id is not None:
-            return _CallKey(ctor_id, ())
-        resolved = initializer_for(expr.node_id)
-        return None if resolved is None else recur(resolved[0])
-    if isinstance(expr, Call) and isinstance(expr.callee, VarRef) and is_complete_call(expr):
-        binding = call_binding(expr)
-        if binding is None:
+    def key(self, expr: Expr) -> Hashable | None:
+        """Return the key of *expr*, or ``None`` when it has no comparable structural form.
+
+        The latter (an interpolation hole reading something other than a
+        scalar-annotated constant, an ordinary function call, ...) leaves such
+        a key to a runtime ``DuplicateKeyError`` only — this never produces a
+        false positive.
+
+        Must be called only on an expression already known constant
+        (``is_constant_expression``): a module-constant reference it reaches is
+        then guaranteed acyclic, since classifying the whole expression constant
+        already walked — and would have rejected — any cycle.
+        """
+        if isinstance(expr, NullLit):
+            return _NullKey()
+        if isinstance(expr, VarRef):
+            ctor_id = self._constructor_ref_for(expr)
+            if ctor_id is not None:
+                return self._interned(_CallKey(ctor_id, ()))
+            resolved = self._initializer_for(expr.node_id)
+            return None if resolved is None else self._of_initializer(resolved[0])
+        if isinstance(expr, Call) and isinstance(expr.callee, VarRef) and is_complete_call(expr):
+            binding = self._call_binding(expr)
+            return None if binding is None else self._of_call(*binding)
+        folded = _fold_through_initializers(expr, initializer_for=self._initializer_for)
+        if isinstance(folded, FoldFailure):
             return None
-        identity, bound = binding
-        return _call_key(identity, bound, recur)
-    folded = _fold_through_initializers(expr, initializer_for=initializer_for)
-    if isinstance(folded, FoldFailure):
-        return None
-    # ``True == 1``, so a bool needs its own key; text, int, and decimal already
-    # compare and hash by value (an int equals the decimal of the same value).
-    return _BoolKey(folded) if isinstance(folded, bool) else folded
+        # ``True == 1``, so a bool needs its own key; text, int, and decimal already
+        # compare and hash by value (an int equals the decimal of the same value).
+        return _BoolKey(folded) if isinstance(folded, bool) else folded
 
+    def _of_initializer(self, initializer: Expr) -> Hashable | None:
+        """The key of a constant's *initializer*, made once."""
+        if initializer.node_id not in self._of_initializers:
+            self._of_initializers[initializer.node_id] = self.key(initializer)
+        return self._of_initializers[initializer.node_id]
 
-def _call_key(
-    identity: Hashable,
-    bound: Mapping[str, Expr],
-    recur: Callable[[Expr], Hashable | None],
-) -> Hashable | None:
-    """A call's key: its identity plus each bound field's key, sorted by name."""
-    values: dict[str, Hashable] = {}
-    for name, arg in bound.items():
-        sig = recur(arg)
-        if sig is None:
-            return None
-        values[name] = sig
-    return _CallKey(identity, tuple(sorted(values.items(), key=_field_name)))
+    def _of_call(self, identity: Hashable, bound: Mapping[str, Expr]) -> Hashable | None:
+        """A call's key: its identity plus each bound field's key, sorted by name."""
+        values: dict[str, Hashable] = {}
+        for name, arg in bound.items():
+            key = self.key(arg)
+            if key is None:
+                return None
+            values[name] = key
+        return self._interned(_CallKey(identity, tuple(sorted(values.items(), key=_field_name))))
+
+    def _interned(self, call: _CallKey) -> object:
+        """The object standing for every call equal to *call*."""
+        return self._calls.setdefault(call, object())
 
 
 class ModuleConstants:
     """One module's static bindings, folded on demand; a ``var`` never folds.
 
-    Built once per module AST and queried per constant position. Folding is
-    memo-free: a constant position is rare and each fold is shallow, so a
-    binding referenced twice is simply folded twice.
+    Built once per module AST and queried per constant position. A binding
+    that folds is folded once, however often it is referenced.
     """
 
     def __init__(self, program: Program) -> None:
         self._bindings: dict[_BindingKey, LetDecl | VarDecl | BuiltinVarDecl] = {}
+        self._folded: dict[_BindingKey, Scalar] = {}
         self._item_scopes: dict[int, tuple[str, ...]] = {}
         for item in static_items(program.body.items):
             if not isinstance(item, _SCOPED_ITEMS):
@@ -462,8 +468,14 @@ class ModuleConstants:
             annotation = binding.type_ann
             if (failure := _annotation_failure(expr, annotation)) is not None:
                 return failure
-            folded = fold_scalar(binding.value, resolve_ref=self._resolver(key[0], (*pending, key)))
-            return folded if isinstance(folded, FoldFailure) else _as_annotated(folded, annotation)
+            if key not in self._folded:
+                folded = fold_scalar(
+                    binding.value, resolve_ref=self._resolver(key[0], (*pending, key))
+                )
+                if isinstance(folded, FoldFailure):
+                    return folded
+                self._folded[key] = _as_annotated(folded, annotation)
+            return self._folded[key]
 
         return resolve
 

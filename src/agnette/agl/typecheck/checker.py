@@ -198,7 +198,7 @@ from agnette.agl.semantics.types import (
     transform_type,
     with_aliases,
 )
-from agnette.agl.syntax.module_constants import constant_key, var_not_constant
+from agnette.agl.syntax.module_constants import ConstantKeys, var_not_constant
 from agnette.agl.syntax.nodes import (
     ArrayLit,
     AsPattern,
@@ -1350,7 +1350,7 @@ def is_constant_builtin_call(resolved: ModuleResolution, node_id: int) -> bool:
 
 #: A constant builtin's own declared field names, in call order — from
 #: ``resource(path: path)``/``resource-dir()`` (``packages/stdlib/src/package.agl``)
-#: — for ``constant_key``'s call-binding key.
+#: — for ``ConstantKeys``'s call-binding key.
 def require_static_root_constant(
     expr: Expr, resolved: ModuleResolution, *, constants: ModuleConstantBindings
 ) -> None:
@@ -7837,7 +7837,7 @@ class _Checker:
         return ArrayType(elem=unified)
 
     def _constructor_ref_for_key(self, ref: VarRef) -> Hashable | None:
-        """Constructor identity for a bare constructor reference, for ``constant_key``.
+        """Constructor identity for a bare constructor reference, for ``ConstantKeys``.
 
         ``None`` when *ref* does not denote a constructor. The identity is the
         normalized ``ConstructorRef`` itself, already canonical across
@@ -7850,7 +7850,7 @@ class _Checker:
 
         Direct when *ref* itself names a constructor; otherwise chases a
         chain of constant ``let`` aliases (``let make = Point``) through the
-        same fixed-bindings resolver ``constant_key`` uses elsewhere, so an
+        same fixed-bindings resolver ``ConstantKeys`` uses elsewhere, so an
         alias to a constructor is itself provably a constructor for static
         duplicate detection.
         """
@@ -7866,7 +7866,7 @@ class _Checker:
     def _call_binding_for_key(
         self, call: CompleteCall
     ) -> tuple[Hashable, Mapping[str, Expr]] | None:
-        """Identity and field bindings for a constant call, for ``constant_key``.
+        """Identity and field bindings for a constant call, for ``ConstantKeys``.
 
         A constructor call — direct or through a chain of constant aliases —
         binds with the same ``bind_constructor_args`` the call itself was
@@ -7876,7 +7876,7 @@ class _Checker:
         position — neither admits a named argument (see ``resource_path``). ``None``
         when *call*'s callee denotes neither.
         """
-        # ``constant_key`` binds only calls whose callee is a ``VarRef``.
+        # ``ConstantKeys`` binds only calls whose callee is a ``VarRef``.
         callee = cast(VarRef, call.callee)
         ctor = self._resolve_constructor_alias(callee)
         if ctor is not None:
@@ -7906,7 +7906,7 @@ class _Checker:
 
         Only pairs of entries whose keys are constant expressions
         (``self._is_constant_expr``) and whose constant value has a comparable
-        canonical key (``constant_key``) are checked here; every other key (a
+        canonical key (``ConstantKeys``) are checked here; every other key (a
         ``var``, an ``@param`` binding, an interpolated hole reading something
         uncomparable, ...) may only collide at runtime, where
         ``IrMakeDict``/``IrMakeJsonObject`` raise ``DuplicateKeyError``. The
@@ -7921,16 +7921,16 @@ class _Checker:
         ):
             self._once_holes_are_known(lambda ctx: ctx._check_dict_literal_duplicate_keys(entries))
             return
+        keys = ConstantKeys(
+            initializer_for=self._constant_bindings.initializer_for,
+            constructor_ref_for=self._constructor_ref_for_key,
+            call_binding=self._call_binding_for_key,
+        )
         seen: dict[Hashable, SourceSpan] = {}
         for entry in entries:
             if not self._is_constant_expr(entry.key):
                 continue
-            signature = constant_key(
-                entry.key,
-                initializer_for=self._constant_bindings.initializer_for,
-                constructor_ref_for=self._constructor_ref_for_key,
-                call_binding=self._call_binding_for_key,
-            )
+            signature = keys.key(entry.key)
             if signature is None:
                 continue
             if signature in seen:
