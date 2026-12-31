@@ -4174,8 +4174,14 @@ class TestFuncDef:
             ("Box(value = 1, note = f())", "let other: Box[text] = made"),
             ('Box(value = f(), note = "n")', "let other: text = made.count"),
             ("first(1, f())", "let other: text = made"),
+            ("1", "let other: int = f()[0]"),
         ],
-        ids=["other-field", "field-of-a-fixed-type", "other-argument"],
+        ids=[
+            "other-field",
+            "field-of-a-fixed-type",
+            "other-argument",
+            "character-of-the-text",
+        ],
     )
     def test_a_mismatch_names_no_function_its_type_does_not_depend_on(
         self, binding: str, use: str
