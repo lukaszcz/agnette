@@ -145,6 +145,30 @@ def test_a_repeated_program_run_does_not_load_the_agl_front_end(
     assert results[0].stdout == results[1].stdout
 
 
+@pytest.mark.parametrize("arguments", [[], ["--name", "me"]])
+def test_the_first_run_of_an_installed_command_does_not_load_the_agl_front_end(
+    tmp_path: Path, env: dict[str, str], arguments: list[str]
+) -> None:
+    write_tree(tmp_path / "my-lib", _PACKAGE)
+    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
+
+    results = [
+        subprocess.run(
+            [sys.executable, "-c", _RUN.format(deferred=deferred), *command],
+            cwd=tmp_path,
+            env=run_env,
+            capture_output=True,
+            text=True,
+        )
+        for deferred, command in (
+            ((), ["pkg", "install", "my-lib"]),
+            (_FRONT_END, ["greet", *arguments]),
+        )
+    ]
+
+    assert [result.returncode for result in results] == [0, 0], results[-1].stderr
+
+
 def test_help_does_not_load_the_agl_front_end(tmp_path: Path, env: dict[str, str]) -> None:
     script = _RUN.format(deferred=("agnette.agl.syntax", "agnette.agl.diagnostics"))
     argv = [sys.executable, "-c", script, "--help"]

@@ -16,6 +16,7 @@ A source directory ships as its *distribution*: a normalized manifest plus the f
 - **One target store.** Every operation changes one store. A project operation sees the global selection beneath it; a global operation never sees project stores.
 - **Checked before activation.** The package must compile, and command conflicts and Python requirements are settled before a selection is published.
 - **Verified at installation.** Each tree carries hashes of its files. Reading or running a package does not verify them again, except for `std`.
+- **Prepared commands.** After activation, the `pkg` commands fill the caches that make a command's first use fast ([cli.md](cli.md)); these are disposable and no part of the installation.
 - **Development installs.** An editable installation also resolves the package's own test dependencies.
 
 ## The Managed `std` Package

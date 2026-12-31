@@ -7,7 +7,7 @@ import dataclasses
 import marshal
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, cast
 
 import pytest
 
@@ -114,6 +114,27 @@ def test_an_unusable_cache_file_is_replaced(
     path = _cache_file(tmp_path)
     path.parent.mkdir()
     path.write_bytes(content)
+    cache = CodeCache(path)
+    point = _define_point(cache, monkeypatch)
+    cache.save()
+
+    assert point(1, 2) == point(1, 2)
+    _refuse_compiling(monkeypatch)
+    _define_point(CodeCache(path), monkeypatch)
+
+
+@pytest.mark.parametrize("code", [b"", b"damaged", marshal.dumps("text")])
+def test_a_class_whose_kept_code_is_damaged_is_compiled_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: bytes
+) -> None:
+    path = _cache_file(tmp_path)
+    first = CodeCache(path)
+    _define_point(first, monkeypatch)
+    first.save()
+    kept = cast("dict[str, bytes]", marshal.loads(path.read_bytes()))
+    damaged: dict[str, bytes] = {source: code for source in kept}
+    path.write_bytes(marshal.dumps(damaged))
+
     cache = CodeCache(path)
     point = _define_point(cache, monkeypatch)
     cache.save()

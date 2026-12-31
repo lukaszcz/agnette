@@ -19,7 +19,7 @@ Scope resolves what imports, `use`, `hiding`, and re-exports contribute ([fronte
 
 ## Compilation Caches
 
-Imported modules are compiled on demand and reused in memory and across processes. A successfully compiled entry file is kept whole, linked with everything it loads, so repeating a run loads no compiler pass. Other entries (inline, REPL, tests) are compiled afresh, with only their parse cached.
+Imported modules are compiled on demand and reused in memory and across processes. A successfully compiled entry file is kept whole, linked with everything it loads, so repeating a run loads no compiler pass; installing a package does this ahead of the first run of each registered command ([cli.md](../cli.md)). Other entries (inline, REPL, tests) are compiled afresh, with only their parse cached.
 
 - **Scope.** The output of every static stage and of lowering is retained per module. Linking, companion imports, configuration values, initializer evaluation, and runtime state belong to one invocation and are never cached.
 - **Validity.** An artifact is valid for the exact sources of its module's dependencies, the sources of program-wide built-in types, and the compiler version. A kept entry file is valid while its modules' sources, the resolution of its imports, package ownership and dependencies, companions, and resources are what its compilation saw. Any unusable entry falls back to ordinary compilation.

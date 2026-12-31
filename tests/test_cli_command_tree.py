@@ -36,6 +36,10 @@ def test_a_command_keeps_itself_and_exec_whose_options_registered_commands_share
     assert _names(["exec", "-c", 'print "x"']) == {"exec"}
 
 
+def test_a_word_that_names_no_built_in_keeps_only_the_options_a_registered_command_shares() -> None:
+    assert _names(["my-tool", "run"]) == {"exec"}
+
+
 def test_a_group_keeps_only_the_subcommand_named_after_it() -> None:
     assert _names(["--help", "pkg", "install", "--force", "my-lib"]) == {"pkg", "exec"}
     assert _names(["pkg", "install", "my-lib"], "pkg") == {"install"}
@@ -44,13 +48,12 @@ def test_a_group_keeps_only_the_subcommand_named_after_it() -> None:
 @pytest.mark.parametrize(
     ("args", "group"),
     (
-        (["my-tool", "run"], ()),
         (["pkg", "my-typo"], ("pkg",)),
         (["pkg"], ("pkg",)),
         ([], ()),
     ),
 )
-def test_a_level_whose_word_names_no_built_in_keeps_every_command(
+def test_a_level_without_a_word_or_with_an_unknown_one_in_a_group_keeps_every_command(
     args: list[str], group: tuple[str, ...]
 ) -> None:
     assert _names(args, *group) == _all_names(*group)

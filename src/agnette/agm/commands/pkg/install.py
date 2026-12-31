@@ -8,6 +8,7 @@ from agnette.agm.cli_support.args import PkgInstallArgs
 from agnette.agm.cli_support.pkg_store import (
     fail,
     pkg_target,
+    prepare_commands,
     warn_if_project_selection_broken,
 )
 from agnette.config.context import current_config_context
@@ -62,3 +63,4 @@ def run(args: PkgInstallArgs) -> None:
             "shadow requested; no active package commands were displaced",
             "shadow requested; no active package commands would be displaced",
         )
+    prepare_commands()

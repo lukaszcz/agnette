@@ -51,12 +51,13 @@ def keep_registry_page(page: str, artifacts: ProgramDiscoveryArtifacts | None = 
         help_cache.keep(page, _sources(current_config_context(), artifacts))
 
 
-def keep_command_help(commands: Iterable[str]) -> None:
-    """Render and keep the help pages of the registered *commands* and of the groups they are in.
+def prepare_registered_commands() -> None:
+    """Compile the programs of the registered commands and keep their help, ahead of any use.
 
-    The pages are those that ``-h``, ``--help`` and ``agm help`` print at the current help width,
-    in the current directory and in any directory outside a project and a git repository. A
-    command whose program cannot be described there is left out. Prints nothing.
+    Kept are the compiled programs, and the pages that ``-h``, ``--help`` and ``agm help`` print
+    for each command and command group at the current help width, both in the current directory
+    and in any directory outside a project and a git repository. A command whose program cannot
+    be described there is left out, to report its errors when it is used. Prints nothing.
     """
     from typer.main import get_command
 
@@ -65,8 +66,6 @@ def keep_command_help(commands: Iterable[str]) -> None:
     from agnette.agm.cli_support.command_tree import for_command_line
 
     run_options = run_options_of(cast(click.Group, get_command(for_command_line(app, ["exec"]))))
-    words = [tuple(command.split()) for command in commands]
-    paths = sorted({path[:end] for path in words for end in range(1, len(path) + 1)})
     here = current_config_context()
     outside = current_config_context(cwd=Path(here.cwd.anchor))
     home = str(agm_home_dir(home=here.home))
@@ -78,7 +77,8 @@ def keep_command_help(commands: Iterable[str]) -> None:
             registered = load_command_index(
                 home=context.home, proj_dir=context.proj_dir, cwd=context.cwd
             ).commands
-            for path in paths:
+            words = [tuple(command.split()) for command in registered]
+            for path in sorted({path[:end] for path in words for end in range(1, len(path) + 1)}):
                 started_ns = time.time_ns()
                 found = command_page(path, registered, run_options, context=context)
                 if found is None or not found.complete:

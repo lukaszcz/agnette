@@ -23,9 +23,9 @@ def for_command_line(app: typer.Typer, args: Sequence[str]) -> typer.Typer:
     """Return a copy of *app* keeping, per level, only the command *args* names there.
 
     Group callbacks take flags only, so the first word of *args* after a group is the
-    command it invokes. A level whose word names no built-in -- none given, a registered
-    package command, a typo -- keeps all its commands: resolving it, suggesting a
-    correction, or listing the level needs them.
+    command it invokes. A level without a word keeps all its commands, to list them, and so
+    does a group with an unknown word, to suggest a correction. At the root, such a word is a
+    registered package command or a typo, neither of which needs the other built-ins.
     """
     # Shell completion passes its words in the environment, so it gets the whole app.
     words = [arg for arg in args if not arg.startswith("-")]
@@ -37,7 +37,11 @@ def _trimmed(app: typer.Typer, words: list[str], *, keep: frozenset[str]) -> typ
         return app
     name, rest = words[0], words[1:]
     groups = [info for info in app.registered_groups if info.name == name]
-    if not groups and all(_command_name(info) != name for info in app.registered_commands):
+    if (
+        not keep
+        and not groups
+        and all(_command_name(info) != name for info in app.registered_commands)
+    ):
         return app
     trimmed = copy.copy(app)
     trimmed.registered_commands = [

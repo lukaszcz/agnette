@@ -126,3 +126,15 @@ def warn_if_project_selection_broken(context: ConfigContext, *, project: bool) -
             f"{error_detail(exc)}",
             file=sys.stderr,
         )
+
+
+def prepare_commands() -> None:
+    """Prepare every registered command for its first use, unless this is a dry run.
+
+    See :func:`~agnette.agm.cli_support.help_pages.prepare_registered_commands`.
+    """
+
+    if not dry_run.enabled():
+        from agnette.agm.cli_support.help_pages import prepare_registered_commands
+
+        prepare_registered_commands()

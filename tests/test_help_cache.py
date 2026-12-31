@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 
 import agnette.agm.cli
-from agnette.agm.cli_support.help_pages import keep_command_help
 from agnette.agm.main import main
 from agnette.config.context import invalidate_context_cache
 from agnette.packages.install import install_directory_with_plan
@@ -467,9 +466,10 @@ def test_links_in_a_package_are_part_of_it(agm: Agm, source: Path, tmp_path: Pat
 
 
 @pytest.mark.parametrize("repository", ["none", "plain", "uncertain"])
-def test_kept_command_help_answers_the_first_request(
-    agm: Agm, source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repository: str
+def test_an_installation_keeps_the_help_of_every_command(
+    agm: Agm, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repository: str
 ) -> None:
+    root = _write_tools(tmp_path / "source")
     directory = tmp_path / "here"
     directory.mkdir()
     if repository != "none":
@@ -478,22 +478,53 @@ def test_kept_command_help_answers_the_first_request(
         _git(directory, "config", "include.path", str(tmp_path / "more"))
     monkeypatch.chdir(directory)
 
-    keep_command_help(["tools greet", "tools missing"])
+    for name in ("my-lib", "tools"):
+        assert agm("pkg", "install", str(root / name))[0] == 0
 
     kept_in = [tmp_path / "work", *([directory] if repository != "uncertain" else [])]
     for place in kept_in:
         monkeypatch.chdir(place)
         pages = {argv: agm.kept(*argv) for argv in _REGISTERED[:6]}
         assert None not in pages.values()
-        assert agm.kept("tools", "missing", "-h") is None
         assert {argv: agm(*argv) for argv in pages} == pages
     assert {argv: agm.fresh(*argv) for argv in pages} == pages
 
 
-def test_help_of_a_command_that_cannot_be_described_is_not_kept(agm: Agm, source: Path) -> None:
-    write_file(source / "my-lib/src/words.agl", "def (\n")
+def test_switching_versions_keeps_the_help_of_the_selected_one(agm: Agm, tmp_path: Path) -> None:
+    for version, doc in (("1.0.0", "Old."), ("2.0.0", "New.")):
+        root = _write_tools(tmp_path / version, doc=doc, version=version)
+        _install(root, agm.home)
 
-    keep_command_help(["tools greet"])
+    assert agm("pkg", "switch", "tools@1.0.0")[0] == 0
+
+    page = agm.kept("tools", "greet", "-h")
+    assert page is not None
+    assert "Old." in page[1]
+
+
+def test_a_dry_run_of_an_installation_keeps_nothing(agm: Agm, tmp_path: Path) -> None:
+    root = _write_tools(tmp_path / "source")
+    _install(root, agm.home)
+
+    assert agm("pkg", "install", "--reinstall", "--dry-run", str(root / "tools"))[0] == 0
+
+    assert agm.kept("tools", "greet", "-h") is None
+
+
+def test_an_installation_keeps_no_help_of_a_command_that_cannot_be_described(
+    agm: Agm, source: Path, tmp_path: Path
+) -> None:
+    write_file(source / "my-lib/src/words.agl", "def word() -> text = 3\n")
+    write_tree(
+        tmp_path / "other",
+        {
+            "package.toml": _MANIFEST.format(name="other", version="1.0.0"),
+            "src/main.agl": '@command("other")\nprogram def main() -> unit = ()\n',
+        },
+    )
+
+    assert agm("pkg", "install", str(tmp_path / "other")) == (0, "installed other 1.0.0\n", "")
 
     assert agm.kept("tools", "greet", "-h") is None
     assert agm.kept("tools") is not None
+    assert agm.kept("other", "-h") is not None

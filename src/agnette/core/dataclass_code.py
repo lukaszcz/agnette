@@ -40,16 +40,18 @@ class CodeCache:
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        # Decoded only for the classes a run defines: the file holds many more.
         self._codes = _load(path)
         self._used: set[str] = set()
         self._added = False
 
     def exec(self, source: str, globals: dict[str, object], locals: dict[str, object], /) -> None:
         """``exec`` *source*, compiling it only if no earlier process did."""
-        code = self._codes.get(source)
+        code = _decode(self._codes.get(source))
         if code is None:
             # No inherited ``__future__`` flags: ``exec`` would compile with none.
-            code = self._codes[source] = compile(source, "<string>", "exec", dont_inherit=True)
+            code = compile(source, "<string>", "exec", dont_inherit=True)
+            self._codes[source] = marshal.dumps(code)
             self._added = True
         self._used.add(source)
         builtins.exec(code, globals, locals)
@@ -71,8 +73,19 @@ class CodeCache:
                 temporary.unlink(missing_ok=True)
 
 
-def _load(path: Path) -> dict[str, CodeType]:
-    """The entries saved at *path*; none when it is missing or unreadable."""
+def _decode(data: bytes | None) -> CodeType | None:
+    """The code marshalled as *data*; ``None`` if there is none or it is damaged."""
+    if data is None:
+        return None
+    try:
+        code: object = marshal.loads(data)
+    except (EOFError, ValueError, TypeError):
+        return None
+    return code if isinstance(code, CodeType) else None
+
+
+def _load(path: Path) -> dict[str, bytes]:
+    """The marshalled code by source saved at *path*; none when it is missing or unreadable."""
     try:
         loaded: object = marshal.loads(path.read_bytes())
     except (OSError, EOFError, ValueError, TypeError):
@@ -82,7 +95,7 @@ def _load(path: Path) -> dict[str, CodeType]:
     return {
         source: code
         for source, code in loaded.items()
-        if isinstance(source, str) and isinstance(code, CodeType)
+        if isinstance(source, str) and isinstance(code, bytes)
     }
 
 

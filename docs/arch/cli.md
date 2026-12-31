@@ -24,7 +24,7 @@ When no built-in command matches, a lazy fallback resolves the longest registere
 
 Built-in help texts live in `parser.py`; a program's help comes from its `@doc` and parameter documentation. Completion discovers dynamic values from git, the project layout, the package index, and AgL source, including a type's own `Complete` instance ([agl/hosting.md](agl/hosting.md)). Completion is advisory: any failure yields no suggestions. `shell_completion.py` alone knows each shell's reply protocol and quoting.
 
-Printed help is kept in the disposable cache with everything it derives from, and a repeated request is answered from there before the CLI is imported. Only the code that prints a page decides that it is kept, so new help output must state its sources; incomplete help never is. A page outside any project serves every such directory.
+Printed help is kept in the disposable cache with everything it derives from, and a repeated request is answered from there before the CLI is imported. Only the code that prints a page decides that it is kept, so new help output must state its sources; incomplete help never is. A page outside any project serves every such directory. `agm pkg install` and `agm pkg switch` prepare every registered command: they compile its program and keep its help ahead of the first use.
 
 ## Code Entry Points
 

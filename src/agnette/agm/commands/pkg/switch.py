@@ -6,6 +6,7 @@ from agnette.agm.cli_support.args import PkgSwitchArgs
 from agnette.agm.cli_support.pkg_store import (
     fail,
     pkg_target,
+    prepare_commands,
     warn_if_project_selection_broken,
 )
 from agnette.config.context import current_config_context
@@ -29,3 +30,4 @@ def run(args: PkgSwitchArgs) -> None:
         fail(exc)
     warn_if_project_selection_broken(context, project=args.project)
     dry_run.print_result(f"activated {name} {version}")
+    prepare_commands()

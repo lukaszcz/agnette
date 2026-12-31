@@ -658,6 +658,9 @@ An install proceeds in this order:
 4. **Install Python requirements** (below).
 5. **Activate.** Activation is published atomically only after the resulting selection
    validates; a failed install leaves nothing active.
+6. **Prepare the registered commands** of all active packages: their compiled programs and help
+   pages are cached, so that already their first use is fast. After a change to AgM, a package, or
+   its dependencies, whatever is out of date is rebuilt on its next use.
 
 **Same name and version.** If a package with the same name and version already exists with
 different contents, install reports that identity and suggests `--reinstall`. That flag
@@ -693,7 +696,8 @@ editable.
 agm pkg switch [--project] [--dry-run] NAME@VERSION
 ```
 
-Selects an exact stored version as active (in the project store with `--project`).
+Selects an exact stored version as active (in the project store with `--project`), and prepares the
+registered commands as [`install`](#agm-pkg-install) does.
 
 | Option | Meaning |
 |---|---|

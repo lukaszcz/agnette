@@ -6,17 +6,15 @@ from typing import TYPE_CHECKING, cast
 
 from agnette.agl import entry_cache
 from agnette.agl.warning_policy import WarningPolicy
-from agnette.core import fs
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from agnette.agl.compiled_entry import CompiledEntry
-    from agnette.agl.diagnostics import Diagnostic
     from agnette.agl.modules.roots import RootSet
     from agnette.agl.scope.program import ResolvedProgram
 
-__all__ = ["compile_entry", "compile_entry_file"]
+__all__ = ["compile_entry"]
 
 
 def compile_entry(
@@ -59,26 +57,3 @@ def compile_entry(
     if key is not None and entry.linked is not None:
         entry_cache.store(key, entry, cast("ResolvedProgram", prepared.resolved).graph)
     return entry
-
-
-def compile_entry_file(
-    path: "Path",
-    roots: "RootSet",
-    *,
-    default_stdlib: bool = True,
-    warning_policy: WarningPolicy | None = None,
-) -> "tuple[Diagnostic, ...]":
-    """Compile the entry file *path* under *roots* ahead of its first run.
-
-    Returns the errors that prevent running it, and none if it compiled and is kept for
-    :func:`compile_entry`. Raises ``OSError`` or ``UnicodeDecodeError`` if *path* cannot be
-    read.
-    """
-    entry = compile_entry(
-        fs.read_text(path),
-        entry_path=path,
-        roots=roots,
-        default_stdlib=default_stdlib,
-        warning_policy=warning_policy,
-    )
-    return (*entry.diagnostics, *entry.lowering_failure)

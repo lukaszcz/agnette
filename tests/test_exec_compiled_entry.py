@@ -9,8 +9,8 @@ import pytest
 from click.testing import CliRunner, Result
 from typer.main import get_command
 
-from agnette.agl.entry_compilation import compile_entry_file
-from agnette.agl.modules.roots import RootSet, assemble_roots
+from agnette.agl.entry_compilation import compile_entry
+from agnette.agl.modules.roots import assemble_roots
 from agnette.agm import cli
 from agnette.stdlib_locator import shipped_stdlib_root
 from tests._package_helpers import package_info, write_tree
@@ -165,7 +165,8 @@ def test_a_dependency_dropped_from_the_manifest_is_reported(
             cwd=root,
             package_roots=(package_info(root / "app"), package_info(root / "tools")),
         )
-        return len(compile_entry_file(entry, roots))
+        source = entry.read_text(encoding="utf-8")
+        return len(compile_entry(source, entry_path=entry, roots=roots).diagnostics)
 
     assert errors() == 0
     assert errors() == 0
@@ -197,16 +198,3 @@ def test_a_program_without_the_standard_library_runs_repeatedly(
 
     for _ in range(2):
         assert _output("--no-stdlib", "main.agl") == ""
-
-
-def test_an_entry_compiled_ahead_of_its_first_run(
-    tree: Callable[[dict[str, str]], Path],
-) -> None:
-    root = tree({"good.agl": _GREETER["main.agl"], "bad.agl": 'let x: int = "text"\n', **_GREETER})
-    roots = RootSet(
-        roots=frozenset({root.resolve()}), stdlib_roots=frozenset({shipped_stdlib_root().resolve()})
-    )
-
-    assert compile_entry_file(root / "good.agl", roots) == ()
-    assert compile_entry_file(root / "bad.agl", roots) != ()
-    assert _output("good.agl") == "hello\n"
