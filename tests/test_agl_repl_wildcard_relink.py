@@ -7,7 +7,7 @@ import pytest
 from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import IntValue, TextValue
 from agnette.agl.warnings import TAB_INDENTATION
-from tests._agl_helpers import eval_ok
+from tests._agl_helpers import eval_ok, repl_session
 
 
 def test_unrelated_builtin_import_preserves_library_state(tmp_path: Path) -> None:
@@ -205,3 +205,16 @@ def test_rechecked_library_warnings_are_governed(tmp_path: Path) -> None:
         assert not session.eval_entry("lib::run").ok
     finally:
         session.close()
+
+
+def test_an_import_replaces_its_module_alone_in_an_earlier_wildcard(tmp_path: Path) -> None:
+    (tmp_path / "deps" / "outer").mkdir(parents=True)
+    (tmp_path / "deps" / "outer.agl").write_text("def f() -> int = 1\n")
+    (tmp_path / "deps" / "outer" / "inner.agl").write_text("def g() -> int = 2\n")
+    session = repl_session(cwd=tmp_path)
+
+    assert eval_ok(session, "import deps/*\nouter::f() + inner::g()").value == IntValue(3)
+    eval_ok(session, "import deps/outer/inner as renamed")
+
+    assert eval_ok(session, "outer::f() + renamed::g()").value == IntValue(3)
+    assert not session.eval_entry("inner::g()").ok
