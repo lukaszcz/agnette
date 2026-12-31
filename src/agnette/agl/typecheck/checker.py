@@ -6942,7 +6942,7 @@ class _Checker:
         if type_args is not None:
             explicit = (
                 {own_type_params[0]: explicit_target}
-                if explicit_target is not None and len(own_type_params) == 1
+                if explicit_target is not None
                 else self._resolve_explicit_type_args(
                     owner_name=method.name,
                     type_params=own_type_params,
