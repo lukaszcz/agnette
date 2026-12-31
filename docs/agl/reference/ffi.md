@@ -77,10 +77,11 @@ may resolve to the same companion name.
   begins. In a REPL session a companion is imported once until `:reset`, unless its
   file changes or its module is linked again with new declarations; functions of the
   earlier module keep the companion they had.
-- Missing companions, missing callables, import failures, and unsatisfied
-  [`[python]` requirements](packages.md#resources-and-companions) of the owning
-  package (for a [test module](packages.md#test-modules)'s companion, its
-  `[test.python]` ones too) are load-time diagnostics.
+- A missing companion is a static error. Missing callables, import failures, and
+  unsatisfied [`[python]` requirements](packages.md#resources-and-companions) of
+  the owning package (for a [test module](packages.md#test-modules)'s companion,
+  its `[test.python]` ones too) are errors of a run, reported before evaluation
+  begins; a check that runs nothing does not report them.
 
 ### The `agl` module
 
@@ -216,11 +217,12 @@ A record's fields come in this order:
 | `file`, `line`, `col` | the attributed source location (`null` when the call has none) |
 | `pid` | the id of the process that wrote the record |
 | `origin` | the extern's own declaring module; it never changes with the caller |
-| `site` | the module owning the attributed location |
+| `site` | the module owning the attributed location; absent when the call has none |
 | every payload field | at the top level, after `site` |
 
 A payload key of `kind`, `ts`, `file`, `line`, `col`, `pid`, `origin`, or
-`site` collides with this envelope and raises `ValueError`.
+`site` collides with this envelope and raises `ValueError` when the record would
+be written.
 
 A payload value with no JSON representation, including a reference cycle, is
 replaced by a marker rather than failing the call. A mapping nested in the
@@ -534,7 +536,8 @@ Arrays and dicts are lazy, mutable views over the original AgL container.
 - **Identity.** Two views over the same AgL container compare equal and hash
   alike, but they need not be the same Python object.
 - **Not built-in containers.** Views are not built-in `list` or `dict`. Use
-  `list(view)` or `dict(view)` for a detached Python snapshot.
+  `list(view)` or `dict(view)` for a detached Python snapshot. A slice of an
+  array view is such a `list` too, so wrap it with `agl.array` to return it.
 - **Writes.** A view encodes and decodes elements lazily, so a companion may
   write any supported boundary value. An unsupported write raises `TypeError`.
 
@@ -891,6 +894,4 @@ everything else as the [value mapping](#value-mapping) prescribes.
 ## Trust boundary
 
 A companion runs unsandboxed and in-process with the privileges of the host
-process. Load only companions you trust as much as the AgL program. A host can
-disable the Python FFI entirely; then any program declaring an extern is
-rejected before execution.
+process. Load only companions you trust as much as the AgL program.

@@ -139,6 +139,7 @@ agm close feat/anchors
 | `agm devel plan`, `agm devel design` | Write a plan, or a researched design document, in an interactive chat |
 | `agm devel deliver PLAN` | Split a plan into tasks; implement, verify, and clean up each |
 | `agm devel implement-plan` | Divide a plan into tasks and implement them in a single agent session |
+| `agm devel make-tasks PLAN`, `agm devel implement-tasks` | The two steps of `implement-plan`, one at a time |
 | `agm devel review SCOPE` | Report issues by severity |
 | `agm devel revise FILE` | Fix the valid issues of a saved review |
 | `agm devel refine SCOPE` | Review and fix in a loop |

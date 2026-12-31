@@ -216,6 +216,11 @@ Session::open(agent: Agent, transport: Option[SessionTransport] = None, name: te
   process). When omitted or `None`, `AgentPi` uses `Rpc` and every other agent
   `Cli`; an explicit-agent `ask` uses the same default. `Rpc` is supported only
   for `AgentPi`; selecting it for another agent raises `SessionError` at open.
+- **`AgentCommand`** can hold a conversation only through a `%{SESSION_ID}`
+  placeholder in its command ([Session
+  runners](../../commands/agl.md#session-runners)). Opening a session, the
+  default session included, on a command without one raises `SessionError`; an
+  explicit-agent `ask` needs none.
 - **`name`** is a display name for the conversation. Support for a non-empty
   `name` depends on the backend.
 - **`sandbox`** and **`env`** select the session's sandboxing mode and process
@@ -439,7 +444,7 @@ The call's sandboxing mode, an `AgentSandbox` value
   runtime, which applies the resource limits the record names; `AgentClaude`
   and `AgentCodex` run in their all-permissions mode inside it.
 - `Native` — the agent process runs unwrapped; `AgentClaude` and `AgentCodex`
-  run in their own don't-ask/auto-approve mode.
+  run in their own auto-approve mode.
 - `Disabled` — the agent process runs unwrapped with no permission setting.
 
 `AgentPi` and `AgentCommand` never receive a permission setting, so for them
@@ -541,9 +546,9 @@ type:
 | `dict[K, V]`, `K` `text` or a text alias | `{"type": "object", "additionalProperties": <V>}` |
 | `dict[K, V]`, `K` an `int`, `decimal`, `bool`, or plain enum | as above plus `"propertyNames"`: a number-text `pattern`, `{"enum": ["true", "false"]}`, or `{"enum": [<tags>]}` |
 | `dict[K, V]`, any other `Hashable` `K` | `{"type": "array", "items": <a closed object with required "key" and "value">}` |
-| record | object schema: `additionalProperties: false`, `required` lists every field without a declared default, per-field `properties` keyed by effective JSON name |
+| record | object schema: `additionalProperties: false`, `required` lists every field without a declared default, per-field `properties` keyed by effective JSON name, each with the field's `@doc` as `description` when present |
 | plain enum | `{"enum": [<tag>, …]}` listing the members' effective JSON tags; when any constructor carries `@doc`, instead `oneOf` of per-member `{"const": <tag>}` schemas, each with its constructor's `@doc` as `description` when present |
-| any other enum | `oneOf` of per-member-record schemas, each with the constructor's `@doc` as `description` when present, a `"$case"` `const` holding the member's effective JSON tag, record fields keyed by effective JSON name with the same `required` treatment as a record, and `additionalProperties: false` |
+| any other enum | `oneOf` of per-member-record schemas, each with the constructor's `@doc` as `description` when present, a `"$case"` `const` holding the member's effective JSON tag, record fields with the same `properties` and `required` treatment as a record, and `additionalProperties: false` |
 
 A dict key in a target must be `Hashable` and itself decodable (never a type
 variable or an exception). The schema of a record or enum that is recursive,
@@ -645,9 +650,12 @@ contains response-derived paths, keys, or values.
   which. Its message includes the error the agent reported, or else the
   captured stderr tail, when available.
 - **`SessionError`** — a session lifecycle or capability failure: a session
-  that cannot be opened (including sandbox preparation at open), use of a
-  closed session, an unsupported operation or transport, or a failed `chat`
-  hand-over, `compact`, `fork`, `reset`, `set-name`, or `stats`.
+  that cannot be opened, use of a closed session, an unsupported operation or
+  transport, or a failed `chat` hand-over, `compact`, `fork`, `reset`,
+  `set-name`, or `stats`. An agent on the `Rpc` transport starts when its
+  session opens, so its spawn or sandbox preparation failure is a
+  `SessionError`, except in an explicit-agent `ask`, which raises
+  `AgentCallError`.
 - **`AgentParseError`** — output arrived but could not meet the structured
   contract.
 - **`RangeError`** — a negative `parse-error-retries`, or a computed `format`
@@ -702,4 +710,4 @@ program def main() -> unit =
 The result is an [`AgentRequest`](types.md#agentrequest) with `attempt` set
 to `0`, `previous-error` set to `None`, and the requested output contract
 recorded for inspection; `format-instructions` and `json-schema` are `None`
-for a `text` target.
+for a `text` or `unit` target.

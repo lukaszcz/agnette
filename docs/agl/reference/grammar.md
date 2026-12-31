@@ -108,9 +108,10 @@ construct's level.
 
 ### Inline bodies
 
-Every body may be written as a suite. Written inline, a `;` sequence is
-admissible only in the three body positions whose end is marked by a token:
-parenthesized blocks, loops, and `try` expressions.
+Every body but a [lambda's](#lambda-expressions) may be written as a suite.
+Written inline, a `;` sequence is admissible only in the three body positions
+whose end is marked by a token: parenthesized blocks, loops, and `try`
+expressions.
 
 ```ebnf
 marked_body   ::= (marked_item ";")* marked_item
@@ -124,7 +125,7 @@ inline_assign ::= assign_target ":=" or_expr
 | `do … until`/`done` | `until` / `done` | `marked_body` |
 | `try … catch`/`finally` | `catch` / `finally` | `marked_body`, last item not a `try`, lambda, or record update |
 | `def f() = …` | enclosing newline or `;` | exactly one `expr` |
-| `… => …` | *none* | exactly one `closed_item` |
+| branch, `catch`, or `finally` `… => …` | *none* | exactly one `closed_item` |
 
 A marked body allows any marked item in final position, including a `let` or
 `var` binder. A body's last item may not be a form that could consume the
@@ -146,12 +147,12 @@ The two unmarked bodies hold a single item:
 - **`def`.** An inline `def` body is exactly one expression; its enclosing
   block separator — a newline or `;` — ends the body and starts the next block
   item.
-- **`=>`.** A `=>` body ends at nothing at all — a following `|`, `else`,
-  `catch`, or `finally` could belong either to the body or to the enclosing
-  branch list — so it holds a single `closed_item`: no `;`, no binder, and
-  none of the right-extending forms (`if`, `case`, `try`, a loop, a lambda)
-  whose own branch lists or body would swallow the enclosing form's
-  continuation.
+- **`=>`.** A branch, `catch`, or `finally` body ends at nothing at all — a
+  following `|`, `else`, `catch`, or `finally` could belong either to the body
+  or to the enclosing branch list — so it holds a single `closed_item`: no `;`,
+  no binder, and none of the right-extending forms (`if`, `case`, `try`, a
+  loop, a lambda) whose own branch lists or body would swallow the enclosing
+  form's continuation.
 
 To write a multi-item body after `=>`, parenthesize it or use the suite form:
 
@@ -195,8 +196,8 @@ path_atom     ::= (NAME "::")* name
   wildcard import, a use glob, or an export without braces.
 - **Names.** A scope or module alias is a `NAME`; a selected member and a
   rename may be operator names (`use S::<+>`, `use S::x as <+>`).
-- **Adjacency.** A `module_path` and a `qualifier_path` are byte-adjacent
-  throughout ([Qualifier chains](lexical-structure.md#qualifier-chains)).
+- **Adjacency.** A `module_path` is byte-adjacent throughout, and each segment of
+  a `qualifier_path` is byte-adjacent to its `::` ([Qualifier chains](lexical-structure.md#qualifier-chains)).
 
 Semantics: [Modules](modules.md).
 
@@ -327,7 +328,7 @@ qualifier_segment ::= ["/"] NAME ("/" NAME)* "::"
   `array[T]`, and `dict[K, V]` are names in type position.
 - **Function types.** `->` is right-associative, and there are no
   parenthesized type groups: `(A) -> B` is a one-parameter function type.
-- **Adjacency.** A qualifier chain is byte-adjacent through each `::`, and an
+- **Adjacency.** Each segment of a qualifier chain is byte-adjacent to its `::`, and an
   applied segment's `[` is byte-adjacent to its name (`Option[int]::Some`); an
   ordinary applied type may be spaced (`Option [int]`).
 
@@ -339,7 +340,7 @@ See [Qualifier chains](lexical-structure.md#qualifier-chains) and
 ```ebnf
 func_def         ::= attributes? "def" func_decl_head type_params? constraint_block?
                      "(" param_list? ")" ("->" type_expr)? ("=" func_body | suite)
-program_func_def ::= attributes? "program" NEWLINE? "def" func_decl_head type_params?
+program_func_def ::= attributes? "program" NEWLINE? "def" decl_head
                      "(" param_list? ")" ("->" type_expr)? ("=" func_body | suite)
 builtin_func_def ::= attributes? "builtin" NEWLINE? "def" func_decl_head type_params?
                      constraint_block? "(" param_list? ")" "->" type_expr
@@ -599,7 +600,8 @@ lambda_param      ::= attributes? field_name [":" type_expr]
 
 A bare parameter form declares exactly one parameter; zero or several use
 parentheses. Parameter and return annotations may be omitted where an
-expected function type supplies them ([Functions](functions.md)).
+expected function type supplies them ([Functions](functions.md)). The body is
+one expression, never a suite; a multi-item body is parenthesized.
 
 ## Calls
 
@@ -661,9 +663,9 @@ program def main() -> unit =
 - A single `=` belongs to bindings, named arguments, fields, and declarations;
   it is not an expression operator. Equality is `==`.
 - A `|`, `else`, `catch`, `finally`, or `until` at the start of a line
-  attaches to the innermost construct that can accept it; the
-  [layout rules](lexical-structure.md#layout-indentation-newlines-continuation)
-  guarantee each such token belongs to exactly one construct.
+  attaches to the innermost construct that can accept it, once the blocks
+  indented more than it are closed
+  ([Continuation markers](lexical-structure.md#continuation-markers)).
 - The single-argument call `f x` means `f(x)`. It does not chain, so `f x y`
   is invalid.
 - `()` is both the unit literal and the empty argument list of a zero-argument

@@ -397,12 +397,9 @@ value.
   type arguments: `f::[int]::{e}(x)`
   ([Explicit evidence](generics.md#explicit-evidence)).
 - **Single-argument sugar.** With exactly one positional argument and no named
-  arguments the parentheses may be dropped (`print review`). A callee's
-  explicit type arguments carry over to the sugar: `ask::[int] "How many?"`
-  is `ask::[int]("How many?")`.
-- **The sugar binds tighter than every operator and does not chain.**
-  `print x + 1` is `(print x) + 1`, and `print f x` does not parse; write
-  `print(x + 1)` and `print(f(x))`.
+  arguments the parentheses may be dropped (`print review`). The sugar binds
+  tighter than every operator and does not chain, so write `print(x + 1)` and
+  `print(f(x))`.
 
 See [Calling functions](functions.md#calling-functions), [Partial
 application](functions.md#partial-application), and [Agent

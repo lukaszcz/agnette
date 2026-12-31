@@ -122,11 +122,16 @@ widening), and an outer expected type propagates into every branch.
 `case` and `if` are the loosest expression forms, and their branch lists
 extend as far to the right as they can. Each stands unparenthesized where it
 is a whole expression — a block item, a binding initializer, a call argument,
-a [loop body](#loops) item — and must be parenthesized
+a [loop body](#loops) item — and must be parenthesized wherever the grammar
+takes an `or_expr`:
 
-- as an operand of an operator: `1 + (if ok => 1 else => 2)`;
-- where a following `|` would be ambiguous: an inline
-  [branch body](#branch-bodies), or an `if` or `until` condition.
+- as an operand of an operator (`1 + (if ok => 1 else => 2)`), of `raise`, or
+  of `return`;
+- as an inline [branch body](#branch-bodies);
+- as an `if` condition, a `case` scrutinee, or an expression in a loop's `for`,
+  `while`, `[n]`, or `until` part;
+- as a parameter or field default, or a [record
+  update](expressions.md#record-update) value.
 
 ## Loops
 
@@ -161,9 +166,10 @@ The parts combine freely, as in `for x in xs while ok do[100] … until finished
 - **Body.** An indented suite or an inline `;`-separated sequence
   ([`marked_body`](grammar.md#inline-bodies)).
 - **Terminator.** `until E`, `done`, or — in the suite form only — nothing.
-  `done` and an omitted terminator mean `until false`. The terminator may
-  start its own line aligned with `do`
-  ([Layout](lexical-structure.md#layout-indentation-newlines-continuation)).
+  `done` and an omitted terminator mean `until false`. After an inline body the
+  terminator may follow on the same line; after a suite it starts its own line,
+  at the level of the block holding the loop
+  ([Continuation markers](lexical-structure.md#continuation-markers)).
 - **Open forms in an inline body.** Unlike a [branch body](#branch-bodies),
   an inline loop body admits `case`, `if`, `try`, and a nested loop directly:
   the terminator closes the body, so no open form can extend past it. In

@@ -30,9 +30,7 @@ Targets come from the highlighting generator registry:
 | ------ | ------- |
 | `--output PATH` | Write a UTF-8 file at PATH, creating missing parent directories and replacing an existing file. Default: stdout |
 
-Unknown targets are rejected. Shell completion suggests target names and output paths. There
-are no semantic or theme export flags; `agm help dev highlight` documents the same targets and
-output option.
+Unknown targets are rejected. Shell completion suggests target names and output paths.
 
 ```sh
 agm dev highlight kde --output build/highlighting/agl.xml
@@ -43,8 +41,7 @@ agm dev highlight emacs --output build/emacs/agl-inventory.el
 
 Portable grammars approximate lexical/contextual roles; they do not run scope
 resolution. The REPL uses the exact lexical tier; documentation adds scope-resolved
-names with lexical fallback. See [highlighting architecture](../arch/highlighting.md)
-for native recovery and target restrictions.
+names with lexical fallback. See [highlighting architecture](../arch/highlighting.md).
 
 ## Installed definitions
 
@@ -123,7 +120,7 @@ scopes, and shadowing exactly. What a position resolves to depends on the kind o
 | Locals, parameters, pattern and loop binders, functions, types, type parameters, constructors, traits and their members, named instances, scopes, operators, named arguments of a function or constructor called by name | The declaration. FILE need only load and resolve its names |
 | Module names | The first line of the module's file |
 | Record fields, methods and their named arguments, fields of a record update, bare constructor patterns | The declaration, but only when FILE type-checks |
-| Builtin types, the names in a `use` declaration, field labels in patterns, named arguments of a function value, keywords, literals | Nothing |
+| Builtin types, module and scope names in a `use` declaration, field labels in patterns, named arguments of a function value, keywords, literals | Nothing |
 
 Exit status is 0 when a declaration was found, otherwise 1: no declaration, an
 unreadable FILE, a position outside it, invalid module roots, or a load or scope error

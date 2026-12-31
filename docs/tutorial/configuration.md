@@ -90,7 +90,7 @@ configuration at all, the default agent is Pi.
 ## Adjust the sandbox
 
 Agent calls from AgL run in the same sandbox as `agm run`: the agent works without permission
-prompts, confined to the workspace. Two adjustments are common.
+prompts, confined by the sandbox policy. Two adjustments are common.
 
 **Policy.** The sandbox policy is JSON, selected by command name: `claude.json` for `claude`,
 and `default.json` for a command without a file of its own. AgM merges the files of

@@ -81,10 +81,12 @@ An interpolation hole is not a bracket: a newline anywhere inside `%{…}` or
 ### Continuation markers
 
 None of `|`, `else`, `catch`, `finally`, `until`, `done`, `->`, `=>`, and `=`
-can begin a construct, so a line whose first token is one of them always
-continues the line before it rather than starting a new item. Such a line may
-sit at any column not less than the base — including the enclosing
-construct's — without opening a new block.
+can begin a construct, so a line whose first token is one of them never
+starts a new item or opens a block. It closes every block indented more than
+it and continues the construct left open there, so its column, which may not be
+less than the base, decides which of several nested constructs it continues. A
+marker that ends a suite is therefore indented less than that suite; an `until`
+or `done` that does so stands at the level of the block holding the loop.
 
 This is what lets `if`/`case` branches, `else` branches, `catch` and
 `finally` clauses, enum members, and the `until`/`done` terminator of a
@@ -443,7 +445,7 @@ name is read as the keyword; parenthesize the argument to call it:
 | Written at item-start | Read as | Write instead |
 | --------------------- | ------- | ------------- |
 | `import x …`, `export x …` | a module header | `import(x) …` |
-| `use x` | a use declaration lacking its target | `use(x)` |
+| `use x` | a use declaration lacking its tail | `use(x)` |
 | `use a::b`, `use a as b`, `use ::a::b` | a use declaration | `use(a::b)`, `use(a) as b` |
 | `scope x` | a region header | `scope(x)` |
 | `end x` at the level of an open region | that region's closer | `end(x)` |
@@ -544,9 +546,9 @@ and [Names and visibility](scopes.md#names-and-visibility).
 
 ### Adjacency and division
 
-Every route and chain segment is byte-adjacent through `::`: `foo/bar::thing`
-is a qualifier, while `foo / bar::thing` is division followed by a separate
-qualifier.
+A route or chain segment is byte-adjacent up to and including its `::`:
+`foo/bar::thing` is a qualifier, while `foo / bar::thing` is division followed
+by a separate qualifier, and `foo ::thing` is not a qualifier chain.
 
 `/` is the division operator only when written with whitespace on **both**
 sides. This matches `+`, `-` and `*`, which are identifier characters and so
@@ -860,11 +862,9 @@ Looser than the whole table:
 - **`with`**, the record-update operator, binds looser than every level in
   the table, on both sides; see
   [Record update](expressions.md#record-update).
-- **`case` and `if`** expressions are looser still. In positions where a
-  following `|` would be ambiguous (branch bodies, `if`/`until` conditions)
-  they must be parenthesized. A loop body is not such a position — the loop
-  terminator closes it — so they may appear there directly
-  ([Inline bodies](grammar.md#inline-bodies)).
+- **`case` and `if`** expressions are looser still, and some positions require
+  them in parentheses
+  ([Parenthesizing `if` and `case`](control-flow.md#parenthesizing-if-and-case)).
 
 ### User-defined operators
 

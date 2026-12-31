@@ -68,10 +68,13 @@ Tokens after the source are the selected program's own [arguments](#program-argu
 
 Imports resolve against an unordered set of search roots:
 
-- the directory of `FILE` (the working directory for `-c`);
+- the directory of `FILE` (the working directory for `-c`), unless `FILE` belongs to a package,
+  whose modules are reachable only under the package name;
 - if that directory is inside a development package: that package and the recursive closure of
   its relative-`path` manifest dependencies, each contributing its `src/` tree under its package
   name;
+- the active installed packages ([effective selection](pkg.md#concepts)), likewise under their
+  names, except those a development package above replaces;
 - the selected standard library (below);
 - the AgM home's global `lib` directory (overridable by `[modules] lib_root`);
 - `[modules] roots` from any config layer;
@@ -88,12 +91,13 @@ are static errors (exit 1).
 3. the active immutable `<AgM-home>/packages/std/<AGM_VERSION>/` package matching the running
    binary; a selected active package of another version is an error;
 4. Agnette's bundled copy (`agnette/stdlib/` in a wheel, `packages/stdlib/` in a source checkout)
-   when no active package is selected or its store tree is absent, so a wheel runs AgL even
-   when the home has no active `std`.
+   when no active package is selected, or its store tree is absent, damaged, or different from
+   the bundled copy, so a wheel runs AgL even when the home has no active `std`.
 
 **AgM home.** `AGM_HOME` selects the whole runtime home (config, sandbox settings, global
-library, package store); by default AgM uses a populated `.agm` beside the executable, then
-`~/.agm`. `AGM_STDLIB` relocates only the standard library.
+library, package store); by default AgM uses `<prefix>/.agm` for an executable installed as
+`<prefix>/bin/agm`, if that directory holds a package store index, then `~/.agm`. `AGM_STDLIB`
+relocates only the standard library.
 
 **Configured roots.** `[modules] lib_root` and `roots` are
 [path-valued settings](config.md#path-valued-settings). An entry naming no directory is skipped
@@ -102,8 +106,10 @@ with a `warning:` naming it and its config file; an `-I` root naming no director
 
 **Python companions.** A module or file-backed entry declaring `extern def`
 ([Python FFI](../agl/reference/ffi.md)) needs a companion `.py` at the same path. The path is
-derived, not searched, so root ambiguity never applies. A missing companion, or one lacking a
-declared extern name as a callable attribute, is a static diagnostic reported before the run.
+derived, not searched, so root ambiguity never applies. A missing companion is a static
+diagnostic, which `agm check` reports too. Companions are imported only for a run, so one that
+fails to import or lacks a declared extern name as a callable attribute is an error (exit 1) of
+`agm exec`, before the program starts.
 
 **Resources.** `resource` and `resource-dir` ([Expressions](../agl/reference/expressions.md))
 anchor at the declaring module's directory or owning package root, so calling them from inline
@@ -176,8 +182,10 @@ anchor at the declaring module's directory or owning package root, so calling th
   seeding `None`.
 - **`--trace` / `--trace-file PATH` / `--no-trace`** are mutually exclusive. Tracing is **off by
   default** (on under `debug`).
-    - `--trace` writes to an auto-timestamped path under `.agent-files/logs/`.
-    - `--trace-file` writes a JSONL trace to `PATH`.
+    - `--trace` writes to an auto-timestamped path under `.agent-files/logs/` in the root of the
+      enclosing git repository, or in the working directory outside one.
+    - `--trace-file` writes a JSONL trace to `PATH`. A configured `trace-file` also turns tracing
+      on, even beside `trace = false`.
     - `--no-trace` disables tracing, overriding `[exec] trace = true`.
     - These options set the initial state; a `std/config::trace := true` write still enables
       tracing.
@@ -341,7 +349,7 @@ A parameter whose projected flag collides with a reserved flag has no static che
 one:
 
 - selecting that program for execution fails;
-- `--help` and shell completion silently fall back to `agm exec`'s own help and no completions.
+- `--help` and shell completion silently fall back to `agm exec`'s own help and options.
 
 `agm exec` reserves:
 
@@ -694,9 +702,9 @@ number with unit `s`, `m`, or `h`.
 - The setting keys share their table with the names below it: `[agent.claude.effort]` configures
   a model named `effort`, but cannot coexist with an `effort` key on `[agent.claude]`.
 
-**Loading and validation.** The section layers like any other config (install, home, project,
-workspace) and is read once, at startup, from the merged config. It is validated strictly; an
-invalid section is a fatal config error (exit 1) before anything runs:
+**Loading and validation.** The section layers like [any other config](index.md#configtoml) and
+is read once, at startup, from the merged config. It is validated strictly; an invalid section is
+a fatal config error (exit 1) before anything runs:
 
 - every key of `[agent]` must be a `claude`, `codex`, or `pi` table (a bare `[agent] effort` is
   an error);
@@ -713,10 +721,12 @@ both: `agent`, the value as given, and `effective_agent`, the agent dispatched.
 ### Agent command interpolation
 
 The argv an `Agent` builds (an `AgentCommand`'s command string; provider records' fixed flags)
-interpolates `%{name}` strictly from the process environment plus `PROMPT_FILE`, which wins on
-conflicts. No workflow variables are added.
+interpolates `%{name}` strictly from the call's `env` (by default the program's ambient
+environment) plus `PROMPT_FILE`, which wins on conflicts. No workflow variables are added.
 
-- The `%%` alias, `\%{` escape, and shlex splitting follow the same runner argument rules.
+- `%%` is an alias of `%{PROMPT_FILE}`, and `\%{` stands for a literal `%{`.
+- The command is split into arguments by shell quoting rules before interpolation, so an inserted
+  value stays within one argument, whatever it contains.
 - A prompt-file placeholder places the prompt file there; otherwise AgM appends `@<path>`, except
   `AgentCodex`, which pipes the prompt on stdin.
 - AgL text literals interpolate `%{…}` themselves, so write `\%{PROMPT_FILE}` inside
@@ -930,8 +940,8 @@ text.
 
 | TOML value | Parameter type | Read as |
 |---|---|---|
-| string | any but `json` or `Option[json]` | the same way a CLI token is (verbatim for `text`, else strict JSON or value syntax) |
-| string | `json` or `Option[json]` | the parameter's own JSON *string* value, never re-read as JSON source or value syntax |
+| string | any but `json`, `Option[json]` or `Optional[json]` | the same way a CLI token is (verbatim for `text`, else strict JSON or value syntax) |
+| string | `json`, `Option[json]` or `Optional[json]` | the parameter's own JSON *string* value, never re-read as JSON source or value syntax; for `Optional[json]`, `"default"` is `Default` |
 | table or array | any | the matching JSON object or array |
 
 - **Own `Parse`.** A string for a type with its own `Parse` instance is read by it, with the
@@ -1072,7 +1082,8 @@ cleanup. Detached processes are left alone. See
 - **Agent failures.** Agent transport failures include the captured stderr tail in the exception
   message, even when agent output echo and tracing are disabled.
 - **Warnings.** Advisory warnings go to stderr as `path:line:col: warning: message [NAME]`,
-  ending in the warning's name (the [catalog](../agl/reference/warnings.md#catalog)); at the
+  the location extended to `col-endcol` or `col-endline:endcol` for a warning about a range, and
+  end in the warning's name (the [catalog](../agl/reference/warnings.md#catalog)); at the
   default `warn` level they never affect the exit code and the program runs to completion.
 - **Warning levels.** Levels come from `--warning`, then the `[warnings]`
   [config table](config.md#warnings), then the default `warn`; a source `@allow` outranks both. A
@@ -1126,9 +1137,8 @@ program correctness.
 
 ### Module resolution
 
-The [`agm exec` roots](#module-resolution) (the file's directory and containing development
-package, selected standard library, global `lib`, `[modules] roots`, `-I` roots), assembled
-fresh per `FILE`, since they anchor at the checked file.
+The [`agm exec` roots](#module-resolution), assembled fresh per `FILE`, since they anchor at the
+checked file.
 
 ### Options
 
@@ -1228,8 +1238,9 @@ def splits-words() -> unit =
 
 - Quote a target with a case label: `[...]` is special to shells.
 - A directory search skips subdirectories that have a `package.toml` of their own, and files
-  without `@test`. Naming a file without `@test` is an error.
-- A test selected by several targets runs once. A target that selects no test fails the run.
+  without `@test`. Naming a file without `@test` is a command-line error.
+- A test selected by several targets runs once. A directory, `PATH` or `LABEL` that selects no
+  test fails the run.
 - A case of a type with a [`Show` instance](../agl/reference/traits.md#show) is labelled by
   what `show` returns, or `<Type>` where it raises, exits, needs an agent or HTTP, or does not
   return within the `--timeout`. It runs apart from the command, its output discarded, and sees
@@ -1329,8 +1340,8 @@ failures follow in full, and with `--show-output` the passing tests that printed
 |------|---------|
 | `0` | Every selected test passed (with `--list`: every file compiled and something was selected) |
 | `1` | A test failed or did not run, a file did not compile, a target matched nothing, or nothing was selected |
-| `2` | Command-line error, such as an unknown option, an invalid value or a target naming no tests |
-| `128+N` | Terminated by signal `N` (SIGTERM: 143, SIGHUP: 129), after cleanup |
+| `2` | Command-line error: an unknown option, an invalid value, no target outside a package, or a target that is malformed, is neither a directory nor an `.agl` file, or names a file without `@test` |
+| `128+N` | Terminated by signal `N` (Ctrl-C: 130, SIGTERM: 143, SIGHUP: 129), after cleanup |
 
 ## `agm repl`
 
@@ -1435,7 +1446,8 @@ In both front ends:
       an indented field block; a blank line submits it as fieldless.
     - Trailing inner attributes (`@!doc`, `@!allow`) likewise continue, since an item may follow
       them.
-    - Enter on a blank continuation line force-submits.
+    - Enter on a blank continuation line force-submits, except inside an open triple-quoted
+      string.
     - The plain front end applies the same completeness test to stdin lines, except that an
       entry whose latest line is indented stays open until a blank line or end of input, since
       an indented block parses after every line yet can always take one more.
@@ -1453,10 +1465,10 @@ In both front ends:
   and types and constructors declared in the session or the current line. Declaration sites
   colour by position (the name after `record`/`enum`/`type` is a type, an inline enum member
   after `|` a constructor), so a type and a like-named constructor differ even mid-declaration;
-  at use sites a constructor call (`Box(…)`, `ok::[…](…)`) colours as a constructor and an
+  at use sites a constructor call (`Box(…)`, `Ok::[…](…)`) colours as a constructor and an
   annotation as a type.
-- **Completion** follows the live session too, offering keywords, binding names, and
-  meta-commands.
+- **Completion** follows the live session too, offering keywords, builtin functions, binding
+  names, and meta-commands. It offers nothing inside a string.
 - **Themes**: **dark** (VS Code Dark+), **light** (VS Code Light+), and the default **auto**,
   which reads the terminal background from `$COLORFGBG` (set by most terminals; falls back to
   dark). `:theme dark|light|auto` switches and [saves](#saved-settings) the theme. In the plain
@@ -1646,14 +1658,10 @@ finalizing the entry's trace. SIGTERM and SIGHUP end it with `128+N` after the s
 | `128+N` | Terminated by signal `N` (SIGTERM → `143`, SIGHUP → `129`), after the session's cleanup |
 
 **`agent` and `sandbox`.** `--agent`/`[exec] agent` and `--sandbox`/`[exec] sandbox` are decoded
-before the loop, before the session is even built: a blank value, or text that fails to read or
-bind, exits with an error naming the flag or config key. For `agent`, other text is custom
-command text, not an AgL parse error; `sandbox` has no such fallback.
-
-**Unsplittable commands.** An `AgentCommand(...)` whose command does not shell-split fails only
-when the first entry constructs the interpreter (session initialization constructs none);
-construction validates the winning value before any statement runs, so even an entry with no
-agent dispatch reports it inline without exiting.
+before the prompt appears: a blank value, or text that fails to read or bind, exits with an error
+naming the flag or config key, and so does an agent command that does not shell-split. For
+`agent`, other text is custom command text, not an AgL parse error; `sandbox` has no such
+fallback.
 
 ### Examples
 

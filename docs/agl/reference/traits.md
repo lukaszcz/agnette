@@ -1,5 +1,7 @@
 # Traits
 
+[← Index](index.md)
+
 A trait names a capability a type may provide, as a set of **members**: function
 signatures the capability supplies. An [instance](#instances) provides a trait for
 a type, a [constraint](#constraint-entries) requires one of a type parameter, and a
@@ -73,9 +75,8 @@ its own, whose first constraint is its trait.
   the trait's. A constraint that another entry of the member, or the trait itself,
   provides as a supertrait is redundant; an entry that itself provides the trait
   as a supertrait is not.
-- **Rendering.** `show` applies to values of the member's own type parameters with
-  no `{Show[T]}` entry, and writes them as the [`Show`](#show) of the type each
-  call picks does.
+- **Rendering.** Values of the member's own type parameters are rendered with no
+  `{Show[T]}` entry, by the [`Show`](#show) of the type each call picks.
 - **Name.** The name follows the [member naming rules](#member-names). It must
   differ from its siblings' and from every member of the trait's
   [supertraits](#supertraits).
@@ -261,7 +262,8 @@ module or scope region; it is not allowed inside a nested block. Forms:
   context `{Cs}` (a constraint block) is optional.
 - `instance name: Head` and `instance name[Ps]{Cs}: Head` are named. `name` is a
   plain name, and a context entry may be named as in a function's constraint block.
-  A name that is a reserved call name is an error.
+  A [built-in call name](lexical-structure.md#names-with-a-special-role) is an error
+  wherever a function could not take it.
 - `instance def name[Ps]{Cs}: Head = expr` is a named instance given as the value of
   its trait application.
 - The first two forms (unnamed and named) may be followed by an indented block of member
@@ -695,7 +697,7 @@ of the applicable traits that are visible: a derived method where its declaratio
 reached by an import route, a self-member where its trait is. Exactly one candidate is
 selected, and a qualified call (`Display::shout(x)`) selects one. Several are ambiguous:
 two traits, two routes to differently declared methods, or one trait applying to several
-owning enums.
+owning enums, none of which declares the member (the declaring enum is preferred).
 
 **`Show` and `Complete` come last.** The methods of the traits every type has,
 [`Show`](#show) and [`Complete`](#complete), their derived methods included
@@ -993,15 +995,10 @@ it gives no `Parse` to a container of it (`array[T]`) unless the container is
 
 Each entry of a `{…}` constraint block is resolved as a trait application by
 the same scope lookup as any type name, so every spelling that reaches the
-trait works: `Eq[T]`, `value::Eq[T]`, or a renamed import
+trait works: `Eq[T]`, `value::Eq[T]` after `import std/value`, or a renamed import
 (`import std/value::{Hashable as Hash}`, then `{Hash[K]}`). Hiding a trait
 (`import std/prelude::* hiding Eq`) removes its bare spelling.
 
-Entries are rejected when they name a non-trait, have the wrong number of type
-arguments, repeat, or mention no type parameter of the declaration. A trait may be
-applied to any type over the declaration's parameters (`{Eq[array[T]]}`), and a goal
-is solved by the entry that spells it exactly. An entry of a user trait, `Show`,
-`Complete` or `Parse` may be named (`{shower: Display[T]}`). A written `{Show[T]}` or
-`{Complete[T]}` entry is never redundant or unnecessary, although every type has both
-traits. An `extern def` or
-`builtin def` may name builtin traits only.
+[Constraint blocks](generics.md#constraint-blocks) says which entries are rejected and
+which may be named. A written `{Show[T]}` or `{Complete[T]}` entry is allowed, although
+every type has both traits.

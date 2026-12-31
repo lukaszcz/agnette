@@ -36,8 +36,9 @@ installed libraries.
 
 ## Agents
 
-Each agent call dispatches an `Agent` value — the call's `agent` option, or
-the `std/config::agent` setting — whose member selects the backend:
+Each agent call dispatches an `Agent` value — the one the call names, or the
+one its [session](agent-calls.md#sessions) was opened with — whose member
+selects the backend:
 `AgentCommand` runs a command string, and each provider member carries its
 provider-specific fields. The host contributes no agents of its own.
 
@@ -46,7 +47,7 @@ Per dispatch, an agent receives the rendered prompt, the output contract
 can use native structured output), the attempt number, and — on corrective
 retries — a validation summary, plus the failed response when the session
 cannot continue the conversation ([Parse retries](agent-calls.md#parse-retries)).
-The agent process is spawned under the call's `env` argument, exactly as
+The agent process is spawned under the `env` of the call or session, exactly as
 `exec` spawns its command ([Shell
 execution](shell-execution.md#spawn-parameters)). The agent returns raw text.
 Hosts must pass the rendered prompt through verbatim, with no second template
@@ -148,7 +149,7 @@ string. How it is read follows the declared type:
 | Declared type | The text is read as |
 |---|---|
 | `text` | itself, verbatim |
-| `Agent` | a JSON object, then an `Agent` member constructor call, then compact shorthand (`claude/opus@high`), and otherwise a verbatim command ([host Agent syntax](../../commands/agl.md#host-agent-syntax)) |
+| `Agent` | a JSON object, then an `Agent` member constructor call, then compact shorthand (`claude/opus@high`), and otherwise a verbatim command; a malformed constructor call or native shorthand is an error ([host Agent syntax](../../commands/agl.md#host-agent-syntax)) |
 | any other type | one **strict JSON value or AgL [value syntax](#value-syntax) literal**, validated against the declared type |
 
 For a type of the last row:
@@ -159,9 +160,9 @@ For a type of the last row:
   [Dict wire forms](types.md#dict-wire-forms), is an empty dict literal).
 - **No lenient recovery.** External values are not chatty agent output, so no
   lenient recovery applies.
-- **Errors.** Text that is neither reports both reasons; text that parses as
-  JSON but neither decodes nor reads as a literal of the type reports its JSON
-  decode failure.
+- **Errors.** Text that is neither reports why it is no value-syntax literal of
+  the type; text that parses as JSON but neither decodes nor reads as a literal
+  of the type reports its JSON decode failure.
 - **Plain enums.** A value for a plain enum — one whose every member is
   fieldless — may also be a member's bare JSON name, which takes precedence
   over another member's declared name of the same spelling.
@@ -753,11 +754,11 @@ expression fails.
 exception and leaves the setting unchanged:
 [`RangeError`](exceptions.md#rangeerror) for a negative `parse-error-retries`,
 [`TypeError`](exceptions.md#typeerror) for a `timeout` that is not positive or
-is too long to wait for, or a blank `trace-file`. Zero is no valid duration of
-a timeout: `None`, which a config file also spells as a blank string or a
-non-positive number, is how to have none. The same invalid values supplied by
-the host are pre-execution errors. An `exec` or `shell` call's
-own `timeout` option raises the same `TypeError`
+is too long to wait for, or a `trace-file` that is blank or holds a NUL
+character. Zero is no valid duration of a timeout: `None`, which a config file
+also spells as a blank string or a non-positive number, is how to have none.
+The same invalid values supplied by the host are pre-execution errors. An
+`exec` or `shell` call's own `timeout` option raises the same `TypeError`
 ([Shell execution](shell-execution.md#spawn-parameters)).
 
 ### Precedence
@@ -916,9 +917,13 @@ Tracing records only observable boundaries:
   member name it is driven through (`transport`), attempt information, and output
   contract; a response records its full content or transport/cancellation
   outcome;
+- each session `chat` (agent and prompt);
+- the outcome of parsing each structured agent response and `exec` output;
 - every `exec` and `shell` invocation (command, exit code, duration, stdout, stderr, and
   timeout flag);
 - an exception only when it escapes the program uncaught;
+- a forked process's failure that nobody consumed
+  ([Child processes](#child-processes));
 - records a companion emits through `runtime.trace` ([FFI](ffi.md#trace-hook)).
 
 Ordinary expression evaluation is not traced.

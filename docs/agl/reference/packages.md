@@ -154,7 +154,8 @@ A package's [`@test`](attributes.md#test-and-cases) functions belong in its
 
 ## Configuration routes
 
-A package-owned program reads its configuration from three kinds of table
+Besides the tables every program reads, three kinds of table configure a
+package-owned program
 ([Config-file schema](host-environment.md#config-file-schema),
 [Precedence](host-environment.md#precedence)):
 

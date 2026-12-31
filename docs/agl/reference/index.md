@@ -127,9 +127,9 @@ tokens defined in [Lexical structure](lexical-structure.md).
 
 Throughout the reference, "the host" refers to the runtime environment that
 embeds AgL: it dispatches selected `Agent` values, supplies program arguments,
-executes shell commands, and records traces. Behavior marked *host-configurable*
-has a documented portable default that hosts may override; everything else is
-fixed by the language.
+executes shell commands, and records traces. Behavior described as
+*host-configurable* has a documented portable default that hosts may override;
+everything else is fixed by the language.
 
 ## Error model at a glance
 

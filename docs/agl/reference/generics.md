@@ -314,9 +314,9 @@ references](expressions.md#fieldless-and-all-defaulted-constructor-references)).
 A value whose static type is a **bare type parameter** `T` is **opaque**: the
 generic body may **pass it, return it, and store it**. It may also render the
 value (`print`, interpolation, `as text`) and copy it, which every value
-supports. Rendering is the one operation that sees what `T` was instantiated
-with: `show` and `completions` reach the
-[instance of that type](#omitted-show-and-complete-constraints).
+supports. `show` and `completions` reach the
+[instance of the actual type](#omitted-show-and-complete-constraints), and a
+[cast](#casts-of-generic-types) is decided by the actual types.
 Every other operation that depends on what `T` is, is a static error:
 
 - `==`, `!=`, and `in` — unless a [constraint block](#constraint-blocks)
@@ -326,20 +326,18 @@ Every other operation that depends on what `T` is, is a static error:
 - field access (`x.foo`) or indexing (`x[0]`),
 - `is` / `is not`,
 - decoding into `T` with `parse`, `try-parse`, `as`, or `as?` — unless a
-  constraint block provides [`Decodable`](#decodable-type-parameters) for `T`.
-
-The exception is a [cast](#casts-of-generic-types), which the actual types
-decide.
+  constraint block provides [`Decodable`](#decodable-type-parameters) for `T`,
+  or [`Parse`](#parse-and-decodable-in-generic-code) where the source is `text`.
 
 <!-- agl-check: error -->
 ```agl
 def bad[T](x: T) -> bool = x == x     # static error: '==' needs 'Eq' for 'T'
 ```
 
-Apart from rendering and completion, a generic definition therefore behaves uniformly at every
-instantiation. A structure built around `T` — a `Box[T]` or `array[T]` —
-supports every operation except those needing `Eq`/`Hashable` on the nested `T`,
-such as `==` or `in` over `array[T]`.
+Apart from rendering, completion, and casts, a generic definition therefore
+behaves uniformly at every instantiation. A structure built around `T` — a
+`Box[T]` or `array[T]` — supports every operation except those needing
+`Eq`/`Hashable` on the nested `T`, such as `==` or `in` over `array[T]`.
 
 This guarantee does not extend to a Python companion behind `extern def`,
 which receives the ordinary runtime representation and is trusted to preserve
@@ -417,7 +415,8 @@ resolved by scope like any type name
 ([Constraint entries](traits.md#constraint-entries)). Each of these is a static
 error:
 
-- an entry that is not a trait, or mentions no type parameter;
+- an entry that is not a trait, has the wrong number of type arguments, or
+  mentions no type parameter;
 - a block on a declaration with no type parameters;
 - a repeated entry, or an entry another entry already entails through its
   supertraits (`{Hashable[K], Eq[K]}`: `Eq[K]` is redundant);
@@ -614,12 +613,12 @@ def via[T]{Decodable[T]}(source: text) -> array[T] = decode-all(source)
 ([Casts of generic types](#casts-of-generic-types)). `parse` and `try-parse`
 always read the text.
 
-**`unit`.** `unit` is decodable. Decoding into a runtime `unit` — `T`
-instantiated at `unit` — succeeds exactly when the source is `()`. Any other
-source fails: a cast raises [`CastError`](exceptions.md#casterror), `parse`
-raises [`ValueParseError`](exceptions.md#valueparseerror) and `try-parse`
-returns `Err`. A cast whose target is the concrete `unit` stays a
-static error.
+**`unit`.** `unit` is decodable, so `T` may be instantiated at it. `parse` then
+succeeds exactly when the text is `()`: on any other it raises
+[`ValueParseError`](exceptions.md#valueparseerror), and `try-parse` returns
+`Err`. A cast succeeds only from a `unit` source; any other, the text `"()"`
+included, raises [`CastError`](exceptions.md#casterror). A cast whose target is
+the concrete `unit` stays a static error.
 
 **Composed targets.** A composed target with no wire form at the instantiation
 (`array[T]` at `T = unit`) cannot be read: a cast to it fails with `CastError`,
@@ -866,17 +865,18 @@ program def main() -> unit =
   # instantiations never close, so it has no finite JSON schema.
 ```
 
-A cast `source as Perfect[int]` reports the same unsolved `Decodable` goal. The
-last needs that evidence for every type rendered or read, so it is rejected only
-where a type nesting itself at growing arguments, as `Perfect` does, reaches
-such an instance at a type made of its parameters. That holds even where the
-evidence would be the same at every level, or the growing argument is never
-shown or read. Arguments that grow only as written, through a type alias
-(`Node[Same[T]]` within `Node[T]`, for `type Same[T] = T`), count too. It is
-also rejected where an instance that could apply within the type is written through
-an alias that grows, or through an alias of a part within which something grows.
-A given reads the components such a type names in its own fields; one for a
-component nested two or more levels down
+A cast `source as Perfect[int]` reports the same unsolved `Decodable` goal.
+
+The fourth position needs the instance's evidence for every type rendered or
+read, so it is rejected only where a type nesting itself at growing arguments,
+as `Perfect` does, reaches such an instance at a type made of its parameters.
+That holds even where the evidence would be the same at every level, or the
+growing argument is never shown or read. Arguments that grow only as written,
+through a type alias (`Node[Same[T]]` within `Node[T]`, for `type Same[T] = T`),
+count too. It is also rejected where an instance that could apply within the
+type is written through an alias that grows, or through an alias of a part
+within which something grows. A given reads the components such a type names in
+its own fields; one for a component nested two or more levels down
 (`Parse[Grow[array[array[T]]]]`, for a `Grow[T]` holding `Grow[array[T]]`) is
 ignored. The error is at the rendering or reading, or at the call that supplies
 the type argument. A field of an exception, which renders by the exception's
@@ -884,9 +884,9 @@ run-time type, and a value in a host message (such as a REPL echo) are then
 written as `<TypeName>`. So is evidence that would contain itself: a `Show`
 needing a `Complete` that needs that same `Show`.
 
-Nothing else about `Perfect[int]` is restricted: it can be constructed,
-matched, compared, passed, returned, rendered (subject to the last case), and
-converted **to** `json` (a finite runtime value always converts).
+Nothing else about `Perfect[int]` is restricted: it can be constructed, matched,
+compared, passed, returned, rendered (subject to the fourth position's limits),
+and converted **to** `json` (a finite runtime value always converts).
 
 ## Decodable agent targets
 
@@ -921,13 +921,14 @@ Generics attach **no run-time type information** to values: one generic body,
 and one generic constructor, serves every instantiation, and there is no
 reflection over a value's type arguments.
 
-Evidence is what a generic body does receive: a user-trait entry's value, a
-`Decodable` entry's type descriptor, and the types a
-[cast of generic types](#casts-of-generic-types) depends on are passed at run
-time, as implicit leading arguments, so the body can use them. It is data the
-caller supplies, not information read from a value. `Eq` and `Hashable`
-entries pass nothing: they are decided from the type alone
-([Builtin traits](traits.md#builtin-traits)).
+Evidence is what a generic body does receive: the trait value of a user-trait,
+`Show`, `Complete`, or `Parse` constraint,
+[inferred](#omitted-show-and-complete-constraints) ones included, a `Decodable`
+entry's type descriptor, and the types a [cast of generic
+types](#casts-of-generic-types) depends on are passed at run time, as implicit
+leading arguments, so the body can use them. It is data the caller supplies, not
+information read from a value. `Eq` and `Hashable` entries pass nothing: they
+are decided from the type alone ([Builtin traits](traits.md#builtin-traits)).
 
 ## See also
 

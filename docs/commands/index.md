@@ -75,7 +75,7 @@ shell:
 | --- | --- |
 | `PROJ_DIR` | The project directory: the project root in the split layout, its `.agm/` in the embedded one |
 | `REPO_DIR` | The directory of the current workspace: the main repository or the branch worktree |
-| `<DEP>_DIR` | The checkout the workspace selects for dependency `DEP`: the name in upper case with other characters replaced by `_`, so `my-lib` gives `MY_LIB_DIR` |
+| `<DEP>_DIR` | The checkout the workspace selects for dependency `DEP`: the name in upper case with each run of other characters replaced by `_`, so `my-lib` gives `MY_LIB_DIR` |
 
 The workspace environment is built in this order, later steps overriding earlier ones:
 
@@ -97,9 +97,9 @@ AgM itself reads these variables:
 | --- | --- |
 | `PROJ_DIR` | The project to use when the current directory is not inside one |
 | `REPO_DIR` | The current workspace, when it names one of the project's; otherwise the workspace is found from the current directory |
-| `AGM_HOME` | The AgM home, which holds the user-level `config.toml`, sandbox settings, the global AgL library and the package store. Defaults to a populated `.agm` beside the installed executable, else `~/.agm` |
+| `AGM_HOME` | The AgM home, which holds the user-level `config.toml`, sandbox settings, the global AgL library and the package store. Defaults to `<prefix>/.agm` for an executable installed as `<prefix>/bin/agm`, if that directory holds a package store index, else `~/.agm` |
 | `AGM_STDLIB` | Replaces the AgL standard library ([module resolution](agl.md#module-resolution)) |
-| `XDG_CACHE_HOME` | Where per-session shell files are kept (`agm/shell/`); defaults to `~/.cache` |
+| `XDG_CACHE_HOME` | Where AgM keeps its caches, in `agm/`: per-session shell files (`agm/shell/`) and compiled AgL code; defaults to `~/.cache` |
 
 ## Configuration
 
@@ -224,9 +224,8 @@ agm <command> [options] [args]
   are marked `dry-run:` too, and result lines are omitted.
 - `agm --version` prints the AgM and AgL standard-library versions.
 - `agm --install-completion` installs shell completion for the current shell, and
-  `agm --show-completion` prints the completion script. Reinstall an existing Bash
-  script to use the current command line and cursor and honor empty `Complete` results.
-  Reinstall an existing Fish script so each completion request runs `Complete` only once.
+  `agm --show-completion` prints the completion script. Upgrading AgM does not update an
+  installed script; install it again to get changes to it.
 
 | Chapter | Commands |
 | ------- | -------- |

@@ -288,6 +288,7 @@ def refine(spec: text, reviewer: Agent, impl: Agent) -> text =
 The loop body is one inline `;` sequence; its `until` continues the loop from
 the next line ([Continuation markers](lexical-structure.md#continuation-markers)).
 
-A body after `=>` is a single item or a suite (`()` is the idiomatic no-op
-body); which items an inline body admits, and which final forms an inline
-`try` body bars, is specified in [Inline bodies](grammar.md#inline-bodies).
+A branch or handler body after `=>` is a single item or a suite (`()` is the
+idiomatic no-op body); which items an inline body admits, and which final forms
+an inline `try` body bars, is specified in
+[Inline bodies](grammar.md#inline-bodies).

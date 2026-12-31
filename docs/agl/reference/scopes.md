@@ -60,9 +60,9 @@ ends with the same path, as `scope Geometry` … `end Geometry` above.
 
 **A region is not itself an entity.** It never hides or stops lookup of
 another declaration (a type position skips it), though a binding, `def`, or
-type may not share its name at the same path
-([below](#names-and-visibility)). Repeating a region, or mixing a region with
-declaration paths, therefore extends the same scope:
+type alias may not share its name at the same path
+([below](#sharing-a-name-with-a-scope)). Repeating a region, or mixing a region
+with declaration paths, therefore extends the same scope:
 
 ```agl
 scope Text
@@ -263,7 +263,9 @@ root](modules.md#library-modules-and-cycles):
 ### Sharing a name with a scope
 
 A `let` or `var` name may not repeat a named scope's name at the same scope
-path, in either declaration order — the rule a `def` or type name follows too.
+path, in either declaration order; nor may a `def`, a named instance, or a type
+alias. A record, enum, exception, or trait may: the region then extends [the
+type's own scope](#type-scopes-and-methods).
 
 ### Assigning a scoped `var`
 
@@ -343,13 +345,7 @@ Injection declares nothing — the member's only declaration path stays
   an imported enum competes as an imported declaration.
 - **Precedence.** An injected name gives way to a declaration that owns the
   spelling ([Precedence between a member and another
-  declaration](bindings-and-scope.md#precedence-between-a-member-and-another-declaration)):
-    - the module's own declaration at that path claims the spelling over an
-      injected member;
-    - a member of an own enum claims it over an imported declaration;
-    - in value position, a member of an imported enum yields to a record or
-      exception constructor of that name an import or `use` reaches at the
-      same step.
+  declaration](bindings-and-scope.md#precedence-between-a-member-and-another-declaration)).
 - **Ambiguity.** Otherwise, in value position the bare name must select exactly
   one constructor candidate; an expected enum type checks the selected
   constructor but never chooses among several. In a pattern or `is` test, the

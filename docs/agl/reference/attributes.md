@@ -42,7 +42,7 @@ only attributes of an `enum`, a `type` alias, a `builtin var`, a `trait`, an
 
 | Shape | Attributes |
 | ----- | ---------- |
-| no argument list | `@arg-pos`, `@arg-std`, `@arg-named`, `@param`, `@opt-hidden`, `@shell-command`, `@shell-quoted`, `@opaque`, `@test` |
+| no arguments | `@arg-pos`, `@arg-std`, `@arg-named`, `@param`, `@opt-hidden`, `@shell-command`, `@shell-quoted`, `@opaque`, `@test` |
 | exactly one [constant text expression](#constant-arguments) | `@doc`, `@extern-name`, `@opt-metavar`, `@json-name` |
 | one or more constant text expressions, none repeated: `@allow("a", "b")` | `@name`, `@opt-name`, `@opt-short`, `@opt-env`, `@command`, `@inherit`, `@allow`, `@exempts` |
 | one or more `key = value` entries | [`@config`](#config) |
@@ -135,7 +135,7 @@ let default-command = "devel review"
 
 | Attribute | Argument | Allowed on | Effect |
 | --------- | -------- | ---------- | ------ |
-| `@doc("…")` | prose | every defining declaration (`trait` and a trait member included); `@!doc` on a module or scope region | Describes the declaration, module, or region; hosts show it in help, and enum-member prose annotates derived JSON Schema. |
+| `@doc("…")` | prose | every defining declaration (`trait` and a trait member included); `@!doc` on a module or scope region | Describes the declaration, module, or region; hosts show it in help, and field and enum-member prose annotates derived JSON Schema. |
 | `@arg-pos` | none | `def` parameter, field, or their declaring `def`, `record`, `exception`, enum member, or trait member | Positional-only zone. |
 | `@arg-std` | none | same | Standard zone (positional or named). |
 | `@arg-named` | none | same | Named-only zone. |
@@ -189,7 +189,8 @@ The prose is read in these places:
   paragraph.
 - **JSON Schema.** An inline enum member's `@doc`, or a referenced member
   record's own `@doc`, is the `description` of that member's `oneOf`
-  alternative in a [derived JSON Schema](agent-calls.md#derived-json-schema).
+  alternative in a [derived JSON Schema](agent-calls.md#derived-json-schema); a
+  record or member field's `@doc` is the `description` of its property.
 - **Type descriptors.** A record's, enum's, member's, or field's `@doc` also
   reaches the companion of an extern with a `Decodable` entry through its
   [type descriptor](ffi.md#type-descriptors).
@@ -302,9 +303,6 @@ elsewhere draw no warning.
 - **`@allow` region.** On a declaration its region is the whole declaration,
   attributes included. As `@!allow` on a module or scope region its region is
   the whole module or region, nested declarations included.
-- **`@exempts` placement.** `@exempts` may prefix any `def` form: `def`,
-  `program def`, `extern def`, `builtin def`, a method, or a trait member; on
-  any other declaration it is a static error.
 
 ```agl
 @allow("unquoted-exec-hole")

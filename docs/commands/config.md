@@ -24,8 +24,9 @@ specifies the `agm config` commands and the settings shared by all commands.
 5. `./.agm/config.toml`.
 
 So a workspace can override any project setting, except `[project] name`, which is read from the
-project's file only. The current workspace is the one `$REPO_DIR` names, else the one containing
-the current directory.
+project's file only, and `[modules] roots`, which accumulates: the roots of every layer apply.
+The current workspace is the one `$REPO_DIR` names, else the one containing the current
+directory.
 
 A layer that exists but cannot be read, or is not valid TOML, fails the command that loads it:
 one `error:` line on stderr naming the file (and the TOML line and column), exit 1. So does a
@@ -96,8 +97,9 @@ The environment is resolved as by `agm workspace open`:
 
 In the dotenv files, `${VAR}` resolves against the workspace environment built so far plus
 earlier assignments, including prior layers; `${VAR:-default}` defaults an undefined
-variable. `env.sh` is sourced by `bash` in the workspace directory; its output is shown, on
-stderr, only when sourcing fails.
+variable. An invalid line is ignored with a warning. `env.sh` is sourced by `bash` in the
+workspace directory, under `set -euo pipefail`: a failing command or a reference to an unset
+variable is an error. Its output is shown, on stderr, only when sourcing fails.
 
 ## `agm config update`
 

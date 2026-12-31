@@ -77,7 +77,8 @@ program def main() -> unit =
 - **Field order.** Constructor fields are the inherited fields first, followed
   by the subtype's own.
 - **`message` is named-only.** The inherited `message` is required and is
-  always written `message = …`.
+  written `message = …`, or as the bare [name
+  shorthand](functions.md#calling-functions) `message`.
 - **Other fields are standard by default** — supplied positionally or by name
   — and the `@arg-pos`, `@arg-std`, and `@arg-named` [zone
   attributes](attributes.md#zone-attributes) constrain them as for record
@@ -150,8 +151,8 @@ program def main() -> unit =
 An exception's fields may reference its own type and take part in mutual
 recursion with records, enums, and other exceptions, under the inhabitation
 rule of [Recursive types](types.md#recursive-types): recursion through a
-required field must be guarded by a type with a finite base value, such as
-`array`/`dict` or an enum with a base-case member. An `extends` cycle is
+field, defaulted or not, must be guarded by a type with a finite base value,
+such as `array`/`dict` or an enum with a base-case member. An `extends` cycle is
 rejected as uninhabitable for the same reason.
 
 ```agl
@@ -185,10 +186,12 @@ type's name in angle brackets. `as?` builds no error and so shows nothing.
 
 `e as text` yields the same string; `e as json` yields the JSON object of the
 fields of *e*'s runtime type (see [Nominal types
-`as json`](types.md#nominal-types-as-json-structural-encoding)). A field value
-with no JSON representation (such as a function or a cyclic value) makes the
-cast raise `CastError` (`as?` yields `None`); only the report of an uncaught
-exception replaces such a field with a marker.
+`as json`](types.md#nominal-types-as-json-structural-encoding)). The cast is a
+static error when the exception type, or a descendant of it, has a field with no
+JSON representation, such as a function
+([Convertibility to `json`](types.md#convertibility-to-json)), and a reference
+cycle makes it raise `CyclicValueError` (`as?` yields `None`). Only the report
+of an uncaught exception replaces such a field with a marker.
 
 ## `try` / `catch` / `finally`
 
@@ -443,6 +446,12 @@ prepared, for example because no sandbox settings file applies or the
 sandbox runtime is not installed; no agent process is started, and the
 message names the sandbox problem.
 
+An agent on the `Rpc` transport, the default of `AgentPi`, starts when its
+session opens. Its failure to start, sandbox preparation included, is an
+`AgentCallError` in an explicit-agent `ask`, and a
+[`SessionError`](#sessionerror) where the session is an explicit one or the
+default session.
+
 `cause = "protocol_failure"` also covers agent output that is not valid
 UTF-8; the message gives the byte offset of the first invalid byte, and an
 undecodable stderr tail in `metadata` is `""`.
@@ -500,9 +509,8 @@ nonzero in `Session::chat`, is `AgentCallError` instead, and output failing its
 contract is `AgentParseError`.
 
 ```text
-operation: text   # the failed host operation, e.g. "open", "default",
-                  # "ask", "chat", "compact", "reset", "fork", "stats",
-                  # "set-name", or "close"
+operation: text   # the failed host operation, e.g. "open", "ask", "chat",
+                  # "compact", "reset", "fork", "stats", "set-name", or "close"
 ```
 
 ### `ExternError`
@@ -563,8 +571,8 @@ operation: text    # the operator or conversion, e.g. "/" or "as decimal"
 Raised in three cases:
 
 - an engine-setting write the host rejects — a `timeout` that is not positive
-  or is too long to wait for, or a blank `trace-file` ([Engine
-  settings](host-environment.md#engine-settings));
+  or is too long to wait for, or a `trace-file` that is blank or holds a NUL
+  character ([Engine settings](host-environment.md#engine-settings));
 - an `exec` or `shell` call with such a `timeout` ([Spawn
   parameters](shell-execution.md#spawn-parameters));
 - a decoding target with no wire form at a `Decodable` instantiation:
@@ -733,7 +741,7 @@ an HTTP request in a test. The effect does not take place. Carries only
 | Non-positive range `step`; negative `parse-error-retries` write or call option; computed `format`/`strict-json` conflicting with the target; library function argument outside its accepted values | `RangeError` |
 | Call-depth limit exceeded | `RecursionError` |
 | Division by zero; decimal result or `int`-to-`decimal` conversion outside the decimal range | `ArithmeticError` |
-| Engine-setting write the host rejects (non-positive or too long `timeout`, blank `trace-file`); such an `exec` or `shell` `timeout` option; a `Decodable` instantiation of `ask` or `exec` whose composed target has no wire form | `TypeError` |
+| Engine-setting write the host rejects (non-positive or too long `timeout`, invalid `trace-file`); such an `exec` or `shell` `timeout` option; a `Decodable` instantiation of `ask` or `exec` whose composed target has no wire form | `TypeError` |
 | Fallible `as` cast — source does not conform to the target type | `CastError` |
 | `parse` — input is not JSON or AgL value syntax, or does not conform to the target type; a composed target with no JSON form | `ValueParseError` |
 | `std/json` parsing — input is not well-formed JSON | `JsonParseError` |

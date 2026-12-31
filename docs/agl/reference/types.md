@@ -352,10 +352,11 @@ Two related rules:
 - **`as text`** rejects a source that is itself `unit`, a function, or a trait
   value. `print`, interpolation, and `as text` on a value that contains one
   render it ([Conversion matrix](#conversion-matrix)).
-- **A type parameter** is data only as far as its constraints say: `Eq` or
-  `Hashable` gives it equality, `Decodable` makes it a decoding target, and
-  nothing lets it convert to `json`
-  ([Constraint blocks](generics.md#constraint-blocks)).
+- **A type parameter** has equality only under an `Eq` or `Hashable`
+  constraint and is a decoding target only under `Decodable`
+  ([Constraint blocks](generics.md#constraint-blocks)). Whether a cast to
+  `json` succeeds depends on the actual type
+  ([Casts of generic types](generics.md#casts-of-generic-types)).
 
 ## Library types named by the language
 
@@ -404,7 +405,7 @@ conversation ([Sessions](agent-calls.md#sessions)); the host creates its values.
 
 ### `Sandbox`
 
-`Sandbox` is a builtin record naming a sandboxed run's resource limits
+`Sandbox` is a builtin record configuring a sandboxed run
 ([Shell execution](shell-execution.md)). Every field has a default, so the
 bare `Sandbox`, `Sandbox()`, and a partial call such as
 `Sandbox(memory = Some("8G"))` are all valid constructions ([Fieldless and
@@ -445,12 +446,13 @@ program def main() -> unit =
 ```
 
 - **Defaults.** A field without `= <constant expr>` is required; a field with
-  one is optional, and a construction that omits it uses the default. A
-  default is a [folded position](bindings-and-scope.md#folded-positions): it
-  reads no `var`, and an `@param let` it reads contributes its declared
-  initializer, whatever value the host supplies. It is not constant if it
-  depends on the [`Show`](traits.md#show) of a type parameter, as building a
-  trait value whose [default bodies](traits.md#default-bodies) render `T` does.
+  one is optional, and a construction that omits it uses the default. A default
+  is a [folded position](bindings-and-scope.md#folded-positions): it reads no
+  `var`, and an `@param let` it reads contributes its declared initializer,
+  whatever value the host supplies. A required field may not follow a defaulted
+  one unless it is named-only. A default is not constant if it depends on the
+  [`Show`](traits.md#show) of a type parameter, as building a trait value whose
+  [default bodies](traits.md#default-bodies) render `T` does.
 - **`var` fields.** A field marked `var` is a mutable reference slot:
   `receiver.field := value` updates the shared record in place, so every alias
   observes it. `var` is valid on records and enum-member records, not
@@ -546,11 +548,9 @@ read. Otherwise:
 - **No construction in source.** Source cannot construct it, in any form, or
   derive one with `with`.
 - **Non-data.** An opaque record is a
-  [non-data type](#data-and-non-data-types): it has no equality or `json`
-  conversion and cannot be an `ask` or `exec` output type. Its own `Parse`
-  instance permits `parse` and casts from `text`, including `as?`, but not
-  casts from `json`. A type containing an opaque record at any depth is
-  non-data as well and needs its own `Parse` instance to be read from text.
+  [non-data type](#data-and-non-data-types), as is any type containing one:
+  it has no equality or `json` conversion, and is read only from `text`, by a
+  `Parse` instance of its own.
 
 ## Enum types
 
@@ -712,13 +712,14 @@ Recursion is legal only when a finite value can be built — the type must be
 - an enum member that needs no value of the same (or a mutually recursive)
   type — a **base case**, such as `Leaf`;
 - an `array[T]`/`dict[K, V]` field, since the empty container is always a
-  value, as with `Category.subcategories`.
+  value, as with `Category.subcategories`;
+- a field of function or trait type, which holds no value of the types it names.
 
 A declaration with no such escape has no finite value and is rejected where it
 is declared:
 
-- a record or exception with a required field that needs a value of the same,
-  or a mutually recursive, declaration;
+- a record or exception with a field, defaulted or not, that needs a value of
+  the same, or a mutually recursive, declaration;
 - an enum each of whose members does — including an enum whose only member
   carries itself, and a mutually recursive pair with no base case or container
   field on either side.
@@ -1157,7 +1158,9 @@ The widenings of rules 3–5 are limited:
 
 There are no other implicit conversions. In particular an `array` or `dict`,
 even a JSON-shaped one, is never implicitly absorbed into `json`, because an
-implicit conversion never builds a data structure; write `as json`.
+implicit conversion never builds a data structure; write `as json`. A literal
+written where `json` is expected is itself typed `json`
+([Array literals](expressions.md#array-literals)).
 
 Equality operands follow [Values and equality](#values-and-equality).
 
@@ -1278,7 +1281,7 @@ itself.
 | a type parameter, or a type mentioning one, as source or target | any that types for the parameters could make valid | as the same cast written with the actual types; `CastError` where that one is a static error — see [Casts of generic types](generics.md#casts-of-generic-types) |
 | type parameter `T` | `T` | total (no-op) |
 | `unit`, function type, trait type | any type | **static cast error** |
-| any type | `unit`, function type, trait type | **static cast error**, except a `unit` source to a type parameter or `text` to a function alias with its own `Parse` |
+| any type | `unit`, function type, trait type | **static cast error**, except a `unit` source to a type parameter or `text` to an alias of such a type with its own `Parse` |
 
 Any combination not listed is a static cast error; in particular, booleans
 never convert to or from numbers.
@@ -1383,10 +1386,8 @@ narrow.
 
 ### Convertibility to `json`
 
-A type converts to `json` iff no [non-data type](#data-and-non-data-types) —
-`unit`, a function type, a [trait type](#trait-types), or an
-[opaque record](#opaque-records) — and no dict with a non-`Hashable` key is
-reachable from it:
+A type converts to `json` iff no [non-data type](#data-and-non-data-types) and
+no dict with a non-`Hashable` key is reachable from it:
 
 - `text`, `json`, `bool`, `int`, and `decimal` always convert;
 - `array[E]` converts iff `E` does; `dict[K, V]` iff `K` is `Hashable` and `V`
@@ -1527,10 +1528,7 @@ a derived exception against an ancestor-typed value all check, while two
 distinct member types (`Some(1) == None`) do not. Ordering comparisons accept
 only numbers or `text` ([Expressions](expressions.md)).
 
-A [non-data type](#data-and-non-data-types) has **no equality**: function
-types, [trait types](traits.md#trait-types), `unit`, and
-[opaque records](#opaque-records), and transitively an `array`, `dict`, record,
-enum, or exception that contains one at any depth. So `==` on two
+A [non-data type](#data-and-non-data-types) has **no equality**, so `==` on two
 `array[int -> int]` values is a static error. A type parameter is comparable
 only under an `Eq` or `Hashable` constraint
 ([Constraint blocks](generics.md#constraint-blocks)).
@@ -1571,15 +1569,15 @@ naming the declaration matches it. Consequently:
 ## REPL type redeclaration
 
 In the REPL, redeclaring a record, enum, or exception creates a new type that
-shares the old one's name but is unrelated to it. A failed entry changes
-nothing.
+shares the old one's name but is unrelated to it. An entry rejected before it
+runs changes nothing; one that fails while running keeps the types it declared
+before the failure.
 
-**Generation spelling.** Diagnostics and displays spell an earlier generation
-of a redeclared type (or [trait](#repl-trait-and-instance-redeclaration)) as
-`Name#n`, so it reads apart from the current one. `n` counts the declarations
-of that name that took effect (not those of a failed entry), from the oldest:
-`P#1` is the first `P`. A member of a superseded enum is spelled through it, as
-in `P#1::A`.
+**Generation spelling.** Diagnostics and displays spell an earlier generation of
+a redeclared type (or [trait](#repl-trait-and-instance-redeclaration)) as
+`Name#n`, so it reads apart from the current one. `n` counts the declarations of
+that name that took effect, from the oldest: `P#1` is the first `P`. A member of
+a superseded enum is spelled through it, as in `P#1::A`.
 
 - **Later spellings.** Every later spelling of the name — constructor,
   annotation, `catch`, pattern, `is`, bare or qualified — means the new
@@ -1588,8 +1586,8 @@ in `P#1::A`.
   members, methods, and equality; using it where the new type is expected, or
   comparing it with a new value, is a type error. It still matches `_`,
   renders, and matches or casts through an alias declared before the
-  redeclaration: with `type OldA = A` declared first, an earlier `A::Tint`
-  value `v` still satisfies `v is OldA::Tint`.
+  redeclaration: with `type OldA = A` declared first, an earlier
+  `let v: A = A::Tint` still satisfies `v is OldA::Tint`.
 - **Aliases.** An alias names its type permanently; no redeclaration or import
   retargets it. A redeclared alias is a sibling of the one it replaces. A path
   beneath an alias reads the current target path: after `type OldB = Base` and
@@ -1631,10 +1629,9 @@ a [redeclared type](#repl-type-redeclaration):
   implicit resolution; code that already resolved to it keeps it, while a generic
   function takes the instance each later call supplies, and a superseded named
   instance is still usable as a value under its name.
-- **Failed entries.** Which instances a failed entry keeps depends on how they
-  are declared. A context-free instance persists only if execution reached it.
-  An instance with a context is kept wherever it is declared in the entry,
-  provided the types its head and context name are kept. An instance that is
-  not kept supersedes nothing, and a trait redeclared in the failed entry is
-  not kept either. An earlier instance whose head overlaps that of a kept one
-  stays superseded even if what else superseded it is not kept.
+- **Failed entries.** What an entry that fails while running keeps depends on
+  the declaration. A context-free instance persists only if execution reached
+  it. A trait, or an instance with a context, is kept wherever it is declared in
+  the entry, provided the traits and types it names are kept. An instance that
+  is not kept supersedes nothing. An earlier instance whose head overlaps that
+  of a kept one stays superseded even if what else superseded it is not kept.

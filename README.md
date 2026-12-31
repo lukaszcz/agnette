@@ -51,9 +51,10 @@ replacement of differing config files and existing Pandoc defaults.
 
 [AgL highlighting](docs/commands/dev.md) installs for Kate, TextMate, Sublime Text, bat, Emacs, and Pandoc (`pandoc -d agl`).
 
-The AgM home is `$AGM_HOME`, else a populated `.agm` beside the executable, else
-`$HOME/.agm`. A prefix install puts `agm` in `<prefix>/bin` (add it to `PATH`) and the
-AgM home in `<prefix>/.agm`, overriding `$AGM_HOME` while installing.
+The AgM home is `$AGM_HOME`, else `<prefix>/.agm` for an executable at `<prefix>/bin/agm` if
+it holds a package store, else `$HOME/.agm`. A prefix install puts `agm` in `<prefix>/bin`
+(add it to `PATH`) and the AgM home in `<prefix>/.agm`, overriding `$AGM_HOME` while
+installing.
 
 ## Projects
 

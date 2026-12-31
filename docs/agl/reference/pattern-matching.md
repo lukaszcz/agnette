@@ -189,10 +189,11 @@ Write `Fail()` to ignore every field, named-only fields included, or
 destructure them.
 
 **Records and aliases.** A record's owner-qualified form repeats its name,
-`Record::Record(…)`, and either position may instead name an alias leading to
-the record. A pattern spelled through an alias matches the declaration the
-alias denotes, at the alias's type arguments ([Type
-aliases](types.md#type-aliases)).
+`Record::Record(…)`. The owner may instead be an alias leading to the record;
+the constructor is then named like the record, the owner, or an alias between
+them (`Alias::Record(…)`, `Alias::Alias(…)`). A pattern spelled through an
+alias matches the declaration the alias denotes, at the alias's type arguments
+([Type aliases](types.md#type-aliases)).
 
 **Constructor selection.** The scrutinee's static nominal type selects the
 constructor among those visible where the pattern is written:

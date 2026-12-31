@@ -169,11 +169,12 @@ agm run claude
 ```
 
 `agm run` runs a command in a sandbox with a filesystem policy, a network policy, and a memory
-limit. With the installed settings, the command writes only to the current directory and a
-few temporary, cache, and configuration directories, cannot read `~/.ssh` and similar
-directories, and reaches only an allowlist of network domains. Inside that boundary an agent
-can work without permission prompts: the installed configuration starts `claude` with
-`--dangerously-skip-permissions`, and `codex` with `--yolo`.
+limit. With the installed settings, the command writes only to the current directory, the
+project's `notes/`, `scripts/`, `deps/`, and git data, and a few temporary, cache, and
+configuration directories. It cannot read `~/.ssh` and similar directories, and reaches only an
+allowlist of network domains. Inside that boundary an agent can work without permission prompts:
+the installed configuration starts `claude` with `--dangerously-skip-permissions`, and `codex`
+with `--yolo`.
 
 Any command can run this way:
 

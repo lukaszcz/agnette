@@ -250,5 +250,6 @@ execution](shell-execution.md).
 ## Errors
 
 Unterminated strings and holes, unknown (such as `\$`) or unpaired-surrogate
-escapes, a newline inside an expression hole, and an empty or bracketed `$` literal
-are lexical errors ([Lexical structure](lexical-structure.md)).
+escapes, a newline inside an expression hole, and a `$` literal that is empty or
+stands inside brackets are lexical errors ([Lexical
+structure](lexical-structure.md)).

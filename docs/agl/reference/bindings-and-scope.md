@@ -339,7 +339,7 @@ let fallback: Option[int] = Some(retries)
 
 A constant expression is one of:
 
-- a literal, a literal container, or a constructor application;
+- a literal, a literal container, or a constructor, applied or as a value;
 - a [`resource`/`resource-dir`](expressions.md#resource-and-resource-dir) call;
 - a unary operator over a constant expression (`-1`, `not true`);
 - a [template](strings-and-interpolation.md) whose holes are all constant
@@ -451,7 +451,9 @@ determines whether it denotes a type, a value, or a constructor
 how it is declared and the position it appears in.
 
 AgL keeps **two namespaces**: a *type* namespace and a *value* namespace. A
-name may exist in both at once without collision.
+name may exist in both at once: an imported type and an own function of one
+name do not collide. One module, though, may not declare a type or trait and a
+`def`, `let`, or `var` of one name at the same path.
 
 | Declaration | Type namespace | Value namespace |
 | --- | --- | --- |
@@ -707,6 +709,10 @@ scope:
 6. a `finally` body,
 7. each function call (a fresh call scope with parameters bound),
 8. a [suite initializer](#suite-initializers) and a parenthesized block.
+
+A function or lambda parameter, a pattern variable, and a `catch` binder lie
+just outside their body's scope, so the body may shadow them; a `for` variable
+shares its body's scope.
 
 `let` and `var` bind in the *current* scope only; bindings never escape their
 scope. A lambda closes over its definition environment but is not

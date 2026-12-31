@@ -775,8 +775,8 @@ program def main() -> unit =
   a different arity, is a static error.
 - When generic argument inference supplies the context, concrete sibling
   arguments are considered before the contextual lambda.
-- A lambda in juxtaposition position — the right operand of an operator or
-  the lone argument of a single-argument call — must be parenthesized.
+- A lambda must be parenthesized as the right operand of an operator and as the
+  argument of a call written without parentheses.
 - A lambda parameter takes no zone attribute and no default
   ([Parameters](#parameters)).
 
@@ -794,9 +794,9 @@ A `def` may declare type parameters in square brackets after its name
 Type parameters, inference, explicit `::[…]` type arguments, generic functions
 as values, and strict parametricity are specified in [Generics](generics.md).
 
-A constraint that carries run-time data (`Decodable`, or a user trait, whose
-entry is a trait value) makes the function take that data, its **evidence**,
-as an implicit leading argument:
+A constraint on any trait but `Eq` and `Hashable` carries run-time data (a type
+descriptor for `Decodable`, a trait value for the others). The function takes
+that data, its **evidence**, as an implicit leading argument:
 
 - **A call** supplies it from the type arguments it resolves, the caller's
   givens, an [instance](traits.md#instance-resolution), or

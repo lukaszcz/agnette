@@ -18,8 +18,8 @@ an error, silence it, or leave it as a warning.
 | `shell-quoted-hole` | A shell-quoted hole sits inside quotes the shell command text itself opens ([Hole warnings](shell-execution.md#hole-warnings)). | no |
 | `unused-module-doc` | A [REPL](../../commands/agl.md#agm-repl) entry or loaded source starts with a module-level `@!doc`, which documents nothing there. | no |
 
-A warning is reported as `path:line:col: warning: message [name]`, ending in its
-name in brackets.
+A warning is reported at its source position as `warning: message [name]`,
+ending in its name in brackets.
 
 Three mechanisms decide whether a warning is reported:
 

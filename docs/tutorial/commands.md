@@ -22,7 +22,8 @@ Options:
   -h, --help           Show this message and exit.
 ```
 
-The mapping:
+Below them, the help lists the execution options, such as `--agent` and `--timeout`, that every
+program accepts. The mapping:
 
 - A parameter with a default is an option: `max-rounds: int = 3` gives `--max-rounds 5`.
 - A parameter without one is a positional argument, as `file` was in `report.agl`.
