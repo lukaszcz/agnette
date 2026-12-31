@@ -187,8 +187,6 @@ def _resolve(text: str, cwd: Path, sources: _Sources) -> Target:
     location = (cwd / file_text).resolve()
     if fs.is_dir(location) and not marker:
         return Target(text, _search(location, sources))
-    if not location.exists():
-        raise TargetError(f"'{text}': no such file or directory")
     if location.suffix != _MODULE_SUFFIX or not fs.is_file(location):
         expected = "an .agl file" if marker else "a directory or an .agl file"
         if fs.exists(location):
