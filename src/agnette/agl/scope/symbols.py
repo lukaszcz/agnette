@@ -550,13 +550,11 @@ class TypeOwner:
     beneath the enum's own path (``enum Box = ... | Box::Item``): such a name
     selects like a declared member wherever the enum is spelled, through an
     alias too (``B::Item`` with ``type B = Box``). ``arity`` is the number of
-    type parameters the declaration itself takes. ``builtin`` is, for an
-    alias of a built-in type (directly or through aliases), that type in
-    terms of the alias's own type parameters. ``stands_for`` is, for an alias, the type
-    expression it stands for where it is declared: its target expression, or
-    the argument there of an alias standing for one of its type parameters
-    (``Id[Base]`` with ``type Id[T] = T`` stands for ``Base``), or what any
-    other generic alias that is a type of its own stands for with its
+    type parameters the declaration itself takes. ``stands_for`` is, for an
+    alias, the type expression it stands for where it is declared: its target
+    expression, or the argument there of an alias standing for one of its type
+    parameters (``Id[Base]`` with ``type Id[T] = T`` stands for ``Base``), or
+    what any other generic alias that is a type of its own stands for with its
     arguments there (``P[int]`` with ``type P[T] = Plain`` stands for
     ``Plain``). ``is_trait`` marks a trait declaration, ``aliases_trait`` an alias of a trait,
     and ``builtin_trait`` identifies the host trait, if any.
@@ -573,7 +571,6 @@ class TypeOwner:
     target: TypeTarget | None = None
     own_path_referenced: frozenset[str] = frozenset()
     arity: int = 0
-    builtin: TypeExpr | None = None
     stands_for: TypeExpr | None = None
     is_trait: bool = False
     builtin_trait: BuiltinTrait | None = None

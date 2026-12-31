@@ -33,6 +33,10 @@ _ACCEPTED = {
         "import opt\ntype K[T] = opt::Opt[T]\ntype C = K[int]\nC::Non",
         "record opt::Opt::Non",
     ),
+    "alias-of-an-alias-standing-for-its-argument": (
+        "import base\ntype Id[T] = T\ntype C = Id[base::Color]\ntype D = Id[Id[C]]\nD::Green",
+        "record base::Color::Green",
+    ),
     "sibling-through-an-alias": (f"{_HIDING}type C = E\nC::B", "record s::E::B"),
     "sibling-in-a-pattern": (
         f"{_HIDING}let v: E = E::B\ncase v of\n  | E::B => 1\n  | _ => 0",
@@ -57,6 +61,11 @@ _REJECTED: dict[str, tuple[str, type[AglError], str]] = {
         "E[int]::A",
     ),
     "hidden-applied-value": (f"{_APPLIED_HIDING}E[int]::A(x = 1)", HiddenMemberError, "E[int]::A"),
+    "alias-of-an-alias-applied-with-too-few-arguments": (
+        "import base\ntype Second[A, B] = B\ntype C = Second[int]\nC::Green",
+        UnknownMemberError,
+        "C::Green",
+    ),
     "unknown-direct-type": (
         f"{_HIDING}def f(x: E::Zzz) -> int = 1",
         UnknownMemberError,

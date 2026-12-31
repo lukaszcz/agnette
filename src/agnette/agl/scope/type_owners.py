@@ -62,7 +62,6 @@ from agnette.agl.syntax.types import (
     NameT,
     TypeExpr,
     member_type_params,
-    named_builtin_type,
     substitute_type_names,
 )
 
@@ -627,10 +626,9 @@ class TypeOwnerIndex:
         arity = presumed.arity
         denoted, type_expr, through = self._alias_selection(qname, declaration)
         if not is_nominal_type_expr(type_expr, declaration.type_params):
-            structural = TypeOwner(
+            return TypeOwner(
                 None, declaration.node_id, alias=declaration, arity=arity, stands_for=type_expr
             )
-            return _builtin_owner(structural)
         target = None if denoted is None else self.owner(denoted)
         reached = None if through is None else self.owner(through[0])
         if denoted is None or target is None or through is None or reached is None:
@@ -652,7 +650,6 @@ class TypeOwnerIndex:
             target=TypeTarget(denoted, target.decl_node_id),
             own_path_referenced=reached.own_path_referenced,
             arity=arity,
-            builtin=_applied_builtin(reached, through[1]),
             stands_for=type_expr,
             aliases_trait=target.is_trait or target.aliases_trait,
             builtin_trait=target.builtin_trait,
@@ -828,24 +825,6 @@ class TypeOwnerIndex:
                 return ()
             current = self._alias_selection(current, declaration).target
         return ()
-
-
-def _builtin_owner(owner: TypeOwner) -> TypeOwner:
-    """Return *owner* of an alias, with the built-in type it stands for, if any."""
-    builtin = owner.stands_for
-    if builtin is None or named_builtin_type(builtin) is None:
-        return owner
-    return replace(owner, builtin=builtin)
-
-
-def _applied_builtin(target: TypeOwner, spelling: NameT | AppliedT) -> TypeExpr | None:
-    """The built-in type alias *target*, spelled *spelling*, is: its own, with those arguments."""
-    if target.builtin is None or target.alias is None:
-        return None
-    arguments = spelling.args if isinstance(spelling, AppliedT) else ()
-    return substitute_type_names(
-        target.builtin, dict(zip(target.alias.type_params, arguments, strict=False))
-    )
 
 
 def declared_member_scopes(items: tuple[Item, ...]) -> dict[ScopePath, frozenset[str]]:
