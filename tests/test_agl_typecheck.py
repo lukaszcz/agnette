@@ -4145,8 +4145,10 @@ class TestFuncDef:
             ("", "let n: int =\n  let first = 1\n  f()"),
             ("let g = fn(x: int) => return f()\n", "let n: int = g(1)"),
             ("record Box[T]\n  value: T\nlet box = Box(f())\n", "let n: Box[int] = box"),
+            ("record Box[T]\n  value: T\nlet box = Box(f())\n", "let n: int = box.value"),
+            ("def first[A, B](a: A, b: B) -> A = a\n", "let n: int = first(f(), 1)"),
         ],
-        ids=["block-result", "returned-by-a-lambda", "field-of-the-result"],
+        ids=["block-result", "returned-by-a-lambda", "constructed", "field", "generic-call"],
     )
     def test_a_mismatch_names_the_function_its_type_was_inferred_from(
         self, definitions: str, use: str
@@ -4166,11 +4168,22 @@ class TestFuncDef:
         use = f"let t: text = {f' {operator} '.join(f'{name}()' for name in reversed(names))}"
         reject_at(functions + use, use, framed_by=names)
 
-    def test_a_mismatch_names_no_function_its_type_does_not_depend_on(self) -> None:
-        use = "let other: Box[text] = box"
+    @pytest.mark.parametrize(
+        ("binding", "use"),
+        [
+            ("Box(value = 1, note = f())", "let other: Box[text] = made"),
+            ('Box(value = f(), note = "n")', "let other: text = made.count"),
+            ("first(1, f())", "let other: text = made"),
+        ],
+        ids=["other-field", "field-of-a-fixed-type", "other-argument"],
+    )
+    def test_a_mismatch_names_no_function_its_type_does_not_depend_on(
+        self, binding: str, use: str
+    ) -> None:
         reject_at(
-            'def f() = "x"\nrecord Box[T]\n  value: T\n  note: text\n'
-            f"let box = Box(value = 1, note = f())\n{use}",
+            'def f() = "x"\ndef first[A, B](a: A, b: B) -> A = a\n'
+            "record Box[T]\n  value: T\n  note: text\n  count: int = 1\n"
+            f"let made = {binding}\n{use}",
             use,
             framed_by=(),
         )
