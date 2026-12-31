@@ -1727,7 +1727,8 @@ class ReplSession:
         )
         # Every replacement of an enum owner, including replacement by a
         # record or alias, retires its prior inline member scopes. Nested
-        # standalone declarations remain and are copied back below.
+        # standalone declarations remain, and what this entry itself declares
+        # at a retired path is registered below.
         for scope_path in tuple(self._session_scope_nodes):
             if beneath(scope_path, retired_scopes):
                 del self._session_scope_nodes[scope_path]
@@ -1805,7 +1806,6 @@ class ReplSession:
                 or not path
                 or path not in required_scope_paths
                 or beneath(path, unpromoted_type_scope_paths)
-                or beneath(path, retired_scopes)
             ):
                 continue
             self._session_scope_nodes[path] = ScopeNode(
@@ -1832,8 +1832,11 @@ class ReplSession:
             for name, ref in node.members.items():
                 if (
                     not beneath(ref.scope_path, unpromoted_type_scope_paths)
-                    and not beneath((*path, name), retired_scopes)
                     and _is_promoted(ref.decl_node_id)
+                    and (
+                        ref.decl_node_id in entry_declaration_node_ids
+                        or (*path, name) not in retired_scopes
+                    )
                 ):
                     session_node.register_member(name, ref)
             # A promoted use this entry writes replaces the retained ones scope decided.

@@ -1358,14 +1358,15 @@ def resolve_program(
 
     # What earlier REPL entries retain stays current unless the entry
     # redeclares its path or retires the member scope it lies in.
+    declared = declared_member_scopes(graph.modules[graph.entry_id].program.body.items)
+    retired = retired_member_scopes(entry_repl_session_type_paths or {}, declared)
     if entry_repl_session_scope_nodes is not None:
         reject_declaring_beneath_retained(
             graph.modules[graph.entry_id].program,
             entry_repl_session_scope_nodes,
             entry_repl_session_type_paths or {},
+            retired,
         )
-    declared = declared_member_scopes(graph.modules[graph.entry_id].program.body.items)
-    retired = retired_member_scopes(entry_repl_session_type_paths or {}, declared)
     retained_type_owners = (
         None
         if entry_repl_session_type_paths is None

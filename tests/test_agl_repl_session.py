@@ -5619,6 +5619,44 @@ enum Agent
 
         assert isinstance(retired.failure, UnknownMemberError)
 
+    @pytest.mark.parametrize("replacement", ["enum Color | New", "record Color\n  z: int"])
+    @pytest.mark.parametrize(
+        ("declaration", "use"),
+        [
+            ("def Color::Old() -> int = 5", "Color::Old()"),
+            ("scope Color\n  let Old = 5\nend Color", "Color::Old"),
+            ("record Color::Old\n  y: int", "Color::Old(y = 5).y"),
+            ("enum Color::Old | P(y: int) | Q", "Color::Old::P(y = 5).y"),
+            ("def Color::Old::m() -> int = 5", "Color::Old::m()"),
+            ("type Color::Old = int", "let n: Color::Old = 5"),
+        ],
+        ids=["function", "binding", "record", "enum", "function-beneath", "alias"],
+    )
+    def test_a_declaration_takes_the_path_of_a_member_its_entry_retires(
+        self, replacement: str, declaration: str, use: str
+    ) -> None:
+        """What one entry declares at a dropped member's path stays for later entries."""
+        session = open_session()
+        assert session.eval_entry("enum Color | Old(x: int) | New").ok
+
+        replaced = session.eval_entry(f"{replacement}\n{declaration}")
+        used = session.eval_entry(use)
+
+        assert replaced.ok, replaced.diagnostics
+        assert used.ok, used.diagnostics
+        assert used.value == IntValue(5)
+
+    def test_a_partial_entry_keeps_what_it_declared_at_a_retired_members_path(self) -> None:
+        session = open_session()
+        assert session.eval_entry("enum Color | Old(x: int) | New").ok
+
+        failed = session.eval_entry(
+            "enum Color | New\ndef Color::Old() -> int = 5\nlet crash = [1][5]"
+        )
+
+        assert not failed.ok
+        assert session.eval_entry("Color::Old()").value == IntValue(5)
+
     @pytest.mark.parametrize("same_entry", [True, False])
     def test_redeclaring_a_trait_retires_a_member_it_no_longer_has(self, same_entry: bool) -> None:
         session = open_session()

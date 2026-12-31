@@ -164,6 +164,7 @@ from agnette.agl.scope.type_names import (
 )
 from agnette.agl.scope.type_owners import (
     TypeOwnerIndex,
+    beneath,
     owned_constructors,
     root_type_names,
 )
@@ -468,14 +469,18 @@ def reject_declaring_beneath_retained(
     program: Program,
     scope_nodes: Mapping[ScopePath, ScopeNode],
     type_paths: Mapping[ScopePath, TypeOwner],
+    retired: frozenset[ScopePath],
 ) -> None:
     """Reject an alias REPL entry *program* declares where an earlier entry declared beneath it.
 
-    See :func:`_retained_beneath`.
+    See :func:`_retained_beneath`. Nothing earlier remains at or beneath the
+    member scopes the entry *retired*.
     """
     for item, path in _declaring_items(_root_items_as_written(program.body.items)[0]):
-        if isinstance(item, TypeAlias) and _retained_beneath(
-            (*path, item.name), scope_nodes, type_paths
+        if (
+            isinstance(item, TypeAlias)
+            and not beneath((*path, item.name), retired)
+            and _retained_beneath((*path, item.name), scope_nodes, type_paths)
         ):
             raise _beneath_alias_error((*path, item.name), item.span)
 
