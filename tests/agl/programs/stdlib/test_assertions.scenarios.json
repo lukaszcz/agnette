@@ -46,6 +46,15 @@
       }
     },
     {
+      "name": "values_are_compared_as_their_own_show_spells_them",
+      "params": {
+        "mode": "own-show"
+      },
+      "expect": {
+        "stdout": "  a\n+ b\n--\n  a\n- b\n--\n  expected: b\n  actual: a\n"
+      }
+    },
+    {
       "name": "raised_returns_exceptions_and_lets_assertion_failures_through",
       "params": {
         "mode": "raised"
@@ -62,7 +71,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 87
+          "line": 102
         }
       }
     },
@@ -74,7 +83,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 88
+          "line": 103
         }
       }
     },
@@ -86,7 +95,7 @@
       "expect": {
         "raises": {
           "type": "AssertionError",
-          "line": 33
+          "line": 40
         }
       }
     }

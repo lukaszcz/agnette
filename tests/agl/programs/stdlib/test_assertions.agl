@@ -12,6 +12,13 @@ enum Shape
   | Dot
   | Line(points: array[Point])
 
+# Shown as its text, which may span lines.
+record Page
+  body: text
+
+instance Show[Page]
+  def show(self) = self.body
+
 exception Boom extends Exception
 
 def boom() -> int = raise Boom(message = "boom")
@@ -66,6 +73,13 @@ def several-lines() -> unit =
 def one-side-several-lines() -> unit =
   print details-of(fn() => assert-eq::[Shape](Shape::Line([Point(1, 2)]), Shape::Dot))
 
+def own-show() -> unit =
+  print details-of(fn() => assert-eq(Page("a\nb"), Page("a")))
+  print "--"
+  print details-of(fn() => assert-eq(Page("a"), Page("a\nb")))
+  print "--"
+  print details-of(fn() => assert-eq(Page("a"), Page("b")))
+
 def exceptions() -> unit =
   let caught = raised(boom)
   print "%{caught is Boom}: %{caught.message}"
@@ -83,6 +97,7 @@ program def main(mode: text) -> unit =
     | "single-line" => single-line()
     | "several-lines" => several-lines()
     | "one-side" => one-side-several-lines()
+    | "own-show" => own-show()
     | "raised" => exceptions()
     | "uncaught-assert" => assert(false, "located")
     | "uncaught-assert-eq" => assert-eq(1, 2)
