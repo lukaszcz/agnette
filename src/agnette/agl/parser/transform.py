@@ -1330,7 +1330,7 @@ class AstBuilder(Transformer):
 
     def qual_applied_type(self, meta: Meta, args: _Args) -> AppliedT:
         """qual_ref_chain type_lsqb type_arg_list RSQB — qualified application."""
-        qualifier = next(a for a in args if isinstance(a, syntax.QualifierChain))
+        qualifier = cast(syntax.QualifierChain, args[0])
         type_args = _find_type_args(args)
         return AppliedT(
             name=qualifier.member,
@@ -1346,17 +1346,7 @@ class AstBuilder(Transformer):
 
     def type_params(self, meta: Meta, args: _Args) -> tuple[str, ...]:
         """type_params: type_lsqb type_param_list RSQB"""
-        return cast(
-            tuple[str, ...],
-            next(
-                (
-                    a
-                    for a in args
-                    if isinstance(a, tuple) and len(a) > 0 and all(isinstance(x, str) for x in a)
-                ),
-                (),
-            ),
-        )
+        return cast(tuple[str, ...], next(a for a in args if isinstance(a, tuple)))
 
     def type_param_list(self, meta: Meta, args: _Args) -> tuple[str, ...]:
         """type_param_list: type_name (COMMA type_name)*"""
@@ -2440,7 +2430,7 @@ class AstBuilder(Transformer):
         """loop_expr: loop_clauses "do" loop_bound? do_body loop_end
 
         In LALR mode, absent optional rules are simply not included in the
-        tree (maybe_placeholders does not insert None).  Non-Token children:
+        tree (maybe_placeholders does not insert None).  Children:
           0    : loop_clauses result  — always present (tuple)
           1    : loop_bound result    — present only when loop_bound is given
           last : loop_end result      — always present last (Expr or None)
@@ -2448,18 +2438,12 @@ class AstBuilder(Transformer):
 
         String terminal ``"do"`` is stripped by Lark and never appears.
         """
-        # String terminals ("do") are stripped by Lark; loop_end returns Expr|None
-        # (loop_until → Expr, loop_done → None) — neither is a Token, so don't
-        # filter on isinstance(Token).  Only the terminal tokens (DO_LSQB, RSQB
-        # etc.) inside sub-rules are filtered by *those* rules' transformers.
-        children = [a for a in args if not isinstance(a, Token)]
-
         clauses = cast(
             "tuple["
             "  tuple[str, syntax.Expr, syntax.Expr | None, bool, syntax.Expr | None] | None,"
             "  syntax.Expr | None"
             "]",
-            children[0],
+            args[0],
         )
         for_var: str | None = None
         for_iter: syntax.Expr | None = None
@@ -2471,12 +2455,10 @@ class AstBuilder(Transformer):
         while_cond: syntax.Expr | None = clauses[1]
 
         # loop_end is always the last child; do_body is second-to-last.
-        until_cond: syntax.Expr | None = cast("syntax.Expr | None", children[-1])
-        body = cast(syntax.Expr, children[-2])
+        until_cond: syntax.Expr | None = cast("syntax.Expr | None", args[-1])
+        body = cast(syntax.Expr, args[-2])
         # loop_bound is present only when len == 4.
-        bound: syntax.Expr | None = (
-            cast("syntax.Expr | None", children[1]) if len(children) == 4 else None
-        )
+        bound: syntax.Expr | None = cast("syntax.Expr | None", args[1]) if len(args) == 4 else None
         # A non-positive bound (e.g. do[0] or do[-1]) is NOT rejected here: per
         # the loop design a bound n <= 0 runs the body zero times and
         # completes normally.  The lowerer's runtime bound check handles it.
