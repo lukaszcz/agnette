@@ -142,9 +142,9 @@ def write_archive(package_root: Path, destination: Path) -> ArchiveMetadata:
     source_root = _capture_source_root(root)
     try:
         _validate_destination(root, destination)
-        manifest, prefix, contents = _archive_distribution(root)
+        manifest, contents = _archive_distribution(root)
         metadata = _metadata(manifest, contents)
-        _write_archive_in_open_parent(source_root, destination, prefix, contents)
+        _write_archive_in_open_parent(source_root, destination, _entry_prefix(manifest), contents)
         return metadata
     finally:
         os.close(source_root.fd)
@@ -160,7 +160,7 @@ def archive_source_manifest(package_root: Path) -> PackageManifest:
     about to run anyway.
     """
     root = _package_root(package_root)
-    _source, manifest, _prefix = _source_distribution_manifest(root)
+    _source, manifest = _source_distribution_manifest(root)
     return manifest
 
 
@@ -177,10 +177,8 @@ def validate_archive_source(
     """
 
     root = _package_root(package_root)
-    source_manifest, manifest, prefix = _source_distribution_manifest(root)
-    _archive_path(prefix + MANIFEST_NAME)
+    source_manifest, manifest = _source_distribution_manifest(root)
     contents = _archive_contents(root, manifest)
-    _validate_content_paths(prefix, contents)
     # Imported lazily so agnette.packages.archive stays importable without the AgL
     # parser for manifest/metadata reads that never resolve a module tree;
     # validating an archive's discipline needs it here.
@@ -657,8 +655,8 @@ def _validate_destination(root: Path, destination: Path) -> None:
             )
 
 
-def _source_distribution_manifest(root: Path) -> tuple[PackageManifest, PackageManifest, str]:
-    """Build a source tree's own and distributed manifests and its entry prefix.
+def _source_distribution_manifest(root: Path) -> tuple[PackageManifest, PackageManifest]:
+    """Build a source tree's own and distributed manifests.
 
     Both manifests' commands already include the package's own source-declared
     registrations, so an archive carries the same complete command table an
@@ -675,23 +673,20 @@ def _source_distribution_manifest(root: Path) -> tuple[PackageManifest, PackageM
         source_manifest = package_with_source_commands(PackageInfo.live_source(root)).manifest
     except (DisciplineError, ManifestError) as exc:
         raise ArchiveError(str(exc)) from exc
-    manifest = distribution_manifest(source_manifest)
-    return source_manifest, manifest, _entry_prefix(manifest)
+    return source_manifest, distribution_manifest(source_manifest)
 
 
-def _archive_distribution(root: Path) -> tuple[PackageManifest, str, dict[str, bytes]]:
+def _archive_distribution(root: Path) -> tuple[PackageManifest, dict[str, bytes]]:
     """Build the manifest and selected content set for a portable archive."""
-    _source, manifest, prefix = _source_distribution_manifest(root)
-    _archive_path(prefix + MANIFEST_NAME)
-    contents = _archive_contents(root, manifest)
-    _validate_content_paths(prefix, contents)
-    return manifest, prefix, contents
+    _source, manifest = _source_distribution_manifest(root)
+    return manifest, _archive_contents(root, manifest)
 
 
 def _archive_contents(root: Path, manifest: PackageManifest) -> dict[str, bytes]:
+    prefix = _entry_prefix(manifest)
     selected: list[tuple[str, Path, int]] = []
     for relative, path in _as_archive_error(lambda: distribution_files(root)):
-        _archive_path(relative)
+        _archive_path(prefix + relative)
         try:
             size = path.stat().st_size
         except OSError as exc:
@@ -876,17 +871,7 @@ def _validate_portable_components(parts: tuple[str, ...], value: str) -> None:
             )
 
 
-def _validate_content_paths(prefix: str, contents: dict[str, bytes]) -> None:
-    _validate_size_limits(
-        len(contents), ((path, len(content)) for path, content in contents.items())
-    )
-    for path in contents:
-        _archive_path(prefix + path)
-    _reject_casefolding_collisions(contents)
-
-
 def _validate_prefix(prefix: str, manifest: PackageManifest) -> None:
-    _archive_path(prefix + MANIFEST_NAME)
     if prefix != _entry_prefix(manifest):
         raise ArchiveError(
             f"package archive entries are under {prefix!r}, but its manifest "

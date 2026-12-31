@@ -29,6 +29,7 @@ from agnette.packages.manifest import CommandSpec, expanded_commands
 from agnette.packages.record import RecordEntry, serialize_record
 from tests._package_helpers import archive_contents, write_zip
 from tests._parse_counts import parse_counts
+from tests._proc_helpers import open_fd_count
 
 
 def _package_tree(tmp_path: Path) -> Path:
@@ -315,11 +316,13 @@ def test_write_archive_materializes_source_symlinks_and_rejects_casefolding_coll
     (root / "linked.agl").symlink_to(root / MODULE_TREE_DIRNAME / "main.agl")
     archive_path = tmp_path / "linked.agmpkg"
 
+    descriptors = open_fd_count()
     write_archive(root, archive_path)
     extracted = tmp_path / "extracted"
     extracted.mkdir()
     extract_archive(archive_path, extracted)
 
+    assert open_fd_count() == descriptors
     assert (extracted / "linked.agl").read_text(encoding="utf-8") == (
         "program def main() -> unit = ()\n"
     )
@@ -547,6 +550,22 @@ def test_write_archive_rejects_a_source_that_grows_past_a_limit_after_inspection
     payload.write_bytes(b"small")
     monkeypatch.setattr(package_archive, limit, 4096)
     _after_source_stat(monkeypatch, payload, lambda: payload.write_bytes(b"x" * 8192))
+
+    with pytest.raises(ArchiveError):
+        write_archive(root, tmp_path / "package.agmpkg")
+    assert not (tmp_path / "package.agmpkg").exists()
+
+
+def test_write_archive_counts_every_file_towards_the_total_after_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file that grew fits the limit alone, but not beside its neighbour."""
+    root = _package_tree(tmp_path)
+    (root / "neighbour.bin").write_bytes(b"x" * 3000)
+    payload = root / "payload.bin"
+    payload.write_bytes(b"small")
+    monkeypatch.setattr(package_archive, "MAX_ARCHIVE_TOTAL_SIZE", 4096)
+    _after_source_stat(monkeypatch, payload, lambda: payload.write_bytes(b"x" * 3000))
 
     with pytest.raises(ArchiveError):
         write_archive(root, tmp_path / "package.agmpkg")
@@ -1367,6 +1386,22 @@ def test_write_archive_rejects_windows_portability_invalid_components(
 
     with pytest.raises(ArchiveError, match=re.escape(repr(component))):
         write_archive(root, tmp_path / "package.agmpkg")
+
+
+def test_an_archive_path_component_has_at_most_255_characters(tmp_path: Path) -> None:
+    root = _package_tree(tmp_path)
+    (root / ("a" * 255)).write_text("longest", encoding="utf-8")
+    archive_path = tmp_path / "package.agmpkg"
+
+    metadata = write_archive(root, archive_path)
+    assert _verify(archive_path) == metadata
+
+    contents = archive_contents(archive_path)
+    prefix = "review_tools-1.2.3/"
+    contents[prefix + "a" * 256] = contents.pop(prefix + "a" * 255)
+    _write_recorded_zip(archive_path, prefix, dict(sorted(contents.items())))
+    with pytest.raises(ArchiveError):
+        _verify(archive_path)
 
 
 def test_write_archive_rejects_excessive_path_depth(
