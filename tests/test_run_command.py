@@ -511,11 +511,15 @@ class TestRunErrors:
         assert _run(_args("echo", "hi", no_sandbox=True, memory="not-a-valid-limit")) == 1
         assert "not-a-valid-limit" in capsys.readouterr().err
 
-    @pytest.mark.parametrize("content", [b"{not valid json", b"\xff"], ids=["json", "utf-8"])
+    @pytest.mark.parametrize(
+        "content",
+        [b"{not valid json", b"\xff", b'["not", "an object"]', b"null"],
+        ids=["json", "utf-8", "array", "null"],
+    )
     def test_a_malformed_settings_file_exits_1_without_a_traceback(
         self, host: _Host, capsys: pytest.CaptureFixture[str], content: bytes
     ) -> None:
-        """Regression: undecodable text was reported as an invalid settings path."""
+        """Regression: undecodable text was an invalid settings path, a non-object no settings."""
         host.install("srt")
         host.sandbox_settings(content)
 

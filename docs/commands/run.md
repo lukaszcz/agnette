@@ -81,8 +81,8 @@ alias = "claude --dangerously-skip-permissions"
 
 ## Sandbox settings
 
-A settings file is a JSON document with `network` and `filesystem` policies. Settings are
-resolved as follows:
+A settings file is a JSON object with `network` and `filesystem` policies; any other content,
+`null` included, is an error. Settings are resolved as follows:
 
 - Per settings directory: prefer `<command>.json`, else the aliased command's settings
   file, else `default.json`. Finding none in any directory is an error.

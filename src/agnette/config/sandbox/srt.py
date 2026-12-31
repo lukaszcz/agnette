@@ -16,22 +16,21 @@ from agnette.agm.project.layout import (
     project_scripts_dir,
 )
 from agnette.config.home import agm_home_dir
+from agnette.util.text import bounded
 
 JsonDict = dict[str, object]
 
 _OBJECT_KEYS = frozenset({"network", "filesystem", "ignoreViolations"})
 
 
-def json_dict(value: object) -> JsonDict:
-    if isinstance(value, dict):
-        return cast(JsonDict, value)
-    return {}
-
-
 def load_settings(path: Path) -> JsonDict:
+    """Return the settings in *path*; ``ValueError`` unless it holds a JSON object."""
     with path.open("r", encoding="utf-8") as handle:
         raw: object = json.load(handle)
-    return json_dict(raw)
+    if not isinstance(raw, dict):
+        found = bounded(json.dumps(raw, ensure_ascii=False))
+        raise ValueError(f"expected a JSON object, got {found}")
+    return cast(JsonDict, raw)
 
 
 def merge_settings_chain(settings_list: list[JsonDict]) -> JsonDict:

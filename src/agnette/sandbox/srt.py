@@ -35,13 +35,15 @@ def _load_settings_or_raise(path: Path, *, cwd: Path) -> JsonDict:
 
     try:
         return load_settings(path)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:
         if isinstance(error, OSError):
             reason = os_error_reason(error)
         elif isinstance(error, UnicodeDecodeError):
             reason = "file is not valid UTF-8 text"
-        else:
+        elif isinstance(error, json.JSONDecodeError):
             reason = f"invalid JSON: {error}"
+        else:
+            reason = str(error)
         raise SandboxSettingsError(
             f"failed to load sandbox settings {display_path(path, cwd=cwd)}: {reason}"
         ) from error

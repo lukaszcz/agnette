@@ -11,7 +11,6 @@ import pytest
 import agnette.core.dry_run as dry_run
 from agnette.config.sandbox.srt import (
     JsonDict,
-    json_dict,
     load_settings,
     merge_settings,
     merge_settings_chain,
@@ -34,43 +33,16 @@ def reset_dry_run() -> Generator[None, None, None]:
 
 
 # ===========================================================================
-# agnette.config.sandbox.srt — json_dict
-# ===========================================================================
-
-
-@pytest.mark.parametrize("value", [None, "hello", 42, [1, 2, 3], True])
-def test_json_dict_maps_a_non_object_to_an_empty_dict(value: object) -> None:
-    assert json_dict(value) == {}
-
-
-def test_json_dict_returns_an_object_unchanged() -> None:
-    data: dict[str, object] = {"a": {"b": 1}}
-    assert json_dict(data) is data
-
-
-# ===========================================================================
 # agnette.config.sandbox.srt — load_settings
 # ===========================================================================
 
 
 class TestLoadSettings:
-    def test_loads_valid_json_dict(self, tmp_path: Path) -> None:
+    def test_loads_a_json_object(self, tmp_path: Path) -> None:
         settings_file = tmp_path / "settings.json"
         settings_file.write_text(json.dumps({"enabled": True, "network": {}}), encoding="utf-8")
         result = load_settings(settings_file)
         assert result == {"enabled": True, "network": {}}
-
-    def test_returns_empty_dict_for_json_non_object(self, tmp_path: Path) -> None:
-        settings_file = tmp_path / "settings.json"
-        settings_file.write_text(json.dumps([1, 2, 3]), encoding="utf-8")
-        result = load_settings(settings_file)
-        assert result == {}
-
-    def test_returns_empty_dict_for_json_null(self, tmp_path: Path) -> None:
-        settings_file = tmp_path / "settings.json"
-        settings_file.write_text("null", encoding="utf-8")
-        result = load_settings(settings_file)
-        assert result == {}
 
     def test_raises_on_invalid_json(self, tmp_path: Path) -> None:
         settings_file = tmp_path / "bad.json"
