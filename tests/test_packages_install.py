@@ -2790,17 +2790,18 @@ def test_reinstall_keeps_the_previous_tree_if_cleanup_fails(
     assert len(tuple(replaced.root.parent.glob(".agm-previous-*"))) == 1
 
 
-def test_dry_run_reinstall_reports_a_source_distribution_error(tmp_path: Path) -> None:
+@pytest.mark.parametrize("dry", [True, False])
+def test_reinstall_reports_a_source_distribution_error(tmp_path: Path, dry: bool) -> None:
     source = _package(tmp_path / "source", "alpha", "1.0.0")
     home = tmp_path / "home"
     installed = install_directory(source, home=home, env={})
     os.mkfifo(source / "pipe")
-    dry_run.set_enabled(True)
+    dry_run.set_enabled(dry)
 
     with pytest.raises(PackageInstallError):
         install_directory_with_plan(global_layers(home, {}), source, reinstall=True)
 
-    assert (installed.root / "package.toml").is_file()
+    assert verify_record(installed.root)
 
 
 def test_reinstall_directory_replaces_the_complete_existing_tree(tmp_path: Path) -> None:
