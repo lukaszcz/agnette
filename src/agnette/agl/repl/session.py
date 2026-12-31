@@ -31,6 +31,7 @@ from agnette.agl.lexer.positions import LineIndex, entry_padding, tab_position
 from agnette.agl.lexer.tokens import LAYOUT_TOKENS
 from agnette.agl.modules.ids import diagnostic_spelling
 from agnette.agl.repl.entry import (
+    ENTRY_INTERRUPTED,
     REPL_LABEL,
     EntryKind,
     EntryResult,
@@ -979,7 +980,7 @@ class ReplSession:
         shares; a source recorded for any other text is ignored.
 
         Completed runtime initializers are promoted even when a later initializer
-        fails.
+        fails. An interrupt fails the entry: one that has not started running does nothing.
 
         REPL-only fallback: when the entry fails to evaluate as a program, the
         loop tries to read it as a bare type expression (e.g. ``int``, a declared
@@ -991,7 +992,10 @@ class ReplSession:
         bindings keep their normal echo.
         """
         source = self._begin_entry(origin)
-        result = self._eval_entry(text, check_only=check_only, source=source, lexed=lexed)
+        try:
+            result = self._eval_entry(text, check_only=check_only, source=source, lexed=lexed)
+        except KeyboardInterrupt:
+            result = self._fail([Diagnostic(message=ENTRY_INTERRUPTED)], [], scope_failed=True)
         return relocate(result, self._place, unplaced=REPL_LABEL)
 
     @contextmanager

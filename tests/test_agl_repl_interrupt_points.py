@@ -10,18 +10,23 @@ from types import CodeType, SimpleNamespace
 
 import pytest
 
+from agnette.agl.repl import ReplSession
 from agnette.agl.semantics.values import BoolValue, IntValue
-from tests._agl_helpers import eval_ok, repl_session_with_root
+from tests._agl_helpers import eval_ok, repl_session, repl_session_with_root
+from tests._repl_helpers import loop_output
 
 _CONSTANTS = 200
 _TOOL = 4
 
 
 @contextlib.contextmanager
-def _ctrl_c(monkeypatch: pytest.MonkeyPatch, after: int | None) -> Iterator[list[int]]:
+def _ctrl_c(
+    monkeypatch: pytest.MonkeyPatch, after: int | None, *, started: bool = False
+) -> Iterator[list[int]]:
     """Raise Ctrl-C once *after* lines have run since a companion called ``interrupts.start``.
 
-    Yields the lines run up to ``interrupts.stop``.
+    Yields the lines run up to ``interrupts.stop``. With *started*, count from the start of
+    the block to its end.
     """
     lines = [0]
     monitoring = sys.monitoring
@@ -41,9 +46,12 @@ def _ctrl_c(monkeypatch: pytest.MonkeyPatch, after: int | None) -> Iterator[list
     monkeypatch.setitem(sys.modules, "interrupts", SimpleNamespace(start=start, stop=stop))
     monitoring.use_tool_id(_TOOL, "ctrl-c")
     monitoring.register_callback(_TOOL, monitoring.events.LINE, count)
+    if started:
+        start()
     try:
         yield lines
     finally:
+        stop()
         monitoring.free_tool_id(_TOOL)
 
 
@@ -78,8 +86,7 @@ def test_an_import_interrupted_anywhere_can_be_repeated(
         root = tmp_path / f"at-{tenth}"
         _library(root)
         session = repl_session_with_root(root, default_stdlib=False)
-        # The session reports an interrupt of the running entry; the loop, any other.
-        with contextlib.suppress(KeyboardInterrupt), _ctrl_c(monkeypatch, lines[0] * tenth // 10):
+        with _ctrl_c(monkeypatch, lines[0] * tenth // 10):
             assert not session.eval_entry(_IMPORT).ok
 
         with _ctrl_c(monkeypatch, None):
@@ -87,3 +94,54 @@ def test_an_import_interrupted_anywhere_can_be_repeated(
         assert eval_ok(session, "first::make() == second::c1").value == BoolValue(True)
         last = f"first::one + second::c{_CONSTANTS - 1}.value"
         assert eval_ok(session, last).value == IntValue(_CONSTANTS)
+
+
+def test_an_entry_interrupted_while_it_compiles_does_nothing_and_can_be_repeated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = "count := count + 1\nrecord R\n  b: int\nlet new = R(2)\ndef get() -> int = new.b"
+
+    def opened() -> ReplSession:
+        session = repl_session(default_stdlib=False)
+        eval_ok(session, "record R\n  a: int\nlet old = R(1)\nvar count = 0")
+        return session
+
+    for session in (opened(), opened()):
+        with _ctrl_c(monkeypatch, None, started=True) as lines:
+            eval_ok(session, entry)
+
+    for tenth in range(1, 9):
+        session = opened()
+        with _ctrl_c(monkeypatch, lines[0] * tenth // 10, started=True):
+            interrupted = session.eval_entry(entry)
+        assert not interrupted.ok and interrupted.diagnostics
+        assert loop_output(session, "count", "R(3).a", "new")[:2] == ["0", "3"]
+
+        assert loop_output(session, entry, "get() + old.a + count") == ["get declared", "4"]
+
+
+def test_ctrl_c_while_a_companion_is_imported_only_aborts_its_entry(
+    tmp_path: Path,
+) -> None:
+    """The interrupted entry declares nothing, and a loaded file stops at it."""
+    interrupted = tmp_path / "interrupted"
+    (tmp_path / "slow.agl").write_text("extern def one() -> int\n")
+    (tmp_path / "slow.py").write_text(
+        f"import pathlib\nmarker = pathlib.Path({str(interrupted)!r})\n"
+        "if not marker.exists():\n    marker.touch()\n    raise KeyboardInterrupt\n\n"
+        "def one():\n    return 1\n"
+    )
+    source = tmp_path / "load.agl"
+    source.write_text("var kept = 5\nimport slow\nlet skipped = 6\n")
+    session = repl_session_with_root(tmp_path, default_stdlib=False)
+
+    output = loop_output(
+        session, f":load {source}", "kept := kept + 1", "kept", "skipped", "slow::one()"
+    )
+
+    assert interrupted.exists()
+    assert output[0].startswith("kept : int = 5\n")
+    assert output[1] == "6"
+    assert "skipped" in output[2]
+    assert len(output) == 4
+    assert loop_output(session, "import slow", "slow::one() + kept") == ["7"]

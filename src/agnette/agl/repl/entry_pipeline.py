@@ -18,7 +18,7 @@ from weakref import proxy
 
 from agnette.agl.diagnostics import AglError, Diagnostic, diagnostic_from_span
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
-from agnette.agl.repl.entry import EntryResult
+from agnette.agl.repl.entry import ENTRY_INTERRUPTED, EntryResult
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -797,6 +797,9 @@ class EntryPipeline:
             self._ctx._link_image.restore_state(link_snapshot)
             diagnostic = diagnostic_from_span(str(exc), exc.span)
             return self._ctx._fail([diagnostic], warnings)
+        except KeyboardInterrupt:
+            self._ctx._link_image.restore_state(link_snapshot)
+            raise
         from agnette.agl.ir.static_keys import (
             FunctionParamSlot,
             host_param_module,
@@ -820,14 +823,6 @@ class EntryPipeline:
         if environment_diagnostic is not None:
             self._ctx._link_image.restore_state(link_snapshot)
             return self._ctx._fail([environment_diagnostic], warnings)
-        # Companions come first: reading a seed with its type's own ``Parse`` may call them.
-        extern_diagnostics = _wire_extern_registry(
-            checked=checked_program,
-            registry=host_env.extern_registry,
-            companion_paths=companion_paths,
-            roots=self._ctx._ensure_roots(),
-            descriptors=ValueDescriptors.from_program(lowered.program),
-        )
 
         def reject(diagnostics: list[Diagnostic]) -> EntryResult:
             """Fail the entry before anything runs or is promoted.
@@ -858,6 +853,17 @@ class EntryPipeline:
                 ok=False,
             )
 
+        # Companions come first: reading a seed with its type's own ``Parse`` may call them.
+        try:
+            extern_diagnostics = _wire_extern_registry(
+                checked=checked_program,
+                registry=host_env.extern_registry,
+                companion_paths=companion_paths,
+                roots=self._ctx._ensure_roots(),
+                descriptors=ValueDescriptors.from_program(lowered.program),
+            )
+        except KeyboardInterrupt:
+            return reject([Diagnostic(message=ENTRY_INTERRUPTED)])
         if extern_diagnostics:
             return reject(extern_diagnostics)
         pending_raw_param_values = {
@@ -898,7 +904,7 @@ class EntryPipeline:
             # A declared setting default the host rejects, met while opening the reading.
             return raised(raised_to_run_error(exc, lowered.program))
         except KeyboardInterrupt:
-            return reject([Diagnostic(message="Entry interrupted — entry aborted.")])
+            return reject([Diagnostic(message=ENTRY_INTERRUPTED)])
         decoded_binding_seeds, decoded_function_seeds = split_host_param_values(
             {key: value for key, (_tier, value) in decoded_params.values.items()}
         )
@@ -1149,7 +1155,7 @@ class EntryPipeline:
             cancellation_message = (
                 "Agent call cancelled — entry aborted."
                 if isinstance(exc, AgentCancelled)
-                else "Entry interrupted — entry aborted."
+                else ENTRY_INTERRUPTED
             )
             return partial_failure(
                 diagnostics=[Diagnostic(message=cancellation_message)], error=None
