@@ -401,7 +401,7 @@ def _option_token_ownership(token: str, options: OptionValueMap) -> tuple[bool, 
         flag, separator, _value = token.partition("=")
         takes_value = option_values.get(flag)
         return (takes_value is not None, bool(takes_value and not separator))
-    if not token.startswith("-") or token == "-":
+    if not token.startswith("-"):
         return False, False
     recognized = False
     short_group = token[1:]
@@ -1023,24 +1023,17 @@ class _ProgramClickCommand(click.Command):
                     continue
                 index += 1
                 continue
-            if not token.startswith("-") or token == "-":
-                index += 1
-                continue
-            for offset, short in enumerate(token[1:]):
+            read = 1
+            for offset, short in enumerate(token[1:] if token.startswith("-") else ""):
                 spelling = f"-{short}"
                 if spelling in self.ambiguous_options:
                     return spelling
                 takes_value = option_values.get(spelling)
-                if takes_value is None:
-                    index += 1
+                if takes_value is not False:
+                    # The rest is a value, or follows an option Click rejects.
+                    read = 2 if takes_value and offset + 2 == len(token) else 1
                     break
-                if takes_value:
-                    index += 2 if offset + 2 == len(token) else 1
-                    break
-            else:
-                index += 1
-                continue
-            continue
+            index += read
         return None
 
     def collect_usage_pieces(self, ctx: click.Context) -> list[str]:
@@ -1291,9 +1284,7 @@ class ProgramCommand:
         """Render *error*; an unknown option spelling a positional argument's name says so."""
         if isinstance(error, click.NoSuchOption):
             for param in self.positional:
-                if (
-                    param.kind is ParamZone.POSITIONAL_ONLY or param.cli.cli_positional
-                ) and error.option_name in {f"--{name}" for name in param.cli.names}:
+                if error.option_name in {f"--{name}" for name in param.cli.names}:
                     return (
                         f"No such option {error.option_name!r}: program argument {param.name!r} "
                         "is positional, so supply its value without an option"
