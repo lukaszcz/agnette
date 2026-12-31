@@ -195,15 +195,7 @@ def _resolve_project_deps_dir() -> Path | None:
 def _branch_candidates(repo_dir: Path) -> set[str]:
     candidates: set[str] = set()
 
-    try:
-        branch = git_helpers.current_branch(repo_dir)
-    except SystemExit:
-        pass
-    else:
-        # A detached checkout reports ``HEAD``, which names no branch.
-        if branch != "HEAD":
-            candidates.add(branch)
-
+    # The checkouts alone know a branch without commits.
     try:
         for worktree in git_helpers.worktree_list(repo_dir):
             if worktree.branch is not None:
@@ -255,11 +247,8 @@ def _resolve_dep_repo(dep_name: str) -> Path | None:
     deps_dir = _resolve_project_deps_dir()
     if deps_dir is None:
         return None
-    dep_dir = deps_dir / dep_name
-    if not dep_dir.is_dir():
-        return None
     try:
-        return main_dep_repo(dep_dir)
+        return main_dep_repo(deps_dir / dep_name)
     except SystemExit:
         return None
 

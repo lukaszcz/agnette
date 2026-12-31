@@ -445,7 +445,7 @@ def retain_end_of_options(
         if token == END_OF_OPTIONS:
             return [*tokens[:index], END_OF_OPTIONS, *tokens[index:]]
         _owned, claims_next = _option_token_ownership(token, host_options)
-        index += 2 if claims_next and index + 1 < len(tokens) else 1
+        index += 2 if claims_next else 1
     return tokens
 
 
@@ -545,7 +545,6 @@ def protect_host_option_values(
             suffix += 1
         parsed[index] = replacement
         replacements[replacement] = value
-        unavailable.add(replacement)
     return parsed, replacements
 
 
@@ -571,7 +570,7 @@ def protect_potential_program_values(
             break
         owned_by_host, host_claims_next = _option_token_ownership(token, host_options)
         if owned_by_host:
-            index += 2 if host_claims_next and index + 1 < len(tokens) else 1
+            index += 2 if host_claims_next else 1
             continue
         if engine_arity.get(token) is False:
             index += 1
@@ -593,7 +592,6 @@ def protect_potential_program_values(
                 replacement = f"agm-program-preview-{value_index}-{suffix}"
                 suffix += 1
             parsed[value_index] = replacement
-            unavailable.add(replacement)
         index += 2
     return parsed
 
@@ -713,10 +711,6 @@ def _supplied_value(
         _reject_repetition(positive, typed)
         return _NOT_SUPPLIED if suppress_positive or not positive else positive[0]
     _reject_repetition(positive, typed_positive)
-    if not bool_form and not is_nullable_value_form(projected.value_form):
-        if suppress_positive or not positive:
-            return _NOT_SUPPLIED
-        return token_raw_value(projected, cast(str, positive[0]))
     negative = cast(tuple[object, ...], values.get(_negative_dest(index), ()))
     _reject_repetition(negative, typed_negative)
     if negative:
@@ -809,7 +803,6 @@ def _positive_option(
     visible flag because only its variable can fill it.
     """
     spec = param.cli
-    envvars: list[str] = list(spec.envs)
     flag_form = projected.value_form is ValueForm.BOOL
     is_flag = True if flag_form else None
     value_type = click.BOOL if flag_form else None
@@ -822,7 +815,7 @@ def _positive_option(
             metavar=metavar,
             default=None,
             multiple=True,
-            envvar=spec.env if not spec.env_aliases else envvars,
+            envvar=spec.envs,
             hidden=True,
         )
     return _ProgramOption(
@@ -832,7 +825,7 @@ def _positive_option(
         metavar=metavar,
         default=None,
         multiple=True,
-        envvar=spec.env if not spec.env_aliases else envvars,
+        envvar=spec.envs,
         help=None if spec.doc is None else keep_indented_paragraphs(spec.doc),
         hidden=spec.hidden,
     )
@@ -1042,10 +1035,7 @@ class _ProgramClickCommand(click.Command):
                     index += 1
                     break
                 if takes_value:
-                    if offset + 2 == len(token) and index + 1 < len(args):
-                        index += 2
-                    else:
-                        index += 1
+                    index += 2 if offset + 2 == len(token) else 1
                     break
             else:
                 index += 1
@@ -1359,9 +1349,7 @@ class ProgramCommand:
         for entry, projected in self.surface_options:
             for spelling in entry.option_spellings:
                 arity[spelling] = projected.takes_value and (
-                    spelling in entry.positive_option_spellings
-                    or spelling.startswith("-")
-                    and not spelling.startswith("--")
+                    spelling in entry.positive_option_spellings or not spelling.startswith("--")
                 )
         return arity
 
@@ -1432,7 +1420,7 @@ class ProgramCommand:
                 break
             owned_by_host, host_claims_next = _option_token_ownership(token, host_options)
             if owned_by_host:
-                index += 2 if host_claims_next and index + 1 < len(tokens) else 1
+                index += 2 if host_claims_next else 1
                 continue
             if token.startswith("--"):
                 flag, separator, _value = token.partition("=")
