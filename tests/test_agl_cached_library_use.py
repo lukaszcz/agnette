@@ -415,7 +415,8 @@ def test_a_program_gets_the_same_reports_over_cached_libraries(
     assert [int(line) for line in found] == lines
 
 
-def test_a_cache_that_lost_some_kinds_of_files_serves_the_rest(workdir: Path) -> None:
+@pytest.mark.parametrize("keep", [False, True], ids=["one-lost", "one-kept"])
+def test_a_cache_that_lost_some_kinds_of_files_serves_the_rest(workdir: Path, keep: bool) -> None:
     source, expected = _RUNNING["enum-and-methods"]
     (workdir / "main.agl").write_text(source)
     assert _run(workdir, "cache", "main.agl") == [[0, expected, ""]]
@@ -423,11 +424,10 @@ def test_a_cache_that_lost_some_kinds_of_files_serves_the_rest(workdir: Path) ->
     assert len(kinds) > 1
 
     for kind in sorted(kinds):
-        for lost in ({kind}, kinds - {kind}):
-            for path in cache_files(workdir):
-                if path.suffix in lost:
-                    path.unlink()
-            assert _run(workdir, "cache", "main.agl") == [[0, expected, ""]], lost
+        for path in cache_files(workdir):
+            if (path.suffix == kind) is not keep:
+                path.unlink()
+        assert _run(workdir, "cache", "main.agl") == [[0, expected, ""]], kind
 
 
 def test_a_library_never_sees_the_names_of_a_cached_one_it_does_not_import(workdir: Path) -> None:

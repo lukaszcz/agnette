@@ -128,5 +128,3 @@ def save(key: bytes, kind: str, value: object, anchors: tuple[object, ...] = ())
     except (pickle.PicklingError, TypeError, AttributeError):
         if self_validation_enabled():
             raise
-    except OSError:
-        pass

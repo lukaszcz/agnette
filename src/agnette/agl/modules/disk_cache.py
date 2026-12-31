@@ -109,13 +109,10 @@ def load(
 
 
 def save(module: LoadedModule, next_id: int, *, start_id: int, default_stdlib: bool) -> None:
-    """Atomically replace an entry; cache I/O must never prevent compilation."""
-    try:
-        path = cast(Path, module.path)
-        key = _module_key(module.module_id, path, start_id, default_stdlib)
-        _store(key, module.source_text, (module, next_id))
-    except OSError:
-        pass
+    """Atomically replace an entry; unavailable storage is harmless."""
+    path = cast(Path, module.path)
+    key = _module_key(module.module_id, path, start_id, default_stdlib)
+    _store(key, module.source_text, (module, next_id))
 
 
 def load_entry(label: str, inline_code: bool, source: str) -> ParsedEntryModule | None:
@@ -130,8 +127,5 @@ def load_entry(label: str, inline_code: bool, source: str) -> ParsedEntryModule 
 
 
 def save_entry(parsed: ParsedEntryModule, label: str, inline_code: bool, source: str) -> None:
-    """Atomically replace an entry's parse; cache I/O must never prevent compilation."""
-    try:
-        _store(_entry_key(label, inline_code), source, parsed)
-    except OSError:
-        pass
+    """Atomically replace an entry's parse; unavailable storage is harmless."""
+    _store(_entry_key(label, inline_code), source, parsed)
