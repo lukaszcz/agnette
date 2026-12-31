@@ -731,27 +731,18 @@ class TestSimpleTemplates:
         assert span is not None
         assert source[span.start_offset : span.end_offset] == "\\uD800"
 
-    def test_nested_braces_inside_interpolation(self) -> None:
-        # nested { } inside %{ } should not prematurely close the interpolation
-        result = tok('"%{foo}"')
-        types = [t for t, _ in result]
-        assert "INTERP_START" in types
-        assert "INTERP_END" in types
-
     def test_expression_tokens_inside_interp(self) -> None:
-        result = tok('"%{x + 1}"')
-        inner_types = []
-        in_interp = False
-        for t, v in result:
-            if t == "INTERP_START":
-                in_interp = True
-            elif t == "INTERP_END":
-                in_interp = False
-            elif in_interp:
-                inner_types.append(t)
-        assert "NAME" in inner_types
-        assert "PLUS" in inner_types
-        assert "INT" in inner_types
+        assert tok('"%{x + 1}"') == [
+            ("TEMPLATE_START", '"'),
+            ("STRING_FRAGMENT", ""),
+            ("INTERP_START", "%{"),
+            ("NAME", "x"),
+            ("PLUS", "+"),
+            ("INT", "1"),
+            ("INTERP_END", "}"),
+            ("STRING_FRAGMENT", ""),
+            ("TEMPLATE_END", '"'),
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -760,26 +751,18 @@ class TestSimpleTemplates:
 
 
 class TestNestedBracesInInterp:
-    def test_lbrace_rbrace_inside_interp(self) -> None:
-        # "%{foo}" — the VAR_NAME is seen, not a dict literal brace confusion
-        result = tok('"%{foo}"')
-        types = [t for t, _ in result]
-        assert types.index("INTERP_START") < types.index("NAME")
-        assert types.index("NAME") < types.index("INTERP_END")
-
     def test_dict_literal_inside_interp(self) -> None:
-        # "%{{}}" — empty dict literal inside interpolation
-        result = tok('"%{{}}"')
-        types = [t for t, _ in result]
-        # Should have INTERP_START, LBRACE, RBRACE, INTERP_END
-        assert "INTERP_START" in types
-        assert "LBRACE" in types
-        assert "RBRACE" in types
-        assert "INTERP_END" in types
-        # The INTERP_END must come after the inner RBRACE
-        last_interp_end = max(i for i, t in enumerate(types) if t == "INTERP_END")
-        last_rbrace = max(i for i, t in enumerate(types) if t == "RBRACE")
-        assert last_interp_end > last_rbrace
+        types = [t for t, _ in tok('"%{{}}"')]
+        assert types == [
+            "TEMPLATE_START",
+            "STRING_FRAGMENT",
+            "INTERP_START",
+            "LBRACE",
+            "RBRACE",
+            "INTERP_END",
+            "STRING_FRAGMENT",
+            "TEMPLATE_END",
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -850,12 +833,20 @@ class TestTripleQuotedStrings:
         # Blank line preserved (but leading/trailing newlines stripped)
         assert content == "hello\n\nworld"
 
-    def test_triple_quoted_with_interpolation(self) -> None:
-        source = '"""\nhello %{name}\n"""'
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "INTERP_START" in types
-        assert "INTERP_END" in types
+    @pytest.mark.parametrize("quote", ('"""', "'''"))
+    @pytest.mark.parametrize(
+        "body", ("hello %{name}", "\nhello %{name}\n"), ids=("inline", "block")
+    )
+    def test_triple_quoted_with_interpolation(self, quote: str, body: str) -> None:
+        assert tok(quote + body + quote) == [
+            ("TEMPLATE_START", quote[0]),
+            ("STRING_FRAGMENT", "hello "),
+            ("INTERP_START", "%{"),
+            ("NAME", "name"),
+            ("INTERP_END", "}"),
+            ("STRING_FRAGMENT", ""),
+            ("TEMPLATE_END", quote[0]),
+        ]
 
     def test_triple_quoted_interp_hole_not_dedented(self) -> None:
         # Interpolation holes occupy their line; values inside are never dedented
@@ -920,13 +911,6 @@ class TestSingleQuotedStrings:
             ("STRING_FRAGMENT", ""),
             ("TEMPLATE_END", "'"),
         ]
-
-    def test_triple_single_quoted_with_interpolation(self) -> None:
-        source = "'''hello %{name}'''"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "INTERP_START" in types
-        assert "INTERP_END" in types
 
     def test_triple_single_quoted_with_dedent(self) -> None:
         source = "'''\n    hello\n    '''"
@@ -1377,38 +1361,15 @@ class TestVerbatimLiteral:
 
 class TestComments:
     def test_line_end_comment_ignored(self) -> None:
-        result = tok("let x = 1  # this is a comment")
-        types = [t for t, _ in result]
-        # No token for the comment
-        assert "COMMENT" not in types
-        assert "let" in types
-        assert "INT" in types
+        assert tok("let x = 1  # this is a comment") == tok("let x = 1")
 
     def test_full_line_comment_ignored(self) -> None:
-        # A full-line comment should not produce any tokens
-        result = tok("# this is a comment")
-        # No tokens (or just layout) expected for a file with only a comment
-        non_layout = [(t, v) for t, v in result if not t.startswith("_")]
-        assert non_layout == []
+        assert tok("# this is a comment") == []
 
-    def test_comment_before_dedent(self) -> None:
-        # Comment on a line before a dedent: the _NEWLINE after the comment
-        # should reflect the NEXT real line's indentation
-        source = "if x =>\n  pass\n  # comment\nend"
-        # We just want no crash and proper token stream
-        result = tok(source)
-        types = [t for t, _ in result]
-        # Should have INDENT and DEDENT around the body
-        assert "_INDENT" in types
-        assert "_DEDENT" in types
-
-    def test_comment_on_dedent_line_reflects_next_indentation(self) -> None:
-        # Two levels: after the comment, the next real line is at column 0
-        source = "if x =>\n  pass\n  # comment\nother"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "_INDENT" in types
-        assert "_DEDENT" in types
+    @pytest.mark.parametrize("indent", ("", "  ", "      "))
+    def test_comment_before_a_dedent_leaves_the_layout_alone(self, indent: str) -> None:
+        source = "if x =>\n  pass\n{}other"
+        assert tok(source.format(f"{indent}# comment\n")) == tok(source.format(""))
 
 
 # ---------------------------------------------------------------------------
@@ -1417,18 +1378,17 @@ class TestComments:
 
 
 class TestLayout:
-    def test_simple_indent(self) -> None:
-        source = "if x =>\n  pass"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "_INDENT" in types
-
     def test_indent_and_dedent(self) -> None:
-        source = "if x =>\n  pass\nother"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "_INDENT" in types
-        assert "_DEDENT" in types
+        assert [t for t, _ in tok("if x =>\n  pass\nother")] == [
+            "if",
+            "NAME",
+            "ARROW",
+            "_INDENT",
+            "NAME",
+            "_DEDENT",
+            "_NEWLINE",
+            "NAME",
+        ]
 
     def test_dedent_order(self) -> None:
         # outer line at col 0, inner at col 2
@@ -1479,11 +1439,7 @@ class TestLayout:
         assert (span.start_line, source[span.start_offset : span.end_offset]) == (3, "c")
 
     def test_eof_unwinds_dedents(self) -> None:
-        source = "a\n  b"
-        result = tok(source)
-        types = [t for t, _ in result]
-        # EOF should emit DEDENT to close the indent
-        assert "_DEDENT" in types
+        assert layout_tokens("a\n  b\n    c") == ["_INDENT", "_INDENT", "_DEDENT", "_DEDENT"]
 
 
 # ---------------------------------------------------------------------------
@@ -1493,17 +1449,19 @@ class TestLayout:
 
 class TestInlineSemicolons:
     def test_semicolon_as_separator(self) -> None:
-        result = tok("let x = 1; let y = 2")
-        types = [t for t, _ in result]
-        assert "SEMICOLON" in types
-        assert types.count("let") == 2
+        item = ["let", "NAME", "EQ", "INT"]
+        assert [t for t, _ in tok("let x = 1; let y = 2")] == [*item, "SEMICOLON", *item]
 
     def test_semicolons_and_indent_mixed(self) -> None:
-        source = "let x = 1\n  let y = 2; let z = 3"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "SEMICOLON" in types
-        assert "_INDENT" in types
+        item = ["let", "NAME", "EQ", "INT"]
+        assert [t for t, _ in tok("let x = 1\n  let y = 2; let z = 3")] == [
+            *item,
+            "_INDENT",
+            *item,
+            "SEMICOLON",
+            *item,
+            "_DEDENT",
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -2025,22 +1983,9 @@ class TestNewlineTokenValue:
         assert len(newlines) >= 1
         assert newlines[0][1] == "0"
 
-    def test_newline_becomes_indent_when_deeper(self) -> None:
-        # When the next line is deeper, _NEWLINE becomes _INDENT (not passed through)
-        source = "a\n  b"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "_INDENT" in types
-        # No _NEWLINE for this transition (it's consumed to produce _INDENT)
-        assert "_NEWLINE" not in types
-
-    def test_tab_expansion_causes_indent(self) -> None:
-        # Tab expands to tab_len=4 boundary; a single tab at col 0 gives width 4
-        # which is deeper than 0, so _NEWLINE becomes _INDENT
-        source = "a\n\tb"
-        result = tok(source)
-        types = [t for t, _ in result]
-        assert "_INDENT" in types
+    @pytest.mark.parametrize("indent", ("  ", "\t"), ids=("spaces", "tab"))
+    def test_newline_becomes_indent_when_deeper(self, indent: str) -> None:
+        assert layout_tokens(f"a\n{indent}b") == ["_INDENT", "_DEDENT"]
 
 
 # ---------------------------------------------------------------------------
@@ -2999,21 +2944,11 @@ class TestKeywordReservation:
         result = tok("pass")
         assert result == [("NAME", "pass")]
 
-    def test_pass_not_a_keyword_type(self) -> None:
-        types = [t for t, _ in tok("pass")]
-        assert "pass" not in types
-        assert "NAME" in types
-
     # --- print is no longer a reserved keyword ( ordinary function name) ---
 
     def test_print_lexes_as_var_name(self) -> None:
         result = tok("print")
         assert result == [("NAME", "print")]
-
-    def test_print_not_a_keyword_type(self) -> None:
-        types = [t for t, _ in tok("print")]
-        assert "print" not in types
-        assert "NAME" in types
 
     def test_print_used_as_call_lexes_correctly(self) -> None:
         # print(x) should now lex as: NAME LPAR NAME RPAR
@@ -3039,12 +2974,8 @@ class TestKeywordReservation:
         values = [v for _, v in result]
         assert values[-1] == "unit"
 
-    def test_unit_usable_as_identifier_no_crash(self) -> None:
-        # Since unit is non-reserved, it can appear as an identifier too.
-        result = tok("let unit = 1")
-        types = [t for t, _ in result]
-        assert "let" in types
-        assert "NAME" in types
+    def test_unit_usable_as_identifier(self) -> None:
+        assert tok("let unit = 1")[1] == ("NAME", "unit")
 
     def test_primitive_type_words_lex_as_names(self) -> None:
         # text, int, bool, json, decimal, array and dict are ordinary
@@ -3096,12 +3027,6 @@ class TestThinArrow:
         result = tok("=>")
         assert result == [("ARROW", "=>")]
 
-    def test_thin_arrow_not_confused_with_minus_gt(self) -> None:
-        # -> as a single token, not MINUS then GT
-        result = tok("->")
-        assert len(result) == 1
-        assert result[0][0] == "THIN_ARROW"
-
     def test_minus_then_var_is_minus_and_var(self) -> None:
         # "- x" must still be MINUS NAME (not consumed as THIN_ARROW)
         result = tok("- x")
@@ -3120,29 +3045,28 @@ class TestThinArrow:
         assert result == [("GT", ">")]
 
     def test_func_type_annotation_lexes_correctly(self) -> None:
-        # "(int) -> text" as a type expression lexes with THIN_ARROW
-        result = tok("(int) -> text")
-        types = [t for t, _ in result]
-        assert "LPAR" in types
-        assert "NAME" in types  # int
-        assert "RPAR" in types
-        assert "THIN_ARROW" in types
-        assert "NAME" in types  # text
-
-    def test_thin_arrow_in_def_signature_context(self) -> None:
-        # def f(x: int) -> text = body
-        result = tok("def f(x: int) -> text")
-        types = [t for t, _ in result]
-        assert "def" in types
-        assert "THIN_ARROW" in types
+        assert tok("(int) -> text") == [
+            ("LPAR", "("),
+            ("NAME", "int"),
+            ("RPAR", ")"),
+            ("THIN_ARROW", "->"),
+            ("NAME", "text"),
+        ]
 
     def test_lambda_with_thin_arrow_return_type(self) -> None:
-        # fn(x: int) -> int => x
-        result = tok("fn(x: int) -> int => x")
-        types = [t for t, _ in result]
-        assert "fn" in types
-        assert "THIN_ARROW" in types
-        assert "ARROW" in types
+        types = [t for t, _ in tok("fn(x: int) -> int => x")]
+        assert types == [
+            "fn",
+            "LPAR",
+            "NAME",
+            "COLON",
+            "NAME",
+            "RPAR",
+            "THIN_ARROW",
+            "NAME",
+            "ARROW",
+            "NAME",
+        ]
 
     def test_maximal_munch_thin_arrow_over_minus_gt(self) -> None:
         # Adjacent "->" is one THIN_ARROW; separating the characters yields
