@@ -388,6 +388,8 @@ class TestTypeRepr:
             (EnumType("Color"), "Color"),
             (ExceptionType("Abort"), "Abort"),
             (ExceptionType("Boom", module_id=ModuleId.from_path("lib")), "lib::Boom"),
+            (RecordType("Point", module_id=ModuleId.from_path("std/lib")), "std/lib::Point"),
+            (EnumType("Agent", module_id=ModuleId.from_path("std/agent")), "Agent"),
             (FunctionType((IntType(), TextType()), BoolType()), "(int, text) -> bool"),
             (FunctionType((), IntType()), "() -> int"),
         ],
