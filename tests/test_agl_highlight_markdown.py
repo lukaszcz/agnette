@@ -192,6 +192,9 @@ def test_unmatched_inline_code_delimiter_does_not_hide_markdown_comments(prose: 
     "block",
     [
         "    <div>\n    <!-- literal in an indented code block\n\n",
+        "    <!-- literal opening an indented code block\n\n",
+        '```agl\nlet marker = "<!--"\nlet next = 1\n```\n\n',
+        "<!-- a ` tick --> before `code`.\n\n",
         "<script>\n<!-- literal <div> in raw HTML\n</script>\n\n",
         "<div>\n<section>\n</span>\n<hr>\n<!-- literal in raw HTML\n</div>\n\n",
         "<span>inline HTML <!-- note --></span>\n\n",

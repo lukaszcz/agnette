@@ -728,6 +728,16 @@ def test_unexpected_frontend_failure_is_total(
             [Category.NAME, Category.NAME],
         ),
         (
+            "scope int::text\n  def f() = 1\nend int::text\n",
+            "text",
+            [Category.NAME, Category.NAME],
+        ),
+        (
+            "import shapes::{Box as lower}\nlet b = lower[int]::Box(1)\n",
+            "lower",
+            [Category.TYPE, Category.TYPE],
+        ),
+        (
             "scope int\nend int\n",
             "int",
             [Category.NAME, Category.NAME],
