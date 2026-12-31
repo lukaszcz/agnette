@@ -743,9 +743,7 @@ def merge_package_commands(
             program=spec.program,
             doc=spec.doc,
         )
-    updated = ActivationIndex(dict(index.packages), commands)
-    _validate_commands(updated)
-    return updated
+    return ActivationIndex(dict(index.packages), commands)
 
 
 def reconcile_package_commands(

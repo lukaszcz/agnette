@@ -191,12 +191,14 @@ def test_iter_installed_packages_yields_every_store_version_in_order(tmp_path: P
     ]
 
 
-def test_store_enumeration_ignores_dot_prefixed_entries(tmp_path: Path) -> None:
+def test_store_enumeration_ignores_dot_prefixed_and_linked_entries(tmp_path: Path) -> None:
     home = tmp_path / "home"
     _write_store_package(home, "alpha", "1.0.0")
     store = global_store(home=home, env={})
     (store.root / ".python" / "lib").mkdir(parents=True)
     (store.root / ".staging-alpha").mkdir()
+    (store.root / "bravo").symlink_to(store.root / "alpha")
+    (store.root / "alpha" / "2.0.0").symlink_to(store.root / "alpha" / "1.0.0")
 
     assert [path.name for path in iter_store_package_dirs(store)] == ["alpha"]
     assert [package.manifest.name for package in iter_installed_packages(store)] == ["alpha"]
