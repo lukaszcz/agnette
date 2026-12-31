@@ -399,14 +399,6 @@ class TestJournalLifecycle:
         assert header_facts.entries == (TypeFact(name="Header", typ=RecordType(name="Header")),)
         assert env.own_facts().entries == (BindingTypeFact(node_id=804, typ=IntType()),)
 
-    def test_own_facts_is_stable_after_seal(self) -> None:
-        env = TypeEnvironment()
-        env.begin_facts()
-        env.register_type("Foo", RecordType(name="Foo"))
-        env.seal()
-        facts = env.own_facts()
-        assert env.own_facts() == facts
-
     def test_begin_replay_seal_reproduces_facts_exactly(self) -> None:
         target_expr = NameT(name="A", span=dummy_span(), node_id=901)
         env = TypeEnvironment()

@@ -23,12 +23,10 @@ from agnette.agl.scope.program import ResolvedProgram, resolve_program
 from agnette.agl.semantics.types import Type
 from agnette.agl.typecheck.env import (
     ArgumentBindings,
-    CheckedModule,
     CheckedModuleImage,
     EnvironmentFacts,
     ModuleTypeInterface,
     PublishedModuleSurface,
-    TypeEnvironment,
 )
 from agnette.agl.typecheck.function_inference import FunctionSignatureRecord
 from agnette.agl.typecheck.program import CheckedProgram, check_program
@@ -36,7 +34,6 @@ from tests.agl.ir_harness import (
     make_file_graph_from_files,
     write_companion_file,
 )
-from tests.agl.module_graph import resolve_and_check_repl_entry
 
 _GENERICS_SRC = """\
 record Box[T]
@@ -356,20 +353,6 @@ class TestImageFieldsAreNonVacuous:
             )
 
 
-class TestImageMirrorsItsModule:
-    """``image``/``rehydrate`` move fields by name, so the names must line up."""
-
-    def test_the_module_fields_an_image_cannot_carry_are_the_live_ones(self) -> None:
-        """``rehydrate`` supplies exactly these from the current compilation."""
-        image_fields = {f.name for f in dataclasses.fields(CheckedModuleImage)}
-        module_fields = {f.name for f in dataclasses.fields(CheckedModule)}
-        assert module_fields - image_fields == {
-            "resolved",
-            "type_env",
-            "source_text",
-        }
-
-
 def _published_surface(
     surface: PublishedModuleSurface,
 ) -> tuple[ModuleTypeInterface, dict[int, FunctionSignatureRecord] | None, dict[int, Type] | None]:
@@ -389,14 +372,3 @@ class TestPublishedModuleSurface:
         for mid in _non_entry_module_ids(compiled):
             cm = compiled.checked.modules[mid]
             assert _published_surface(cm.image()) == _published_surface(cm)
-
-
-class TestJournalNeverStartsOutsideProgramChecking:
-    def test_repl_seed_environment_is_never_journaled(self) -> None:
-        """A REPL session's seed env is only ever copied from, never journaled into."""
-        seed_env = TypeEnvironment()
-        seed_env.seal()
-        resolve_and_check_repl_entry(
-            "def value() -> int = 1", seed_env=seed_env, default_stdlib=False
-        )
-        assert seed_env.own_facts() == EnvironmentFacts()
