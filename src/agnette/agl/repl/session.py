@@ -2174,13 +2174,16 @@ class ReplSession:
         ``None`` where no instance can take part, and for a cyclic value: both render the
         derived way. The instances are those of *type_table*, with the hidden entries
         *implied*, by default the session's.
-        ``show`` runs in *interp*, by default in an interpreter of the latest program. A
-        ``show`` that fails leaves ``<type>``.
+        ``show`` runs in *interp*, by default in an interpreter of the latest program, and
+        traces to *entry_trace*, by default as a run of its own. A ``show`` that fails leaves
+        ``<type>``.
         """
         from agnette.agl.ir.program import DescriptorTables
         from agnette.agl.lower.descriptors import DescriptorRegistry
         from agnette.agl.lower.lowerer import lower_closed_show
         from agnette.agl.lower.program import exception_shows
+        from agnette.agl.runtime.host_settings import HostSettingsReconfigurer
+        from agnette.agl.runtime.trace import TraceStore
         from agnette.agl.semantics.cycles import AglCyclicValue
         from agnette.agl.semantics.evidence import host_show_term, renders_custom
         from agnette.agl.semantics.shapes import ShapeBuilder
@@ -2223,23 +2226,23 @@ class ReplSession:
             return None
         with self.spelling_superseded_apart():
             label = repr(value_type)
-        trace = None
+        # Outside an entry the rendering is a run of its own.
+        own_run = entry_trace is None
+        trace = entry_trace or TraceStore(
+            self._trace_path, sources=program.sources, place=self.user_place
+        )
+        if own_run:
+            trace.run_start(command="repl")
         if interp is None:
-            from agnette.agl.runtime.host_settings import HostSettingsReconfigurer
-            from agnette.agl.runtime.trace import TraceStore
-
-            trace = TraceStore(self._trace_path, sources=program.sources, place=self.user_place)
             policy = self._host_settings_policy
             reconfigurer = (
                 HostSettingsReconfigurer(trace=trace, policy=policy) if policy is not None else None
             )
-            rendering_interp = self._rendering_interpreter(program, trace, reconfigurer)
-        else:
-            rendering_interp = interp
+            interp = self._rendering_interpreter(program, trace, reconfigurer)
         rendered = False
         try:
             with self._host.processes.scope():
-                result = rendering_interp.show_for_host(
+                result = interp.show_for_host(
                     value,
                     evidence,
                     type_label=label,
@@ -2251,11 +2254,9 @@ class ReplSession:
         except AglCyclicValue:
             return None
         finally:
-            if trace is not None:
+            if own_run:
                 trace.run_end(ok=rendered)
-                self._entry_pipeline._persist_interpreter_settings(rendering_interp, trace)
-            elif entry_trace is not None:
-                self._entry_pipeline._persist_interpreter_settings(rendering_interp, entry_trace)
+            self._entry_pipeline._persist_interpreter_settings(interp, trace)
 
     def _rendering_interpreter(
         self,
