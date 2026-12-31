@@ -288,6 +288,10 @@ class TestExternDictKeyability:
     def test_bad_key_nested_in_record_field_param_rejected(self) -> None:
         reject_extern("record Box\n  d: dict[array[int], text]\nextern def f(b: Box) -> int\n0")
 
+    def test_bad_key_in_a_type_argument_rejected(self) -> None:
+        source = "record Box[T]\n  x: T\nextern def f(b: Box[dict[array[int], text]]) -> int\n0"
+        assert _span_text(source, reject_extern(source)) == "b: Box[dict[array[int], text]]"
+
     def test_non_hashable_keyed_dict_return_rejected(self) -> None:
         source = "extern def f(x: int) -> dict[array[int], int]\n0"
         err = reject_extern(source)
