@@ -41,3 +41,59 @@ def test_a_name_redeclared_as_another_kind_means_the_new_declaration() -> None:
         ("type Box = int\nlet box: Box = 7\nbox", IntValue(7)),
     ):
         assert eval_ok(session, entry).value == expected
+
+
+@pytest.mark.parametrize("one_entry", [True, False], ids=["one-entry", "two-entries"])
+@pytest.mark.parametrize(
+    ("declaration", "params", "build"),
+    [
+        ("record Box\n  size: int", "", "Box(1)"),
+        ("enum Box | Held(size: int)", "", "Held(1)"),
+        ("exception Box\n  size: int", "", 'Box(1, message = "full")'),
+        ("record Box[T]\n  size: T", "[T]", "Box(1)"),
+    ],
+    ids=["record", "enum", "exception", "generic"],
+)
+def test_a_superseded_type_keeps_a_method_its_successor_declares_too(
+    declaration: str, params: str, build: str, one_entry: bool
+) -> None:
+    session = repl_session()
+    eval_ok(session, f"{declaration}\ndef Box::rank{params}(self) -> int = 1")
+    eval_ok(session, f"let old = {build}")
+    if one_entry:
+        eval_ok(session, f"{declaration}\ndef Box::rank{params}(self) -> int = 2")
+    else:
+        eval_ok(session, declaration)
+        eval_ok(session, f"def Box::rank{params}(self) -> int = 2")
+
+    assert eval_ok(session, "old.rank()").value == IntValue(1)
+    assert eval_ok(session, f"({build}).rank()").value == IntValue(2)
+
+    eval_ok(session, f"def Box::rank{params}(self) -> int = 3")
+    assert eval_ok(session, "old.rank()").value == IntValue(1)
+    assert eval_ok(session, f"({build}).rank()").value == IntValue(3)
+
+
+def test_a_failed_redeclaration_leaves_both_generations_their_methods() -> None:
+    session = repl_session()
+    eval_ok(session, "record Box\ndef Box::rank(self) -> int = 1")
+    eval_ok(session, "let old = Box()")
+    eval_ok(session, "record Box\ndef Box::rank(self) -> int = 2")
+    assert not session.eval_entry("def Box::rank(self) -> int = 3\n1 // 0").ok
+    assert not session.eval_entry('def Box::rank(self) -> int = "three"').ok
+
+    assert eval_ok(session, "old.rank()").value == IntValue(1)
+    assert eval_ok(session, "Box().rank()").value == IntValue(2)
+
+
+def test_a_method_stays_replaceable_after_an_entry_redeclaring_its_type_is_rejected() -> None:
+    session = repl_session()
+    eval_ok(session, "record Box\ndef Box::rank(self) -> int = 1")
+    eval_ok(session, "let box = Box()")
+    assert not session.eval_entry(
+        'record Box\ndef Box::rank(self) -> int = 2\nlet wrong: int = "x"'
+    ).ok
+    assert eval_ok(session, "box.rank()").value == IntValue(1)
+
+    eval_ok(session, "def Box::rank(self) -> int = 3")
+    assert eval_ok(session, "box.rank()").value == IntValue(3)

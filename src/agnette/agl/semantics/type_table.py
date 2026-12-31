@@ -973,11 +973,10 @@ class TypeTable:
         # name preserves every declaration identity that contributes it.
         self._methods: dict[DeclId, dict[str, dict[DeclKey, MethodDef]]] = {}
         self._builtin_methods: dict[str, dict[str, dict[DeclKey, MethodDef]]] = {}
-        # Declaration key -> the one candidate map holding it. Registering a
-        # method first retires its declaration wherever it stood, so each key
-        # occupies exactly one map and supersession is a lookup rather than a
-        # walk of every receiver's methods.
-        self._method_sites: dict[DeclKey, dict[DeclKey, MethodDef]] = {}
+        # Declaration key -> the candidate map holding it, by receiver. Registering
+        # a method first retires its declaration from every current receiver, so
+        # besides superseded ones, which keep theirs, a key has one receiver.
+        self._method_sites: dict[DeclKey, dict[DeclId | str, dict[DeclKey, MethodDef]]] = {}
         # Whole-table declaration-flags fixpoint (see :meth:`nominal_satisfies`),
         # one result per DataProperty, computed lazily on first use and
         # invalidated (cleared) whenever a declaration is added, removed, or
@@ -1101,17 +1100,17 @@ class TypeTable:
         result._exception_field_kinds_cache = self._exception_field_kinds_cache.copy()
         result._exception_field_has_default_cache = self._exception_field_has_default_cache.copy()
 
-        def copy_methods[K](
+        def copy_methods[K: DeclId | str](
             index: dict[K, dict[str, dict[DeclKey, MethodDef]]],
         ) -> dict[K, dict[str, dict[DeclKey, MethodDef]]]:
             copied = {
                 key: {name: candidates.copy() for name, candidates in methods.items()}
                 for key, methods in index.items()
             }
-            for methods in copied.values():
+            for receiver, methods in copied.items():
                 for candidates in methods.values():
                     for declaration_key in candidates:
-                        result._method_sites[declaration_key] = candidates
+                        result._method_sites.setdefault(declaration_key, {})[receiver] = candidates
             return copied
 
         result._methods = copy_methods(self._methods)
@@ -1732,31 +1731,48 @@ class TypeTable:
     def _method_level(cls, methods: Mapping[DeclKey, MethodDef]) -> tuple[MethodDef, ...]:
         return tuple(sorted(methods.values(), key=cls._method_sort_key))
 
-    def _remove_method_declaration(self, declaration_key: DeclKey) -> None:
-        """Remove a superseded method declaration from the receiver holding it."""
-        site = self._method_sites.pop(declaration_key, None)
-        if site is not None:
-            del site[declaration_key]
+    def _remove_method_declaration(self, receiver: DeclId | str, declaration_key: DeclKey) -> None:
+        """Remove the method *declaration_key* names from *receiver*."""
+        del self._method_sites[declaration_key].pop(receiver)[declaration_key]
+
+    def _is_superseded_receiver(self, receiver: DeclId | str) -> bool:
+        if isinstance(receiver, str):
+            return False
+        declaration = self.declaration_by_id(receiver)
+        return declaration is not None and not self.is_current(declaration)
 
     def _forget_methods_of(self, decl_id: DeclId) -> None:
         """Drop every method a superseded declaration owns, index included."""
         for candidates in self._methods.pop(decl_id, {}).values():
             for key in candidates:
-                del self._method_sites[key]
+                del self._method_sites[key][decl_id]
 
-    def _file_method(self, candidates: dict[DeclKey, MethodDef], method: MethodDef) -> None:
-        """Move *method*'s declaration into *candidates*, recording where it lands."""
+    def _file_method(
+        self,
+        receiver: DeclId | str,
+        candidates: dict[DeclKey, MethodDef],
+        method: MethodDef,
+    ) -> None:
+        """Move *method*'s declaration into *receiver*'s *candidates*.
+
+        A superseded type or trait keeps the method it declared under the same path.
+        """
         key = method.declaration_key
         if candidates.get(key) is method:
             return
-        self._remove_method_declaration(key)
+        sites = self._method_sites.setdefault(key, {})
+        for holder in tuple(sites):
+            if not self._is_superseded_receiver(holder):
+                self._remove_method_declaration(holder, key)
         candidates[key] = method
-        self._method_sites[key] = candidates
+        sites[receiver] = candidates
 
     def _put_method(self, decl_id: DeclId, method: MethodDef) -> None:
         if decl_id in self._traits:
             self._trait_methods_by_name.setdefault(method.name, set()).add(decl_id)
-        self._file_method(self._methods.setdefault(decl_id, {}).setdefault(method.name, {}), method)
+        self._file_method(
+            decl_id, self._methods.setdefault(decl_id, {}).setdefault(method.name, {}), method
+        )
 
     def register_method(self, owner: NominalOwner | TraitType, method: MethodDef) -> None:
         """Register *method* under a nominal type, or under a trait for a derived method."""
@@ -1769,7 +1785,9 @@ class TypeTable:
     def register_builtin_method(self, constructor: str, method: MethodDef) -> None:
         """Register *method* under a built-in receiver type constructor."""
         self._file_method(
-            self._builtin_methods.setdefault(constructor, {}).setdefault(method.name, {}), method
+            constructor,
+            self._builtin_methods.setdefault(constructor, {}).setdefault(method.name, {}),
+            method,
         )
 
     def rewind_methods_from(self, previous: TypeTable, declaration_ids: Collection[int]) -> None:
@@ -1792,8 +1810,8 @@ class TypeTable:
         declaration_keys = {method.declaration_key for _, _, method in removed}
         if not declaration_keys:
             return
-        for key in declaration_keys:
-            self._remove_method_declaration(key)
+        for receiver, _, method in removed:
+            self._remove_method_declaration(receiver, method.declaration_key)
         for decl_id, methods in previous._methods.items():
             for candidates in methods.values():
                 for key, method in candidates.items():
