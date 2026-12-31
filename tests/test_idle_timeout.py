@@ -17,7 +17,7 @@ from agnette.core.parse import (
     read_duration,
 )
 from agnette.core.process import run_capture_result
-from tests._proc_helpers import process_alive, wait_until
+from tests._proc_helpers import process_alive, wait_until, wait_until_dead
 from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
 
 # ---------------------------------------------------------------------------
@@ -148,6 +148,18 @@ class TestIdleTimeout:
         result = run_capture_result([sys.executable, "-c", script], idle_timeout=idle_timeout)
         assert result.timed_out is True
         assert result.elapsed >= idle_timeout
+
+    def test_what_a_silent_child_started_is_killed_with_it(
+        self, pass_time: Callable[[float], None]
+    ) -> None:
+        script = f"sleep {OUTLIVES_DEADLOCK} >/dev/null 2>&1 & echo $!; wait"
+        result = run_capture_result(
+            ["sh", "-c", script],
+            stdout_callback=lambda _text: pass_time(DEADLOCK_TIMEOUT),
+            idle_timeout=DEADLOCK_TIMEOUT,
+        )
+        assert result.timed_out is True
+        wait_until_dead(int(result.stdout.text()))
 
     def test_process_that_keeps_producing_output_survives_timeout(
         self, tmp_path: Path, pass_time: Callable[[float], None]
