@@ -36,6 +36,11 @@ def run(x: decimal, y: decimal, z: decimal) -> unit =
     print "mul caught: %{e.operation}"
 
   try
+    let _ = x * y
+  catch ArithmeticError as e =>
+    print "by zero: %{e.message.lower().contains("zero")}"
+
+  try
     let _ = x / y
     print "div ok"
   catch ArithmeticError as e =>
