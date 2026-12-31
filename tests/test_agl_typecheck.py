@@ -5643,6 +5643,37 @@ class TestLambda:
             function,
         )
 
+    @pytest.mark.parametrize("parameter", ["(x: int)", " x"])
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "if x == 1 => return Some(2) | else => None",
+            "if x == 1 => return None | else => Some(2)",
+            "if x == 1 => return Some(2) | else => return None",
+            "if x == 1 => return open | else => Some(2)",
+        ],
+    )
+    def test_every_returned_value_of_a_lambda_widens_to_the_expected_enum(
+        self, parameter: str, body: str
+    ) -> None:
+        assert_type(
+            "def call[A](f: int -> Option[A], a: A) -> Option[A] = f(1)\n"
+            "let open: Option[int] = None\n"
+            f"call(fn{parameter} => {body}, 1)",
+            "std/option::Option[int]",
+        )
+
+    @pytest.mark.parametrize("returned", ['"q"', 'Some("q")', "Other()"])
+    @pytest.mark.parametrize("tail", ["None", "return None", "Some(2)"])
+    def test_a_returned_value_of_a_lambda_must_fit_the_expected_enum(
+        self, returned: str, tail: str
+    ) -> None:
+        with pytest.raises(AglTypeError):
+            resolve_and_check_repl_entry(
+                "record Other\ndef call[A](f: int -> Option[A], a: A) -> Option[A] = f(1)\n"
+                f"call(fn(x: int) => if x == 1 => return {returned} | else => {tail}, 1)"
+            )
+
     @pytest.mark.parametrize("annotation", ["text", "(int, int)", "decimal"])
     def test_annotated_lambda_parameter_must_match_its_context(self, annotation: str) -> None:
         function = (

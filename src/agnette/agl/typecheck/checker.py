@@ -5923,24 +5923,11 @@ class _Checker:
                         body_type, concrete_contextual_result, node.span, node.body
                     )
                 result_type = concrete_contextual_result
-            elif (
-                contextual_result is not None
-                and isinstance(contextual_result, EnumType)
-                and (
-                    (
-                        isinstance(body_type, RecordType)
-                        and self._env.type_table.enum_member_by_decl(
-                            contextual_result, body_type.decl_id
-                        )
-                        is not None
-                    )
-                    or (
-                        isinstance(body_type, EnumType)
-                        and body_type.decl_id != contextual_result.decl_id
-                        and self._env.type_table.enum_member_ids(body_type).keys()
-                        <= self._env.type_table.enum_member_ids(contextual_result).keys()
-                    )
-                )
+            elif isinstance(contextual_result, EnumType) and self._widens_to_enum(
+                values := [
+                    value for value in (*collected, body_type) if not isinstance(value, BottomType)
+                ],
+                contextual_result,
             ):
                 # A lambda body is a direct value boundary even when the lambda
                 # itself occupies a nested generic function slot. Widen enum
@@ -5949,22 +5936,23 @@ class _Checker:
                 # instantiation without making containers or arbitrary nested
                 # types covariant.
                 engine = self._active_inference_engine()
-                wanted, got = engine.zonk(contextual_result), engine.zonk(body_type)
-                try:
-                    engine.unify(
-                        body_type,
-                        contextual_result,
-                        engine.origin(
-                            node.body.span,
-                            role=ConstraintRole.EXPECTED_RESULT,
-                            subject="lambda's result",
-                            named=False,
-                        ),
-                    )
-                except InferenceError as exc:
-                    raise _InferenceConstraintError(
-                        "the lambda's result", wanted, got, original=exc
-                    ) from exc
+                for value in values:
+                    wanted, got = engine.zonk(contextual_result), engine.zonk(value)
+                    try:
+                        engine.unify(
+                            value,
+                            contextual_result,
+                            engine.origin(
+                                node.body.span,
+                                role=ConstraintRole.EXPECTED_RESULT,
+                                subject="lambda's result",
+                                named=False,
+                            ),
+                        )
+                    except InferenceError as exc:
+                        raise _InferenceConstraintError(
+                            "the lambda's result", wanted, got, original=exc
+                        ) from exc
                 result_type = engine.zonk(contextual_result)
             else:
                 if isinstance(body_type, BottomType) and not collected:
@@ -5990,6 +5978,21 @@ class _Checker:
             )
 
         return FunctionType(params=tuple(param_types), result=result_type)
+
+    def _widens_to_enum(self, values: Sequence[Type], enum: EnumType) -> bool:
+        """Whether all *values* are of *enum*, its members or subsets, and not all of *enum*."""
+        table = self._env.type_table
+        members = table.enum_member_ids(enum).keys()
+        return any(
+            not (isinstance(value, EnumType) and value.decl_id == enum.decl_id) for value in values
+        ) and all(
+            (
+                isinstance(value, RecordType)
+                and table.enum_member_by_decl(enum, value.decl_id) is not None
+            )
+            or (isinstance(value, EnumType) and table.enum_member_ids(value).keys() <= members)
+            for value in values
+        )
 
     # --- if ---
 
