@@ -1,0 +1,25 @@
+# std/optional's methods over each of `Optional`'s three states: a present value, an absent
+# one, and a request for the default.
+import std/optional::Optional
+
+def large(value: int) -> Optional[int] = if value > 2 => Some(value * 10) else => None
+
+def inspect(input: Optional[int]) -> unit =
+  print "tests: %{input.is-some()} %{input.is-none()} %{input.is-default()}"
+  print "map: %{input.map(fn(x) => x + 1)}"
+  print "and-then: %{input.and-then(large)}"
+  print "select: %{input.select(fn(x) => x > 2)}"
+  print "or: %{input.or(Some(7))}"
+  print "or-else: %{input.or-else(fn() => Default)}"
+  print "unwrap-or: %{input.unwrap-or(0, -1)}"
+  print "unwrap-or-else: %{input.unwrap-or-else(0, fn() => -2)}"
+  print "to-result: %{input.to-result(0, "absent")}"
+  print "to-option: %{input.to-option(0)}"
+  input.each(fn(x) => print "each: %{x}")
+  print "unwrap: %{input.unwrap(0)}"
+
+program def main(state: text, value: int = 0) -> unit =
+  case state of
+    | "some" => inspect(Some(value))
+    | "none" => inspect(None)
+    | _ => inspect(Default)

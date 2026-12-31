@@ -57,6 +57,9 @@ _REJECTED_URLS = [
     "https://exa\tmple.org/a",
     "https://exa mple.org/a",
     "https://example.org/a\nb",
+    # A scheme without `://`, also where the host may be empty.
+    "file:/tmp/x",
+    "https:example.org",
     # Malformed bracketed host.
     "https://[::1/a",
     "https://[zz]/",
@@ -78,6 +81,9 @@ _REJECTED_URLS = [
     "http://x%FF.org/",
     # An IPv6 zone id whose `%` delimiter is not itself encoded (RFC 6874).
     "http://[fe80::1%eth0]/",
+    # An IPv6 zone id that is empty or holds an unencoded reserved character.
+    "http://[fe80::1%25]/",
+    "http://[fe80::1%25a!b]/",
 ]
 
 
@@ -173,7 +179,8 @@ def test_render_canonicalizes_a_hand_built_record(
 ) -> None:
     body = """\
   print Url("https", "x", None, "a", [], None).render()
-  print Url("https", "::1", Some(8080), "/a", [], None).render()
+  print Url("https", "::1", Some(65535), "/a", [], None).render()
+  print Url("https", "x", Some(0), "/a", [], None).render()
   let quoted = Url("https", "x", None, "a?b#c d", [], Some("e/f?g h")).render()
   print quoted
   print url::parse(quoted).path
@@ -185,7 +192,8 @@ def test_render_canonicalizes_a_hand_built_record(
 
     assert out == (
         "https://x/a\n"
-        "https://[::1]:8080/a\n"
+        "https://[::1]:65535/a\n"
+        "https://x:0/a\n"
         "https://x/a%3Fb%23c%20d#e/f?g%20h\n"
         "/a%3Fb%23c%20d\n"
         "https://x/%7e\n"
@@ -201,10 +209,11 @@ def test_render_rejects_an_invalid_field_naming_it_as_raw(
   let records = [
     Url("https", "", None, "/", [], None),
     Url("https", "x", Some(-1), "/", [], None),
-    Url("https", "x", Some(99999), "/", [], None),
+    Url("https", "x", Some(65536), "/", [], None),
     Url("https", "a b", None, "/", [], None),
     Url("https", "Example.COM", None, "/", [], None),
     Url("https", "a:b", None, "/", [], None),
+    Url("https", "FE80::1", None, "/", [], None),
     Url("HTTPS", "x", None, "/", [], None),
     Url("1https", "x", None, "/", [], None),
     Url("ht tps", "x", None, "/", [], None)
@@ -219,10 +228,11 @@ def test_render_rejects_an_invalid_field_naming_it_as_raw(
     assert out == (
         "raw <>\n"
         "raw <-1>\n"
-        "raw <99999>\n"
+        "raw <65536>\n"
         "raw <a b>\n"
         "raw <Example.COM>\n"
         "raw <a:b>\n"
+        "raw <FE80::1>\n"
         "raw <HTTPS>\n"
         "raw <1https>\n"
         "raw <ht tps>\n"

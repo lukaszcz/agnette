@@ -1,0 +1,49 @@
+{
+  "scenarios": [
+    {
+      "name": "some_kept",
+      "params": {
+        "state": "some",
+        "value": 3
+      },
+      "expect": {
+        "stdout": "tests: true false false\nmap: Option::Some(value = 4)\nand-then: Option::Some(value = 30)\nselect: Option::Some(value = 3)\nor: Option::Some(value = 3)\nor-else: Option::Some(value = 3)\nunwrap-or: 3\nunwrap-or-else: 3\nto-result: Result::Ok(value = 3)\nto-option: Option::Some(value = 3)\neach: 3\nunwrap: 3\n",
+        "calls": {}
+      }
+    },
+    {
+      "name": "some_filtered_out",
+      "params": {
+        "state": "some",
+        "value": 2
+      },
+      "expect": {
+        "stdout": "tests: true false false\nmap: Option::Some(value = 3)\nand-then: Option::None\nselect: Option::None\nor: Option::Some(value = 2)\nor-else: Option::Some(value = 2)\nunwrap-or: 2\nunwrap-or-else: 2\nto-result: Result::Ok(value = 2)\nto-option: Option::Some(value = 2)\neach: 2\nunwrap: 2\n",
+        "calls": {}
+      }
+    },
+    {
+      "name": "none_uses_the_fallbacks_and_has_nothing_to_unwrap",
+      "params": {
+        "state": "none"
+      },
+      "expect": {
+        "stdout": "tests: false true false\nmap: Option::None\nand-then: Option::None\nselect: Option::None\nor: Option::Some(value = 7)\nor-else: Optional::Default\nunwrap-or: -1\nunwrap-or-else: -2\nto-result: Result::Err(error = \"absent\")\nto-option: Option::None\n",
+        "raises": {
+          "type": "UnwrapError"
+        },
+        "calls": {}
+      }
+    },
+    {
+      "name": "default_uses_the_defaults",
+      "params": {
+        "state": "default"
+      },
+      "expect": {
+        "stdout": "tests: false false true\nmap: Optional::Default\nand-then: Optional::Default\nselect: Optional::Default\nor: Optional::Default\nor-else: Optional::Default\nunwrap-or: 0\nunwrap-or-else: 0\nto-result: Result::Ok(value = 0)\nto-option: Option::Some(value = 0)\nunwrap: 0\n",
+        "calls": {}
+      }
+    }
+  ]
+}
