@@ -258,7 +258,7 @@ from agnette.core.heap import resume_collection
 from agnette.core.process import TERMINATIONS
 from agnette.util.decimal import AGL_DECIMAL_CONTEXT, integral_to_int
 from agnette.util.recursion import raised_recursion_limit
-from agnette.util.text import bounded, matching_candidates
+from agnette.util.text import keys_clause, matching_candidates
 
 if TYPE_CHECKING:
     from agnette.agent.spec_defaults import AgentSpecResolver
@@ -374,10 +374,6 @@ _MAX_PYTHON_RECURSION_LIMIT = 1_000_000
 # (``KeyboardInterrupt``, including an interrupted agent call's ``AgentCancelled``).
 # A ``finally`` body runs on them, and they take precedence over any raise it makes.
 _HOST_TERMINATIONS = (KeyboardInterrupt, SystemExit)
-
-#: Keys a missing-key message lists at most, and the characters it quotes of each.
-_LISTED_KEYS = 12
-_LISTED_KEY_LENGTH = 60
 
 _TEXT_TERM = ScalarTerm(ScalarKind.TEXT)
 
@@ -947,13 +943,8 @@ class IrInterpreter:
 
     def _listed_keys(self, container: DictValue) -> str:
         """The clause naming the keys a small dict has, empty for a large one."""
-        if len(container) > _LISTED_KEYS:
-            return ""
-        keys = ", ".join(
-            bounded(render_key_value_syntax(key, self._descriptors), limit=_LISTED_KEY_LENGTH)
-            for key, _value in container.items()
-        )
-        return f"; the dict has {keys}" if keys else "; the dict is empty"
+        keys = (render_key_value_syntax(key, self._descriptors) for key, _ in container.items())
+        return keys_clause("dict", len(container), keys)
 
     def _duplicate_key_failure(self, key: Value) -> AglRaise:
         """Build the ``AglRaise`` for a dict literal key computed twice at runtime."""

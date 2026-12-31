@@ -31,7 +31,7 @@ from agnette.agl.semantics.arguments import (
     bind_arguments,
 )
 from agnette.agl.zones import ParamZone
-from agnette.util.text import counted, quoted_excerpt
+from agnette.util.text import counted, name_clause, quoted, quoted_excerpt
 from agnette.util.unicode import require_scalar_text, surrogate_index, visible_text
 
 if TYPE_CHECKING:
@@ -95,13 +95,13 @@ def diagnose_process_environment(
     return None
 
 
-def _missing_required_message(name: str) -> str:
-    """The diagnostic message for a missing required program argument.
+def _missing_required_message(name: str, decoder: "ParamDecoder") -> str:
+    """The diagnostic message for the missing required program argument *name*, read by *decoder*.
 
     The sole place this wording is generated: every diagnostic that reports
     a missing required program argument, however it is reached, calls this.
     """
-    return f"Missing required program argument: {name!r}"
+    return f"Missing required program argument {quoted(name)}, of type {decoder.target_type_label}"
 
 
 class ParamTier(enum.IntEnum):
@@ -543,20 +543,28 @@ def decode_program_argument(
 
 def unknown_argument_diagnostic(signature: ProgramSignature, name: str) -> Diagnostic:
     """Return the diagnostic for a value of a program argument *signature* does not declare."""
-    return diagnostic_from_span(f"Unknown program argument: {name!r}", signature.span)
+    known = [
+        param.name for param in signature.parameters if param.kind is not ParamZone.POSITIONAL_ONLY
+    ]
+    clause = name_clause(name, known, "arguments accepted by name")
+    message = f"Unknown program argument {quoted(name)}"
+    return diagnostic_from_span(f"{message}; {clause}" if clause else message, signature.span)
 
 
 def duplicate_argument_diagnostic(param: ProgramParameter) -> Diagnostic:
     """Return the diagnostic for the argument *param* given both positionally and by name."""
     return diagnostic_from_span(
-        f"Program argument {param.name!r} supplied more than once", param.span
+        f"Program argument {quoted(param.name)} is given both by position and by name; "
+        "give it once",
+        param.span,
     )
 
 
 def positional_only_by_name_diagnostic(param: ProgramParameter) -> Diagnostic:
     """Return the diagnostic for a value of the positional-only *param* supplied by name."""
     return diagnostic_from_span(
-        f"Program argument {param.name!r} is positional-only and cannot be supplied by name",
+        f"Program argument {quoted(param.name)} is positional-only; "
+        "give its value by position, without the name",
         param.span,
     )
 
@@ -587,7 +595,9 @@ def complete_program_arguments(
             entries.append(UseDefault(param_index=index))
         else:
             diagnostics.append(
-                diagnostic_from_span(_missing_required_message(param.name), param.span)
+                diagnostic_from_span(
+                    _missing_required_message(param.name, param.decoder), param.span
+                )
             )
     if diagnostics or failed:
         return (), tuple(diagnostics)
@@ -612,7 +622,7 @@ def decode_host_param(
 
     decoder = executable.param_decoders.get(key)
     if decoder is None:
-        return Diagnostic(message=f"Unknown parameter: '{host_param_name(key)}'")
+        return Diagnostic(message=f"Unknown parameter '{host_param_name(key)}'")
     try:
         return decode_param_value(
             decoder, raw.value, default_resolver=default_resolver, reader=reader
@@ -644,7 +654,7 @@ def default_program_arguments(
     required parameter.
     """
     diagnostics = tuple(
-        Diagnostic(message=_missing_required_message(param.name))
+        Diagnostic(message=_missing_required_message(param.name, param.external_decoder))
         for param in signature
         if param.required
     )

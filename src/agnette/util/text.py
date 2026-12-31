@@ -22,6 +22,7 @@ __all__ = [
     "character_name",
     "first_paragraph",
     "index_out_of_range",
+    "keys_clause",
     "format_description_column",
     "keep_indented_paragraphs",
     "matching_candidates",
@@ -62,6 +63,17 @@ def one_of(alternatives: Iterable[str]) -> str:
     """Spell the non-empty *alternatives* of an expectation: ``a``, ``a or b``, ``a, b or c``."""
     *rest, last = alternatives
     return " or ".join(filter(None, (", ".join(rest), last)))
+
+
+def keys_clause(container: str, count: int, keys: Iterable[str]) -> str:
+    """Return the clause, led by ``; ``, listing the *count* rendered *keys* of *container*.
+
+    Empty for more than twelve keys, of which none is rendered; a long key is cut short.
+    """
+    if count > _LISTED_KEYS:
+        return ""
+    listed = ", ".join(bounded(key, limit=_LISTED_KEY_LENGTH) for key in keys)
+    return f"; the {container} has {listed}" if listed else f"; the {container} is empty"
 
 
 def index_out_of_range(kind: str, index: int, length: int, *, last: int | None = None) -> str:
@@ -163,6 +175,10 @@ def format_description_column(entries: Iterable[tuple[str, str]], *, width: int)
 
 #: Characters of a payload (agent output, command text) a message quotes.
 EXCERPT_LIMIT = 200
+
+#: Keys a missing-key message lists at most, and the characters it shows of each.
+_LISTED_KEYS = 12
+_LISTED_KEY_LENGTH = 60
 
 
 def _omitted(text: str, limit: int) -> str:

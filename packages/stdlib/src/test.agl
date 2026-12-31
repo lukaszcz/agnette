@@ -101,7 +101,7 @@ scope TestInternals
   def scripted[R](replies: array[R], index: int, asked: text) -> R =
     if index >= replies.size() =>
       raise AssertionError(message =
-        "No reply for call %{index + 1}, %{render(asked)}: the script has %{replies.size()}")
+        "No reply for call %{index + 1}, %{render(asked)}; replies in the script: %{replies.size()}")
     replies[index]
 
   @doc("Record an agent call and answer it with `reply`, given the call and its index.")

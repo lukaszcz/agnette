@@ -452,6 +452,15 @@ class TestArgumentDiagnostics:
     def test_an_unknown_argument_is_anchored_at_the_program(self) -> None:
         assert unknown_argument_diagnostic(_signature(), "bogus").line == _PROGRAM_LINE
 
+    def test_an_unknown_argument_is_told_the_names_it_could_be(self) -> None:
+        signature = _signature(
+            _param_and_info("source", ParamZone.POSITIONAL_ONLY, TextType(), required=True, line=1),
+            _param_and_info("count", ParamZone.NAMED_ONLY, IntType(), required=True, line=2),
+        )
+        message = unknown_argument_diagnostic(signature, "bogus").message
+        assert "'count'" in message
+        assert "'source'" not in message
+
 
 class TestDecodeParamValue:
     """``decode_param_value`` takes ``text`` verbatim, decodes every other type

@@ -18,7 +18,6 @@ from agnette.agl.syntax.nodes import Attribute, Program
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.testing.discovery import DiscoveredTest
 from agnette.core import fs
-from agnette.core.path import display_path
 from agnette.packages.layout import TEST_TREE_DIRNAME
 from agnette.packages.walk import is_package, iter_module_files
 from agnette.util.text import name_clause
@@ -142,7 +141,7 @@ def select_tests(
 def _unmatched_hint(target: Target, tests: Sequence[DiscoveredTest]) -> str:
     """Say what the unmatched *target* could name among the *tests* of its files."""
     if not target.path:
-        return "no '@test' function is in it; the tests of a package are in its 'tests' directory"
+        return "no '@test' function is there; a package's tests are in its 'tests' directory"
     if target.label is not None:
         labels = [
             label for test in tests if test.path == target.path for label in test.case_labels or ()
@@ -188,7 +187,7 @@ def _resolve(text: str, cwd: Path, sources: _Sources) -> Target:
     if fs.is_dir(location) and not marker:
         return Target(text, _search(location, sources))
     if not location.exists():
-        raise TargetError(f"'{text}': {display_path(location)} does not exist")
+        raise TargetError(f"'{text}': no such file or directory")
     if location.suffix != _MODULE_SUFFIX or not fs.is_file(location):
         expected = "an .agl file" if marker else "a directory or an .agl file"
         raise TargetError(f"'{text}': not {expected}")

@@ -2411,7 +2411,7 @@
   "packages/stdlib/src/sandbox.agl": "3e466f347b6d6337c80046e499fb979f199a71a517f8f6add96d239376a23c3d",
   "packages/stdlib/src/session.agl": "4a2af7015ee736ecbee2f482d200c3fc30313b1d30c0b9c676a40a23a442aa0e",
   "packages/stdlib/src/test-http.agl": "260da42a009e8c768e4b1daa71e07ddceb7c9f7d382eadbba621885de4323bc5",
-  "packages/stdlib/src/test.agl": "a6e42188f3ffc8d6d966435d308445d75217f066168e826d39d90f6d1d3ecf97",
+  "packages/stdlib/src/test.agl": "08d92ebf0b8e9def14ff7372c005fc637277bd972f0682dba65fc292a57b61ee",
   "packages/stdlib/src/text.agl": "bd012dbc5185e69c135571727997b6dae3fb4f30292b691952176ef6edee9011",
   "packages/stdlib/src/time.agl": "2af0a96b9afc167a4deccda2efb6e93b245d12b20b1e912e12a7d3b831dbae24",
   "packages/stdlib/src/toml.agl": "9a92534448b118a11936280a501f4d103ba907ad32b28b53bfff214212b61d89",

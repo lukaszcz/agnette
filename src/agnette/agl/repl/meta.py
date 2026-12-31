@@ -164,7 +164,9 @@ def _handle_info(arg: str, ctx: MetaContext) -> MetaOutcome:
 def _info_outcome(name: str, info: str | None) -> MetaOutcome:
     """Show one ``:info`` description of *name*, or that *name* is no identifier."""
     if info is None:
-        return MetaOutcome(text=f"Unknown identifier {name!r}.")
+        return MetaOutcome(
+            text=f"Nothing named {name!r} is in scope (:bindings lists this session's values)."
+        )
     return MetaOutcome(text=info, highlight_as_agl=True, agl_ranges=_info_agl_ranges(info, name))
 
 

@@ -404,6 +404,7 @@ class TestDispatchMeta:
         outcome = meta_mod.dispatch_meta(":nope", _ctx())
         assert outcome.text is not None
         assert ":nope" in outcome.text
+        assert ":load" in outcome.text
         assert outcome.quit is False
 
     def test_params_is_an_unknown_command(self) -> None:
