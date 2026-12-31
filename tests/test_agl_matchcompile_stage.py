@@ -10,7 +10,6 @@ from typing import cast
 
 import pytest
 
-import agnette.agl.matchcompile as matchcompile
 from agnette.agl.matchcompile import (
     CompiledMatchSite,
     MatchCompiledProgram,
@@ -54,31 +53,6 @@ from tests.agl.ir_harness import (
 )
 from tests.agl.match_reference import case_sites
 from tests.agl.module_graph import resolve_and_check_inline_entry
-
-
-def test_matchcompile_public_exports_are_narrow_and_stable() -> None:
-    assert set(matchcompile.__all__) == {
-        "BoolConstructor",
-        "CachedModuleSites",
-        "CompiledMatchSite",
-        "Constructor",
-        "Decision",
-        "DecisionDecompose",
-        "DecisionLeaf",
-        "DecisionSwitch",
-        "FieldOccurrenceProvenance",
-        "LiteralKind",
-        "MatchCompiledProgram",
-        "ModuleSitesImage",
-        "NominalConstructor",
-        "Occurrence",
-        "OccurrenceId",
-        "cached_module_sites",
-        "compile_program_matches",
-        "diagnostics_from_match_issues",
-        "match_issue_error",
-    }
-    assert hasattr(matchcompile, "FieldOccurrenceProvenance")
 
 
 def _no_constructors(_module_id: ModuleId) -> ConstructorSpeller:

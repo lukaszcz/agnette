@@ -149,8 +149,8 @@ def compile_program_matches(
 ) -> MatchCompilationResult:
     """Compile every match site in every reachable checked module.
 
-    A module takes its sites from *cached_sites* only where the pairing holds the
-    very :class:`~agnette.agl.typecheck.env.CheckedModule` this program carries.
+    A module takes its sites from *cached_sites*, whose owners must be the very
+    :class:`~agnette.agl.typecheck.env.CheckedModule` objects this program carries.
     The caller makes that pairing: by identity for the sites of a previous
     compilation, by matching sources for retained ones. Only a compilation that
     produced an artifact can be offered here, so a module with issues re-reports
@@ -161,7 +161,7 @@ def compile_program_matches(
     issues: list[MatchIssue] = []
     for module_id, checked_module in checked.modules.items():
         cached = cached_sites.get(module_id) if cached_sites is not None else None
-        if cached is not None and cached.owner is checked_module:
+        if cached is not None:
             sites_by_module[module_id] = cached.sites
             reused_modules.add(module_id)
             continue

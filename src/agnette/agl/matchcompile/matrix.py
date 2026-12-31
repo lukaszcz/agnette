@@ -32,7 +32,6 @@ from .model import (
     PatternCell,
     PatternProvenance,
     WildcardCell,
-    field_bearing_constructor_sort_key,
 )
 from .normalize import (
     MatchCompileInvariantError,
@@ -53,13 +52,6 @@ class _LiteralConstructorKey:
 
 
 _ConstructorKey: TypeAlias = RecordType | _BoolConstructorKey | _LiteralConstructorKey
-_ConstructorSortKey: TypeAlias = tuple[
-    int,
-    tuple[str, ...],
-    str,
-    tuple[str, ...],
-    str,
-]
 
 
 def _constructor_key(constructor: Constructor) -> _ConstructorKey:
@@ -68,15 +60,6 @@ def _constructor_key(constructor: Constructor) -> _ConstructorKey:
     if isinstance(constructor, BoolConstructor):
         return _BoolConstructorKey(constructor.value)
     return _LiteralConstructorKey(constructor.kind, constructor.value)
-
-
-def _constructor_sort_key(constructor: Constructor) -> _ConstructorSortKey:
-    """Return a total, stable ordering key for a constructor's semantic identity."""
-    if isinstance(constructor, NominalConstructor):
-        return field_bearing_constructor_sort_key(constructor)
-    if isinstance(constructor, BoolConstructor):
-        return (2, (), "", (), "true" if constructor.value else "false")
-    return (3, (), constructor.kind.value, (), repr(constructor.value))
 
 
 def _canonical_constructor(
@@ -574,18 +557,15 @@ def select_qba_column(matrix: PatternMatrix) -> QbaSelection:
 # ---------------------------------------------------------------------------
 
 
-def _decomposition_sort_key(
-    decomposition: PathDecomposition,
-) -> tuple[int, int, _ConstructorSortKey]:
-    return (
-        decomposition.parent.creation_order,
-        decomposition.parent.id.value,
-        _constructor_sort_key(decomposition.constructor),
-    )
+def _decomposition_sort_key(decomposition: PathDecomposition) -> tuple[int, int]:
+    return _occurrence_sort_key(decomposition.parent)
 
 
 def _canonicalize_path_decompositions(matrix: PatternMatrix) -> None:
-    """Order the path decompositions the self-checks compare against."""
+    """Order the path decompositions the self-checks compare against.
+
+    A path decomposes each occurrence at most once.
+    """
     decompositions: tuple[PathDecomposition, ...] = tuple(
         sorted(matrix.path_decompositions, key=_decomposition_sort_key)
     )

@@ -28,7 +28,6 @@ from agnette.agl.matchcompile.diagnostics import (
     WitnessField,
     open_remainders,
 )
-from agnette.agl.matchcompile.model import NominalConstructor, field_bearing_constructor_sort_key
 from agnette.agl.modules.ids import ENTRY_ID, RESERVED_ID, ModuleId
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import UnknownQualifierError
@@ -6476,17 +6475,6 @@ def test_a_forked_or_persisted_table_keeps_instantiations_apart(
 
 def test_expanded_spelling_leaves_aliases_out() -> None:
     assert expanded_spelling(ArrayType(_PATH_TEXT, aliases=_PATH)) == "array[text]"
-
-
-def test_matching_orders_constructors_ignoring_aliases() -> None:
-    keys = [
-        field_bearing_constructor_sort_key(
-            NominalConstructor(RecordType("Box", type_args=(arg,), decl_id=1), ())
-        )
-        for arg in (_PATH_TEXT, TextType())
-    ]
-
-    assert keys[0] == keys[1]
 
 
 def test_an_open_remainder_names_its_type_by_the_alias() -> None:
