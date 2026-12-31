@@ -9,8 +9,7 @@ the `agm` executable:
   written in it becomes an `agm` command.
 
 This tutorial uses both on one toy project: `linkcheck`, a Python command-line tool that
-reports broken links in Markdown files. Each chapter continues from the state the previous one
-leaves behind.
+reports broken links in Markdown files.
 
 | Chapter | What you do |
 |---|---|
