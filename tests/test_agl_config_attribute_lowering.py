@@ -11,22 +11,32 @@ host-parameter precedence chain.
 from __future__ import annotations
 
 import decimal
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
-from agnette.agl.ir.nodes import IrCoerce, IrConstBool, IrConstInt, IrExpr
+from agnette.agl.ir.nodes import IrConstBool, IrConstInt
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
 from agnette.agl.modules.ids import STD_CONFIG_ID
-from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.pipeline import ArgumentPreflight, ArgumentPreflightFailure, PipelineDriver
 from agnette.agl.runtime.arguments import ParamTier
+from agnette.agl.runtime.types import ProgramDeclInfo
 from agnette.agl.scope.program import resolve_program
-from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, JsonValue, TextValue
+from agnette.agl.semantics.values import (
+    BoolValue,
+    DecimalValue,
+    IntValue,
+    JsonValue,
+    TextValue,
+    Value,
+)
 from agnette.agl.syntax.nodes import FuncDef, static_items
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import check_program
+from agnette.core.origin import HostValue
 from tests._agl_helpers import agl_roots, host_values
 from tests.agl.ir_harness import make_file_graph_from_files
 from tests.agl.module_graph import resolve_and_check_entry
@@ -47,6 +57,35 @@ def _program_node_id(checked: CheckedModule, name: str) -> int:
         for item in static_items(checked.resolved.program.body.items)
         if isinstance(item, FuncDef) and item.is_program and item.name == name
     )
+
+
+class _Host:
+    """An entry *source* whose programs are ready to preflight, as a host runs one."""
+
+    def __init__(self, tmp_path: Path, source: str) -> None:
+        self.driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        self.prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
+        self.discovery = self.driver.discover_programs(self.prepared)
+        assert self.discovery.diagnostics == ()
+
+    def program(self, name: str = "main") -> ProgramDeclInfo:
+        (program,) = (program for program in self.discovery.programs if program.name == name)
+        return program
+
+    def preflight(
+        self,
+        name: str = "main",
+        *,
+        param_values: Mapping[HostParamKey, HostValue] | None = None,
+        param_values_lower: Mapping[HostParamKey, HostValue] | None = None,
+    ) -> ArgumentPreflight | ArgumentPreflightFailure:
+        return self.driver.preflight_arguments(
+            self.prepared,
+            self.program(name),
+            compiled=self.discovery.compiled,
+            param_values=param_values,
+            param_values_lower=param_values_lower,
+        )
 
 
 class TestProgramConfigTargetsPublishedByTheChecker:
@@ -122,42 +161,24 @@ class TestFunctionParameterTargets:
             "program def main(count: int, @param limit: int = 1) -> unit =\n"
             "  print(refine() + count)\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(prepared, program, compiled=discovery.compiled)
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
 
         assert preflight.result.ok
         assert preflight.arguments == (IntValue(3), IntValue(5))
         assert preflight.function_param_seeds == {
-            FunctionParamKey(program.module, (), "refine", "steps"): IntValue(7),
-            program.param_key("limit"): IntValue(5),
+            FunctionParamKey(host.program().module, (), "refine", "steps"): IntValue(7),
+            host.program().param_key("limit"): IntValue(5),
         }
         assert preflight.param_seeds == {}
 
     def test_a_host_value_beats_the_key_for_a_program_argument(self, tmp_path: Path) -> None:
         source = "@config(main::count = 3)\nprogram def main(count: int = 0) -> unit = ()\n"
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        (program,) = discovery.programs
-        key = program.param_key("count")
+        host = _Host(tmp_path, source)
+        key = host.program().param_key("count")
 
-        upper = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-            param_values=host_values({key: "9"}),
-        )
-        lower = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-            param_values_lower=host_values({key: "9"}),
-        )
+        upper = host.preflight(param_values=host_values({key: "9"}))
+        lower = host.preflight(param_values_lower=host_values({key: "9"}))
 
         assert upper.arguments == (IntValue(9),)
         assert lower.arguments == (IntValue(3),)
@@ -220,17 +241,8 @@ class TestPreflightProgramConfig:
         source = (
             "import std/config\n\n@config(config::trace = true)\nprogram def main() -> unit = ()\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
         assert preflight.result.ok
         assert preflight.engine.values == {"trace": BoolValue(True)}
         assert preflight.engine.ranks == {"trace": ParamTier.CONFIG}
@@ -241,19 +253,10 @@ class TestPreflightProgramConfig:
             "@config(count = 2)\n"
             "program def main() -> unit = print(count)\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
         assert preflight.result.ok
-        target = (program.module, (), "count")
+        target = (host.program().module, (), "count")
         assert preflight.param_seeds == {target: IntValue(2)}
 
     def test_config_is_the_first_use_of_shared_supertrait_evidence(self, tmp_path: Path) -> None:
@@ -273,13 +276,8 @@ instance[A]{Show[A]} Show[array[A]]
 @config(main::label = "value: %{Pretty::[array[int]]()}")
 program def main(label: text) -> unit = ()
 """
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(prepared, program, compiled=discovery.compiled)
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
 
         assert preflight.result.ok
         assert preflight.arguments == (TextValue("value: <Pretty>"),)
@@ -290,19 +288,10 @@ program def main(label: text) -> unit = ()
             "@config(ratio = 2)\n"
             "program def main() -> unit = print(ratio)\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
         assert preflight.result.ok
-        target = (program.module, (), "ratio")
+        target = (host.program().module, (), "ratio")
         assert preflight.param_seeds == {target: DecimalValue(decimal.Decimal(2))}
 
     def test_decodes_an_int_literal_coerced_to_a_json_target(self, tmp_path: Path) -> None:
@@ -310,19 +299,10 @@ program def main(label: text) -> unit = ()
             "@param let blob: json = 0\n\n@config(blob = 3)\n"
             "program def main() -> unit = print(blob)\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
         assert preflight.result.ok
-        target = (program.module, (), "blob")
+        target = (host.program().module, (), "blob")
         assert preflight.param_seeds == {target: JsonValue(3)}
 
     def test_a_scoped_param_target_key_is_present_in_param_bindings(self, tmp_path: Path) -> None:
@@ -336,19 +316,10 @@ program def main(label: text) -> unit = ()
             "program def main() -> unit =\n"
             "  let _ = Logging::level\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
         assert preflight.result.ok
-        target = (program.module, ("Logging",), "level")
+        target = (host.program().module, ("Logging",), "level")
         assert preflight.param_seeds == {target: IntValue(2)}
         assert preflight.executable is not None
         assert target in preflight.executable.param_bindings
@@ -359,17 +330,8 @@ program def main(label: text) -> unit = ()
         source = (
             "@param let count: int = 1\n\n@config(count = 2)\nprogram def main() -> unit = ()\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
 
         assert preflight.result.ok
         assert preflight.param_seeds == {}
@@ -385,17 +347,8 @@ program def main(label: text) -> unit = ()
             "import helper\n\n@config(helper::value = 2)\n"
             "program def main() -> unit =\n  let _ = helper::value\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
         assert preflight.result.ok
         assert preflight.executable is not None
         helper_id = next(mid for mid in preflight.executable.modules if mid.segments == ("helper",))
@@ -405,16 +358,8 @@ program def main(label: text) -> unit = ()
 
     def test_empty_when_the_program_carries_no_config(self, tmp_path: Path) -> None:
         source = "program def main() -> unit = ()\n"
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        (program,) = discovery.programs
-
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
         assert preflight.result.ok
         assert preflight.param_seeds == {}
 
@@ -426,26 +371,14 @@ program def main(label: text) -> unit = ()
             "@config(count = 3)\n"
             "program def alt() -> unit = print(count)\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        by_name = {program.name: program for program in discovery.programs}
-        target = (by_name["build"].module, (), "count")
+        host = _Host(tmp_path, source)
+        target = (host.program("build").module, (), "count")
 
-        build_preflight = runtime.preflight_arguments(
-            prepared,
-            by_name["build"],
-            compiled=discovery.compiled,
-        )
+        build_preflight = host.preflight("build")
         assert build_preflight.result.ok
         assert build_preflight.param_seeds == {target: IntValue(2)}
 
-        alt_preflight = runtime.preflight_arguments(
-            prepared,
-            by_name["alt"],
-            compiled=discovery.compiled,
-        )
+        alt_preflight = host.preflight("alt")
         assert alt_preflight.result.ok
         assert alt_preflight.param_seeds == {target: IntValue(3)}
 
@@ -457,38 +390,21 @@ class TestConfigAttributeCacheInvalidation:
     def test_a_cross_module_target_type_change_changes_the_lowered_value(
         self, tmp_path: Path
     ) -> None:
-        """A cross-module target's declared type change (int -> decimal) changes
-        the lowered ``@config`` value's own shape (a plain constant becomes a
-        coercion), not a cached constant from the target's earlier type."""
-        entry_source = (
-            "import helper\n\n@config(helper::value = 2)\nprogram def main() -> unit = ()\n"
+        source = (
+            "import helper\n\n@config(helper::value = 2)\n"
+            "program def main() -> unit = print(helper::value)\n"
         )
 
-        def _lower(helper_source: str) -> IrExpr:
-            graph = make_file_graph_from_files(
-                tmp_path, {"entry": entry_source, "helper": helper_source}
-            )
-            resolved_program = resolve_program(graph)
-            checked = check_program(resolved_program)
-            entry_checked = checked.modules[graph.entry_id]
-            compiled = compile_program_matches(checked)
-            assert isinstance(compiled.compiled, MatchCompiledProgram)
-            executable = lower_program(compiled.compiled)
-            node_id = _program_node_id(entry_checked, "main")
-            symbol = executable.program_symbols[node_id]
-            helper_id = next(mid for mid in graph.modules if mid != graph.entry_id)
-            target = (helper_id, (), "value")
-            (value,) = (v for k, v in executable.program_configs[symbol] if k == target)
+        def configured(typ: str) -> Value:
+            (tmp_path / "helper.agl").write_text(f"@param let value: {typ} = 1\n")
+            (value,) = _Host(tmp_path, source).preflight().param_seeds.values()
             return value
 
-        int_value = _lower("@param let value: int = 1\n")
-        assert isinstance(int_value, IrConstInt)
-
-        decimal_value = _lower("@param let value: decimal = 1.0\n")
-        assert isinstance(decimal_value, IrCoerce)
-
-        int_value_again = _lower("@param let value: int = 1\n")
-        assert isinstance(int_value_again, IrConstInt)
+        assert [configured(typ) for typ in ("int", "decimal", "int")] == [
+            IntValue(2),
+            DecimalValue(decimal.Decimal(2)),
+            IntValue(2),
+        ]
 
 
 class TestProgramDefCalledAsAnOrdinaryFunction:
@@ -505,26 +421,17 @@ class TestProgramDefCalledAsAnOrdinaryFunction:
             "def call_build() -> unit = build()\n\n"
             "program def main() -> unit = call_build()\n"
         )
-        runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-        discovery = runtime.discover_programs(prepared)
-        assert discovery.diagnostics == ()
-        main = next(program for program in discovery.programs if program.name == "main")
-
-        preflight = runtime.preflight_arguments(
-            prepared,
-            main,
-            compiled=discovery.compiled,
-        )
+        host = _Host(tmp_path, source)
+        preflight = host.preflight()
         assert preflight.result.ok
         assert preflight.param_seeds == {}
         assert preflight.executable is not None
 
-        result = runtime.run_prepared(
-            prepared,
-            compiled=discovery.compiled,
+        result = host.driver.run_prepared(
+            host.prepared,
+            compiled=host.discovery.compiled,
             executable=preflight.executable,
-            program_symbol=preflight.executable.program_symbols[main.node_id],
+            program_symbol=preflight.executable.program_symbols[host.program().node_id],
             arguments=preflight.arguments,
         )
         assert result.ok, result.diagnostics
@@ -540,12 +447,8 @@ def test_a_config_value_that_fails_to_evaluate_is_a_diagnostic_at_the_expression
         f"@config(count = {huge})\n"
         "program def main() -> unit = ()\n"
     )
-    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    prepared = PipelineDriver.prepare_program(source, roots=agl_roots(tmp_path))
-    discovery = runtime.discover_programs(prepared)
-    [main] = discovery.programs
-
-    preflight = runtime.preflight_arguments(prepared, main, compiled=discovery.compiled)
+    host = _Host(tmp_path, source)
+    preflight = host.preflight()
 
     assert not preflight.result.ok
     [diagnostic] = preflight.result.diagnostics
