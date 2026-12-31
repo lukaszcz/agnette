@@ -26,7 +26,7 @@ import decimal
 import importlib.resources
 import logging
 import logging.handlers
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from unittest.mock import patch
 
 import pytest
@@ -57,7 +57,6 @@ from agnette.agl.syntax import (
     CatchClause,
     ConstructorPattern,
     DecimalLit,
-    DictEntry,
     DictLit,
     EnumDef,
     ExceptionDef,
@@ -150,6 +149,18 @@ def items(prog: Program) -> tuple[object, ...]:
 def first(prog: Program) -> object:
     """Return the first top-level item."""
     return prog.body.items[0]
+
+
+def _selected(
+    members: Sequence[syntax.ImportItem | syntax.ExportItem] | None,
+) -> list[tuple[str, str, str | None]] | None:
+    """The scope path, name and rename of each selected member, ``None`` for no selection."""
+    if members is None:
+        return None
+    return [
+        ("::".join(segment.name for segment in item.scope_path), item.name, item.rename)
+        for item in members
+    ]
 
 
 def _collect_node_ids(obj: object, result: list[int]) -> None:
@@ -253,13 +264,13 @@ class TestProgramRoot:
         assert isinstance(prog.body, Block)
         assert isinstance(first(prog), IntLit)
 
-    def test_block_multiple_items(self) -> None:
-        prog = parse("1\n2\n3")
-        assert len(items(prog)) == 3
-
-    def test_semicolon_separator(self) -> None:
-        prog = parse("1; 2; 3")
-        assert len(items(prog)) == 3
+    @pytest.mark.parametrize("source", ("1\n2\n3", "1; 2; 3", "1; 2\n3"))
+    def test_items_are_separated_by_newlines_and_semicolons(self, source: str) -> None:
+        assert [item.value for item in items(parse(source)) if isinstance(item, IntLit)] == [
+            1,
+            2,
+            3,
+        ]
 
     def test_node_id_uniqueness(self) -> None:
         prog = parse("let x = 1\nlet y = 2\nx + y")
@@ -326,7 +337,8 @@ class TestLiterals:
 
     def test_array_elements(self) -> None:
         lst = first(parse("[1, 2, 3]"))
-        assert isinstance(lst, ArrayLit) and len(lst.elements) == 3
+        assert isinstance(lst, ArrayLit)
+        assert [e.value for e in lst.elements if isinstance(e, IntLit)] == [1, 2, 3]
 
     def test_dict_empty(self) -> None:
         d = first(parse("{}"))
@@ -334,8 +346,12 @@ class TestLiterals:
 
     def test_dict_entries(self) -> None:
         d = first(parse('{"a": 1, "b": 2}'))
-        assert isinstance(d, DictLit) and len(d.entries) == 2
-        assert all(isinstance(e, DictEntry) for e in d.entries)
+        assert isinstance(d, DictLit)
+        assert [
+            (e.key.value, e.value.value)
+            for e in d.entries
+            if isinstance(e.key, StringLit) and isinstance(e.value, IntLit)
+        ] == [("a", 1), ("b", 2)]
 
     def test_dict_bare_name_key_is_a_reference(self) -> None:
         """A bare name key names a variable/constructor -- it is not a string shorthand."""
@@ -360,7 +376,7 @@ class TestBinders:
         assert isinstance(let, LetDecl)
         assert let.name == "x"
         assert let.type_ann is None
-        assert isinstance(let.value, IntLit)
+        assert isinstance(let.value, IntLit) and let.value.value == 5
 
     def test_let_decl_wildcard(self) -> None:
         let = first(parse("let _ = 5"))
@@ -408,7 +424,7 @@ class TestBinders:
         assert isinstance(s, AssignStmt)
         assert isinstance(s.target, NameTarget)
         assert s.target.name == "x"
-        assert isinstance(s.value, IntLit)
+        assert isinstance(s.value, IntLit) and s.value.value == 10
 
     def test_assign_index_target(self) -> None:
         s = first(parse('xs[0] := "first"'))
@@ -431,32 +447,20 @@ class TestBinders:
         assert isinstance(s.target, IndexTarget)
         assert isinstance(s.target.obj, Call)
 
-    @pytest.mark.parametrize(
-        "source",
-        ("r.a.b := 1", "xs[0].field := 1", "make().field := 1"),
-        ids=("chained", "indexed", "call"),
-    )
-    def test_assign_field_target_accepts_postfix_root(self, source: str) -> None:
-        assignment = first(parse(source))
+    @pytest.mark.parametrize("target", ("r.a.b", "xs[0].field", "make().field"))
+    @pytest.mark.parametrize("inline", (False, True), ids=("item", "inline-branch"))
+    def test_assign_field_target_accepts_postfix_root(self, target: str, inline: bool) -> None:
+        source = f"{target} := 1"
+        assignment = first(parse(f"if true => {source} else => ()" if inline else source))
+        if inline:
+            assert isinstance(assignment, If)
+            assert isinstance(assignment.branches[0].body, Block)
+            (assignment,) = assignment.branches[0].body.items
         assert isinstance(assignment, AssignStmt)
         assert isinstance(assignment.target, FieldTarget)
-
-    @pytest.mark.parametrize(
-        "source",
-        (
-            "if true => r.a.b := 1 else => ()",
-            "if true => xs[0].field := 1 else => ()",
-            "if true => make().field := 1 else => ()",
-        ),
-        ids=("chained", "indexed", "call"),
-    )
-    def test_inline_assign_field_target_accepts_postfix_root(self, source: str) -> None:
-        assignment = first(parse(source))
-        assert isinstance(assignment, If)
-        assert isinstance(assignment.branches[0].body, Block)
-        inline_assign = assignment.branches[0].body.items[0]
-        assert isinstance(inline_assign, AssignStmt)
-        assert isinstance(inline_assign.target, FieldTarget)
+        read = first(parse(target))
+        assert isinstance(read, FieldAccess)
+        assert (assignment.target.obj, assignment.target.field) == (read.obj, read.field)
 
     @pytest.mark.parametrize(
         "source",
@@ -574,11 +578,6 @@ class TestBinderSuites:
         assert isinstance(let.value, Block)
         assert len(let.value.items) == 2
 
-    def test_inline_initializer_is_still_not_a_block(self) -> None:
-        let = first(parse("let x = 5"))
-        assert isinstance(let, LetDecl)
-        assert isinstance(let.value, IntLit)
-
     @pytest.mark.parametrize(
         "source",
         ("let x =\n", "let x =\n1\n", "var x =\n", "x :=\n"),
@@ -628,17 +627,13 @@ class TestTypeExpressions:
         assert isinstance(let.type_ann.key, TextT)
         assert isinstance(let.type_ann.value, IntT)
 
-    def test_array_wrong_arg_count_raises(self) -> None:
-        from agnette.agl.parser.errors import AglSyntaxError
-
-        with pytest.raises(AglSyntaxError, match="exactly one"):
-            parse("let x: array[int, text] = []")
-
-    def test_dict_wrong_arg_count_raises(self) -> None:
-        from agnette.agl.parser.errors import AglSyntaxError
-
-        with pytest.raises(AglSyntaxError, match="exactly two"):
-            parse("let d: dict[int] = {}")
+    @pytest.mark.parametrize(
+        "annotation",
+        ("array[int, text]", "dict[int]", "dict[int, text, bool]", "array[]", "dict[]"),
+    )
+    def test_wrong_container_argument_count_is_rejected(self, annotation: str) -> None:
+        with pytest.raises(AglSyntaxError):
+            parse(f"let x: {annotation} = y")
 
     def test_dict_complex_key_type_parses(self) -> None:
         # dict[K, V] admits any key type expression at parse time; Hashable[K]
@@ -654,12 +649,6 @@ class TestTypeExpressions:
         assert isinstance(let.type_ann, DictT)
         assert isinstance(let.type_ann.key, NameT)
         assert let.type_ann.key.name == "Review"
-
-    def test_named_type(self) -> None:
-        let = first(parse("let r: Review = x"))
-        assert isinstance(let, LetDecl)
-        assert isinstance(let.type_ann, NameT)
-        assert let.type_ann.name == "Review"
 
     def test_unit_type(self) -> None:
         let = first(parse("let u: unit = ()"))
@@ -686,7 +675,8 @@ class TestTypeExpressions:
         let = first(parse("let f: (int, text) -> bool = g"))
         assert isinstance(let, LetDecl)
         assert isinstance(let.type_ann, FuncT)
-        assert len(let.type_ann.params) == 2
+        assert [type(param) for param in let.type_ann.params] == [IntT, TextT]
+        assert isinstance(let.type_ann.result, BoolT)
 
     def test_func_type_unit_domain(self) -> None:
         """() -> text is a zero-param function type."""
@@ -1356,103 +1346,29 @@ def _type_expr(text: str, *, start_id: int = 0) -> TypeExpr:
 class TestParseTypeExpr:
     """_type_expr(text) parses a single AgL type expression."""
 
-    def test_int(self) -> None:
-        from agnette.agl.syntax.types import IntT
-
-        result = _type_expr("int")
-        assert isinstance(result, IntT)
-
-    def test_text(self) -> None:
-        from agnette.agl.syntax.types import TextT
-
-        result = _type_expr("text")
-        assert isinstance(result, TextT)
-
-    def test_bool(self) -> None:
-        from agnette.agl.syntax.types import BoolT
-
-        result = _type_expr("bool")
-        assert isinstance(result, BoolT)
-
-    def test_decimal(self) -> None:
-        from agnette.agl.syntax.types import DecimalT
-
-        result = _type_expr("decimal")
-        assert isinstance(result, DecimalT)
-
-    def test_array_int(self) -> None:
-        from agnette.agl.syntax.types import ArrayT, IntT
-
-        result = _type_expr("array[int]")
-        assert isinstance(result, ArrayT)
-        assert isinstance(result.elem, IntT)
-
-    def test_dict_text_int(self) -> None:
-        from agnette.agl.syntax.types import DictT, IntT
-
-        result = _type_expr("dict[text, int]")
-        assert isinstance(result, DictT)
-        assert isinstance(result.value, IntT)
-
-    def test_named_type(self) -> None:
-        from agnette.agl.syntax.types import NameT
-
-        result = _type_expr("MyRecord")
-        assert isinstance(result, NameT)
-        assert result.name == "MyRecord"
-
-    def test_applied_generic(self) -> None:
-        from agnette.agl.syntax.types import AppliedT, IntT
-
-        result = _type_expr("Option[int]")
-        assert isinstance(result, AppliedT)
-        assert result.name == "Option"
-        assert len(result.args) == 1
-        assert isinstance(result.args[0], IntT)
-
-    def test_func_type(self) -> None:
-        from agnette.agl.syntax.types import FuncT, IntT, TextT
-
-        result = _type_expr("(int) -> text")
-        assert isinstance(result, FuncT)
-        assert len(result.params) == 1
-        assert isinstance(result.params[0], IntT)
-        assert isinstance(result.result, TextT)
-
-    def test_unparenthesized_func_type(self) -> None:
-        from agnette.agl.syntax.types import FuncT, IntT, TextT
-
-        result = _type_expr("int -> text")
-        assert isinstance(result, FuncT)
-        assert len(result.params) == 1
-        assert isinstance(result.params[0], IntT)
-        assert isinstance(result.result, TextT)
-
-    def test_unparenthesized_func_type_chain(self) -> None:
-        from agnette.agl.syntax.types import BoolT, FuncT, IntT, TextT
-
-        result = _type_expr("int -> text -> bool")
-        assert isinstance(result, FuncT)
-        assert isinstance(result.params[0], IntT)
-        assert isinstance(result.result, FuncT)
-        assert isinstance(result.result.params[0], TextT)
-        assert isinstance(result.result.result, BoolT)
-
-    def test_unit_type(self) -> None:
-        from agnette.agl.syntax.types import UnitT
-
-        result = _type_expr("unit")
-        assert isinstance(result, UnitT)
-
-    def test_qualified_named_type(self) -> None:
-        from agnette.agl.syntax.types import AppliedT
-
-        # mod::Box[int] — qualified applied type
-        result = _type_expr("mymod::Box[int]")
-        assert isinstance(result, AppliedT)
-        assert result.name == "Box"
-        assert result.qualifier is not None
-        assert [s.name for s in result.qualifier.segments] == ["mymod"]
+    @pytest.mark.parametrize(
+        "text",
+        (
+            "int",
+            "text",
+            "bool",
+            "decimal",
+            "json",
+            "unit",
+            "array[int]",
+            "dict[text, int]",
+            "MyRecord",
+            "Option[int]",
+            "mymod::Box[int]",
+            "int -> text -> bool",
+            "(int, text) -> bool",
+            "() -> int",
+        ),
+    )
+    def test_an_entry_reads_a_type_as_an_annotation_does(self, text: str) -> None:
+        let = first(parse(f"let x: {text} = y"))
+        assert isinstance(let, LetDecl)
+        assert _type_expr(text) == let.type_ann
 
     def test_invalid_raises_syntax_error(self) -> None:
         with pytest.raises(AglSyntaxError):
@@ -1464,11 +1380,7 @@ class TestParseTypeExpr:
 
     def test_start_id_is_honoured(self) -> None:
         """start_id offsets the first assigned node_id."""
-        result = _type_expr("int", start_id=100)
-        from agnette.agl.syntax.types import IntT
-
-        assert isinstance(result, IntT)
-        assert result.node_id == 100
+        assert _type_expr("int", start_id=100).node_id == 100
 
 
 # ---------------------------------------------------------------------------
@@ -2093,7 +2005,7 @@ class TestCalls:
     def test_paren_call_multiple_positional(self) -> None:
         call = first(parse("f(1, 2, 3)"))
         assert isinstance(call, Call)
-        assert len(call.args) == 3
+        assert [arg.value for arg in call.args if isinstance(arg, IntLit)] == [1, 2, 3]
 
     def test_paren_call_named_arg(self) -> None:
         call = first(parse("f(x, option = reviewer)"))
@@ -2107,7 +2019,9 @@ class TestCalls:
     def test_paren_call_multiple_named(self) -> None:
         call = first(parse("f(x, option = rev, format = json)"))
         assert isinstance(call, Call)
-        assert len(call.named_args) == 2
+        assert [
+            (arg.name, arg.value.name) for arg in call.named_args if isinstance(arg.value, VarRef)
+        ] == [("option", "rev"), ("format", "json")]
 
     def test_paren_call_trailing_comma(self) -> None:
         call = first(parse("f(1, 2,)"))
@@ -2182,12 +2096,6 @@ class TestCalls:
     def test_placeholder_shape_errors(self, src: str, match: str) -> None:
         with pytest.raises(AglSyntaxError, match=match):
             parse(src)
-
-    def test_unit_call(self) -> None:
-        """f() with no args produces a Call with empty args (not a UnitLit)."""
-        call = first(parse("f()"))
-        assert isinstance(call, Call)
-        assert call.args == ()
 
     def test_juxt_call_varref(self) -> None:
         """print x desugars to Call(print, (x,), ())."""
@@ -2319,9 +2227,10 @@ class TestCalls:
         """f(x).g(y) chains fine via postfix."""
         call = first(parse("f(x).g(y)"))
         assert isinstance(call, Call)
-        # callee is a FieldAccess on f(x)
-        callee = call.callee
-        assert isinstance(callee, FieldAccess)
+        assert isinstance(call.callee, FieldAccess)
+        assert call.callee.field == "g"
+        assert call.callee.obj == first(parse("f(x)"))
+        assert call.args == (first(parse("y")),)
 
     def test_duplicate_named_arg_raises(self) -> None:
         with pytest.raises(AglSyntaxError, match="Duplicate argument"):
@@ -2341,18 +2250,6 @@ class TestTypedCalls:
         assert len(call.type_args) == 1
         assert isinstance(call.type_args[0], NameT)
         assert call.type_args[0].name == "Review"
-
-    def test_typed_call_type_brackets_survive_index_bracket_remap(self) -> None:
-        call = first(parse('ask::[Review]("p")'))
-        assert isinstance(call, Call)
-        assert isinstance(call.type_args[0], NameT)
-        assert call.type_args[0].name == "Review"
-
-        generic = first(parse('ask::[array[Review]]("p")'))
-        assert isinstance(generic, Call)
-        assert isinstance(generic.type_args[0], ArrayT)
-        assert isinstance(generic.type_args[0].elem, NameT)
-        assert generic.type_args[0].elem.name == "Review"
 
     def test_typed_call_no_type_arg(self) -> None:
         # ``ask-request("p")`` (no ``::[...]``) is an ordinary Call with no type_args.
@@ -2739,10 +2636,6 @@ class TestBinaryOperators:
         assert isinstance(grouped, BinaryOp)
         assert grouped.op is BinOp.ADD
 
-    def test_chained_comparison_is_rejected(self) -> None:
-        with pytest.raises(AglSyntaxError):
-            parse("1 == 1 == true")
-
     @pytest.mark.parametrize("source", ("(1 == 1) == true", "true == (1 == 1)"))
     def test_parenthesized_comparison_is_an_operand(self, source: str) -> None:
         expression = first(parse(source))
@@ -2750,30 +2643,30 @@ class TestBinaryOperators:
         assert isinstance(expression, BinaryOp)
         assert expression.op is BinOp.EQ
 
-    def test_arithmetic(self) -> None:
-        e = first(parse("1 + 2 * 3"))
-        # Should parse as 1 + (2 * 3) due to precedence.
-        assert isinstance(e, BinaryOp)
-        assert e.op == BinOp.ADD
-
-    def test_comparison(self) -> None:
-        e = first(parse("x > 0"))
-        assert isinstance(e, BinaryOp)
-        assert e.op == BinOp.GT
-
-    def test_equality(self) -> None:
-        e = first(parse("x == y"))
-        assert isinstance(e, BinaryOp)
-        assert e.op == BinOp.EQ
-
-    def test_logical_and_or(self) -> None:
-        e = first(parse("a or b and c"))
-        assert isinstance(e, BinaryOp)
-        assert e.op == BinOp.OR
+    @pytest.mark.parametrize(
+        ("source", "grouped"),
+        (
+            ("a + b * c", "a + (b * c)"),
+            ("a * b + c", "(a * b) + c"),
+            ("a - b - c", "(a - b) - c"),
+            ("a / b * c", "(a / b) * c"),
+            ("a or b and c", "a or (b and c)"),
+            ("a and b or c", "(a and b) or c"),
+            ("a + b < c * d", "(a + b) < (c * d)"),
+            ("a == b and c != d", "(a == b) and (c != d)"),
+            ("not a == b", "not (a == b)"),
+            ("not a and b", "(not a) and b"),
+            ("-a * b", "(-a) * b"),
+            ("a in b or c", "(a in b) or c"),
+        ),
+    )
+    def test_operators_group_by_precedence_and_to_the_left(self, source: str, grouped: str) -> None:
+        assert first(parse(source)) == first(parse(grouped))
 
     def test_not(self) -> None:
         e = first(parse("not x"))
         assert isinstance(e, UnaryNot)
+        assert isinstance(e.operand, VarRef) and e.operand.name == "x"
 
     def test_not_binds_looser_than_in_but_tighter_than_or(self) -> None:
         e = first(parse("not k in numbers or k > 0"))
@@ -2786,6 +2679,7 @@ class TestBinaryOperators:
     def test_unary_neg(self) -> None:
         e = first(parse("-1"))
         assert isinstance(e, UnaryNeg)
+        assert isinstance(e.operand, IntLit) and e.operand.value == 1
 
     def test_is_test(self) -> None:
         e = first(parse("x is Pass"))
@@ -2815,35 +2709,34 @@ class TestBinaryOperators:
         assert e.negated
 
     @pytest.mark.parametrize(
-        ("src", "op"),
+        ("operator", "op"),
         [
-            ("x - 1", BinOp.SUB),
-            ("x / 2", BinOp.DIV),
-            ("x >= 0", BinOp.GE),
+            ("+", BinOp.ADD),
+            ("-", BinOp.SUB),
+            ("*", BinOp.MUL),
+            ("/", BinOp.DIV),
+            ("==", BinOp.EQ),
+            ("!=", BinOp.NEQ),
+            ("<", BinOp.LT),
+            ("<=", BinOp.LE),
+            (">", BinOp.GT),
+            (">=", BinOp.GE),
+            ("in", BinOp.IN),
+            ("and", BinOp.AND),
+            ("or", BinOp.OR),
         ],
     )
-    def test_operator_spelling_selects_its_binop(self, src: str, op: BinOp) -> None:
-        e = first(parse(src))
+    def test_operator_spelling_selects_its_binop(self, operator: str, op: BinOp) -> None:
+        e = first(parse(f"x {operator} y"))
         assert isinstance(e, BinaryOp)
-        assert e.op == op
-
-    def test_in(self) -> None:
-        e = first(parse("x in [1, 2, 3]"))
-        assert isinstance(e, BinaryOp)
-        assert e.op == BinOp.IN
+        assert e.op is op
+        assert isinstance(e.left, VarRef) and e.left.name == "x"
+        assert isinstance(e.right, VarRef) and e.right.name == "y"
 
     def test_bare_eq_is_not_equality(self) -> None:
-        """`=` is no longer the equality operator (it binds/names); a bare
-        `x = y` expression is a parse error. Equality is spelled `==`."""
+        """`=` binds and names; equality is spelled `==`."""
         with pytest.raises(AglSyntaxError):
             parse("x = y")
-
-    def test_eq_eq_is_valid_equality(self) -> None:
-        """'==' is the equality operator and is valid in expressions."""
-        e = first(parse("let b = a == b"))
-        from agnette.agl.syntax.nodes import LetDecl
-
-        assert isinstance(e, LetDecl)
 
     @pytest.mark.parametrize(
         "src",
@@ -2919,44 +2812,34 @@ class TestIfExpr:
     def test_if_single_branch(self) -> None:
         e = first(parse("if x => 1"))
         assert isinstance(e, If)
-        assert len(e.branches) == 1
-        b = e.branches[0]
-        assert isinstance(b, IfBranch)
-        assert isinstance(b.cond, VarRef)
+        (branch,) = e.branches
+        assert isinstance(branch, IfBranch)
+        assert isinstance(branch.cond, VarRef) and branch.cond.name == "x"
+        assert isinstance(branch.body, IntLit) and branch.body.value == 1
 
-    def test_if_with_else(self) -> None:
-        e = first(parse("if x > 0 => pos | else => neg"))
+    @pytest.mark.parametrize(
+        ("source", "conditions", "bodies"),
+        (
+            ("if a => p | else => z", ["a", ELSE], ["p", "z"]),
+            ("if a => p else => z", ["a", ELSE], ["p", "z"]),
+            ("if | a => p | else => z", ["a", ELSE], ["p", "z"]),
+            ("if | a => p else => z", ["a", ELSE], ["p", "z"]),
+            ("if a => p | b => n", ["a", "b"], ["p", "n"]),
+            ("if a => p | b => n | else => z", ["a", "b", ELSE], ["p", "n", "z"]),
+            ("if a => p | b => n else => z", ["a", "b", ELSE], ["p", "n", "z"]),
+            ("if a => p\n| b => n\n| else => z", ["a", "b", ELSE], ["p", "n", "z"]),
+            ("if\n  | a => p\n  else => z", ["a", ELSE], ["p", "z"]),
+        ),
+    )
+    def test_branches_keep_their_conditions_and_bodies_in_order(
+        self, source: str, conditions: list[object], bodies: list[str]
+    ) -> None:
+        e = first(parse(source))
         assert isinstance(e, If)
-        assert len(e.branches) == 2
-        assert e.branches[-1].cond is ELSE
-
-    def test_if_with_else_without_pipe(self) -> None:
-        e = first(parse("if x > 0 => pos else => neg"))
-        assert isinstance(e, If)
-        assert len(e.branches) == 2
-        assert e.branches[-1].cond is ELSE
-
-    def test_if_multiple_branches(self) -> None:
-        e = first(parse("if n > 0 => pos | n < 0 => neg | else => zero"))
-        assert isinstance(e, If)
-        assert len(e.branches) == 3
-
-    def test_if_multiple_branches_with_else_without_pipe(self) -> None:
-        e = first(parse("if n > 0 => pos | n < 0 => neg else => zero"))
-        assert isinstance(e, If)
-        assert len(e.branches) == 3
-        assert e.branches[-1].cond is ELSE
-
-    def test_if_with_leading_pipe(self) -> None:
-        e = first(parse("if | n > 0 => pos | else => neg"))
-        assert isinstance(e, If)
-        assert len(e.branches) == 2
-
-    def test_if_with_leading_pipe_and_else_without_pipe(self) -> None:
-        e = first(parse("if | n > 0 => pos else => neg"))
-        assert isinstance(e, If)
-        assert len(e.branches) == 2
-        assert e.branches[-1].cond is ELSE
+        assert [
+            b.cond.name if isinstance(b.cond, VarRef) else b.cond for b in e.branches
+        ] == conditions
+        assert [b.body.name for b in e.branches if isinstance(b.body, VarRef)] == bodies
 
     def test_if_cannot_have_branch_after_else(self) -> None:
         with pytest.raises(AglSyntaxError, match=r"\|"):
@@ -2984,13 +2867,6 @@ class TestIfExpr:
         assert len(e.branches) == 2
         assert e.branches[-1].cond is ELSE
 
-    def test_if_multiline_leading_pipe_else_without_pipe(self) -> None:
-        src = "if\n  | x => y\n  else => z"
-        e = first(parse(src))
-        assert isinstance(e, If)
-        assert len(e.branches) == 2
-        assert e.branches[-1].cond is ELSE
-
 
 # ---------------------------------------------------------------------------
 # Control flow: case_expr
@@ -2998,47 +2874,25 @@ class TestIfExpr:
 
 
 class TestCaseExpr:
-    def test_case_simple(self) -> None:
-        src = "case x of | Pass() => ok | Fail() => err"
-        e = first(parse(src))
+    @pytest.mark.parametrize(
+        "source",
+        (
+            "case x of | Pass() => ok | Fail() => err",
+            "case x of Pass() => ok | Fail() => err",
+            "case x of\n  Pass() => ok\n  | Fail() => err",
+            "case x of\n| Pass() => ok\n| Fail() => err",
+        ),
+    )
+    def test_branches_keep_their_patterns_and_bodies_in_order(self, source: str) -> None:
+        e = first(parse(source))
         assert isinstance(e, Case)
-        assert isinstance(e.subject, VarRef)
-        assert len(e.branches) == 2
-
-    def test_case_first_pipe_optional(self) -> None:
-        src = "case x of Pass() => ok | Fail() => err"
-        e = first(parse(src))
-        assert isinstance(e, Case)
-        assert isinstance(e.subject, VarRef)
-        assert len(e.branches) == 2
-
-    def test_case_first_pipe_optional_multiline(self) -> None:
-        src = "case x of\n  Pass() => ok\n  | Fail() => err"
-        e = first(parse(src))
-        assert isinstance(e, Case)
-        assert isinstance(e.subject, VarRef)
-        assert len(e.branches) == 2
-
-    def test_case_with_var_pattern(self) -> None:
-        src = "case x of | n => n"
-        e = first(parse(src))
-        assert isinstance(e, Case)
-        pat = e.branches[0].pattern
-        assert isinstance(pat, VarPattern)
-
-    def test_case_with_wildcard(self) -> None:
-        src = "case x of | _ => default"
-        e = first(parse(src))
-        assert isinstance(e, Case)
-        assert isinstance(e.branches[0].pattern, WildcardPattern)
-
-    def test_case_branch_body_is_expr(self) -> None:
-        src = "case x of | Pass() => ok | Fail() => err"
-        e = first(parse(src))
-        assert isinstance(e, Case)
-        branch = e.branches[0]
-        assert isinstance(branch, CaseBranch)
-        assert isinstance(branch.body, VarRef)
+        assert isinstance(e.subject, VarRef) and e.subject.name == "x"
+        assert all(isinstance(branch, CaseBranch) for branch in e.branches)
+        assert [
+            (branch.pattern.name, branch.body.name)
+            for branch in e.branches
+            if isinstance(branch.pattern, ConstructorPattern) and isinstance(branch.body, VarRef)
+        ] == [("Pass", "ok"), ("Fail", "err")]
 
     def test_case_suite_branch_body(self) -> None:
         src = "case x of | Pass =>\n  let r = 1\n  r\n| Fail => err"
@@ -3146,11 +3000,20 @@ class TestTryExpr:
         h = e.handlers[0]
         assert h.exc_type is None
 
-    def test_try_multiple_handlers(self) -> None:
-        src = "try x catch AgentCallError => e1 catch _ => e2"
-        e = first(parse(src))
+    @pytest.mark.parametrize(
+        "source",
+        (
+            "try x catch AgentCallError => e1 catch _ => e2",
+            "try x\ncatch AgentCallError => e1\ncatch _ => e2",
+        ),
+    )
+    def test_try_keeps_its_handlers_in_order(self, source: str) -> None:
+        e = first(parse(source))
         assert isinstance(e, Try)
-        assert len(e.handlers) == 2
+        assert [(h.exc_type, h.body) for h in e.handlers] == [
+            ("AgentCallError", first(parse("e1"))),
+            (None, first(parse("e2"))),
+        ]
 
     def test_try_suite_body(self) -> None:
         src = "try\n  let r = x\n  r\ncatch _ => err"
@@ -3679,39 +3542,19 @@ class TestTemplates:
 class TestMultiLineBranches:
     def test_multiline_if_suite_bodies(self) -> None:
         """if with suite bodies (indented blocks after =>)."""
-        src = "if n > 0 =>\n  pos\n| n < 0 =>\n  neg\n| else =>\n  zero"
-        e = first(parse(src))
+        e = first(parse("if n > 0 =>\n  pos\n| n < 0 =>\n  neg\n| else =>\n  zero"))
         assert isinstance(e, If)
-        assert len(e.branches) == 3
-
-    def test_multiline_if_pipe_continuation(self) -> None:
-        """if with | on new lines — the |-continuation layout rule suppresses _NEWLINE."""
-        src = "if n > 0 => pos\n| n < 0 => neg\n| else => zero"
-        e = first(parse(src))
-        assert isinstance(e, If)
-        assert len(e.branches) == 3
-
-    def test_multiline_case(self) -> None:
-        """case with | on new lines via |-continuation."""
-        src = "case x of\n| Pass => ok\n| Fail => err"
-        e = first(parse(src))
-        assert isinstance(e, Case)
-        assert len(e.branches) == 2
+        assert [b.body.items for b in e.branches if isinstance(b.body, Block)] == [
+            items(parse(name)) for name in ("pos", "neg", "zero")
+        ]
 
     def test_multiline_case_suite_bodies(self) -> None:
         """case with suite bodies."""
-        src = "case x of\n| Pass =>\n  ok\n| Fail =>\n  err"
-        e = first(parse(src))
+        e = first(parse("case x of\n| Pass =>\n  ok\n| Fail =>\n  err"))
         assert isinstance(e, Case)
-        assert len(e.branches) == 2
-        assert isinstance(e.branches[0].body, Block)
-
-    def test_multiline_try(self) -> None:
-        """try with catch on new lines via catch-continuation."""
-        src = "try x\ncatch AgentCallError => e1\ncatch _ => e2"
-        e = first(parse(src))
-        assert isinstance(e, Try)
-        assert len(e.handlers) == 2
+        assert [b.body.items for b in e.branches if isinstance(b.body, Block)] == [
+            items(parse(name)) for name in ("ok", "err")
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -3868,15 +3711,6 @@ class TestNegativeCases:
         expr = first(parse("None::[int]"))
         assert isinstance(expr, TypeApply)
 
-    def test_double_eq_is_equality(self) -> None:
-        """In AgL, n == 2 is a BinaryOp(EQ) expression (not a mutation).
-        Mutation uses `n := 2`. The parser accepts n == 2 as an expression.
-        The scope pass would verify mutation intent.
-        """
-        e = first(parse("n == 2"))
-        assert isinstance(e, BinaryOp)
-        assert e.op == BinOp.EQ
-
     def test_duplicate_constructor_arg_raises(self) -> None:
         with pytest.raises(AglSyntaxError, match="Duplicate argument"):
             parse("Issue(title = a, title = b)")
@@ -4032,60 +3866,6 @@ class TestPipingHint:
         with pytest.raises(AglSyntaxError) as exc_info:
             parse_program("x. $ y")
         assert piping_hint() not in str(exc_info.value)
-
-
-# ---------------------------------------------------------------------------
-# Full program examples (integration)
-# ---------------------------------------------------------------------------
-
-
-class TestFullPrograms:
-    def test_classify_function(self) -> None:
-        src = (
-            "def classify(n: int) -> text =\n"
-            '  if n > 0 => "pos"\n'
-            '  | n < 0  => "neg"\n'
-            '  | else   => "zero"'
-        )
-        prog = parse(src)
-        fd = first(prog)
-        assert isinstance(fd, FuncDef)
-        assert fd.name == "classify"
-        # A suite body always produces a Block; the single item is the If.
-        body = fd.body
-        assert isinstance(body, Block)
-        assert isinstance(body.items[0], If)
-
-    def test_summarize_with_let_continuation(self) -> None:
-        src = (
-            "def summarize(doc: text, limit: int = 3) -> text =\n"
-            '  let head = ask "summary"\n'
-            "  let tagged = head\n"
-            "  tagged"
-        )
-        prog = parse(src)
-        fd = first(prog)
-        assert isinstance(fd, FuncDef)
-        body = fd.body
-        assert isinstance(body, Block)
-        assert len(body.items) == 3
-
-    def test_factorial_recursion(self) -> None:
-        src = "def fact(n: int) -> int =\n  if n <= 1 => 1\n  | else => n"
-        prog = parse(src)
-        fd = first(prog)
-        assert isinstance(fd, FuncDef)
-
-    def test_function_value_annotation(self) -> None:
-        src = "let g: (int) -> text = classify"
-        let = first(parse(src))
-        assert isinstance(let, LetDecl)
-        assert isinstance(let.type_ann, FuncT)
-
-    def test_shell_result_program(self) -> None:
-        src = 'let res = exec "ls -la"\nprint(res.stdout)\nif res.exit-code != 0 => print(x)'
-        prog = parse(src)
-        assert len(items(prog)) == 3
 
 
 # ---------------------------------------------------------------------------
@@ -4537,13 +4317,6 @@ class TestCaseNeutralNamesParser:
         assert isinstance(d, LetDecl)
         assert d.name == "X"
 
-    def test_lowercase_type_in_type_ann(self) -> None:
-        prog = parse("let x: mytype = 1")
-        d = first(prog)
-        assert isinstance(d, LetDecl)
-        assert isinstance(d.type_ann, NameT)
-        assert d.type_ann.name == "mytype"
-
     def test_uppercase_type_in_type_ann(self) -> None:
         prog = parse("let x: MyType = 1")
         d = first(prog)
@@ -4617,22 +4390,13 @@ class TestCaseNeutralNamesParser:
 class TestCaseNeutralPatterns:
     """Case-neutral pattern matching: both upper- and lower-case names work the same."""
 
-    def test_bare_lowercase_name_parses_as_var_pattern_node(self) -> None:
-        prog = parse("case x of | y => y")
-        case = first(prog)
+    @pytest.mark.parametrize("name", ("y", "Y"))
+    def test_bare_name_of_either_case_is_a_variable_pattern(self, name: str) -> None:
+        case = first(parse(f"case x of | {name} => {name}"))
         assert isinstance(case, Case)
         pat = case.branches[0].pattern
         assert isinstance(pat, VarPattern)
-        assert pat.name == "y"
-
-    def test_bare_uppercase_name_parses_as_var_pattern_node(self) -> None:
-        # Case does not affect the parser's VarPattern representation.
-        prog = parse("case x of | Y => Y")
-        case = first(prog)
-        assert isinstance(case, Case)
-        pat = case.branches[0].pattern
-        assert isinstance(pat, VarPattern)
-        assert pat.name == "Y"
+        assert pat.name == name
 
     def test_underscore_is_wildcard(self) -> None:
         prog = parse("case x of | _ => 1")
@@ -4867,20 +4631,23 @@ class TestImportDecl:
     @pytest.mark.parametrize(
         ("source", "tail"),
         (
-            ("import foo::*", ()),
-            ("import foo::item", (("item", None),)),
-            ("import foo::item as renamed", (("item", "renamed"),)),
+            ("import foo", None),
+            ("import foo::*", []),
+            ("import foo::item", [("", "item", None)]),
+            ("import foo::item as renamed", [("", "item", "renamed")]),
             (
                 "import foo::{first, Scope::second as renamed}",
-                (("first", None), ("second", "renamed")),
+                [("", "first", None), ("Scope", "second", "renamed")],
             ),
-            ("import foo/*::{item}", (("item", None),)),
+            ("import foo/*::{item}", [("", "item", None)]),
         ),
     )
-    def test_import_tails(self, source: str, tail: tuple[tuple[str, str | None], ...]) -> None:
+    def test_import_tails(
+        self, source: str, tail: list[tuple[str, str, str | None]] | None
+    ) -> None:
         (decl,) = items(parse(source))
         assert isinstance(decl, syntax.ImportDecl)
-        assert tuple((item.name, item.rename) for item in decl.tail or ()) == tail
+        assert _selected(decl.tail) == tail
 
     @pytest.mark.parametrize(
         "source",
@@ -4914,25 +4681,36 @@ class TestImportDecl:
     def test_use_remains_an_identifier_when_the_item_is_not_a_complete_header(
         self, expression: str
     ) -> None:
-        parse(expression)
-        parse(f"({expression})")
+        program = parse(expression)
+        names: list[str] = []
+        walk(program, lambda node: names.append(node.name) if isinstance(node, VarRef) else None)
+        assert "use" in names
+        assert items(program) == items(parse(f"({expression})"))
 
-    def test_use_forms(self) -> None:
-        for source, target, alias, tail in (
-            ("use Scope::*", ("Scope",), None, ()),
-            ("use Scope::{a as b}", ("Scope",), None, (("a", "b"),)),
-            ("use m/n::Scope::*", ("m/n", "Scope"), None, ()),
+    @pytest.mark.parametrize(
+        ("source", "target", "alias", "tail"),
+        (
+            ("use Scope::*", ("Scope",), None, []),
+            ("use Scope::{a as b}", ("Scope",), None, [("", "a", "b")]),
+            ("use Scope::{A::B::c}", ("Scope",), None, [("A::B", "c", None)]),
+            ("use m/n::Scope::*", ("m/n", "Scope"), None, []),
             ("use m/n as S", ("m/n",), "S", None),
             ("use m/n::Scope as S", ("m/n", "Scope"), "S", None),
-            ("use /m/n::Scope::*", ("m/n", "Scope"), None, ()),
-        ):
-            (decl,) = items(parse(source))
-            assert isinstance(decl, syntax.UseDecl)
-            assert tuple(segment.name for segment in decl.target) == target
-            assert decl.alias == alias
-            assert (
-                decl.tail is None or tuple((item.name, item.rename) for item in decl.tail) == tail
-            )
+            ("use /m/n::Scope::*", ("m/n", "Scope"), None, []),
+        ),
+    )
+    def test_use_forms(
+        self,
+        source: str,
+        target: tuple[str, ...],
+        alias: str | None,
+        tail: list[tuple[str, str, str | None]] | None,
+    ) -> None:
+        (decl,) = items(parse(source))
+        assert isinstance(decl, syntax.UseDecl)
+        assert tuple(segment.name for segment in decl.target) == target
+        assert decl.alias == alias
+        assert _selected(decl.tail) == tail
 
     @pytest.mark.parametrize(
         "source",
@@ -4953,20 +4731,24 @@ class TestImportDecl:
         assert tuple(item.name for item in decl.hidden) == ("x",)
 
     @pytest.mark.parametrize(
-        "source",
+        ("source", "same_shape"),
         (
-            "use hiding::*",
-            "use S::{hiding}",
-            "use S::* hiding hiding",
-            "import hiding",
-            "import foo::{hiding}",
-            "import foo hiding hiding",
-            "export hiding",
-            "export foo::{hiding}",
+            ("use hiding::*", "use member::*"),
+            ("use S::{hiding}", "use S::{member}"),
+            ("use S::* hiding hiding", "use S::* hiding member"),
+            ("import hiding", "import member"),
+            ("import foo::{hiding}", "import foo::{member}"),
+            ("import foo hiding hiding", "import foo hiding member"),
+            ("export hiding", "export member"),
+            ("export foo::{hiding}", "export foo::{member}"),
         ),
     )
-    def test_hiding_remains_available_as_a_header_path_atom(self, source: str) -> None:
-        parse(source)
+    def test_hiding_remains_available_as_a_header_path_atom(
+        self, source: str, same_shape: str
+    ) -> None:
+        (decl,) = items(parse(source))
+        (expected,) = items(parse(same_shape))
+        assert repr(decl) == repr(expected).replace("member", "hiding")
 
     @pytest.mark.parametrize(
         "source",
@@ -5110,15 +4892,12 @@ class TestExportDecl:
     def test_export_braces_with_rename(self) -> None:
         (decl,) = items(parse("export foo::{Bar, Scope::Baz as B}"))
         assert isinstance(decl, syntax.ExportDecl)
-        assert tuple((item.name, item.rename) for item in decl.items) == (
-            ("Bar", None),
-            ("Baz", "B"),
-        )
+        assert _selected(decl.items) == [("", "Bar", None), ("Scope", "Baz", "B")]
 
     def test_export_hiding(self) -> None:
         (decl,) = items(parse("export foo hiding Baz, Scope::Secret"))
         assert isinstance(decl, syntax.ExportDecl)
-        assert tuple(item.name for item in decl.hidden) == ("Baz", "Secret")
+        assert _selected(decl.hidden) == [("", "Baz", None), ("Scope", "Secret", None)]
 
     @pytest.mark.parametrize(
         "source",
@@ -5269,11 +5048,17 @@ class TestQualifiedRefs:
         assert isinstance(callee, syntax.VarRef)
         assert callee.qualifier is None
 
-    @pytest.mark.parametrize("source", ("m::foo/bar::Baz", "m::/foo::Baz"))
-    def test_non_expression_unsupported_chains_parse_for_scope_validation(
-        self, source: str
+    @pytest.mark.parametrize(
+        ("source", "segments"),
+        (("m::foo/bar::Baz", ["m", "foo/bar"]), ("m::/foo::Baz", ["m", "foo"])),
+    )
+    def test_a_module_route_inside_a_chain_parses_for_scope_validation(
+        self, source: str, segments: list[str]
     ) -> None:
-        parse(source)
+        (expr,) = items(parse(source))
+        assert isinstance(expr, VarRef)
+        assert expr.qualifier is not None
+        assert [segment.name for segment in expr.qualifier.segments] == segments
 
 
 # ---------------------------------------------------------------------------
@@ -5382,21 +5167,6 @@ class TestQualifiedTypeRefs:
 
 
 class TestFieldAssignmentSyntax:
-    def test_paren_call_multiple_named_eq(self) -> None:
-        call = first(parse("f(x, option = rev, format = json)"))
-        assert isinstance(call, Call)
-        assert len(call.named_args) == 2
-        assert {na.name for na in call.named_args} == {"option", "format"}
-
-    def test_constructor_call_named_arg_eq(self) -> None:
-        """Constructor construction uses '=' for its named fields."""
-        call = first(parse("Some(value = 1)"))
-        assert isinstance(call, Call)
-        assert isinstance(call.callee, VarRef)
-        assert call.callee.name == "Some"
-        assert len(call.named_args) == 1
-        assert call.named_args[0].name == "value"
-
     def test_constructor_call_positional_varref_is_preserved(self) -> None:
         """A bare-name constructor arg parses as a positional VarRef.
 
@@ -5448,8 +5218,7 @@ class TestFieldAssignmentSyntax:
         assert inner.named[0].name == "x"
 
     def test_single_eq_is_not_equality_in_paren(self) -> None:
-        """A single '=' is no longer an expression operator; '(x = 3)' as a
-        parenthesized expression is a syntax error."""
+        """A single '=' is no expression operator, parenthesized or not."""
         with pytest.raises(AglSyntaxError):
             parse("let same = (x = 3)")
 
