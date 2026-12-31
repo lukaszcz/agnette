@@ -115,6 +115,14 @@ class TestTraceFileCreated:
         kinds = [record["kind"] for record in _load_jsonl(trace_path)]
         assert kinds == ["run_start", "print", "run_end"]
 
+    def test_the_missing_directories_of_a_trace_file_are_created(self, tmp_path: Path) -> None:
+        trace_path = tmp_path / "logs" / "today" / "trace.jsonl"
+        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+
+        assert _run_inline(rt, 'print "hello"', trace_file=trace_path).ok
+
+        assert "print" in {record["kind"] for record in _load_jsonl(trace_path)}
+
     def test_trace_directory_creation_failure_is_best_effort(
         self,
         tmp_path: Path,
