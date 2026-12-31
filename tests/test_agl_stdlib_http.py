@@ -8,7 +8,6 @@ under ``tests/agl/programs/stdlib/http*.agl`` covers the request surface.
 
 from __future__ import annotations
 
-import json
 from decimal import Decimal
 from pathlib import Path
 
@@ -17,12 +16,8 @@ import pytest
 from agnette.agl import PipelineDriver
 from agnette.agl.pipeline import RunResult
 from tests._agl_helpers import run_inline_code
+from tests._fs_helpers import read_jsonl
 from tests._http_helpers import FakeHttp, fake_session, install
-
-
-def _load_jsonl(path: Path) -> list[dict[str, object]]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [json.loads(line) for line in lines if line.strip()]
 
 
 def _run(
@@ -275,7 +270,7 @@ program def main() -> unit =
     assert "SECRET" not in str(result.error.fields)
     assert len(adapter.sent) == 0
 
-    records = _load_jsonl(trace_path)
+    records = read_jsonl(trace_path)
     failure_recs = [r for r in records if r.get("kind") == "http_failure"]
     assert failure_recs
     assert "SECRET" not in str(failure_recs[0]["message"])
@@ -405,7 +400,7 @@ program def main() -> unit =
     assert result.ok, result.error
     adapter.assert_complete()
 
-    records = _load_jsonl(trace_path)
+    records = read_jsonl(trace_path)
     request_recs = [r for r in records if r.get("kind") == "http_request"]
     response_recs = [r for r in records if r.get("kind") == "http_response"]
     assert request_recs and response_recs
@@ -447,7 +442,7 @@ program def main() -> unit =
     assert result.ok, result.error
     adapter.assert_complete()
 
-    records = _load_jsonl(trace_path)
+    records = read_jsonl(trace_path)
     response_recs = [r for r in records if r.get("kind") == "http_response"]
     assert response_recs
     assert response_recs[0]["receive"] == "save"
@@ -470,7 +465,7 @@ program def main() -> unit =
     assert result.ok, result.error
     adapter.assert_complete()
 
-    records = _load_jsonl(trace_path)
+    records = read_jsonl(trace_path)
     response_recs = [r for r in records if r.get("kind") == "http_response"]
     assert response_recs
     assert response_recs[0]["receive"] == "ignore"
@@ -491,7 +486,7 @@ program def main() -> unit =
     assert not result.ok
     adapter.assert_complete()
 
-    records = _load_jsonl(trace_path)
+    records = read_jsonl(trace_path)
     failure_recs = [r for r in records if r.get("kind") == "http_failure"]
     assert failure_recs
     assert failure_recs[0]["error_type"] == "HttpConnectionError"
@@ -535,6 +530,78 @@ program def main() -> unit =
     assert result.ok, result.error
     adapter.assert_complete()
     assert capsys.readouterr().out == "true\ntrue\n"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'http::request(http::Method::Get, "https://x/a"{policy})',
+        'http::get("https://x/a"{policy})',
+        'http::post("https://x/a"{policy})',
+        'http::put("https://x/a"{policy})',
+        'http::patch("https://x/a"{policy})',
+        'http::delete("https://x/a"{policy})',
+        'http::head("https://x/a"{policy})',
+        'http::download("https://x/a", target{policy})',
+        'http::try-request(http::Method::Get, "https://x/a"{policy}).unwrap()',
+        'http::try-get("https://x/a"{policy}).unwrap()',
+        'http::try-post("https://x/a"{policy}).unwrap()',
+        'http::try-put("https://x/a"{policy}).unwrap()',
+        'http::try-patch("https://x/a"{policy}).unwrap()',
+        'http::try-delete("https://x/a"{policy}).unwrap()',
+        'http::try-head("https://x/a"{policy}).unwrap()',
+        'http::client({client}).get("https://x/a")',
+    ],
+)
+def test_calls_verify_tls_and_follow_redirects_unless_told_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    call: str,
+) -> None:
+    moved = {"status": 302, "headers": {"location": "https://x/b"}, "body": ""}
+    outcomes = [
+        {**moved, "expect": {"url": "https://x/a", "verify": True}},
+        {"status": 200, "body": "", "expect": {"url": "https://x/b", "verify": True}},
+        {**moved, "expect": {"url": "https://x/a", "verify": False}},
+    ]
+    policy = "follow-redirects = false, verify-tls = false"
+    source = f"""import std/http
+program def main() -> unit =
+  let target: path = "{tmp_path / "saved"}"
+  print({call.format(policy="", client="")}.status)
+  print({call.format(policy=f", {policy}", client=policy)}.status)
+"""
+    result, adapter = _run(monkeypatch, tmp_path, outcomes, source)
+
+    assert result.ok, result.error
+    adapter.assert_complete()
+    assert capsys.readouterr().out == "200\n302\n"
+
+
+@pytest.mark.parametrize(
+    ("status", "ok"), [(199, False), (200, True), (299, True), (300, False), (500, False)]
+)
+def test_only_a_2xx_status_is_ok(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    ok: bool,
+) -> None:
+    source = """import std/http
+import std/http::HttpStatusError
+program def main() -> unit =
+  let response = http::get("https://x/y")
+  print response.ok()
+  try
+    print "returned %{response.raise-for-status() == response}"
+  catch HttpStatusError as error => print "raised %{error.response == response}"
+"""
+    result, _ = _run(monkeypatch, tmp_path, [{"status": status, "body": ""}], source)
+
+    assert result.ok, result.error
+    assert capsys.readouterr().out == ("true\nreturned true\n" if ok else "false\nraised true\n")
 
 
 # ---------------------------------------------------------------------------
