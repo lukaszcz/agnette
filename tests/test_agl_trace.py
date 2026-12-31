@@ -7,6 +7,7 @@ asserted.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -578,6 +579,31 @@ class TestRetryRecords:
         kinds = [r.get("kind") for r in records]
         assert "parse_result" in kinds
 
+    def test_parse_result_records_hold_the_text_read_from_each_exec_output(
+        self, tmp_path: Path
+    ) -> None:
+        """Without a JSON value in the output, that text is the whole output."""
+        trace_path = tmp_path / "trace.jsonl"
+        shell = FakeShell(
+            responses=[
+                {"command": "count", "stdout": "nothing"},
+                {"command": "count", "stdout": "```json\n7\n```\n"},
+            ]
+        )
+        with unittest.mock.patch("agnette.core.process.run_capture_result", side_effect=shell):
+            result = _run_inline(
+                PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
+                'let n: int = exec("count", parse-error-retries = 1)\nn',
+                trace_file=trace_path,
+            )
+
+        assert result.ok, result.error
+        parses = [r for r in _load_jsonl(trace_path) if r["kind"] == "parse_result"]
+        assert [(r["ok"], r["raw"], r["normalized_raw"]) for r in parses] == [
+            (False, "nothing", "nothing"),
+            (True, "```json\n7\n```", "7"),
+        ]
+
     def test_transport_failure_has_failed_agent_response(self, tmp_path: Path) -> None:
         from agnette.agl.runtime.request import AgentCallHostError
 
@@ -1117,6 +1143,27 @@ class TestRunBoundaryRecords:
         _run_inline(rt, "var x = 1\nx := 2\nx", trace_file=trace_path)
         kinds = [record["kind"] for record in _load_jsonl(trace_path)]
         assert kinds == ["run_start", "run_end"]
+
+    @pytest.mark.parametrize(
+        ("source", "ok"),
+        [
+            ("print(1)", True),
+            ("import std/os\nstd/os::exit(0)", True),
+            ("import std/os\nstd/os::exit(3)", False),
+            ('raise Abort(message = "stop")', False),
+        ],
+        ids=["completed", "exit-zero", "exit-nonzero", "uncaught"],
+    )
+    def test_the_end_of_a_run_records_whether_it_succeeded(
+        self, tmp_path: Path, source: str, ok: bool
+    ) -> None:
+        trace_path = tmp_path / "trace.jsonl"
+        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
+        with contextlib.suppress(SystemExit):
+            _run_inline(rt, source, trace_file=trace_path)
+
+        ends = [r for r in _load_jsonl(trace_path) if r["kind"] == "run_end"]
+        assert [end["ok"] for end in ends] == [ok]
 
     def test_every_record_has_an_ordered_offset_aware_timestamp(self, tmp_path: Path) -> None:
         from datetime import datetime

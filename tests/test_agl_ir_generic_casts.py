@@ -21,7 +21,12 @@ from agnette.agl.runtime.render import AglNonDataValue, render_value
 from agnette.agl.runtime.serialize import WalkTags, value_to_json_obj, value_to_trace_json_obj
 from agnette.agl.semantics.values import JsonValue, TypeTermValue
 from tests._agl_helpers import agl_roots, repl_session_with_root, run_inline_code
-from tests.agl.ir_harness import lower_ir, program_nodes
+from tests.agl.ir_harness import (
+    evaluate_ir_output,
+    evaluate_ir_raises,
+    lower_ir,
+    program_nodes,
+)
 
 _GENERIC = """\
 def encoded[T](x: T) -> json = x as json
@@ -56,6 +61,27 @@ def test_type_terms_must_be_well_formed(term: NominalTerm | ParamTerm) -> None:
 
     with pytest.raises(InvalidIrError):
         validate_ir(program, deep=True)
+
+
+def test_a_cast_between_types_differing_beside_shared_arguments_fails() -> None:
+    declarations = (
+        "record Triple[A, B, C]\n"
+        "  first: A\n"
+        "  second: B\n"
+        "  third: C\n\n"
+        "def retyped[A, B, C, D](x: Triple[A, B, B]) -> Triple[C, D, D] = x as Triple[C, D, D]\n\n"
+        "let numbers = Triple(1, [1], [2])\n"
+    )
+
+    same = evaluate_ir_output(
+        declarations + "print(retyped::[int, array[int], int, array[int]](numbers).first)"
+    )
+    error = evaluate_ir_raises(
+        declarations + "print(retyped::[int, array[int], text, array[int]](numbers).first)"
+    )
+
+    assert same == "1\n"
+    assert error.type_name == "CastError"
 
 
 def test_shaped_nominals_must_have_facts() -> None:

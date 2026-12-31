@@ -874,6 +874,30 @@ class TestRecursiveSchemaDerivation:
         schema = derive_schema(tree, type_table_for(tree_def))
         assert schema == {"$ref": "#/$defs/Tree", "$defs": {"Tree": _TREE_DEFS_BODY}}
 
+    def test_a_record_occurring_twice_in_the_root_is_defined_once(self) -> None:
+        spot, spot_def = record_type("Spot", {"x": IntType()})
+        ref = {"$ref": "#/$defs/Spot"}
+
+        schema = derive_schema(DictType(key=spot, value=spot), type_table_for(spot_def))
+
+        assert schema == {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["key", "value"],
+                "properties": {"key": ref, "value": ref},
+            },
+            "$defs": {
+                "Spot": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["x"],
+                    "properties": {"x": {"type": "integer"}},
+                }
+            },
+        }
+
     def test_array_guarded_recursive_record_is_ref_with_defs(self) -> None:
         category_id = next_decl_id()
         category, category_def = record_type(
