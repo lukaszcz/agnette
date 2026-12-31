@@ -160,8 +160,12 @@ def is_embedded_project(project_dir: Path) -> bool:
     return project_dir.name == ".agm" and git_helpers.is_git_repo(project_dir.parent)
 
 
+def _is_checkout_root(path: Path) -> bool:
+    return git_helpers.find_checkout_root(path) == path.resolve()
+
+
 def is_project_dir(project_dir: Path) -> bool:
-    return is_embedded_project(project_dir) or git_helpers.is_git_repo(project_dir / "repo")
+    return is_embedded_project(project_dir) or _is_checkout_root(project_dir / "repo")
 
 
 def require_project_dir(project_dir: Path, *, named_by: str | None = None) -> Path:

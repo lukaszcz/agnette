@@ -762,6 +762,19 @@ def test_current_project_dir_from_nested_subdir_of_embedded_project(
     assert discover_current_project_dir(deep) == agm_dir
 
 
+def test_a_source_directory_with_a_directory_named_repo_is_no_project(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    """Regression: any directory inside a checkout passed for a project's repository."""
+    project = tmp_path / "proj"
+    init_repo(project / "repo", env)
+    (project / "worktrees").mkdir()
+    sources = project / "repo" / "src"
+    (sources / "repo").mkdir(parents=True)
+
+    assert discover_current_project_dir(sources) == project
+
+
 def test_current_project_root_candidate_falls_back_when_no_markers_and_not_git(
     tmp_path: Path,
 ) -> None:
