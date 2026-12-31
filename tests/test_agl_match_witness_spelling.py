@@ -111,6 +111,11 @@ _ENUM_ROWS = {
     "own-alias-of-routed-enum": pytest.param(
         _case("import lib\ntype Hue = lib::Color\n", "Hue"), "Red", "Blue"
     ),
+    "type-parameter-named-like-the-member": pytest.param(
+        "import lib::*\ndef f[Blue](v: Color, other: Blue) -> int = case v of @@\n",
+        "Red",
+        "Blue",
+    ),
     "use-rename-in-scope": pytest.param(
         _case("import lib\nscope S\n  use lib::Color as Hue\n", "Hue", "  ") + "end S\n",
         "Red",
