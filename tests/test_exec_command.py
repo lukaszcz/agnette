@@ -5427,6 +5427,7 @@ class TestTokensAroundTheFile:
             (["--no-debug", "-p", "main", "FILE", "--label", "-c"], ["-c", ""]),
             (["--region=eu", "-p", "main", "FILE", "--label", "-c"], ["-c", "eu"]),
             (["FILE", "-p", "main", "--label", "-c"], ["-c", ""]),
+            (["FILE", "-pmain", "--label", "-c"], ["-c", ""]),
             (["-p", "main", "--label", "-c", "FILE"], ["-c", ""]),
             (["-p", "main", "FILE", "--label", "x", "-r", "-c"], ["x", "-c"]),
             (["-p", "main", "FILE", "--label", "-c", "-r", "--trace"], ["-c", "--trace"]),

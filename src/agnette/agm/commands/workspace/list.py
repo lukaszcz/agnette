@@ -26,12 +26,12 @@ def _label(workspace: Workspace) -> str:
     return workspace.name
 
 
-def list_workspaces(*, cwd: Path | None = None, verbose: bool = False) -> None:
+def run(*, verbose: bool = False) -> None:
     """Print the main workspace, then branch workspaces, marking the current one with '*'.
 
     When *verbose* is True the workspace directory is appended after each label.
     """
-    current = Path.cwd() if cwd is None else cwd.resolve()
+    current = Path.cwd()
     proj_dir = require_current_project_dir(current)
     workspace = current_workspace(proj_dir, cwd=current)
     current_dir = workspace.workspace_dir.resolve() if workspace is not None else None
@@ -42,7 +42,3 @@ def list_workspaces(*, cwd: Path | None = None, verbose: bool = False) -> None:
         if verbose:
             line += f"  {display_path(ws.path, cwd=current)}"
         print(line)
-
-
-def run(*, verbose: bool = False) -> None:
-    list_workspaces(verbose=verbose)

@@ -5,19 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
-import agnette.agm.commands.dep.list as dep_list_cmd
 from agnette.agm.project.dependency_env import read_deps_table
 from agnette.core.toml import TomlFileError
+from tests._agm_helpers import invoke_agm
 from tests._git_helpers import add_linked_worktree, init_repo
-
-
-def _invoke(runner: CliRunner, argv: list[str]) -> Result:
-    return runner.invoke(get_command(cli.app), argv, prog_name="agm")
-
 
 # ---------------------------------------------------------------------------
 # read_deps_table (imported from dependency_env)
@@ -92,11 +84,11 @@ def _branch_workspace(project: Path, env: dict[str, str], branch: str) -> Path:
     return add_linked_worktree(project / "repo", project / "worktrees" / branch, env, branch=branch)
 
 
-def _list(
-    capsys: pytest.CaptureFixture[str], *, verbose: bool = False, all_checkouts: bool = False
-) -> list[str]:
-    dep_list_cmd.run(verbose=verbose, all_checkouts=all_checkouts)
-    return capsys.readouterr().out.splitlines()
+def _list(*, verbose: bool = False, all_checkouts: bool = False) -> list[str]:
+    flags = [*(["-v"] if verbose else []), *(["--all"] if all_checkouts else [])]
+    result = invoke_agm("dep", "list", *flags)
+    assert (result.exit_code, result.stderr) == (0, "")
+    return result.stdout.splitlines()
 
 
 class TestListDepsCurrentWorkspace:
@@ -111,7 +103,6 @@ class TestListDepsCurrentWorkspace:
         self,
         project: Path,
         monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
         verbose: bool,
         expected: list[str],
     ) -> None:
@@ -121,7 +112,7 @@ class TestListDepsCurrentWorkspace:
         monkeypatch.chdir(project / "repo")
 
         deps = str(project / "deps")
-        assert _list(capsys, verbose=verbose) == [line.format(deps=deps) for line in expected]
+        assert _list(verbose=verbose) == [line.format(deps=deps) for line in expected]
 
     @pytest.mark.parametrize(
         ("verbose", "expected"),
@@ -142,7 +133,6 @@ class TestListDepsCurrentWorkspace:
         project: Path,
         env: dict[str, str],
         monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
         verbose: bool,
         expected: list[str],
     ) -> None:
@@ -157,15 +147,15 @@ class TestListDepsCurrentWorkspace:
         monkeypatch.chdir(_branch_workspace(project, env, "feature"))
 
         deps = str(project / "deps")
-        assert _list(capsys, verbose=verbose) == [line.format(deps=deps) for line in expected]
+        assert _list(verbose=verbose) == [line.format(deps=deps) for line in expected]
 
     def test_no_dependencies_print_nothing(
-        self, project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         (project / "config" / "config.toml").write_text("", encoding="utf-8")
         monkeypatch.chdir(project / "repo")
 
-        assert _list(capsys) == []
+        assert _list() == []
 
 
 class TestListDepsAll:
@@ -174,7 +164,6 @@ class TestListDepsAll:
         project: Path,
         env: dict[str, str],
         monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
     ) -> None:
         deps = project / "deps"
         for checkout in ("mylib/main", "mylib/feature", "mylib/sub/deep", "other/develop"):
@@ -183,13 +172,14 @@ class TestListDepsAll:
         (deps / "readme.txt").write_text("not a dependency", encoding="utf-8")
         (deps / "mylib" / "notes.txt").write_text("not a checkout", encoding="utf-8")
         (deps / "mylib" / "plain").mkdir()
+        (deps / "mylib" / "broken" / ".git").mkdir(parents=True)
         (deps / "empty" / "plain").mkdir(parents=True)
         (project / "config" / "config.toml").write_text(
             '[deps]\nundeclared-elsewhere = "main"\n', encoding="utf-8"
         )
         monkeypatch.chdir(project / "repo")
 
-        assert _list(capsys, all_checkouts=True) == [
+        assert _list(all_checkouts=True) == [
             "mylib/feature",
             "mylib/main",
             "mylib/sub/deep",
@@ -201,12 +191,11 @@ class TestListDepsAll:
         project: Path,
         env: dict[str, str],
         monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
     ) -> None:
         init_repo(project / "deps" / "mylib" / "main", env)
         monkeypatch.chdir(project)
 
-        assert _list(capsys, verbose=True, all_checkouts=True) == [
+        assert _list(verbose=True, all_checkouts=True) == [
             f"mylib/main  {Path('deps') / 'mylib' / 'main'}"
         ]
 
@@ -215,47 +204,10 @@ class TestListDepsAll:
         self,
         project: Path,
         monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
         deps_dir_exists: bool,
     ) -> None:
         if deps_dir_exists:
             (project / "deps").mkdir()
         monkeypatch.chdir(project / "repo")
 
-        assert _list(capsys, all_checkouts=True) == []
-
-
-# ---------------------------------------------------------------------------
-# CLI integration
-# ---------------------------------------------------------------------------
-
-
-class TestDepListViaCli:
-    @pytest.mark.parametrize(
-        "argv, verbose, all_checkouts",
-        [
-            pytest.param(["dep", "list"], False, False, id="default"),
-            pytest.param(["dep", "list", "-v"], True, False, id="verbose"),
-            pytest.param(["dep", "list", "--all"], False, True, id="all"),
-            pytest.param(["dep", "list", "-v", "--all"], True, True, id="verbose_and_all"),
-        ],
-    )
-    def test_dep_list_via_cli(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        argv: list[str],
-        verbose: bool,
-        all_checkouts: bool,
-    ) -> None:
-        runner = CliRunner()
-        calls: list[dict[str, bool]] = []
-
-        def record(*, verbose: bool = False, all_checkouts: bool = False) -> None:
-            calls.append({"verbose": verbose, "all_checkouts": all_checkouts})
-
-        monkeypatch.setattr(dep_list_cmd, "run", record)
-        result = _invoke(runner, argv)
-        assert result.exit_code == 0
-        assert len(calls) == 1
-        assert calls[0]["verbose"] is verbose
-        assert calls[0]["all_checkouts"] is all_checkouts
+        assert _list(all_checkouts=True) == []

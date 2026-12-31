@@ -1613,7 +1613,7 @@ class TestOptionSpellings:
 
     def test_a_hidden_parameter_contributes_no_spelling(self) -> None:
         spellings = _command(
-            _param("tag", TextType()), _param("secret", TextType(), hidden=True)
+            _param("secret", TextType(), hidden=True), _param("tag", TextType())
         ).option_spellings()
 
         assert "--tag" in spellings
