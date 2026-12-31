@@ -16,7 +16,7 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
     UnknownQualifierError,
 )
-from agnette.agl.semantics.values import TextValue
+from agnette.agl.semantics.values import IntValue, TextValue
 from tests.agl._scope_helpers import find_varref
 from tests.agl.ir_harness import evaluate_ir_graph, make_inline_graph_from_files
 from tests.agl.qualifier_support import span_text
@@ -320,6 +320,33 @@ def test_type_only_members_may_take_built_in_names(tmp_path: Path, entry: str) -
 )
 def test_constructing_alias_may_not_take_a_built_in_name(tmp_path: Path, entry: str) -> None:
     _rejected_at_its_declaration(tmp_path, entry, _CONSTRUCTING_ALIAS_LIB)
+
+
+_ALIASED_LIB = """\
+record Base
+  x: int
+
+record Base::Rec
+  y: int
+
+type Geo = Base
+
+def Base::f(a: int, b: int) -> int = a - b
+"""
+
+
+@pytest.mark.parametrize(
+    "entry", ["import lib::{Geo::f as print}\n()", "import lib::{Geo::Rec as exec}\n()"]
+)
+def test_a_value_named_through_an_alias_may_not_take_a_built_in_name(
+    tmp_path: Path, entry: str
+) -> None:
+    _rejected_at_its_declaration(tmp_path, entry, _ALIASED_LIB)
+
+
+def test_a_function_named_through_an_alias_may_take_an_operator_name(tmp_path: Path) -> None:
+    entry = "import lib::{Geo::f as <+>}\nlet r = <+>(5, 3)"
+    assert evaluate_ir_graph(entry, {"lib": _ALIASED_LIB}, tmp_path)["r"] == IntValue(2)
 
 
 _OWN_RENDER = "def render(value: int) -> int = value"

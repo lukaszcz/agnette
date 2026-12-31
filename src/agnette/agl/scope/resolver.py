@@ -153,6 +153,7 @@ from agnette.agl.scope.symbols import (
     host_params_of,
     is_builtin_type_static_owner,
     is_qualified_function_member,
+    reject_unreadable_binding_name,
     undefined_name,
 )
 from agnette.agl.scope.symbols import binding_qname as _ref_qname
@@ -997,6 +998,8 @@ class _Resolver(ModuleSources):
                 {named for items in exposures.values() for named in items}, key=_item_order
             ):
                 self._reject_unnamed(named)
+            for exposed, namings in exposures.items():
+                self._reject_unreadable_exposure(_bare_path(exposed), namings)
         self._resolve_root_items(self._program.body.items)
         self._record_infix_names()
         self._reject_fixities_declaring_nothing()
@@ -3701,6 +3704,25 @@ class _Resolver(ModuleSources):
             if advisory.covers(span.start_offset):
                 return advisory
         return None
+
+    def _reject_unreadable_exposure(
+        self, exposed: ScopePath, items: Iterable[ItemDeclaration]
+    ) -> None:
+        """Reject import *items*, named through an alias, exposed by a name nothing could read."""
+        if len(exposed) > 1:
+            return
+        for named in items:
+            reject_unreadable_binding_name(
+                exposed[0],
+                named.span,
+                unreadable_value=lambda: any(
+                    self.fits(self._contributed_target(ref), LookupKind.VALUE)
+                    and not ref.is_method
+                    and not self._is_builtin_function_ref(ref)
+                    for ref in map(self._cross_module_binding_ref, self._named_declarations(named))
+                ),
+                is_qualifier=lambda: False,
+            )
 
     def _is_builtin_function_ref(self, ref: BindingRef | None) -> bool:
         return ref is not None and ref.kind is BinderKind.function_binding and ref.is_builtin
