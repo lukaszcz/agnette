@@ -7,7 +7,14 @@ from pathlib import Path
 import pytest
 
 from tests._agm_helpers import invoke_agm
-from tests._git_helpers import add_linked_worktree, commit_file, git_output, git_run, init_repo
+from tests._git_helpers import (
+    add_linked_worktree,
+    clone_local_remote,
+    commit_file,
+    git_output,
+    git_run,
+    init_repo,
+)
 
 
 @pytest.fixture
@@ -39,6 +46,26 @@ def test_new_commits_the_workspace_config_of_a_worktree_outside_the_project(
     assert (tmp_path / "elsewhere" / "topic" / "README.md").is_file()
     assert git_output(config, ["status", "--porcelain"], env) == ""
     assert git_output(config, ["ls-files", "worktrees/topic"], env) != ""
+
+
+@pytest.mark.parametrize("fetch", [True, False])
+def test_new_finds_a_branch_published_since_the_last_fetch_only_when_told_to_fetch(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch, fetch: bool
+) -> None:
+    source, repo = clone_local_remote(
+        tmp_path, env, source_name="source", clone_name="project/repo"
+    )
+    (tmp_path / "project" / "worktrees").mkdir()
+    git_run(source, ["checkout", "-q", "-b", "topic"], env)
+    commit_file(source, env, name="topic.txt", content="topic\n")
+    monkeypatch.chdir(repo)
+
+    result = invoke_agm("worktree", "new", *(["--fetch"] if fetch else []), "topic")
+
+    assert result.exit_code == 0
+    worktree = tmp_path / "project" / "worktrees" / "topic"
+    assert git_output(worktree, ["branch", "--show-current"], env) == "topic"
+    assert (worktree / "topic.txt").exists() is fetch
 
 
 def test_new_run_in_a_worktree_keeps_the_existing_worktree_of_its_branch(

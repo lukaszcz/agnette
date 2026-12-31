@@ -1234,6 +1234,18 @@ class TestRenderHelp:
 
         assert "LABEL" in command.render_help("main")
 
+    @pytest.mark.parametrize(("metavar", "shown"), [("LABEL", "LABEL"), (None, "tag")])
+    def test_a_positional_parameters_doc_stands_beside_its_name(
+        self, metavar: str | None, shown: str
+    ) -> None:
+        tag = _param("tag", TextType(), ParamZone.POSITIONAL_ONLY, metavar=metavar, doc="A tag.")
+
+        [line] = [
+            line for line in _command(tag).render_help("main").splitlines() if "A tag." in line
+        ]
+
+        assert line.split()[0] == shown
+
     def test_a_hidden_parameter_is_absent_from_help(self) -> None:
         command = _command(
             _param("tag", TextType()), _param("secret", TextType(), hidden=True, doc="Internal.")
@@ -1256,6 +1268,11 @@ class TestRenderHelp:
 
         assert "--verbose" in text
         assert "--no-verbose" in text
+
+    def test_the_variable_of_a_positional_parameter_adds_no_option(self) -> None:
+        command = _command(_param("who", TextType(), env="GREET_WHO", cli_positional=True))
+
+        assert "--_" not in command.render_help("main")
 
     def test_the_help_flags_themselves_are_listed(self) -> None:
         text = _command(_param("tag", TextType())).render_help("main")
@@ -1745,6 +1762,37 @@ class TestModuleParameterOptions:
 
         assert raw_values(command.parse(["-xt"]).params) == {tag.key: "t"}
 
+    @pytest.mark.parametrize(
+        ("tokens", "named"),
+        [
+            (["--tag", "x", "-tok"], "'-t'"),
+            (["--tag=x", "-tok"], "'-t'"),
+            (["-x", "v", "-tok"], "'-t'"),
+            (["-xv", "-tok"], "'-t'"),
+            (["-vtok"], "'-t'"),
+            (["-v", "-tok"], "'-t'"),
+            (["-v", "-xv", "-t"], "'-t'"),
+            # Click reaches the unknown letter first.
+            (["-zt"], "'-z'"),
+        ],
+    )
+    def test_the_first_short_letter_that_cannot_be_read_is_reported(
+        self, tokens: list[str], named: str
+    ) -> None:
+        program = self._program()
+        command = _command_with_module_params(
+            program,
+            _module_param(program.module, "tag", TextType(), short="x"),
+            _module_param(program.module, "verbose", BoolType(), short="v"),
+            _module_param(ModuleId(("A", "one")), "level", BoolType(), short="t"),
+            _module_param(ModuleId(("B", "two")), "level", BoolType(), short="t"),
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            command.parse(tokens)
+
+        assert named in str(exc_info.value)
+
     def test_click_command_rejects_ambiguous_options_when_used_directly(self) -> None:
         program = self._program()
         left = _module_param(ModuleId(("A", "one")), "level", BoolType())
@@ -1986,6 +2034,7 @@ class TestModuleParameterOptions:
         # The declaration standing for the variable is not one anyone can type.
         with pytest.raises(ValueError):
             result.parse(["--_module-env-0", "typed"])
+        assert "--_" not in result.render_help("main")
 
     def test_module_env_applies_independently_despite_an_ambiguous_bare_spelling(
         self, monkeypatch: pytest.MonkeyPatch

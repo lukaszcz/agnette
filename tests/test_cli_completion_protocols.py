@@ -582,6 +582,20 @@ def test_a_parameter_given_by_name_leaves_its_positional_slot_to_the_next(
     assert answer.splitlines() == expected
 
 
+def test_flags_offered_after_the_file_omit_positional_only_parameters(
+    complete: Complete, tmp_path: Path
+) -> None:
+    program = tmp_path / "p.agl"
+    program.write_text(
+        "program def main(region: text, @arg-named regime: text) -> unit = ()\n", encoding="utf-8"
+    )
+
+    line = f"agm exec {program} --reg"
+    answer = complete("fish", {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"})
+
+    assert [entry.split("\t")[0] for entry in answer.splitlines()] == ["--regime"]
+
+
 def test_double_dash_preserves_positional_value_with_equals(complete: Complete) -> None:
     line = "agm run -- --foo=ba"
     variables = {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"}

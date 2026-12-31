@@ -777,6 +777,7 @@ class TestRunDryRun:
         assert f"dry-run:   cwd: {Path.cwd()}" in out.splitlines()
         assert "dry-run:   memory limit: disabled" in out.splitlines()
         assert "dry-run:   swap limit: disabled" in out.splitlines()
+        assert "dry-run: sandbox configuration" not in out.splitlines()
 
     def test_sandboxed_prints_the_srt_command(
         self, host: _Host, capsys: pytest.CaptureFixture[str]

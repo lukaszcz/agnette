@@ -47,6 +47,15 @@ class TestFetchProjectRepos:
 
         assert fetch_cmd.project_git_repos(project_dir) == [repo_dir, dep1_repo]
 
+    def test_a_directory_git_does_not_accept_is_no_dependency_repo(self, tmp_path: Path) -> None:
+        project_dir = tmp_path / "proj"
+        _init_git_repo(project_dir / "repo")
+        (project_dir / "deps" / "mylib" / "broken" / ".git").mkdir(parents=True)
+        working = project_dir / "deps" / "mylib" / "main"
+        _init_git_repo(working)
+
+        assert fetch_cmd.project_git_repos(project_dir) == [project_dir / "repo", working]
+
     def test_embedded_project_ignores_main_repo_directories_during_dependency_discovery(
         self, tmp_path: Path
     ) -> None:

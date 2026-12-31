@@ -3252,6 +3252,11 @@ class TestProgramOptionAttributesCLI:
         monkeypatch.setenv("PRIMARY_VAR", "primary")
         exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "primary\n"
+        # The variable's own declaration is not one anyone can type.
+        with pytest.raises(SystemExit):
+            exec_command.run(
+                exec_args_no_trace(agl_file, argument_tokens=["--_program-env-0", "typed"])
+            )
 
     def test_alternative_config_key(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -5462,6 +5467,21 @@ class TestTokensAroundTheFile:
 
         assert (result.exit_code, result.stderr) == (0, "")
         assert result.stdout == "--trace\n"
+
+    def test_a_file_the_leading_tokens_settle_is_not_replaced_by_a_later_program(
+        self, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "prog.agl"
+        source.write_text(
+            "program def main(other: text, @arg-named region: text) -> unit = print region\n",
+            encoding="utf-8",
+        )
+        other = tmp_path / "other.agl"
+        other.write_text('program def main() -> unit = print "other"\n', encoding="utf-8")
+
+        result = invoke_agm("exec", "--region", "eu", str(source), str(other))
+
+        assert (result.exit_code, result.stdout) == (0, "eu\n")
 
     def test_an_optional_parameter_is_unset_by_its_negative_option(self, tmp_path: Path) -> None:
         program = tmp_path / "prog.agl"

@@ -20,7 +20,7 @@ from agnette.agm.project.worktree import (
     remove_worktree,
     sync_remote_tracking_branches,
 )
-from tests._git_helpers import clone_with_fork_remote, init_repo
+from tests._git_helpers import add_linked_worktree, clone_with_fork_remote, init_repo
 
 
 def _git(*args: str, cwd: Path, env: dict[str, str]) -> str:
@@ -371,6 +371,28 @@ class TestEnsureWorktree:
             )
 
         assert "worktrees/feat" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("checked_out", ["other branch here", "branch elsewhere"])
+    def test_an_occupied_place_or_branch_is_not_taken_for_the_wanted_worktree(
+        self, tmp_path: Path, env: dict[str, str], checked_out: str
+    ) -> None:
+        project = _make_project(tmp_path, env)
+        repo = project / "repo"
+        if checked_out == "branch elsewhere":
+            add_linked_worktree(repo, tmp_path / "elsewhere", env, branch="feat")
+        else:
+            _git("branch", "feat", cwd=repo, env=env)
+            add_linked_worktree(repo, project / "worktrees" / "feat", env, branch="other")
+
+        with pytest.raises(SystemExit):
+            ensure_worktree(
+                new_branch=None,
+                worktrees_dir=None,
+                branch="feat",
+                existing_ok=True,
+                cwd=repo,
+                env=env,
+            )
 
     def test_ignores_worktrees_belonging_to_other_branches(
         self, tmp_path: Path, env: dict[str, str]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,7 @@ from tests._dry_run_helpers import unplanned_lines
 from tests._git_helpers import (
     add_linked_worktree,
     clone_with_fork_remote,
+    commit_file,
     git_output,
     git_run,
     init_repo,
@@ -32,9 +34,10 @@ from tests._tmux_helpers import logged_tmux_commands, use_fake_tmux
 
 
 @pytest.fixture(autouse=True)
-def private_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the session shell wrappers under the test's own directory."""
+def tmux_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep the session shell wrappers under the test's own directory and fake tmux; its log."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    return use_fake_tmux(tmp_path, monkeypatch)
 
 
 def _make_git_project(tmp_path: Path, env: dict[str, str]) -> Path:
@@ -149,14 +152,33 @@ class TestOpenSession:
         assert f"-c {repo_dir}" in out
         assert unplanned_lines(out) == []
 
-    def test_exits_when_worktree_not_at_expected_path(
+    def test_a_branch_checked_out_without_agm_gets_its_workspace_config(
         self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_git_project(tmp_path, env)
+        config = init_repo(project / "config", env)
+        init_repo(project / "deps" / "mylib" / "main", env)
+        commit_file(config, env, name="config.toml", content='[deps]\nmylib = "main"\n')
+        add_linked_worktree(
+            project / "repo", project / "worktrees" / "feature", env, branch="feature"
+        )
+
+        open_workspace(detached=True, pane_count=None, branch="feature", cwd=project)
+
+        settings = (config / "worktrees" / "feature" / "config.toml").read_text(encoding="utf-8")
+        assert tomllib.loads(settings) == {"deps": {"mylib": "main"}}
+        assert git_output(config, ["status", "--porcelain"], env) == ""
+
+    def test_exits_when_worktree_not_at_expected_path(
+        self, tmp_path: Path, env: dict[str, str], tmux_log: Path
     ) -> None:
         # "feature" worktree is absent — has_expected_worktree returns False for real.
         project = _make_git_project(tmp_path, env)
         with pytest.raises(SystemExit) as exc_info:
             open_workspace(detached=True, pane_count=None, branch="feature", cwd=project)
         assert exc_info.value.code == 1
+        assert not tmux_log.exists()
+        assert not (project / "config" / "worktrees").exists()
 
     def test_opens_branch_session_when_worktree_exists(
         self,
@@ -457,7 +479,8 @@ class TestSmartOpenSession:
             detached=True, pane_count=None, parent=None, branch="remote-feat", cwd=project
         )
 
-        out = capsys.readouterr().out
+        out, err = capsys.readouterr()
+        assert err == ""
         assert "worktree add" in out
         assert "-b remote-feat" not in out
         assert "remote-feat" in out
