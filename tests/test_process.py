@@ -272,6 +272,7 @@ def test_a_command_that_cannot_start_is_a_spawn_error_result(
     assert "[Errno" not in result.spawn_error
     assert result.returncode is None
     assert (result.stdout.data, result.stderr.data, result.timed_out) == (b"", b"", False)
+    assert not (result.stdout.truncated or result.stderr.truncated)
 
 
 @pytest.mark.parametrize(("make_cmd", "error"), _UNSTARTABLE)

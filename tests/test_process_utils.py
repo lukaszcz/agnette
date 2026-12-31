@@ -855,39 +855,44 @@ class TestRunCaptureResultCapturedBytes:
         assert result.stdout.truncated is True
         assert result.stdout.text() == "initial\n"
 
+    @pytest.mark.parametrize("completed", [1, 2])
     def test_completed_stream_remains_untruncated_after_an_idle_timeout(
-        self, pass_time: Callable[[float], None], tmp_path: Path
+        self, pass_time: Callable[[float], None], tmp_path: Path, completed: int
     ) -> None:
         received = tmp_path / "received"
         # Output handled after time has passed would restart the idle time.
         script = (
             "import os, time\n"
-            'os.write(1, b"x\\xc3")\n'
-            "os.close(1)\n"
+            f'os.write({completed}, b"x\\xc3")\n'
+            f"os.close({completed})\n"
             f"while not os.path.exists({str(received)!r}):\n"
             "    time.sleep(0.01)\n"
-            'os.write(2, b"closed")\n'
+            f'os.write({3 - completed}, b"closed")\n'
             f"time.sleep({OUTLIVES_DEADLOCK})\n"
         )
         threads = threading.active_count()
 
-        def idle_once_stdout_is_read(_text: str) -> None:
-            # Only the reader of stderr is left.
-            wait_until(lambda: threading.active_count() == threads + 1, "stdout's reader is done")
+        def idle_once_the_other_is_read(_text: str) -> None:
+            # Only the reader of the open stream is left.
+            wait_until(lambda: threading.active_count() == threads + 1, "one reader is done")
             pass_time(DEADLOCK_TIMEOUT)
 
+        callbacks = (lambda _text: received.touch(), idle_once_the_other_is_read)
+        on_stdout, on_stderr = callbacks if completed == 1 else reversed(callbacks)
         result = run_capture_result(
             [sys.executable, "-c", script],
-            stdout_callback=lambda _text: received.touch(),
-            stderr_callback=idle_once_stdout_is_read,
+            stdout_callback=on_stdout,
+            stderr_callback=on_stderr,
             idle_timeout=DEADLOCK_TIMEOUT,
         )
 
         assert result.timed_out is True
-        assert result.stdout.truncated is False
-        assert result.stderr.truncated is True
+        streams = (result.stdout, result.stderr)
+        closed, still_open = streams if completed == 1 else reversed(streams)
+        assert closed.truncated is False
+        assert still_open.truncated is True
         with pytest.raises(UnicodeDecodeError):
-            result.stdout.text()
+            closed.text()
 
 
 class TestTerminationSignalsReachCleanup:

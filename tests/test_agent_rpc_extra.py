@@ -105,6 +105,11 @@ def _assistant_end(**message: object) -> dict[str, object]:
         _prompt(_assistant_end(content=None)),
         _prompt(_assistant_end(content=[None])),
         _prompt(_assistant_end(content=[{"type": "text", "text": None}])),
+        _prompt(
+            _PROMPT_ACK,
+            {**_STATE_ACK, "id": "unsent", "data": {"isStreaming": False}},
+            {"type": "agent_settled"},
+        ),
         _prompt(_PROMPT_ACK, {"type": "agent_end", "messages": None}),
         _prompt(_PROMPT_ACK, {"type": "agent_end", "messages": [None]}),
         {"get_state": [{**_STATE_ACK, "data": {"sessionId": "root"}}]},
