@@ -2321,7 +2321,7 @@ class ReplSession:
             if self._open_failure:
                 raise SessionOpenError(self._open_failure)
         parts = tuple(name.removeprefix("::").split("::"))
-        if not name or any(not part for part in parts):
+        if not all(parts):
             return None
         try:
             with self.spelling_superseded_apart():
