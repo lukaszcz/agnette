@@ -35,11 +35,12 @@ def loop_steps_in(action: Callable[[], object]) -> int:
     return steps
 
 
-def assert_linear(action: Callable[[int], object], size: int) -> None:
-    """Assert that the loop steps of *action* grow linearly from *size* to four times *size*.
+def loop_step_growth(action: Callable[[int], object], size: int) -> float:
+    """Return how fast the loop steps of *action* grow between *size* and four times *size*.
 
-    Compares growth, not totals, so a small superlinear part shows beside a
-    large fixed cost.
+    The steps the second doubling of *size* adds over those the first adds:
+    about 2 for linear work, 4 for quadratic and 8 for cubic. Compares growth,
+    not totals, so a small superlinear part shows beside a large fixed cost.
     """
     # Loading the standard library, then sharing it, happens once a process. The
     # sizes measured are not run, as a repeated source is cheaper.
@@ -48,4 +49,9 @@ def assert_linear(action: Callable[[int], object], size: int) -> None:
     once, twice, fourfold = (
         loop_steps_in(lambda factor=factor: action(factor * size)) for factor in (1, 2, 4)
     )
-    assert fourfold - twice < 2.2 * (twice - once)
+    return (fourfold - twice) / (twice - once)
+
+
+def assert_linear(action: Callable[[int], object], size: int) -> None:
+    """Assert that the loop steps of *action* grow linearly from *size* to four times *size*."""
+    assert loop_step_growth(action, size) < 2.2
