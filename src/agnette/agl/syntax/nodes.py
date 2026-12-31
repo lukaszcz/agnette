@@ -899,7 +899,10 @@ class RawPrefixNot:
 
 @dataclass(frozen=True, slots=True)
 class RawInfixOperand:
-    """One operand and its pending ``not`` prefixes in a raw infix chain."""
+    """One operand and its pending ``not`` prefixes in a raw infix chain.
+
+    *span* covers the operand as written, parentheses included, without its prefixes.
+    """
 
     expr: Expr | RawInfixChain
     prefix_nots: tuple[RawPrefixNot, ...]

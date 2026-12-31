@@ -699,7 +699,9 @@ suite_expr: _INDENT block _DEDENT
 ?or_expr: infix_expr
 
 infix_expr: infix_operand (infix_op infix_operand)* -> infix_chain
-infix_operand: not_prefix* is_expr
+infix_operand: is_expr
+             | not_prefix+ plain_operand -> negated_operand
+plain_operand: is_expr -> infix_operand
 
 // comparison: non-associative.
 // Qualified variant tests use static namespace qualification.

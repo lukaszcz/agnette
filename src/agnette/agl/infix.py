@@ -120,10 +120,7 @@ def group_infix(
             negated, extent, following = climb(_NOT_PRIORITY, index)
             span = span_covering(prefix.span, extent)
             return UnaryNot(negated, span=span, node_id=prefix.node_id), span, following
-        # A `not` before the operand is no part of what it negates.
-        start = operand.expr.span if operand.prefix_nots else operand.span
-        extent = span_covering(start, operand.span)
-        return cast(Expr, operand.expr), extent, index + 1
+        return cast(Expr, operand.expr), operand.span, index + 1
 
     def climb(minimum: int, index: int) -> tuple[Expr, SourceSpan, int]:
         left, extent, following = prefixed(index)
