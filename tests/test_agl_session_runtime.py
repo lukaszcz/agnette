@@ -492,6 +492,29 @@ def test_session_open_passes_the_sessions_permission_mode_and_sandbox_to_the_hos
     assert host.sandboxing == {"s1": (PermissionMode.UNRESTRICTED, SandboxLimits(memory="8G"))}
 
 
+def test_session_open_takes_its_options_by_position() -> None:
+    host = _Host()
+    result = _run(
+        "import std/session::*\n"
+        "program def main() -> unit =\n"
+        '  let plain = Session::open(AgentCommand("one"), None)\n'
+        '  let remote = Session::open(AgentCommand("two"), Some(SessionTransport::Rpc))\n'
+        '  let named = Session::open(AgentCommand("three"), None, "review")\n'
+        "  ()",
+        host,
+    )
+
+    assert result.ok, result.diagnostics
+    default = host.handles["s1"][1]
+    assert host.handles["s2"][1] == SessionTransport.RPC.value != default
+    assert host.handles["s3"][1] == default
+    assert [name for _, operation, name in host.operations if operation == "open"] == [
+        "",
+        "",
+        "review",
+    ]
+
+
 def test_default_environ_reaches_session_open() -> None:
     """``Session::open``'s ``env`` defaults to the ambient environ, like ``exec``."""
     host = _Host()

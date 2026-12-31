@@ -455,6 +455,11 @@ def test_unexpected_frontend_failure_is_total(
             [Category.TYPE, Category.CONSTRUCTOR],
         ),
         (
+            "let Tools::count = 1\nvar Tools::total = 2\ndef Tools::sum() = 3\n",
+            "Tools::",
+            [Category.NAME, Category.NAME, Category.NAME],
+        ),
+        (
             "def dict[K, V]::K(self) = 1\n",
             "K",
             [Category.TYPE, Category.FUNCTION],

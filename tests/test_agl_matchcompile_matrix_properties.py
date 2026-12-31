@@ -8,7 +8,6 @@ from typing import cast
 import pytest
 
 from agnette.agl.ir.ids import NominalId
-from agnette.agl.matchcompile.compiler import compile_match_site, validate_compiled_case
 from agnette.agl.matchcompile.matrix import (
     OccurrenceAllocator,
     PatternMatrix,
@@ -22,7 +21,6 @@ from agnette.agl.matchcompile.model import (
     BinderProvenance,
     Constructor,
     ConstructorCell,
-    DecisionDecompose,
     MatrixRow,
     NominalConstructor,
     PatternCell,
@@ -336,20 +334,23 @@ def test_scalar_decompositions_use_runtime_literal_equality(
     _assert_decomposition_partition(checked, case, matrix, allocator, subjects)
 
 
-def test_record_decomposition_replays_the_same_matrix_semantics() -> None:
-    checked, case, matrix, _ = _matrix(
+def test_record_decomposition_partitions_its_boolean_fields() -> None:
+    checked, case, matrix, allocator = _matrix(
         "record Pair\n"
         "  left: bool\n"
         "  right: bool\n"
         "let value = Pair(left = true, right = false)\n"
-        "case value of | Pair(left = true) => 1 | Pair(left = false) => 0"
+        "case value of | Pair(left = true, right = false) => 1 | Pair(left = true) => 2 "
+        "| Pair(right = true) => 3 | _ => 4"
+    )
+    [head] = head_constructors(matrix, 0)
+    nominal = NominalId(cast(NominalConstructor, head).record_type.decl_id)
+    subjects = tuple(
+        RecordValue(nominal, {"left": BoolValue(left), "right": BoolValue(right)})
+        for left, right in ((True, False), (True, True), (False, True), (False, False))
     )
 
-    compiled = compile_match_site(normalize_case(case, checked))
-    assert isinstance(compiled.root, DecisionDecompose)
-    assert compiled.root.demanded_occurrences == (compiled.root.children[0].id,)
-    validate_compiled_case(compiled)
-    assert matrix.rows
+    _assert_decomposition_partition(checked, case, matrix, allocator, subjects, (0, 1, 2, 3))
 
 
 def test_record_decompositions_partition_partial_and_nested_patterns() -> None:

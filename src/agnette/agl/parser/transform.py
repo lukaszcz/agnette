@@ -2131,12 +2131,18 @@ class AstBuilder(Transformer):
         return syntax.RawPrefixNot(span=self._span_from_meta(meta), node_id=self._next_id())
 
     def infix_operand(self, meta: Meta, args: _Args) -> _InfixOperand:
-        expr = cast(syntax.Expr | _RawInfixChain, next(a for a in args if _is_expr_node(a)))
         return _InfixOperand(
-            expr=expr,
-            prefix_nots=tuple(a for a in args if isinstance(a, syntax.RawPrefixNot)),
+            expr=cast(syntax.Expr | _RawInfixChain, args[0]),
+            prefix_nots=(),
             span=self._span_from_meta(meta),
             node_id=self._next_id(),
+        )
+
+    def negated_operand(self, meta: Meta, args: _Args) -> _InfixOperand:
+        *prefix_nots, operand = args
+        return replace(
+            cast(_InfixOperand, operand),
+            prefix_nots=tuple(cast(list[syntax.RawPrefixNot], prefix_nots)),
         )
 
     def infix_chain(self, meta: Meta, args: _Args) -> syntax.Expr | _RawInfixChain:

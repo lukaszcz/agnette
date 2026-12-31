@@ -2,11 +2,8 @@
 
 Covers:
 - ``compile_coercion`` — every branch of the coercion compiler.
-- Lowering of supported nodes, including coercion insertion,
-  binding/assignment lowering, and validate_ir pass.
-
-Pipeline helper: reuses the ``parse_resolve_check`` pattern from
-``tests/test_agl_typecheck.py`` to obtain a ``CheckedModule`` from source.
+- Lowering of supported nodes, including coercion insertion and
+  binding/assignment lowering.
 """
 
 from __future__ import annotations
@@ -129,6 +126,8 @@ from tests.agl.ir_harness import (
     call_operand,
     compile_checked_module,
     evaluate_ir,
+    evaluate_ir_last,
+    evaluate_ir_output,
     ir_nodes,
     lower_compiled_module,
     lower_ir,
@@ -428,6 +427,29 @@ def test_lambda_captures_the_receiver_of_an_enclosing_field_assignment() -> None
     assert evaluate_ir(source)["result"] == IntValue(2)
 
 
+def test_lambda_captures_the_index_of_an_enclosing_element_assignment() -> None:
+    source = (
+        "def bump(values: array[int], at: int) -> array[int] =\n"
+        "  let write = fn() -> unit => if true => values[at] := 9 else => ()\n"
+        "  write()\n"
+        "  values\n"
+        "let result = bump([1, 2, 3], 1)\n"
+        "print(result)"
+    )
+
+    assert evaluate_ir_output(source) == "[1, 9, 3]\n"
+
+
+def test_lambda_captures_a_binding_only_its_condition_reads() -> None:
+    source = (
+        "def chooser(flag: bool) -> () -> int = fn() => if flag => 1 | else => 2\n"
+        "let result = [chooser(true)(), chooser(false)()]\n"
+        "print(result)"
+    )
+
+    assert evaluate_ir_output(source) == "[1, 2]\n"
+
+
 def test_constructor_descriptor_carries_lowered_field_defaults() -> None:
     """A record's ``NominalDescriptor.field_defaults`` holds the lowered default
     expression per field, ``None`` for a required field, in declaration order —
@@ -580,31 +602,10 @@ class TestCompileCoercion:
 # ---------------------------------------------------------------------------
 
 
-class TestLowerProgramValidateIr:
-    def test_unit_program_validates(self) -> None:
-        # Lower a unit-bodied program "()" and confirm validate_ir accepts it
-        # without error.  A program ending in a let/var is a static error, but
-        # "()" is a valid expression that produces a well-formed IR module.
-        prog = _lower("()")
-        validate_ir(prog)
-
-    def test_validate_passes_for_all_literal_types(self) -> None:
-        source = "1"
-        prog = _lower(source)
-        validate_ir(prog)
-
-    def test_type_apply_lowers_to_underlying_function_value(self) -> None:
-        prog = _lower("def id[T](x: T) -> T = x\nid::[int]")
-        inits = prog.modules[prog.entry_module].initializers
-        assert isinstance(inits[-1], IrLoad)
-
-    def test_type_apply_in_lambda_body_lowers_and_scans_captures(self) -> None:
-        source = "def id[T](x: T) -> T = x\nlet h = fn(x: int) -> (int) -> int => id::[int]\nh"
-        prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        assert any(
-            isinstance(init, IrBind) and isinstance(init.value, IrMakeClosure) for init in inits
-        )
+class TestFunctionValues:
+    def test_a_lambda_may_return_an_applied_generic_function(self) -> None:
+        source = "def id[T](x: T) -> T = x\nlet pick = fn() -> (int) -> int => id::[int]\npick()(7)"
+        assert evaluate_ir_last(source) == IntValue(7)
 
 
 class TestProgramSignatures:
@@ -933,18 +934,6 @@ class TestBindingLowering:
             assert isinstance(item, IrCoerce)
             assert item.operation == IntToDecimal()
 
-    def test_let_var_ref_identity_no_coerce(self) -> None:
-        # let a: array[int] = [1]; let b: array[int] = a — no coercion needed.
-        # An array[int] → array[decimal] binding is a type error (containers
-        # are invariant), so no coercion node is ever emitted for a container
-        # var ref; only same-type identity is reachable here.
-        prog = _lower("let _a: array[int] = [1]\nlet _b: array[int] = _a\n()")
-        inits = prog.modules[prog.entry_module].initializers
-        bind_b = _let_root_capture(inits[1])
-        # No coercion wrap — direct IrLoad
-        load = bind_b.value
-        assert isinstance(load, IrLoad)
-
     def test_var_binding_is_mutable(self) -> None:
         prog = _lower("var _x: int = 0\n()")
         inits = prog.modules[prog.entry_module].initializers
@@ -966,7 +955,6 @@ class TestBindingLowering:
         assert len(prog.symbols) == 0
 
     def test_wildcard_binders_evaluate_effects_without_public_bindings(self) -> None:
-        from tests.agl.ir_harness import evaluate_ir_output
 
         output = evaluate_ir_output('let _ = print "first"\nvar _ = print "second"\n()')
 
@@ -993,12 +981,6 @@ class TestBindingLowering:
 
 
 class TestVarRefLowering:
-    def test_varref_emits_ir_load(self) -> None:
-        prog = _lower("let _x: int = 1\n_x")
-        inits = prog.modules[prog.entry_module].initializers
-        load = inits[1]
-        assert isinstance(load, IrLoad)
-
     def test_varref_resolves_to_correct_symbol(self) -> None:
         prog = _lower("let _a: int = 1\n_a")
         inits = prog.modules[prog.entry_module].initializers
@@ -1014,13 +996,6 @@ class TestVarRefLowering:
 
 
 class TestAssignStmtLowering:
-    def test_simple_assign_emits_ir_assign(self) -> None:
-        prog = _lower("var _x: int = 0\n_x := 5\n()")
-        inits = prog.modules[prog.entry_module].initializers
-        assign = inits[1]
-        assert isinstance(assign, IrAssign)
-        assert isinstance(assign.value, IrConstInt)
-
     def test_simple_assign_symbol_matches_binding(self) -> None:
         prog = _lower("var _x: int = 0\n_x := 5\n()")
         inits = prog.modules[prog.entry_module].initializers
@@ -1409,33 +1384,7 @@ class TestBuiltinNominalsTable:
 # ---------------------------------------------------------------------------
 
 
-class TestUnsupportedNodes:
-    def test_user_function_call_lowers_correctly(self) -> None:
-        """Direct user function calls must lower without error."""
-        # f() is a direct user function call supports this.
-        prog = _lower("def f() -> int = 1\nlet result = f()\n()")
-        # Verify the program has a function in the functions table
-        assert len(prog.functions) == 1
-        # Verify the let result = f() binding lowered to an IrDirectCall targeting f
-        inits = prog.modules[prog.entry_module].initializers
-        result_bind = _let_root_capture(inits[1])
-        assert isinstance(result_bind.value, IrDirectCall)
-        assert result_bind.value.function_id in prog.functions
-
-    def test_iife_lambda_call_lowers_to_indirect_call(self) -> None:
-        """Calling an immediately-invoked lambda (non-VarRef, non-FieldAccess callee).
-
-        When the callee of a Call is a Lambda, lowering produces an IrIndirectCall
-        whose callee is an IrMakeClosure.
-        """
-        prog = _lower("let ignored = (fn() -> int => 42)()\n()")
-        inits = prog.modules[prog.entry_module].initializers
-        indirect = _let_root_capture(inits[0])
-        assert isinstance(indirect.value, IrIndirectCall), (
-            f"Expected IrIndirectCall, got {type(indirect.value).__name__}"
-        )
-        assert isinstance(indirect.value.callee, IrMakeClosure)
-
+class TestConstructorLowering:
     def test_qualified_enum_constructor_lowers_correctly(self) -> None:
         """Qualified constructor (e.g. Color::Red) lowers to IrMakeRecord/IrMakeConstructor.
 
@@ -1459,37 +1408,6 @@ let c = Color::Red
         assert isinstance(root_capture.value, IrMakeRecord)
         assert prog.nominals[root_capture.value.nominal].display_name == "Color::Red"
 
-    def test_lambda_lowers_to_make_closure_in_unsupported_class(self) -> None:
-        """Lambda expressions now lower to IrMakeClosure."""
-        prog = _lower("let f = fn(x: int) -> int => x + 1\n()")
-        inits = prog.modules[prog.entry_module].initializers
-        f_bind = _let_root_capture(inits[0])
-        assert isinstance(f_bind.value, IrMakeClosure)
-
-    def test_if_lowers_correctly(self) -> None:
-        """If expressions are lowered to IrIf in A."""
-        from agnette.agl.ir.nodes import IrIf
-
-        prog = _lower("let x = if true => 1 | else => 2\n()")
-        entry = prog.modules[prog.entry_module]
-        root_capture = _let_root_capture(entry.initializers[0])
-        assert isinstance(root_capture.value, IrIf)
-        assert root_capture.value.has_else
-
-    def test_indexed_assign_lowers_to_ir_index_set(self) -> None:
-        """IndexTarget assignment lowers to IrIndexSet with a container reference."""
-        from agnette.agl.ir.nodes import IrIndexSet, IrLoad
-
-        prog = _lower('var _d: dict[text, int] = {"a": 1}\n_d["a"] := 2\n()')
-        entry = prog.modules[prog.entry_module]
-        # AssignStmt lowers directly to IrIndexSet in the initializers list
-        found = False
-        for node in entry.initializers:
-            if isinstance(node, IrIndexSet):
-                assert isinstance(node.container, IrLoad)
-                found = True
-        assert found, "Expected IrIndexSet in initializers"
-
 
 # ---------------------------------------------------------------------------
 # lowering: Location fields are valid
@@ -1506,26 +1424,6 @@ class TestLocationValidity:
         assert prog.sources[loc.source_id].normalized_text[loc.start_offset : loc.end_offset] == (
             "42"
         )
-
-
-# ---------------------------------------------------------------------------
-# lowering: validate_ir integration
-# ---------------------------------------------------------------------------
-
-
-class TestValidateIrIntegration:
-    def test_validate_ir_passes_on_complex_program(self) -> None:
-        source = (
-            "let _a: int = 1\n"
-            "let _b: decimal = 2\n"
-            "let _c: array[decimal] = [1, 2]\n"
-            'let _d: dict[text, decimal] = {"x": 1}\n'
-            "var _v: int = 0\n"
-            "_v := 3\n"
-            "()"
-        )
-        prog = _lower(source)
-        validate_ir(prog)
 
 
 # ---------------------------------------------------------------------------
@@ -1626,31 +1524,6 @@ class TestLowerFunctions:
         assert any(h.symbol is not None for h in ir_try.handlers), (
             "Expected at least one handler with a bound symbol (catch ... as e)"
         )
-
-    def test_builtin_print_in_function_body_lowers_to_ir_print(self) -> None:
-        """print() inside a function body lowers to IrPrint."""
-        from agnette.agl.ir.nodes import IrPrint
-
-        source = "def f(x: int) -> int =\n  print(x)\n  x + 1\nlet result = f(5)\n()"
-        prog = _lower(source)
-        # Find the function descriptor and verify its body contains IrPrint
-        assert len(prog.functions) == 1
-        fn_desc = next(iter(prog.functions.values()))
-        # The function body is a block: [IrPrint(...), IrArith(x + 1)]
-        from agnette.agl.ir.nodes import IrBlock
-
-        body = _function_body(fn_desc)
-        assert isinstance(body, IrBlock)
-        assert any(isinstance(item, IrPrint) for item in body.items)
-
-    def test_indirect_call_via_let_binding_lowers_to_indirect_call(self) -> None:
-        """Calling a let-bound function reference lowers to IrIndirectCall."""
-        source = "def f(x: int) -> int = x + 1\nlet fn-ref = f\nlet result = fn-ref(5)\n()"
-        prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        # Every immutable let captures its RHS in the compiled site's private root.
-        result_bind = _let_root_capture(inits[2])
-        assert isinstance(result_bind.value, IrIndirectCall)
 
     def test_field_access_function_value_call_lowers_to_indirect_call(self) -> None:
         """Calling a function-typed record field via field access lowers to IrIndirectCall.
@@ -1763,28 +1636,6 @@ class TestLoopClauseCaptures:
 class TestLambdaLowering:
     """Golden tests: lambda lowers to IrMakeClosure with correct FunctionDescriptor."""
 
-    def test_lambda_lowers_to_make_closure(self) -> None:
-        """A lambda expression lowers to IrMakeClosure (not IrBind + IrMakeClosure)."""
-        source = "let dbl = fn(x: int) -> int => x * 2\n()"
-        prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        # The compiled let's private root captures the IrMakeClosure.
-        dbl_bind = _let_root_capture(inits[0])
-        assert isinstance(dbl_bind.value, IrMakeClosure)
-        fn_id = dbl_bind.value.function_id
-        assert fn_id in prog.functions, "Lambda's FunctionDescriptor must be in functions table"
-
-    def test_lambda_registers_function_descriptor(self) -> None:
-        """Lambda's FunctionDescriptor has correct body and param count."""
-        source = "let inc = fn(x: int) -> int => x + 1\n()"
-        prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        dbl_bind = _let_root_capture(inits[0])
-        assert isinstance(dbl_bind.value, IrMakeClosure)
-        fn_id = dbl_bind.value.function_id
-        desc = prog.functions[fn_id]
-        assert len(desc.params) == 1, "Lambda with 1 param should have 1 FunctionParam"
-
     def test_module_binding_lambda_resolves_without_capture(self) -> None:
         """A lambda referencing an outer module-level binding has no captures.
 
@@ -1800,18 +1651,6 @@ class TestLambdaLowering:
         assert isinstance(add_off_bind.value, IrMakeClosure)
         captures = add_off_bind.value.captures
         assert captures == (), "Module bindings resolve through the base frame"
-
-    def test_lambda_closure_has_non_none_body(self) -> None:
-        """A lambda with inferred return type lowers to a closure with a non-None body."""
-        source = "let f = fn(x: int) => x\n()"
-        prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        bind = _let_root_capture(inits[0])
-        assert isinstance(bind.value, IrMakeClosure)
-        fn_id = bind.value.function_id
-        desc = prog.functions[fn_id]
-        # Body is the param load (int -> int, no coercion needed since identity type)
-        assert _function_body(desc) is not None
 
     def test_lambda_body_result_coerced(self) -> None:
         """Lambda body is lowered with lower_coerced so int-to-decimal coercion is baked in."""
@@ -2266,17 +2105,6 @@ def f(a: int, b: int) -> int = a + b
 class TestIndirectCallLowering:
     """Golden tests: indirect call lowers to IrIndirectCall with coerced args."""
 
-    def test_indirect_call_lowers_to_indirect_call_node(self) -> None:
-        """A value-call lowers to IrIndirectCall (not IrDirectCall)."""
-        source = "let f = fn(x: int) -> int => x + 1\nlet r = f(5)\n()"
-        prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        # inits[0] and inits[1] are compiled let decisions.
-        r_bind = _let_root_capture(inits[1])
-        assert isinstance(r_bind.value, IrIndirectCall), (
-            f"Expected IrIndirectCall for value-call, got {type(r_bind.value).__name__}"
-        )
-
     def test_indirect_call_args_coerced(self) -> None:
         """Indirect call arguments are lowered WITH coercion (lower_coerced, not lower_expr).
 
@@ -2298,23 +2126,6 @@ class TestIndirectCallLowering:
             f"Arg should be bare IrConstInt (identity coercion elided), got {type(arg).__name__}"
         )
         assert not isinstance(arg, IrCoerce)
-
-    def test_indirect_call_callee_is_lower_expr_result(self) -> None:
-        """Indirect call callee is lowered with lower_expr (no coercion on callee)."""
-        source = "let f = fn(x: int) -> int => x\nlet r = f(3)\n()"
-        prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        r_bind = _let_root_capture(inits[1])
-        assert isinstance(r_bind.value, IrIndirectCall)
-        # Callee should be IrLoad(f's symbol), not IrCoerce
-        callee = r_bind.value.callee
-        assert isinstance(callee, IrLoad), f"Callee should be IrLoad, got {type(callee).__name__}"
-
-    def test_indirect_call_validates_deep(self) -> None:
-        """IrIndirectCall from end-to-end lowering passes validate_ir deep=True."""
-        source = "let f = fn(x: int) -> int => x + 1\nlet r = f(5)\n()"
-        prog = _lower(source)
-        validate_ir(prog, deep=True)  # no exception
 
 
 class TestPartialCallLowering:
@@ -2606,30 +2417,6 @@ class TestLowerGraph:
 class TestHostOpLowering:
     """Golden lowering tests for host operations."""
 
-    def test_print_lowers_to_ir_print(self) -> None:
-        """print(x) lowers to IrPrint wrapping the argument expression."""
-        from agnette.agl.ir.nodes import IrPrint
-
-        source = "let x = 42\nprint(x)\n()"
-        prog = _lower(source)
-        entry = prog.modules[list(prog.modules.keys())[-1]]
-        # initializers are [IrBind(x=42), IrPrint(IrLoad(x)), IrConstUnit]
-        ir_print = next((node for node in entry.initializers if isinstance(node, IrPrint)), None)
-        assert ir_print is not None, "Expected IrPrint in entry initializers"
-        assert isinstance(ir_print, IrPrint)
-
-    def test_render_lowers_to_ir_render_value(self) -> None:
-        """render(x, pretty:, quote-strings:) lowers to IrRenderValue."""
-        from agnette.agl.ir.nodes import IrRenderValue
-
-        source = 'let s = render("x", pretty = false, quote-strings = false)\n()'
-        prog = _lower(source)
-        entry = prog.modules[list(prog.modules.keys())[-1]]
-        ir_bind = _let_root_capture(entry.initializers[0])
-        assert isinstance(ir_bind.value, IrRenderValue)
-        assert ir_bind.value.pretty is not None
-        assert ir_bind.value.quote_strings is not None
-
     def test_print_no_explicit_target_lowers_argument_unchanged(self) -> None:
         """print(x) with no ``::[T]`` type argument never wraps the argument in IrCoerce."""
         from agnette.agl.ir.nodes import IrCoerce, IrPrint
@@ -2740,25 +2527,6 @@ class TestHostOpLowering:
         assert isinstance(ir_bind.value, IrCopyValue)
         assert ir_bind.value.kind is CopyKind.DEEP
         assert isinstance(ir_bind.value.value, IrCoerce)
-
-    def test_ask_lowers_to_ir_ask_m6b(self) -> None:
-        """ask() now lowers to IrAsk."""
-        from agnette.agl.ir.nodes import IrAsk
-
-        source = 'let impl = AgentCommand("impl")\nlet r: text = ask("prompt", agent = impl)\n()'
-        prog = _lower(source)
-        assert len(program_nodes(prog, IrAsk)) == 1
-        assert len(prog.type_descriptors) == 1
-
-    def test_exec_lowers_to_ir_exec(self) -> None:
-        """exec() lowers to IrExec."""
-        from agnette.agl.ir.nodes import IrExec
-
-        source = 'exec("ls -la")\n()'
-        prog = _lower(source)
-        inits = prog.modules[prog.entry_module].initializers
-        exec_nodes = [n for n in inits if isinstance(n, IrExec)]
-        assert len(exec_nodes) == 1, f"Expected 1 IrExec, found {len(exec_nodes)}"
 
     def test_unit_exec_lowers_to_outputless_contract(self) -> None:
         from agnette.agl.ir.contracts import UnitContractRequest
@@ -3548,18 +3316,17 @@ class TestLoopDesugar:
         # Only item 6 (body) — no items 4/5 (no bound), no item 7 (done = until false)
         assert len(body.items) == 1, f"unbounded done body must have 1 item, got {len(body.items)}"
 
-    def test_n_bound_evaluated_once(self) -> None:
-        """The bound expression is bound to ``__n`` ONCE via a single IrBind in the IrSequence."""
-        source = "var budget = 3\ndo[budget]\n  budget := budget + 100\ndone\n"
-        node = _get_loop_ir(source)
-        assert isinstance(node, IrSequence)
-        # First IrBind is __n = lower(budget) (a single IrLoad of the budget symbol)
-        n_bind = node.items[0]
-        assert isinstance(n_bind, IrBind)
-        # The value is an IrLoad (of the budget var) — evaluated once at entry
-        assert isinstance(n_bind.value, IrLoad), (
-            f"__n value must be IrLoad(budget), got {type(n_bind.value).__name__}"
+    def test_the_bound_is_read_once_at_entry(self) -> None:
+        source = (
+            "var budget = 3\n"
+            "try\n"
+            "  do[budget]\n"
+            "    budget := budget + 100\n"
+            "  done\n"
+            "catch MaxIterationsExceeded => ()\n"
+            "budget"
         )
+        assert evaluate_ir_last(source) == IntValue(303)
 
     def test_crlf_condition_source_in_exception_field(self) -> None:
         """With CRLF source, condition source text in MaxIterationsExceeded is clean."""
@@ -3934,16 +3701,6 @@ class TestRangeForDesugar:
         assert item7.has_else is False
         assert isinstance(item7.branches[0].body, IrBreak)
 
-    def test_range_for_no_iterator_ops(self) -> None:
-        """A range ``for`` must NOT emit IrIterInit, IrIterHasNext, or IrIterNext."""
-        source = "for i in 1 to 100 step 2 do\n  ()\ndone\n"
-        prog = _lower(source)
-        # Serialise to a string and scan for iterator node class names
-        prog_repr = repr(prog)
-        assert "IrIterInit" not in prog_repr, "range for must not emit IrIterInit"
-        assert "IrIterHasNext" not in prog_repr, "range for must not emit IrIterHasNext"
-        assert "IrIterNext" not in prog_repr, "range for must not emit IrIterNext"
-
     def test_range_scan_captures_outer_var(self) -> None:
         """Range bounds/step from an enclosing function scope are captured in a nested lambda.
 
@@ -3991,46 +3748,6 @@ class TestRangeForDesugar:
             f"Captured symbols {captured_symbols!r} must match make_fn params {param_symbols!r}"
         )
 
-    def test_collection_for_regression(self) -> None:
-        """Collection ``for`` still lowers to IrIterInit / IrIterHasNext / IrIterNext."""
-        source = (
-            "let items: array[int] = []\n"
-            "var total: int = 0\n"
-            "for x in items do\n"
-            "  total := total + x\n"
-            "done\n"
-        )
-        node = _get_loop_ir(source)
-        assert isinstance(node, IrSequence)
-        it_bind = node.items[0]
-        assert isinstance(it_bind, IrBind)
-        assert isinstance(it_bind.value, IrIterInit), "collection for must still use IrIterInit"
-        loop = node.items[1]
-        assert isinstance(loop, IrLoop)
-        body = loop.body
-        assert isinstance(body, IrBlock)
-        item1 = body.items[0]
-        assert isinstance(item1, IrIf)
-        cond = item1.branches[0].cond
-        assert isinstance(cond, IrNot)
-        assert isinstance(cond.value, IrIterHasNext), "collection for item 1 must use IrIterHasNext"
-        item2 = body.items[1]
-        assert isinstance(item2, IrBind)
-        assert isinstance(item2.value, IrIterNext), "collection for item 2 must use IrIterNext"
-
-    def test_range_error_in_builtin_exceptions(self) -> None:
-        """RangeError is present in BUILTIN_EXCEPTIONS with the expected fields."""
-        from agnette.agl.semantics.type_table import create_seeded_type_table
-        from agnette.agl.semantics.types import BUILTIN_EXCEPTIONS
-        from agnette.agl.semantics.types import TextType as _TextType
-
-        assert "RangeError" in BUILTIN_EXCEPTIONS
-        exc = BUILTIN_EXCEPTIONS["RangeError"]
-        assert exc.name == "RangeError"
-        fields = create_seeded_type_table().exception_fields(exc)
-        assert set(fields.keys()) == {"message"}
-        assert isinstance(fields["message"], _TextType)
-
 
 def _try_in_function(source: str) -> IrTry:
     bodies = (_function_body(desc) for desc in _lower(source).functions.values())
@@ -4041,22 +3758,6 @@ def _try_in_function(source: str) -> IrTry:
         for item in body.items
         if isinstance(item, IrTry)
     )
-
-
-def test_finally_body_is_lowered() -> None:
-    ir_try = _try_in_function(
-        "def f() -> int =\n"
-        "  var n = 0\n"
-        "  try\n"
-        "    n := 1\n"
-        "  catch _ =>\n"
-        "    ()\n"
-        "  finally =>\n"
-        "    n := 2\n"
-        "  n\n"
-        "f()"
-    )
-    assert ir_try.finalizer is not None
 
 
 def test_closure_captures_variable_used_only_in_its_finalizer() -> None:

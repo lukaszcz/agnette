@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import decimal
-from dataclasses import replace
 
 import pytest
 
@@ -17,22 +16,7 @@ from agnette.agl.ir.nodes import (
     IrSequence,
 )
 from agnette.agl.ir.program import ExecutableProgram
-from agnette.agl.matchcompile import DecisionDecompose
-from agnette.agl.matchcompile.model import (
-    DecisionBranch,
-    DecisionSwitch,
-    Occurrence,
-    OccurrenceId,
-    PathDecomposition,
-)
-from agnette.agl.syntax.nodes import (
-    ConstructorPattern,
-    LiteralPattern,
-    VarPattern,
-    WildcardPattern,
-)
 from tests.agl.ir_harness import compile_checked_module, lower_compiled_module
-from tests.agl.match_reference import case_sites
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
 
@@ -77,34 +61,6 @@ def test_record_root_decomposition_projects_only_demanded_fields_without_a_switc
     assert isinstance(projection.value, IrField)
     assert projection.value.field == "first"
     assert not isinstance(decomposition, IrCase)
-
-
-def test_lowering_accepts_a_record_nominal_switch(self_validation_disabled: None) -> None:
-    """Record keys share nominal switch lowering with enum member records."""
-    source = (
-        "record Box\n  value: int\nlet value = Box(value = 1)\n"
-        "case value of | Box(value = _) => 1\n"
-    )
-    checked = resolve_and_check_inline_entry(source)
-    compiled = compile_checked_module(checked)
-    case_id, compiled_case = next(iter(case_sites(compiled.sites).items()))
-    root = compiled_case.root
-    assert isinstance(root, DecisionDecompose)
-    forged = replace(
-        compiled,
-        sites={
-            **compiled.sites,
-            case_id: replace(
-                compiled_case,
-                root=DecisionSwitch(
-                    root.occurrence,
-                    (DecisionBranch(root.constructor, root.child),),
-                    None,
-                ),
-            ),
-        },
-    )
-    lower_compiled_module(forged, source_text=source)
 
 
 def test_wildcard_case_still_binds_root_subject_before_leaf() -> None:
@@ -218,32 +174,3 @@ def test_shared_decision_node_remains_shared_ir_object() -> None:
     right_switch = left_switch.arms[0].body
     assert isinstance(right_switch, IrCase)
     assert right_switch.default is left_switch.default
-
-
-def test_executable_ir_contains_no_source_pattern_or_occurrence_objects() -> None:
-    program = _lower(
-        "enum Box | box(value: int)\n"
-        "let boxed = box(value = 2)\n"
-        "let result = case boxed of | box(value = 1) => 1 | box(value = _ as n) => n\n"
-        "()"
-    )
-    forbidden_names = tuple(
-        item.__name__
-        for item in (
-            ConstructorPattern,
-            LiteralPattern,
-            VarPattern,
-            WildcardPattern,
-            Occurrence,
-            OccurrenceId,
-            PathDecomposition,
-        )
-    )
-    executable_repr = repr(
-        tuple(
-            initializer
-            for module in program.modules.values()
-            for initializer in module.initializers
-        )
-    )
-    assert all(f"{name}(" not in executable_repr for name in forbidden_names)

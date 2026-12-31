@@ -179,8 +179,10 @@ def test_positional_skips_named_only_then_missing() -> None:
         BindParam("message", NAMED_ONLY, False),
         BindParam("code", STANDARD, False),
     ]
-    with pytest.raises(AglTypeError):
-        _bind(params, [_item("7")], [])
+    supplied = _item("7")
+    with pytest.raises(AglTypeError) as exc_info:
+        _bind(params, [supplied], [])
+    assert exc_info.value.span == _CALL_SPAN
 
 
 def test_too_many_positional_all_standard() -> None:

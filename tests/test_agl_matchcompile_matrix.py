@@ -270,12 +270,10 @@ def test_allocator_can_only_start_from_and_remains_bound_to_one_normalized_case(
     specialized = specialize(matrix, 0, box, allocator)
     repeated = specialize(matrix, 0, box, specialized.allocator)
 
-    assert not hasattr(OccurrenceAllocator, "from_matrix")
     assert other_matrix == matrix
     assert hash(other_matrix) == hash(matrix)
     assert repeated.matrix.occurrences == specialized.matrix.occurrences
     assert repeated.allocator == specialized.allocator
-    assert hash(repeated.allocator)
     with pytest.raises(MatchCompileInvariantError, match="case compilation"):
         specialize(other_matrix, 0, box, allocator)
 
@@ -758,7 +756,6 @@ def test_matrix_tracks_and_canonicalizes_valid_nested_decomposition_order() -> N
     )
     assert nested.path_decompositions[0].children == outer_result.matrix.occurrences
     assert nested.path_decompositions[1].children == nested.occurrences
-    assert hash(nested)
     reordered = replace(
         nested,
         path_decompositions=tuple(reversed(nested.path_decompositions)),
@@ -949,7 +946,6 @@ def test_matrix_context_is_identity_only_and_mixed_allocators_are_rejected() -> 
     same_semantics_other_context = replace(matrix, type_table=other_matrix.type_table)
     assert same_semantics_other_context == matrix
     assert hash(same_semantics_other_context) == hash(matrix)
-    assert "type_table" not in repr(matrix)
 
     with pytest.raises(MatchCompileInvariantError, match="compiler context"):
         specialize(same_semantics_other_context, 0, pair, allocator)

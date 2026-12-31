@@ -53,7 +53,6 @@ from agnette.agl.scope.symbols import (
     TypeSelection,
 )
 from agnette.agl.scope.type_names import (
-    owner_type_expr,
     selection_node_id,
 )
 from agnette.agl.scope.type_owners import beneath
@@ -113,7 +112,7 @@ from agnette.agl.semantics.types import (
     prepend_aliases,
     spelled_declaration,
 )
-from agnette.agl.syntax.nodes import Expr, Pattern, QualifierChain
+from agnette.agl.syntax.nodes import Expr, Pattern, QualifierChain, QualifierSegment
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import AppliedT, NameT, TypeExpr, render_qualified_name
 from agnette.agl.zones import ParamZone
@@ -1588,11 +1587,11 @@ class TypeEnvironment:
         selection = self._owner_selection(qualifier)
         if selection is None:
             return None
-        owner_expr = owner_type_expr(qualifier)
-        if isinstance(owner_expr, AppliedT):
+        segment = qualifier.segments[-1]
+        if segment.type_args is not None:
             # Scope selected an inline member of this generic owner: an enum's,
             # or a record's own constructor spelling (``Box[int]::Box``).
-            owner = self._applied_owner(selection.owner, owner_expr, span, type_vars)
+            owner = self._applied_owner(selection.owner, segment, span, type_vars)
             if isinstance(owner, RecordType):
                 return None
             return OwnerMember(self.owner_inline_member(cast(EnumType, owner), member), ())
@@ -1884,9 +1883,9 @@ class TypeEnvironment:
         selection = self._owner_selection(qualifier)
         if selection is None:
             return None
-        owner_expr = owner_type_expr(qualifier)
-        if isinstance(owner_expr, AppliedT):
-            return self._applied_owner(selection.owner, owner_expr, span, type_vars), ()
+        segment = qualifier.segments[-1]
+        if segment.type_args is not None:
+            return self._applied_owner(selection.owner, segment, span, type_vars), ()
         module_id, scope_path, name = selection.owner
         template = self.declared_type_template(module_id, name, scope_path=scope_path)
         return template.template, template.type_params
@@ -1894,15 +1893,16 @@ class TypeEnvironment:
     def _applied_owner(
         self,
         key: DeclKey,
-        owner_expr: AppliedT,
+        applied: QualifierSegment,
         span: SourceSpan | None,
         type_vars: frozenset[str],
     ) -> Type:
-        """Instantiate owner *key*, which *owner_expr* spells, at *owner_expr*'s arguments."""
+        """Instantiate owner *key*, which *applied* spells, at *applied*'s arguments."""
         args = tuple(
-            self.resolve_type_expr(arg, span=span, type_vars=type_vars) for arg in owner_expr.args
+            self.resolve_type_expr(arg, span=span, type_vars=type_vars)
+            for arg in applied.type_args or ()
         )
-        return self._resolve_applied_key(key, self._own_type_name(key), owner_expr.name, args, span)
+        return self._resolve_applied_key(key, self._own_type_name(key), applied.name, args, span)
 
     def spell_types_at(self, types: Iterable[Type], node_id: int) -> dict[int, str] | None:
         """Spell every nominal and trait in *types* as call *node_id* writes it, by identity.

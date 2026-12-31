@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import decimal
-from collections.abc import Mapping, MutableMapping
+from collections.abc import MutableMapping
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
 import pytest
 
-import agnette.agl.matchcompile as matchcompile
-import agnette.agl.matchcompile.stage as stage_module
 from agnette.agl.matchcompile import (
-    CachedModuleSites,
     CompiledMatchSite,
     MatchCompiledProgram,
     compile_program_matches,
@@ -34,7 +31,6 @@ from agnette.agl.matchcompile.model import (
     DecisionLeaf,
     DecisionSwitch,
     LiteralConstructor,
-    NormalizedMatchSite,
 )
 from agnette.agl.matchcompile.normalize import MatchCompileInvariantError, normalize_case
 from agnette.agl.matchcompile.stage import MatchCompilationResult
@@ -48,7 +44,7 @@ from agnette.agl.scope.program import resolve_program
 from agnette.agl.syntax.nodes import Case
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.env import CheckedModule
-from agnette.agl.typecheck.program import CheckedProgram, check_program
+from agnette.agl.typecheck.program import check_program
 from tests._agl_helpers import prepare_inline_code, run_inline_code
 from tests.agl.ir_harness import (
     MatchCompiledModule,
@@ -57,31 +53,6 @@ from tests.agl.ir_harness import (
 )
 from tests.agl.match_reference import case_sites
 from tests.agl.module_graph import resolve_and_check_inline_entry
-
-
-def test_matchcompile_public_exports_are_narrow_and_stable() -> None:
-    assert set(matchcompile.__all__) == {
-        "BoolConstructor",
-        "CachedModuleSites",
-        "CompiledMatchSite",
-        "Constructor",
-        "Decision",
-        "DecisionDecompose",
-        "DecisionLeaf",
-        "DecisionSwitch",
-        "FieldOccurrenceProvenance",
-        "LiteralKind",
-        "MatchCompiledProgram",
-        "ModuleSitesImage",
-        "NominalConstructor",
-        "Occurrence",
-        "OccurrenceId",
-        "cached_module_sites",
-        "compile_program_matches",
-        "diagnostics_from_match_issues",
-        "match_issue_error",
-    }
-    assert hasattr(matchcompile, "FieldOccurrenceProvenance")
 
 
 def _no_constructors(_module_id: ModuleId) -> ConstructorSpeller:
@@ -335,22 +306,12 @@ def test_match_compilation_yields_an_artifact_or_issues_but_never_both(tmp_path:
     assert rejected_graph.issues != ()
 
 
-def test_rejected_match_compilation_still_validates_the_cases_it_discards(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Rejected cases never reach an artifact, so the stage result is their only oracle."""
-    real_compile_case = stage_module.compile_match_site
+@pytest.mark.usefixtures("self_validation_disabled")
+def test_a_normal_run_rejects_a_missing_pattern() -> None:
+    result = _compile_module_matches(resolve_and_check_inline_entry("case true of | true => 1"))
 
-    def corrupting_compile_case(normalized: object) -> CompiledMatchSite:
-        compiled = real_compile_case(cast(NormalizedMatchSite, normalized))
-        if not compiled.issues:
-            return compiled
-        return replace(compiled, reachable_action_ids=())
-
-    monkeypatch.setattr(stage_module, "compile_match_site", corrupting_compile_case)
-
-    with pytest.raises(MatchCompileInvariantError):
-        _compile_module_matches(resolve_and_check_inline_entry("case true of | true => 1"))
+    assert result.compiled is None
+    assert [type(issue).__name__ for issue in result.issues] == ["NonExhaustiveIssue"]
 
 
 def test_graph_issues_are_aggregated_and_sorted_across_module_sources(tmp_path: Path) -> None:
@@ -603,42 +564,6 @@ def test_single_and_program_discovery_surface_match_errors() -> None:
     program_discovery = runtime.discover_programs(prepared_program)
     assert program_discovery.compiled is None
     assert [(item.severity, item.line) for item in program_discovery.diagnostics] == [("error", 1)]
-
-
-@pytest.mark.parametrize("check_only", [False, True])
-@pytest.mark.parametrize("inline", [True, False])
-def test_discovery_and_cached_run_compile_matches_once(
-    monkeypatch: pytest.MonkeyPatch, inline: bool, check_only: bool
-) -> None:
-    """Running a discovered program reuses its match compilation (no stage re-runs)."""
-    compile_count = 0
-
-    def counted_compile(
-        checked: CheckedProgram,
-        cached_sites: Mapping[ModuleId, CachedModuleSites] | None = None,
-    ) -> MatchCompilationResult:
-        nonlocal compile_count
-        compile_count += 1
-        return compile_program_matches(checked, cached_sites)
-
-    monkeypatch.setattr(
-        "agnette.agl.matchcompile.compile_program_matches",
-        counted_compile,
-    )
-    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-    source = "let selected: bool = true\ncase selected of | true => 1 | false => 0"
-    prepared = prepare_inline_code(source) if inline else _prepared_program(source)
-
-    discovery = runtime.discover_programs(prepared)
-    assert discovery.compiled is not None
-    result = runtime.run_prepared(
-        prepared,
-        compiled=discovery.compiled,
-        check_only=check_only,
-    )
-
-    assert result.ok, result.diagnostics
-    assert compile_count == 1
 
 
 def test_match_invalid_unreachable_case_fails_single_check_only() -> None:

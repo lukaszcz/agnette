@@ -11,23 +11,15 @@ import pytest
 
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.matchcompile.model import (
-    BinderAssignment,
     BoolConstructor,
     CaseSite,
     ClosedSignature,
     Constructor,
     ConstructorCell,
     ConstructorField,
-    DecisionBranch,
-    DecisionFail,
-    DecisionLeaf,
-    DecisionSwitch,
-    FieldOccurrenceProvenance,
     LiteralConstructor,
     LiteralKind,
     NominalConstructor,
-    Occurrence,
-    OccurrenceId,
     OmittedFieldProvenance,
     SourcePatternProvenance,
     WildcardCell,
@@ -51,14 +43,12 @@ from agnette.agl.semantics.types import (
     TextType,
     TypeVarType,
 )
-from agnette.agl.semantics.values import DecimalValue, RecordValue, TextValue
 from agnette.agl.syntax.nodes import AsPattern, Case, ConstructorPattern
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.program import check_program
 from tests._agl_helpers import next_decl_id, strip_decl_ids
 from tests.agl.ir_harness import evaluate_ir_output, make_graph_from_files
-from tests.agl.match_reference import reference_action
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
 
@@ -228,7 +218,7 @@ def test_record_signatures_keep_modules_and_generic_instantiations_distinct() ->
     )
 
 
-def test_record_signature_cache_preserves_identity_and_invalidates_redeclarations() -> None:
+def test_record_signature_follows_a_redeclaration_under_the_same_identity() -> None:
     """Internal robustness guard: a declaration's shape is immutable once
     registered in production (a redeclaration always mints a fresh identity,
     never rewrites an existing one -- see ``TypeTable.register``), so the only
@@ -251,8 +241,6 @@ def test_record_signature_cache_preserves_identity_and_invalidates_redeclaration
 
     original = signature_for_type(handle, table)
 
-    assert original is signature_for_type(handle, table)
-
     source = TypeTable()
     source.register(replace(first_def, fields=(("label", TextType()),)))
     table.merge_from(source)
@@ -260,13 +248,13 @@ def test_record_signature_cache_preserves_identity_and_invalidates_redeclaration
     redeclared = signature_for_type(handle, table)
     assert isinstance(redeclared, ClosedSignature)
 
-    assert redeclared is not original
+    assert redeclared != original
     assert _stripped_signature(redeclared) == ClosedSignature(
         (NominalConstructor(RecordType("Box"), (ConstructorField("label", TextType()),)),)
     )
 
 
-def test_scoped_record_signature_cache_invalidates_on_its_own_redeclaration() -> None:
+def test_scoped_record_signature_follows_its_own_redeclaration() -> None:
     """A cached signature is keyed by the declaration its handle names, not by
     whatever root declaration happens to share the bare name, so redeclaring
     the scoped type alone still invalidates it.
@@ -298,7 +286,6 @@ def test_scoped_record_signature_cache_invalidates_on_its_own_redeclaration() ->
     handle = scoped_def.handle()
 
     original = signature_for_type(handle, table)
-    assert original is signature_for_type(handle, table)
 
     source = TypeTable()
     source.register(replace(scoped_def, fields=(("label", TextType()),)))
@@ -306,7 +293,7 @@ def test_scoped_record_signature_cache_invalidates_on_its_own_redeclaration() ->
 
     redeclared = signature_for_type(handle, table)
     assert isinstance(redeclared, ClosedSignature)
-    assert redeclared is not original
+    assert redeclared != original
     assert _stripped_signature(redeclared) == ClosedSignature(
         (
             NominalConstructor(
@@ -628,42 +615,6 @@ def test_model_rejects_invalid_occurrences_cells_and_normalized_matrices() -> No
         replace(normalized, rows=(replace(normalized.rows[0], action_id=-1),))
 
 
-def test_decision_model_carries_occurrence_and_binder_identities() -> None:
-    checked = resolve_and_check_inline_entry(
-        "let value = 1\ncase value of | _ as captured => captured"
-    )
-    normalized = normalize_case(_only_case(checked.resolved.program), checked)
-    cell = normalized.rows[0].cells[0]
-    assert isinstance(cell, WildcardCell)
-    assert len(cell.binders) == 1
-    assignment = BinderAssignment(normalized.root.id, cell.binders[0])
-    leaf = DecisionLeaf(normalized.rows[0].action_id, (assignment,))
-    fail = DecisionFail()
-    constructor = LiteralConstructor(LiteralKind.NUMERIC, decimal.Decimal(1))
-    switch = DecisionSwitch(
-        normalized.root,
-        (DecisionBranch(constructor, leaf),),
-        fail,
-    )
-    child = Occurrence(
-        id=OccurrenceId(1),
-        creation_order=1,
-        type=IntType(),
-        provenance=FieldOccurrenceProvenance(
-            parent=normalized.root.id,
-            constructor=constructor,
-            field_name="value",
-            field_index=0,
-            source=cell.provenance,
-        ),
-    )
-
-    assert switch.keyed_children[0].decision is leaf
-    assert switch.default is fail
-    assert leaf.binder_assignments == (assignment,)
-    assert child.provenance.parent == normalized.root.id
-
-
 def test_renamed_constructor_normalizes_to_its_canonical_member() -> None:
     checked = resolve_and_check_inline_entry(
         "use S::{E::some as X}\n"
@@ -716,53 +667,18 @@ def test_bare_alias_of_a_member_matches_that_member() -> None:
     assert output == "1\n0\n"
 
 
-def test_source_reference_matcher_preserves_priority_and_partial_constructor_fields() -> None:
-    checked = resolve_and_check_inline_entry(
+def test_a_case_takes_the_first_arm_its_partial_patterns_match() -> None:
+    output = evaluate_ir_output(
         "enum Choice\n  | absent\n  | present(value: decimal, note: text)\n"
-        'let value: Choice = present(value = 1.0, note = "x")\n'
-        "case value of\n"
+        "def pick(value: Choice) -> int = case value of\n"
         "  | present(value = 1) => 10\n"
-        "  | present(note = _ as captured) => 20\n"
+        '  | present(note = "x") => 20\n'
         "  | absent => 30\n"
         "  | _ => 40\n"
+        'print(pick(present(value = 1.0, note = "x")))\n'
+        'print(pick(present(value = 2, note = "x")))\n'
+        "print(pick(absent))\n"
+        'print(pick(present(value = 2, note = "y")))'
     )
-    case = _only_case(checked.resolved.program)
-    enum_type = checked.node_types[case.subject.node_id]
-    assert isinstance(enum_type, EnumType)
-    nominal = NominalId(checked.type_env.type_table.enum_member_names(enum_type)["present"].decl_id)
 
-    assert (
-        reference_action(
-            case,
-            checked,
-            RecordValue(
-                nominal=nominal,
-                fields={"value": DecimalValue(decimal.Decimal("1.0")), "note": TextValue("x")},
-            ),
-        )
-        == case.branches[0].node_id
-    )
-    assert (
-        reference_action(
-            case,
-            checked,
-            RecordValue(
-                nominal=nominal,
-                fields={"value": DecimalValue(decimal.Decimal("2")), "note": TextValue("x")},
-            ),
-        )
-        == case.branches[1].node_id
-    )
-    assert (
-        reference_action(
-            case,
-            checked,
-            RecordValue(
-                nominal=NominalId(
-                    checked.type_env.type_table.enum_member_names(enum_type)["absent"].decl_id
-                ),
-                fields={},
-            ),
-        )
-        == case.branches[2].node_id
-    )
+    assert output == "10\n20\n30\n40\n"

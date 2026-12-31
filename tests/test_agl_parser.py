@@ -125,6 +125,8 @@ from agnette.agl.syntax.types import (
 from agnette.agl.syntax.visitor import walk
 from agnette.core.process import CapturedOutput, ProcessCaptureResult
 from tests._agl_helpers import run_inline_code
+from tests.agl.module_graph import resolve_inline_entry
+from tests.agl.qualifier_support import span_text
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -2667,6 +2669,67 @@ class TestBinaryOperators:
         e = first(parse("not x"))
         assert isinstance(e, UnaryNot)
         assert isinstance(e.operand, VarRef) and e.operand.name == "x"
+
+    @pytest.mark.parametrize(
+        "source",
+        ["not x", "not not (x)", "x or not y", "not x in y or z", "(x) + 1", "x * (y + z)"],
+    )
+    def test_an_operator_expression_spans_its_operands_as_written(self, source: str) -> None:
+        assert span_text(source, first(parse(source)).span) == source
+
+    @pytest.mark.parametrize(
+        ("source", "spans"),
+        [
+            ("not (x) == (y)", ["not (x) == (y)", "(x) == (y)"]),
+            ("not ((x)) == ((y))", ["not ((x)) == ((y))", "((x)) == ((y))"]),
+            (
+                "not not (x + y) * (z) < x",
+                [
+                    "not not (x + y) * (z) < x",
+                    "not (x + y) * (z) < x",
+                    "(x + y) * (z) < x",
+                    "(x + y) * (z)",
+                    "x + y",
+                ],
+            ),
+            (
+                "not (x) in (y) and not (z)",
+                ["not (x) in (y) and not (z)", "not (x) in (y)", "(x) in (y)", "not (z)"],
+            ),
+            (
+                "not -(x) == -(y)",
+                ["not -(x) == -(y)", "-(x) == -(y)", "-(x)", "-(y)"],
+            ),
+            ("not (not (x) == y)", ["not (not (x) == y)", "not (x) == y", "(x) == y"]),
+            ("not (x) <+> (y)", ["not (x) <+> (y)", "(x) <+> (y)"]),
+            (
+                "not (x <+> y) <+> (z) == x",
+                [
+                    "not (x <+> y) <+> (z) == x",
+                    "(x <+> y) <+> (z) == x",
+                    "(x <+> y) <+> (z)",
+                    "x <+> y",
+                ],
+            ),
+        ],
+    )
+    def test_each_operand_of_a_negation_is_spanned_with_its_parentheses(
+        self, source: str, spans: list[str]
+    ) -> None:
+        program = (
+            "infixl <+> at 45\ndef <+>(a: int, b: int) -> int = a\n"
+            f"def f(x: int, y: int, z: int) -> int = {source}"
+        )
+        resolved = resolve_inline_entry(program).program
+
+        operations: list[str | None] = []
+
+        def collect(node: object) -> None:
+            if isinstance(node, (BinaryOp, UnaryNeg, UnaryNot, Call)):
+                operations.append(span_text(program, node.span))
+
+        walk(resolved, collect)
+        assert sorted(operations) == sorted(spans)
 
     def test_not_binds_looser_than_in_but_tighter_than_or(self) -> None:
         e = first(parse("not k in numbers or k > 0"))

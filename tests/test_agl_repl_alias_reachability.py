@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from agnette.agl.diagnostics import HiddenMemberError
+from agnette.agl.diagnostics import AglTypeError, HiddenMemberError
 from agnette.agl.matchcompile.diagnostics import NonExhaustiveMatchError
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.semantics.values import IntValue, RecordValue
@@ -83,3 +83,63 @@ def test_retained_qualified_alias_and_member_stay_usable_after_a_later_use(
         assert isinstance(constructed.value, RecordValue)
         assert constructed.value.fields["value"] == value
     assert session.eval_entry("g(A)").value == IntValue(1)
+
+
+def test_an_alias_of_a_retired_member_may_be_applied() -> None:
+    """``E::A`` went with the first ``E``; the alias still names it."""
+    session = ReplSession(default_stdlib=False)
+    for entry in (
+        "enum E = A | B",
+        "type P[T] = E::A",
+        "enum E = B | C",
+        "type Q = P[int]",
+        "def f(x: Q) -> int = 1",
+    ):
+        result = session.eval_entry(entry)
+        assert result.ok, result.diagnostics
+
+    with pytest.raises(AglTypeError):
+        session.type_of("f(E::B)")
+
+
+def test_an_enum_injects_the_record_behind_an_earlier_entrys_alias() -> None:
+    session = ReplSession(default_stdlib=False)
+    for entry in (
+        "scope S\n  record R\n    n: int\nend S",
+        "type A = S::R",
+        "enum E = ::A | B",
+        "def f(v: E) -> int = case v of | R(n) => n | B => 0",
+    ):
+        result = session.eval_entry(entry)
+        assert result.ok, result.diagnostics
+
+    assert session.eval_entry("f(R(n = 3))").value == IntValue(3)
+
+
+@pytest.mark.parametrize(
+    ("uses", "reachable"),
+    [("use u::C::*\nuse t::*", False), ("use t::*\nuse u::C::*", True)],
+    ids=["before-the-ambiguity", "after-the-ambiguity"],
+)
+def test_a_use_reads_an_earlier_alias_by_the_uses_written_before_it(
+    uses: str, reachable: bool
+) -> None:
+    """``use t::*`` makes the alias's target ambiguous, so it keeps the members it had."""
+    session = ReplSession(default_stdlib=False)
+    for entry in (
+        "scope s\n  enum E = A | B\nend s",
+        "scope t\n  enum E = M | N\nend t",
+        "use s::*",
+        "scope u\n  type C = E\nend u",
+        "use s::* hiding E::A",
+        uses,
+    ):
+        result = session.eval_entry(entry)
+        assert result.ok, result.diagnostics
+
+    assert session.eval_entry("B").ok
+    if reachable:
+        assert session.eval_entry("A").ok
+    else:
+        with pytest.raises(HiddenMemberError):
+            session.type_of("A")

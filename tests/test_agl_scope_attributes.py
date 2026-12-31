@@ -635,6 +635,18 @@ class TestDocumentationTexts:
         assert resolution.attributes.docs[entries["a"].node_id] == "the first"
         assert entries["b"].node_id not in resolution.attributes.docs
 
+    def test_a_constant_in_a_scope_region_is_the_regions_own(self) -> None:
+        resolution = resolve_entry(
+            'let note = "root"\n\n'
+            "scope Tools\n"
+            '  let note = "tools"\n\n'
+            "  @doc(note)\n"
+            "  def add(@doc(note) a: int, @doc(::note) b: int) -> int = a + b\n"
+            "end Tools\n"
+        )
+
+        assert sorted(resolution.attributes.docs.values()) == ["root", "tools", "tools"]
+
     def test_a_record_field_is_documented(self) -> None:
         resolution = resolve_entry('record R\n  @doc("across")\n  x: int\n')
 

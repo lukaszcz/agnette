@@ -9,7 +9,6 @@ from agnette.agl.syntax.module_constants import (
     FoldFailure,
     ModuleConstants,
     constant_key,
-    fold_hole_text,
 )
 from agnette.agl.syntax.nodes import Expr, FuncDef, LetDecl, static_items
 
@@ -26,6 +25,14 @@ def _fold(source: str, expression: str, *, scope: str = "") -> str | FoldFailure
         if isinstance(item, LetDecl) and item.name == "probe"
     )
     return constants.fold_text(probe.value, scope_path=(scope,) if scope else ())
+
+
+def _failing_part(source: str, expression: str) -> str:
+    """The part of *expression* that :func:`_fold` rejects."""
+    failure = _fold(source, expression)
+    assert isinstance(failure, FoldFailure)
+    text = f"{source}\nlet probe = {expression}\n"
+    return text[failure.span.start_offset : failure.span.end_offset]
 
 
 def _probe_expr(expression: str) -> Expr:
@@ -109,12 +116,6 @@ class TestScalarHoles:
 
         assert _fold(source, '"""\n  Read about %{topic}.\n  """') == "Read about scopes."
 
-    def test_a_non_text_constant_is_not_a_text_argument(self) -> None:
-        folded = _fold("let count = 3\n", "count")
-
-        assert isinstance(folded, FoldFailure)
-        assert "text constant" in folded.message
-
 
 class TestNameResolution:
     def test_a_scope_region_sees_its_own_members_first(self) -> None:
@@ -142,81 +143,48 @@ class TestNameResolution:
 
         assert _fold(source, '"%{Inner::label}"') == "shorthand"
 
-    def test_a_module_route_is_rejected_as_another_module(self) -> None:
-        folded = _fold("import std/config\n", '"%{/std/config::strict-json}"')
 
-        assert isinstance(folded, FoldFailure)
-        assert "another module" in folded.message
-
-    def test_an_unknown_name_names_no_constant(self) -> None:
-        folded = _fold("", '"%{missing}"')
-
-        assert isinstance(folded, FoldFailure)
-        assert "no constant of this module" in folded.message
-
-
-class TestFoldFailures:
-    def test_a_self_referential_constant_is_reported_as_a_cycle(self) -> None:
-        folded = _fold('let loop-a = "%{loop-b}"\nlet loop-b = "%{loop-a}"\n', '"%{loop-a}"')
-
-        assert isinstance(folded, FoldFailure)
-        assert "in terms of itself" in folded.message
-
-    def test_a_container_constant_does_not_render(self) -> None:
-        folded = _fold('let items = ["a", "b"]\n', '"%{items}"')
-
-        assert isinstance(folded, FoldFailure)
-        assert "folds into text" in folded.message
-
-    def test_a_call_is_not_a_constant(self) -> None:
-        folded = _fold("def size() -> int = 1\n", '"%{size()}"')
-
-        assert isinstance(folded, FoldFailure)
-        assert "not a constant expression" in folded.message
-
-    def test_an_environment_hole_is_not_a_constant(self) -> None:
-        folded = _fold("", '"%{1}%${HOME}"')
-
-        assert isinstance(folded, FoldFailure)
-
-    @pytest.mark.parametrize("hole", ["%!{1}", '%!{"x"}', "%!${HOME}"])
-    def test_a_quoted_hole_is_not_a_constant(self, hole: str) -> None:
-        folded = _fold("", f'"%{{1}}{hole}"')
-
-        assert isinstance(folded, FoldFailure)
-
-    def test_a_failure_under_an_operator_is_reported_as_itself(self) -> None:
-        negated = _fold("", '"%{-missing}"')
-        inverted = _fold("", '"%{not missing}"')
-
-        assert isinstance(negated, FoldFailure)
-        assert isinstance(inverted, FoldFailure)
-        assert "no constant of this module" in negated.message
-        assert "no constant of this module" in inverted.message
-
-    def test_a_primed_name_is_quoted_like_any_other(self) -> None:
-        folded = _fold("", '"%{missing\'}"')
-
-        assert isinstance(folded, FoldFailure)
-        assert "'missing''" in folded.message
-
-    def test_a_reference_to_no_fixed_binding_is_quoted_in_its_failure(self) -> None:
-        folded = fold_hole_text(_probe_expr("counter'"), initializer_for=lambda _node_id: None)
-
-        assert isinstance(folded, FoldFailure)
-        assert "'counter''" in folded.message
-
-    def test_negation_of_a_non_number_does_not_fold(self) -> None:
-        folded = _fold("let flag = true\n", '"%{-flag}"')
-
-        assert isinstance(folded, FoldFailure)
-        assert "number" in folded.message
-
-    def test_logical_negation_of_a_non_bool_does_not_fold(self) -> None:
-        folded = _fold("let count = 1\n", '"%{not count}"')
-
-        assert isinstance(folded, FoldFailure)
-        assert "bool" in folded.message
+@pytest.mark.parametrize(
+    ("source", "expression", "part"),
+    [
+        ("let count = 3", "count", "count"),
+        ("import std/config", '"%{/std/config::strict-json}"', "/std/config::strict-json"),
+        ("", '"%{missing}"', "missing"),
+        ('let a = "%{b}"\nlet b = "%{a}"', '"%{a}"', "a"),
+        ('let items = ["a", "b"]', '"%{items}"', '["a", "b"]'),
+        ("def size() -> int = 1", '"%{size()}"', "size()"),
+        ("var count = 1", '"%{count}"', "count"),
+        ("builtin var level: int", '"%{level}"', "level"),
+        ("", '"%{1}%${HOME}"', "%${HOME}"),
+        ("", '"%{1}%!{1}"', "%!{1}"),
+        ("", '"%{1}%!${HOME}"', "%!${HOME}"),
+        ("", '"%{-missing}"', "missing"),
+        ("", '"%{not missing}"', "missing"),
+        ("let flag = true", '"%{-flag}"', "-flag"),
+        ("let count = 1", '"%{not count}"', "not count"),
+    ],
+    ids=[
+        "number-as-text",
+        "another-module",
+        "unknown-name",
+        "cycle",
+        "container",
+        "call",
+        "var",
+        "builtin-var",
+        "environment",
+        "quoted-hole",
+        "quoted-environment-hole",
+        "under-negation",
+        "under-not",
+        "negated-bool",
+        "not-of-a-number",
+    ],
+)
+def test_what_does_not_fold_is_rejected_where_it_stands(
+    source: str, expression: str, part: str
+) -> None:
+    assert _failing_part(source, expression) == part
 
 
 class TestStaticScopePaths:
@@ -240,23 +208,6 @@ class TestStaticScopePaths:
         constants = ModuleConstants(program)
 
         assert constants.static_scope_path_of(-1) is None
-
-    def test_a_builtin_var_is_a_static_item_but_never_folds(self) -> None:
-        program = parse_program(
-            "builtin var level: int\nprogram def main() -> unit = print level\n"
-        )
-        constants = ModuleConstants(program)
-        probe = parse_program('let probe = "%{level}"\nprogram def main() -> unit = ()\n')
-        (binding,) = (
-            item
-            for item in static_items(probe.body.items)
-            if isinstance(item, LetDecl) and item.name == "probe"
-        )
-
-        folded = constants.fold_text(binding.value, scope_path=())
-
-        assert isinstance(folded, FoldFailure)
-        assert "builtin var" in folded.message
 
 
 def test_a_decimal_constant_never_folds_to_scientific_notation() -> None:

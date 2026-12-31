@@ -758,6 +758,36 @@ _SCENARIOS |= {
     ),
 }
 
+_SCENARIOS["own-scope-named-as-an-imported-alias-comes-first"] = Scenario(
+    modules={"lib": "record Core\n  n: int\n\ndef Core::f() -> int = 1\n\ntype A = Core\n"},
+    header=("import lib::*", 'scope A\n  def f() -> text = ""\nend A'),
+    probes={"own": accepted("A::f()", "text"), "target": accepted("lib::A::f()", "int")},
+)
+_SCENARIOS["imported-aliases-of-different-built-in-types-are-ambiguous"] = Scenario(
+    modules={"a": "type T = array[path]\n", "b": "type T = array[duration]\n"},
+    header=("import a::*", "import b::*"),
+    probes={"annotation": rejected("fn(x: T) => 1", AmbiguousQualificationError, "T")},
+)
+_SCENARIOS["imported-aliases-at-different-arguments-are-ambiguous"] = Scenario(
+    modules={
+        "opt": "enum Opt[T] = Just(value: T) | Nothing\n",
+        "a": "import opt\ntype O = opt::Opt[int]\n",
+        "b": "import opt\ntype O = opt::Opt[text]\n",
+    },
+    header=("import a::*", "import b::*"),
+    probes={"member": rejected("O::Nothing", AmbiguousQualificationError, "O::Nothing")},
+)
+_SCENARIOS["alias-applying-an-alias-that-ignores-its-argument-renames-the-target"] = Scenario(
+    modules={"a": "record X\n  n: int\n", "b": "import a\ntype P[T] = a::X\ntype X = P[int]\n"},
+    header=("import a::*", "import b::*"),
+    probes={"constructor": accepted("X(n = 1)", "record a::X\n  n: int")},
+)
+_SCENARIOS["imported-function-type-alias-has-no-members"] = Scenario(
+    modules={"lib": "type Fn = int -> int\n"},
+    header=("import lib::*",),
+    probes={"member": rejected("Fn::x", UnknownMemberError, "Fn::x")},
+)
+
 _HIDDEN_TARGET_MEMBER = "import lib hiding R::S::T::f"
 _SCENARIOS |= {
     f"hidden-target-member-beneath-an-alias-reached-through-{name}": Scenario(

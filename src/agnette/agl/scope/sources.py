@@ -1004,7 +1004,6 @@ class ModuleSources(SourcesHost):
             for root, qname in roots
             if (owner := self._type_owners.owner(qname)) is not None
             and owner.constructor is None
-            and owner.alias is None
             and member in owner.referenced
         )
         return Reading(refusals=tuple(itertools.islice(referenced, 1)))
@@ -1733,18 +1732,13 @@ class ModuleSources(SourcesHost):
             for exposed, refs in layer.bare_contributions.items():
                 for ref in refs:
                     qname = _ref_qname(ref)
-                    found |= self._exposed_origin(
-                        exposed,
-                        relative,
-                        qname,
-                        self._region_import_ways(layer, exposed, qname),
-                        typed=ref.contributes_a_type,
-                    )
+                    ways = self._region_import_ways(layer, exposed, qname)
+                    found |= self._exposed_origin(exposed, relative, qname, ways)
             for decl in self._uses.visible_exposing(layer, relative):
                 found |= self._uses.origins(layer.scope_path, decl, relative)
         env = self._import_env
         for exposed, qname, ways in self._exposed(None).get(path[0], ()):
-            found |= self._exposed_origin(exposed, path, qname, ways, typed=True)
+            found |= self._exposed_origin(exposed, path, qname, ways)
         for node_id, routes in self._reachable_decl_contributions(env.decl_scope_routes, step):
             relative = path[len(self._import_decl_scope_paths.get(node_id, ())) :]
             for exposed, sources in routes.items():
@@ -1790,7 +1784,7 @@ class ModuleSources(SourcesHost):
             )
         found: set[Origin] = set()
         for exposed, qname, ways in self._exposed(Route(route, anchored)).get(path[0], ()):
-            found |= self._exposed_origin(exposed, path, qname, ways, typed=True)
+            found |= self._exposed_origin(exposed, path, qname, ways)
         for module, scope_paths, ways in qualifier_scope_paths(env, route, anchored=anchored):
             if any(relative_under(atom, path) is not None for atom in scope_paths):
                 found |= self._scope_origins((module, path), ways)
@@ -1810,13 +1804,11 @@ class ModuleSources(SourcesHost):
         path: ScopePath,
         qname: QName,
         ways: Collection[ImportWay],
-        *,
-        typed: bool,
     ) -> frozenset[Origin]:
         """The scope or type contributed *exposed*, naming *qname*, makes *path*.
 
-        A scope above it, or its type when it is *typed*, with what every one
-        of *ways* it is exposed by removes (:meth:`_hiding`).
+        A scope above it, or its type, with what every one of *ways* it is
+        exposed by removes (:meth:`_hiding`).
         """
         rest = relative_under(exposed, path)
         if rest is None:
@@ -1824,7 +1816,7 @@ class ModuleSources(SourcesHost):
         module, atom = qname
         if rest:
             origin = (module, _bare_atom(_bare_path(atom)[: -len(rest)]))
-        elif typed and self._type_owners.is_declared(qname):
+        elif self._type_owners.is_declared(qname):
             origin = qname
         else:
             return frozenset()
@@ -2091,11 +2083,7 @@ class ModuleSources(SourcesHost):
         """
         ref = target.ref
         if kind is LookupKind.TYPE:
-            return (
-                target.key is not None
-                and (ref is None or ref.contributes_a_type)
-                and self._type_owners.is_declared(_key_qname(target.key))
-            )
+            return target.key is not None and self._type_owners.is_declared(_key_qname(target.key))
         if kind is LookupKind.CONSTRUCTOR or target.constructor is not None:
             return target.constructor is not None
         return ref is not None and ref.kind is not BinderKind.constructor_binding
@@ -2107,18 +2095,8 @@ class ModuleSources(SourcesHost):
             return QualifiedTarget(key, ref, self._cross_module_constructor(_ref_qname(ref)))
         return QualifiedTarget(key, ref, None)
 
-    def _owner_less(self, key: DeclarationKey) -> bool:
-        """Whether declaration *key* is selected directly, not as a type owner's member."""
-        module_id, path, _name = key
-        return not path or self._type_owners.owner((module_id, _bare_atom(path))) is None
-
     def variant_binding_ref(self, constructor: ConstructorRef, span: SourceSpan) -> BindingRef:
-        """Build the bare-exposed variant convenience binding for *constructor*.
-
-        Marked ``is_variant_member`` so no consumer mistakes the injected
-        binding for a type contribution: variant expansion offers a
-        constructor and pattern candidate only, never a re-exported type.
-        """
+        """Build the binding a value spelling at *span* reads *constructor* through."""
         return BindingRef(
             name=constructor.owner_name,
             mutable=False,
@@ -2127,7 +2105,6 @@ class ModuleSources(SourcesHost):
             kind=BinderKind.constructor_binding,
             module_id=constructor.owner_module_id,
             scope_path=constructor.owner_path,
-            is_variant_member=True,
         )
 
     def _own_level_value(self, level: tuple[ScopeNode, ...], name: str) -> BindingRef | None:

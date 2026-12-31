@@ -8,9 +8,10 @@ import pytest
 
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.scope.symbols import AglScopeError, AmbiguousConstructorError
+from agnette.agl.semantics.values import BoolValue, IntValue, TextValue
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.typecheck.program import check_program
-from tests.agl.ir_harness import evaluate_ir, make_graph_from_files
+from tests.agl.ir_harness import evaluate_ir, evaluate_ir_last, make_graph_from_files
 from tests.agl.module_graph import resolve_and_check_inline_entry, resolve_inline_entry
 
 
@@ -29,7 +30,9 @@ def _reject_type(source: str) -> None:
 
 
 def test_top_level_bare_patterns_are_constructor_only() -> None:
-    _check("enum Flag\n  | on\nlet on = 1\nlet value: Flag = Flag::on\ncase value of | on => 1")
+    assert evaluate_ir_last(
+        "enum Flag\n  | on\nlet on = 1\nlet value: Flag = Flag::on\ncase value of | on => 1"
+    ) == IntValue(1)
     _reject_scope("let value = 1\ncase value of | typo => 1")
     _reject_scope(
         "enum Flag\n  | on\nlet typo = 1\nlet value: Flag = Flag::on\ncase value of | typo => 1"
@@ -73,7 +76,7 @@ def test_lowering_uses_selected_constructor_slot_for_calls() -> None:
 
 
 def test_nested_names_follow_the_matched_field() -> None:
-    _check(
+    assert evaluate_ir_last(
         "enum Flag\n  | on\n  | off\n"
         "enum Packet\n  | packet\n"
         "      first: int\n"
@@ -81,8 +84,9 @@ def test_nested_names_follow_the_matched_field() -> None:
         "      flag: Flag\n"
         "      label: text\n"
         'let value = packet(1, 2, on(), "ok")\n'
-        "case value of | packet(first, second, flag = on, label = label as renamed) => renamed"
-    )
+        "case value of | packet(first, second, flag = on, label = label as renamed) => renamed "
+        '| _ => ""'
+    ) == TextValue("ok")
     _reject_type(
         "enum Packet\n  | packet(first: int, second: int)\n"
         "let value = packet(1, 2)\ncase value of | packet(second, first) => first"
@@ -113,46 +117,46 @@ def test_bare_binders_must_name_the_matched_field_even_during_inference(result: 
 
 
 def test_nested_constructor_and_binder_clashes_are_field_directed() -> None:
-    _check(
+    assert evaluate_ir_last(
         "enum Flag\n  | on\n  | off\n"
         "enum Packet\n  | packet(flag: Flag)\n"
         "let value = packet(on())\ncase value of | packet(on) => 1 | packet(_) => 0"
-    )
-    _check(
+    ) == IntValue(1)
+    assert evaluate_ir_last(
         "enum Other\n  | value\n"
         "enum Packet\n  | packet(value: int)\n"
         "let item = packet(1)\ncase item of | packet(value) => value"
-    )
+    ) == IntValue(1)
     _reject_type(
         "enum Flag\n  | on\n"
         "enum Packet\n  | packet(on: Flag)\n"
         "let value = packet(on())\ncase value of | packet(on) => 1"
     )
-    _check(
+    assert evaluate_ir_last(
         "enum Flag\n  | on\n"
         "enum Packet\n  | packet(on: Flag)\n"
         "let value = packet(on())\ncase value of | packet(on()) => 1"
-    )
-    _check(
+    ) == IntValue(1)
+    assert evaluate_ir_last(
         "enum Flag\n  | on\n"
         "enum Packet\n  | packet(flag: Flag)\n"
         "let value = packet(on())\ncase value of | Packet::packet(flag = Flag::on) => 1"
-    )
-    _check(
+    ) == IntValue(1)
+    assert evaluate_ir_last(
         "enum Flag\n  | on\n"
         "enum Packet\n  | packet(on: Flag)\n"
         "let value = packet(on())\ncase value of | packet(_ as on) => 1"
-    )
-    _check(
+    ) == IntValue(1)
+    assert evaluate_ir_last(
         "enum Flag\n  | on\n"
         "enum Packet\n  | packet(flag: Flag)\n"
-        "let value = packet(on())\ncase value of | packet(on) => on"
-    )
-    _check(
+        "let value = packet(on())\n(case value of | packet(on) => on) == on"
+    ) == BoolValue(True)
+    assert evaluate_ir_last(
         "enum Flag\n  | on\n"
         "enum Packet\n  | packet(flag: Flag)\n"
-        "let value = packet(on())\ncase value of | packet(on as on) => on"
-    )
+        "let value = packet(on())\n(case value of | packet(on as on) => on) == on"
+    ) == BoolValue(True)
 
 
 _MEMBER_WITH_FIELDS = (
@@ -229,19 +233,19 @@ def test_cross_module_and_builtin_fields_use_field_directed_classification(tmp_p
         },
     )
     check_program(resolve_program(graph))
-    _check(
+    assert evaluate_ir_last(
         "enum Holder\n  | holder(agent: Agent)\n"
         'let item = holder(AgentCommand(command = "x"))\n'
-        "case item of | holder(AgentCommand(command)) => command"
-    )
+        'case item of | holder(AgentCommand(command)) => command | _ => ""'
+    ) == TextValue("x")
 
 
 def test_named_only_pattern_shorthand_uses_the_same_field_rule() -> None:
-    _check(
+    assert evaluate_ir_last(
         "enum Packet\n  | packet\n"
         "      @arg-named value: int\n"
         "let item = packet(value = 1)\ncase item of | packet(value) => value"
-    )
+    ) == IntValue(1)
     _reject_type(
         "enum Flag\n  | on\n"
         "enum Packet\n  | packet\n"
@@ -278,12 +282,12 @@ def test_a_bare_record_that_cannot_match_its_field_is_rejected(pattern: str) -> 
 
 
 def test_a_bare_fieldless_record_repeats_within_one_pattern() -> None:
-    _check(
+    assert evaluate_ir_last(
         "record Marker\ntype Mark = Marker\n"
         "record Pair\n  first: Marker\n  second: Marker\n  third: Marker\n  fourth: Marker\n"
         "let item = Pair(Marker, Marker, Marker, Marker)\n"
         "case item of | Pair(Marker, Marker, Mark, Mark) => 1"
-    )
+    ) == IntValue(1)
 
 
 def test_a_field_named_like_its_fieldless_record_binds() -> None:

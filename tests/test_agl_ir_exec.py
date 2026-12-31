@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agl.semantics.values import IntValue, RecordValue, TextValue
+from agnette.agl.semantics.values import IntValue, JsonValue, RecordValue, TextValue
 from agnette.core.process import CapturedOutput, ProcessCaptureResult
 from tests._agl_helpers import (
     agl_roots,
@@ -282,6 +282,12 @@ def test_exec_of_a_generic_target_always_raises_on_nonzero_exit() -> None:
     error = evaluate_ir_raises_with_shell(source, {"cmd": _fail(3)})
 
     assert error.type_name == "ExecError"
+
+
+def test_exec_at_an_explicit_json_target_runs_the_command_as_written() -> None:
+    ir = evaluate_ir_with_shell('let r = exec::[json]("cmd")\nr', {"cmd": _ok("4")})
+
+    assert ir["r"] == JsonValue(4)
 
 
 def test_exec_parses_a_shell_result_from_stdout_like_any_record() -> None:

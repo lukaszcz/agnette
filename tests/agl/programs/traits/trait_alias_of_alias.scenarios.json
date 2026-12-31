@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "alias_of_an_alias_names_the_trait",
+     "expect": {"stdout": "[\"saw\", \"drill\"]\nsaw\n"}}
+  ]
+}

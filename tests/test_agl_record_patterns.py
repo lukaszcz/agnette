@@ -15,11 +15,12 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
 )
 from agnette.agl.semantics.types import EnumType
+from agnette.agl.semantics.values import IntValue, TextValue
 from agnette.agl.syntax.nodes import Case, ConstructorPattern, FuncDef, LetDecl
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.typecheck.program import CheckedProgram, check_program
 from tests._agl_helpers import strip_decl_ids
-from tests.agl.ir_harness import make_graph_from_files
+from tests.agl.ir_harness import evaluate_ir_last, make_graph_from_files
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
 
@@ -61,7 +62,7 @@ def test_qualified_enum_constructor_pattern_rejects_arguments_on_a_non_generic_o
 
 
 def test_referenced_enum_member_aliases_match_in_patterns_and_is_tests() -> None:
-    resolve_and_check_inline_entry(
+    assert evaluate_ir_last(
         "record R\n"
         "  value: int\n"
         "type Alias = R\n"
@@ -70,31 +71,33 @@ def test_referenced_enum_member_aliases_match_in_patterns_and_is_tests() -> None
         "let matched = case value of | Alias(value) => value\n"
         "let tested = value is Alias\n"
         "matched"
-    )
+    ) == IntValue(1)
 
 
 def test_sibling_aliases_of_record_match_in_constructor_pattern() -> None:
-    resolve_and_check_inline_entry(
+    assert evaluate_ir_last(
         "record Point\n  x: int\n"
         "type P = Point\ntype Q = Point\n"
-        "def get(p: P) -> int = case p of | Q(x) => x\n()"
-    )
+        "def get(p: P) -> int = case p of | Q(x) => x\nget(Point(4))"
+    ) == IntValue(4)
 
 
 def test_qualified_sibling_record_alias_pattern() -> None:
-    resolve_and_check_inline_entry(
+    assert evaluate_ir_last(
         "record Point\n  x: int\n"
         "type P = Point\ntype Q = Point\n"
-        "def get(p: P) -> int = case p of | Q::Q(x) => x\n()"
-    )
+        "def get(p: P) -> int = case p of | Q::Q(x) => x\nget(Point(4))"
+    ) == IntValue(4)
 
 
 def test_repeated_record_alias_parameter_joins_sibling_aliases() -> None:
-    resolve_and_check_inline_entry(
+    assert evaluate_ir_last(
         "record Pair[A, B]\n  first: A\n  second: B\n"
         "type Left = text\ntype Right = text\ntype Same[T] = Pair[T, T]\n"
-        "def get(p: Pair[Left, Right]) -> text = case p of | Same(first, second) => first\n()"
-    )
+        "def get(p: Pair[Left, Right]) -> text =\n"
+        "  case p of | Same(first, second) => first ++ second\n"
+        'get(Pair("a", "b"))'
+    ) == TextValue("ab")
 
 
 def test_applied_enum_owner_does_not_select_a_referenced_member() -> None:

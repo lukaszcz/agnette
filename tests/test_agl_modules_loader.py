@@ -29,6 +29,7 @@ from agnette.packages.model import PackageInfo
 from tests._agl_helpers import agl_roots, agl_std_package_roots
 from tests._package_helpers import package_info
 from tests.agl.module_graph import load_graph
+from tests.agl.qualifier_support import span_text
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -188,6 +189,7 @@ class TestGraphBuild:
         assert {array_id, dict_id, text_id, json_id, math_id}.issubset(
             graph.adjacency[STD_PRELUDE_ID]
         )
+        assert STD_PRELUDE_ID not in graph.adjacency[STD_PRELUDE_ID]
 
     def test_imported_module_appears_in_graph(self, tmp_path: Path) -> None:
         root = tmp_path / "r"
@@ -1149,12 +1151,19 @@ class TestErrorsCarrySpan:
     def test_module_not_found_has_span(self, tmp_path: Path) -> None:
         root = tmp_path / "r"
         root.mkdir()
-        try:
-            load_graph("import missing", entry_path=None, roots=_roots(root))
-        except ModuleNotFound as exc:
-            assert exc.span is not None
-        else:
-            pytest.fail("Expected ModuleNotFound")
+        source = "let x = 1\nimport missing"
+        with pytest.raises(ModuleNotFound) as raised:
+            load_graph(source, entry_path=None, roots=_roots(root))
+        assert span_text(source, raised.value.span) == "import missing"
+
+    def test_ambiguous_module_has_span(self, tmp_path: Path) -> None:
+        roots = tmp_path / "a", tmp_path / "b"
+        for root in roots:
+            _write_module(root, "clash")
+        source = "let x = 1\nimport clash"
+        with pytest.raises(AmbiguousModule) as raised:
+            load_graph(source, entry_path=None, roots=_roots(*roots))
+        assert span_text(source, raised.value.span) == "import clash"
 
     def test_malformed_imported_module_is_reported_against_that_module(
         self, tmp_path: Path
@@ -1188,13 +1197,11 @@ class TestErrorsCarrySpan:
         root = tmp_path / "r"
         root.mkdir()
         entry_file = root / "main.agl"
-        entry_file.write_text("import main")
-        try:
-            load_graph("import main", entry_path=entry_file, roots=_roots(root))
-        except ImportEntryError as exc:
-            assert exc.span is not None
-        else:
-            pytest.fail("Expected ImportEntryError")
+        source = "let x = 1\nimport main"
+        entry_file.write_text(source)
+        with pytest.raises(ImportEntryError) as raised:
+            load_graph(source, entry_path=entry_file, roots=_roots(root))
+        assert span_text(source, raised.value.span) == "import main"
 
     def test_importing_the_prelude_as_the_entry_reports_no_location(self, tmp_path: Path) -> None:
         """The implicit prelude import has no source text, so the error points nowhere."""
@@ -1354,6 +1361,7 @@ class TestBuildReplGraph:
         assert mid_b in graph.modules
         assert mid_a in new_modules
         assert mid_b in new_modules
+        assert set(graph.adjacency[ENTRY_ID]) == {mid_a, mid_b, STD_PRELUDE_ID}
 
     def test_import_entry_itself_raises(self, tmp_path: Path) -> None:
         """An import that resolves to the entry file path raises ImportEntryError."""

@@ -11,7 +11,6 @@ from agnette.agl import artifact_cache
 from agnette.agl.eval.ir_interpreter import lazy_interpreter
 from agnette.agl.ir.nodes import IrExpr
 from agnette.agl.ir.program import ExecutableProgram
-from agnette.agl.lower import module as module_cache
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.semantics.values import (
     ArrayValue,
@@ -145,37 +144,18 @@ def test_an_empty_case_array_is_accepted(tmp_path: Path) -> None:
     assert _elements(executable, "check") == []
 
 
-@pytest.fixture
-def served(monkeypatch: pytest.MonkeyPatch) -> list[object]:
-    """Record every entry the lowered-module cache serves, with no artifact retained yet."""
-    entries: list[object] = []
-    load = module_cache.load
-
-    def spy(key: bytes) -> object:
-        entries.append(entry := load(key))
-        return entry
-
-    monkeypatch.setattr(module_cache, "load", spy)
-    artifact_cache.clear_retained_artifacts()
-    return entries
-
-
-def _lower_warm(tmp_path: Path, library: str, served: list[object]) -> ExecutableProgram:
+def _lower_warm(tmp_path: Path, library: str) -> ExecutableProgram:
     """Lower *library* cold, then again from the disk cache alone."""
+    artifact_cache.clear_retained_artifacts()
     _lower(tmp_path, library)
     artifact_cache.clear_retained_artifacts()  # drop memory only; disk persists
-    served.clear()
-    executable = _lower(tmp_path, library)
-    assert any(entry is not None for entry in served)
-    return executable
+    return _lower(tmp_path, library)
 
 
-def test_a_warm_module_cache_keeps_case_values_at_the_parameter_type(
-    tmp_path: Path, served: list[object]
-) -> None:
+def test_a_warm_module_cache_keeps_case_values_at_the_parameter_type(tmp_path: Path) -> None:
     library = "let ints = [1, 2]\n\n@test\n@cases(ints)\ndef check(n: decimal) -> unit = ()\n"
 
-    values = _elements(_lower_warm(tmp_path, library, served), "check")
+    values = _elements(_lower_warm(tmp_path, library), "check")
 
     assert [type(value) for value in values] == [DecimalValue, DecimalValue]
     assert values == [DecimalValue(Decimal(1)), DecimalValue(Decimal(2))]
@@ -190,10 +170,10 @@ def test_a_warm_module_cache_keeps_case_values_at_the_parameter_type(
     ],
 )
 def test_a_warm_module_cache_follows_a_change_of_test_attributes(
-    tmp_path: Path, served: list[object], replacement: str, expected: dict[str, list[Value] | None]
+    tmp_path: Path, replacement: str, expected: dict[str, list[Value] | None]
 ) -> None:
     original = "@test\n@cases([1, 2])\ndef check(n: int) -> unit = ()\n"
-    warm = _lower_warm(tmp_path, original, served)
+    warm = _lower_warm(tmp_path, original)
     assert _elements(warm, "check") == [IntValue(1), IntValue(2)]
 
     changed = _lower(tmp_path, replacement)

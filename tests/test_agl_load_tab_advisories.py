@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import sys
-from collections.abc import Callable
 from pathlib import Path
-from types import FrameType
 
 import pytest
 
@@ -13,6 +10,7 @@ from agnette.agl.lexer import lex_source
 from agnette.agl.repl.entry import EntryResult
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.warning_policy import WarningPolicy
+from tests.agl.loop_steps import assert_linear
 
 _Advisory = tuple[int, int | None, int | None, int | None, str]
 
@@ -384,43 +382,13 @@ def test_the_first_entry_of_a_file_that_does_not_convert_withholds_the_later_adv
     assert _tab_diagnostics(results, denied=False) == []
 
 
-type _Tracer = Callable[[FrameType, str, object], _Tracer | None]
-_REPORTING_SOURCES = ("lexer/positions.py", "parser/parser.py", "repl/session.py")
-
-
-def _reporting_work(tmp_path: Path, unrun: int) -> int:
-    """The lines of position, parser and session code a halted transcript's load runs."""
-    entries = [('let z: int = "x"', "")] + [
-        (f"def f{i}() -> int =\n\t{i}", "") for i in range(unrun)
-    ]
-    path = tmp_path / f"t{unrun}.agl"
-    path.write_text(_transcript(*entries))
-    session = ReplSession()
-    session.open()
-    lines = 0
-
-    def count_lines(frame: FrameType, event: str, arg: object) -> _Tracer | None:
-        nonlocal lines
-        if event == "line":
-            lines += 1
-        return count_lines
-
-    def trace(frame: FrameType, event: str, arg: object) -> _Tracer | None:
-        return count_lines if frame.f_code.co_filename.endswith(_REPORTING_SOURCES) else None
-
-    previous = sys.gettrace()
-    sys.settrace(trace)
-    try:
-        results = session.load_file(path)
-    finally:
-        sys.settrace(previous)
-    assert len(_tab_diagnostics(results, denied=False)) == unrun
-    return lines
-
-
 def test_a_halted_transcript_reports_the_later_advisories_in_linear_work(tmp_path: Path) -> None:
-    small, medium, large = (_reporting_work(tmp_path, n) for n in (20, 40, 80))
+    def load(unrun: int) -> None:
+        path = tmp_path / f"t{unrun}.agl"
+        later = [(f"def f{i}() -> int =\n\t{i}", "") for i in range(unrun)]
+        path.write_text(_transcript(('let z: int = "x"', ""), *later))
+        session = ReplSession()
+        session.open()
+        assert len(_tab_diagnostics(session.load_file(path), denied=False)) == unrun
 
-    # Linear work doubles with the transcript, up to a constant; a quadratic share grows the excess.
-    assert medium - 2 * small < small // 50
-    assert large - 2 * medium < small // 50
+    assert_linear(load, 20)

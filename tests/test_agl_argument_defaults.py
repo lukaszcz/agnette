@@ -6,7 +6,12 @@ import pytest
 
 from agnette.agl.semantics.values import IntValue, TextValue
 from agnette.agl.typecheck.env import AglTypeError
-from tests.agl.ir_harness import evaluate_ir, evaluate_ir_with_externs, lower_inline_ir
+from tests.agl.ir_harness import (
+    evaluate_ir,
+    evaluate_ir_output,
+    evaluate_ir_with_externs,
+    lower_inline_ir,
+)
 
 
 @pytest.mark.parametrize(
@@ -160,6 +165,17 @@ def test_default_does_not_reevaluate_the_earlier_argument() -> None:
     assert result["a"] == IntValue(1)
     assert result["b"] == IntValue(2)
     assert result["calls"] == IntValue(2)
+
+
+def test_field_default_naming_a_module_constant_is_fresh_for_every_record() -> None:
+    source = (
+        "let base = [1, 2]\n"
+        "record Bag\n  items: array[int] = base\n"
+        "let first = Bag()\n"
+        "first.items.push(3)\n"
+        'print "%{first.items} %{Bag().items} %{base}"\n'
+    )
+    assert evaluate_ir_output(source) == "[1, 2, 3] [1, 2] [1, 2]\n"
 
 
 def test_parameter_default_is_typechecked_against_its_parameter() -> None:

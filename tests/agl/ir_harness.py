@@ -324,6 +324,12 @@ def evaluate_ir(source: str, *, default_stdlib: bool = True) -> dict[str, Value]
     return completed_bindings(run_inline_ir(source, default_stdlib=default_stdlib))
 
 
+def evaluate_ir_last(source: str) -> Value:
+    """Run a program whose last line is an expression and return that expression's value."""
+    declarations, _, expression = source.rpartition("\n")
+    return evaluate_ir(f"{declarations}\nlet result = {expression}\nresult")["result"]
+
+
 def evaluate_ir_output(source: str, *, default_stdlib: bool = True) -> str:
     """Run the program through the IR pipeline and return its captured stdout."""
     run = run_inline_ir(source, default_stdlib=default_stdlib)

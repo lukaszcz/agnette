@@ -834,8 +834,6 @@ class _Resolver(ModuleSources):
         # Bare ``is`` spellings remain candidate sets until typecheck knows the
         # nominal type of the left operand.
         self._is_test_constructor_candidates: dict[int, tuple[ConstructorRef, ...]] = {}
-        # Qualified pattern and ``is`` spellings whose qualifier names a local plain scope.
-        self._scope_qualified_spellings: set[int] = set()
         # The type parameters of the declarations enclosing the walk, and where each ``case`` is.
         self._type_params_in_scope: frozenset[str] = frozenset()
         self._site_regions: dict[int, SiteRegion] = {}
@@ -1036,7 +1034,6 @@ class _Resolver(ModuleSources):
             constructor_refs=dict(self._constructor_refs),
             pattern_constructor_candidates=dict(self._pattern_constructor_candidates),
             is_test_constructor_candidates=dict(self._is_test_constructor_candidates),
-            scope_qualified_spellings=frozenset(self._scope_qualified_spellings),
             pattern_slots=dict(self._pattern_slots),
             match_site_pattern_slots=dict(self._match_site_pattern_slots_by_node),
             method_declarations=dict(self._method_declarations),
@@ -3069,9 +3066,7 @@ class _Resolver(ModuleSources):
                 candidates = (
                     self._visible_bare_constructor_candidates(expr.variant, expr.span)
                     if expr.qualifier is None
-                    else self._qualified_constructor_candidates(
-                        expr.node_id, expr.qualifier, expr.variant
-                    )
+                    else self._qualified_constructor_candidates(expr.qualifier, expr.variant)
                 )
                 self._is_test_constructor_candidates[expr.node_id] = candidates
                 if len(candidates) == 1:
@@ -4010,7 +4005,7 @@ class _Resolver(ModuleSources):
     # ------------------------------------------------------------------
 
     def _qualified_constructor_candidates(
-        self, node_id: int, chain: QualifierChain, name: str
+        self, chain: QualifierChain, name: str
     ) -> tuple[ConstructorRef, ...]:
         """Select the constructors pattern or ``is`` spelling ``chain::name`` can match.
 
@@ -4025,8 +4020,6 @@ class _Resolver(ModuleSources):
         """
         found = self._select_qualified(chain, name, LookupKind.CONSTRUCTOR, chain.span)
         target = found.target if isinstance(found, Misfit) else found
-        if target.key is None or self._owner_less(target.key):
-            self._scope_qualified_spellings.add(node_id)
         if target.constructor is not None:
             return (
                 ()
@@ -4086,9 +4079,7 @@ class _Resolver(ModuleSources):
             # A qualified spelling never falls back to the bare one: every
             # failure yields an empty set so the checker can judge the
             # spelling against the type actually being matched.
-            candidates = self._qualified_constructor_candidates(
-                node.node_id, node.qualifier, node.name
-            )
+            candidates = self._qualified_constructor_candidates(node.qualifier, node.name)
             self._pattern_constructor_candidates[node.node_id] = candidates
             if len(candidates) == 1:
                 self._constructor_refs[node.node_id] = candidates[0]

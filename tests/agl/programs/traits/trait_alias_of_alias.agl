@@ -1,0 +1,19 @@
+# A name for a trait alias is that trait: in an instance, a constraint and a member path.
+trait Named[A]
+  def name(self: A) -> text
+
+type Label[A] = Named[A]
+type Tag[A] = Label[A]
+
+record Tool
+  title: text
+
+instance Tag[Tool]
+  def name(self) = self.title
+
+def describe[T]{Tag[T]}(items: array[T]) -> array[text] = items.map(Tag::name)
+
+program def main() -> unit =
+  let tools = [Tool("saw"), Tool("drill")]
+  print(describe(tools))
+  print(Named::name(tools[0]))

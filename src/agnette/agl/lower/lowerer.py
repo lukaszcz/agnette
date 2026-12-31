@@ -546,7 +546,6 @@ def builtin_nominals_from_declarations(type_table: TypeTable) -> BuiltinNominals
         return {
             (name, member.name): NominalId(member.decl_id)
             for name, typedef in definitions.items()
-            if typedef.kind == "enum"
             for member in typedef.members
         }
 
@@ -3049,8 +3048,8 @@ class _Lowerer:
         it_sym: SymbolId | None = None
         # (cursor, end, step) symbols of an integer-range ``for``.
         range_syms: tuple[SymbolId, SymbolId, SymbolId] | None = None
-        n_sym: SymbolId | None = None
-        count_sym: SymbolId | None = None
+        # (limit, count) symbols of an iteration bound.
+        bound_syms: tuple[SymbolId, SymbolId] | None = None
 
         if for_range_to_expr is not None:
             # ---- Integer-range for pre-loop ----
@@ -3160,6 +3159,7 @@ class _Lowerer:
                     value=IrConstInt(location=loc, value=0),
                 )
             )
+            bound_syms = n_sym, count_sym
 
         body_items: list[IrExpr] = []
 
@@ -3209,41 +3209,40 @@ class _Lowerer:
                     ),
                 )
             )
-        else:
+        elif it_sym is not None:
             # ---- Collection for body items 1 and 2 ----
             # Item 1: for exhaustion check — if not IrIterHasNext(__it) then break
-            if it_sym is not None:
-                body_items.append(
-                    IrIf(
-                        location=loc,
-                        branches=(
-                            IrIfBranch(
-                                cond=IrNot(
+            body_items.append(
+                IrIf(
+                    location=loc,
+                    branches=(
+                        IrIfBranch(
+                            cond=IrNot(
+                                location=loc,
+                                value=IrIterHasNext(
                                     location=loc,
-                                    value=IrIterHasNext(
-                                        location=loc,
-                                        iterator=IrLoad(location=loc, symbol=it_sym),
-                                    ),
+                                    iterator=IrLoad(location=loc, symbol=it_sym),
                                 ),
-                                body=IrBreak(location=loc),
                             ),
+                            body=IrBreak(location=loc),
                         ),
-                        has_else=False,
-                    )
+                    ),
+                    has_else=False,
                 )
+            )
 
             # Item 2: for variable bind — let for_var = IrIterNext(__it)
-            if it_sym is not None and for_var_sym is not None:
-                body_items.append(
-                    IrBind(
+            # A collection for always has a loop variable (guaranteed by the parser).
+            body_items.append(
+                IrBind(
+                    location=loc,
+                    symbol=cast(SymbolId, for_var_sym),
+                    value=IrIterNext(
                         location=loc,
-                        symbol=for_var_sym,
-                        value=IrIterNext(
-                            location=loc,
-                            iterator=IrLoad(location=loc, symbol=it_sym),
-                        ),
-                    )
+                        iterator=IrLoad(location=loc, symbol=it_sym),
+                    ),
                 )
+            )
 
         # Item 3: while guard — if not while_cond then break
         if while_cond_expr is not None:
@@ -3264,7 +3263,8 @@ class _Lowerer:
             )
 
         # Item 4: bound check — if __count >= __n => inner_if
-        if n_sym is not None and count_sym is not None:
+        if bound_syms is not None:
+            n_sym, count_sym = bound_syms
             until_source = (
                 self._source_slice(until_cond_expr.span) if until_cond_expr is not None else "false"
             )
@@ -3478,7 +3478,8 @@ class _Lowerer:
         if op is BinOp.EQ or op is BinOp.NEQ:
             return self._lower_equality(op, lhs, rhs, loc), BoolType()
         if op is BinOp.LT or op is BinOp.LE or op is BinOp.GT or op is BinOp.GE:
-            return self._lower_ordering(op, lhs, rhs, loc), BoolType()
+            # Both are text, or numbers ordered exactly as they are: nothing is coerced.
+            return IrCompare(location=loc, op=_CMP_OP_MAP[op], lhs=lhs.ir, rhs=rhs.ir), BoolType()
         assert_never(op)  # pragma: no cover
 
     def _coerce_operand(self, operand: _Operand, expected: Type, *, operation: str) -> IrExpr:
@@ -3494,7 +3495,7 @@ class _Lowerer:
     def _compared_operand(self, operand: _Operand, expected: Type) -> IrExpr:
         """Coerce a compared operand to *expected*, leaving an int compared with decimals as is.
 
-        Equality, ordering, and membership compare an int with a decimal
+        Equality and membership compare an int with a decimal
         exactly, so the int is never widened through the range-checked
         int-to-decimal coercion; no other coercion a comparison needs can fail.
         """
@@ -3542,21 +3543,6 @@ class _Lowerer:
         return IrCompare(
             location=loc,
             op=CmpOp.EQ if op is BinOp.EQ else CmpOp.NEQ,
-            lhs=self._compared_operand(lhs, common),
-            rhs=self._compared_operand(rhs, common),
-        )
-
-    def _lower_ordering(self, op: BinOp, lhs: _Operand, rhs: _Operand, loc: Location) -> IrCompare:
-        """Lower LT/LE/GT/GE over the operands' common type."""
-        if isinstance(lhs.type, TextType) and isinstance(rhs.type, TextType):
-            common: Type = TextType()
-        elif isinstance(lhs.type, DecimalType) or isinstance(rhs.type, DecimalType):
-            common = DecimalType()
-        else:
-            common = IntType()
-        return IrCompare(
-            location=loc,
-            op=_CMP_OP_MAP[op],
             lhs=self._compared_operand(lhs, common),
             rhs=self._compared_operand(rhs, common),
         )
@@ -4420,7 +4406,8 @@ class _Lowerer:
                 return self._lower_named_constructor_call(call_node, span)
             callee_ref = self._checked.binding_for(callee.node_id)
             if callee_ref is not None and callee_ref.kind is BinderKind.function_binding:
-                if callee_ref.is_builtin and callee_ref.is_method:
+                if callee_ref.is_builtin:
+                    # Every other call of a built-in has its own lowering above.
                     return self._lower_indirect_call(call_node, span)
                 return self._lower_direct_call(callee_ref, call_node, span)
 

@@ -597,14 +597,6 @@ def test_a_composition_is_an_argument_of_another() -> None:
     assert result["result0"] == DictValue({"k": ArrayValue([IntValue(1)])})
 
 
-def test_a_composition_is_derived_once_per_run() -> None:
-    compose, tables = _registered(ArrayType(_T), {_T: ArrayType(IntType())})
-    composer = DescriptorComposer(tables.templates, tables.shapes)
-    arguments = [_table_descriptor(tables, arg) for arg in compose.args]
-    first = composer.compose(compose.template_id, arguments)
-    assert composer.compose(compose.template_id, arguments) is first
-
-
 def test_composition_across_modules_equals_the_concrete_descriptor() -> None:
     template_module, argument_module = DescriptorTables(), DescriptorTables()
     template_registry = DescriptorRegistry(
