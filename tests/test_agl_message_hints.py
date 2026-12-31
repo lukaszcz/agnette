@@ -30,6 +30,7 @@ _IN_MAIN = "program def main() -> unit =\n  let x = 1\n  "
         ("let y = f(1) ? 1 : 2", "'if cond => a else => b'"),
         ("if x == 1 =>\n    print 1\n  elif x == 2 =>\n    print 2", "'| cond => ...'"),
         ("match x with\n  | 1 => print 1", "'case x of | pattern => a"),
+        ("match x with\n  print 1", "'case x of | pattern => a"),
         ("case x:\n    | 1 => print 1", "'case x of | pattern => a"),
         ("for y in [1]:\n    print y", "'for x in xs do ... done'"),
         ("while true {\n    print x\n  }", "'while cond do ... done'"),

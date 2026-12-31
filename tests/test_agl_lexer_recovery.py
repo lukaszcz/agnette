@@ -426,8 +426,22 @@ def test_surrogates_in_all_scanner_modes(source: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("source", "flagged"),
+    [('let s = "a\ud800b"', "a b"), ("ask $ a\ud800b", "a b"), ("let a\ud800b = 1", "\ud800")],
+    ids=("string", "verbatim", "code"),
+)
+def test_a_surrogate_flags_the_literal_text_holding_it(source: str, flagged: str) -> None:
+    tokens, errors = tokenize_recover(source)
+
+    assert [str(t) for t in tokens if t.type == ERROR] == [flagged]
+    assert [error.span.start_offset for error in errors] == [source.index("\ud800")]
+    assert_source_coverage(source, tokens)
+
+
+@pytest.mark.parametrize(
     "source",
     [
+        "a/",
         "x\n    y\n  z # comment\nnext",
         "x\n    y\n        z\n      bad # comment\n    sibling\nnext",
         "a/ b # comment\nnext",

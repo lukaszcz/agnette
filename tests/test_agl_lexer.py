@@ -3565,6 +3565,7 @@ class TestDivisionRequiresSurroundingSpace:
             "{key: 1}/ value",
             "break/ value",
             "continue/ value",
+            "a/1::x",
         ),
     )
     def test_slash_clinging_to_omitted_expression_end_kind_is_rejected(

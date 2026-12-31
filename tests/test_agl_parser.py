@@ -2907,6 +2907,23 @@ class TestCaseExpr:
 
 
 class TestDoExpr:
+    @pytest.mark.parametrize(
+        "header",
+        (
+            "do",
+            "do[3]",
+            "do[limits[0]]",
+            "do[(n)]",
+            "for x in xs do[n]",
+            "while c do",
+            "for x in xs do",
+        ),
+    )
+    def test_an_indented_loop_body_needs_no_done(self, header: str) -> None:
+        implicit = parse(f"{header}\n  f(x)\n  g(x)\nafter")
+        assert isinstance(first(implicit), Loop)
+        assert items(implicit) == items(parse(f"{header}\n  f(x)\n  g(x)\ndone\nafter"))
+
     def test_do_simple(self) -> None:
         e = first(parse("do x := 1 until x > 5"))
         assert isinstance(e, Loop)
@@ -5685,6 +5702,8 @@ class TestTraitDeclarations:
 
     def test_builtin_trait_is_flagged(self) -> None:
         assert self.trait("builtin trait Eq[A]").is_builtin
+        unknown = self.trait("builtin trait Kit[A]\n  def show(x: A) -> text")
+        assert (unknown.is_builtin, [m.name for m in unknown.members]) == (True, ["show"])
 
     def test_scoped_trait_carries_its_scope_path(self) -> None:
         trait = self.trait("trait Kit::Ordered[A]")
