@@ -495,8 +495,11 @@ class TestGivens:
         _declare(table, "Mid", ("Base",))
 
         givens = givens_of([_spec(table, "Mid", TypeVarType("K"))], table)
-        assert isinstance(
-            solve_goal(_by_name(table, "Base").handle((TypeVarType("K"),)), table, givens), Solved
+        base = _by_name(table, "Base")
+        assert isinstance(solve_goal(base.handle((TypeVarType("K"),)), table, givens), Solved)
+        assert (
+            _failure(solve_goal(base.handle((TypeVarType("T"),)), table, givens))
+            is GoalFailure.UNSATISFIED
         )
 
 
@@ -550,10 +553,11 @@ class TestGoalResolution:
     def test_a_given_solves_its_own_goal_and_its_supertraits(self, table: TypeTable) -> None:
         givens = givens_of([_spec(table, "Chain")], table)
 
-        for name in ("Chain", "Left", "Base"):
+        for steps, name in enumerate(("Chain", "Left", "Base")):
             result = solve_goal(_by_name(table, name).handle((T,)), table, givens)
             assert isinstance(result, Solved)
             assert result.given is not None
+            assert (result.given.entry, len(result.given.path)) == (0, steps)
 
     def test_a_goal_no_given_provides_is_unsatisfied(self, table: TypeTable) -> None:
         givens = givens_of([_spec(table, "Left")], table)

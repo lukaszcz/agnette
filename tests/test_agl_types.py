@@ -1433,20 +1433,6 @@ class TestNominalEquality:
         e2 = EnumType(name="Shape")
         assert e1 != e2
 
-    def test_record_hashable(self) -> None:
-        from agnette.agl.semantics.types import RecordType
-
-        r = RecordType(name="Point")
-        h = hash(r)
-        assert isinstance(h, int)
-
-    def test_enum_hashable(self) -> None:
-        from agnette.agl.semantics.types import EnumType
-
-        e = EnumType(name="Color")
-        h = hash(e)
-        assert isinstance(h, int)
-
     def test_equal_records_hash_equal(self) -> None:
         from agnette.agl.semantics.types import RecordType
 
