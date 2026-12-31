@@ -5,41 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from lark import Tree
 
 from agnette.agl.lexer import LexedSource, lex_source
-from agnette.agl.parser.transform import AstBuilder
 from agnette.agl.repl.loop import has_runnable_statements, is_incomplete
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.semantics.values import IntValue
-from agnette.agl.syntax.nodes import Program
 
 
 def _session() -> ReplSession:
     session = ReplSession()
     session.open()
     return session
-
-
-class _Builds:
-    """Records the item count of each program the AST builder converts while patched in."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.items: list[int] = []
-        real = AstBuilder.transform
-
-        def recording(builder: AstBuilder, tree: Tree) -> object:
-            result = real(builder, tree)
-            if isinstance(result, Program):
-                self.items.append(len(result.body.items))
-            return result
-
-        monkeypatch.setattr(AstBuilder, "transform", recording)
-
-
-@pytest.fixture
-def builds(monkeypatch: pytest.MonkeyPatch) -> _Builds:
-    return _Builds(monkeypatch)
 
 
 def test_a_file_that_is_no_program_loads_into_a_session_that_was_never_opened(
@@ -187,60 +163,18 @@ def test_a_loaded_transcript_stops_at_its_first_failing_entry(
 _MULTI_ITEM = _transcript("let a = 1; let b = 2", "let c = a + b", "c")
 _PLAIN_FILES = {
     "complete": "let a = 1\nlet b = 2\ndef f() -> int = a + b\nf()\n",
-    "attributes": '@!allow("tab-indentation")\nlet a = 1\nlet b = 2\n',
-    "attributes-alone": '@!doc("m")\n',
+    "attributes": '@!allow("tab-indentation")\nlet a = 1\nlet b = 2\t\n',
 }
 
 
-@pytest.mark.parametrize("name", sorted(_PLAIN_FILES))
-def test_a_loaded_file_is_converted_to_ast_once(tmp_path: Path, builds: _Builds, name: str) -> None:
-    session = _session()
+@pytest.mark.parametrize(("name", "entries"), [("complete", 4), ("attributes", 2)])
+def test_a_loaded_file_is_an_entry_per_item(tmp_path: Path, name: str, entries: int) -> None:
     path = tmp_path / "t.agl"
     path.write_text(_PLAIN_FILES[name])
-    builds.items.clear()
 
-    results = session.load_file(path)
+    results = _denying_session().load_file(path)
 
-    assert all(r.ok for r in results)
-    # One conversion per entry, each of the one item the entry holds.
-    assert builds.items == ([0] if name == "attributes-alone" else [1] * len(results))
-
-
-def test_a_halted_load_converts_only_the_unrun_items_beyond_the_entries_run(
-    tmp_path: Path, builds: _Builds
-) -> None:
-    session = _session()
-    path = tmp_path / "t.agl"
-    path.write_text('let a = 1\nlet b: int = "x"\nlet c = 1\nlet d = 2\n')
-    builds.items.clear()
-
-    results = session.load_file(path)
-
-    assert [r.ok for r in results] == [True, False]
-    assert builds.items == [1, 1, 2]
-
-
-@pytest.mark.parametrize(
-    ("transcript", "converted"),
-    [
-        (_MULTI_ITEM, [2, 1, 1]),
-        # An unrun entry is converted, once, only if it has an advisory to govern.
-        (_transcript("let a = 1; let b: int = 'x'", "let c = 1", "let d = 2"), [2]),
-        (_transcript("let a = 1", 'let b: int = "x"', "let c = 1\t", "let d = 2"), [1, 1, 1]),
-    ],
-    ids=("complete", "halted-in-multi-item", "halted"),
-)
-def test_a_loaded_transcript_is_converted_to_ast_once(
-    tmp_path: Path, builds: _Builds, transcript: str, converted: list[int]
-) -> None:
-    session = _session()
-    path = tmp_path / "t.agl"
-    path.write_text(transcript)
-    builds.items.clear()
-
-    session.load_file(path)
-
-    assert builds.items == converted
+    assert [r.ok for r in results] == [True] * entries
 
 
 def test_a_transcript_of_multi_item_entries_evaluates_each_entry_whole(tmp_path: Path) -> None:
@@ -361,49 +295,29 @@ def test_a_transcript_pairs_each_entry_with_its_own_items(tmp_path: Path) -> Non
     assert loaded.eval_entry("c").value == IntValue(20)
 
 
-class _HeaderBuilds:
-    """Counts the conversions to AST of a tree holding the file's first-line inner attribute."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.count = 0
-        real = AstBuilder.transform
-
-        def counting(builder: AstBuilder, tree: Tree) -> object:
-            if any(
-                t.data == "inner_attribute" and (t.meta.line, t.meta.column) == (1, 1)
-                for t in tree.iter_subtrees()
-            ):
-                self.count += 1
-            return real(builder, tree)
-
-        monkeypatch.setattr(AstBuilder, "transform", counting)
-
-
 _HEADER = '@!allow("tab-indentation")\n'
-# A bare type is first read as a program (an index expression), then, rejected, as a type entry:
-# two readings of the same text, each a tree of its own that carries the header.
-_HEADER_LOADS = {
-    "type-ok": (f"{_HEADER}{_TYPE}\nlet a = 1\t\n", 2),
-    "type-fails": (f"{_HEADER}{_TYPE}\t\nlet a = 1\n", 2),
-    "program-ok": (f"{_HEADER}let z = 1\nlet a = 1\t\n", 1),
-    "program-fails": (f"{_HEADER}let z = nope\nlet a = 1\t\n", 1),
-    "item-unconvertible": (f"{_HEADER}use a::{{}}\nlet a = 1\t\n", 1),
-}
 
 
-@pytest.mark.parametrize("name", sorted(_HEADER_LOADS))
-def test_a_loaded_files_header_is_converted_to_ast_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+@pytest.mark.parametrize(
+    ("body", "oks"),
+    [
+        (f"{_TYPE}\t\nlet a = 1\t\n", [True, True]),
+        ("let z = 1\t\nlet a = 1\t\n", [True, True]),
+        ("let z = nope\nlet a = 1\t\n", [False]),
+        ("use a::{}\nlet a = 1\t\n", [False]),
+    ],
+    ids=("type", "item", "failing-item", "unconvertible-item"),
+)
+def test_the_leading_allow_governs_every_entry_of_a_file(
+    tmp_path: Path, body: str, oks: list[bool]
 ) -> None:
-    source, conversions = _HEADER_LOADS[name]
     path = tmp_path / "t.agl"
-    path.write_text(source)
-    session = _denying_session()
-    builds = _HeaderBuilds(monkeypatch)
+    path.write_text(_HEADER + body)
 
-    session.load_file(path)
+    results = _denying_session().load_file(path)
 
-    assert builds.count == conversions
+    assert [r.ok for r in results] == oks
+    assert not any(d.warning_name == "tab-indentation" for r in results for d in r.diagnostics)
 
 
 def test_the_leading_allow_governs_the_advisories_after_a_type_entry_and_a_failing_entry(

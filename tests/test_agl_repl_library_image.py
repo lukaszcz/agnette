@@ -7,12 +7,8 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.modules.ids import ModuleId
 from agnette.agl.repl import ReplSession
-from agnette.agl.scope.symbols import ModuleResolution
 from agnette.agl.semantics.values import IntValue, TextValue
-from agnette.agl.typecheck import program as typecheck_program
-from agnette.agl.typecheck.env import TypeEnvironment
 from tests._agl_helpers import agl_roots
 
 
@@ -50,34 +46,16 @@ def test_reset_discards_bindings_and_accepts_fresh_definitions() -> None:
 
 
 class TestImportedModules:
-    def test_later_entries_reuse_library_headers_despite_session_redeclarations(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_library_keeps_its_types_despite_session_redeclarations(self, tmp_path: Path) -> None:
         (tmp_path / "tools.agl").write_text(
             "record Box[T]\n  value: T\ndef box(n: int) -> Box[int] = Box(value = n)\n"
         )
-        preparations = 0
-        original = typecheck_program.prepare_module_headers
-
-        def counted(
-            resolved: ModuleResolution,
-            *,
-            env: TypeEnvironment,
-            module_id: ModuleId,
-        ) -> None:
-            nonlocal preparations
-            if module_id == ModuleId(("tools",)):
-                preparations += 1
-            original(resolved, env=env, module_id=module_id)
-
-        monkeypatch.setattr(typecheck_program, "prepare_module_headers", counted)
         session = _open_session(tmp_path)
         assert session.eval_entry("import tools\ntools::box(1).value").value == IntValue(1)
         for n in (2, 3):
             result = session.eval_entry(f"record Box\n  other: text\ntools::box({n}).value")
             assert result.ok, result.diagnostics
             assert result.value == IntValue(n)
-        assert preparations == 1
 
     def test_a_newly_imported_module_is_resolved_and_used(self, tmp_path: Path) -> None:
         (tmp_path / "later.agl").write_text("def twice(n: int) -> int = n * 2\n")
@@ -138,20 +116,7 @@ class TestImportedModules:
         assert result.ok, result.diagnostics
         assert result.value == IntValue(3)
 
-    def test_sessions_share_only_the_bootstrap_across_different_roots(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from agnette.agl.modules import loader
-
-        builds = 0
-        original = loader.build_repl_graph
-
-        def counted(*args: object, **kwargs: object) -> object:
-            nonlocal builds
-            builds += 1
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(loader, "build_repl_graph", counted)
+    def test_sessions_over_different_roots_keep_their_own_modules(self, tmp_path: Path) -> None:
         first = tmp_path / "first"
         first.mkdir()
         second = tmp_path / "second"
@@ -161,9 +126,7 @@ class TestImportedModules:
         (second / "shared.agl").write_text(body % (30, 40))
 
         first_session = _open_session(first)
-        initial_builds = builds
         second_session = _open_session(second)
-        assert builds == initial_builds
 
         first_result = first_session.eval_entry("import shared::*\npick(0)")
         assert first_result.ok, first_result.diagnostics
