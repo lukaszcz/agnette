@@ -43,7 +43,7 @@ from agnette.agl.semantics.types import (
     UnitType,
     contains_inference_var,
 )
-from agnette.agl.semantics.values import BoolValue, IntValue, TextValue
+from agnette.agl.semantics.values import BoolValue, IntValue, RecordValue, TextValue
 from agnette.agl.syntax.nodes import VarDecl, static_function_items
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.typecheck.env import AglTypeError, TypeEnvironment
@@ -435,6 +435,67 @@ def test_nested_value_construction_below_a_root_local_owner_resolves_over_a_def_
         "let value = r::q.y"
     )
     assert evaluate_ir_graph(source, {}, tmp_path)["value"] == IntValue(7)
+
+
+def test_a_type_may_name_an_inline_member_of_a_later_generic_enum(tmp_path: Path) -> None:
+    source = (
+        "record Holder\n"
+        "  held: Slot[int]::Full\n\n"
+        "enum Slot[T] | Full(item: T) | Empty\n\n"
+        "let item = Holder(Full(7)).held.item"
+    )
+    assert evaluate_ir_graph(source, {}, tmp_path)["item"] == IntValue(7)
+
+
+def test_a_type_applied_reference_to_a_constructor_with_only_defaults_is_its_value(
+    tmp_path: Path,
+) -> None:
+    source = (
+        "record Page[T]\n"
+        "  items: array[T] = []\n"
+        "  size: int = 3\n\n"
+        "enum Reply[T] | Listed(items: array[T] = [], size: int = 4) | Refused\n\n"
+        "let page = Page::[text].size\n"
+        "let listed = Listed::[text].size\n"
+        "let owned: Reply[int] = Reply::Listed::[int]"
+    )
+    bindings = evaluate_ir_graph(source, {}, tmp_path)
+    assert (bindings["page"], bindings["listed"]) == (IntValue(3), IntValue(4))
+    owned = bindings["owned"]
+    assert isinstance(owned, RecordValue) and owned.fields["size"] == IntValue(4)
+
+
+@pytest.mark.parametrize(
+    ("elements", "shared"),
+    [
+        ('Left(1), Right("a")', "Pair[int, text]"),
+        ("Right(1), Left(2)", "Both[int]"),
+        ("Left(1), Alone", None),
+    ],
+)
+def test_elements_of_different_members_are_told_the_enum_holding_them_all(
+    tmp_path: Path, elements: str, shared: str | None
+) -> None:
+    source = (
+        "record Left[T]\n"
+        "  item: T\n"
+        "record Right[T]\n"
+        "  item: T\n"
+        "record Alone\n"
+        "enum Any[T] = ::Left[T] | Other\n"
+        "enum Both[T] = ::Left[T] | ::Right[T]\n"
+        "enum Pair[A, B] = ::Left[A] | ::Right[B]\n"
+        f"let mixed = [{elements}]"
+    )
+    with pytest.raises(AglTypeError) as raised:
+        check_agl_program(tmp_path, {"entry": source})
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 9)
+    suggested = [enum for enum in ("Any", "Both", "Pair") if f"'{enum}[" in str(raised.value)]
+    assert suggested == ([] if shared is None else [shared.partition("[")[0]])
+    if shared is not None:
+        assert f"'{shared}'" in str(raised.value)
+        accepted = source.replace("mixed", f"mixed: array[{shared}]")
+        check_agl_program(tmp_path, {"entry": accepted})
 
 
 def test_nested_structural_alias_below_a_root_local_owner_is_not_a_constructor(

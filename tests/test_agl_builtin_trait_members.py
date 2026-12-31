@@ -388,6 +388,17 @@ def test_without_the_standard_library_the_trait_has_no_members_to_call() -> None
         _check("let s = show(1)\n()\n")
 
 
+def test_a_nested_string_is_read_as_a_value_of_a_type_with_an_instance_of_show(run: _Run) -> None:
+    source = _BOX + (
+        "record Plain\n"
+        "  x: int\n"
+        "\n"
+        'print(parse::[array[Box]]("[\\"Box(7)\\"]")[0].x)\n'
+        'print(try-parse::[array[Plain]]("[\\"Plain(7)\\"]") is Err)\n'
+    )
+    assert run(source) == "7\ntrue\n"
+
+
 _COLORS = """\
 enum Color | Red | @name("lime") Green | Blue(shade: int) | Black(shade: int = 0)
 
