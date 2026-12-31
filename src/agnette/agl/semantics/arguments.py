@@ -104,7 +104,8 @@ class ArgumentBindingError(Exception):
     error is sourced from a named argument (``POSITIONAL_ONLY_BY_NAME`` and
     the named-argument cases of ``UNKNOWN_NAME``/``DUPLICATE``). Both are
     ``None`` for ``MISSING_REQUIRED``, which has no offending argument item
-    and locates on the call instead.
+    and locates on the call instead; ``missing`` then names every unsupplied
+    required parameter, the first of which is ``name``.
     """
 
     def __init__(
@@ -114,12 +115,14 @@ class ArgumentBindingError(Exception):
         name: str | None = None,
         positional_index: int | None = None,
         named_index: int | None = None,
+        missing: tuple[str, ...] = (),
     ) -> None:
         super().__init__(kind.value)
         self.kind = kind
         self.name = name
         self.positional_index = positional_index
         self.named_index = named_index
+        self.missing = missing
 
 
 # ---------------------------------------------------------------------------
@@ -244,10 +247,14 @@ def bind_arguments(
         filled[target_idx] = True
 
     # --- Step 3: Check defaults / missing ---
-    for i, p in enumerate(params):
-        if not filled[i] and not p.has_default:
-            raise ArgumentBindingError(ArgumentBindingErrorKind.MISSING_REQUIRED, name=p.name)
-        # else: bound[i] stays None → caller uses default.
+    # A defaulted parameter left unfilled stays None in `bound` → caller uses default.
+    missing = tuple(
+        p.name for p, supplied in zip(params, filled) if not supplied and not p.has_default
+    )
+    if missing:
+        raise ArgumentBindingError(
+            ArgumentBindingErrorKind.MISSING_REQUIRED, name=missing[0], missing=missing
+        )
 
     return tuple(bound)
 

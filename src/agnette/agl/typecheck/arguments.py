@@ -34,10 +34,11 @@ See ``agnette.agl.semantics.arguments`` for the zone-binding algorithm itself.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Generic, TypeVar, assert_never, cast
 
+from agnette.agl.diagnostics import name_hint
 from agnette.agl.semantics import arguments as pure
 from agnette.agl.syntax.nodes import (
     CallArg,
@@ -50,6 +51,7 @@ from agnette.agl.syntax.nodes import (
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.typecheck.env import AglTypeError, ParamSpec
 from agnette.agl.zones import ParamZone
+from agnette.util.text import counted
 
 T = TypeVar("T")
 
@@ -166,14 +168,19 @@ def too_many_positional(
     )
 
 
-def unknown_argument(name: str, context_desc: str, span: SourceSpan) -> AglTypeError:
-    """The rejection of an argument *name* that no parameter declares."""
-    return AglTypeError(f"Unknown argument '{name}' in {context_desc}.", span=span)
+def unknown_argument(
+    name: str, context_desc: str, span: SourceSpan, *, accepted: Iterable[str]
+) -> AglTypeError:
+    """The rejection of an argument *name* outside the *accepted* ones."""
+    hint = name_hint(name, accepted, "accepted names")
+    return AglTypeError(f"Unknown argument '{name}' in {context_desc}.{hint}", span=span)
 
 
-def missing_argument(name: str, context_desc: str, span: SourceSpan) -> AglTypeError:
-    """The rejection of a call that leaves the required parameter *name* unsupplied."""
-    return AglTypeError(f"Missing required argument '{name}' in {context_desc}.", span=span)
+def missing_arguments(names: Sequence[str], context_desc: str, span: SourceSpan) -> AglTypeError:
+    """The rejection of a call that leaves the required parameters *names* unsupplied."""
+    noun = "argument" if len(names) == 1 else "arguments"
+    listed = ", ".join(f"'{name}'" for name in names)
+    return AglTypeError(f"Missing required {noun} {listed} in {context_desc}.", span=span)
 
 
 def _to_agl_type_error(
@@ -201,10 +208,17 @@ def _to_agl_type_error(
                 context_desc, span, expected=len(params), got=len(positional)
             )
         case pure.ArgumentBindingErrorKind.POSITIONAL_IN_NAMED_ONLY:
+            capacity = sum(param.kind is not ParamZone.NAMED_ONLY for param in params)
+            limit = (
+                f"at most {counted(capacity, 'positional argument')}"
+                if capacity
+                else "no positional arguments"
+            )
+            named_only = [p.name for p in params if p.kind is ParamZone.NAMED_ONLY]
             return AglTypeError(
-                f"Positional argument in a named-only position in {context_desc}. "
-                "Only a bare parameter name (shorthand 'name' for 'name = name') "
-                "is allowed here.",
+                f"Argument {cast(int, err.positional_index) + 1} in {context_desc} must be passed "
+                f"by name, as in '{named_only[0]} = ...': it takes {limit}. "
+                f"Named-only: {', '.join(f"'{name}'" for name in named_only)}.",
                 span=span,
             )
         case pure.ArgumentBindingErrorKind.POSITIONAL_ONLY_BY_NAME:
@@ -214,11 +228,22 @@ def _to_agl_type_error(
                 span=span,
             )
         case pure.ArgumentBindingErrorKind.UNKNOWN_NAME:
-            return unknown_argument(cast(str, err.name), context_desc, span)
+            # A bare name past the positional parameters can only be a named-only shorthand.
+            return unknown_argument(
+                cast(str, err.name),
+                context_desc,
+                span,
+                accepted=[
+                    param.name
+                    for param in params
+                    if param.kind is not ParamZone.POSITIONAL_ONLY
+                    and (err.positional_index is None or param.kind is ParamZone.NAMED_ONLY)
+                ],
+            )
         case pure.ArgumentBindingErrorKind.DUPLICATE:
             return AglTypeError(f"Duplicate argument '{err.name}' in {context_desc}.", span=span)
         case pure.ArgumentBindingErrorKind.MISSING_REQUIRED:
-            return missing_argument(cast(str, err.name), context_desc, span)
+            return missing_arguments(err.missing, context_desc, span)
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
 

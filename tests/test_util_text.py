@@ -14,6 +14,7 @@ from agnette.util.text import (
     first_paragraph,
     format_description_column,
     keep_indented_paragraphs,
+    name_clause,
     normalize_newlines,
     one_of,
     quoted_excerpt,
@@ -32,6 +33,30 @@ def test_one_of_spells_alternatives(alternatives: list[str], spelled: str) -> No
 @pytest.mark.parametrize(("count", "spelled"), [(0, "0 items"), (1, "1 item"), (2, "2 items")])
 def test_counted_agrees_the_noun_with_its_count(count: int, spelled: str) -> None:
     assert counted(count, "item") == spelled
+
+
+@pytest.mark.parametrize("name", ["retry_limit", "RETRY-LIMIT", "retry-limits"])
+def test_a_mistyped_name_is_answered_with_the_one_meant(name: str) -> None:
+    clause = name_clause(name, ["timeout", "retry-limit", "cwd"], "known options")
+    assert "'retry-limit'" in clause
+    assert "timeout" not in clause
+
+
+@pytest.mark.parametrize("name", ["zzz", "x" * 1000])
+def test_a_name_like_no_known_one_is_answered_with_all_of_them(name: str) -> None:
+    clause = name_clause(name, ["timeout", "cwd", "timeout"], "known options")
+    assert clause == "known options: 'timeout', 'cwd'"
+
+
+def test_a_long_list_of_known_names_is_cut_and_counts_the_rest() -> None:
+    clause = name_clause("zzz", [f"option{index}" for index in range(15)], "known options")
+    assert "'option11'" in clause
+    assert "option12" not in clause
+    assert clause.endswith("and 3 more")
+
+
+def test_an_unknown_name_with_nothing_known_gets_no_clause() -> None:
+    assert name_clause("zzz", [], "known options") == ""
 
 
 def test_a_short_payload_is_quoted_whole() -> None:

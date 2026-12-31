@@ -273,6 +273,13 @@ def test_missing_required_standard() -> None:
     assert err.named_index is None
 
 
+def test_every_missing_required_parameter_is_named() -> None:
+    params = [BindParam(name, STANDARD, False) for name in ("x", "y", "z")]
+    with pytest.raises(ArgumentBindingError) as exc_info:
+        _bind(params, [], [("y", 1)])
+    assert exc_info.value.missing == ("x", "z")
+
+
 def test_missing_required_named_only() -> None:
     params = [BindParam("z", NAMED_ONLY, False)]
     with pytest.raises(ArgumentBindingError) as exc_info:

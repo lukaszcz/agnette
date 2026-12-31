@@ -33,6 +33,8 @@ Engine settings are root `builtin var` bindings of `std/config`, catalogued in `
 
 All passes report through `agl/diagnostics.py`. Only anticipated failures (source, resource, and host-configuration errors) become diagnostics; unexpected exceptions propagate. Stack exhaustion on over-deep source counts as anticipated (`agl/recursion.py`).
 
+A message states what is wrong, what was expected, and how to repair it, in terms the reader can act on. The shared phrasing helpers are in `agl/diagnostics.py` and `util/text.py`; an unknown name is answered with the names that are valid there.
+
 ## Warning Policy
 
 Static passes and caches keep every warning raw. Each invocation resolves one `WarningPolicy` ([config.md](../config.md)) and gives it to every driver it creates, so discovery, run, check, and REPL filter alike. The policy applies after type checking, and a denied warning fails the invocation before match compilation. Warnings of *installed* packages never reach the user, so a `deny` level cannot block an installed command; origin is decided where packages are selected, never read from cached artifacts.

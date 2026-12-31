@@ -24,6 +24,7 @@ __all__ = [
     "format_description_column",
     "keep_indented_paragraphs",
     "matching_candidates",
+    "name_clause",
     "normalize_newlines",
     "one_of",
     "quoted",
@@ -188,3 +189,40 @@ def matching_candidates(candidates: Iterable[str], prefix: str) -> tuple[str, ..
         for candidate in candidates
         if candidate.startswith(prefix) and "\n" not in candidate and "\r" not in candidate
     )
+
+
+#: Names a message lists before it counts the rest, and the longest name it looks for a match to.
+_LISTED_NAMES = 12
+_MATCHED_NAME_LENGTH = 64
+
+
+def _spelling_key(name: str) -> str:
+    """Fold the case and word separator, which a mistyped *name* often has wrong."""
+    return name.casefold().replace("_", "-")
+
+
+def name_clause(name: str, known: Iterable[str], label: str) -> str:
+    """Return the clause telling what to write instead of the unknown *name*; empty if none.
+
+    Suggests the *known* names spelled like *name*, or else lists them all after *label*
+    (``known fields``), counting those past a dozen.
+    """
+    names = tuple(dict.fromkeys(known, ""))
+    if len(name) <= _MATCHED_NAME_LENGTH:
+        from difflib import get_close_matches
+
+        spelled: dict[str, list[str]] = {}
+        for candidate in names:
+            spelled.setdefault(_spelling_key(candidate), []).append(candidate)
+        close = [
+            candidate
+            for key in get_close_matches(_spelling_key(name), list(spelled), cutoff=0.7)
+            for candidate in spelled[key]
+        ]
+        if close:
+            return f"did you mean {one_of([quoted(candidate) for candidate in close])}?"
+    if not names:
+        return ""
+    rest = len(names) - _LISTED_NAMES
+    more = f" and {rest} more" if rest > 0 else ""
+    return f"{label}: {', '.join(map(quoted, names[:_LISTED_NAMES]))}{more}"
