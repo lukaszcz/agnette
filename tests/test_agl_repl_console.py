@@ -26,10 +26,12 @@ from unittest.mock import patch
 import pytest
 from prompt_toolkit.application.current import create_app_session, get_app_session
 from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.input import PipeInput, create_pipe_input
-from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.output import DummyOutput, Output
+from prompt_toolkit.output.vt100 import Vt100_Output
 
 from agnette.agl.repl import ReplSession as _ReplSession
 from agnette.agl.repl.console import (
@@ -38,6 +40,7 @@ from agnette.agl.repl.console import (
     build_prompt_session,
     run_console,
 )
+from agnette.agl.repl.loop import CONTINUATION, PROMPT
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
 from tests._process_helpers import FakeShell
 from tests._timeouts import fail_if_slow
@@ -114,8 +117,9 @@ def drive(
     *,
     session: ReplSession | None = None,
     echo: bool = True,
+    screen: Output | None = None,
 ) -> str:
-    """Feed *keystrokes* to a headless REPL and return everything it printed."""
+    """Feed *keystrokes* to a REPL prompting on *screen* and return everything it printed."""
     repl_session = session if session is not None else ReplSession()
     # Session bootstrapping compiles the standard library, which is setup work
     # rather than a response to the scripted terminal input. Keep the hang
@@ -129,7 +133,7 @@ def drive(
                 echo=echo,
                 history_path=None,  # InMemoryHistory — never touch real $HOME
                 input=pipe,
-                output=DummyOutput(),
+                output=screen or DummyOutput(),
             )
     return out.getvalue()
 
@@ -175,6 +179,17 @@ class TestLoop:
         # Ctrl-D with no entry exits cleanly (only the banner is printed).
         output = drive("\x04")
         assert output.strip().startswith("AgL REPL")
+
+    def test_prompts_for_an_entry_and_for_its_continuation(self) -> None:
+        screen = io.StringIO()
+        drive(
+            "case 1 of\r| _ => 7\r\x04",
+            screen=Vt100_Output(screen, lambda: Size(rows=24, columns=80)),
+        )
+
+        shown = screen.getvalue()
+        assert PROMPT in shown
+        assert CONTINUATION in shown
 
     @pytest.mark.parametrize("command", [":quit", ":exit"])
     def test_quit_meta_exits(self, command: str) -> None:

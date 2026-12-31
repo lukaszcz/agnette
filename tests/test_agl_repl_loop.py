@@ -22,7 +22,7 @@ from agnette.agl.repl.loop import (
     is_incomplete,
     run_repl_loop,
 )
-from tests._repl_helpers import scripted_reader
+from tests._repl_helpers import loop_output, scripted_reader
 
 
 @pytest.mark.parametrize("anchored", ["::x", "  ::x"])
@@ -53,6 +53,14 @@ def test_theme_switch_with_no_on_setting_change_hook_is_tolerated() -> None:
     run_repl_loop(session, reader=reader, writer=written.append)
 
     assert any("Theme" in line for line in written)
+
+
+@pytest.mark.parametrize("line", [":info", ":info one two", ":type", ":load", ":save", ":set"])
+def test_a_meta_command_given_wrong_arguments_answers_and_the_loop_continues(line: str) -> None:
+    output = loop_output(ReplSession(), "let kept = 20", line, "kept + 3")
+
+    assert len(output) == 3 and output[1]
+    assert output[-1] == "23"
 
 
 def test_a_setting_that_cannot_be_saved_is_reported_and_the_loop_continues() -> None:

@@ -7905,6 +7905,19 @@ class TestTraceLogging:
         assert [record["ok"] for record in records if record["kind"] == "run_end"] == [True] * 2
         assert not any("run_id" in record for record in records)
 
+    def test_an_entry_refused_by_the_host_ends_its_run_as_failed(self, tmp_path: Path) -> None:
+        trace = tmp_path / "repl.log"
+        s = open_session(
+            trace_path=trace,
+            engine_base={"agent": agent_value("AgentCommand", command="agent -p 'open")},
+        )
+        assert not s.eval_entry("1 + 1").ok
+
+        assert [(r["kind"], r.get("ok")) for r in trace_records(trace)] == [
+            ("run_start", None),
+            ("run_end", False),
+        ]
+
     def test_cancelled_entry_records_run_end(self, tmp_path: Path) -> None:
         trace = tmp_path / "repl.log"
         s = open_session(agent_dispatcher=_InterruptAgent(), trace_path=trace)
