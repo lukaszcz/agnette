@@ -4735,6 +4735,10 @@ class TestFuncDef:
             "limit",
         )
 
+    def test_a_result_that_would_contain_itself_cites_the_value_nesting_it(self) -> None:
+        definition = "def nest(n: int) = [nest(n - 1)]"
+        reject_at(f"{definition}\nnest(1)", definition, notes=["[nest(n - 1)]"])
+
     def test_mutually_recursive_methods_without_return_types_are_inferred(self) -> None:
         assert_type(
             "record Counter\n  n: int\n"
@@ -12192,6 +12196,23 @@ class TestGenericConstructorErrors:
 
     def test_positional_arg_to_named_only_constructor_rejected(self) -> None:
         reject_at("@arg-named\nrecord Box[T]\n  value: T\nBox(42)", "42")
+
+    @pytest.mark.parametrize("result", ["Box", "array", "Choice", "Holder"])
+    @pytest.mark.parametrize("context", ["Box", "array", "Choice", "Holder"])
+    def test_a_generic_result_must_have_the_shape_its_context_expects(
+        self, result: str, context: str
+    ) -> None:
+        source = (
+            "record Box[T]\n  value: T\n"
+            "enum Choice[T]\n  | Taken(value: T)\n  | Open\n"
+            "trait Holder[T]\n  def held() -> T\n"
+            f'def make[T]() -> {result}[T] = raise Abort(message = "none")\n'
+            f"let made: {context}[int] = make()\nmade"
+        )
+        if result == context:
+            assert_type(source, f"{context}[int]")
+        else:
+            reject_at(source, "make()")
 
     @pytest.mark.parametrize(
         ("slot", "fitting"),

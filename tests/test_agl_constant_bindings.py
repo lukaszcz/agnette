@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from agnette.agl.typecheck.env import AglTypeError
-from tests.agl.module_graph import resolve_and_check_entry
+from tests.agl.module_graph import resolve_and_check_entry, resolve_and_check_inline_entry
 from tests.agl.qualifier_support import span_text
 
 _DEPTH = 64
@@ -56,3 +56,23 @@ def test_a_dict_key_is_compared_by_the_text_its_chain_folds_to(
     with pytest.raises(AglTypeError) as caught:
         resolve_and_check_entry(source)
     assert span_text(source, caught.value.span) == f"{key}: 2"
+
+
+_TAG = "record Tag\n  name: text\n"
+_OWN_TEXT = "instance Show[Tag]\n  def show(self) = self.name\n"
+_DEFAULT = 'let label = "%{Tag("a")}"\nrecord Note\n  title: text = label\n'
+
+
+@pytest.mark.parametrize("parts", [(_OWN_TEXT, _DEFAULT), (_DEFAULT, _OWN_TEXT)])
+def test_a_default_is_no_constant_if_a_binding_it_reads_renders_by_an_instance(
+    parts: tuple[str, str],
+) -> None:
+    source = _TAG + "".join(parts)
+
+    with pytest.raises(AglTypeError) as caught:
+        resolve_and_check_inline_entry(source)
+    assert span_text(source, caught.value.span) == "label"
+
+
+def test_a_default_reads_a_binding_that_renders_a_record_without_an_instance() -> None:
+    resolve_and_check_inline_entry(_TAG + _DEFAULT)
