@@ -76,9 +76,17 @@ from agnette.agl.warnings import TAB_INDENTATION
 from agnette.core.origin import HostValue
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.store import global_store
-from tests._agl_helpers import REPO_STDLIB_ROOT, agent_value, declared_value, repl_session_with_root
+from tests._agl_helpers import (
+    REPO_STDLIB_ROOT,
+    agent_value,
+    declared_value,
+    eval_ok,
+    repl_session_with_root,
+)
+from tests._agl_helpers import repl_session as open_session
 from tests._agl_interrupted_import import SLOW_PARAMETER, session_after_interrupted_import
 from tests._process_helpers import FakeShell
+from tests._repl_helpers import trace_records
 from tests.agl.qualifier_support import (
     accepted,
     all_groupings,
@@ -90,33 +98,6 @@ from tests.agl.qualifier_support import (
     origin_kinds,
     rejected,
 )
-
-# ---------------------------------------------------------------------------
-# Session construction
-# ---------------------------------------------------------------------------
-
-
-def open_session(**kwargs: object) -> ReplSession:
-    """Build a session and open it, exactly as a REPL host does.
-
-    ``agnette.agm.commands.repl`` constructs a session and immediately calls
-    :meth:`ReplSession.open`, which loads and type-checks the initial library
-    image before the first entry is accepted.  Tests that only care about
-    entry behaviour go through this helper so they exercise the same startup
-    the real host does.
-
-    ``open`` also serves the initial image from (and populates) the
-    process-wide bootstrap image cache, so the standard library is loaded once
-    per test process instead of once per session.  Tests of ``open`` itself,
-    of the bootstrap cache, of a failure that must be observed on the very
-    first entry, and tests that supply their own module search roots (whose
-    entries pull in modules outside the initial image anyway) construct
-    :class:`ReplSession` directly.
-    """
-    session = ReplSession(**kwargs)
-    session.open()
-    return session
-
 
 # ---------------------------------------------------------------------------
 # Fake agents
@@ -4133,6 +4114,19 @@ class TestBuiltinIdentityAcrossEntries:
         assert equal.value == BoolValue(True)
 
 
+def test_a_failed_entry_keeps_the_scopes_it_completed() -> None:
+    session = open_session()
+    failed = session.eval_entry(
+        "let missing = [1][9]\n"
+        "scope Broken\n  def get() -> int = missing\nend Broken\n"
+        "scope Kept\n  def two() -> int = 2\nend Kept"
+    )
+    assert failed.error is not None
+
+    assert eval_ok(session, "Kept::two()").value == IntValue(2)
+    assert not session.eval_entry("Broken::get()").ok
+
+
 class TestBuiltinDeclarationSupersessionAcrossEntries:
     """The session's builtin-uniqueness bookkeeping tracks only the current
     declarations: a later promoted declaration at the same scoped name
@@ -4151,6 +4145,21 @@ class TestBuiltinDeclarationSupersessionAcrossEntries:
         assert first.ok, first.diagnostics
         assert second.ok, second.diagnostics
         assert s.eval_entry("print(1)").ok
+
+    def test_replacing_one_builtin_by_an_ordinary_type_keeps_the_others_unique(
+        self, tmp_path: Path
+    ) -> None:
+        print_def = "builtin def print[T](@arg-pos value: T) -> unit"
+        path_type = "builtin type path = text"
+        (tmp_path / "prints.agl").write_text(print_def, encoding="utf-8")
+        (tmp_path / "paths.agl").write_text(path_type, encoding="utf-8")
+        session = open_session(cwd=tmp_path, default_stdlib=False)
+        eval_ok(session, f"{print_def}\n{path_type}")
+
+        eval_ok(session, "type path = int")
+
+        eval_ok(session, "import paths")
+        assert not session.eval_entry("import prints").ok
 
     @pytest.mark.parametrize(
         "grouping", (pytest.param("single-entry"), pytest.param("two-entries"))
@@ -7882,53 +7891,33 @@ class TestTraceLogging:
         home = Path(os.environ["HOME"])
         assert [path for path in (*tmp_path.rglob("*"), *home.rglob("*")) if path.is_file()] == []
 
-    def test_trace_file_records_run_and_agent_call(self, tmp_path: Path) -> None:
-        import json
-
-        trace = tmp_path / "repl.log"
-        s = open_session(agent_dispatcher=CountingAgent("reply"), trace_path=trace)
-        r = s.eval_entry('let g = ask """ask"""')
-        assert r.ok
-        assert trace.exists()
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
-        kinds = [rec["kind"] for rec in records]
-        assert "run_start" in kinds
-        assert "run_end" in kinds
-        assert "agent_request" in kinds
-        assert "agent_response" in kinds
-
-    def test_each_entry_is_its_own_run(self, tmp_path: Path) -> None:
-        import json
-
+    def test_each_entry_is_a_run_holding_its_agent_call(self, tmp_path: Path) -> None:
         trace = tmp_path / "repl.log"
         s = open_session(agent_dispatcher=CountingAgent("a", "b"), trace_path=trace)
-        s.eval_entry('let x = ask """one"""')
-        s.eval_entry('let y = ask """two"""')
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
-        assert sum(rec["kind"] == "run_start" for rec in records) == 2
-        assert sum(rec["kind"] == "run_end" for rec in records) == 2
-        assert all("run_id" not in rec for rec in records)
+        eval_ok(s, 'let x = ask """one"""')
+        eval_ok(s, 'let y = ask """two"""')
+
+        records = trace_records(trace)
+        run = ["run_start", "agent_request", "agent_response", "parse_result", "run_end"]
+        assert [record["kind"] for record in records] == run * 2
+        assert [record["ok"] for record in records if record["kind"] == "run_end"] == [True] * 2
+        assert not any("run_id" in record for record in records)
 
     def test_cancelled_entry_records_run_end(self, tmp_path: Path) -> None:
-        import json
-
         trace = tmp_path / "repl.log"
         s = open_session(agent_dispatcher=_InterruptAgent(), trace_path=trace)
-        r = s.eval_entry('let g = ask """x"""')
-        assert not r.ok
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
-        run_end = [rec for rec in records if rec["kind"] == "run_end"]
-        assert run_end and run_end[-1]["ok"] is False
-        assert any(rec["kind"] == "agent_request" for rec in records)
-        responses = [rec for rec in records if rec["kind"] == "agent_response"]
-        assert responses and responses[-1]["cancelled"] is True
-        assert responses[-1]["reason"]
+        assert not s.eval_entry('let g = ask """x"""').ok
+
+        *_, request, response, end = trace_records(trace)
+        assert request["kind"] == "agent_request"
+        assert response["kind"] == "agent_response"
+        assert response["cancelled"] is True and response["reason"]
+        assert end["kind"] == "run_end" and end["ok"] is False
 
     @pytest.mark.parametrize((("code", "trace_ok")), [(0, True), (255, False)])
     def test_os_exit_finalizes_trace_and_propagates_status(
         self, tmp_path: Path, code: int, trace_ok: bool
     ) -> None:
-        import json
 
         trace = tmp_path / "repl.log"
         session = open_session(
@@ -7940,14 +7929,13 @@ class TestTraceLogging:
             session.eval_entry(f"import std/os\nos::exit({code})")
 
         assert raised.value.code == code
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
+        records = trace_records(trace)
         assert records[0]["kind"] == "run_start"
         assert records[-1]["kind"] == "run_end"
         assert records[-1]["ok"] is trace_ok
 
     def test_write_failure_disables_logging_for_that_entry_only(self, tmp_path: Path) -> None:
         """A transient write failure must not kill logging for the whole session."""
-        import json
 
         trace = tmp_path / "repl.log"
         s = open_session(agent_dispatcher=CountingAgent("a", "b"), trace_path=trace)
@@ -7958,7 +7946,7 @@ class TestTraceLogging:
 
         assert first.ok
         assert second.ok
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
+        records = trace_records(trace)
         rendered = [rec["rendered"] for rec in records if rec["kind"] == "print"]
         assert rendered == ["two"]
 
@@ -9683,7 +9671,6 @@ class TestImports:
         assert (r.error.type_name, r.error.fields) == ("Abort", {"message": "boom"})
 
     def test_agl_raise_in_graph_mode_records_exception_trace(self, tmp_path: Path) -> None:
-        import json
 
         lib = tmp_path / "mylib.agl"
         lib.write_text('def boom() -> int = raise Abort(message = "boom")\n')
@@ -9693,7 +9680,7 @@ class TestImports:
         r = s.eval_entry("import mylib::*\nboom()")
 
         assert not r.ok
-        records = [json.loads(line) for line in trace.read_text().splitlines() if line]
+        records = trace_records(trace)
         kinds = [rec["kind"] for rec in records]
         assert "exception" in kinds
         assert kinds[-1] == "run_end"

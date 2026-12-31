@@ -54,6 +54,7 @@ from tests._agl_helpers import (
     unopened_repl_session as _unopened_session,
 )
 from tests._process_helpers import process_result
+from tests._repl_helpers import trace_records
 
 _STDLIB_ROOT = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
 
@@ -657,13 +658,16 @@ class TestLiveHostReconfiguration:
                 Path(trace_file) if enabled or trace_file is not None else None
             ),
         )
-        s = _session(host_settings_policy=policy)
+        first_path = tmp_path / "first.jsonl"
+        s = _session(host_settings_policy=policy, trace_path=first_path)
         _ok(s, "import std/config")
         _ok(s, f'std/config::trace-file := Some("{trace_path}")')
+        before = trace_records(first_path)
         _ok(s, 'print "later"')
 
-        assert trace_path.exists()
-        assert '"rendered": "later"' in trace_path.read_text(encoding="utf-8")
+        kinds = [record["kind"] for record in trace_records(trace_path)]
+        assert kinds[-3:] == ["run_start", "print", "run_end"]
+        assert trace_records(first_path) == before
 
     def test_trace_false_settles_into_no_trace_for_later_entries(self, tmp_path: Path) -> None:
         """A deliberate ``trace := false`` keeps later entries untraced."""
