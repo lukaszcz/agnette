@@ -174,11 +174,17 @@ def require_project_dir(project_dir: Path, *, named_by: str | None = None) -> Pa
     if is_project_dir(resolved):
         return resolved
     git_helpers.require_git()
-    subject = str(resolved) if named_by is None else f"{named_by} ({resolved})"
+    if named_by is None:
+        subject = str(resolved)
+        repair = "run this inside a project, or create one with 'agm init'"
+    else:
+        subject = f"{named_by} ({resolved})"
+        repair = f"correct or unset {named_by}"
     print(
         (
             f"error: {subject} is not a valid AgM project directory "
-            "(expected embedded layout with a git repo and .agm/, or split layout with repo/)"
+            "(expected the .agm/ of a git repo, for the embedded layout, or a directory with a "
+            f"git repo in repo/, for the split layout); {repair}"
         ),
         file=sys.stderr,
     )
@@ -436,9 +442,9 @@ def exit_if_main_workspace_branch(project_dir: Path, branch: str, *, repo_branch
         return
     print(
         (
-            f"error: '{branch}' resolves to the main workspace at "
-            f"{display_path(project_repo_dir(project_dir))} "
-            "and cannot be managed as a branch workspace"
+            f"error: '{branch}' is the main workspace at "
+            f"{display_path(project_repo_dir(project_dir))}, "
+            "not a worktree to create or remove; give another branch"
         ),
         file=sys.stderr,
     )

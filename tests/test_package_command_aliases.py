@@ -195,9 +195,13 @@ def test_alias_metadata_survives_distribution(command_package: Path) -> None:
     assert "rev: devel review" in result.output
 
 
-def test_group_rejects_unknown_subcommands(command_package: Path) -> None:
-    result = CliRunner().invoke(get_command(app), ["dv", "missing"])
+@pytest.mark.parametrize(
+    ("argument", "named"), [("nestd", "did you mean 'nested'"), ("--verbose", "'--verbose'")]
+)
+def test_group_rejects_unknown_arguments(command_package: Path, argument: str, named: str) -> None:
+    result = CliRunner().invoke(get_command(app), ["dv", argument])
     assert result.exit_code != 0
+    assert named in result.stderr
 
 
 def test_group_help_remains_available_when_source_is_missing(command_package: Path) -> None:

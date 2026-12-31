@@ -305,7 +305,10 @@ def _resource_limit_run_context(
     if memory_limit is None and swap_limit is None:
         return [], None
     if shutil.which("systemd-run", path=env.get("PATH")) is None:
-        raise SandboxUnavailableError("systemd-run is not installed or not in PATH")
+        raise SandboxUnavailableError(
+            "systemd-run, which applies memory and swap limits, is not installed or not in PATH",
+            detail="Run without limits with: agm run --no-memory-limit --no-swap-limit",
+        )
     scope_name = _systemd_scope_name()
     return (
         [

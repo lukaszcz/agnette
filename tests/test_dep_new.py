@@ -155,7 +155,7 @@ class TestDepNew:
             dep_new.run(DepNewArgs(branch=None, repo_url=str(dep_origin)))
 
         assert exc_info.value.code == 1
-        assert capsys.readouterr().err
+        assert "agm dep switch mylib" in capsys.readouterr().err
         assert list(existing.iterdir()) == []
         assert _deps_config(project) == {}
 

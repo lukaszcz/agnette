@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, TypeVar, assert_never
 
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.runtime.request import AgentResponse
+from agnette.util.text import name_clause
 
 if TYPE_CHECKING:
     from agnette.agl.pipeline import ParsedEntry, PreparedProgram, ProgramDiscovery
@@ -315,9 +316,9 @@ def unmatched_program_message(
     same way — and fails the same way — whether the invocation asked to run
     the program or to describe it.
     """
-    candidates = program_candidates(entry_programs)
-    suffix = f"; candidates: {candidates}" if candidates else ""
-    return f"error: no program matches '{requested}'{suffix}"
+    programs = [program.declaration_path for program in entry_programs]
+    hint = name_clause(requested or "", programs, "programs") or "no program is declared"
+    return f"error: no program matches '{requested}'; {hint}"
 
 
 def program_candidates(entry_programs: "tuple[ProgramDeclInfo, ...]") -> str:

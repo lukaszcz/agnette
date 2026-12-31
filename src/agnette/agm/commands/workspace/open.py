@@ -57,7 +57,11 @@ def require_parent_start_point(project_dir: Path, parent: str | None) -> str | N
         return None
     if branch_exists(project_repo_dir(project_dir), start_point):
         return start_point
-    print(f"error: parent branch '{start_point}' does not exist", file=sys.stderr)
+    print(
+        f"error: parent branch '{start_point}' exists neither locally nor among the known remote "
+        "branches; --fetch refreshes those",
+        file=sys.stderr,
+    )
     raise SystemExit(1)
 
 
@@ -261,9 +265,17 @@ def _require_free_branch_and_path(project_dir: Path, branch: str, *, cwd: Path) 
         path = display_path(worktree.path, cwd=cwd)
         if at_path:
             actual = "a detached HEAD" if worktree.branch is None else f"branch '{worktree.branch}'"
-            print(f"error: {path} has {actual} checked out, not '{branch}'", file=sys.stderr)
+            print(
+                f"error: {path} has {actual} checked out, not '{branch}'; "
+                f"switch it to '{branch}' first",
+                file=sys.stderr,
+            )
         else:
-            print(f"error: branch '{branch}' is checked out at {path}", file=sys.stderr)
+            print(
+                f"error: branch '{branch}' is checked out at {path}, not in its own workspace; "
+                "check out another branch there first",
+                file=sys.stderr,
+            )
         raise SystemExit(1)
 
 
@@ -296,7 +308,8 @@ def open_or_create_workspace(
     if has_expected_worktree(proj_dir, branch):
         if parent is not None:
             print(
-                f"error: workspace for branch '{branch}' already exists; cannot use --parent",
+                f"error: workspace for branch '{branch}' already exists, so --parent does not "
+                "apply; omit it to open the workspace",
                 file=sys.stderr,
             )
             raise SystemExit(1)

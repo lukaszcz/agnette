@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -15,6 +16,7 @@ from typer.core import TyperCommand, TyperGroup, TyperOption
 from typer.models import Context as TyperContext
 
 from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.parser import exit_with_usage_error, unknown_command_message
 from agnette.command_catalog import has_subcommands, is_subcommand_path
 from agnette.config.context import current_config_context
 from agnette.core import dry_run
@@ -148,20 +150,21 @@ def registered_command_help(
     )
 
 
-def print_registered_command_help(command_path: Sequence[str], ctx: object) -> bool:
-    """Print registered-command help when *command_path* names one exactly."""
-    try:
+def print_registered_command_help(command_path: Sequence[str], ctx: object) -> None:
+    """Print the help of the registered command *command_path*, or exit if there is none."""
+    commands: Mapping[str, CommandRegistration] = {}
+    with contextlib.suppress(OSError, ValueError, SystemExit):
         context = current_config_context()
-        index = load_command_index(home=context.home, proj_dir=context.proj_dir, cwd=context.cwd)
-    except (OSError, ValueError, SystemExit):
-        return False
+        commands = load_command_index(
+            home=context.home, proj_dir=context.proj_dir, cwd=context.cwd
+        ).commands
     path_name = " ".join(command_path)
-    registration = index.commands.get(path_name)
+    registration = commands.get(path_name)
     if registration is None or registration.program is None:
-        if not has_subcommands(path_name, index.commands):
-            return False
-        print(registered_group_help(path_name, index.commands))
-        return True
+        if not has_subcommands(path_name, commands):
+            exit_with_usage_error([], f"error: {unknown_command_message(command_path, commands)}")
+        print(registered_group_help(path_name, commands))
+        return
     from agnette.agm.cli_support.program_discovery import registered_program_command
 
     program, command, _ = registered_program_command(registration.program, registration.package)
@@ -175,7 +178,6 @@ def print_registered_command_help(command_path: Sequence[str], ctx: object) -> b
         ),
         end="",
     )
-    return True
 
 
 def registered_group_help(path_name: str, commands: Mapping[str, CommandRegistration]) -> str:
@@ -199,9 +201,9 @@ def registered_group_help(path_name: str, commands: Mapping[str, CommandRegistra
 
 
 class RegisteredHelpCommand(TyperCommand):
-    """A group surface whose default action displays its generated help."""
+    """The group *path_name* of registered *commands*, whose default action displays its help."""
 
-    def __init__(self, help_text: str) -> None:
+    def __init__(self, path_name: str, commands: Mapping[str, CommandRegistration]) -> None:
         super().__init__(
             name="registered-group",
             context_settings={
@@ -210,12 +212,17 @@ class RegisteredHelpCommand(TyperCommand):
                 "help_option_names": [],
             },
         )
-        self._help_text = help_text
+        self._path_name = path_name
+        self._commands = commands
 
     def invoke(self, ctx: click.Context) -> None:
-        if any(arg not in ("--help", "-h") for arg in ctx.args):
-            ctx.fail("unknown subcommand or option")
-        print(self._help_text)
+        unknown = next((arg for arg in ctx.args if arg not in ("--help", "-h")), None)
+        if unknown is None:
+            print(registered_group_help(self._path_name, self._commands))
+        elif ctx.args[0].startswith("-"):
+            ctx.fail(f"unknown option or argument '{unknown}'")
+        else:
+            ctx.fail(unknown_command_message([*self._path_name.split(), unknown], self._commands))
 
 
 def resolve_registered_command(
@@ -385,8 +392,7 @@ class RegisteredProgramCommand(TyperCommand):
         command: "ProgramCommand | None" = None,
     ) -> NoReturn:
         """Report *message* with this command's help on stderr, and exit 1."""
-        print(f"error: {message}", file=sys.stderr)
-        print(file=sys.stderr)
+        print(f"error: {message}\n", file=sys.stderr)
         print(self._help(program=program, command=command), end="", file=sys.stderr)
         raise SystemExit(1)
 
@@ -493,17 +499,18 @@ class RegisteredCommandGroup(TyperGroup):
                 )
             except ValueError as index_error:
                 print(
-                    f"error: cannot look up package command '{args[0]}': {index_error}",
+                    f"error: AgM has no command '{args[0]}', and package commands cannot be "
+                    f"looked up: {index_error}",
                     file=sys.stderr,
                 )
                 raise SystemExit(1) from index_error
             resolution = resolve_registered_command(args, index.commands)
             if resolution is None:
-                raise
+                ctx.fail(unknown_command_message(args[:1], index.commands))
             path_name = " ".join(args[: len(args) - len(resolution.trailing_args)])
             registration = resolution.registration
             command = (
-                RegisteredHelpCommand(registered_group_help(path_name, index.commands))
+                RegisteredHelpCommand(path_name, index.commands)
                 if registration.program is None
                 else RegisteredProgramCommand(
                     path_name, registration.program, registration, registered_run_options(ctx)

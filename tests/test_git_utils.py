@@ -279,7 +279,7 @@ class TestCheckoutRoot:
         with pytest.raises(SystemExit) as exc_info:
             checkout_root(cwd=project)
         assert exc_info.value.code == 1
-        assert "not a git repository" in capsys.readouterr().err
+        assert str(project) in capsys.readouterr().err
 
     def test_an_absent_git_is_reported_as_the_cause(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

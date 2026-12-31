@@ -218,9 +218,9 @@
   {
     "id": "M013",
     "path": "src/agnette/core/fs.py",
-    "line": 116,
+    "line": 117,
     "column": 11,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -234,9 +234,9 @@
   {
     "id": "M014",
     "path": "src/agnette/core/fs.py",
-    "line": 139,
+    "line": 140,
     "column": 11,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -250,9 +250,9 @@
   {
     "id": "M015",
     "path": "src/agnette/core/fs.py",
-    "line": 139,
+    "line": 140,
     "column": 11,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -266,9 +266,9 @@
   {
     "id": "M016",
     "path": "src/agnette/core/fs.py",
-    "line": 149,
+    "line": 150,
     "column": 11,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -282,9 +282,9 @@
   {
     "id": "M017",
     "path": "src/agnette/core/fs.py",
-    "line": 149,
+    "line": 150,
     "column": 27,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -298,9 +298,9 @@
   {
     "id": "M018",
     "path": "src/agnette/core/fs.py",
-    "line": 188,
+    "line": 196,
     "column": 30,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -314,9 +314,9 @@
   {
     "id": "M019",
     "path": "src/agnette/core/fs.py",
-    "line": 215,
+    "line": 223,
     "column": 42,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -330,9 +330,9 @@
   {
     "id": "M020",
     "path": "src/agnette/core/fs.py",
-    "line": 218,
+    "line": 226,
     "column": 29,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -346,9 +346,9 @@
   {
     "id": "M021",
     "path": "src/agnette/core/fs.py",
-    "line": 221,
+    "line": 229,
     "column": 8,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -362,9 +362,9 @@
   {
     "id": "M022",
     "path": "src/agnette/core/fs.py",
-    "line": 207,
+    "line": 215,
     "column": 8,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -378,9 +378,9 @@
   {
     "id": "M023",
     "path": "src/agnette/core/fs.py",
-    "line": 312,
+    "line": 320,
     "column": 8,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -394,9 +394,9 @@
   {
     "id": "M024",
     "path": "src/agnette/core/fs.py",
-    "line": 302,
+    "line": 310,
     "column": 7,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -410,9 +410,9 @@
   {
     "id": "M025",
     "path": "src/agnette/core/fs.py",
-    "line": 306,
+    "line": 314,
     "column": 11,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -426,9 +426,9 @@
   {
     "id": "M026",
     "path": "src/agnette/core/fs.py",
-    "line": 283,
+    "line": 291,
     "column": 8,
-    "source_sha256": "b6f6dd94a4e0dbeed7217c1a06966dceb73ea4634bb4e075a91877527aa18c0c",
+    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
     "tests": [
       "tests/test_core_fs.py"
     ],
@@ -1264,10 +1264,10 @@
     "id": "DEP_SWITCH_CHECKOUT_NAME",
     "path": "src/agnette/agm/commands/dep/switch.py",
     "module": "agnette.agm.commands.dep.switch",
-    "line": 66,
+    "line": 76,
     "column": 12,
-    "source_sha256": "ffcfe7302a3246a3607f4bc4c37bb954261f9499ba50494257cb0b8cf87a1022",
-    "before": "dep_branch=checkout_name",
+    "source_sha256": "99ed68dc118c7bffee4b72c40a15697f2f6495d0efef4c6c734b5a3555ebde50",
+    "before": "dep_branch=existing",
     "after": "dep_branch=args.branch",
     "mode": "keyword",
     "tests": [
@@ -1279,9 +1279,9 @@
     "id": "DEP_SWITCH_FETCH",
     "path": "src/agnette/agm/commands/dep/switch.py",
     "module": "agnette.agm.commands.dep.switch",
-    "line": 82,
+    "line": 96,
     "column": 7,
-    "source_sha256": "ffcfe7302a3246a3607f4bc4c37bb954261f9499ba50494257cb0b8cf87a1022",
+    "source_sha256": "99ed68dc118c7bffee4b72c40a15697f2f6495d0efef4c6c734b5a3555ebde50",
     "before": "not args.no_fetch",
     "after": "False",
     "mode": "eval",

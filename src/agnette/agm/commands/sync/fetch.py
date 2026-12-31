@@ -30,7 +30,10 @@ def project_git_repos(project_dir: Path) -> list[Path]:
 
     repo_dir = project_repo_dir(project_dir)
     if not is_dir(repo_dir) or not is_git_repo(repo_dir):
-        print(f"error: repo does not exist in {display_path(project_dir)}", file=sys.stderr)
+        print(
+            f"error: project {project_dir} has no git repository at {display_path(repo_dir)}",
+            file=sys.stderr,
+        )
         raise SystemExit(1)
 
     repos = [repo_dir]

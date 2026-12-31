@@ -36,7 +36,7 @@ class TestFetchProjectRepos:
             fetch_cmd.project_git_repos(project_dir)
 
         assert raised.value.code == 1
-        assert "acme" in capsys.readouterr().err
+        assert "acme/repo" in capsys.readouterr().err
 
     def test_returns_main_repo_and_dependency_repos(self, tmp_path: Path) -> None:
         project_dir = tmp_path / "proj"

@@ -6,6 +6,7 @@ import sys
 from typing import TYPE_CHECKING, NoReturn
 
 from agnette.agm.cli_support.program_options import CommandUsageError, ProgramCommand
+from agnette.agm.parser import error_clause
 from agnette.config.claims import config_key_error_message
 from agnette.config.general import ConfigFileError, ConfigKeyError, load_general_config
 
@@ -83,6 +84,6 @@ def fail_with_diagnostics(
         print(format_diagnostic(diag, source_name=source_name), file=sys.stderr)
     if usage_diagnostics:
         raise CommandUsageError(
-            "; ".join(diag.message for diag in usage_diagnostics), program, command
+            "; ".join(error_clause(diag.message) for diag in usage_diagnostics), program, command
         )
     raise SystemExit(1)

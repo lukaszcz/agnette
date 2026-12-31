@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import sys
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from itertools import takewhile
 from typing import NoReturn
 
-from agnette.command_catalog import COMMAND_OVERVIEW
+from agnette.command_catalog import COMMAND_ALIASES, COMMAND_NAMES, COMMAND_OVERVIEW
 from agnette.core.env import help_width
-from agnette.util.text import first_paragraph, format_description_column
+from agnette.util.text import first_paragraph, format_description_column, name_clause
 
 # Option rows shared by the AgL commands' help pages.
 _MODULE_PATH_ROW = (
@@ -843,6 +843,31 @@ def _usage_lines(command_path: Sequence[str]) -> str | None:
         return _help_text_for_path(command_path).partition("\n\n")[0]
     except ValueError:
         return None
+
+
+def error_clause(sentence: str) -> str:
+    """Return *sentence* as it reads after ``error: ``: uncapitalized, without its period."""
+    return f"{sentence[:1].lower()}{sentence[1:].removesuffix('.')}"
+
+
+def unknown_command_message(words: Sequence[str], package_commands: Iterable[str] = ()) -> str:
+    """Say which command path at the start of *words* is unknown, and which ones are there.
+
+    *package_commands* are the paths of the registered commands.
+    """
+    paths: list[tuple[str, ...]] = [
+        *((name,) for name in (*COMMAND_NAMES, *COMMAND_ALIASES)),
+        *_PATH_HELP_TEXTS,
+        *_PATH_ALIASES,
+        *(tuple(path.split()) for path in package_commands),
+    ]
+    known = [path[:end] for path in paths for end in range(1, len(path) + 1)]
+    unknown = next(
+        path for end in range(1, len(words) + 1) if (path := tuple(words[:end])) not in known
+    )
+    siblings = [path[-1] for path in known if path[:-1] == unknown[:-1]]
+    hint = name_clause(unknown[-1], siblings, "commands")
+    return "; ".join(filter(None, (f"no such command '{' '.join(unknown)}'", hint)))
 
 
 def command_path_named_by(args: Sequence[str]) -> list[str]:

@@ -41,16 +41,22 @@ def test_highlight_stdout_and_nested_output(
 
 
 @pytest.mark.parametrize(
-    ("tail", "code"), [([], 1), (["unknown", "--output", "{output}"], 1), (["kde", "--dry-run"], 2)]
+    ("tail", "code", "named"),
+    [
+        ([], 1, "TARGET"),
+        (["emac", "--output", "{output}"], 1, "did you mean 'emacs'"),
+        (["kde", "--dry-run"], 2, "--dry-run"),
+    ],
 )
 def test_highlight_rejects_missing_unknown_target_and_dry_run(
-    tmp_path: Path, tail: list[str], code: int
+    tmp_path: Path, tail: list[str], code: int, named: str
 ) -> None:
     output = tmp_path / "absent" / "output"
     argv = [token.format(output=output) for token in tail]
     result = CliRunner().invoke(app, ["dev", "highlight", *argv])
     assert result.exit_code == code
     assert isinstance(result.exception, SystemExit)
+    assert named in result.stderr
     assert not output.parent.exists()
 
 

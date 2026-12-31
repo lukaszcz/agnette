@@ -365,7 +365,10 @@ def regenerate_workspace_shell(shell_dir: Path) -> None:
     """
 
     if not shell_dir.is_dir():
-        raise SystemExit(f"error: not a directory: {shell_dir}")
+        raise SystemExit(
+            f"error: {shell_dir} is not an existing directory; expected a workspace shell's, "
+            "which its $AGM_WORKSPACE_SHELL_DIR names"
+        )
     real_shell = _real_shell(env=None)
     wrapper_path = shell_dir / WRAPPER_NAME
     raw_project_dir = os.environ.get("PROJ_DIR")

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, Protocol, cast
 
 import typer
+from typer.core import TyperCommand
 
 from agnette.agm import completion, shell_completion
 from agnette.agm.cli_dispatch import RegisteredCommandGroup, set_dry_run
@@ -47,6 +48,7 @@ from agnette.agm.cli_support.execution_options import execution_option_spec
 from agnette.agm.main import completing
 from agnette.agm.parser import (
     command_path_named_by,
+    error_clause,
     exit_with_usage_error,
     print_help_for_command_path,
     print_overview,
@@ -56,6 +58,7 @@ from agnette.core.parse import (
     InvalidTimeoutError,
     parse_positive_timeout,
 )
+from agnette.util.text import name_clause
 
 if TYPE_CHECKING:
     from agnette.agl.runtime.types import ProgramDeclInfo
@@ -289,8 +292,7 @@ def help(
     except ValueError:
         from agnette.agm.cli_dispatch import print_registered_command_help
 
-        if not print_registered_command_help(help_command, ctx):
-            exit_with_usage_error([], f"error: no such command '{' '.join(help_command)}'")
+        print_registered_command_help(help_command, ctx)
     raise typer.Exit()
 
 
@@ -783,6 +785,7 @@ def exec_cmd(
     # tail — the FILE argument, the program's own option tokens, and the help
     # flags — arrives here as one catch-all.  ``split_exec_tail`` is the single
     # place that says which token is the FILE and which the program reads.
+    from agnette.agm.cli_support.exec_target import NO_PROGRAM_SOURCE
     from agnette.agm.cli_support.program_discovery import ExecProgramDiscovery
     from agnette.agm.cli_support.program_options import split_exec_tail
     from agnette.agm.cli_support.warning_levels import (
@@ -821,9 +824,13 @@ def exec_cmd(
     ):
         raise SystemExit(0)
     if code is not None and file is not None:
-        exit_with_usage_error(["exec"], "error: argument FILE not allowed with -c/--code")
+        exit_with_usage_error(
+            ["exec"],
+            f"error: positional argument '{file}' is not allowed with -c/--code, which takes "
+            "program arguments only as options",
+        )
     if code is None and file is None:
-        exit_with_usage_error(["exec"], "error: one of the arguments FILE -c/--code is required")
+        exit_with_usage_error(["exec"], f"error: {NO_PROGRAM_SOURCE}")
     exec_args = ExecArgs(
         file=file,
         code=code,
@@ -1213,7 +1220,8 @@ def dev_highlight(
     command_path = ["dev", "highlight"]
     selected = _require_value(target, command_path=command_path, name="TARGET")
     if selected not in TARGETS:
-        exit_with_usage_error(command_path, f"error: target must be one of {', '.join(TARGETS)}")
+        hint = name_clause(selected, TARGETS, "targets")
+        exit_with_usage_error(command_path, f"error: no such target '{selected}'; {hint}")
 
     import agnette.agm.commands.dev.highlight as highlight_command
 
@@ -1477,6 +1485,7 @@ def init(
 
 @app.command(context_settings=_RUN_CONTEXT_SETTINGS)
 def run(
+    ctx: typer.Context,
     run_command_args: list[str] | None = typer.Argument(
         None,
         metavar="CMD",
@@ -1533,7 +1542,11 @@ def run(
     del _dry_run
     command = [] if run_command_args is None else list(run_command_args)
     if command and command[0].startswith("-") and command[0] != "--":
-        exit_with_usage_error(["run"], f"error: unrecognized arguments: {' '.join(command)}")
+        params = cast(TyperCommand, ctx.command).params
+        names = [name for param in params for name in (*param.opts, *param.secondary_opts)]
+        options = [name for name in names if name.startswith("-")]
+        hint = name_clause(command[0], options, "options")
+        exit_with_usage_error(["run"], f"error: no such option '{command[0]}'; {hint}")
     typed_args = RunArgs(
         run_command=command,
         no_sandbox=no_sandbox,
@@ -1669,8 +1682,9 @@ def _exit_for_click_error(error: _ClickError, *, usage: bool) -> NoReturn:
     with 1. Click's option parser raises without a context, so the
     command is then the one the command line names.
     """
-    sentence = error.format_message().removesuffix(".")
-    message = f"error: {sentence[:1].lower()}{sentence[1:]}"
+    # Click calls a bounded integer an "int range".
+    sentence = error.format_message().replace("not a valid int range", "not a valid integer")
+    message = f"error: {error_clause(sentence)}"
     if not usage:
         print(message, file=sys.stderr)
         raise SystemExit(1)

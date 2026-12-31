@@ -87,7 +87,14 @@ def main() -> int:
         whitelist = Path(tmp) / "whitelist.py"
         whitelist.write_text("".join(f"_.{name}\n" for name in sorted(names)))
         command = [sys.executable, "-m", "vulture", *SCANNED_PATHS, str(whitelist)]
-        return subprocess.run(command, cwd=REPO_ROOT, check=False).returncode
+        status = subprocess.run(command, cwd=REPO_ROOT, check=False).returncode
+    if status != 0:
+        print(
+            "Remove the dead code above, or add a name that a framework uses to EXTERNALLY_USED in "
+            "tools/vulture_check.py.",
+            file=sys.stderr,
+        )
+    return status
 
 
 if __name__ == "__main__":

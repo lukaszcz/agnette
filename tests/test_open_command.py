@@ -428,7 +428,7 @@ class TestSmartOpenSession:
         captured = capsys.readouterr()
         assert exc_info.value.code == 1
         assert "workspace" in captured.err
-        assert "--parent" in captured.err
+        assert "omit it" in captured.err
         assert "tmux new-session" not in captured.out
 
     def test_parent_warns_when_existing_branch_has_no_workspace(

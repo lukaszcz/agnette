@@ -148,7 +148,8 @@ def source_env_files(
         sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
         sourced = ", ".join(display_path(Path(path)) for path in existing_paths)
         print(
-            f"error: cannot source {sourced}: bash exited with status {result.returncode}",
+            f"error: cannot source {sourced}: bash exited with status {result.returncode}; it runs "
+            "under 'set -euo pipefail', so a failing command or an unset variable ends it",
             file=sys.stderr,
         )
         raise SystemExit(result.returncode)
@@ -178,9 +179,12 @@ def load_dotenv_file(path: Path, env: Mapping[str, str] | None = None) -> dict[s
     bindings = list(parse_stream(io.StringIO(read_text_arg(path))))
     for binding in bindings:
         if binding.error:
+            # The parser counts the blank lines before a statement as part of it.
+            statement = binding.original.string
+            blank = statement[: len(statement) - len(statement.lstrip())]
             print(
-                f"warning: {display_path(path)}:{binding.original.line}: "
-                "ignoring invalid dotenv statement",
+                f"warning: {display_path(path)}:{binding.original.line + blank.count('\n')}: "
+                "ignoring invalid dotenv statement; expected NAME=VALUE, with any quote closed",
                 file=sys.stderr,
             )
         if binding.key is None:

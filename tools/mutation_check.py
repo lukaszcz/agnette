@@ -106,7 +106,10 @@ def mutated_tree(spec: Mutation) -> ast.Module:
     path = ROOT / spec.path
     source = path.read_bytes()
     if hashlib.sha256(source).hexdigest() != spec.source_sha256:
-        raise ValueError(f"{spec.id}: source hash mismatch: {spec.path}")
+        raise ValueError(
+            f"{spec.id}: {spec.path} changed since the mutation was pinned; "
+            f"update its line, column and source_sha256 in {MANIFEST}"
+        )
     tree = ast.parse(source, filename=str(path))
     wanted = ast.dump(snippet(spec.before, spec.mode))
     matches = [
@@ -117,7 +120,10 @@ def mutated_tree(spec: Mutation) -> ast.Module:
         and ast.dump(node) == wanted
     ]
     if len(matches) != 1:
-        raise ValueError(f"{spec.id}: AST site mismatch")
+        raise ValueError(
+            f"{spec.id}: expected one {spec.before!r} at {spec.path}:{spec.line}:{spec.column}, "
+            f"found {len(matches)}; correct the entry in {MANIFEST}"
+        )
     site = matches[0]
     replacement = snippet(spec.after, spec.mode)
     marker = ast.Call(func=ast.Name(id=MARKER, ctx=ast.Load()), args=[], keywords=[])

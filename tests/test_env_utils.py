@@ -87,13 +87,14 @@ def test_dotenv_interpolation_defaults_to_ambient_environment(
 def test_dotenv_invalid_statement_is_warned_about_by_file_and_line(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Regression: blank lines before the statement were counted as its line."""
     dotenv = tmp_path / "settings.env"
-    dotenv.write_text("# comment\nFIRST=1\nnot a statement\nLAST=2\n")
+    dotenv.write_text("# comment\nFIRST=1\n\n\nnot a statement\nLAST=2\n")
 
     assert load_dotenv_file(dotenv, {}) == {"FIRST": "1", "LAST": "2"}
     err = capsys.readouterr().err
     assert err.startswith("warning: ")
-    assert "settings.env:3:" in err
+    assert "settings.env:5:" in err
     assert err.count("\n") == 1
 
 

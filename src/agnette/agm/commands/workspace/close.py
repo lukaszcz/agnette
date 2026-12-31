@@ -22,6 +22,7 @@ from agnette.agm.project.worktree import remove_worktree_at
 from agnette.agm.tmux.session import close_tmux_session, session_running
 from agnette.core import dry_run, fs
 from agnette.core.path import display_path
+from agnette.util.text import name_clause
 
 
 def _remove_workspace_config(*, proj_dir: Path, branch: str, env: dict[str, str]) -> None:
@@ -58,8 +59,9 @@ def close_workspace(
     if is_main_workspace_branch(branch, repo_branch=repo_branch):
         print(
             (
-                f"error: '{branch}' resolves to the main workspace at "
-                f"{display_path(repo_dir, cwd=current)} and cannot be removed"
+                f"error: '{branch}' is the main workspace at "
+                f"{display_path(repo_dir, cwd=current)}, which cannot be closed; to close only its "
+                f"tmux session, use 'agm tmux close {branch_session_name(proj_dir, branch)}'"
             ),
             file=sys.stderr,
         )
@@ -68,9 +70,11 @@ def close_workspace(
     # --force implies force_delete as well (git branch -D semantics).
     effective_force_delete = force or force_delete
 
-    workspace = next((ws for ws in project_workspaces(proj_dir) if ws.name == branch), None)
+    workspaces = {ws.name: ws for ws in project_workspaces(proj_dir) if not ws.main}
+    workspace = workspaces.get(branch)
     if workspace is None:
-        print(f"error: no workspace for branch '{branch}'", file=sys.stderr)
+        known = name_clause(branch, workspaces, "workspaces") or "there is only the main one"
+        print(f"error: no workspace named '{branch}'; {known}", file=sys.stderr)
         raise SystemExit(1)
 
     if not keep_workspace:
@@ -80,10 +84,15 @@ def close_workspace(
             repo_dir, branch, force=effective_force_delete
         ):
             if not git_helpers.local_branch_exists(repo_dir, branch):
-                print(f"error: branch '{branch}' does not exist", file=sys.stderr)
+                print(
+                    f"error: branch '{branch}' does not exist; use --keep-branch to close its "
+                    "workspace without deleting a branch",
+                    file=sys.stderr,
+                )
             else:
                 print(
-                    f"error: branch '{branch}' is not fully merged; use -D to force delete it",
+                    f"error: branch '{branch}' is not fully merged; use --keep-branch to keep it, "
+                    "or -D to delete it with its unmerged commits",
                     file=sys.stderr,
                 )
             raise SystemExit(1)

@@ -393,8 +393,8 @@ colliding program, but is a usage error (exit 1) when the program's own parser e
   no `ARG`/`--NAME` tokens; declare a `program def` to add parameters.
 - Even then it takes no positionals: a bare token after `-c SOURCE` is the mutually exclusive
   `FILE` selector (`agm exec -c '…' hello` fails with
-  `error: argument FILE not allowed with -c/--code`), although `-c … --help` shows a positional
-  usage slot for positional-capable parameters.
+  `error: positional argument 'hello' is not allowed with -c/--code, …`), although `-c … --help`
+  shows a positional usage slot for positional-capable parameters.
 - Named options work, so give inline programs only standard or named-only parameters.
 
 #### Attributes on a parameter

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import sys
@@ -162,12 +163,19 @@ def is_empty_dir(path: Path) -> bool:
 
 
 def mkdir(path: Path) -> None:
-    """Create a directory and any missing parents unless dry-run is enabled."""
+    """Create a directory and any missing parents unless dry-run is enabled.
+
+    Raises :class:`NotADirectoryError` when something else is at *path*.
+    """
 
     if dry_run.enabled():
         dry_run.print_operation("mkdir", display_path(path))
         return
-    path.mkdir(parents=True, exist_ok=True)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except FileExistsError as error:
+        reason = f"{display_path(path)} exists and is not a directory"
+        raise NotADirectoryError(errno.ENOTDIR, reason) from error
 
 
 def write_text(path: Path, content: str, *, encoding: str = "utf-8") -> None:

@@ -141,7 +141,9 @@ def test_clone_of_a_url_naming_no_directory_exits_without_touching_the_cwd(
         run(make_args([repo_url], clone=True))
 
     assert exc_info.value.code == 1
-    assert repo_url in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert repo_url in err
+    assert "PROJECT_NAME" in err
     assert list(tmp_path.iterdir()) == []
 
 
@@ -503,10 +505,12 @@ class TestRunArgumentValidation:
         args = make_args(["myproject"], clone=True)
         with pytest.raises(SystemExit):
             run(args)
-        assert "REPO_URL" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "REPO_URL" in err
+        assert "'myproject'" in err
 
     def test_branch_without_repo_url_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
-        args = make_args(["myproject"], branch="feat")
+        args = make_args([], branch="feat")
         with pytest.raises(SystemExit):
             run(args)
         assert "REPO_URL" in capsys.readouterr().err

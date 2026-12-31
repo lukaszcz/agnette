@@ -15,6 +15,7 @@ from agnette.agm.project.dependency_env import (
 )
 from agnette.agm.project.layout import project_deps_dir, require_current_project_dir
 from agnette.core.fs import exists, mkdir, read_text, rmtree, unlink, write_text
+from agnette.core.path import display_path
 from agnette.core.process import require_success
 
 
@@ -23,7 +24,11 @@ def run(args: DepNewArgs) -> None:
     dep = derive_dep_name(args.repo_url)
     dep_dir = project_deps_dir(project_dir) / dep
     if exists(dep_dir):
-        print(f"error: deps/{dep} already exists", file=sys.stderr)
+        print(
+            f"error: {display_path(dep_dir)} already exists; to check out another branch of "
+            f"dependency '{dep}', use 'agm dep switch {dep} BRANCH'",
+            file=sys.stderr,
+        )
         raise SystemExit(1)
 
     resolved_branch = args.branch or git_helpers.default_branch_from_remote(args.repo_url)

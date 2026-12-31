@@ -40,10 +40,12 @@ class _Host:
         (self.home / ".agm").mkdir(exist_ok=True)
         (self.home / ".agm" / "config.toml").write_text(text, encoding="utf-8")
 
-    def sandbox_settings(self, content: str = "{}") -> None:
+    def sandbox_settings(self, content: str | bytes = "{}") -> None:
         sandbox_dir = self.home / ".agm" / "sandbox"
         sandbox_dir.mkdir(parents=True, exist_ok=True)
-        (sandbox_dir / "default.json").write_text(content, encoding="utf-8")
+        (sandbox_dir / "default.json").write_bytes(
+            content if isinstance(content, bytes) else content.encode()
+        )
 
     def layered_sandbox_settings(self) -> None:
         """Home and working-directory settings, which `agm run` merges into a temporary file."""
@@ -492,7 +494,7 @@ class TestRunErrors:
         host.install("srt")
 
         assert _run(_unlimited("echo", "hi")) == 1
-        assert capsys.readouterr().err != ""
+        assert "default.json" in capsys.readouterr().err
 
     def test_a_missing_explicit_settings_file_exits_1_naming_it(
         self, host: _Host, capsys: pytest.CaptureFixture[str]
@@ -509,22 +511,25 @@ class TestRunErrors:
         assert _run(_args("echo", "hi", no_sandbox=True, memory="not-a-valid-limit")) == 1
         assert "not-a-valid-limit" in capsys.readouterr().err
 
+    @pytest.mark.parametrize("content", [b"{not valid json", b"\xff"], ids=["json", "utf-8"])
     def test_a_malformed_settings_file_exits_1_without_a_traceback(
-        self, host: _Host, capsys: pytest.CaptureFixture[str]
+        self, host: _Host, capsys: pytest.CaptureFixture[str], content: bytes
     ) -> None:
+        """Regression: undecodable text was reported as an invalid settings path."""
         host.install("srt")
-        host.sandbox_settings("{not valid json")
+        host.sandbox_settings(content)
 
         assert _run(_unlimited("echo", "hi")) == 1
         err = capsys.readouterr().err
-        assert err != ""
+        assert "failed to load" in err
+        assert "default.json" in err
         assert "Traceback" not in err
 
     def test_a_limit_without_systemd_run_exits_1(
         self, host: _Host, capsys: pytest.CaptureFixture[str]
     ) -> None:
         assert _run(_args("echo", "hi", no_sandbox=True, memory="10G")) == 1
-        assert capsys.readouterr().err != ""
+        assert "--no-memory-limit" in capsys.readouterr().err
 
 
 def _dry_run_command(out: str) -> list[str]:
