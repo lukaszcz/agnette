@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import contextvars
 import importlib.resources
+from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -885,7 +886,9 @@ def _clinging_slash_error(
     *type_positions* yields :func:`_type_positions` of *tokens* (computed once by the caller).
     """
     span = token_span(tokens[index])
-    opening = next(tok for tok in tokens if token_span(tok).start_line == span.start_line)
+    opening = tokens[
+        bisect_left(tokens, span.start_line, key=lambda tok: token_span(tok).start_line)
+    ]
     if opening in (KW_IMPORT, KW_EXPORT):
         return LexError(
             f"One '{opening}' names one module, as in '{opening} a/b'; write one for each module, "

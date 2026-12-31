@@ -3611,31 +3611,16 @@ class TestDivisionRequiresSurroundingSpace:
 
         assert raised.value.divides is divides
 
-    def test_recovery_work_on_clinging_slashes_is_linear(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Deciding each slash's reading must not rescan the tokens before it."""
-        from agnette.agl.lexer import lexer as lexer_module
+    def test_recovery_reports_each_of_very_many_clinging_slashes(self) -> None:
+        """Rescanning the tokens before each slash would overrun the suite's CPU ceiling."""
         from agnette.agl.lexer import tokenize_recover
 
-        real = lexer_module.scanner_token_type
-        calls = 0
+        lines = 5_000
+        _, errors = tokenize_recover("let x = a/b\n" * lines)
 
-        def counting(token_type: str) -> str:
-            nonlocal calls
-            calls += 1
-            return real(token_type)
-
-        monkeypatch.setattr(lexer_module, "scanner_token_type", counting)
-
-        def work(lines: int) -> int:
-            nonlocal calls
-            calls = 0
-            _, errors = tokenize_recover("".join(f"let x{i} = a/b\n" for i in range(lines)))
-            assert len(errors) == lines
-            return calls
-
-        assert work(400) < 2.5 * work(200)
+        assert [(error.span.start_line, error.span.start_col) for error in errors] == [
+            (line, 10) for line in range(1, lines + 1)
+        ]
 
     @pytest.mark.parametrize(
         "unit", ("a[1 ", "a[", "(a[1 ", "a[a[1 "), ids=("loose", "tight", "paren", "nested")
