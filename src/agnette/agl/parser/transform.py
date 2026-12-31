@@ -1277,8 +1277,7 @@ class AstBuilder(Transformer):
             return None
         if any(segment.type_args is not None for segment in chain.segments):
             raise AglSyntaxError(
-                "A qualified assignment target cannot apply type arguments to a qualifier "
-                "segment; type-qualified constructor forms are not assignment targets.",
+                "An assignment target names a variable, so its qualifier takes no type arguments.",
                 span=ref.span,
             )
         return chain
@@ -1441,7 +1440,8 @@ class AstBuilder(Transformer):
         type_args = _find_type_args(args)
         if not _bare_names(type_args):
             raise AglSyntaxError(
-                "The type parameters of a named instance are bare names.",
+                "The type parameters of a named instance are plain names, "
+                "as in 'instance show-box[T]: Show[Box[T]]'.",
                 span=token_span(name, self._source),
             )
         return _InstanceHead(
@@ -1645,7 +1645,7 @@ class AstBuilder(Transformer):
             # The bound, not the value: an out-of-range literal can carry
             # well over a million digits, and *span* already identifies the
             # rejected source text.
-            raise AglSyntaxError("Decimal literal is out of range.", span=span)
+            raise AglSyntaxError("Decimal literal is out of the range of 'decimal'.", span=span)
         return syntax.DecimalLit(value=value, span=span, node_id=self._next_id())
 
     def lit_decimal(self, meta: Meta, args: _Args) -> syntax.DecimalLit:
@@ -1919,7 +1919,9 @@ class AstBuilder(Transformer):
         ]
         for digits, span in numbered:
             if digits == "0":
-                raise AglSyntaxError("Placeholder index must be positive.", span=span)
+                raise AglSyntaxError(
+                    "Placeholder index must be positive; the first is '?1'.", span=span
+                )
             if digits.startswith("0"):
                 raise AglSyntaxError("Placeholder index must not have a leading zero.", span=span)
         if bare and numbered:
@@ -2630,7 +2632,8 @@ class AstBuilder(Transformer):
             name = str(name_tok)
             if name == "_":
                 raise AglSyntaxError(
-                    "An as-pattern binder cannot be '_'.", span=self._span_from_meta(meta)
+                    "A pattern's 'as' needs a name, not '_'; leave out 'as _'.",
+                    span=self._span_from_meta(meta),
                 )
             pattern = syntax.AsPattern(
                 pattern=pattern,
@@ -2709,7 +2712,8 @@ class AstBuilder(Transformer):
             elif isinstance(a, _PATTERN_NODE_TYPES):
                 if seen_named:
                     raise AglSyntaxError(
-                        "Positional sub-pattern after a named field pattern.",
+                        "A positional sub-pattern cannot follow a named field pattern; "
+                        "write the positional ones first.",
                         span=_span_from_meta(meta),
                     )
                 positional.append(a)
@@ -2854,7 +2858,9 @@ class AstBuilder(Transformer):
     def _brace_atoms(self, braces: _Braces, span: SourceSpan) -> tuple[_SelectedAtom, ...]:
         """Validate one brace group and return its direct atom entries."""
         if not braces.entries:
-            raise AglSyntaxError("Selection braces cannot be empty.", span=span)
+            raise AglSyntaxError(
+                "Selection braces cannot be empty; name what to select.", span=span
+            )
         if any(isinstance(entry, Token) for entry in braces.entries):
             raise AglSyntaxError("Selection braces cannot contain '*'.", span=span)
         if any(isinstance(entry, _Braces) for entry in braces.entries):
@@ -2881,11 +2887,14 @@ class AstBuilder(Transformer):
         hidden_paths = next((a for a in args if isinstance(a, tuple)), ())
         hidden_paths = cast(tuple[_ScopePath, ...], hidden_paths)
         if alias is not None and tail is not None:
-            raise AglSyntaxError("An import alias cannot be combined with a tail.", span=span)
+            raise AglSyntaxError(
+                "An import takes either 'as' or a '::' selection, not both; write two imports.",
+                span=span,
+            )
         if hidden_paths and tail is not None and not tail.glob:
             raise AglSyntaxError(
-                "Hiding cannot be combined with a selection tail; it follows a plain, "
-                "aliased, or '::*' import.",
+                "'hiding' cannot follow a '::' selection, which names what to import already; "
+                "it follows a plain, 'as' or '::*' import.",
                 span=span,
             )
         tail_atoms = () if tail is None else self._selection_atoms(tail, span)
@@ -2997,7 +3006,7 @@ class AstBuilder(Transformer):
             ),
         )
         if hidden_paths and (tail is None or not tail.glob):
-            raise AglSyntaxError("Hiding is only valid with a glob use tail.", span=span)
+            raise AglSyntaxError("In a 'use', 'hiding' can only follow '::*'.", span=span)
         tail_atoms = () if tail is None else self._selection_atoms(tail, span)
         return syntax.UseDecl(
             anchored=anchored,
@@ -3024,13 +3033,17 @@ class AstBuilder(Transformer):
         module_path = _module_path(args)
         wildcard = _typed_token(args, "WILDCARD") is not None
         if _typed_token(args, "STAR") is not None:
-            raise AglSyntaxError("Export declarations cannot use a glob tail.", span=span)
+            raise AglSyntaxError(
+                "An 'export' takes no '::*'; without it, it exports the whole module.", span=span
+            )
         braces = next((a for a in args if isinstance(a, _Braces)), None)
         hidden_paths = cast(
             tuple[_ScopePath, ...], next((a for a in args if isinstance(a, tuple)), ())
         )
         if braces is not None and hidden_paths:
-            raise AglSyntaxError("Export braces cannot be combined with hiding.", span=span)
+            raise AglSyntaxError(
+                "An 'export' takes either a '::{...}' selection or 'hiding', not both.", span=span
+            )
         atoms = () if braces is None else self._brace_atoms(braces, span)
         return syntax.ExportDecl(
             module_path=module_path,
@@ -3538,9 +3551,13 @@ def _check_function_param_annotations(entries: tuple[syntax.Param, ...]) -> None
     for index, entry in enumerate(entries):
         if entry.type_expr is not None or (index == 0 and entry.name == _SELF_PARAM):
             continue
-        message = f"Parameter {entry.name!r} has no type annotation."
-        if entry.name == _SELF_PARAM:
-            message += f" A bare {_SELF_PARAM!r} must be the first parameter."
+        name = entry.name
+        repair = (
+            f"a bare {name!r} must be the first parameter"
+            if name == _SELF_PARAM
+            else f"write its type, as in '{name}: int'"
+        )
+        message = f"Parameter {name!r} has no type annotation; {repair}."
         raise AglSyntaxError(message, span=entry.span)
 
 

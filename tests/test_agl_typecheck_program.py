@@ -1673,8 +1673,8 @@ def test_local_type_name_without_constructor_reads_like_an_imported_one(
             {"entry": f"import lib\n{use % 'lib::'}", "lib": _NONCONSTRUCTIBLE_TYPES},
         )
 
-    assert str(local.value) == str(type_name_not_a_value(name, _ANY_SPAN))
-    assert str(imported.value) == str(type_name_not_a_value(f"lib::{name}", _ANY_SPAN))
+    assert f"'{name}' is a type name" in str(local.value)
+    assert str(imported.value).replace("lib::", "") == str(local.value)
 
 
 @pytest.mark.parametrize(
@@ -1727,8 +1727,8 @@ def test_local_type_owner_test_reads_like_an_imported_one(
             },
         )
 
-    assert str(local.value) == str(type_name_not_a_value(f"::{name}", _ANY_SPAN))
-    assert str(imported.value) == str(type_name_not_a_value(f"lib::{name}", _ANY_SPAN))
+    assert f"write one of its members, such as '::{name}::Red'" in str(local.value)
+    assert str(imported.value).replace("lib::", "::") == str(local.value)
 
 
 _TYPE_PARAMETER_ALIASES = (

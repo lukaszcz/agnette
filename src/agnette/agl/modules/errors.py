@@ -74,7 +74,8 @@ class AmbiguousModule(AglError):
         span: SourceSpan | None = None,
     ) -> None:
         super().__init__(
-            f"Module '{module_id.display()}' is ambiguous: it resolves to {_paths(candidates)}.",
+            f"Module '{module_id.display()}' is ambiguous: {_paths(candidates)} "
+            "are all found under that name; rename all but one.",
             span=span,
         )
         self.candidates = candidates
@@ -122,34 +123,24 @@ class MissingExternCompanion(AglError):
     ) -> None:
         msg = (
             f"Module '{module_id.display()}' declares an extern function but its "
-            f"companion file {display_path(companion_path)} does not exist."
+            f"companion file {display_path(companion_path)} does not exist; create it, defining a "
+            "Python function for each 'extern def'."
         )
         super().__init__(msg, span=span)
 
 
 class PackageImportVisibilityError(AglError):
-    """A package module imports a package it did not declare.
+    """A package module imports a module its package may not.
 
-    ``importer`` and ``target`` identify the mounted packages on either side
-    of the rejected edge. ``target`` is the required key in the importer's
-    manifest ``[dependencies]`` table; for an importer that is a test module
-    (``test_importer``), ``[test.dependencies]`` serves too.
+    ``importer`` is the importing package and ``target`` what the module belongs
+    to: its package, else the name leading its path. *problem* completes the
+    message after the importing package's name.
     """
 
     def __init__(
-        self,
-        importer: str,
-        target: str,
-        *,
-        test_importer: bool,
-        span: SourceSpan | None,
+        self, importer: str, target: str, problem: str, *, span: SourceSpan | None
     ) -> None:
-        tables = "[dependencies] or [test.dependencies]" if test_importer else "[dependencies]"
-        super().__init__(
-            f"Package '{importer}' imports package '{target}' without a "
-            f"{tables} entry for '{target}' in its manifest.",
-            span=span,
-        )
+        super().__init__(f"Package '{importer}' {problem}.", span=span)
         self.importer = importer
         self.target = target
 
@@ -188,6 +179,7 @@ class ImportEntryError(AglError):
     ) -> None:
         super().__init__(
             f"Cannot import '{module_id.display()}': "
-            f"it resolves to the entry file {display_path(entry_path)}.",
+            f"it is the program being run, {display_path(entry_path)}; "
+            "move what both need to a module of its own.",
             span=span,
         )

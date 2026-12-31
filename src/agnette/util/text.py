@@ -20,6 +20,7 @@ from agnette.util.unicode import visible_text
 
 __all__ = [
     "character_name",
+    "close_names",
     "first_paragraph",
     "index_out_of_range",
     "keys_clause",
@@ -228,6 +229,22 @@ def _spelling_key(name: str) -> str:
     return name.casefold().replace("_", "-")
 
 
+def close_names(name: str, known: Iterable[str]) -> list[str]:
+    """Return the *known* names spelled like *name*, closest first; none for an overlong *name*."""
+    if len(name) > _MATCHED_NAME_LENGTH:
+        return []
+    from difflib import get_close_matches
+
+    spelled: dict[str, list[str]] = {}
+    for candidate in dict.fromkeys(known, ""):
+        spelled.setdefault(_spelling_key(candidate), []).append(candidate)
+    return [
+        candidate
+        for key in get_close_matches(_spelling_key(name), list(spelled), cutoff=0.7)
+        for candidate in spelled[key]
+    ]
+
+
 def name_clause(name: str, known: Iterable[str], label: str) -> str:
     """Return the clause telling what to write instead of the unknown *name*; empty if none.
 
@@ -235,19 +252,9 @@ def name_clause(name: str, known: Iterable[str], label: str) -> str:
     (``known fields``), counting those past a dozen.
     """
     names = tuple(dict.fromkeys(known, ""))
-    if len(name) <= _MATCHED_NAME_LENGTH:
-        from difflib import get_close_matches
-
-        spelled: dict[str, list[str]] = {}
-        for candidate in names:
-            spelled.setdefault(_spelling_key(candidate), []).append(candidate)
-        close = [
-            candidate
-            for key in get_close_matches(_spelling_key(name), list(spelled), cutoff=0.7)
-            for candidate in spelled[key]
-        ]
-        if close:
-            return f"did you mean {one_of([quoted(candidate) for candidate in close])}?"
+    close = close_names(name, names)
+    if close:
+        return f"did you mean {one_of([quoted(candidate) for candidate in close])}?"
     if not names:
         return ""
     rest = len(names) - _LISTED_NAMES

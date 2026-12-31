@@ -69,6 +69,7 @@ from agnette.agl.attributes import (
     invalid_json_name,
     invalid_program_command_path,
 )
+from agnette.agl.diagnostics import name_hint
 from agnette.agl.modules.ids import spell_scope_path
 from agnette.agl.operator_names import is_operator_name
 from agnette.agl.scope.symbols import AglScopeError, AllowRegion, AttributeFacts
@@ -203,30 +204,30 @@ _TARGET_LABEL: Mapping[AttributeTarget, str] = {
 }
 
 
-#: The most targets a target-mismatch diagnostic lists as the alternatives.
-_LISTED_TARGETS = 3
+def _unknown_attribute(attribute: Attribute, target: AttributeTarget) -> str:
+    """Why *attribute*, on *target*, is none, and those that can sit there."""
+    targets = {target, PARAM_RETARGETS.get(target, target)}
+    here = [
+        f"{attribute.sigil}{name}"
+        for name, spec in BUILTIN_ATTRIBUTES.items()
+        if spec.targets & targets
+    ]
+    label = f"{_article(_TARGET_LABEL[target])} takes"
+    return f"Unknown attribute '{attribute.spelling}'.{name_hint(attribute.spelling, here, label)}"
 
 
 def _target_mismatch(attribute: Attribute, spec: AttributeSpec, target: AttributeTarget) -> str:
-    """Why *attribute* cannot sit on *target*, with the fix when the catalog decides it.
+    """Why *attribute* cannot sit on *target*, and where it can.
 
-    A site ``@param`` would retarget to an admitted target lacks only that
-    marker; otherwise a few plainly named targets are listed.
+    A site ``@param`` would retarget to an admitted target lacks only that marker.
     """
     rejection = (
         f"Attribute '{attribute.spelling}' cannot be attached to {_article(_TARGET_LABEL[target])}"
     )
     if PARAM_RETARGETS.get(target) in spec.targets:
         return f"{rejection} without '@{PARAM_ATTRIBUTE}'."
-    if len(spec.targets) > _LISTED_TARGETS or not spec.targets.isdisjoint(PARAM_RETARGETS.values()):
-        return f"{rejection}."
-    admitted = [_article(_TARGET_LABEL[item]) for item in AttributeTarget if item in spec.targets]
-    listed = (
-        " or ".join(admitted)
-        if len(admitted) < _LISTED_TARGETS
-        else f"{', '.join(admitted[:-1])}, or {admitted[-1]}"
-    )
-    return f"{rejection}; it applies to {listed}."
+    admitted = (_article(_TARGET_LABEL[item]) for item in AttributeTarget if item in spec.targets)
+    return f"{rejection}; it applies to {one_of(admitted)}."
 
 
 def _function_target(node: FuncDef) -> AttributeTarget:
@@ -747,7 +748,9 @@ class _Recognizer:
             return
         if self._declares_receiver is not None and self._declares_receiver(node):
             raise AglScopeError(
-                f"Attribute '{marker.spelling}' cannot be attached to a method.", span=marker.span
+                f"Attribute '{marker.spelling}' cannot be attached to a method; "
+                "a test is a function without a 'self' parameter.",
+                span=marker.span,
             )
         self.tests[node.node_id] = None if cases is None else cases.args[0]
 
@@ -798,7 +801,7 @@ class _Recognizer:
                 if declared is not None:
                     raise AglScopeError(
                         f"Receiver '{entry.name}' of '{owner_name}' is positional-only and "
-                        "cannot carry a zone attribute.",
+                        "takes no '@arg-...' attribute.",
                         span=entry.span,
                     )
                 zone = ParamZone.POSITIONAL_ONLY
@@ -920,7 +923,7 @@ def _validate_attribute_prefix(
     for attribute in attributes:
         spec = BUILTIN_ATTRIBUTES.get(attribute.name)
         if spec is None:
-            raise AglScopeError(f"Unknown attribute '{attribute.spelling}'.", span=attribute.span)
+            raise AglScopeError(_unknown_attribute(attribute, target), span=attribute.span)
         if target not in spec.targets:
             raise AglScopeError(_target_mismatch(attribute, spec, target), span=attribute.span)
         if attribute.name in nodes:
@@ -967,16 +970,16 @@ def _claim_param_name(
 ) -> None:
     """Record *declared* as the owner of its external name in *claimed*, or reject a clash.
 
-    *claimed* maps the external names of one declaration route to the
-    parameters declared under them; two could never be told apart by a host.
+    *claimed* maps the external names of one function's or scope's parameters to
+    their declared names; a host could never tell two parameters of one name apart.
     """
     for name in spec.names:
         owner = claimed.setdefault(name, declared)
         if owner != declared:
             raise AglScopeError(
-                f"Attribute '@param' parameter {quoted(declared)} has external name "
-                f"{quoted(name)}, which parameter {quoted(owner)} of the same declaration route "
-                "already has.",
+                f"'@param' {quoted(declared)} has the external name {quoted(name)}, which "
+                f"'@param' {quoted(owner)} beside it already has; give one of them another "
+                f"with '@{OPTION_NAME_ATTRIBUTE}'.",
                 span=span,
             )
 
@@ -1020,7 +1023,7 @@ def _check_list_elements(attribute: Attribute, spec: AttributeSpec, texts: tuple
             )
         seen.add(text)
         if spec.known is not None and text not in spec.known:
-            expected = one_of(f"'{name}'" for name in sorted(spec.known))
+            expected = one_of(f"'{name}'" for name in sorted(spec.admitted or spec.known))
             raise AglScopeError(
                 f"Attribute '{attribute.spelling}' names unknown {spec.element} {quoted(text)}; "
                 f"expected {expected}.",
@@ -1082,11 +1085,14 @@ def _check_arguments(
     if spec.arguments is AttributeArguments.KEYED_ENTRIES:
         if attribute.args:
             raise AglScopeError(
-                f"Attribute '{attribute.spelling}' takes only keyed arguments.", span=attribute.span
+                f"Attribute '{attribute.spelling}' takes only keyed arguments, "
+                f"as in '{attribute.spelling}(name = value)'.",
+                span=attribute.span,
             )
         if not attribute.keyed_args:
             raise AglScopeError(
-                f"Attribute '{attribute.spelling}' requires at least one keyed argument.",
+                f"Attribute '{attribute.spelling}' requires at least one keyed argument, "
+                f"as in '{attribute.spelling}(name = value)'.",
                 span=attribute.span,
             )
         return None
@@ -1096,14 +1102,20 @@ def _check_arguments(
         )
     if spec.arguments is AttributeArguments.NONE:
         if attribute.args:
+            cases = (
+                f"; give the test its arguments with '@{CASES_ATTRIBUTE}([...])'"
+                if attribute.name == TEST_ATTRIBUTE
+                else ""
+            )
             raise AglScopeError(
-                f"Attribute '{attribute.spelling}' takes no arguments.", span=attribute.span
+                f"Attribute '{attribute.spelling}' takes no arguments{cases}.", span=attribute.span
             )
         return None
     if spec.arguments is AttributeArguments.TEXT_LIST:
         if not attribute.args:
             raise AglScopeError(
-                f"Attribute '{attribute.spelling}' takes at least one text argument.",
+                f"Attribute '{attribute.spelling}' takes at least one text argument, "
+                f"as in '{attribute.spelling}(\"...\")'.",
                 span=attribute.span,
             )
         texts = tuple(
@@ -1114,7 +1126,9 @@ def _check_arguments(
         return texts
     takes_value = spec.arguments is AttributeArguments.ONE_VALUE
     if len(attribute.args) != 1:
-        noun = "argument" if takes_value else "text argument"
+        noun = (
+            "argument" if takes_value else f"text argument, as in '{attribute.spelling}(\"...\")'"
+        )
         raise AglScopeError(
             f"Attribute '{attribute.spelling}' takes exactly one {noun}.", span=attribute.span
         )

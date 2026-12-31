@@ -1541,7 +1541,7 @@ then the declared default.
   `export`, and fixity declarations echo nothing.
 - **Bare type expressions** (`int`, a declared `enum`/`record`/`type` name, `array[int]`,
   `(int) -> bool`, or a qualified spelling such as `lib::Agent::Mood`) echo the resolved type
-  (`<type: int>`) instead of ``'X' is not defined.``:
+  (`<type: int>`) rather than being rejected as values:
     - an unapplied generic such as `Option` shows its generic definition, and the name of an alias
       without parameters shows its target (a parameterised alias must be applied); elsewhere a type
       written through an alias is shown by the alias's name, as in value echoes and `:type`;

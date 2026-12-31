@@ -1152,8 +1152,8 @@ class _Lowerer:
         if exit_node is not None:
             keyword = type(exit_node).__name__.lower()
             raise AglTypeError(
-                f"'{keyword}' cannot exit an enclosing function or loop from evidence "
-                "that depends on a trait member's own evidence.",
+                f"'{keyword}' cannot leave this evidence, which runs inside the trait member it is "
+                "passed to; bind the evidence with 'let' first.",
                 span=exit_node.span,
             )
 

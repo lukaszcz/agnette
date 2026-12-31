@@ -72,7 +72,7 @@ agm check fix-tests.agl
 ```
 
 ```text
-fix-tests.agl:20:5-21:61: error: Non-exhaustive case; missing pattern: Stuck(reason = _).
+fix-tests.agl:20:5-21:61: error: Non-exhaustive case; missing pattern: Stuck(reason = _). Add a branch for it, or a final '| _ => ...'.
 ```
 
 `agm check` type-checks a file without running it. `agm exec` performs the same checks before

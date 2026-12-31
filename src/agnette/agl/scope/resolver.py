@@ -99,7 +99,6 @@ from agnette.agl.scope.lookup import (
     lookup_qualified,
     shadowed_by_type_parameter,
     unknown_member,
-    unknown_qualifier,
 )
 from agnette.agl.scope.sources import (
     ModuleSources,
@@ -108,6 +107,7 @@ from agnette.agl.scope.sources import (
     reached_member_paths,
     scope_path_sort_key,
 )
+from agnette.agl.scope.suggestions import Importable, Suggestions
 from agnette.agl.scope.symbols import (
     BARE_GENERIC_RECEIVER_FORMS,
     BUILTIN_CALL_NAMES,
@@ -130,6 +130,7 @@ from agnette.agl.scope.symbols import (
     FinallyExitError,
     HostParam,
     Layers,
+    MissRepair,
     ModuleResolution,
     NoVisibleConstructorError,
     PatternSlot,
@@ -150,7 +151,7 @@ from agnette.agl.scope.symbols import (
     host_params_of,
     is_builtin_type_static_owner,
     is_qualified_function_member,
-    undefined_name_message,
+    undefined_name,
 )
 from agnette.agl.scope.symbols import binding_qname as _ref_qname
 from agnette.agl.scope.symbols import declaration_qname as _key_qname
@@ -282,6 +283,7 @@ from agnette.agl.syntax.types import (
     TextT,
     TypeExpr,
     render_qualified_name,
+    render_qualifier_path,
     render_type_expr,
 )
 from agnette.agl.syntax.visitor import SyntaxNode, plain_type_names, walk
@@ -297,6 +299,9 @@ _RootDeclItem = TypeVar("_RootDeclItem", bound=NamedDeclaration)
 # Runtime operations are first-class; ``resource`` remains a link-time form
 # whose argument must be visible in its direct call syntax.
 _BUILTIN_CALL_NAMES = BUILTIN_CALL_NAMES
+
+# The built-in types values are commonly converted to, which other languages call like functions.
+_CONVERTIBLE_TYPE_NAMES = frozenset({"int", "decimal", "bool", "text", "json"})
 
 # The set of names that may NOT be used as any kind of binding.
 _RESERVED_NAMES: frozenset[str] = frozenset(_BUILTIN_CALL_NAMES)
@@ -453,8 +458,8 @@ def _declared_type_arguments(
 def _beneath_alias_error(alias_path: ScopePath, span: SourceSpan) -> AglScopeError:
     """The rejection of declaring beneath *alias_path*, which the module declares as an alias."""
     return AglScopeError(
-        f"Nothing can be declared beneath '{'::'.join(alias_path)}', "
-        "which this module declares as a type alias.",
+        f"'{'::'.join(alias_path)}' is a type alias of this module, so nothing can be declared "
+        "beneath it and no scope can take its name; rename one of the two.",
         span=span,
     )
 
@@ -601,6 +606,7 @@ class _Resolver(ModuleSources):
         cross_module_type_owners: Mapping[QName, ReceiverOwner],
         site_sources: Callable[[ModuleId], ModuleSources],
         fixity_of: Callable[[ModuleId, str], Fixity | None],
+        importable: Importable,
         *,
         source_text: str,
         builtin_static_decl_node_ids: frozenset[int] = frozenset(),
@@ -630,6 +636,8 @@ class _Resolver(ModuleSources):
         self._site_sources = site_sources
         # The fixity a module gives its declarations of an operator name.
         self._fixity_of = fixity_of
+        # What an unresolved name could import instead.
+        self._importable = importable
         # This module's own fixity declarations, the first for each name, over
         # those earlier REPL entries retain; each fixity resolved on demand.
         self._infix_decls: dict[str, InfixDecl] = {}
@@ -1082,16 +1090,18 @@ class _Resolver(ModuleSources):
 
     def _own_fixities(self) -> dict[str, Fixity]:
         """Every fixity this module declares, rejecting a declaration no operator may take."""
-        declared: set[str] = set()
+        declared: dict[str, SourceSpan] = {}
         for item in self._program.body.items:
             if not isinstance(item, InfixDecl):
                 continue
             reject_builtin_redeclaration(item)
             if item.name in declared:
-                raise AglSyntaxError(
+                error = AglSyntaxError(
                     f"Infix operator '{item.name}' is already declared.", span=item.span
                 )
-            declared.add(item.name)
+                error.related = ((f"'{item.name}' is declared here", declared[item.name]),)
+                raise error
+            declared[item.name] = item.span
         return {name: cast(Fixity, self.fixity(name)) for name in self._infix_decls}
 
     def _reject_fixities_declaring_nothing(self) -> None:
@@ -1702,8 +1712,8 @@ class _Resolver(ModuleSources):
         """Raise unless a declaration of *name* is reachable qualified."""
         if not is_qualified_function_member(not self._module_id.is_entry, scope_path):
             raise AglScopeError(
-                f"'{name}' is a built-in call name and cannot be used as {what} name "
-                "outside a named scope.",
+                f"'{name}' is a built-in call name, so {what} at the module root cannot take it; "
+                "choose another name, or declare it in a scope or type.",
                 span=span,
             )
 
@@ -1915,7 +1925,8 @@ class _Resolver(ModuleSources):
         for constraint, (spelling, name, owner) in zip(decl.constraints, entries, strict=True):
             if constraint.name is not None and not source_names_evidence(owner.builtin_trait):
                 raise AglScopeError(
-                    f"The evidence of builtin trait '{name}' cannot be named on {where}.",
+                    f"The evidence of builtin trait '{name}' cannot be named on {where}; "
+                    "write the constraint without a name.",
                     span=constraint.span,
                 )
             if owner.builtin_trait is None and (
@@ -2136,7 +2147,7 @@ class _Resolver(ModuleSources):
                 if declaring:
                     # An earlier REPL entry's source is gone: no first declaration to note.
                     raise DuplicateDeclarationError(
-                        name, span=self._root_declaring_span(declaring[0])
+                        name, earlier_entry=True, span=self._root_declaring_span(declaring[0])
                     )
                 # A REPL entry's new variants remain available to pattern
                 # classification, but an ordinary session binding retains its
@@ -2403,8 +2414,8 @@ class _Resolver(ModuleSources):
             if isinstance(item, (ImportDecl, ExportDecl)):
                 if seen_non_header or entry_body:
                     raise AglScopeError(
-                        "Import and export declarations must appear before any other "
-                        "declarations in a module or scope region.",
+                        "Import and export declarations must appear before any other declarations "
+                        "in a module or scope region; move this one up.",
                         span=item.span,
                     )
                 continue
@@ -2418,13 +2429,16 @@ class _Resolver(ModuleSources):
                 self._validate_item_placement(item.body.items, entry_body=True)
             elif not self._allow_root_statements and not isinstance(item, _ROOT_DECLARATION_ITEMS):
                 statement = (
-                    "Assignment statements are not allowed at a static module root."
+                    "An assignment is not allowed at the module root, which holds only "
+                    "declarations."
                     if isinstance(item, AssignStmt)
-                    else "Bare expressions are not allowed at a static module root."
+                    else "A bare expression is not allowed at the module root, which holds only "
+                    "declarations."
                 )
                 raise AglScopeError(
                     static_root_message(
                         statement,
+                        advice="Move it into a function, such as a 'program def'.",
                         subject="statements",
                         file_backed=self._origin_path is not None,
                         declares_program_entry=self._declares_program_entry,
@@ -2466,7 +2480,10 @@ class _Resolver(ModuleSources):
             if isinstance(item, UseDecl):
                 # Recorded with the headers (``_resolve_headers``); what it
                 # names is checked where it is written.
-                self._uses.validate(self._scope.scope_path, item)
+                try:
+                    self._uses.validate(self._scope.scope_path, item)
+                except (UnknownMemberError, UnknownQualifierError) as error:
+                    raise self._explained(error, LookupKind.VALUE, None)
                 self._name_references.update(
                     self._uses.name_references(self._scope.scope_path, item)
                 )
@@ -2960,10 +2977,17 @@ class _Resolver(ModuleSources):
                 if target.qualifier is None
                 else None
             )
-            raise hidden or AglScopeError(
-                f"'{render_qualified_name(target.qualifier, name)}' is not a declared binding; "
-                "assignment requires an existing mutable binding.",
-                span=target.span,
+            spelling = render_qualified_name(target.qualifier, name)
+            remedy = (
+                f"; declare it first, as in 'var {name} = ...'" if target.qualifier is None else ""
+            )
+            undeclared = AglScopeError(
+                f"'{spelling}' is not a declared variable{remedy}.", span=target.span
+            )
+            raise hidden or (
+                self._advised(undeclared, name, LookupKind.VALUE, assigned=True)
+                if target.qualifier is None
+                else undeclared
             )
         # Mutability is not decided here: a field-directed pattern slot's final
         # binding is only known once checking selects it, so type checking owns
@@ -3118,12 +3142,14 @@ class _Resolver(ModuleSources):
         """
         if node.name == "_":
             raise AglScopeError(
-                "'_' discards its value and cannot be read; bind a name instead.", span=node.span
+                "'_' discards its value and cannot be read; bind a name instead, or write '?' for "
+                "a call argument to be supplied later.",
+                span=node.span,
             )
         qualifier = node.qualifier
         if qualifier is not None:
             found = self._qualified_lookup(qualifier, node.name, LookupKind.VALUE, node.span)
-            target = self._recorded_selection(qualifier, found)
+            target = self._recorded_selection(qualifier, found, LookupKind.VALUE)
             if isinstance(target, Misfit):
                 raise self._type_not_a_value(
                     render_qualified_name(qualifier, node.name), node.span, target.target
@@ -3151,10 +3177,52 @@ class _Resolver(ModuleSources):
         """Why bare value *name*, at *span*, selecting nothing is an error."""
         return (
             self._bare_type_misfit(name, span)
+            or self._builtin_type_misfit(name, span)
             or self._spaced_qualifier_repair(self._spaced_qualifier_around(span), span)
             or self._bare_hidden(name, LookupKind.VALUE, span)
-            or AglScopeError(undefined_name_message(name), span=span)
+            or self._advised(undefined_name(name, span), name, LookupKind.VALUE)
         )
+
+    def _suggestions(self, span: SourceSpan) -> Suggestions:
+        """What to write at *span* in the current named scope."""
+        return Suggestions(self, self._named_scope_path(), span, self._importable)
+
+    def _advised[E: AglError](
+        self, error: E, name: str, kind: LookupKind, *, assigned: bool = False
+    ) -> E:
+        """*error*, for bare *name* of *kind* selecting nothing here, with its advice.
+
+        An *assigned* name is offered variables alone.
+        """
+        layer, span = self._scope, cast(SourceSpan, error.span)
+        site, type_params = self._named_scope_path(), self._type_params_in_scope
+        suggestions = self._suggestions(span)
+
+        def selects(candidate: str) -> bool:
+            if kind is LookupKind.CONSTRUCTOR:
+                return bool(self.pattern_constructors(candidate, site))
+            if kind is LookupKind.TYPE:
+                found = lookup_bare(self, candidate, site, kind, span=span)
+                return (
+                    isinstance(found, QualifiedTarget)
+                    or candidate in type_params
+                    or candidate in BUILTIN_TYPE_NAMES
+                    or is_builtin_type_name(candidate)
+                )
+            found = self._bare_value_target(candidate, span, layer=layer)
+            return isinstance(found, QualifiedTarget) and not (
+                assigned and (found.ref is None or not found.ref.mutable)
+            )
+
+        def advise() -> str:
+            local = {bound for scope in layer.enclosing() for bound in scope.bindings}
+            names = local | type_params | BUILTIN_TYPE_NAMES
+            return (suggestions.close if assigned else partial(suggestions.bare, kind=kind))(
+                name, selects=selects, names=names
+            )
+
+        error.advise = advise
+        return error
 
     def _bare_value_target(
         self, name: str, span: SourceSpan, *, layer: ScopeNode | None = None
@@ -3282,7 +3350,7 @@ class _Resolver(ModuleSources):
 
     def _raise_unrecognized_builtin_static(self, node: VarRef, qualifier: QualifierChain) -> None:
         if self._is_unrecognized_builtin_static(node):
-            raise self._unknown_static_error(node, qualifier)
+            raise self._explained(self._unknown_static_error(node, qualifier), LookupKind.VALUE)
 
     @staticmethod
     def _unknown_static_error(node: VarRef, qualifier: QualifierChain) -> UnknownMemberError:
@@ -3352,12 +3420,19 @@ class _Resolver(ModuleSources):
                 and (chain.segments[0].anchored or "/" in chain.segments[0].name)
             ):
                 raise AglScopeError(
-                    "Only the leading qualifier segment may name a module route.", span=chain.span
+                    "A module path such as 'std/text' can only begin a qualified name; "
+                    "write nothing before it.",
+                    span=chain.span,
                 )
             if shadowed_by_type_parameter(
                 chain.anchor, [segment.name for segment in chain.segments], type_param_set
             ):
-                raise unknown_qualifier(chain)
+                raise UnknownQualifierError(
+                    render_qualifier_path(chain),
+                    span=chain.span,
+                    repair=MissRepair.TYPE_PARAMETER,
+                    chain=chain,
+                )
             if isinstance(node, (NameT, AppliedT, VariantRef)):
                 self._record_type_selection(chain.node_id, self._type_name_target(node))
 
@@ -3373,7 +3448,9 @@ class _Resolver(ModuleSources):
         """
         found = self._type_target(None, name, span)
         if found is None and not is_builtin_type_name(name):
-            raise self._bare_hidden(name, LookupKind.TYPE, span) or unknown_type(name, span)
+            raise self._bare_hidden(name, LookupKind.TYPE, span) or self._advised(
+                unknown_type(name, span), name, LookupKind.TYPE
+            )
         self._record_type_selection(node_id, found)
 
     def _record_type_selection(
@@ -3381,7 +3458,7 @@ class _Resolver(ModuleSources):
     ) -> None:
         """Record what a type spelling selects (*found*) under *node_id*, or raise why nothing."""
         if isinstance(found, AglError):
-            raise found
+            raise self._explained(found, LookupKind.TYPE)
         selection = None if found is None else found.selection
         if selection is not None:
             self._owner_declarations[node_id] = selection
@@ -3461,14 +3538,31 @@ class _Resolver(ModuleSources):
         recorded in ``owner_declarations`` under the chain's node id, so
         typecheck reads it back instead of re-resolving the qualifier.
         """
-        return self._recorded_selection(chain, self._qualified_lookup(chain, member, kind, span))
+        found = self._qualified_lookup(chain, member, kind, span)
+        return self._recorded_selection(chain, found, kind)
+
+    def _explained(self, error: AglError, *kinds: LookupKind | None) -> AglError:
+        """*error*, why a qualified spelling in a position of *kinds* selects nothing, advising."""
+        if isinstance(error, (UnknownMemberError, UnknownQualifierError)) and error.chain:
+            suggestions = self._suggestions(error.chain.span)
+            error.advise = (
+                partial(suggestions.qualifier, error.chain)
+                if isinstance(error, UnknownQualifierError)
+                else partial(
+                    suggestions.member, error.chain, *((None,) if error.qualifies else kinds)
+                )
+            )
+        return error
 
     def _recorded_selection(
-        self, chain: QualifierChain, found: QualifiedTarget | Misfit | AglError
+        self, chain: QualifierChain, found: QualifiedTarget | Misfit | AglError, kind: LookupKind
     ) -> QualifiedTarget | Misfit:
-        """Record the declaration *chain* selects (*found*) under its node id, or raise why none."""
+        """Record the declaration *chain* selects (*found*) under its node id, or raise why none.
+
+        *kind* is what the position of *chain* takes.
+        """
         if isinstance(found, AglError):
-            raise found
+            raise self._explained(found, kind)
         self._record_type_selection(
             chain.node_id, found.target if isinstance(found, Misfit) else found
         )
@@ -3489,10 +3583,26 @@ class _Resolver(ModuleSources):
         self, name: str, span: SourceSpan, target: QualifiedTarget
     ) -> AglTypeError:
         """Return the diagnostic for type spelling *name*, selecting *target*, as a value."""
-        owner = (
-            None if target.key is None else self._type_owners.trait_behind(_key_qname(target.key))
+        qname = _key_qname(cast(DeclarationKey, target.key))
+        if self._type_owners.trait_behind(qname) is not None:
+            return type_name_not_a_value(name, span, is_trait=True)
+        owner = self._type_owners.owner(qname)
+        if owner is None or not owner.members:
+            return type_name_not_a_value(name, span)
+        member = next(iter(owner.members))
+        return type_name_not_a_value(
+            name, span, instead=f"write one of its members, such as '{name}::{member}'"
         )
-        return type_name_not_a_value(name, span, is_trait=owner is not None)
+
+    def _builtin_type_misfit(self, name: str, span: SourceSpan) -> AglError | None:
+        """Return why bare *name*, naming no value, spells a built-in type or a type parameter."""
+        if name in _CONVERTIBLE_TYPE_NAMES:
+            return type_name_not_a_value(
+                name, span, instead=f"convert a value to it with 'as', as in 'x as {name}'"
+            )
+        if name in self._type_params_in_scope or is_builtin_type_name(name):
+            return type_name_not_a_value(name, span)
+        return None
 
     def _bare_type_misfit(self, name: str, span: SourceSpan) -> AglError | None:
         """Return why bare *name*, naming no value, spells a visible type -- or several."""
@@ -3924,7 +4034,7 @@ class _Resolver(ModuleSources):
                 return ()
             raise self._type_not_a_value(render_qualified_name(chain, name), chain.span, target)
         if ref.scope_path:
-            raise unknown_member(chain, name)
+            raise self._explained(unknown_member(chain, name), LookupKind.CONSTRUCTOR)
         raise AglScopeError(
             f"'{render_qualified_name(chain, name)}' names no constructor.", span=chain.span
         )
@@ -3945,9 +4055,9 @@ class _Resolver(ModuleSources):
 
         Hidden only when ``hiding`` removed a constructor of that name.
         """
-        return self._bare_hidden(
-            name, LookupKind.VALUE, span, constructors=True
-        ) or NoVisibleConstructorError(message, span=span)
+        return self._bare_hidden(name, LookupKind.VALUE, span, constructors=True) or self._advised(
+            NoVisibleConstructorError(message, span=span), name, LookupKind.CONSTRUCTOR
+        )
 
     def _bind_pattern_vars(
         self, pattern: Pattern, scope: ScopeNode, match_site_node_id: int

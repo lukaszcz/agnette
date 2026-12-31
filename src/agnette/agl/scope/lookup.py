@@ -674,22 +674,27 @@ def lookup_qualified(
 
 
 def unknown_member(
-    chain: QualifierChain, member: str, span: SourceSpan | None = None
+    chain: QualifierChain,
+    member: str,
+    span: SourceSpan | None = None,
+    *,
+    qualifies: bool = False,
 ) -> UnknownMemberError:
-    """Return the verdict for ``chain::member``, as written, selecting no member."""
-    return UnknownMemberError(render_qualified_name(chain, member), span=span or chain.span)
+    """Return the verdict for ``chain::member``, as written, selecting no member.
+
+    *qualifies* says that more was written after it.
+    """
+    return UnknownMemberError(
+        render_qualified_name(chain, member),
+        span=span or chain.span,
+        chain=replace(chain, member=member),
+        qualifies=qualifies,
+    )
 
 
 def unknown_qualifier(chain: QualifierChain) -> UnknownQualifierError:
     """Return the verdict for *chain*, as written, naming nothing that qualifies."""
-    return UnknownQualifierError(
-        render_qualifier_path(chain), span=chain.span, route=_module_route(chain)
-    )
-
-
-def _module_route(chain: QualifierChain) -> tuple[str, ...]:
-    """The module route *chain* leads with; none under the current-module anchor."""
-    return () if chain.anchor is QualifierAnchor.CURRENT_MODULE else chain.leading_route
+    return UnknownQualifierError(render_qualifier_path(chain), span=chain.span, chain=chain)
 
 
 def hidden_member(chain: QualifierChain, member: str) -> HiddenMemberError:
@@ -1360,9 +1365,10 @@ def _unknown(
         prefix = replace(chain, segments=chain.segments[: length - 1])
         walk = written(prefix)
         if walk.named() or walk.find(LookupKind.TYPE) is not None:
-            spelled = replace(chain, segments=chain.segments[:length])
-            return UnknownMemberError(
-                render_qualified_name(spelled, names[length]), span=chain.span
+            return unknown_member(
+                replace(chain, segments=chain.segments[:length]),
+                names[length],
+                qualifies=length < len(chain.segments),
             )
         if walk.find(LookupKind.VALUE) is not None or walk.reached(
             LookupKind.VALUE, None, keep_removed=True

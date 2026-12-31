@@ -1,6 +1,7 @@
 enum Choice
   | none
   | some(value: int)
+  | other
 
 program def main() -> unit =
   let value: Choice = none

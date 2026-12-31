@@ -44,8 +44,10 @@ from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.keywords import (
     KW_AS,
     KW_DO,
+    KW_EXPORT,
     KW_EXTENDS,
     KW_HIDING,
+    KW_IMPORT,
     KW_TYPE,
     OPERATOR_SOFT_KEYWORDS,
 )
@@ -878,9 +880,18 @@ def _clinging_slash_error(
 ) -> LexError:
     """Explain a clinging slash; a run of names joined by slashes is a module route.
 
+    On a line that imports or exports, it belongs to a second module or to a braced list of them.
+
     *type_positions* yields :func:`_type_positions` of *tokens* (computed once by the caller).
     """
     span = token_span(tokens[index])
+    opening = next(tok for tok in tokens if token_span(tok).start_line == span.start_line)
+    if opening in (KW_IMPORT, KW_EXPORT):
+        return LexError(
+            f"One '{opening}' names one module, as in '{opening} a/b'; write one for each module, "
+            f"and select names of a module with '{opening} a/b::{{name}}'.",
+            span=span,
+        )
     bounds = _tight_route(tokens, index)
     if bounds is None:
         return LexError(

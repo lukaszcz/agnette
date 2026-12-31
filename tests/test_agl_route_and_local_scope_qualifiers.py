@@ -18,7 +18,6 @@ import pytest
 
 from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.scope.symbols import (
-    AglScopeError,
     AmbiguousQualificationError,
     UnknownMemberError,
     UnknownQualifierError,
@@ -238,7 +237,7 @@ _SCENARIOS = {
             "full-E-alias": accepted("type AA = Foo::E\nfn(p: AA) => p", "Foo::E -> Foo::E"),
             "full-E-tyarg": accepted("fn(p: array[Foo::E]) => 1", "array[Foo::E] -> int"),
             "full-Gi-value": rejected(
-                "Foo::G[int]", AglScopeError, "int", type_entry="record Foo::G[int]\n  w: int"
+                "Foo::G[int]", AglTypeError, "int", type_entry="record Foo::G[int]\n  w: int"
             ),
             "full-Gi-annot": accepted("fn(p: Foo::G[int]) => 1", "Foo::G[int] -> int"),
             "full-Gi-alias": accepted(
@@ -350,7 +349,7 @@ _SCENARIOS = {
             ),
             "empty-E-tyarg": accepted("fn(p: array[Foo::E]) => 1", "array[pkg/Foo::E] -> int"),
             "empty-Gi-value": rejected(
-                "Foo::G[int]", AglScopeError, "int", type_entry="record pkg/Foo::G[int]\n  v: int"
+                "Foo::G[int]", AglTypeError, "int", type_entry="record pkg/Foo::G[int]\n  v: int"
             ),
             "empty-Gi-annot": accepted("fn(p: Foo::G[int]) => 1", "pkg/Foo::G[int] -> int"),
             "empty-Gi-alias": accepted(
@@ -459,7 +458,7 @@ _SCENARIOS = {
             "enum-E-alias": accepted("type AA = Foo::E\nfn(p: AA) => p", "Foo::E -> Foo::E"),
             "enum-E-tyarg": accepted("fn(p: array[Foo::E]) => 1", "array[Foo::E] -> int"),
             "enum-Gi-value": rejected(
-                "Foo::G[int]", AglScopeError, "int", type_entry="record pkg/Foo::G[int]\n  v: int"
+                "Foo::G[int]", AglTypeError, "int", type_entry="record pkg/Foo::G[int]\n  v: int"
             ),
             "enum-Gi-annot": accepted("fn(p: Foo::G[int]) => 1", "pkg/Foo::G[int] -> int"),
             "enum-Gi-alias": accepted(
@@ -571,7 +570,7 @@ _SCENARIOS = {
             ),
             "none-E-tyarg": accepted("fn(p: array[Foo::E]) => 1", "array[pkg/Foo::E] -> int"),
             "none-Gi-value": rejected(
-                "Foo::G[int]", AglScopeError, "int", type_entry="record pkg/Foo::G[int]\n  v: int"
+                "Foo::G[int]", AglTypeError, "int", type_entry="record pkg/Foo::G[int]\n  v: int"
             ),
             "none-Gi-annot": accepted("fn(p: Foo::G[int]) => 1", "pkg/Foo::G[int] -> int"),
             "none-Gi-alias": accepted(
@@ -794,7 +793,7 @@ _SCENARIOS = {
             "locnoP-reptype": accepted("Geo::Point", "int -> shapes::Geo::Point"),
             "locnoP-reptype-applied": rejected(
                 "Geo::Box[int]",
-                AglScopeError,
+                AglTypeError,
                 "int",
                 type_entry="record shapes::Geo::Box[int]\n  v: int",
             ),
@@ -844,7 +843,7 @@ _SCENARIOS = {
             "locP-reptype": accepted("Geo::Point", "int -> Geo::Point"),
             "locP-reptype-applied": rejected(
                 "Geo::Box[int]",
-                AglScopeError,
+                AglTypeError,
                 "int",
                 type_entry="record shapes::Geo::Box[int]\n  v: int",
             ),

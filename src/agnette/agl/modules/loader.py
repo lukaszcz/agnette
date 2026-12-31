@@ -451,22 +451,34 @@ def _check_package_import_visibility(
             raise ImportOfTestModuleError(target_package.manifest.name, target_id, span=span)
     if roots.is_standard_library_path(target_path):
         return
-    if target_package == source_package and target_id.segments[0] == source_package.manifest.name:
-        return
-    if target_package is None or target_package == source_package:
+    importer = source_package.manifest.name
+    if target_package is None:
         raise PackageImportVisibilityError(
-            source_package.manifest.name,
+            importer,
             target_id.segments[0],
-            test_importer=source_tree.tests,
+            f"cannot import module '{target_id.display()}', which belongs to no package",
             span=span,
         )
-    target_name = target_package.manifest.name
-    if target_id.segments[0] == target_name and target_name in (
+    target = target_package.manifest.name
+    if target_id.segments[0] != target:
+        mounted = ModuleId(segments=target_package.module_id_segments(target_path))
+        raise PackageImportVisibilityError(
+            importer,
+            target,
+            f"must import module '{target_id.display()}' as '{mounted.display()}'",
+            span=span,
+        )
+    if target_package == source_package or target in (
         source_package.manifest.required_dependencies(source_tree.tests)
     ):
         return
+    tables = "[dependencies] or [test.dependencies]" if source_tree.tests else "[dependencies]"
     raise PackageImportVisibilityError(
-        source_package.manifest.name, target_name, test_importer=source_tree.tests, span=span
+        importer,
+        target,
+        f"imports package '{target}' without depending on it; "
+        f"list '{target}' in {tables} of its manifest",
+        span=span,
     )
 
 
@@ -622,7 +634,10 @@ def _load_into_graph(
                     targets_by_id = expand_wildcard(key[0], roots, span=span)
                 else:
                     target_id = ModuleId(segments=key[0])
-                    targets_by_id = {target_id: resolve_module(target_id, roots, span=span)}
+                    try:
+                        targets_by_id = {target_id: resolve_module(target_id, roots, span=span)}
+                    except ModuleNotFound as error:
+                        raise error.advised()
                 dependency_paths[key] = targets_by_id
             for mid, target_path in targets_by_id.items():
                 _check_package_import_visibility(

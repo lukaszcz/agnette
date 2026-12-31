@@ -45,6 +45,7 @@ from agnette.agl.artifact_cache import (
     retained_resolved_modules,
 )
 from agnette.agl.attributes import is_param_declaration
+from agnette.agl.diagnostics import AglError
 from agnette.agl.infix import Fixity
 from agnette.agl.modules.ids import (
     ModuleId,
@@ -66,9 +67,9 @@ from agnette.agl.scope.imports import (
     WildcardTarget,
     alias_prefix,
     build_import_env,
+    exported_hint,
     matching_atoms,
     target_modules,
-    trait_member_paths,
     validate_import_items,
 )
 from agnette.agl.scope.instance_keys import declaration_name
@@ -91,7 +92,6 @@ from agnette.agl.scope.symbols import (
     TypeOwner,
     TypeSelection,
     UnknownMemberError,
-    UnknownQualifierError,
     builtin_type_static_kind,
     host_params_of,
     import_item_spellings,
@@ -596,7 +596,6 @@ def _resolve_reexports(
     denotations: Denotations,
     *,
     validate: bool,
-    is_trait: Callable[[QName], bool] = lambda _qname: False,
 ) -> None:
     """Fixed-point resolution of *component*'s explicit export declarations.
 
@@ -635,7 +634,6 @@ def _resolve_reexports(
             lambda path: through(target_mid, path),
             denotations,
             allow_missing=allow_missing,
-            is_trait=is_trait,
         )
 
     def propagate() -> SourceSpan | None:
@@ -708,8 +706,8 @@ def _converge(step: Callable[[], SourceSpan | None], declarations: int) -> None:
         if changed is None:
             return
     raise AglScopeError(
-        "Cyclic re-exports never settle: following this 'export' around its module cycle "
-        "keeps adding declarations.",
+        "This 'export' closes a cycle of modules exporting one another, and each round of it adds "
+        "names nested deeper; export them from the module declaring them instead.",
         span=changed,
     )
 
@@ -736,7 +734,6 @@ def _compute_reexport_additions(
     denotations: Denotations,
     *,
     allow_missing: bool = False,
-    is_trait: Callable[[QName], bool] = lambda _qname: False,
 ) -> _Additions:
     """Compute declaration and scope identities forwarded by one export.
 
@@ -791,7 +788,7 @@ def _compute_reexport_additions(
                 render_route_member(decl.module_path, prefix),
                 span=decl.span,
                 repair=MissRepair.NOT_EXPORTED,
-                trait_members=trait_member_paths(prefix, target_exports, is_trait),
+                advice=exported_hint(prefix, map(_path, (*target_exports, *target_scopes))),
             )
         return declarations, scopes, reached
 
@@ -1105,6 +1102,50 @@ def _library_tables(graph: ModuleGraph) -> _LibraryTables:
     return _LibraryTables(modules, before, after)
 
 
+@dataclass(frozen=True, slots=True)
+class _Importable:
+    """The modules of *graph* its module *importer* could import, by what they export."""
+
+    graph: ModuleGraph
+    importer: ModuleId
+    exports: Mapping[ModuleId, Mapping[NameAtom, QName]]
+    scope_exports: Mapping[ModuleId, Mapping[NameAtom, ScopeOrigins]]
+    types: Mapping[QName, TypeNamespaceDeclaration]
+
+    def exporting(self, name: str, kind: LookupKind | None) -> tuple[str, ...]:
+        """See :meth:`Importable.exporting`; where some declare *name*, those alone."""
+        found = {
+            module: origin
+            for module, exported in self.exports.items()
+            if (origin := exported.get(name)) is not None and self._fits(origin, kind)
+        }
+        if kind is None:
+            for module, scopes in self.scope_exports.items():
+                if name in scopes:
+                    found.setdefault(module, (module, name))
+        modules = [module for module in found if self._can_import(module)]
+        declaring = [module for module in modules if found[module][0] == module]
+        return tuple(sorted(module.path_str() for module in declaring or modules))
+
+    def module(self, route: tuple[str, ...]) -> str | None:
+        """See :meth:`Importable.module`."""
+        candidates = (ModuleId(route), ModuleId(("std", *route)))
+        return next((mid.path_str() for mid in candidates if self._can_import(mid)), None)
+
+    def _fits(self, origin: QName, kind: LookupKind | None) -> bool:
+        declaration = self.types.get(origin)
+        if kind is LookupKind.VALUE:
+            return declaration is None or declares_constructor(declaration)
+        return declaration is not None and (
+            kind is not LookupKind.CONSTRUCTOR or declares_constructor(declaration)
+        )
+
+    def _can_import(self, module: ModuleId) -> bool:
+        importer = self.graph.modules[self.importer].path
+        target = self.graph.import_target(module, importer=importer)
+        return target is not None and target != importer
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -1127,50 +1168,6 @@ def _reusable(
 
 
 def resolve_program(
-    graph: ModuleGraph,
-    *,
-    entry_repl_session_scope: ScopeNode | None = None,
-    entry_repl_session_scope_nodes: Mapping[ScopePath, ScopeNode] | None = None,
-    entry_repl_session_type_paths: Mapping[ScopePath, TypeOwner] | None = None,
-    entry_repl_session_fixities: Mapping[str, Fixity] | None = None,
-    cached_modules: Mapping[ModuleId, ResolvedModule] | None = None,
-    resolutions: dict[ModuleId, ResolvedModule] | None = None,
-) -> ResolvedProgram:
-    """Run the full scope-resolution pass (:func:`_resolve_program`).
-
-    An unknown qualifier whose module route names a module the module it is written in could
-    import (:meth:`ModuleGraph.import_target`), other than itself, is reported with the advice
-    to import it.
-    """
-    try:
-        return _resolve_program(
-            graph,
-            entry_repl_session_scope=entry_repl_session_scope,
-            entry_repl_session_scope_nodes=entry_repl_session_scope_nodes,
-            entry_repl_session_type_paths=entry_repl_session_type_paths,
-            entry_repl_session_fixities=entry_repl_session_fixities,
-            cached_modules=cached_modules,
-            resolutions=resolutions,
-        )
-    except UnknownQualifierError as error:
-        # A module's source is labelled by its file's canonical path.
-        importer = next(
-            (
-                loaded.path
-                for loaded in graph.modules.values()
-                if loaded.path is not None and str(loaded.path) == error.site.source.label
-            ),
-            None,
-        )
-        found = (
-            graph.import_target(ModuleId(error.route), importer=importer) if error.route else None
-        )
-        if found is not None and found != importer:
-            raise error.importing() from None
-        raise
-
-
-def _resolve_program(
     graph: ModuleGraph,
     *,
     entry_repl_session_scope: ScopeNode | None = None,
@@ -1448,6 +1445,7 @@ def _resolve_program(
             cross_module_type_owners=cross_module_type_owners,
             site_sources=sources_of,
             fixity_of=fixity_of,
+            importable=_Importable(graph, mid, export_maps, scope_export_maps, all_public_types),
             all_public_types=all_public_types,
             type_owners=(
                 type_owners.with_retained(mid, retained_type_owners)
@@ -1464,9 +1462,6 @@ def _resolve_program(
             spaced_qualifiers=loaded.spaced_qualifiers,
             source_text=loaded.source_text,
         )
-
-    def is_trait(qname: QName) -> bool:
-        return isinstance(all_public_types.get(qname), TraitDef)
 
     def unreadable_value(qname: QName) -> bool:
         """Whether *qname* is a value other than a ``builtin def``; a constructing alias is one."""
@@ -1500,7 +1495,6 @@ def _resolve_program(
             scope_export_maps,
             alias_origins,
             unreadable_value,
-            is_trait,
         )
 
     def reexport(members: tuple[ModuleId, ...], *, validate: bool) -> None:
@@ -1521,7 +1515,6 @@ def _resolve_program(
             through,
             _Reaching(type_owners, reached_beneath),
             validate=validate,
-            is_trait=is_trait,
         )
 
     def settle(members: tuple[ModuleId, ...]) -> SourceSpan | None:
@@ -1657,6 +1650,9 @@ def _resolve_program(
                 for mid in resolved_modules
             },
         )
+    except AglError as error:
+        # Nothing catches it to try another reading, and its advice still has the resolvers.
+        raise error.advised()
     finally:
         # Readers and index callbacks retain this map. Break their resolver
         # back-references on success and on header, collect or body failure.

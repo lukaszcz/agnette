@@ -1,1 +1,1 @@
-{"diagnostic": {"message_contains": ["redundant"]}}
+{"diagnostic": {"message_contains": ["redundant", "remove"]}}
