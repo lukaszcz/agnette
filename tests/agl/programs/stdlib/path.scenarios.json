@@ -10,7 +10,7 @@
       "expect": {
         "stdout_contains": [
           "work/notes/draft.txt\nwork/notes\ndraft.txt\ndraft\nOption::Some(value = \".txt\")\nwork/notes/draft.bak\nwork/notes/renamed.md\nwork/notes/draft.txt\nnotes/draft.txt\nfalse\ntrue\ntrue\n[\"work\", \"notes\", \"draft.txt\"]\ntrue\ntrue\n",
-          "work/extra\n/abs/b\narchive.tar\narchive.tar\nother\nOption::None\n../c\n../..\nfalse\nwork/~/notes\nOption::Some(value = \"/one\")\nOption::None\nOption::None\n[\"/\", \"one\", \"two\"]\ntrue\n"
+          "work/extra\n/abs/b\narchive.tar\narchive.tar\nother\nOption::None\n../c\n../..\nfalse\nwork/~/notes\nOption::Some(value = \"/one\")\nb/c\na/b\nOption::None\nOption::None\n[\"/\", \"one\", \"two\"]\ntrue\n"
         ]
       }
     },
@@ -24,7 +24,7 @@
       "expect": {
         "stdout_contains": [
           "\nwork\nnotes\nnotes\nOption::None\nwork/notes.bak\nwork/renamed.md\nwork/notes\nnotes\nfalse\ntrue\ntrue\n[\"work\", \"notes\"]\ntrue\ntrue\n",
-          "work/extra\n/abs/b\narchive.tar\narchive.tar\nother\nOption::None\n../c\n../..\nfalse\nwork/~/notes\nOption::Some(value = \"/one\")\nOption::None\nOption::None\n[\"/\", \"one\", \"two\"]\ntrue\n"
+          "work/extra\n/abs/b\narchive.tar\narchive.tar\nother\nOption::None\n../c\n../..\nfalse\nwork/~/notes\nOption::Some(value = \"/one\")\nb/c\na/b\nOption::None\nOption::None\n[\"/\", \"one\", \"two\"]\ntrue\n"
         ]
       }
     },
@@ -38,7 +38,7 @@
       "expect": {
         "stdout_contains": [
           "work/notes\nwork/notes\n\n\nOption::None\nwork/notes.bak\nwork/notes/renamed.md\nwork/notes\nnotes\nfalse\ntrue\ntrue\n[\"work\", \"notes\"]\ntrue\ntrue\n",
-          "work/extra\n/abs/b\narchive.tar\narchive.tar\nother\nOption::None\n../c\n../..\nfalse\nwork/~/notes\nOption::Some(value = \"/one\")\nOption::None\nOption::None\n[\"/\", \"one\", \"two\"]\ntrue\n"
+          "work/extra\n/abs/b\narchive.tar\narchive.tar\nother\nOption::None\n../c\n../..\nfalse\nwork/~/notes\nOption::Some(value = \"/one\")\nb/c\na/b\nOption::None\nOption::None\n[\"/\", \"one\", \"two\"]\ntrue\n"
         ]
       }
     }
