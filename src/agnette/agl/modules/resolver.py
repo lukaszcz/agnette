@@ -16,8 +16,11 @@ the iteration order of the unordered :class:`~agnette.agl.modules.roots.RootSet`
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 
+from agnette.agl.diagnostics import close_name_hint
 from agnette.agl.modules.errors import AmbiguousModule, ModuleNotFound, ModulePrefixNotFound
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.roots import RootSet
@@ -87,7 +90,9 @@ def resolve_module(
             canonical_hits[file.resolve()] = tree.root
 
     if not canonical_hits:
-        raise ModuleNotFound(module_id, tuple(searched), tuple(tried), span=span)
+        error = ModuleNotFound(module_id, tuple(searched), tuple(tried), span=span)
+        error.advise = partial(_similar_module, module_id, roots, tried)
+        raise error
 
     if len(canonical_hits) > 1:
         candidates = tuple(sorted(canonical_hits.keys()))
@@ -95,6 +100,24 @@ def resolve_module(
 
     (canon,) = canonical_hits
     return canon
+
+
+def _similar_module(module_id: ModuleId, roots: RootSet, tried: Sequence[Path]) -> str:
+    """The advice for *module_id*, found at none of *tried*: a module spelled like it.
+
+    A standard-library module of its whole path, else one beside where it was looked for.
+    """
+    standard = ModuleId(("std", *module_id.segments))
+    try:
+        resolve_module(standard, roots)
+    except (AmbiguousModule, ModuleNotFound):
+        beside = {
+            "/".join((*module_id.segments[:-1], file.stem))
+            for path in tried
+            for file in path.parent.glob("*.agl")
+        }
+        return close_name_hint(module_id.path_str(), beside)
+    return close_name_hint(standard.path_str(), (standard.path_str(),))
 
 
 def expand_wildcard(

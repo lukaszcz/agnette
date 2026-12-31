@@ -31,7 +31,11 @@ from typing import TypeAlias as TypingTypeAlias
 
 from agnette.agl.attributes import ProgramOptionSpec, is_param_declaration
 from agnette.agl.builtin_traits import BuiltinTrait
-from agnette.agl.diagnostics import AglError, dollar_spacing_hint, wrong_type_argument_count
+from agnette.agl.diagnostics import (
+    AglError,
+    dollar_spacing_hint,
+    wrong_type_argument_count,
+)
 from agnette.agl.infix import Fixity
 from agnette.agl.modules.ids import (
     ENTRY_ID,
@@ -60,6 +64,7 @@ from agnette.agl.syntax.nodes import (
     LetDecl,
     Param,
     Program,
+    QualifierChain,
     TypeAlias,
     TypeNamespaceDeclaration,
     UseDecl,
@@ -401,16 +406,6 @@ def immutable_assignment_message(name: str, kind: BinderKind, *, cross_module: b
     hinted = kind is BinderKind.let_binding and not cross_module
     hint = " Declare with 'var' to make the variable mutable." if hinted else ""
     return f"Cannot assign to '{name}': {_IMMUTABLE_BINDER_PHRASES[kind]} (immutable).{hint}"
-
-
-def undefined_name_message(name: str) -> str:
-    """Return the canonical undefined-name rejection message for *name*.
-
-    Appends :func:`~agnette.agl.diagnostics.dollar_spacing_hint` when *name* looks
-    like a verbatim literal written without a space (``exec$ date``).
-    """
-    hint = dollar_spacing_hint(name) or ""
-    return f"'{name}' is not defined.{hint}"
 
 
 def duplicate_binder_message(name: str) -> str:
@@ -1413,12 +1408,23 @@ def reject_unreadable_binding_name(
         )
     if is_operator_name(name) and is_qualifier():
         raise AglScopeError(
-            f"A scope or module alias must be an identifier, not '{name}'.", span=span
+            f"'{name}' is an operator name, which cannot name a scope, type or module; "
+            "choose a name of letters.",
+            span=span,
         )
 
 
 class FinallyExitError(AglScopeError):
     """A ``return``, ``break`` or ``continue`` leaving a ``finally`` body."""
+
+
+def undefined_name(name: str, span: SourceSpan) -> AglScopeError:
+    """Return the diagnostic for bare value *name* selecting nothing.
+
+    Its message ends with :func:`~agnette.agl.diagnostics.dollar_spacing_hint` when
+    *name* looks like a verbatim literal written without a space (``exec$ date``).
+    """
+    return AglScopeError(f"'{name}' is not defined.{_spelling_hint(name)}", span=span)
 
 
 class NoVisibleConstructorError(AglScopeError):
@@ -1714,7 +1720,8 @@ class DuplicateDeclarationError(AglScopeError):
     declaration the module exports under that name, when a re-export
     conflict is the duplicate; *beside_scope* spells the declaration it
     exports under the name of an exported scope. *previous* is where the
-    module's source first declared the name, noted when given.
+    module's source first declared the name, noted when given; *earlier_entry*
+    says that an earlier REPL entry did.
     """
 
     def __init__(
@@ -1724,6 +1731,7 @@ class DuplicateDeclarationError(AglScopeError):
         reexports: tuple[str, ...] = (),
         beside_scope: str | None = None,
         previous: SourceSpan | None = None,
+        earlier_entry: bool = False,
         span: SourceSpan,
     ) -> None:
         if reexports:
@@ -1732,7 +1740,8 @@ class DuplicateDeclarationError(AglScopeError):
         elif beside_scope is not None:
             message = f"Name '{name}' is exported both as a scope and for '{beside_scope}'."
         else:
-            message = f"Name '{name}' is already declared in this scope."
+            where = "as a value by an earlier entry" if earlier_entry else "in this scope"
+            message = f"Name '{name}' is already declared {where}."
         related = () if previous is None else ((f"'{name}' is declared here", previous),)
         super().__init__(message, span=span, related=related)
         self.name = name
@@ -1750,6 +1759,7 @@ class MissRepair(enum.Enum):
 
     NOT_EXPORTED = "Its module exports no declaration of that name."
     IMPORT_MODULE = "A 'use' names a module only after an 'import' of it."
+    TYPE_PARAMETER = "It is a type parameter here, which has no members."
 
 
 def _repair_text(repair: MissRepair | None) -> str:
@@ -1762,8 +1772,7 @@ class UnknownQualifierError(AglScopeError):
 
     *qualifier* is spelled as written; every miss shares this one message,
     with *repair* when the decision knows one, and :func:`_spelling_hint`.
-    *route* is the module route the qualifier leads with, if it can name a
-    module; *importable* advises importing that module, which exists.
+    *chain* is the spelling the qualifier leads.
     """
 
     def __init__(
@@ -1772,39 +1781,25 @@ class UnknownQualifierError(AglScopeError):
         *,
         span: SourceSpan,
         repair: MissRepair | None = None,
-        route: tuple[str, ...] = (),
-        importable: bool = False,
+        chain: QualifierChain,
     ) -> None:
-        module = "/".join(route)
-        advice = (
-            f" Module '{module}' exists but is not imported here; add 'import {module}'."
-            if importable
-            else ""
-        )
         super().__init__(
             f"Unknown qualifier '{qualifier}': no imported module route, scope, or type "
-            f"is named so here.{_repair_text(repair)}{advice}{_spelling_hint(qualifier)}",
+            f"is named so here.{_repair_text(repair)}{_spelling_hint(qualifier)}",
             span=span,
         )
         self.qualifier = qualifier
         self.repair = repair
-        self.route = route
-        self.site = span
-
-    def importing(self) -> UnknownQualifierError:
-        """This error, advising to import the module its route names."""
-        return UnknownQualifierError(
-            self.qualifier, span=self.site, repair=self.repair, route=self.route, importable=True
-        )
+        self.chain = chain
 
 
 class UnknownMemberError(AglScopeError):
     """A qualifier that resolves, but whose full spelling selects no member.
 
     *spelling* is the qualified name as written; every miss shares this one
-    message, with *repair* when the decision knows one, and
-    :func:`_spelling_hint`. *trait_members* are the trait members the spelling
-    misses for leaving out their trait.
+    message, with *repair* when the decision knows one, *advice* and
+    :func:`_spelling_hint`. *chain* is the spelling up to the member missed,
+    which itself *qualifies* what is written after it.
     """
 
     def __init__(
@@ -1813,17 +1808,19 @@ class UnknownMemberError(AglScopeError):
         *,
         span: SourceSpan,
         repair: MissRepair | None = None,
-        trait_members: Sequence[tuple[str, ...]] = (),
+        advice: str = "",
+        chain: QualifierChain | None = None,
+        qualifies: bool = False,
     ) -> None:
-        named = " or ".join(f"'{'::'.join(path)}'" for path in trait_members)
-        through = f" A trait member is named through its trait: {named}." if named else ""
         super().__init__(
-            f"'{spelling}' names no visible member.{_repair_text(repair)}{through}"
+            f"'{spelling}' names no visible member.{_repair_text(repair)}{advice}"
             f"{_spelling_hint(spelling)}",
             span=span,
         )
         self.spelling = spelling
         self.repair = repair
+        self.chain = chain
+        self.qualifies = qualifies
 
 
 class SpacedQualifierError(AglScopeError):

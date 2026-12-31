@@ -558,7 +558,7 @@ _SCENARIOS = {
                 ),
                 "typeentry-A": rejected(
                     "lib::Box[int]",
-                    AglScopeError,
+                    AglTypeError,
                     "int",
                     type_entry="record lib::Box[int]\n  value: int",
                 ),

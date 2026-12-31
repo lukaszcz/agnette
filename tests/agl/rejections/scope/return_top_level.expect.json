@@ -1,1 +1,1 @@
-{"diagnostic": {"line": 1, "message_contains": ["static module root"]}}
+{"diagnostic": {"line": 1, "message_contains": ["module root"]}}

@@ -28,6 +28,6 @@ Inline `agm exec -c` sources without a `program def` are wrapped into a syntheti
 
 - `src/agnette/agl/keywords.py`, `lexer/` — keyword inventory and lexing; `lexer/scanner.py` raw scanning, `lexer/layout.py` INDENT/DEDENT and continuation.
 - `src/agnette/agl/value_syntax/` — shared literal scanning and the host value-syntax reader.
-- `src/agnette/agl/grammar/agl.lark`, `parser/` — grammar, AST construction, syntax errors, inline-source wrapping.
+- `src/agnette/agl/grammar/agl.lark`, `parser/` — grammar, AST construction, syntax errors and their hints (`hints.py`), inline-source wrapping.
 - `src/agnette/agl/syntax/` — AST nodes, spans, the generic visitor, constant predicate and module-constant folding, resource paths.
 - `src/agnette/agl/attributes.py` — the built-in attribute catalog.

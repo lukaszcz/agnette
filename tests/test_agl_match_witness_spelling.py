@@ -451,7 +451,7 @@ def _repl_witness(tmp_path: Path, setup: list[str], entry: str) -> str:
         assert session.eval_entry(line).ok
     failed = session.eval_entry(entry)
     assert not failed.ok
-    witness = re.search(r"missing pattern: (.*)\.$", failed.diagnostics[0].message)
+    witness = re.search(r"missing pattern: (.*)\. Add", failed.diagnostics[0].message)
     assert witness is not None
     assert session.eval_entry(f"{entry} | {witness.group(1)} => 1").ok
     return witness.group(1)
@@ -475,7 +475,7 @@ def test_repl_witness_is_spelled_at_the_entry(tmp_path: Path) -> None:
     entry = "def f(v: Color) -> int = case v of | Red => 0"
     failed = session.eval_entry(entry)
     assert not failed.ok
-    witness = re.search(r"missing pattern: (.*)\.$", failed.diagnostics[0].message)
+    witness = re.search(r"missing pattern: (.*)\. Add", failed.diagnostics[0].message)
     assert witness is not None
     assert witness.group(1) == "Blue"
     assert session.eval_entry(f"{entry} | {witness.group(1)} => 1").ok

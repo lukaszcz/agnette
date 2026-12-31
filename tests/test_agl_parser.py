@@ -5029,7 +5029,7 @@ class TestImportDecl:
         assert tuple(segment.name for segment in decl.target) == ("C",)
 
     def test_import_alias_tail_with_whitespace_is_rejected_by_the_transformer(self) -> None:
-        with pytest.raises(AglSyntaxError, match="alias"):
+        with pytest.raises(AglSyntaxError, match="'as'"):
             parse("import module as Alias ::*")
 
     @pytest.mark.parametrize(

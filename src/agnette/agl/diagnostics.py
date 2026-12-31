@@ -15,17 +15,25 @@ for diagnostic callers.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal, NamedTuple, Sequence, TypeVar, overload
+from typing import Literal, NamedTuple, Self, Sequence, TypeVar, overload
 
 # Re-export the canonical source-span definitions.
 from agnette.agl.syntax.spans import UNKNOWN_SOURCE as UNKNOWN_SOURCE
 from agnette.agl.syntax.spans import SourceSpan as SourceSpan
 from agnette.agl.warnings import StaticWarning
 from agnette.core.path import display_path
-from agnette.util.text import counted, name_clause, sentence_case
+from agnette.util.text import (
+    close_names,
+    counted,
+    name_clause,
+    one_of,
+    quoted,
+    sentence_case,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,19 +222,24 @@ def format_diagnostic(diagnostic: Diagnostic, *, source_name: str | None = "<agl
 
 
 def static_root_message(
-    message: str, *, subject: str, file_backed: bool, declares_program_entry: bool
+    message: str,
+    *,
+    advice: str = "",
+    subject: str,
+    file_backed: bool,
+    declares_program_entry: bool,
 ) -> str:
     """Return a static-module-root rejection, explained where that helps.
 
     Inline source that declares its own ``program def`` is an ordinary module
     rather than a wrapped command, which is the one situation the extra
     sentence explains; a file module and inline source with no entry of its own
-    get the bare rule. *subject* names what the offending root item is (for
+    get the bare rule and the *advice*, if any. *subject* names what the offending root item is (for
     example ``"statements"`` or ``"bindings"``) so the sentence reads correctly
     at every rejection site.
     """
     if file_backed or not declares_program_entry:
-        return message
+        return f"{message} {advice}" if advice else message
     return (
         f"{message} Inline source that declares a 'program def' is an ordinary "
         f"module: move {subject} into the program body."
@@ -250,6 +263,37 @@ def name_hint(name: str, known: Iterable[str], label: str) -> str:
     """
     clause = sentence_case(name_clause(name, known, label))
     return f" {clause}{'' if clause.endswith('?') else '.'}" if clause else ""
+
+
+def close_name_hint(name: str, known: Iterable[str]) -> str:
+    """Return the sentence, led by a space, offering the *known* names spelled like *name*.
+
+    Empty when none is; for a *known* too many to list, such as every name of a scope.
+    """
+    return name_hint(name, close_names(name, known), "")
+
+
+#: At most this many spellings of what an unresolved name may mean are offered.
+OFFERED_SPELLINGS = 4
+
+
+def spelled_hint(spellings: Sequence[str]) -> str:
+    """Return the sentence, led by a space, giving the *spellings* that work for a name."""
+    return f" It is reachable as {one_of(map(quoted, spellings[:OFFERED_SPELLINGS]))}."
+
+
+#: The start of a word written as a prefixed string literal is, as in ``f"..."``.
+_PREFIXED_STRING = re.compile(r"""(?:\w*\()*(?:f|r|b|fr|rf|br|rb)["']""", re.IGNORECASE)
+
+
+def string_prefix_hint(words: Iterable[str]) -> str:
+    """Return the hint for *words* one of which begins as a prefixed string does, or nothing.
+
+    Such a prefix is part of a name in AgL: ``f"x"`` is one name, and ``f"x y"`` are two.
+    """
+    if not any(map(_PREFIXED_STRING.match, words)):
+        return ""
+    return " A string literal takes no prefix, and interpolates with '%{x}'."
 
 
 def dollar_spacing_hint(name: str) -> str | None:
@@ -277,15 +321,23 @@ def piping_hint() -> str:
     (``f x y``) or a `$` literal (``f x $ y``). The hint suggests piping the
     literal in instead, e.g. ``print <| exec $ date``.
     """
-    return " Juxtaposition never chains; pipe the '$' literal instead, e.g. 'print <| exec $ date'."
+    return (
+        " Only a single argument may follow a function without parentheses: "
+        "pipe the '$' literal instead, e.g. 'print <| exec $ date'."
+    )
 
 
 class AglError(Exception):
     """Base class for all fatal AgL pipeline errors.
 
     ``related`` carries semantic ``(message, SourceSpan)`` pairs until the
-    error is converted into a source-aware :class:`Diagnostic`.
+    error is converted into a source-aware :class:`Diagnostic`. ``advise``, when
+    set, returns what to write instead, as a sentence led by a space, or nothing.
+    It may read every name of the program, so it is asked only once nothing
+    catches the error to try another reading (:meth:`advised`).
     """
+
+    advise: Callable[[], str] | None = None
 
     def __init__(
         self,
@@ -297,6 +349,13 @@ class AglError(Exception):
         super().__init__(message)
         self.span = span
         self.related = tuple(related)
+
+    def advised(self) -> Self:
+        """This error, its message completed with the advice."""
+        if self.advise is not None:
+            self.args = (f"{self}{self.advise()}",)
+            self.advise = None
+        return self
 
     def to_diagnostic(self) -> Diagnostic:
         related = tuple(
@@ -331,22 +390,21 @@ class AglTypeError(AglError):
     """
 
 
-def type_name_not_a_value(name: str, span: SourceSpan, *, is_trait: bool = False) -> AglTypeError:
+def type_name_not_a_value(
+    name: str, span: SourceSpan, *, is_trait: bool = False, instead: str = "it has no constructor"
+) -> AglTypeError:
     """Return the diagnostic for a type name that denotes no constructor value.
 
     Raised wherever a type name is found in a value position -- by scope when
     no value of that name is visible, by typecheck when a constructor
     position names a type without one -- so the reader is told the same
-    thing wherever the name was written and whatever declared it. A builtin trait
-    has no constructor, so its message suggests none.
+    thing wherever the name was written and whatever declared it. *instead*
+    is the clause saying what to write, when more is known than that nothing
+    constructs the type.
     """
     if is_trait:
         return AglTypeError(f"'{name}' is a trait, not a value.", span=span)
-    return AglTypeError(
-        f"'{name}' is a type name, not a value; "
-        "use it with a constructor call (e.g. 'EnumName::Member' or 'RecordName(...)').",
-        span=span,
-    )
+    return AglTypeError(f"'{name}' is a type name, not a value; {instead}.", span=span)
 
 
 class CycleAlias(NamedTuple):
@@ -368,7 +426,11 @@ def alias_cycle_error[E: AglError](error: type[E], cycle: Iterable[CycleAlias]) 
     targets, typecheck one through a structural target.
     """
     _order, spelling, span = min(cycle, key=_declaration_order)
-    return error(f"Type alias '{spelling}' is part of a cycle.", span=span)
+    return error(
+        f"Type alias '{spelling}' is part of a cycle: its target leads back to it; "
+        "declare a recursive type as a 'record' or an 'enum'.",
+        span=span,
+    )
 
 
 def unknown_type(name: str, span: SourceSpan | None) -> AglTypeError:
@@ -387,14 +449,19 @@ def not_a_type(spelling: str, span: SourceSpan | None) -> AglTypeError:
 class HiddenMemberError(AglTypeError):
     """An owner spelling that names a member no route at its site currently reaches.
 
-    An import or a ``use`` hides it -- directly, or through an alias whose
-    target it hides. Scope raises it wherever owner selection fails: values,
-    patterns, ``is`` tests, method receivers, and type annotations alike.
+    The ``hiding`` of an import, a ``use`` or a re-export removes it --
+    directly, or through an alias whose target it removes. Scope raises it
+    wherever owner selection fails: values, patterns, ``is`` tests, method
+    receivers, and type annotations alike.
     """
 
     def __init__(self, owner: str, member: str, *, span: SourceSpan | None) -> None:
         spelled = f"{owner}::{member}" if owner else member
-        super().__init__(f"'{spelled}' is hidden by its import or 'use'.", span=span)
+        super().__init__(
+            f"'{spelled}' is hidden by the 'hiding' list of an import, 'use' or export; "
+            "remove the entry naming it, or the scope or type it is in, from that list.",
+            span=span,
+        )
 
 
 class ReferencedMemberError(AglTypeError):

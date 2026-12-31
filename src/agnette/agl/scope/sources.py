@@ -40,6 +40,7 @@ from agnette.agl.scope.imports import (
     ImportEnv,
     ImportWay,
     ItemDeclaration,
+    ModuleContribution,
     NameAtom,
     QName,
     ScopeOrigins,
@@ -496,14 +497,6 @@ class ModuleSources(SourcesHost):
             member
             for member in self.injected_members_named(name).values()
             if isinstance(member, ConstructorRef)
-        )
-
-    def traits_with_member(self, name: str) -> Iterator[str]:
-        """The names of the traits this module reads that declare a member *name*."""
-        return (
-            _bare_path(member.trait[1])[-1]
-            for member in self.injected_members_named(name).values()
-            if isinstance(member, TraitMemberRef)
         )
 
     def _build_injected_member_index(self) -> dict[str, dict[QName, InjectedMember]]:
@@ -2002,6 +1995,34 @@ class ModuleSources(SourcesHost):
                 for atom, qname in surface.members.items():
                     if not self._ways_remove(surface.member_ways[atom], qname):
                         yield qname
+
+    def contributions(self) -> Iterable[ModuleContribution]:
+        """What each module this one imports contributes."""
+        return self._import_env.contributions.values()
+
+    def imported_routes(self) -> Iterable[tuple[str, ...]]:
+        """The unanchored routes naming a module this one imports."""
+        return self._import_env.suffix_routes
+
+    def declared_paths(self) -> Iterator[tuple[ModuleId, ScopePath]]:
+        """Every full path the program declares, and any this module reads one by."""
+        for table in (
+            self._decl_info,
+            self._all_public_types,
+            self._cross_module_constructor_refs,
+        ):
+            for module, atom in table:
+                yield module, _bare_path(atom)
+        for module, path, name in self._declarations:
+            yield module, (*path, name)
+        for path, node in self._scope_nodes.items():
+            for name in node.members:
+                yield self._module_id, (*path, name)
+        for contribution in self.contributions():
+            for atom in contribution.members:
+                yield contribution.module, _bare_path(atom)
+        for path, (module, _declared) in self._bindings()[0]:
+            yield module, path
 
     def tail_type_names(self) -> frozenset[str]:
         """The names of the types the root import tails expose and no ``hiding`` removes."""

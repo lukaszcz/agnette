@@ -47,6 +47,7 @@ The parser keeps attributes verbatim; scope gives them meaning. One walk checks 
 - `src/agnette/agl/scope/resolver.py` — one module's declaration collection, body walk, and classification.
 - `src/agnette/agl/scope/lookup.py`, `hiding.py` — full-path lookup and its verdicts; identity-based hiding.
 - `src/agnette/agl/scope/sources.py`, `imports.py`, `uses.py` — what a module's lookups read: own declarations and aliases, imports, `use`s; the speller.
+- `src/agnette/agl/scope/suggestions.py` — what to write instead of a name that selects nothing, worked out only for the error that is reported.
 - `src/agnette/agl/scope/type_owners.py`, `type_names.py` — the owner of each type path, alias targets.
 - `src/agnette/agl/scope/attributes.py`, `bindings.py`, `instance_keys.py` — attribute recognition, static-binding reads, instance names.
 - `src/agnette/agl/scope/symbols.py` — symbol kinds, side tables (`ModuleResolution`, `AttributeFacts`), scope errors.

@@ -78,12 +78,17 @@ MatchWitness: TypeAlias = (
 
 @dataclass(frozen=True, slots=True)
 class NonExhaustiveIssue:
-    """One source case has a reachable failure path."""
+    """One source case has a reachable failure path.
+
+    *witness* is a value it leaves unmatched; *further* are the other constructors
+    of the scrutinee's type no arm mentions.
+    """
 
     site_node_id: int
     span: SourceSpan
     witness: MatchWitness
     module_id: ModuleId
+    further: tuple[MatchWitness, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,12 +183,20 @@ def match_issue_error(issue: MatchIssue, spellers: ConstructorSpellers) -> AglEr
     """
     if isinstance(issue, NonExhaustiveIssue):
         speller = spellers(issue.module_id)
-        missing = render_witness(issue.witness, speller)
+        missing = [render_witness(item, speller) for item in (issue.witness, *issue.further)]
         remainders = "; ".join(open_remainders(issue.witness, speller))
         note = f" ({remainders})" if remainders else ""
-        message = f"Non-exhaustive case; missing pattern: {missing}{note}."
+        several = len(missing) > 1
+        own = "" if missing == ["_"] else f"a branch for {'each' if several else 'it'}, or "
+        message = (
+            f"Non-exhaustive case; missing pattern{'s' if several else ''}: "
+            f"{', '.join(missing)}{note}. Add {own}a final '| _ => ...'."
+        )
         return NonExhaustiveMatchError(message, span=issue.span)
-    message = "Redundant case arm; this pattern can never be selected."
+    message = (
+        "Redundant case arm; its pattern matches no value that the arms above it leave. "
+        "Remove it, or move it up if it is more specific than one of them."
+    )
     return RedundantArmError(message, span=issue.span)
 
 

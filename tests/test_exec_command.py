@@ -995,8 +995,9 @@ class TestInlineSourceDiagnostics:
         entry = tmp_path / "prog.agl"
         entry.write_text('program def main() -> unit =\n  print "hi"\nprint "top"\n')
         err = self._failing_stderr(file_args(entry), capsys)
-        assert "static module root" in err
-        assert "program def" not in err
+        assert "module root" in err
+        assert "'program def'" in err
+        assert "Inline source" not in err
 
     def test_file_assignment_at_module_root_keeps_the_plain_message(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -1004,8 +1005,9 @@ class TestInlineSourceDiagnostics:
         entry = tmp_path / "prog.agl"
         entry.write_text("var x = 1\nprogram def main() -> unit = print x\nx := 2\n")
         err = self._failing_stderr(file_args(entry), capsys)
-        assert "static module root" in err
-        assert "program def" not in err
+        assert "module root" in err
+        assert "'program def'" in err
+        assert "Inline source" not in err
 
     def test_file_non_constant_root_binding_keeps_the_plain_message(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

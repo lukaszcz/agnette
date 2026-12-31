@@ -533,7 +533,7 @@ def test_static_root_rejection_without_a_program_def_omits_the_inline_explanatio
 
     for result in (statement, binding):
         assert not result.ok
-        assert "program def" not in result.diagnostics[0].message
+        assert "Inline source" not in result.diagnostics[0].message
 
 
 def test_static_root_rejection_explains_a_declared_inline_program_def() -> None:
@@ -547,4 +547,4 @@ def test_static_root_rejection_explains_a_declared_inline_program_def() -> None:
 
     for result in (statement, binding):
         assert not result.ok
-        assert "program def" in result.diagnostics[0].message
+        assert "Inline source" in result.diagnostics[0].message

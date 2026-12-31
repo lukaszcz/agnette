@@ -680,7 +680,8 @@ class TestPackageRootsAndVisibility:
                 default_stdlib=False,
             )
 
-        assert exc_info.value.target == "helper"
+        assert exc_info.value.target == "alpha"
+        assert "'alpha/helper'" in str(exc_info.value)
 
     def test_package_module_rejects_an_unowned_implicit_prelude_without_a_location(
         self, tmp_path: Path

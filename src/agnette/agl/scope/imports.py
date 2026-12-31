@@ -15,6 +15,7 @@ from threading import Lock
 from types import MappingProxyType
 from typing import TypeAlias
 
+from agnette.agl.diagnostics import name_hint, spelled_hint
 from agnette.agl.modules.ids import ModuleId, spell_declaration
 from agnette.agl.scope.symbols import (
     MissRepair,
@@ -365,22 +366,17 @@ def _selected_public_atoms(
     return tuple(matched_exports), tuple(matched_scopes)
 
 
-def trait_member_paths(
-    prefix: PathAtom,
-    exports: Mapping[NameAtom, QName],
-    is_trait: Callable[[QName], bool],
-) -> tuple[PathAtom, ...]:
-    """Return the exported trait members that *prefix* names without their trait."""
-    *scope, name = prefix
-    return tuple(
-        path
-        for path in map(_path, exports)
-        if len(path) > 1
-        and path[-1] == name
-        and path[:-2] == tuple(scope)
-        and (owner := exports.get(_atom(path[:-1]))) is not None
-        and is_trait(owner)
-    )
+def exported_hint(path: PathAtom, exported: Iterable[PathAtom]) -> str:
+    """The advice for *path*, none of the *exported* paths of its module.
+
+    The exported paths ending in its name, else the names beside it spelled like it, else them all.
+    """
+    paths = sorted({declared[:end] for declared in exported for end in range(1, len(declared) + 1)})
+    same = ["::".join(declared) for declared in paths if declared[-1] == path[-1]]
+    if same:
+        return spelled_hint(same)
+    beside = ["::".join(declared) for declared in paths if declared[:-1] == path[:-1]]
+    return name_hint("::".join(path), beside, "it exports")
 
 
 def validate_import_items(
@@ -390,7 +386,6 @@ def validate_import_items(
     scope_exports: Mapping[ModuleId, Mapping[NameAtom, ScopeOrigins]],
     aliases: Collection[QName],
     unreadable_value: Callable[[QName], bool] = lambda _qname: False,
-    is_trait: Callable[[QName], bool] = lambda _qname: False,
 ) -> None:
     """Reject the first ``hiding`` or tail item of *decls* naming nothing its module exports.
 
@@ -413,7 +408,9 @@ def validate_import_items(
                         spell_declaration(module, prefix),
                         span=decl.span,
                         repair=MissRepair.NOT_EXPORTED,
-                        trait_members=trait_member_paths(prefix, module_exports, is_trait),
+                        advice=exported_hint(
+                            prefix, map(_path, (*module_exports, *scope_exports[module]))
+                        ),
                     )
             for item in decl.tail or ():
                 path = _item_path(item)

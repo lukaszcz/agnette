@@ -39,7 +39,13 @@ from typing import cast
 
 from lark.lexer import Token
 
-from agnette.agl.diagnostics import Diagnostic, SourceSpan, sentence, warning_diagnostic
+from agnette.agl.diagnostics import (
+    Diagnostic,
+    SourceSpan,
+    sentence,
+    string_prefix_hint,
+    warning_diagnostic,
+)
 from agnette.agl.keywords import KEYWORDS
 from agnette.agl.lexer.errors import (
     IncompleteInputError,
@@ -189,7 +195,8 @@ def tab_warning(line: int, col: int) -> Diagnostic:
     """Return the TAB advisory for the ``\\t`` at *line* and 1-based lexer column *col*."""
     return warning_diagnostic(
         TAB_INDENTATION,
-        "TAB character outside string content; use spaces instead.",
+        "TAB character outside string content; use spaces instead: a tab counts up to the next "
+        f"multiple of {TAB_LEN} columns, whatever width an editor shows.",
         SourceSpan(line, col, line, col + 1, 0, 0),
     )
 
@@ -463,7 +470,9 @@ class _Scanner:
                 # Keep the strict diagnostic, but leave the break for layout.
                 # Restore measured columns, including tab-expanded indentation.
                 self._pos, self._line, self._col, self._line_start_pos = newline_state
-            raise LexError(sentence(exc.message), span=span) from None
+            escaped = self._src[backslash_offset + 1 : exc.end]
+            hint = "" if escaped[:1] in ("", "u") else f" Write '\\\\{escaped}' for a backslash."
+            raise LexError(f"{sentence(exc.message)}{hint}", span=span) from None
         while self._pos < end_offset:
             self._advance()
         return decoded
@@ -534,7 +543,8 @@ class _Scanner:
                 )
                 raise LexError(
                     "Unterminated single-line string literal; "
-                    "text spanning lines must be triple-quoted.",
+                    "text spanning lines must be triple-quoted."
+                    f"{string_prefix_hint(self._src[self._line_start_pos : self._pos].split())}",
                     span=span,
                 )
             if ch == "\\":
@@ -638,7 +648,11 @@ class _Scanner:
                 span = SourceSpan(
                     self._line, self._col, self._line, self._col, self._pos, self._pos
                 )
-                raise LexError("A newline is not allowed inside an interpolation.", span=span)
+                raise LexError(
+                    "A newline is not allowed inside an interpolation; "
+                    "close it with '}' on the line it opens.",
+                    span=span,
+                )
             if self._peek() == "{":
                 depth += 1
                 start_pos = self._pos
@@ -1249,7 +1263,8 @@ class _Scanner:
 
         # Unknown character
         span = SourceSpan(start_line, start_col, self._line, self._col, start_pos, self._pos)
-        error = LexError(f"Unexpected character {character_name(ch)}.", span=span)
+        repair = "; write an ordinary space or newline" if ch.isspace() else ""
+        error = LexError(f"Unexpected character {character_name(ch)}{repair}.", span=span)
         if self._recover:
             self._record_recovery_error(error)
             yield self._make_token(ERROR, ch, start_pos, start_line, start_col)

@@ -463,6 +463,22 @@ def _witness_for_root(
     )
 
 
+def _unmentioned_constructors(
+    root: Decision, normalized: NormalizedMatchSite
+) -> tuple[Constructor, ...]:
+    """The constructors of the scrutinee's closed type that fail whatever they carry."""
+    signature = signature_for_type(normalized.root.type, normalized.type_table)
+    if not (
+        isinstance(signature, ClosedSignature)
+        and isinstance(root, DecisionSwitch)
+        and root.occurrence.id == normalized.root.id
+        and isinstance(root.default, DecisionFail)
+    ):
+        return ()
+    mentioned = [branch.constructor for branch in root.keyed_children]
+    return tuple(item for item in signature.constructors if item not in mentioned)
+
+
 def _reachable_actions(root: Decision) -> set[int]:
     reachable: set[int] = set()
     seen: set[int] = set()
@@ -519,6 +535,18 @@ def _issues(
                 normalized.span,
                 witness,
                 normalized.case_context.module_id,
+                tuple(
+                    _witness_for_root(
+                        normalized.root,
+                        {normalized.root.id: _ConstructorConstraint(constructor)},
+                        occurrences,
+                        normalized.type_table,
+                        normalized.site_node_id,
+                    )
+                    for constructor in _unmentioned_constructors(root, normalized)
+                    if constraints[:1]
+                    != ((normalized.root.id, _ConstructorConstraint(constructor)),)
+                ),
             )
         )
     return reachable_in_source_order, tuple(sorted(issues, key=issue_sort_key))

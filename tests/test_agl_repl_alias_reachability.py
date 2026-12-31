@@ -50,7 +50,7 @@ def test_retained_alias_witness_is_writable(
     incomplete = "def f(v: C) -> int = case v of | C::B => 0"
     result = session.eval_entry(incomplete)
     assert isinstance(result.failure, NonExhaustiveMatchError)
-    suggested = re.search(r"missing pattern: (.+)\.$", str(result.failure))
+    suggested = re.search(r"missing pattern: (.+)\. Add", str(result.failure))
     assert suggested is not None
 
     completed = session.eval_entry(f"{incomplete} | {suggested[1]} => 1")

@@ -10,6 +10,7 @@ import pytest
 
 from agnette.util.text import (
     bounded,
+    close_names,
     counted,
     first_paragraph,
     format_description_column,
@@ -46,6 +47,19 @@ def test_a_mistyped_name_is_answered_with_the_one_meant(name: str) -> None:
 def test_a_name_like_no_known_one_is_answered_with_all_of_them(name: str) -> None:
     clause = name_clause(name, ["timeout", "cwd", "timeout"], "known options")
     assert clause == "known options: 'timeout', 'cwd'"
+
+
+@pytest.mark.parametrize(
+    ("name", "close"),
+    [
+        ("retry_limit", ["retry-limit", "Retry-Limit"]),
+        ("zzz", []),
+        ("retry-limit" + "x" * 1000, []),
+    ],
+)
+def test_close_names_are_the_known_ones_spelled_alike(name: str, close: list[str]) -> None:
+    known = (known for known in ("retry-limit", "cwd", "Retry-Limit", "retry-limit"))
+    assert close_names(name, known) == close
 
 
 def test_a_long_list_of_known_names_is_cut_and_counts_the_rest() -> None:

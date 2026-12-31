@@ -13,13 +13,14 @@ carrying a ``SourceSpan`` and a user-facing message.
   accepted there, when that is few enough alternatives to read (see
   :func:`_expected_clause`).
 - Every message produced from a Lark exception (not a ``LexError``) gets a
-  uniform final pass: a spacing hint is appended when a NAME token ending in
-  ``$`` appears on the offending token's line before it, e.g. ``exec$ date``
-  lexes as one NAME, not ``exec`` applied to a ``$ date`` verbatim literal;
-  and a piping hint is appended when the offending token is a `$` literal
+  uniform final pass appending one hint at most: a spacing hint is appended when
+  a NAME token ending in ``$`` appears on the offending token's line before it,
+  e.g. ``exec$ date`` lexes as one NAME, not ``exec`` applied to a ``$ date``
+  verbatim literal; a piping hint is appended when the offending token is a `$` literal
   opener immediately preceded by two operand-ending tokens (a further
   juxtaposed argument, e.g. ``print exec $ date``), since juxtaposition never
-  chains.
+  chains; and :mod:`agnette.agl.parser.hints` tells how AgL writes a form
+  borrowed from another language.
 """
 
 from __future__ import annotations
@@ -37,7 +38,6 @@ from agnette.agl.lexer.operators import OPERAND_END_TYPES, scanner_token_type
 from agnette.agl.lexer.positions import token_span
 from agnette.agl.lexer.scanner import OPERATOR_TOKEN_SPELLINGS
 from agnette.agl.lexer.tokens import (
-    ARROW,
     AT,
     CALL_LBRACE,
     DCOLON,
@@ -89,6 +89,7 @@ from agnette.agl.lexer.tokens import (
     VERBATIM_START,
     WILDCARD,
 )
+from agnette.agl.parser.hints import written_form_hint
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.util.text import one_of
 
@@ -392,6 +393,11 @@ def _expected_clause(accepted: frozenset[str]) -> str:
     return f"; expected {one_of(alternatives)}" if len(alternatives) <= _MAX_ALTERNATIVES else ""
 
 
+def _index_of(token: Token, tokens: Sequence[Token]) -> int:
+    """Where the unexpected *token* stands in *tokens*: past them for the end of input."""
+    return next((index for index, tok in enumerate(tokens) if tok is token), len(tokens))
+
+
 def _accepted_instead(exc: UnexpectedToken, tokens: Sequence[Token]) -> frozenset[str]:
     """The terminals the parser would have taken in place of the unexpected token.
 
@@ -404,12 +410,7 @@ def _accepted_instead(exc: UnexpectedToken, tokens: Sequence[Token]) -> frozense
     state = replay.parser_state
     del state.state_stack[1:]
     state.value_stack.clear()
-    end = (
-        len(tokens)
-        if exc.token.type == _END_OF_INPUT
-        else next(index for index, tok in enumerate(tokens) if tok is exc.token)
-    )
-    for tok in tokens[:end]:
+    for tok in tokens[: _index_of(exc.token, tokens)]:
         replay.feed_token(tok)
     return frozenset(replay.accepts())
 
@@ -418,23 +419,6 @@ def _last_token(exc: UnexpectedToken, token_type: str) -> Token | None:
     """The token the parser shifted last, if it is a *token_type* not yet reduced."""
     top = exc.interactive_parser.parser_state.value_stack[-1]
     return top if isinstance(top, Token) and top.type == token_type else None
-
-
-def _trailing_else(tokens: Sequence[Token], span: SourceSpan) -> bool:
-    """Whether a bare ``else`` follows *span* on its line, as in ``a if c else b``.
-
-    AgL's own ``else`` is followed by ``=>``.
-    """
-    rest = [
-        tok
-        for tok in tokens
-        if (at := token_span(tok)).start_line == span.start_line
-        and at.start_offset > span.start_offset
-    ]
-    return any(
-        tok.type == "ELSE" and following.type != ARROW
-        for tok, following in zip(rest, rest[1:], strict=False)
-    )
 
 
 def _first_token_after(tokens: Sequence[Token], span: SourceSpan) -> SourceSpan:
@@ -553,20 +537,29 @@ def syntax_error_from_lark(
 
     *tokens* is the parse's materialized token pass (see
     :func:`~agnette.agl.lexer.token_collector`); every message gets one uniform
-    final pass appending :func:`_dollar_spacing_hint` or :func:`_piping_hint`.
+    final pass appending :func:`_dollar_spacing_hint`, :func:`_piping_hint` or
+    :func:`~agnette.agl.parser.hints.written_form_hint`.
     """
-    error = _unexpected_token_error(exc, source_text=source_text, tokens=tokens)
+    # What the parser would take here instead.  Unlike ``exc.expected``, which
+    # lists the state's lookaheads, this leaves out every token that would only
+    # fail a few reductions later.
+    accepted = _accepted_instead(exc, tokens)
+    error = _unexpected_token_error(exc, accepted, source_text=source_text, tokens=tokens)
     offending_type = exc.token.type
-    hint = _dollar_spacing_hint(
-        tokens,
-        offending_type=offending_type,
-        line=error.span.start_line,
-        pos=error.span.start_offset,
-    ) or _piping_hint(
-        tokens,
-        offending_type=offending_type,
-        line=error.span.start_line,
-        pos=error.span.start_offset,
+    hint = (
+        _dollar_spacing_hint(
+            tokens,
+            offending_type=offending_type,
+            line=error.span.start_line,
+            pos=error.span.start_offset,
+        )
+        or _piping_hint(
+            tokens,
+            offending_type=offending_type,
+            line=error.span.start_line,
+            pos=error.span.start_offset,
+        )
+        or written_form_hint(tokens, _index_of(exc.token, tokens), accepted)
     )
     if not hint:
         return error
@@ -574,9 +567,9 @@ def syntax_error_from_lark(
 
 
 def _unexpected_token_error(
-    exc: UnexpectedToken, *, source_text: str, tokens: Sequence[Token]
+    exc: UnexpectedToken, accepted: frozenset[str], *, source_text: str, tokens: Sequence[Token]
 ) -> AglSyntaxError:
-    """Build the syntax error for an unexpected token, without the spacing hint."""
+    """Build the syntax error for a token unexpected where *accepted* are taken, without a hint."""
     tok = exc.token
     if tok.type == _END_OF_INPUT and tok.end_pos is None:
         # Lark borrows $END's position from the last token unless that
@@ -601,10 +594,6 @@ def _unexpected_token_error(
         )
     if _is_placeholder_position_error(token_type=tok.type, source_text=source_text, token_pos=pos):
         return _make_placeholder_position_error(span)
-    # What the parser would take here instead.  Unlike ``exc.expected``, which
-    # lists the state's lookaheads, this leaves out every token that would only
-    # fail a few reductions later.
-    accepted = _accepted_instead(exc, tokens)
     operand_position = _OPERAND_PROBE <= accepted and EQ_EQ not in accepted
     # An open compound form where an operand may begin: an inline `=>`/`catch`
     # body (which a suite may replace), an `until` condition, an infix operand.
@@ -661,11 +650,4 @@ def _unexpected_token_error(
             f"Unexpected {found}; a further case branch or enum member starts with '|'.",
             span=span,
         )
-    conditional = (
-        " A conditional is written 'if cond => a else => b'."
-        if tok.type == "IF" and _trailing_else(tokens, span)
-        else ""
-    )
-    return AglSyntaxError(
-        f"Unexpected {found}{_expected_clause(accepted)}.{conditional}", span=span
-    )
+    return AglSyntaxError(f"Unexpected {found}{_expected_clause(accepted)}.", span=span)

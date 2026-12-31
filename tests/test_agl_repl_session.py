@@ -23,7 +23,6 @@ from agnette.agl.diagnostics import (
     AglError,
     HiddenMemberError,
     ReferencedMemberError,
-    type_name_not_a_value,
 )
 from agnette.agl.ir.static_keys import HostParamKey
 from agnette.agl.matchcompile.diagnostics import NonExhaustiveMatchError
@@ -72,7 +71,6 @@ from agnette.agl.semantics.values import (
     UnitValue,
     Value,
 )
-from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.warnings import TAB_INDENTATION
 from agnette.core.origin import HostValue
@@ -1959,8 +1957,9 @@ class TestScopeQualifiedConstructorsAcrossEntries:
 
         result = s.eval_entry(f"print({type_name})")
 
-        expected = type_name_not_a_value(type_name, SourceSpan(1, 1, 1, 1, 0, 0))
-        assert [d.message for d in result.diagnostics] == [str(expected)]
+        (diagnostic,) = result.diagnostics
+        assert "type name" in diagnostic.message
+        assert f"'{type_name}::Red'" in diagnostic.message
 
 
 class TestRetainedAliasTargetIdentity:
