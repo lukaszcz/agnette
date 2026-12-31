@@ -15,7 +15,14 @@ from agnette.agl.ir.reserved_nominals import AGENT_SANDBOX_ALIASES, AGENT_SANDBO
 from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.messages import invalid_value_message
-from agnette.agl.semantics.values import DecimalValue, IntValue, RecordValue, TextValue
+from agnette.agl.runtime.option import none_value
+from agnette.agl.semantics.values import (
+    BoolValue,
+    DecimalValue,
+    IntValue,
+    RecordValue,
+    TextValue,
+)
 from agnette.config.engine_keys import (
     ENGINE_KEY_KINDS,
     ENGINE_KEYS,
@@ -201,27 +208,23 @@ _engine_defaults: "Mapping[str, Value] | None" = None
 def engine_default_settings() -> "Mapping[str, Value]":
     """Return the typed engine-default value of every defaulted engine key, built once.
 
-    Decodes the shared engine-key catalog's defaults against the reserved defs, unvalidated:
-    they are fixed data. A ``None`` default is an ``Option`` setting's none.
+    These are the shared engine-key catalog's defaults. A ``None`` default is an ``Option``
+    setting's none, of the reserved ``Option``.
     ``agent`` and ``sandbox`` have no host-side default: they come from the ``std/config``
     ``builtin var`` declarations like any other declared default.
     """
     global _engine_defaults
     if _engine_defaults is None:
-        from agnette.agl.runtime.arguments import option_none_raw
-        from agnette.agl.type_schema import engine_setting_decoders
-
-        decoders = engine_setting_decoders({})
         _engine_defaults = {
-            spec.name: _decode_host_value(
-                option_none_raw() if spec.default is None else spec.default,
-                decoders[spec.name],
-                trusted=True,
-            )
-            for spec in ENGINE_KEYS
-            if spec.has_default
+            spec.name: _default_value(spec.default) for spec in ENGINE_KEYS if spec.has_default
         }
     return _engine_defaults
+
+
+def _default_value(default: bool | int | None) -> "Value":
+    if default is None:
+        return none_value(nominals=NO_BUILTIN_DECLARATIONS)
+    return BoolValue(default) if isinstance(default, bool) else IntValue(default)
 
 
 _engine_setting_params: "tuple[HostParamInfo, ...] | None" = None
@@ -392,7 +395,7 @@ def _reserved_default_resolver(nominal: "NominalId", field_index: int) -> "Value
     return reserved_field_default(nominal.value, field_index)
 
 
-def _decode_host_value(raw: object, decoder: "ParamDecoder", *, trusted: bool = False) -> "Value":
+def _decode_host_value(raw: object, decoder: "ParamDecoder") -> "Value":
     """Decode a raw host value through *decoder*, raising ``ValueError`` with the reason.
 
     The caller names the setting and the origin of its value.
@@ -407,9 +410,7 @@ def _decode_host_value(raw: object, decoder: "ParamDecoder", *, trusted: bool = 
     from agnette.agl.runtime.convert import StrictJsonParseError
 
     try:
-        return decode_param_value(
-            decoder, raw, default_resolver=_reserved_default_resolver, trusted=trusted
-        )
+        return decode_param_value(decoder, raw, default_resolver=_reserved_default_resolver)
     except (StrictJsonParseError, ValueError) as exc:
         raise ValueError(f"could not parse as {decoder.target_type_label}: {exc}") from exc
 

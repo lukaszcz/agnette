@@ -47,7 +47,7 @@ def _render_value_or_cyclic_message(
     same one-line message a runtime raise would, via ``RunError.to_message``,
     rather than crashing the session.
     """
-    from agnette.agl.pipeline import RunError
+    from agnette.agl.program_host import RunError
     from agnette.agl.runtime.render import render_value
     from agnette.agl.semantics.cycles import CYCLE_MESSAGE, AglCyclicValue
 

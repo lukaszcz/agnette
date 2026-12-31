@@ -28,12 +28,16 @@ from typing import get_args, get_origin
 
 import pytest
 
-from agnette.agl.syntax import (
+from agnette.agl.syntax import visitor
+from agnette.agl.syntax.nodes import (
+    ELSE,
     ArrayLit,
     AsPattern,
     AssignStmt,
     Attribute,
     AttributeKeyedArg,
+    BinaryOp,
+    BinOp,
     Block,
     BoolLit,
     Break,
@@ -83,21 +87,14 @@ from agnette.agl.syntax import (
     TypeAlias,
     TypeApply,
     UnaryNeg,
+    UnaryNot,
     UnitLit,
-    UnitT,
     VarDecl,
     VariantDef,
     VariantRef,
     VarPattern,
     VarRef,
     WildcardPattern,
-    visitor,
-)
-from agnette.agl.syntax.nodes import (
-    ELSE,
-    BinaryOp,
-    BinOp,
-    UnaryNot,
 )
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.types import (
@@ -111,6 +108,7 @@ from agnette.agl.syntax.types import (
     JsonT,
     NameT,
     TextT,
+    UnitT,
     member_type_params,
 )
 from agnette.agl.syntax.visitor import walk
@@ -995,7 +993,7 @@ class TestWalk:
     def test_walk_qual_var_ref_visits_qualifier_chain(self) -> None:
         """walk() on a slash-qualified VarRef visits its qualifier chain."""
         from agnette.agl.parser.parser import parse_program
-        from agnette.agl.syntax import QualifierChain
+        from agnette.agl.syntax.nodes import QualifierChain
 
         prog = parse_program("foo/bar::thing")
         visited: list[object] = []
@@ -1005,7 +1003,7 @@ class TestWalk:
     def test_walk_qual_constructor_visits_qualifier_chain(self) -> None:
         """walk() on a slash-qualified reference visits its qualifier chain."""
         from agnette.agl.parser.parser import parse_program
-        from agnette.agl.syntax import QualifierChain
+        from agnette.agl.syntax.nodes import QualifierChain
 
         prog = parse_program("foo/bar::Color")
         visited: list[object] = []
@@ -1022,7 +1020,7 @@ class TestWalk:
     )
     def test_walk_qualified_references_visits_qualifier_chains(self, source: str) -> None:
         from agnette.agl.parser.parser import parse_program
-        from agnette.agl.syntax import QualifierChain
+        from agnette.agl.syntax.nodes import QualifierChain
 
         visited: list[object] = []
         walk(parse_program(source), visited.append)
@@ -1087,7 +1085,7 @@ class TestModuleSystemNodes:
 
     def test_parsed_use_preserves_current_module_anchor(self) -> None:
         from agnette.agl.parser.parser import parse_program
-        from agnette.agl.syntax import UseDecl
+        from agnette.agl.syntax.nodes import UseDecl
 
         program = parse_program("use ::Scope::*\nuse ::Scope as S")
         glob, alias = program.body.items
@@ -1101,7 +1099,7 @@ class TestModuleSystemNodes:
         assert alias.tail is None
 
     def test_module_declarations_walk_selection_items(self) -> None:
-        from agnette.agl.syntax import ExportDecl, ExportItem, ImportDecl, ImportItem
+        from agnette.agl.syntax.nodes import ExportDecl, ExportItem, ImportDecl, ImportItem
 
         import_item = ImportItem(name="x", rename=None, span=self._sp(), node_id=1)
         export_item = ExportItem(name="x", rename=None, span=self._sp(), node_id=3)
@@ -1129,7 +1127,7 @@ class TestModuleSystemNodes:
         assert export_item in visited
 
     def test_infix_decl_walk_is_leaf(self) -> None:
-        from agnette.agl.syntax import InfixAssoc, InfixDecl
+        from agnette.agl.syntax.nodes import InfixAssoc, InfixDecl
 
         decl = InfixDecl(
             name="|>",
@@ -1145,7 +1143,7 @@ class TestModuleSystemNodes:
         assert visited == [decl]
 
     def test_raw_infix_chain_walk_visits_all_raw_nodes(self) -> None:
-        from agnette.agl.syntax import (
+        from agnette.agl.syntax.nodes import (
             RawInfixChain,
             RawInfixOperand,
             RawInfixOperator,

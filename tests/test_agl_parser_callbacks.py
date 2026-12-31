@@ -8,7 +8,7 @@ import pytest
 
 from agnette.agl.parser import AglSyntaxError, parse_program_seeded, parse_type_entry_seeded
 from agnette.agl.parser.parser import parse_program
-from agnette.agl.syntax import Call, IntLit
+from agnette.agl.syntax.nodes import Call, IntLit
 from agnette.agl.syntax.spans import UNKNOWN_SOURCE, SourceId, SourceSpan
 from agnette.agl.syntax.visitor import SyntaxNode, walk
 

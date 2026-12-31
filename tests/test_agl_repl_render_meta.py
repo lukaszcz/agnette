@@ -26,7 +26,7 @@ from agnette.agl.diagnostics import (
 from agnette.agl.ir.program import ValueDescriptors
 from agnette.agl.matchcompile.diagnostics import NonExhaustiveMatchError
 from agnette.agl.parser import AglSyntaxError
-from agnette.agl.pipeline import RunError
+from agnette.agl.program_host import RunError
 from agnette.agl.repl import meta as meta_mod
 from agnette.agl.repl import render as render_mod
 from agnette.agl.repl.entry import EntryKind, EntryResult

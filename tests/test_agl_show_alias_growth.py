@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from tests._agl_helpers import run_inline_code
 
 _SOURCE = """\

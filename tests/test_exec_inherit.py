@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import ProgramHost
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.commands.exec import run
 from agnette.core import fs
@@ -110,13 +110,13 @@ class TestTargetLookup:
             beta_manifest=_BETA_MANIFEST + "\n[config.tools]\nlimit = 5\n",
         )
         origins: list[ValueOrigin] = []
-        preflight = PipelineDriver.preflight_arguments
+        preflight = ProgramHost.preflight_linked
 
         def spy(*args: Any, **kwargs: Any) -> Any:
             origins.extend(item.origin for item in kwargs["param_values_inherited"].values())
             return preflight(*args, **kwargs)
 
-        monkeypatch.setattr(PipelineDriver, "preflight_arguments", spy)
+        monkeypatch.setattr(ProgramHost, "preflight_linked", spy)
 
         _run(entry)
 

@@ -22,13 +22,8 @@ from functools import partial
 from pathlib import Path
 
 from agnette.agl.diagnostics import Diagnostic, format_diagnostic
-from agnette.agl.pipeline import (
-    DiscoveredSuite,
-    ParsedEntry,
-    PipelineDriver,
-    PreparedProgram,
-    RunResult,
-)
+from agnette.agl.pipeline import DiscoveredSuite, ParsedEntry, PipelineDriver, PreparedProgram
+from agnette.agl.program_host import RunResult
 from agnette.agl.runtime.effect_policy import Refusal, read_refusals
 from agnette.agl.runtime.engine_config import engine_default_settings
 from agnette.agl.runtime.fork_participants import StdioFlushParticipant

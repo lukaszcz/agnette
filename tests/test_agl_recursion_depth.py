@@ -24,7 +24,8 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.diagnostics import AglError, Diagnostic, format_diagnostic
-from agnette.agl.pipeline import PipelineDriver, RunResult
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import RunResult
 from agnette.agl.recursion import NestingTooDeepError, frontend_recursion_boundary
 from agnette.agl.repl.meta import MetaContext, dispatch_meta
 from agnette.agl.repl.session import ReplSession

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from tests._agl_helpers import run_inline_code
 from tests._fs_helpers import read_jsonl
 from tests._http_helpers import FakeHttp, fake_session, install

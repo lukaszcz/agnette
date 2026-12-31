@@ -30,7 +30,7 @@ from agnette.agl.keywords import (
 from agnette.agl.lexer import RESERVED_OPERATOR_SPELLINGS
 from agnette.agl.operator_names import is_operator_name
 from agnette.agl.scope.symbols import BUILTIN_CALL_NAMES
-from agnette.agl.syntax import BUILTIN_TYPE_NAMES
+from agnette.agl.syntax.types import BUILTIN_TYPE_NAMES
 from agnette.agl.value_syntax.lexical import ESCAPE_DECODE
 from agnette.util.ident import IDENT_STOP
 

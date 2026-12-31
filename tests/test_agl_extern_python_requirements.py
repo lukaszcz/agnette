@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.modules.roots import RootSet, assemble_roots
-from agnette.agl.pipeline import PipelineDriver, RunResult
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import RunResult
 from agnette.agl.repl.entry import EntryResult
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.semantics.values import IntValue

@@ -72,7 +72,7 @@ class EngineKeySpec:
     name: str
     kind: EngineKeyKind
     consumer: EngineKeyConsumer
-    default: object = None
+    default: bool | int | None = None
     has_default: bool = True
     register: str | None = None
     enables_register: bool = False

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import agnette.agl.syntax as syntax
+import agnette.agl.syntax.nodes as syntax
 from agnette.agl.attributes import PARAM_ATTRIBUTE
 from agnette.agl.syntax.nodes import Item, Program, static_function_items
+from agnette.agl.syntax.types import UnitT
 from agnette.agl.syntax.visitor import SyntaxNode, walk
 
 _ROOT_DECLARATIONS = (
@@ -200,7 +201,7 @@ def wrap_inline_program(program: Program, *, next_node_id: int) -> tuple[Program
     main = syntax.FuncDef(
         name="main",
         params=(),
-        return_type=syntax.UnitT(span=program.span, node_id=next_node_id + 1),
+        return_type=UnitT(span=program.span, node_id=next_node_id + 1),
         body=main_body,
         span=program.span,
         node_id=next_node_id + 2,

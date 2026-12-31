@@ -13,7 +13,8 @@ import pytest
 
 from agnette.agent.spec_defaults import AgentSpecResolver
 from agnette.agl import PipelineDriver
-from agnette.agl.pipeline import PreparedProgram, RunError
+from agnette.agl.pipeline import PreparedProgram
+from agnette.agl.program_host import RunError
 from agnette.agl.runtime import test_context
 from agnette.agl.runtime.engine_config import AgentSandboxResolver
 from agnette.agl.runtime.test_sessions import RealAgents

@@ -24,7 +24,7 @@ from lark import Lark, Tree
 from lark.exceptions import UnexpectedToken, VisitError
 from lark.lexer import Token
 
-import agnette.agl.syntax as syntax
+import agnette.agl.syntax.nodes as syntax
 from agnette.agl.lexer import (
     LexedSource,
     lex_replay,
@@ -50,6 +50,7 @@ from agnette.agl.parser.transform import (
 )
 from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.syntax.spans import SourceId
+from agnette.agl.syntax.types import TypeExpr
 
 
 def _reraise_stamped(err: AglSyntaxError, source: SourceId | None) -> NoReturn:
@@ -526,7 +527,7 @@ def parse_type_entry_seeded(
     *,
     start_id: int,
     source: SourceId | None = None,
-) -> tuple[tuple[syntax.Attribute, ...], syntax.TypeExpr, int]:
+) -> tuple[tuple[syntax.Attribute, ...], TypeExpr, int]:
     """Parse *text* as a bare type entry: leading inner attributes, then one type expression.
 
     The REPL uses it to recognize a bare type entry (``int``, ``array[T]``, a
@@ -539,5 +540,5 @@ def parse_type_entry_seeded(
     with frontend_recursion_boundary():
         tree = _parse_tree(_type_parser(), _TYPE_START, text, source=source)
         result, next_id = _transform_tree(tree, start_id=start_id, source=source)
-    attributes, type_expr = cast(tuple[tuple[syntax.Attribute, ...], syntax.TypeExpr], result)
+    attributes, type_expr = cast(tuple[tuple[syntax.Attribute, ...], TypeExpr], result)
     return attributes, type_expr, next_id

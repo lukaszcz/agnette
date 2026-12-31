@@ -16,13 +16,8 @@ import pytest
 
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, static_binding_key
 from agnette.agl.modules.ids import STD_CONFIG_ID
-from agnette.agl.pipeline import (
-    ArgumentPreflight,
-    ArgumentPreflightFailure,
-    PipelineDriver,
-    PreparedProgram,
-    ProgramDiscovery,
-)
+from agnette.agl.pipeline import PipelineDriver, PreparedProgram, ProgramDiscovery
+from agnette.agl.program_host import ArgumentPreflight, ArgumentPreflightFailure
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.types import HostParamKind, ProgramDeclInfo
 from agnette.agl.semantics.values import IntValue

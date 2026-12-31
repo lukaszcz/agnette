@@ -10,7 +10,8 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from agnette.agl.pipeline import ArgumentPreflightFailure, PipelineDriver
+    from agnette.agl.pipeline import PipelineDriver
+    from agnette.agl.program_host import ArgumentPreflightFailure
 
 __all__ = ["ArgumentPreflightFailure", "PipelineDriver"]
 
@@ -18,7 +19,7 @@ __all__ = ["ArgumentPreflightFailure", "PipelineDriver"]
 # and the lazy-loading mechanics (below) independent of the export list, so
 # importing ``agnette.agl`` itself never pulls in the execution stack.
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
-    "ArgumentPreflightFailure": ("agnette.agl.pipeline", "ArgumentPreflightFailure"),
+    "ArgumentPreflightFailure": ("agnette.agl.program_host", "ArgumentPreflightFailure"),
     "PipelineDriver": ("agnette.agl.pipeline", "PipelineDriver"),
 }
 

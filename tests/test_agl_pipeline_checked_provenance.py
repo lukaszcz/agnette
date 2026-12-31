@@ -9,12 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from agnette.agl.pipeline import (
-    ArgumentPreflight,
-    ArtifactProvenanceError,
-    PipelineDriver,
-    PreparedProgram,
-)
+from agnette.agl.pipeline import ArtifactProvenanceError, PipelineDriver, PreparedProgram
+from agnette.agl.program_host import ArgumentPreflight
 from tests._agl_helpers import agl_roots, prepare_inline_code
 
 

@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from agnette.agl.matchcompile.stage import MatchCompilationResult
     from agnette.agl.modules.loader import LoadedModule, ModuleGraph
     from agnette.agl.modules.roots import RootSet
-    from agnette.agl.pipeline import RunError
+    from agnette.agl.program_host import RunError
     from agnette.agl.repl.session import ReplSession
     from agnette.agl.runtime.engine_config import EngineSettings
     from agnette.agl.runtime.host_settings import HostSettingsReconfigurer
@@ -745,10 +745,11 @@ class EntryPipeline:
         )
         from agnette.agl.ir.program import ValueDescriptors
         from agnette.agl.lower import lower_repl_program
-        from agnette.agl.pipeline import (
-            _wire_extern_registry,
+        from agnette.agl.pipeline import program_companions
+        from agnette.agl.program_host import (
             host_failure_diagnostic,
             raised_to_run_error,
+            wire_companions,
         )
         from agnette.agl.recursion import frontend_recursion_boundary
         from agnette.agl.runtime.request import AgentCancelled
@@ -759,7 +760,7 @@ class EntryPipeline:
 
         # Companion paths for every module the checked program can reach: prior
         # entries' cached library modules plus this entry's newly linked ones.
-        # ``_wire_extern_registry`` imports/resolves only what is not already
+        # ``wire_companions`` imports/resolves only what is not already
         # cached on ``host_env.extern_registry`` (mutated in place), so a
         # companion imports exactly once per session even across entries.
         companion_paths: dict[ModuleId, Path | None] = {
@@ -821,10 +822,9 @@ class EntryPipeline:
             self._ctx._link_image.restore_state(link_snapshot)
             return self._ctx._fail([environment_diagnostic], warnings)
         # Companions come first: reading a seed with its type's own ``Parse`` may call them.
-        extern_diagnostics = _wire_extern_registry(
-            checked=checked_program,
+        extern_diagnostics = wire_companions(
+            program_companions(checked_program, companion_paths),
             registry=host_env.extern_registry,
-            companion_paths=companion_paths,
             roots=self._ctx._ensure_roots(),
             descriptors=ValueDescriptors.from_program(lowered.program),
         )
@@ -832,7 +832,7 @@ class EntryPipeline:
         def reject(diagnostics: list[Diagnostic]) -> EntryResult:
             """Fail the entry before anything runs or is promoted.
 
-            The node-id range must not be reused: ``_wire_extern_registry`` registers this
+            The node-id range must not be reused: ``wire_companions`` registers this
             entry's nominals with the extern registry before it imports any companion, and
             that registration is never rolled back (the registry's nominal class cache is
             insert-only), so a later entry's redeclaration would collide with an identity

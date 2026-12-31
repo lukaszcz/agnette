@@ -19,16 +19,16 @@ Scope resolves what imports, `use`, `hiding`, and re-exports contribute ([fronte
 
 ## Compilation Caches
 
-Imported modules are compiled on demand and reused in memory and across processes. An entry module is compiled afresh, with only its parse cached.
+Imported modules are compiled on demand and reused in memory and across processes. A successfully compiled entry file is kept whole, linked with everything it loads, so repeating a run loads no compiler pass. Other entries (inline, REPL, tests) are compiled afresh, with only their parse cached.
 
 - **Scope.** The output of every static stage and of lowering is retained per module. Linking, companion imports, configuration values, initializer evaluation, and runtime state belong to one invocation and are never cached.
-- **Validity.** An artifact is valid for the exact sources of its module's dependencies, the sources of program-wide built-in types, and the compiler version. Any unusable entry falls back to ordinary compilation.
+- **Validity.** An artifact is valid for the exact sources of its module's dependencies, the sources of program-wide built-in types, and the compiler version. A kept entry file is valid while its modules' sources, the resolution of its imports, package ownership and dependencies, companions, and resources are what its compilation saw. Any unusable entry falls back to ordinary compilation.
 - **Identity.** Declaration identities derive from module content, so an unchanged declaration keeps its identity across processes. This is what lets separately compiled modules link.
 - **Data only.** Persisted artifacts hold allowlisted data. A checked module persists its own facts, which are replayed onto each program's environment; the whole-program environment is never persisted.
 
 ## Code Entry Points
 
 - `src/agnette/agl/modules/` — module ids, roots, resolution, graph loading, the parsed-module and disk caches.
-- `src/agnette/agl/artifact_cache.py`, `artifact_serialization.py`, `artifact_storage.py` — the artifact cache, its serialization, and its on-disk storage.
+- `src/agnette/agl/artifact_cache.py`, `artifact_serialization.py`, `artifact_storage.py` — the artifact cache, its serialization, and its on-disk storage; `entry_cache.py` — kept entry files.
 - `src/agnette/config/module_roots.py`, `src/agnette/packages/` — configured and package-mounted roots.
 - `packages/stdlib/src/` — the standard library.

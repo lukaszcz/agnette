@@ -11,7 +11,7 @@ from typing import NoReturn
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.pipeline import RunError
+from agnette.agl.program_host import RunError
 from agnette.agl.runtime import test_context
 from agnette.agl.runtime.effect_policy import EffectKind
 from agnette.core.record_log import read_records

@@ -249,7 +249,6 @@ def decode_param_value(
     raw: object,
     *,
     default_resolver: "DefaultResolver | None" = None,
-    trusted: bool = False,
     reader: TextReader | None = None,
 ) -> "Value":
     """Decode a raw host param value against *decoder* into a typed ``Value``.
@@ -274,8 +273,7 @@ def decode_param_value(
     ordinary missing-field error. The host engine-config decode path supplies
     its own resolver, reading a reserved record's field defaults as host-side
     constants rather than evaluating IR (no program exists yet there) — see
-    ``runtime.engine_config.decode_engine_raw``. A *trusted* value (fixed host data
-    known to fit) skips JSON-Schema validation, which costs a ``jsonschema`` import.
+    ``runtime.engine_config.decode_engine_raw``.
 
     An ``Option``/``Optional`` takes its value's text or data only in an
     :class:`OptionSome`, and otherwise only its other members' envelopes. A textual value,
@@ -304,7 +302,6 @@ def decode_param_value(
         decoder,
         reader=reader,
         default_resolver=default_resolver,
-        trusted=trusted,
     )
     schema = decoder.decode
     # Whether a ``Parse`` of the whole parameter reads *raw*.
@@ -356,7 +353,6 @@ def _decode_data(
     *,
     reader: TextReader | None,
     default_resolver: "DefaultResolver | None",
-    trusted: bool,
     payload_text: str | None = None,
     payload_derived_text: str | None = None,
 ) -> "Value":
@@ -440,7 +436,7 @@ def _decode_data(
         else:
             obj = native_to_json(raw, schema, cursor)
         wire = wire_value(obj)
-        if not trusted and not was_accepted(decoder.json_schema, wire):
+        if not was_accepted(decoder.json_schema, wire):
             validation_errors = list(validator_for_schema(decoder.json_schema).iter_errors(wire))
             if validation_errors:
                 # The codec's JSON-recovery dependency is costly to import.

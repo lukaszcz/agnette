@@ -52,7 +52,7 @@ from agnette.agl.ir.program import (
 )
 from agnette.agl.ir.validate import InvalidIrError, validate_ir
 from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID
-from agnette.agl.pipeline import RunError, RunResult
+from agnette.agl.program_host import RunError, RunResult
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.request import AgentCancelled
 from agnette.agl.semantics.values import (

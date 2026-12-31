@@ -18,7 +18,8 @@ from agnette.agl.lexer.scanner import scan
 from agnette.agl.lexer.tokens import ENV_HOLE_TOKENS, HOLE_START_TOKENS, LAYOUT_TOKENS
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.scope.symbols import BUILTIN_CALL_NAMES
-from agnette.agl.syntax import BUILTIN_TYPE_NAMES, Call
+from agnette.agl.syntax.nodes import Call
+from agnette.agl.syntax.types import BUILTIN_TYPE_NAMES
 from agnette.agl.value_syntax.errors import ValueSyntaxError
 from agnette.agl.value_syntax.lexical import decode_escape
 from agnette.util.text import normalize_newlines

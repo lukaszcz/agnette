@@ -19,6 +19,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS, BuiltinNominals
 from agnette.agl.ir.builtin_vars import BuiltinVarKey
@@ -517,6 +518,11 @@ class ExceptionShows:
     uses: frozenset[int]
 
 
+# A lowered resource call: its anchor, its relative path (``None`` for the anchor itself) and
+# the file it resolved to.
+ResolvedResource = tuple[Path | None, str | None, Path]
+
+
 @dataclass(frozen=True, slots=True)
 class ExecutableProgram:
     """Root descriptor of a fully linked, typeless executable program.
@@ -560,6 +566,7 @@ class ExecutableProgram:
       ``host_evidence`` — each host parameter (``@param`` or program argument) the host reads
         with a custom ``Parse`` or completes with a custom ``Complete`` -> its
         ``HostEvidence``.
+      ``resources`` — every ``resource``/``resource-dir`` call lowered in this link.
       ``param_spans`` — every ``@param`` identity -> declaration span,
         retained to anchor host-value decode diagnostics in their source file.
       ``type_descriptors`` — one ``TypeDescriptor`` per closed type the program uses as an
@@ -621,6 +628,7 @@ class ExecutableProgram:
     param_decoders: dict[HostParamKey, ParamDecoder] = field(default_factory=dict)
     param_spans: Mapping[HostParamKey, object] = field(default_factory=dict)
     host_evidence: dict[HostParamKey, HostEvidence] = field(default_factory=dict)
+    resources: tuple[ResolvedResource, ...] = ()
     type_descriptors: dict[DescriptorId, TypeDescriptor] = field(default_factory=dict)
     descriptor_templates: dict[DescriptorId, DescriptorTemplate] = field(default_factory=dict)
     nominal_shapes: dict[NominalId, NominalShape] = field(default_factory=dict)

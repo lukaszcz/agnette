@@ -1387,7 +1387,7 @@ class TestExecInternalErrors:
     def test_unrelated_python_runtime_error_still_propagates(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from agnette.agl.pipeline import PipelineDriver
+        from agnette.agl.program_host import ProgramHost
 
         agl_file = tmp_path / "test.agl"
         write_file_program(agl_file, "let x = 1\nx\n")
@@ -1395,7 +1395,7 @@ class TestExecInternalErrors:
         def fail_runtime(*_args: object, **_kwargs: object) -> None:
             raise RuntimeError("internal bug")
 
-        monkeypatch.setattr(PipelineDriver, "run_prepared", fail_runtime)
+        monkeypatch.setattr(ProgramHost, "run_linked", fail_runtime)
 
         with pytest.raises(RuntimeError, match="internal bug"):
             exec_command.run(exec_file_args(agl_file))

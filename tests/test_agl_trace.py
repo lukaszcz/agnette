@@ -26,7 +26,7 @@ from agnette.agent.spec_defaults import configured_defaults_resolver
 from agnette.agl import PipelineDriver
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.runtime.request import AgentRequest, AgentResponse

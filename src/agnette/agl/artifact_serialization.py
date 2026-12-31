@@ -43,6 +43,9 @@ _DATA_LEAVES = frozenset(
     {
         "agnette.agl.modules.ids",
         "agnette.agl.modules.loader",
+        "agnette.agl.compiled_entry",
+        "agnette.agl.entry_cache",
+        "agnette.agl.runtime.types",
         "agnette.agl.builtin_traits",
         "agnette.agl.diagnostics",
         "agnette.agl.attributes",

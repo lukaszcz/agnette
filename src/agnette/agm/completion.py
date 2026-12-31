@@ -334,21 +334,19 @@ def _instance_completer(
     """Return the completer of *program*, discovered as *artifacts*, run in *context*."""
     if artifacts is None or program is None:
         return None
-    compiled = artifacts.discovery.compiled
-    assert compiled is not None
+    linked = artifacts.discovery.linked
 
     def complete(key: HostParamKey, prefix: str) -> list[str]:
-        # Only a slot completed by the program's code pays for lowering and running it.
+        if linked is None:
+            return []
+        # Only a slot completed by the program's code pays for running it.
         from agnette.agl.completion import complete_value
         from agnette.sandbox.prepare import lazy_sandbox_context
 
         return complete_value(
-            artifacts.prepared,
-            compiled,
-            program,
+            linked.select(program),
             key,
             prefix,
-            warning_policy=artifacts.warning_policy,
             get_sandbox_context=lazy_sandbox_context(context),
         )
 

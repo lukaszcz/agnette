@@ -12,7 +12,8 @@ import pytest
 
 import agnette.agl.host_interpreter as host_interpreter
 import agnette.agm.commands.exec as exec_command
-from agnette.agl.pipeline import ArgumentPreflightFailure, PipelineDriver
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import ArgumentPreflightFailure
 from tests._agl_helpers import agl_roots, host_values, prepare_inline_code, write_file_program
 from tests._exec_helpers import ORIGIN_TAG, exec_args_no_trace, write_home_config
 from tests.agl.isolated_runner import run_callable

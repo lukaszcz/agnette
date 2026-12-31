@@ -24,7 +24,7 @@ from agnette.agl.highlight.targets import TARGETS
 from agnette.agl.highlight.targets.kde import KDE_STYLES
 from agnette.agl.keywords import KEYWORDS, OPERATOR_SOFT_KEYWORDS, SOFT_KEYWORDS
 from agnette.agl.scope.symbols import BUILTIN_CALL_NAMES
-from agnette.agl.syntax import BUILTIN_TYPE_NAMES
+from agnette.agl.syntax.types import BUILTIN_TYPE_NAMES
 from agnette.util.ident import IDENT_STOP
 from agnette.version import AGM_VERSION
 

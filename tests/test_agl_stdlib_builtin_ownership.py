@@ -16,7 +16,7 @@ import pytest
 
 from agnette.agl import PipelineDriver
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from agnette.agl.runtime.request import AgentRequest
 from tests._agl_helpers import run_inline_code
 from tests._process_helpers import FakeShell

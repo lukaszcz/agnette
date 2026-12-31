@@ -24,7 +24,8 @@ import pytest
 from agnette.agl.modules.errors import MissingExternCompanion
 from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import PipelineDriver, RunResult
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import RunResult
 from agnette.agl.runtime import externs
 from agnette.agl.runtime.externs import (
     ExternImportError,

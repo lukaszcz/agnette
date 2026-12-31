@@ -10,9 +10,9 @@ from agnette.agl import PipelineDriver
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser import AglSyntaxError
 from agnette.agl.parser.parser import parse_program
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from agnette.agl.scope.symbols import AglScopeError, AmbiguousQualificationError
-from agnette.agl.syntax import (
+from agnette.agl.syntax.nodes import (
     BuiltinVarDecl,
     EnumDef,
     ExceptionDef,

@@ -1,8 +1,10 @@
 # AgL Pipeline and Hosting
 
-`PipelineDriver` (`agl/pipeline.py`) is the public entry point to AgL. It runs the passes, assembles the host environment, and hands every artifact forward, so a program compiles and lowers once however often a host resumes it. `agm exec`, `agm check`, `agm test`, and registered commands sit on it. The REPL drives the same passes incrementally ([repl.md](repl.md)).
+Hosting has two halves. `PipelineDriver` (`agl/pipeline.py`) runs the passes; `ProgramHost` (`agl/program_host.py`), its base, assembles the host environment and runs what they produced without importing any of them. `agm check` and `agm test` sit on the driver; the REPL drives the same passes incrementally ([repl.md](repl.md)).
 
-There is never a second pipeline: anything a host wants compiled is compiled with the program, and artifacts of CLI program discovery are handed to execution rather than recomputed. The sole exception is `standard_decoders.py`, which loads and scopes `std/config` itself when the program did not.
+Between them stands the `CompiledEntry` (`agl/compiled_entry.py`): data describing and linking every `program def` of an entry module. `compile_entry` (`agl/entry_compilation.py`) returns it, compiled or kept from an earlier run ([modules.md](modules.md#compilation-caches)). Running, help, and completion of `agm exec` and registered commands all read that one artifact.
+
+There is never a second pipeline: anything a host wants compiled is compiled with the program, and the compiled entry of CLI program discovery is handed to execution rather than recomputed. The sole exception is `standard_decoders.py`, which loads and scopes `std/config` itself when the program did not.
 
 ## Host Phases
 
@@ -37,7 +39,7 @@ A message states what is wrong, what was expected, and how to repair it, in term
 
 ## Warning Policy
 
-Static passes and caches keep every warning raw. Each invocation resolves one `WarningPolicy` ([config.md](../config.md)) and gives it to every driver it creates, so discovery, run, check, and REPL filter alike. The policy applies after type checking, and a denied warning fails the invocation before match compilation. Warnings of *installed* packages never reach the user, so a `deny` level cannot block an installed command; origin is decided where packages are selected, never read from cached artifacts.
+Static passes and module caches keep every warning raw; a compiled entry is kept per policy, with the warnings it reports. Each invocation resolves one `WarningPolicy` ([config.md](../config.md)) and gives it to every driver it creates, so discovery, run, check, and REPL filter alike. The policy applies after type checking, and a denied warning fails the invocation before match compilation. Warnings of *installed* packages never reach the user, so a `deny` level cannot block an installed command; origin is decided where packages are selected, never read from cached artifacts.
 
 ## Self-Validation
 
@@ -45,7 +47,9 @@ Compiler self-checks and the check of companion return values are gated by one t
 
 ## Code Entry Points
 
-- `src/agnette/agl/pipeline.py` — `PipelineDriver`: preparation, discovery, preflight, execution.
+- `src/agnette/agl/pipeline.py` — `PipelineDriver`: preparation, discovery, lowering, tests.
+- `src/agnette/agl/program_host.py` — `ProgramHost`: preflight, companion wiring, execution; run results and errors.
+- `src/agnette/agl/compiled_entry.py`, `entry_compilation.py`, `entry_cache.py` — the compiled entry, how a host obtains it, and how it is kept.
 - `src/agnette/agl/host_interpreter.py`, `completion.py` — program code run for the host; value completion.
 - `src/agnette/agl/testing/` — test discovery, target selection, case labels, isolation, runner, report.
 - `src/agnette/agl/diagnostics.py`, `recursion.py`, `self_validation.py`, `warning_policy.py` — host-facing leaves.

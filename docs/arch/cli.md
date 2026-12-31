@@ -14,7 +14,7 @@ When no built-in command matches, a lazy fallback resolves the longest registere
 - **Dry run.** `--dry-run` sets a mode that the shared primitives consult ([core.md](core.md)).
 - **Program flags.** A selected `program def` gets its own Click command. Its arguments, the module and function parameters it reaches, and the engine settings all become ordinary flags through one type-directed projection. Execution, help, and completion use the same command, so they never disagree.
 - **Spellings.** A parameter can be named by its bare name or by a more qualified one. Nearer declarations claim a contested spelling first, host flags before all; CLI flags and config keys share this one resolution ([config.md](config.md)).
-- **One discovery per invocation.** A program's flags are unknown until its source is compiled, so `agm exec` takes its tail unparsed, discovers the program once, and hands the compiled artifacts to execution.
+- **One discovery per invocation.** A program's flags are unknown until its source is compiled, so `agm exec` takes its tail unparsed, discovers the program once, and hands its compiled entry to execution. A repeated run, help, or completion is served the kept entry and loads no compiler ([agl/hosting.md](agl/hosting.md)).
 
 ## Error Reporting
 

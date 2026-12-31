@@ -13,12 +13,8 @@ from __future__ import annotations
 import pytest
 
 from agnette.agl.attributes import ProgramOptionSpec
-from agnette.agl.pipeline import (
-    ArgumentPreflight,
-    ArgumentPreflightFailure,
-    PipelineDriver,
-    PreparedProgram,
-)
+from agnette.agl.pipeline import PipelineDriver, PreparedProgram
+from agnette.agl.program_host import ArgumentPreflight, ArgumentPreflightFailure
 from agnette.agl.runtime.arguments import OptionSome
 from agnette.agl.semantics.types import BoolType, IntType, TextType
 from agnette.agl.semantics.values import RecordValue

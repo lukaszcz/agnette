@@ -47,8 +47,8 @@ from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.processes import Disposition
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
 from agnette.agl.self_validation import self_validation_enabled
-from agnette.agl.syntax import NULLARY_BUILTIN_TYPE_NAMES
 from agnette.agl.syntax.spans import UNKNOWN_SOURCE
+from agnette.agl.syntax.types import NULLARY_BUILTIN_TYPE_NAMES
 from agnette.agl.warning_policy import (
     apply_program_policy,
     apply_warning_policy,

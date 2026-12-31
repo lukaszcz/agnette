@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from agnette.agl.pipeline import PipelineDriver, RunResult
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import RunResult
 from tests._agl_helpers import agl_roots, run_inline_code
 
 _IMPORTS = "".join(f"import std/{name}\n" for name in ("fs", "json", "time", "toml", "url"))

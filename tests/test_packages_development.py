@@ -48,7 +48,8 @@ assert "agnette.agl.pipeline" not in sys.modules
 
 def test_agl_facade_lazily_exposes_its_public_api() -> None:
     from agnette import agl
-    from agnette.agl.pipeline import ArgumentPreflightFailure, PipelineDriver
+    from agnette.agl.pipeline import PipelineDriver
+    from agnette.agl.program_host import ArgumentPreflightFailure
 
     exported = {name: getattr(agl, name) for name in agl.__all__}
     # Every advertised name serves the very object its owning module defines,

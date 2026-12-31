@@ -2,10 +2,10 @@
 
 Behaviour: read the ``.agl`` source — either from the inline ``-c/--code``
 argument or from the source file (exit 1 if unreadable), load the
-``[exec]`` configuration, construct a ``PipelineDriver`` with the resolved
-settings and call ``runtime.run``. Print diagnostics to stderr, invoke a
-selected ``program def`` after linked
-initializers when the entry declares one, and exit per the exit-code contract.
+``[exec]`` configuration, compile the source or load its kept compilation, and
+run it on a ``ProgramHost`` with the resolved settings. Print diagnostics to
+stderr, invoke the selected ``program def`` after linked initializers, and exit
+per the exit-code contract.
 
 Warnings (``result.warnings``) and error diagnostics (``result.diagnostics``)
 are two separate channels: warnings are printed to stderr like errors but never
@@ -61,14 +61,14 @@ from typing import TYPE_CHECKING, NoReturn, assert_never
 
 from agnette.agent.session.service import create_agl_session_host
 from agnette.agent.spec_defaults import AgentConfig
-from agnette.agl import ArgumentPreflightFailure, PipelineDriver
 from agnette.agl.diagnostics import diagnostic_from_span, format_diagnostic
+from agnette.agl.entry_compilation import compile_entry
 from agnette.agl.ir.static_keys import HostParamKey
 from agnette.agl.modules.roots import RootSet
+from agnette.agl.program_host import ArgumentPreflightFailure, ProgramHost, RunOptions
 from agnette.agl.runtime.agents import value_driven_agent_factory
 from agnette.agl.runtime.host_settings import HostSettingsPolicy
 from agnette.agl.runtime.types import ProgramDeclInfo
-from agnette.agl.syntax.nodes import FuncDef, scope_names, static_items
 from agnette.agl.warning_policy import WarningPolicy
 from agnette.agm.cli_support.agl_errors import (
     exit_for_agl_exception,
@@ -96,7 +96,6 @@ from agnette.agm.cli_support.program_discovery import (
     ProgramDiscoveryArtifacts,
     discover_program_artifacts_for_target,
     program_candidates,
-    select_declared_program,
     select_entry_program,
     unmatched_program_message,
 )
@@ -147,13 +146,13 @@ from agnette.util.text import name_clause
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from agnette.agl.pipeline import ProgramDiscovery
+    from agnette.agl.compiled_entry import CompiledEntry
     from agnette.agl.runtime.types import HostParamInfo
     from agnette.config.general import GeneralConfig
 
 
 def _declared_programs(
-    discovery: "ProgramDiscovery", selected: ProgramDeclInfo, reserved_flags: frozenset[str]
+    discovery: "CompiledEntry", selected: ProgramDeclInfo, reserved_flags: frozenset[str]
 ) -> tuple[DeclaredProgram, ...]:
     """Return the other programs *selected*'s closure declares, each as its own run sees it."""
     return tuple(
@@ -198,7 +197,7 @@ def _bind_host_inputs(
 
     Returns the program's command, its positional values, and the
     :class:`ParamValueTiers` carrying every named value (program arguments included). They are
-    handed to ``PipelineDriver.preflight_arguments`` unmerged: it, not this
+    handed to ``ProgramHost.preflight_linked`` unmerged: it, not this
     function, ranks the ``lower`` tier —
     the declaration route, with a package-owned program's manifest ``[config]``
     values already folded in above it — beneath the selected program's own
@@ -447,8 +446,8 @@ def run(
 
     *reserved_flags* is the invoking surface's flag inventory, which the
     selected program's parameters may not claim. *warning_policy* is the
-    invocation's (``None``: the catalog defaults): the run's driver is built
-    with it, and cached discovery products are reused only if governed by it.
+    invocation's (``None``: the catalog defaults): the program is compiled under
+    it, and the discovery's compiled entry is reused only if governed by it.
     """
     warning_policy = WarningPolicy() if warning_policy is None else warning_policy
     # The program source comes either from an inline ``-c/--code`` argument
@@ -493,58 +492,6 @@ def run(
     config_view = load_general_config(home=ctx.home, proj_dir=ctx.proj_dir, cwd=ctx.cwd)
     merged_config = config_view.merged
 
-    # Inline source remains a statement-oriented host. Its entry parse wraps the
-    # AST before scope resolution whenever it has no explicit program entry.
-    cached_pipeline = (
-        args.pipeline_cache
-        if isinstance(args.pipeline_cache, ProgramDiscoveryArtifacts)
-        and args.pipeline_cache.source == source
-        and args.pipeline_cache.entry_path == entry_path
-        and args.pipeline_cache.roots == exec_roots.roots
-        and args.pipeline_cache.default_stdlib == (not args.no_stdlib)
-        and args.pipeline_cache.warning_policy == warning_policy
-        else None
-    )
-    parsed = (
-        cached_pipeline.parsed
-        if cached_pipeline is not None
-        else PipelineDriver.parse_entry(
-            source, entry_path=entry_path, inline_code=args.code is not None
-        )
-    )
-
-    # Loose file entries address declarations under the file stem; package
-    # entries retain their package-qualified route.
-    parsed_items = (
-        tuple(static_items(parsed.program.body.items)) if parsed.program is not None else ()
-    )
-    parsed_programs = tuple(
-        item for item in parsed_items if isinstance(item, FuncDef) and item.is_program
-    )
-    # A program's owning package and command paths must be known before the
-    # pipeline that discovers declarations can be built, so this
-    # pre-pass applies ``select_declared_program``'s rule to the parsed AST.
-    # ``select_entry_program`` still makes the authoritative selection below.
-    selected_parsed_program = select_declared_program(
-        parsed_programs,
-        requested=args.program,
-        declaration_path=lambda item: "::".join((*scope_names(item.scope_path), item.name)),
-    )
-    packages = _with_completed_owner(exec_roots.roots.packages, entry_path)
-    package_command_paths = frozenset(
-        tuple(path.split()) for package in packages for path in expanded_commands(package.manifest)
-    )
-    command_paths: tuple[tuple[str, ...], ...] = ()
-    owning_package_info: PackageInfo | None = None
-    if entry_path is not None and selected_parsed_program is not None:
-        package_route = _package_program_route(
-            entry_path,
-            packages,
-            config_entry_segments,
-            scope_names(selected_parsed_program.scope_path) + (selected_parsed_program.name,),
-        )
-        owning_package_info = package_route.package
-        command_paths = package_route.command_paths
     # ``echo`` and ``max-call-depth`` come from ``[exec]`` alone; the engine settings
     # are resolved with every other host parameter once the program is selected.
     try:
@@ -553,50 +500,29 @@ def run(
         exit_for_config_key_error(config_view.locate(exc))
     resolve_agent_spec = host_agent_spec_resolver(config_view)
 
-    # Resolve max call depth: CLI > config.  ``None`` (nothing set at
-    # any layer) lets the driver apply its canonical default.
-    resolved_call_depth_limit = (
-        options.max_call_depth if args.max_call_depth is None else args.max_call_depth
-    )
-
-    process_environment = dict(os.environ)
-
-    # Load + scope the graph ONCE, against the module roots assembled above. A
-    # source ``std/config::KEY := VALUE`` write takes effect at its program
-    # point and overrides the CLI flag, which overrides the config-file layer.
-    prepared = (
-        cached_pipeline.prepared
-        if cached_pipeline is not None
-        else PipelineDriver.prepare_parsed_entry(
-            parsed,
-            roots=exec_roots.roots,
-            default_stdlib=not args.no_stdlib,
-        )
-    )
-
-    # Strict JSON and agent dispatch, sessions and timeout are wired in below, once the
-    # selected program's own ``@config`` entries are known (see
-    # ``configure_execution_services``); discovery and preflight never read them.
-    #
-    # One sandbox context serves every consumer of this invocation -- preflight's
-    # parameter reading, the agent factory, the session host and the execution
-    # services -- so they resolve alike and the ``[run.*]`` config loads at most once.
-    get_sandbox_context = lazy_sandbox_context(ctx)
-    runtime = PipelineDriver(
-        default_call_depth_limit=resolved_call_depth_limit,
-        get_sandbox_context=get_sandbox_context,
-        resolve_agent_spec=None,
-        warning_policy=warning_policy,
-    )
+    cached_pipeline = args.pipeline_cache
+    # Compiled once per invocation against the module roots assembled above: help and the
+    # tail split that ran before this hand over what they compiled.
     discovery = (
         cached_pipeline.discovery
-        if cached_pipeline is not None
-        else runtime.discover_programs(prepared)
+        if isinstance(cached_pipeline, ProgramDiscoveryArtifacts)
+        and cached_pipeline.source == source
+        and cached_pipeline.entry_path == entry_path
+        and cached_pipeline.roots == exec_roots.roots
+        and cached_pipeline.default_stdlib == (not args.no_stdlib)
+        and cached_pipeline.warning_policy == warning_policy
+        else compile_entry(
+            source,
+            entry_path=entry_path,
+            roots=exec_roots.roots,
+            default_stdlib=not args.no_stdlib,
+            warning_policy=warning_policy,
+            inline_code=args.code is not None,
+        )
     )
     for diag in discovery.warnings:
         print(format_diagnostic(diag, source_name=diagnostic_source_name), file=sys.stderr)
-    checked = discovery.checked
-    if checked is None or discovery.diagnostics:
+    if discovery.diagnostics:
         for diag in discovery.diagnostics:
             print(format_diagnostic(diag, source_name=diagnostic_source_name), file=sys.stderr)
         raise SystemExit(1)
@@ -627,6 +553,24 @@ def run(
             )
         raise SystemExit(1)
 
+    packages = _with_completed_owner(exec_roots.roots.packages, entry_path)
+    package_command_paths = frozenset(
+        tuple(path.split()) for package in packages for path in expanded_commands(package.manifest)
+    )
+    command_paths: tuple[tuple[str, ...], ...] = ()
+    owning_package_info: PackageInfo | None = None
+    if entry_path is not None:
+        # Loose file entries address declarations under the file stem; package
+        # entries retain their package-qualified route.
+        package_route = _package_program_route(
+            entry_path,
+            packages,
+            config_entry_segments,
+            tuple(selected_program.declaration_path.split("::")),
+        )
+        owning_package_info = package_route.package
+        command_paths = package_route.command_paths
+
     program_command, positional, param_tiers = _bind_host_inputs(
         tokens=args.argument_tokens,
         program=selected_program,
@@ -646,22 +590,45 @@ def run(
         inherit_scope=InheritScope(partial(_inherit_registry, packages, ctx)),
         source_name=diagnostic_source_name,
     )
-    # Program arguments are validated against the lowered program, so this
-    # preflight lowers the graph.  It must report a failure (exit 1) BEFORE
-    # the trace file is prepared and the runner is built — hence a
-    # check-only pass here rather than letting the run below surface it.
-    # The lowered program it produces is handed to that run, so the graph
-    # is lowered exactly once per invocation.  Engine settings resolve there
+    if discovery.linked is None:
+        fail_with_diagnostics(
+            discovery.lowering_failure,
+            (),
+            source_name=diagnostic_source_name,
+            program=selected_program,
+            command=program_command,
+        )
+    linked = discovery.linked.select(selected_program)
+    process_environment = dict(os.environ)
+
+    # Strict JSON and agent dispatch, sessions and timeout are wired in below, once the
+    # selected program's own ``@config`` entries are known (see
+    # ``configure_execution_services``); preflight never reads them.
+    #
+    # One sandbox context serves every consumer of this invocation -- preflight's
+    # parameter reading, the agent factory, the session host and the execution
+    # services -- so they resolve alike and the ``[run.*]`` config loads at most once.
+    get_sandbox_context = lazy_sandbox_context(ctx)
+    # Max call depth: CLI > config. ``None`` (nothing set at any layer) lets the host
+    # apply its canonical default.
+    runtime = ProgramHost(
+        default_call_depth_limit=(
+            options.max_call_depth if args.max_call_depth is None else args.max_call_depth
+        ),
+        get_sandbox_context=get_sandbox_context,
+        resolve_agent_spec=None,
+    )
+    # Preflight must report a failure (exit 1) BEFORE the trace file is prepared and the
+    # runner is built. Engine settings resolve there
     # with every other host parameter: only settings explicitly controlled by a
     # source are seeded, so a declared ``builtin var`` initializer supplies the rest.
     # Reading parameters may run the program's own code, so a termination signal
     # unwinds through its cleanup.
     with terminating_signals_exit():
-        argument_preflight = runtime.preflight_arguments(
-            prepared,
+        argument_preflight = runtime.preflight_linked(
+            linked,
             selected_program,
             positional=positional,
-            compiled=discovery.compiled,
             param_values=param_tiers.upper,
             param_values_lower=param_tiers.lower,
             param_values_inherited=param_tiers.inherited,
@@ -677,8 +644,7 @@ def run(
             program=selected_program,
             command=program_command,
         )
-    executable = argument_preflight.executable
-    program_symbol = executable.program_symbols[selected_program.node_id]
+    program_symbol = linked.executable.program_symbols[selected_program.node_id]
     engine_seeds = engine_seed_values(argument_preflight.engine)
 
     resolved_strict_json = resolve_strict_json(engine_seeds)
@@ -733,29 +699,27 @@ def run(
         preserve_primary_error(session_host.close_all, label="agent session cleanup"),
     ):
         try:
-            result = runtime.run_prepared(
-                prepared,
-                echo_agent_output=options.echo if args.echo is None else args.echo,
-                trace_file=trace_file,
-                invoked_command=invoked_command,
-                program_function=selected_program.declaration_path,
-                program_span=selected_program.span,
-                # Reused from discovery and preflight: nothing is re-checked or re-lowered.
-                compiled=discovery.compiled,
-                executable=executable,
-                host_settings_policy=policy,
-                builtin_host_settings=engine_seeds,
-                process_environment=process_environment,
-                program_symbol=program_symbol,
-                arguments=argument_preflight.arguments,
-                param_seeds=argument_preflight.param_seeds,
-                function_param_seeds=argument_preflight.function_param_seeds,
+            result = runtime.run_linked(
+                linked,
+                RunOptions(
+                    echo_agent_output=options.echo if args.echo is None else args.echo,
+                    trace_file=trace_file,
+                    invoked_command=invoked_command,
+                    program_function=selected_program.declaration_path,
+                    program_span=selected_program.span,
+                    host_settings_policy=policy,
+                    builtin_host_settings=engine_seeds,
+                    process_environment=process_environment,
+                    program_symbol=program_symbol,
+                    arguments=argument_preflight.arguments,
+                    param_seeds=argument_preflight.param_seeds,
+                    function_param_seeds=argument_preflight.function_param_seeds,
+                ),
             )
         except (Exception, KeyboardInterrupt) as exc:
             exit_for_agl_exception(exc)
             raise
 
-        # The run's warnings are discovery's, already printed above.
         if result.ok:
             return
 

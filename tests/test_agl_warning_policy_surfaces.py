@@ -11,7 +11,7 @@ import pytest
 from agnette.agl import PipelineDriver, artifact_cache
 from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from agnette.agl.repl.session import DiagnosedError, ReplSession
 from agnette.agl.warning_policy import WarningPolicy
 from agnette.packages.model import PackageInfo
