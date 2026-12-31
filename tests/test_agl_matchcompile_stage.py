@@ -332,6 +332,14 @@ def test_match_compilation_yields_an_artifact_or_issues_but_never_both(tmp_path:
     assert rejected_graph.issues != ()
 
 
+@pytest.mark.usefixtures("self_validation_disabled")
+def test_a_normal_run_rejects_a_missing_pattern() -> None:
+    result = _compile_module_matches(resolve_and_check_inline_entry("case true of | true => 1"))
+
+    assert result.compiled is None
+    assert [type(issue).__name__ for issue in result.issues] == ["NonExhaustiveIssue"]
+
+
 def test_graph_issues_are_aggregated_and_sorted_across_module_sources(tmp_path: Path) -> None:
     graph = make_graph_from_files(
         tmp_path,
