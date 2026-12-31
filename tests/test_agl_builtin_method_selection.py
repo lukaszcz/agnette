@@ -320,3 +320,24 @@ def test_receiver_methods_are_available_but_owning_module_free_functions_are_not
 
     assert rejected.checked is None
     assert [(d.line, d.column) for d in rejected.diagnostics] == [(1, 30)]
+
+
+@pytest.mark.parametrize(
+    ("call", "suggested"),
+    [
+        ("[1].siz()", "size"),
+        ('{"a": 1}.sizee()', "size"),
+        ('"a".start-with("a")', "starts-with"),
+        ("(1).signum()", "sign"),
+    ],
+)
+def test_a_misspelled_method_is_reported_with_the_receivers_closest_one(
+    call: str, suggested: str
+) -> None:
+    result = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None).run(
+        f"program def main() -> unit = print({call})", check_only=True
+    )
+
+    [diagnostic] = result.diagnostics
+    assert (diagnostic.line, diagnostic.column) == (1, 36)
+    assert f"'{suggested}'" in diagnostic.message
