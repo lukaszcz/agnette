@@ -325,7 +325,7 @@ class EffectHandlers:
         """Handle a call to an ``extern def``: resolve and invoke.
 
         The companion callable was already imported at program load
-        (``pipeline._wire_extern_registry``); this only looks it up by its
+        (``program_host.wire_companions``); this only looks it up by its
         companion name. ``ExternRegistry.invoke`` is the single chokepoint
         that turns every runtime failure crossing the boundary — a raising
         callable, an argument-conversion failure, or a return-contract

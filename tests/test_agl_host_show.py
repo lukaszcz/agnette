@@ -15,7 +15,7 @@ import pytest
 
 from agnette.agl import PipelineDriver
 from agnette.agl.ir.static_keys import HostParamKey
-from agnette.agl.pipeline import RunError, RunResult
+from agnette.agl.program_host import RunError, RunResult
 from agnette.agl.repl import ReplSession
 from agnette.agl.repl.loop import run_repl_loop
 from agnette.agl.repl.meta import MetaContext, dispatch_meta

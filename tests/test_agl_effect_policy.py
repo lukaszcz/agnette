@@ -112,8 +112,8 @@ def test_a_program_reaches_the_shell_and_no_agent(capsys: pytest.CaptureFixture[
     suite = driver.discover_tests(prepare_inline_code(source, roots=agl_roots()))
     assert suite.diagnostics == (), suite.diagnostics
     [test] = suite.tests
-    executable = suite.executable
-    assert executable is not None
+    assert suite.linked is not None
+    executable = suite.linked.executable
     policy = blocked_policy(_USE)
     host = HostSession(PolicySessionHost(policy), fallback_debug=lambda: False, policy=policy)
     interpreter = IrInterpreter(

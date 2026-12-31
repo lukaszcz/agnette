@@ -10,13 +10,8 @@ import pytest
 from agnette.agl.ir.static_keys import HostParamKey
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import (
-    ArgumentPreflight,
-    ArgumentPreflightFailure,
-    PipelineDriver,
-    PreparedProgram,
-    ProgramDiscovery,
-)
+from agnette.agl.pipeline import PipelineDriver, PreparedProgram, ProgramDiscovery
+from agnette.agl.program_host import ArgumentPreflight, ArgumentPreflightFailure
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind, ProgramDeclInfo
 from agnette.agl.semantics.types import is_path_type
 from agnette.config.engine_keys import ENGINE_KEY_NAMES

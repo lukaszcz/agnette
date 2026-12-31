@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.pipeline import ProgramDiscovery, RunResult
+from agnette.agl.pipeline import ProgramDiscovery
+from agnette.agl.program_host import RunResult
 from agnette.agl.repl.session import EntryResult, ReplSession
 from tests._agl_helpers import prepare_inline_code, run_inline_code
 

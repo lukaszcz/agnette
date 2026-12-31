@@ -17,7 +17,8 @@ import pytest
 from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser.parser import parse_program
-from agnette.agl.pipeline import PipelineDriver, RunResult
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import RunResult
 from agnette.agl.runtime.option import some_value
 from agnette.agl.semantics.values import (
     BoolValue,
@@ -27,8 +28,9 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from agnette.agl.syntax import BuiltinVarDecl, Call, Expr, VarRef, walk
 from agnette.agl.syntax.constants import is_constant_expression
+from agnette.agl.syntax.nodes import BuiltinVarDecl, Call, Expr, VarRef
+from agnette.agl.syntax.visitor import walk
 from tests._agl_helpers import agent_value, agl_roots, run_inline_code
 
 

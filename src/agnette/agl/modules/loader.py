@@ -35,7 +35,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import agnette.agl.syntax as syntax
+import agnette.agl.syntax.nodes as syntax
 from agnette.agl.diagnostics import AglSyntaxError
 from agnette.agl.lexer import spaced_qualifier_collector
 from agnette.agl.modules import disk_cache
@@ -49,7 +49,6 @@ from agnette.agl.modules.errors import (
     PackageImportVisibilityError,
 )
 from agnette.agl.modules.ids import (
-    ENTRY_ID,
     STD_PRELUDE_ID,
     ModuleId,
 )
@@ -57,7 +56,7 @@ from agnette.agl.modules.parsed_module_cache import (
     cached_parsed_module,
     emits_lexical_advisories,
 )
-from agnette.agl.modules.resolver import expand_wildcard, resolve_module
+from agnette.agl.modules.resolver import entry_module_id, expand_wildcard, resolve_module
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.syntax.advisories import SpacedQualifier
 from agnette.agl.syntax.nodes import (
@@ -67,6 +66,7 @@ from agnette.agl.syntax.nodes import (
     static_items,
 )
 from agnette.agl.syntax.spans import SourceId, SourceSpan
+from agnette.agl.syntax.visitor import walk
 from agnette.core import fs
 from agnette.util.graph import reachable_nodes
 from agnette.util.graph import sccs as _compute_sccs
@@ -166,6 +166,8 @@ class ModuleGraph:
     wildcard_targets:
         The modules each wildcard prefix among the graph's imports and exports
         expanded to. A loaded module under a prefix need not be one of them.
+    import_targets:
+        The modules and files each imported or exported ``(path, wildcard)`` resolved to.
     """
 
     modules: dict[ModuleId, LoadedModule]
@@ -175,6 +177,9 @@ class ModuleGraph:
     source_adjacency: dict[ModuleId, tuple[ModuleId, ...]] = field(default_factory=dict)
     roots: RootSet = field(default_factory=lambda: RootSet(roots=frozenset()))
     wildcard_targets: dict[tuple[str, ...], tuple[ModuleId, ...]] = field(default_factory=dict)
+    import_targets: dict[tuple[tuple[str, ...], bool], dict[ModuleId, Path]] = field(
+        default_factory=dict
+    )
     # Memo for dependency_closures. The graph is frozen, so a closure computed
     # once holds for its lifetime; it takes no part in equality or repr, and
     # being init-less it is never carried over by `replace`, which is free to
@@ -282,15 +287,7 @@ class ModuleGraph:
     def resource_root_for(self, module_id: ModuleId) -> Path | None:
         """Return the filesystem anchor used by a module's resource calls."""
         path = self.modules[module_id].path
-        if path is None:
-            return None
-        package = self.roots.owning_package(path)
-        if package is not None:
-            return package.root
-        return next(
-            (root for root in self.roots.stdlib_roots if path.resolve().is_relative_to(root)),
-            path.parent,
-        )
+        return None if path is None else self.roots.resource_root(path)
 
 
 # ---------------------------------------------------------------------------
@@ -343,7 +340,7 @@ def _companion_path_for(
         if isinstance(node, FuncDef) and node.is_extern:
             externs.append(node)
 
-    syntax.walk(program, collect_extern)
+    walk(program, collect_extern)
     if not externs:
         return None
     companion_path = path.with_suffix(".py")
@@ -698,6 +695,7 @@ def _load_into_graph(
             for (prefix, wildcard), targets in dependency_paths.items()
             if wildcard
         },
+        import_targets=dependency_paths,
     )
     return graph, next_id, newly_loaded
 
@@ -745,41 +743,6 @@ def parse_entry_module(
     if cacheable:
         disk_cache.save_entry(parsed, source_id.label, inline_code, entry_source)
     return parsed
-
-
-def _entry_module_id(canonical_entry_path: Path | None, roots: RootSet) -> ModuleId:
-    """Return the identity the graph's entry module is keyed by.
-
-    A mounted package declares its module trees, so a file inside one is that
-    package's module however it was reached: it keeps its declared id,
-    and the rest of the package may import it back.  Every other entry — inline
-    ``-c`` source, a REPL splice, a file under a loose root — has no module
-    identity and takes :data:`~agnette.agl.modules.ids.ENTRY_ID`.
-
-    An identity is only worth having when it is the one everything else would
-    reach the file by, so the derived id is kept only if resolving it against
-    the same roots leads back to this very file.  Where it cannot — the id is
-    unspellable, resolves nowhere, resolves to several files, or resolves to a
-    different one — the file simply has no identity, exactly like a loose one.
-    """
-    if canonical_entry_path is None:
-        return ENTRY_ID
-    derived = roots.package_module_id_for(canonical_entry_path)
-    if derived is None or not _resolves_back_to(derived, canonical_entry_path, roots):
-        return ENTRY_ID
-    return derived
-
-
-def _resolves_back_to(module_id: ModuleId, path: Path, roots: RootSet) -> bool:
-    """Return whether *module_id* is spellable and *roots* resolve it to *path*."""
-    try:
-        ModuleId.from_path(module_id.path_str())
-    except ValueError:
-        return False
-    try:
-        return resolve_module(module_id, roots) == path
-    except (AmbiguousModule, ModuleNotFound):
-        return False
 
 
 def _build_entry_loaded_module(
@@ -871,7 +834,7 @@ def build_repl_graph(
     canonical_entry_path = path.resolve() if path is not None else None
 
     seed_modules = dict(cached)
-    entry_id = _entry_module_id(canonical_entry_path, roots)
+    entry_id = entry_module_id(canonical_entry_path, roots)
     entry_loaded, next_start_id = _build_entry_loaded_module(
         program,
         next_start_id,

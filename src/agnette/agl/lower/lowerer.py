@@ -152,6 +152,7 @@ from agnette.agl.ir.program import (
     HostOperand,
     IrFunctionBody,
     NominalDescriptor,
+    ResolvedResource,
     SourceFile,
     SymbolDescriptor,
 )
@@ -944,7 +945,7 @@ class _Lowerer:
             if stable_ids
             else link
         )
-        self.resources: list[tuple[Path | None, str | None, Path]] = []
+        self.resources: list[ResolvedResource] = []
         # This module's own contribution to ``link.field_defaults``, kept
         # alongside it so the module cache can capture exactly what this
         # lowering pass added (mirrors how ``lowerer.resources`` feeds

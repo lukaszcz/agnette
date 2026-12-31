@@ -14,7 +14,7 @@ from agnette.agl.syntax.spans import UNKNOWN_SOURCE
 if TYPE_CHECKING:
     from agnette.agl.diagnostics import AglError
     from agnette.agl.ir.program import ValueDescriptors
-    from agnette.agl.pipeline import RunError
+    from agnette.agl.program_host import RunError
     from agnette.agl.semantics.type_table import TypeTable
     from agnette.agl.semantics.types import Type
     from agnette.agl.semantics.values import Value

@@ -6,7 +6,7 @@ import pytest
 
 from agnette.agl.parser import AglSyntaxError
 from agnette.agl.parser.parser import parse_program
-from agnette.agl.syntax import (
+from agnette.agl.syntax.nodes import (
     Call,
     EvidenceApply,
     Expr,
@@ -14,9 +14,8 @@ from agnette.agl.syntax import (
     FuncDef,
     TypeApply,
     VarRef,
-    walk,
 )
-from agnette.agl.syntax.visitor import SyntaxNode
+from agnette.agl.syntax.visitor import SyntaxNode, walk
 
 
 def body(source: str) -> Expr:

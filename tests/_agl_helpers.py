@@ -100,7 +100,8 @@ from agnette.agl.ir.type_terms import UnknownTerm
 from agnette.agl.modules.ids import ENTRY_ID, STD_CONFIG_ID, ModuleId
 from agnette.agl.modules.loader import ModuleGraph
 from agnette.agl.modules.roots import RootSet, assemble_roots
-from agnette.agl.pipeline import ArgumentPreflight, PreparedProgram, ProgramDiscovery, RunResult
+from agnette.agl.pipeline import PreparedProgram, ProgramDiscovery
+from agnette.agl.program_host import ArgumentPreflight, RunResult
 from agnette.agl.repl import ReplSession
 from agnette.agl.repl.entry import EntryResult
 from agnette.agl.runtime.engine_config import decode_engine_raw
@@ -134,7 +135,7 @@ from agnette.agl.semantics.types import (
     transform_type,
 )
 from agnette.agl.semantics.values import BoolValue, RecordValue, TextValue, Value
-from agnette.agl.syntax import (
+from agnette.agl.syntax.nodes import (
     AssignStmt,
     Block,
     BuiltinVarDecl,

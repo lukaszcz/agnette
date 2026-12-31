@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.pipeline import ArgumentPreflightFailure
+from agnette.agl.program_host import ArgumentPreflightFailure
 from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
 from agnette.core.process import terminating_signals_exit
 from tests._agl_helpers import (

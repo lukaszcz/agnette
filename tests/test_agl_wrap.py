@@ -10,7 +10,7 @@ from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser import parse_program_seeded
 from agnette.agl.parser.wrap import wrap_inline_program
 from agnette.agl.pipeline import PipelineDriver
-from agnette.agl.syntax import (
+from agnette.agl.syntax.nodes import (
     AssignStmt,
     Block,
     BuiltinVarDecl,
@@ -25,10 +25,10 @@ from agnette.agl.syntax import (
     RecordDef,
     ScopeRegion,
     TypeAlias,
-    UnitT,
     UseDecl,
     VarDecl,
 )
+from agnette.agl.syntax.types import UnitT
 from tests._agl_helpers import run_inline_code
 
 

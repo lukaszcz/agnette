@@ -13,7 +13,8 @@ import pytest
 from agnette.agl.artifact_cache import clear_retained_artifacts
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import PipelineDriver, RunResult
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import RunResult
 from tests._agl_helpers import agl_roots, run_inline_code
 
 

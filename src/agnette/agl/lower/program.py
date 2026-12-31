@@ -31,6 +31,7 @@ from agnette.agl.ir.program import (
     IrTest,
     NominalDescriptor,
     NominalKind,
+    ResolvedResource,
     SourceFile,
     SymbolDescriptor,
 )
@@ -619,6 +620,7 @@ def lower_program(
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]] = {}
     tests: dict[int, IrTest] = {}
     host_evidence: dict[HostParamKey, HostEvidence] = {}
+    resources: list[ResolvedResource] = []
     # Each library's retained IR artifact, reused or published here (the entry is never retained).
     library_artifacts: dict[ModuleId, module_cache.LoweredModule] = {}
     for mid in ordered_mids:
@@ -678,6 +680,7 @@ def lower_program(
             program_configs.update(cached.program_configs)
             tests.update(cached.tests)
             host_evidence.update(cached.host_evidence)
+            resources.extend(cached.resources)
             continue
         body = cm.resolved.program.body
         # Host constants can introduce shared evidence before initializer assembly freezes it.
@@ -709,6 +712,7 @@ def lower_program(
         program_configs.update(module_program_configs)
         tests.update(module_tests)
         host_evidence.update(module_host_evidence)
+        resources.extend(lowerer.resources)
         if key is not None:
             # Every allocated table uses this source version's namespace;
             # module ownership alone would also capture older REPL versions.
@@ -860,6 +864,7 @@ def lower_program(
         param_decoders=param_decoders,
         param_spans=param_spans,
         host_evidence=host_evidence,
+        resources=tuple(resources),
         type_descriptors=dict(link.descriptor_tables.descriptors),
         descriptor_templates=dict(link.descriptor_tables.templates),
         nominal_shapes=dict(link.descriptor_tables.shapes),

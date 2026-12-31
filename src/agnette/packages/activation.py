@@ -1183,7 +1183,7 @@ def _with_editable_source_commands(
     """
     # Imported lazily so ordinary activation stays independent of the AgL
     # parser unless a caller actually resolves an editable selection.
-    from agnette.packages.discipline import DisciplineError
+    from agnette.packages.errors import DisciplineError
     from agnette.packages.source_commands import (
         package_with_source_commands,
         package_with_source_commands_or_declared,

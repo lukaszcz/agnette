@@ -10,7 +10,7 @@ from agnette.agl.keywords import (
     SOFT_KEYWORDS,
 )
 from agnette.agl.scope.symbols import BUILTIN_CALL_NAMES
-from agnette.agl.syntax import BUILTIN_TYPE_NAMES
+from agnette.agl.syntax.types import BUILTIN_TYPE_NAMES
 from agnette.util.ident import IDENT_STOP
 
 

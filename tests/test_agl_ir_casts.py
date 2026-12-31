@@ -1857,7 +1857,7 @@ def test_validate_accepts_well_formed_convert() -> None:
 def test_run_error_encodes_attached_nominal_plan() -> None:
     """Host-error fields use their attached static plan to encode a nested payload."""
     from agnette.agl.ir.contracts import EncodePlan, ExceptionFieldEncode
-    from agnette.agl.pipeline import exception_value_to_run_error
+    from agnette.agl.program_host import exception_value_to_run_error
     from agnette.agl.semantics.values import ExceptionValue
 
     agent = NominalId(4)
@@ -1915,7 +1915,7 @@ def test_run_error_untyped_walk_names_enum_dict_keys() -> None:
     degrade to ``{}`` and their entries become indistinguishable.
     """
     from agnette.agl.ir.contracts import ExceptionFieldEncode
-    from agnette.agl.pipeline import exception_value_to_run_error
+    from agnette.agl.program_host import exception_value_to_run_error
 
     exc_nominal = NominalId(10)
     color_nominal = NominalId(11)

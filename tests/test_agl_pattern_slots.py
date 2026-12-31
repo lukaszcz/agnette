@@ -17,8 +17,7 @@ from agnette.agl import PipelineDriver
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.scope import ModuleResolution
 from agnette.agl.scope.symbols import AglScopeError, AmbiguousConstructorError, BinderKind
-from agnette.agl.syntax import Case, ConstructorPattern
-from agnette.agl.syntax.nodes import pattern_binder_candidates
+from agnette.agl.syntax.nodes import Case, ConstructorPattern, pattern_binder_candidates
 from agnette.agl.typecheck.env import AglTypeError
 from tests._agl_helpers import run_inline_code
 from tests.agl.module_graph import (

@@ -11,13 +11,8 @@ from agnette.agl import artifact_cache
 from agnette.agl.ir.nodes import UseDefault
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey
 from agnette.agl.lower import module as module_cache
-from agnette.agl.pipeline import (
-    ArgumentPreflight,
-    ArgumentPreflightFailure,
-    PipelineDriver,
-    PreparedProgram,
-    ProgramDiscovery,
-)
+from agnette.agl.pipeline import PipelineDriver, PreparedProgram, ProgramDiscovery
+from agnette.agl.program_host import ArgumentPreflight, ArgumentPreflightFailure
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind
 from agnette.agl.semantics.values import IntValue, TextValue
 from tests._agl_helpers import agl_roots, declared_value, host_values

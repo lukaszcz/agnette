@@ -18,11 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar, assert_never
 
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.runtime.request import AgentResponse
 from agnette.util.text import name_clause
 
 if TYPE_CHECKING:
-    from agnette.agl.pipeline import ParsedEntry, PreparedProgram, ProgramDiscovery
+    from agnette.agl.compiled_entry import CompiledEntry
     from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo
     from agnette.agl.warning_policy import WarningPolicy
     from agnette.agm.cli_support.exec_target import ExecTarget
@@ -45,19 +44,17 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class ProgramDiscoveryArtifacts:
-    """One advisory discovery's reusable static-pipeline products.
+    """One advisory discovery's compiled entry, with the inputs it was compiled from.
 
-    ``warning_policy`` is the policy ``discovery`` was governed under; a run reuses
-    the products only under the same one.
+    ``warning_policy`` is the policy ``discovery`` was governed under; a run reuses it only
+    under the same one.
     """
 
     source: str
     entry_path: Path | None
     roots: RootSet
     default_stdlib: bool
-    parsed: "ParsedEntry"
-    prepared: "PreparedProgram"
-    discovery: "ProgramDiscovery"
+    discovery: "CompiledEntry"
     warning_policy: "WarningPolicy"
     referenced_program: str | None = None
 
@@ -73,7 +70,7 @@ def discover_program_artifacts_for_target(
     warning_policy: "WarningPolicy | None" = None,
     roots: RootSet | None = None,
 ) -> ProgramDiscoveryArtifacts | None:
-    """Discover an ``agm exec`` target and retain every reusable static artifact.
+    """Compile an ``agm exec`` target, keeping what a run of it reuses.
 
     *warning_policy* is the invocation's, shared with the run that may reuse the
     artifacts (``None``: the catalog defaults).
@@ -85,7 +82,8 @@ def discover_program_artifacts_for_target(
     holding the result passes it here rather than paying for that selection a
     second time.
     """
-    from agnette.agl import PipelineDriver
+    from agnette.agl.entry_compilation import compile_entry
+    from agnette.agl.warning_policy import WarningPolicy
     from agnette.agm.cli_support.exec_roots import effective_exec_roots
     from agnette.agm.cli_support.exec_target import (
         ExecTargetError,
@@ -138,24 +136,22 @@ def discover_program_artifacts_for_target(
                 home=context.home,
                 proj_dir=context.proj_dir,
             ).roots
-        runtime = PipelineDriver(
-            agent_dispatcher=lambda request: AgentResponse(content=""),
-            get_sandbox_context=None,
-            resolve_agent_spec=None,
-            warning_policy=warning_policy,
+        policy = WarningPolicy() if warning_policy is None else warning_policy
+        discovery = compile_entry(
+            source,
+            entry_path=entry_path,
+            roots=roots,
+            default_stdlib=not no_stdlib,
+            warning_policy=policy,
+            inline_code=inline_source,
         )
-        parsed = runtime.parse_entry(source, entry_path=entry_path, inline_code=inline_source)
-        prepared = runtime.prepare_parsed_entry(parsed, roots=roots, default_stdlib=not no_stdlib)
-        discovery = runtime.discover_programs(prepared)
         return ProgramDiscoveryArtifacts(
             source=source,
             entry_path=entry_path,
             roots=roots,
             default_stdlib=not no_stdlib,
-            parsed=parsed,
-            prepared=prepared,
             discovery=discovery,
-            warning_policy=runtime.warning_policy,
+            warning_policy=policy,
             referenced_program=referenced_program,
         )
     except (OSError, ValueError, StdlibResolutionError):
@@ -169,8 +165,8 @@ class ExecProgramDiscovery:
     repeatedly: the tail split probes candidate FILE tokens
     (:meth:`command_for_file`), and the help and completion surfaces that
     follow then ask about the token it settled on (:meth:`programs`). Each
-    answer costs a full static pipeline pass, so they are memoized for the
-    life of the invocation — nothing the pass reads changes within it.
+    answer costs a compilation, or a check of the kept one, so they are memoized for
+    the life of the invocation — nothing it reads changes within it.
 
     Held for one invocation rather than in a process-wide cache, so a host
     that runs several invocations in one process (the test suite, a shell

@@ -1,13 +1,14 @@
 """Module-id to file-path resolution for the AgL module system.
 
-This module provides two public functions:
+This module provides these public functions:
 
 - :func:`resolve_module` — resolve a single :class:`~agnette.agl.modules.ids.ModuleId`
   to its unique canonical :class:`~pathlib.Path`.
 - :func:`expand_wildcard` — expand a wildcard prefix (``foo/*``) into every
   matching :class:`~agnette.agl.modules.ids.ModuleId` and its canonical path.
+- :func:`entry_module_id` — the identity of an entry file.
 
-Both enforce **global-uniqueness**: an id that resolves to ≥2 distinct
+The first two enforce **global-uniqueness**: an id that resolves to ≥2 distinct
 canonical files is an :class:`~agnette.agl.modules.errors.AmbiguousModule` error;
 there is no first-root-wins shadowing.  Results are deterministic regardless of
 the iteration order of the unordered :class:`~agnette.agl.modules.roots.RootSet`.
@@ -22,7 +23,7 @@ from pathlib import Path
 
 from agnette.agl.diagnostics import close_name_hint
 from agnette.agl.modules.errors import AmbiguousModule, ModuleNotFound, ModulePrefixNotFound
-from agnette.agl.modules.ids import ModuleId
+from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.syntax.spans import SourceSpan
 from agnette.core import fs
@@ -225,3 +226,38 @@ def expand_wildcard(
 
     pairs.sort(key=_sort_key)
     return dict(pairs)
+
+
+def entry_module_id(canonical_entry_path: Path | None, roots: RootSet) -> ModuleId:
+    """Return the identity the graph's entry module is keyed by.
+
+    A mounted package declares its module trees, so a file inside one is that
+    package's module however it was reached: it keeps its declared id,
+    and the rest of the package may import it back.  Every other entry — inline
+    ``-c`` source, a REPL splice, a file under a loose root — has no module
+    identity and takes :data:`~agnette.agl.modules.ids.ENTRY_ID`.
+
+    An identity is only worth having when it is the one everything else would
+    reach the file by, so the derived id is kept only if resolving it against
+    the same roots leads back to this very file.  Where it cannot — the id is
+    unspellable, resolves nowhere, resolves to several files, or resolves to a
+    different one — the file simply has no identity, exactly like a loose one.
+    """
+    if canonical_entry_path is None:
+        return ENTRY_ID
+    derived = roots.package_module_id_for(canonical_entry_path)
+    if derived is None or not _resolves_back_to(derived, canonical_entry_path, roots):
+        return ENTRY_ID
+    return derived
+
+
+def _resolves_back_to(module_id: ModuleId, path: Path, roots: RootSet) -> bool:
+    """Return whether *module_id* is spellable and *roots* resolve it to *path*."""
+    try:
+        ModuleId.from_path(module_id.path_str())
+    except ValueError:
+        return False
+    try:
+        return resolve_module(module_id, roots) == path
+    except (AmbiguousModule, ModuleNotFound):
+        return False

@@ -1,6 +1,6 @@
 # AgL Language Implementation
 
-AgL (Agnette Language) is the statically typed workflow DSL run by AgM; agent and shell calls are ordinary typed expressions. The implementation is a compiler frontend, a typeless execution layer, and a host runtime. `PipelineDriver` drives `agm exec`, `agm check`, `agm test`, and registered package commands; the REPL reuses its passes incrementally, and package validation runs them only as far as it needs ([packages.md](../packages.md)).
+AgL (Agnette Language) is the statically typed workflow DSL run by AgM; agent and shell calls are ordinary typed expressions. The implementation is a compiler frontend, a typeless execution layer, and a host runtime. `PipelineDriver` compiles for `agm exec`, `agm check`, `agm test`, and registered package commands, and `ProgramHost` runs the result; the REPL reuses its passes incrementally, and package validation runs them only as far as it needs ([packages.md](../packages.md)).
 
 ## Compilation Pipeline
 
@@ -68,10 +68,11 @@ A **program** is the entry module plus its transitive import and re-export depen
 | Test discovery, selection, runner, report | `src/agnette/agl/testing/` |
 | Highlighting ([highlighting.md](../highlighting.md)) | `src/agnette/agl/highlight/` |
 | Editor navigation (go-to-definition) | `src/agnette/agl/navigation.py` |
-| Pipeline orchestrator and host leaves | `src/agnette/agl/pipeline.py`, `diagnostics.py`, `recursion.py`, `warning_policy.py`, `standard_decoders.py`, `self_validation.py` |
+| Pipeline orchestrator, program host, compiled entry | `src/agnette/agl/pipeline.py`, `program_host.py`, `compiled_entry.py`, `entry_compilation.py` |
+| Host leaves | `src/agnette/agl/diagnostics.py`, `recursion.py`, `warning_policy.py`, `standard_decoders.py`, `self_validation.py` |
 | Program code run for the host, value completion | `src/agnette/agl/host_interpreter.py`, `completion.py` |
 | Wire-format derivation | `src/agnette/agl/type_derivation.py`, `type_schema.py`, `semantics/shapes.py` |
-| Compilation caches | `src/agnette/agl/artifact_cache.py`, `artifact_serialization.py`, `artifact_storage.py` |
+| Compilation caches | `src/agnette/agl/artifact_cache.py`, `artifact_serialization.py`, `artifact_storage.py`, `entry_cache.py` |
 | Shared vocabulary leaves | `src/agnette/agl/keywords.py`, `operator_names.py`, `zones.py`, `attributes.py`, `builtin_traits.py`, `warnings.py` |
 
 ## Layering
@@ -80,7 +81,7 @@ A test enforces the import contract ([testing.md](../testing.md)):
 
 - The IR's data modules and the vocabulary leaves are the foundation; `semantics` builds on them; `syntax` is an AST-only leaf.
 - `typecheck` reaches only scope's output, lower layers, and IR leaves; `matchcompile` imports nothing downstream.
-- The IR depends only on its own data, the engine-key catalog, and the vocabulary leaves; the evaluator imports no frontend module directly; the runtime is eval-free; the pipeline sits on top. `highlight` sits above it; within AgL only the REPL and navigation import `highlight`.
+- The IR depends only on its own data, the engine-key catalog, and the vocabulary leaves; the evaluator imports no frontend module directly; the runtime is eval-free; the program host sits on the evaluator and imports no pass; the pipeline sits on top. `highlight` sits above it; within AgL only the REPL and navigation import `highlight`.
 - The vocabulary leaves, with `value_syntax/` and `modules/ids.py`, sit below every pass, so passes share vocabulary without depending on one another for it.
 
 ## What To Read Next

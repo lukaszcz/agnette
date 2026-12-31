@@ -19,7 +19,8 @@ from agnette.agl.artifact_cache import clear_retained_artifacts
 from agnette.agl.artifact_storage import finish_prune
 from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import ParsedEntry, PipelineDriver, RunResult
+from agnette.agl.pipeline import ParsedEntry, PipelineDriver
+from agnette.agl.program_host import RunResult
 from tests._agl_helpers import run_inline_code
 from tests._compiler_cache_helpers import file_versions
 

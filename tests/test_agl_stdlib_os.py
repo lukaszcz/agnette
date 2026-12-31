@@ -17,7 +17,7 @@ import pytest
 
 from agnette.agl import PipelineDriver
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from tests._agl_helpers import NONE_FIELD, agl_roots, repl_session, some_field
 from tests._proc_helpers import wait_for_signal_ignored_script
 

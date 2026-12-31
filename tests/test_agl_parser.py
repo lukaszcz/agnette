@@ -28,7 +28,7 @@ from unittest.mock import patch
 
 import pytest
 
-import agnette.agl.syntax as syntax
+import agnette.agl.syntax.nodes as syntax
 from agnette.agl.diagnostics import dollar_spacing_hint, piping_hint
 from agnette.agl.parser import (
     AglSyntaxError,
@@ -39,12 +39,15 @@ from agnette.agl.parser import (
 )
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.recursion import NestingTooDeepError, frontend_recursion_boundary
-from agnette.agl.syntax import (
+from agnette.agl.syntax.nodes import (
+    ELSE,
     ArrayLit,
     AsPattern,
     AssignStmt,
     Attribute,
     AttributeKeyedArg,
+    BinaryOp,
+    BinOp,
     Block,
     BoolLit,
     Call,
@@ -96,6 +99,7 @@ from agnette.agl.syntax import (
     TypeAlias,
     TypeApply,
     UnaryNeg,
+    UnaryNot,
     UnitLit,
     UseDecl,
     VarDecl,
@@ -104,7 +108,6 @@ from agnette.agl.syntax import (
     VarRef,
     WildcardPattern,
 )
-from agnette.agl.syntax.nodes import ELSE, BinaryOp, BinOp, UnaryNot
 from agnette.agl.syntax.types import (
     AppliedT,
     ArrayT,

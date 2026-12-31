@@ -87,7 +87,7 @@ class ParamValueTiers:
     package manifest ``[config]`` value (when the selected program is
     package-owned) already outranks the plain declaration-route value for the
     same key. The full chain also ranks a selected program's own ``@config``
-    entries between the two — ``PipelineDriver.preflight_arguments`` merges
+    entries between the two — ``ProgramHost.preflight_linked`` merges
     all three; there is no flattened two-tier view here. ``inherited`` holds
     the ``@inherit`` values, ranked between ``@config`` and ``upper``; it
     never names a key ``upper`` or ``supplied`` holds. ``from_manifest`` names the
@@ -287,7 +287,7 @@ def resolve_param_values(
     program route (exact, then group tables), the manifest ``[config]``
     (command, group, root) and the declaration route; the selected program's
     ``@config`` entries rank between the first and the second, merged by
-    ``PipelineDriver.preflight_arguments``. Declaration routes are addressed by each
+    ``ProgramHost.preflight_linked``. Declaration routes are addressed by each
     parameter's declaration module and scope, a function parameter's by its
     function. A selected program's qualified table overrides a parameter through
     any spelling it wins on *surface*: its bare name, or a qualified spelling when

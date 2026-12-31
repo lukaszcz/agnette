@@ -1,6 +1,6 @@
 """Completing a value with a program's own ``Complete`` instance, for a shell.
 
-:func:`complete_value` lowers the already checked program and runs the instance in a forked
+:func:`complete_value` runs the instance of an already compiled program in a forked
 process, so that no program code, a companion's import included, runs in the caller's.
 Only the companions the instance can reach are imported.
 The child sees the program through a host interpreter (:mod:`~agnette.agl.host_interpreter`),
@@ -22,7 +22,7 @@ from contextlib import suppress
 from functools import partial
 from typing import TYPE_CHECKING, cast
 
-from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import ProgramHost
 from agnette.agl.runtime.fork_participants import StdioFlushParticipant
 from agnette.agl.runtime.process_records import Delivered, Ended
 from agnette.agl.runtime.processes import Disposition, ProcessHost
@@ -34,12 +34,8 @@ from agnette.util.unicode import surrogate_index
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from agnette.agl.ir.program import ExecutableProgram
+    from agnette.agl.compiled_entry import LinkedProgram
     from agnette.agl.ir.static_keys import HostParamKey
-    from agnette.agl.matchcompile import MatchCompiledProgram
-    from agnette.agl.pipeline import PreparedProgram
-    from agnette.agl.runtime.types import ProgramDeclInfo
-    from agnette.agl.warning_policy import WarningPolicy
     from agnette.sandbox.prepare import SandboxContext
 
 __all__ = ["TIME_LIMIT", "complete_value"]
@@ -53,30 +49,20 @@ _COMPLETION_VARIABLES = ("_AGM_COMPLETE", "COMP_", "_TYPER_COMPLETE_")
 
 
 def complete_value(
-    prepared: "PreparedProgram",
-    compiled: "MatchCompiledProgram",
-    program: "ProgramDeclInfo",
+    linked: "LinkedProgram",
     key: "HostParamKey",
     prefix: str,
     *,
-    warning_policy: "WarningPolicy",
     get_sandbox_context: "Callable[[], SandboxContext] | None",
 ) -> list[str]:
     """Return the candidates for *prefix* that the ``Complete`` of parameter *key* offers.
 
-    *prepared*, *compiled* and *program* are those of the program's discovery, under
-    *warning_policy*, and *key* is the ``completion_key`` of one of its parameters. The
-    candidates are unfiltered; there are none if the completion fails or runs out of time.
+    *linked* is selected for the program completed, and *key* is the ``completion_key`` of one
+    of its parameters. The candidates are unfiltered; there are none if the completion fails
+    or runs out of time.
     """
-    driver = PipelineDriver(
-        get_sandbox_context=get_sandbox_context,
-        resolve_agent_spec=None,
-        warning_policy=warning_policy,
-    )
-    executable = driver.lower_selected(prepared, program, compiled=compiled)
-    if executable is None:
-        return []
-    return _in_child(partial(_complete, driver, prepared, compiled, executable, key, prefix))
+    host = ProgramHost(get_sandbox_context=get_sandbox_context, resolve_agent_spec=None)
+    return _in_child(partial(_complete, host, linked, key, prefix))
 
 
 def _in_child(complete: "Callable[[], bytes]") -> list[str]:
@@ -127,10 +113,8 @@ def _is_printable(candidate: str) -> bool:
 
 
 def _complete(
-    driver: PipelineDriver,
-    prepared: "PreparedProgram",
-    compiled: "MatchCompiledProgram",
-    executable: "ExecutableProgram",
+    host: ProgramHost,
+    linked: "LinkedProgram",
     key: "HostParamKey",
     prefix: str,
 ) -> bytes:
@@ -139,14 +123,7 @@ def _complete(
     redirect_output(os.devnull)
     for name in [name for name in os.environ if name.startswith(_COMPLETION_VARIABLES)]:
         del os.environ[name]
-    candidates = driver.complete_value(
-        prepared,
-        compiled.checked,
-        executable,
-        key,
-        prefix,
-        process_environment=dict(os.environ),
-    )
+    candidates = host.complete_value(linked, key, prefix, process_environment=dict(os.environ))
     return json.dumps(candidates).encode()
 
 

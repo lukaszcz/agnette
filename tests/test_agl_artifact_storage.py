@@ -63,12 +63,17 @@ def test_files_no_command_used_for_long_are_deleted(used_cache: Path) -> None:
     unused = _run(used_cache, "second")
     assert used and unused
     age(cache_files(used_cache), _OLD)
+    aged = file_versions(used_cache)
     _run(used_cache, "first")
+    refreshed = {
+        path for path, version in file_versions(used_cache).items() if aged[path] != version
+    }
+    assert refreshed & used
 
     _run(used_cache, "third")
 
     assert not unused & cache_files(used_cache)
-    assert used <= cache_files(used_cache)
+    assert refreshed <= cache_files(used_cache)
 
 
 def test_a_command_reusing_recent_files_writes_nothing(used_cache: Path) -> None:

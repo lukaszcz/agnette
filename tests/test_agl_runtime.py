@@ -725,7 +725,7 @@ class TestDecimalSerialization:
     def test_run_error_preserves_decimal_exactness(self) -> None:
         import decimal
 
-        from agnette.agl.pipeline import exception_value_to_run_error
+        from agnette.agl.program_host import exception_value_to_run_error
         from agnette.agl.semantics.values import DecimalValue, ExceptionValue, TextValue
 
         exc = ExceptionValue(
@@ -1683,7 +1683,7 @@ class TestRuntimeErrorPaths:
         """
         import decimal
 
-        from agnette.agl.pipeline import RunError, exception_value_to_run_error
+        from agnette.agl.program_host import RunError, exception_value_to_run_error
         from agnette.agl.semantics.values import (
             ArrayValue,
             BoolValue,
@@ -1773,7 +1773,7 @@ class TestRuntimeErrorPaths:
         ``[{"key": ..., "value": ...}]`` array through the untyped JSON walk -- never a
         lossy ``str()``-collapsed object, which would silently merge distinct keys.
         """
-        from agnette.agl.pipeline import exception_value_to_run_error
+        from agnette.agl.program_host import exception_value_to_run_error
         from agnette.agl.semantics.values import (
             BoolValue,
             DictValue,
@@ -1847,7 +1847,7 @@ class TestRuntimeErrorPaths:
         name resolution is skipped (e.g. a caller with no sources table).
         """
         from agnette.agl.ir.ids import Location, SourceId
-        from agnette.agl.pipeline import exception_value_to_run_error
+        from agnette.agl.program_host import exception_value_to_run_error
         from agnette.agl.semantics.values import ExceptionValue, TextValue
 
         exc = ExceptionValue(nominal=NominalId(1), fields={"message": TextValue("bad")})
@@ -2412,7 +2412,7 @@ class TestIrHostMetadata:
 
 class TestRunErrorToMessage:
     def test_to_message_includes_type_message_and_location(self) -> None:
-        from agnette.agl.pipeline import RunError
+        from agnette.agl.program_host import RunError
 
         msg = RunError(
             type_name="AgentParseError", fields={"message": "bad output"}, line=5, col=3
@@ -2422,20 +2422,20 @@ class TestRunErrorToMessage:
         assert re.search(r"\b5\b.*\b3\b", msg)
 
     def test_to_message_includes_line_without_column(self) -> None:
-        from agnette.agl.pipeline import RunError
+        from agnette.agl.program_host import RunError
 
         msg = RunError(type_name="SomeError", fields={"message": "oops"}, line=2).to_message()
         assert re.search(r"\b2\b", msg)
         assert not re.search(r"\d", msg.replace("2", "", 1))
 
     def test_an_empty_message_leaves_no_dangling_separator(self) -> None:
-        from agnette.agl.pipeline import RunError
+        from agnette.agl.program_host import RunError
 
         msg = RunError(type_name="AppError", fields={"message": ""}, line=2).to_message()
         assert ": at" not in msg
 
     def test_a_user_exceptions_fields_are_shown(self) -> None:
-        from agnette.agl.pipeline import RunError
+        from agnette.agl.program_host import RunError
 
         msg = RunError(
             type_name="AppError",
@@ -2447,7 +2447,7 @@ class TestRunErrorToMessage:
         assert 'detail = "multi\\nline"' in msg
 
     def test_a_standard_exceptions_fields_are_left_to_its_message(self) -> None:
-        from agnette.agl.pipeline import RunError
+        from agnette.agl.program_host import RunError
 
         msg = RunError(
             type_name="IndexError",
@@ -2457,7 +2457,7 @@ class TestRunErrorToMessage:
         assert "index = 5" not in msg
 
     def test_a_standard_exception_without_a_message_shows_its_fields(self) -> None:
-        from agnette.agl.pipeline import RunError
+        from agnette.agl.program_host import RunError
 
         msg = RunError(
             type_name="IndexError",

@@ -144,6 +144,16 @@ class RootSet:
             (root for root in self._sorted_roots if (root / relative).resolve() == path), None
         )
 
+    def resource_root(self, path: Path) -> Path:
+        """Return the directory that anchors the resource calls of the module file *path*."""
+        package = self.owning_package(path)
+        if package is not None:
+            return package.root
+        return next(
+            (root for root in self.stdlib_roots if path.resolve().is_relative_to(root)),
+            path.parent,
+        )
+
     def is_installed(self, path: Path) -> bool:
         """Return whether the module file *path* is part of an installed dependency.
 
@@ -156,11 +166,7 @@ class RootSet:
         return self.stdlib_installed and self.is_standard_library_path(path)
 
     def is_standard_library_path(self, path: Path) -> bool:
-        """Return whether *path* belongs to a host-selected standard-library root.
-
-        Asked only of an import out of a package, which the standard library is
-        exempt from declaring as a dependency.
-        """
+        """Return whether *path* belongs to a host-selected standard-library root."""
         canonical_path = path.resolve()
         return any(canonical_path.is_relative_to(stdlib_root) for stdlib_root in self.stdlib_roots)
 

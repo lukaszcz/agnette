@@ -21,7 +21,7 @@ from agnette.agent.spec import (
     SessionTransport,
 )
 from agnette.agl import PipelineDriver
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from agnette.agl.runtime.request import (
     AgentCallHostError,
     AgentCallInfo,

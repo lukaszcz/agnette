@@ -46,7 +46,8 @@ from agnette.agl.modules.ids import ENTRY_ID, ModuleId
 from agnette.agl.modules.loader import ModuleGraph, build_repl_graph, parse_entry_module
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser import parse_program_seeded
-from agnette.agl.pipeline import PipelineDriver, RunError, RunResult
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import RunError, RunResult
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
 from agnette.agl.scope.program import resolve_program

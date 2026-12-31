@@ -40,7 +40,7 @@ from agnette.agl.lexer.tokens import (
     VERBATIM_TAIL,
 )
 from agnette.agl.scope.symbols import BUILTIN_CALL_NAMES
-from agnette.agl.syntax import BUILTIN_TYPE_NAMES
+from agnette.agl.syntax.types import BUILTIN_TYPE_NAMES
 from agnette.agl.value_syntax.errors import ValueSyntaxError
 from agnette.agl.value_syntax.lexical import decode_escape
 from agnette.util.text import normalize_newlines

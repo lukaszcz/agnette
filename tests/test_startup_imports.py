@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from agnette.packages.store import global_store
-from tests._package_helpers import write_installed_package
+from tests._package_helpers import install_directory, write_installed_package, write_tree
 
 # Modules a run imports only for the work that needs them: schema validation,
 # format-preserving TOML edits, Python requirement checks, parsing, lenient output
@@ -34,6 +34,18 @@ _DEFERRED = (
     "agnette.agent.session.rpc",
     "agnette.agl.testing.runner",
     "agnette.agl.runtime.test_sessions",
+)
+
+# What compiles a program. A repeated run is served its kept compilation instead.
+_FRONT_END = (
+    "agnette.agl.lower",
+    "agnette.agl.matchcompile",
+    "agnette.agl.modules.loader",
+    "agnette.agl.parser",
+    "agnette.agl.pipeline",
+    "agnette.agl.scope",
+    "agnette.agl.syntax.nodes",
+    "agnette.agl.typecheck",
 )
 
 # The settle window guards against edits within timestamp granularity; a store
@@ -88,6 +100,49 @@ def test_a_repeated_trivial_run_imports_no_deferred_module(
     result = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
+
+
+_PACKAGE = {
+    "package.toml": '[package]\nname = "my-lib"\nversion = "1.0.0"\n',
+    "src/main.agl": '@command("greet")\n'
+    'program def main(name: text = "you") -> unit = print name\n',
+}
+
+
+@pytest.mark.parametrize("editable", [False, True])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["greet"],
+        ["greet", "--name", "me"],
+        ["greet", "--help"],
+        ["exec", "my-lib/main::main"],
+        ["exec", "src/main.agl"],
+        ["exec", "src/main.agl", "--name", "me"],
+        ["exec", "src/main.agl", "--help"],
+    ],
+)
+def test_a_repeated_program_run_does_not_load_the_agl_front_end(
+    tmp_path: Path, env: dict[str, str], command: list[str], editable: bool
+) -> None:
+    source = tmp_path / "my-lib"
+    write_tree(source, _PACKAGE)
+    install_directory(source, home=Path(env["HOME"]), env=env, editable=editable)
+    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
+
+    results = [
+        subprocess.run(
+            [sys.executable, "-c", _RUN.format(deferred=deferred), *command],
+            cwd=source,
+            env=run_env,
+            capture_output=True,
+            text=True,
+        )
+        for deferred in ((), (*_DEFERRED, *_FRONT_END))
+    ]
+
+    assert [result.returncode for result in results] == [0, 0], results[-1].stderr
+    assert results[0].stdout == results[1].stdout
 
 
 def test_help_does_not_load_the_agl_front_end(tmp_path: Path, env: dict[str, str]) -> None:

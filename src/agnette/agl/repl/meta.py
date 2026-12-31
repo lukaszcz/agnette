@@ -25,7 +25,7 @@ from agnette.util.text import name_clause
 
 if TYPE_CHECKING:
     from agnette.agl.diagnostics import Diagnostic
-    from agnette.agl.pipeline import RunError
+    from agnette.agl.program_host import RunError
     from agnette.agl.repl.session import ReplSession
 
 

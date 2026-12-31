@@ -11,7 +11,7 @@ from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser.parser import parse_program
 from agnette.agl.pipeline import PreparedProgram
 from agnette.agl.semantics.types import ArrayType, DictType, IntType, TextType, TypeVarType
-from agnette.agl.syntax import FuncDef
+from agnette.agl.syntax.nodes import FuncDef
 from agnette.agl.typecheck.env import FunctionSignature
 from agnette.agl.typecheck.program import CheckedProgram
 

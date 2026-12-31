@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, replace
-from pathlib import Path
 from threading import Lock
 
 from agnette.agl import artifact_serialization
@@ -22,6 +21,7 @@ from agnette.agl.ir.program import (
     FunctionDescriptor,
     HostEvidence,
     IrTest,
+    ResolvedResource,
     SymbolDescriptor,
 )
 from agnette.agl.ir.static_keys import HostParamKey
@@ -47,7 +47,7 @@ class LoweredModule:
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]]
     tests: dict[int, IrTest]
     host_evidence: dict[HostParamKey, HostEvidence]
-    resources: tuple[tuple[Path | None, str | None, Path], ...]
+    resources: tuple[ResolvedResource, ...]
     field_defaults: dict[NominalId, tuple[IrExpr | None, ...]]
     parse_definitions: dict[SymbolId, IrParseDefinition]
 
@@ -71,7 +71,7 @@ def capture(
     program_configs: dict[SymbolId, tuple[tuple[HostParamKey, IrExpr], ...]],
     tests: dict[int, IrTest],
     host_evidence: dict[HostParamKey, HostEvidence],
-    resources: tuple[tuple[Path | None, str | None, Path], ...],
+    resources: tuple[ResolvedResource, ...],
     allocation_start: int,
     allocation_end: int,
     field_defaults: dict[NominalId, tuple[IrExpr | None, ...]],

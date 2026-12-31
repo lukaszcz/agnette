@@ -14,7 +14,8 @@ from typing import NamedTuple
 import pytest
 import typesafe_sdk
 
-from agnette.agl.pipeline import PipelineDriver, RunResult
+from agnette.agl.pipeline import PipelineDriver
+from agnette.agl.program_host import RunResult
 from agnette.agl.runtime import test_context
 from agnette.agl.runtime.arguments import OptionSome
 from agnette.agl.runtime.effect_policy import read_refusals

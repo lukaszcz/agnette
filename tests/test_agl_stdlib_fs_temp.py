@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl import PipelineDriver
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from agnette.agl.semantics.values import BoolValue, Value
 from agnette.core import fs as core_fs
 from tests._agl_helpers import agl_roots

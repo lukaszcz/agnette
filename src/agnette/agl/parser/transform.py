@@ -35,7 +35,7 @@ from lark import Transformer, v_args
 from lark.lexer import Token
 from lark.tree import Meta
 
-import agnette.agl.syntax as syntax
+import agnette.agl.syntax.nodes as syntax
 from agnette.agl.builtin_traits import builtin_trait_of
 from agnette.agl.infix import BUILTIN_FIXITIES, BUILTIN_OPS, group_infix, groups_at_parse
 from agnette.agl.lexer.positions import token_span
@@ -569,14 +569,12 @@ class AstBuilder(Transformer):
             body=block, span=span, node_id=self._next_id(), attributes=body.attributes
         )
 
-    def type_entry(
-        self, meta: Meta, args: _Args
-    ) -> tuple[tuple[syntax.Attribute, ...], syntax.TypeExpr]:
+    def type_entry(self, meta: Meta, args: _Args) -> tuple[tuple[syntax.Attribute, ...], TypeExpr]:
         """Build a REPL bare type entry: its inner attributes and its type expression."""
         attributes = tuple(a for a in args if isinstance(a, syntax.Attribute))
         # A ``;`` separator reaches the children as a token; the type is the last non-token.
         type_expr = next(a for a in reversed(args) if not isinstance(a, Token))
-        return attributes, cast(syntax.TypeExpr, type_expr)
+        return attributes, cast(TypeExpr, type_expr)
 
     def _build_block(self, meta: Meta, args: _Args) -> syntax.Block:
         """Build a root or suite block from its non-layout children."""

@@ -15,7 +15,8 @@ import pytest
 from agnette.agl import PipelineDriver, matchcompile
 from agnette.agl import lower as lowering
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.pipeline import DiscoveredSuite, RunResult
+from agnette.agl.pipeline import DiscoveredSuite
+from agnette.agl.program_host import RunResult
 from agnette.agl.runtime import test_context
 from agnette.agl.runtime.processes import TERMINATION_GRACE, Delivered, ProcessHost
 from agnette.agl.testing.discovery import DiscoveredTest

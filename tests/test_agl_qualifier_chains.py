@@ -20,16 +20,16 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
     UnknownQualifierError,
 )
-from agnette.agl.syntax import (
+from agnette.agl.syntax.nodes import (
     Block,
     Call,
     Case,
+    ConstructorPattern,
     FuncDef,
     IsTest,
     ScopeRegion,
     VarRef,
 )
-from agnette.agl.syntax.nodes import ConstructorPattern
 from agnette.agl.syntax.qualifiers import enclosing_scope_bases
 from agnette.agl.syntax.visitor import SyntaxNode, walk
 from tests.agl.qualifier_support import inline_verdict, span_text

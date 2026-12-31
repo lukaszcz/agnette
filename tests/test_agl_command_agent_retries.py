@@ -9,7 +9,7 @@ import pytest
 from agnette.agent.session.cli_adapters import open_cli_session
 from agnette.agent.session.service import AglSessionHost, SessionService
 from agnette.agl import PipelineDriver
-from agnette.agl.pipeline import RunResult
+from agnette.agl.program_host import RunResult
 from agnette.core.process import CapturedOutput, ProcessCaptureResult
 from tests._agl_helpers import agl_roots, run_inline_code, unavailable_sandbox_context
 
