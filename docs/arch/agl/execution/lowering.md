@@ -4,34 +4,28 @@
 
 Lowering consumes the match-compiled program and emits one linked, typeless executable. It translates expressions directed by expected types, allocates program-local symbols, functions, and sources, and links modules in dependency order.
 
-- **Type facts are read, never re-inferred.** Argument bindings, selected constructors and methods, cast kinds, and evidence terms come from checker side tables; lowering compiles them into typeless type descriptors, schemas, and encode plans, and erases type arguments. Nominal identity survives as `NominalId`; checker-guaranteed shapes are trusted, not re-checked.
-- **Modular reuse.** Imported modules lower once into stable allocation namespaces (`lower/module.py`) and are relinked per invocation; the REPL links incrementally into a session-owned image ([../repl.md](../repl.md)).
-- **Host surface.** Each `program def` gets a host-facing parameter signature; `@param` bindings keep their symbols and `@param` parameters their function and index, each with a decoder; `@config` entries lower to checked constant expressions ([../hosting.md](../hosting.md)). `ExecutableProgram.tests` gives each `@test` declaration its function and lowered `@cases` array, if any, with elements of the parameter's type.
-
-Notable shapes:
-
-- **Calls.** Built-in and operator values lower to synthetic closures; a built-in's direct call, partial application, function value, and bound method converge on one operand-level builder, so every route emits the same host-operation IR. Methods lower to direct calls with the receiver as first declared argument, after any evidence. Operands evaluate in written order — receiver, evidence, then arguments — and omitted defaults after them.
-- **Match sites** traverse the compiled decision DAG: a case node switches on member-record identity or a literal key, and its arms bind the fields they need.
-- **Evidence.** A function with non-erased constraint entries takes one leading parameter per entry, inferred ones after written ones (an extern companion receives only the written); a call prepends the operands lowered from the checker's evidence terms — a type descriptor, a forwarded evidence parameter, an explicit entry, or an instance. Function values capture their evidence at creation, except evidence reading a polymorphic member's own givens, which is evaluated per call.
-- **Trait values** are record-shaped (`trait_slot_names`, `lower/nominal_descriptors.py`); a member call uses the value's slot, through a per-member dispatcher that resolves defaults only where it omits arguments. `Show`, `Complete` and `Parse` members are IR nodes reading their evidence.
-- **Plans.** Derived `Show` and `Parse` follow static plans for nested evidence (`semantics/show_plans.py`, `parse_plans.py`; IR forms in `ir/`). In a `Show` plan an exact given takes precedence over an instance. Identical parse requests share plans, and lowering reuses closed-plan metadata without sharing runtime evaluation. `Parse` definitions are built on first use. Exceptions render by runtime type, so linking plans their fields (`exception_shows`).
-- **Instances.** A context-free instance binds its trait value statically, ordered with the module's `let`/`var` initializers by what each reads; an instance with a context or hidden evidence lowers to a function.
-- **Externs** carry the declared name and the companion name from scope ([../frontend/scope.md](../frontend/scope.md)).
-- **Resources** resolve at link time to absolute paths against the declaring module's resource root (its package root, else its directory); a missing or escaping target stops linking.
+- **Type facts are read, never re-inferred.** Argument bindings, selected constructors and methods, cast kinds, and evidence come from checker side tables. Checker-guaranteed shapes are trusted, not re-checked. Type arguments are erased; nominal identity survives as `NominalId`.
+- **Modular reuse.** Each imported module lowers once into a stable allocation namespace (`lower/module.py`) and is relinked per invocation. The REPL links incrementally into an image its session owns ([repl.md](../repl.md)).
+- **One route per operation.** Every form of a call to a built-in (direct, partial, function value, bound method) emits the same host-operation IR, and methods lower to direct calls, so the evaluator needs no special cases.
+- **Evidence is an ordinary argument.** A function whose constraints carry run-time data takes one leading parameter per entry, and each call passes the operands lowered from the checker's evidence terms. Function values capture theirs, so indirect calls never mention evidence.
+- **Match sites** become switches that follow the compiled decision DAG.
+- **Host surface.** Alongside the code, the executable describes what hosts address: program signatures, host parameters with their decoders, configured values, and tests ([hosting.md](../hosting.md)).
+- **Resources** resolve at link time against the declaring module's package or directory; a missing target stops linking.
 
 ## The IR
 
-The IR (`agl/ir/`) is a runtime-neutral data model: identities and source locations, a closed family of expression nodes, and a program container holding modules, symbols, functions, entry symbols, sources, nominals, type descriptors, and host-backed binding identities.
+The IR (`agl/ir/`) is a runtime-neutral data model: identities and source locations, a closed family of expression nodes, and a program container of modules, functions, symbols, sources, nominals, and type descriptors. It holds no checker types and no callables. The evaluator trusts it; `ir/validate.py` checks lowering's output only under self-validation ([testing.md](../../testing.md)).
 
-- **Type descriptors.** Each closed target type has one `TypeDescriptor` per spelling, addressed by a hash of its term and display term so modules and cached artifacts agree on ids. The display term, which alone may name aliases, gives the label; the term drives the default codec, the decode recipe (JSON Schema plus decode walk) and the extern target contract. Nominal shapes likewise pair each field and member-argument term with its display term, which only diagnostics read. The descriptor carries both terms; `ask`/`exec` output contracts are derived from it, never stored.
-- **One derivation over terms.** Wire formats come from a single derivation (`type_derivation.py`) over a runtime-neutral term language and a table of nominal *shapes* (`ir/type_terms.py`). `semantics/shapes.py` turns a checker type into term plus shapes, and `type_schema.py` is the compile-time adapter onto the derivation, so schemas, decode plans, and encode plans share one derivation.
-- **Templates.** A target with type-variable leaves becomes a descriptor template (term and display term), composed at run time from descriptor or type-term evidence (`runtime/descriptors.py`) by the same derivation, so a composed descriptor equals the concrete descriptor of the instantiated type. Display-only alias arguments need no wire form.
-- **Type terms.** A cast decided by the actual types takes both sides' type terms as operands (inferred evidence), built from the caller's terms or `Decodable` descriptors and publishing the shapes they name; the evaluator plans it with `ir/cast_plans.py` over the program's shapes and nominal facts, both linked program-wide.
-- **Descriptor operands.** Every target position (`ask`, `exec`, decoding casts, extern evidence) reads its descriptor through an operand, so a forwarded descriptor and a concrete one run the same code.
-- **Closure.** Nominal descriptors are closed over every referenced record and exception base chain, so runtime conformance never needs the frontend; a program carries only the function and symbol descriptors of the modules it links.
-- **Validation.** `validate_ir` self-checks lowering output only under the self-validation toggle ([../../testing.md](../../testing.md)); the evaluator trusts the IR.
+**Type descriptors.** Every position that needs a target type at run time (`ask`, `exec`, decoding casts, extern evidence) reads one `TypeDescriptor`, which holds the type's label, JSON Schema, and decode recipe. Descriptors are addressed by content, so separately lowered modules agree on them.
+
+**One derivation.** All wire formats come from `type_derivation.py`, which works on runtime-neutral type *terms* and nominal *shapes* (`ir/type_terms.py`) and knows nothing of the checker. `semantics/shapes.py` and `type_schema.py` adapt checker types to it. A target that mentions type parameters lowers to a descriptor *template*, composed at run time by the same derivation (`runtime/descriptors.py`), so a composed descriptor equals the one lowering would have built.
+
+**Plans.** Where custom `Show` or `Parse` instances occur inside a type, a static plan records where they apply (`ir/show_plans.py`, `ir/parse_plans.py`), so rendering and parsing never resolve instances at run time.
 
 ## Code Entry Points
 
-- `src/agnette/agl/lower/lowerer.py`, `program.py` — lowering and linking; `coercions.py`, `conversions.py` — coercion and cast plans; `descriptors.py`, `nominal_descriptors.py` — type-descriptor construction and nominal descriptors; `module.py` — persisted module IR; `repl.py` — incremental linking.
-- `src/agnette/agl/ir/` — nodes, identities, contracts, the program container, builtin tables, `validate.py`.
+- `src/agnette/agl/lower/program.py`, `lowerer.py` — whole-program linking; lowering of one module.
+- `src/agnette/agl/lower/coercions.py`, `conversions.py` — coercion and cast plans; `descriptors.py`, `nominal_descriptors.py` — type and nominal descriptors.
+- `src/agnette/agl/lower/module.py`, `repl.py` — reusable module IR; incremental linking.
+- `src/agnette/agl/ir/nodes.py`, `program.py`, `ids.py`, `operations.py`, `contracts.py` — expression nodes, the program container, identities, operations, descriptors.
+- `src/agnette/agl/ir/type_terms.py`, `cast_plans.py`, `builtin_nominals.py`, `reserved_nominals.py`, `validate.py` — terms and shapes, cast classification, host-known nominals, validation.

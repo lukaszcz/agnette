@@ -1,4 +1,9 @@
-"""Which effects AgL code may perform: blocked, real, or faked by an AgL handler."""
+"""Which effects AgL code may perform: blocked, real, or faked by an AgL handler.
+
+Handlers are installed by the companion of ``std/test``. Their parameter and result types are
+never ones that ``std/test`` or ``std/test-http`` declares, so the host needs no knowledge of
+those modules.
+"""
 
 from __future__ import annotations
 

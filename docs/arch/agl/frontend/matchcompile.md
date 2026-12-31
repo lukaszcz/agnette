@@ -4,13 +4,11 @@ The match compiler, the last static pass, turns every checked `case` into an imm
 
 ## Compilation Model
 
-Patterns are normalized into typed pattern matrices and decomposed into a decision DAG that preserves source priority, chooses tests with Maranget's column heuristic, and shares nodes. Enum, record, boolean, and (empty) bottom domains are closed, with signatures from the type table; every other domain — scalars, `json`, containers, exceptions, `unit`, functions, type variables — is open. Single-constructor signatures decompose without a runtime test.
+Patterns are normalized into typed pattern matrices and decomposed into a decision DAG that preserves source priority, chooses tests with Maranget's column heuristic, and shares nodes. A domain is either closed, with its constructors read from the type table (enums, records, booleans, the empty bottom type), or open (every other type).
 
 ## Diagnostics Match Execution
 
-Reachability and missing-pattern witnesses are derived from the DAG that will execute, so exhaustiveness and redundancy diagnostics cannot disagree with runtime behavior. Witnesses carry declaration identities and are spelled at render time by scope's constructor speller ([scope.md](scope.md)). Any issue yields diagnostics and no artifact.
-
-The result wraps the checked program plus a total site-to-DAG mapping over every reachable module; artifact validation is a self-check under the self-validation toggle ([testing.md](../../testing.md)).
+Reachability and missing-pattern witnesses are derived from the DAG that will execute, so exhaustiveness and redundancy diagnostics cannot disagree with runtime behavior. Any issue yields diagnostics and no artifact. The artifact pairs the checked program with one DAG per match site.
 
 ## References
 

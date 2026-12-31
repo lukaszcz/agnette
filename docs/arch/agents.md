@@ -1,37 +1,36 @@
 # AgL Agent Runtime
 
-AgL runs native agents and custom commands through a shared subprocess and session layer that owns command construction, prompt delivery, sandbox preparation, output capture, and conversation lifecycles. AgL orchestrates agents from typed programs through this layer ([agl/index.md](agl/index.md)).
+AgL programs run native agents and custom commands through one shared subprocess and session layer, `agnette.agent`. It owns command construction, prompt delivery, sandboxing, output capture, and conversation lifecycles; the AgL runtime only decides what to ask ([agl/index.md](agl/index.md)).
 
 ## Agent Specs and the Runner
 
-- An agent is an immutable host *spec* (`agent/spec.py`): one per native kind, each building its own argv and permission-mode flags, plus a verbatim custom command. AgL's `Agent` enum decodes into this catalog.
-- The runner (`agent/runner.py`) delivers rendered prompts (placeholder, `@<path>` argument, or stdin), prepares the sandbox ([sandbox.md](sandbox.md)), captures output, and enforces an idle timeout.
-- Interactive chats reuse the spec's interactive argv; they inherit the terminal, with no capture or idle timeout.
+- An agent is an immutable host *spec*: one per native kind, each building its own command line, plus a verbatim custom command. AgL's `Agent` values decode into specs.
+- The runner delivers a rendered prompt, prepares the sandbox ([sandbox.md](sandbox.md)), captures output, and enforces the idle timeout. It reports every outcome as a value; callers map failures to their own errors.
+- Interactive chats inherit the terminal, with no capture or idle timeout.
 
-## Host Agent Values
-
-Every CLI token or TOML string typed as `Agent` (including `--agent`) decodes through the shared host value decoder: tagged JSON, AgL value syntax, compact shorthand (`agent/values.py`: `claude[/MODEL][@EFFORT]`, `pi[/PROVIDER[/MODEL]][@EFFORT]`, …), else a verbatim command.
+Every CLI or TOML value typed as `Agent` goes through the shared host-value decoder ([agl/hosting.md](agl/hosting.md)), which adds a compact agent shorthand and otherwise reads the text as a command.
 
 ## Agent Defaults
 
-Empty native fields (Pi provider, model, effort) are filled when an agent is *used*, from the most specific `[agent.<cli>[.<provider>][.<model>]]` table (`agent/spec_defaults.py`). The same lookup yields the agent's default `sandbox`, which applies to calls omitting `sandbox` and ranks just above `[exec]` ([config.md](config.md)), and bounds Claude's wait for background subagents, which is otherwise unlimited. AgL hosts validate `[agent]` strictly at startup (`agm test`: when a test allowing real agents first needs it) and pass both lookups to the interpreter as host services.
+The `[agent]` configuration tables fill the empty fields of a native spec and supply its default sandbox. They apply when an agent is *used*, never when its AgL value is built, so AgL values stay independent of configuration. Precedence is in [config.md](config.md).
 
-## Dispatch and Sessions
+## Sessions
 
-Every AgL `ask` dispatches through a session; a one-shot call opens an ephemeral one. `SessionService` (`agent/session/service.py`) gives one backend-neutral lifecycle for continuing conversations: opaque handles, backend instances, and release of every owned process at the command or interpreter boundary. Permission mode, sandbox limits, and environment are fixed when a session opens. Two backend families implement it:
+Every AgL `ask` dispatches through a session; a one-shot call opens an ephemeral one. `SessionService` gives all backends one lifecycle: it hands out opaque handles and releases every process it owns when the command ends. Permission mode, sandbox, and environment are fixed when a session opens. There are two backend families:
 
-- **CLI adapters** map the lifecycle to each agent CLI's create/continue/chat/compact/fork flags, preparing a fresh sandboxed command per prompt.
-- **Pi RPC** owns one persistent streaming JSONL child process (`agent/session/rpc.py`), pumped on the calling thread without helper threads.
+- **CLI adapters** map the lifecycle to each agent CLI's own flags and start a fresh process per prompt.
+- **Pi RPC** keeps one streaming child process per session.
 
-Structured responses carry a per-ask schema: `agent/output_schema.py` adapts closed schemas to Claude's and Codex's native response-schema flags, and every other case uses prompt instructions. The schema is a request, not a guarantee: a nonconforming answer is still a reply, which AgL validates and retries.
+Two rules shape the layer:
 
-Sessions belong to the process that opened them: in a forked child every inherited session is inert and the default session reopens fresh unless carried. **Portable sessions** let a fork carry chosen sessions into its child: a backend snapshots a conversation as data only (`PortableSession`, `agent/session/protocol.py`), and the child materializes an independent backend from it on first use. Backends without a native fork (Codex, custom commands) refuse.
+- **Native response schemas are a request, not a guarantee.** Closed output schemas are passed to agents that support them, and prompt instructions cover the rest; AgL validates and retries either way.
+- **Sessions belong to the process that opened them.** A forked child receives only the conversations explicitly carried into it, as data-only snapshots of backends that can fork.
 
-`agl/runtime/sessions.py` defines the firewall-safe host protocol the evaluator drives; `AglSessionHost` (`agent/session/service.py`) adapts the service to it, and hosts without a session service wrap a plain dispatcher (`AgentDispatcherSessionHost`). The `agnette.agent.session` package `__init__` is empty, so the AgL runtime uses the protocol without loading the service.
+The AgL evaluator drives sessions through a protocol defined on the AgL side; the service adapts to it, so the runtime never loads the service.
 
 ## Code Entry Points
 
 - `src/agnette/agent/spec.py`, `values.py`, `spec_defaults.py` — specs, host shorthand, configured defaults.
-- `src/agnette/agent/runner.py`, `transport.py` — prompt delivery, sandboxed execution, run results, transport diagnostics; `stream.py`, `output_schema.py` — structured output streams and native response schemas.
+- `src/agnette/agent/runner.py`, `transport.py` — prompt delivery, sandboxed execution, transport diagnostics; `stream.py`, `output_schema.py` — structured output streams and native response schemas.
 - `src/agnette/agent/session/` — session protocol, service, CLI adapters, Pi RPC backend.
-- `src/agnette/agl/runtime/agents.py`, `host_agents.py`, `sessions.py` — AgL host services that resolve agents and dispatch calls.
+- `src/agnette/agl/runtime/agents.py`, `host_agents.py`, `sessions.py` — the AgL side: agent decoding, companion services, the session-host protocol.

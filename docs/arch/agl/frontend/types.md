@@ -1,52 +1,50 @@
 # AgL Type System and Checking
 
-The semantic type model lives in `semantics/` and is consumed by `typecheck/`. Besides scalars, containers, records, enums, and exceptions it has trait applications (the type of a trait value), unit, function types, a bottom type for divergence, and rigid type variables for generics. Solver inference variables are distinct from source variables and never escape checked output.
+The semantic type model lives in `semantics/` and is consumed by `typecheck/`. It covers scalars, containers, records, enums, exceptions, trait values, unit, functions, a bottom type for divergence, and rigid type variables for generics. The solver's inference variables are distinct from these and never escape checked output.
 
 ## Nominal Types Are Handles
 
-Record, enum, exception, and trait types are handles: identity is the declaration plus type arguments, never structure or path. All shape lookup — fields, enum membership, exception hierarchy, methods, trait members, instances — goes through the shared `TypeTable` (`semantics/type_table.py`), keyed by declaration identity.
+Record, enum, exception, and trait types are handles: identity is the declaration plus type arguments, never structure or path. Fields, members, methods, the exception hierarchy, and instances are all looked up in the shared `TypeTable` (`semantics/type_table.py`), keyed by declaration identity.
 
-- A type written through an alias carries the alias's identity (`Type.aliases`). `==` and hashing ignore it; assignability and comparison require the chains to agree (`convertible`), except in the arguments of trait types, which are exact (`same_identity`); common types join them (`join_aliases`), displays name the outermost alias, and schemas and definitions use the expansion. The table records alias declarations for spelling them.
-- Handles resolve regardless of build order, so recursive declarations (mutual, generic, cross-module) need no acyclicity rule.
+- Handles resolve regardless of build order, so recursive declarations, generic and cross-module ones included, need no ordering rule.
 - A later declaration can take a path's name without invalidating earlier handles, which lets the REPL supersede declarations ([repl.md](../repl.md)).
-- Named types and qualified owners are read from scope's side tables, never re-resolved ([scope.md](scope.md#declarations-and-aliases)).
-- An enum is a closed nominal union of member record declarations; widening (member → enum, enum → superset enum) is directed and does not propagate through containers.
-- Built-in and host-contract shapes (`ShellResult`, `AgentRequest`, `Option`, the exception hierarchy) live in the same table: source `builtin` declarations (the standard library's unless a program declares its own) are authoritative over the seeded shapes and validated against contracts in `typecheck/builtin_contracts.py`. Lowering derives its host nominal table from the same queries.
-- Diagnostics spell a type as the erroring module could write it, through scope's speller.
-- `@opaque` records are companion- or host-minted handles: the checker rejects source construction and treats them as non-data, while fields stay readable.
+- A type written through an alias carries the alias as provenance. Structural equality ignores it; assignability, instance selection, and displays take it into account, while wire schemas use the expansion.
+- An enum is a closed union of member record declarations, so a member's value is the record itself. Widening from member to enum is directed and does not propagate through containers.
+- Built-in and host-contract types (`ShellResult`, `Option`, the exception hierarchy, …) live in the same table. Their source `builtin` declarations are authoritative and validated against contracts in `typecheck/builtin_contracts.py`.
+- Named types are read from scope's side tables, never re-resolved ([scope.md](scope.md#declarations-and-aliases)).
 
 ## Whole-Table Analyses
 
-Recursive types make some questions global; `semantics/analyses.py` answers them over the whole table as cached declaration-graph analyses:
-
-- **Inhabitation** — a declaration that can never produce a finite value is rejected.
-- **Data properties** — `Eq`, `Hashable`, `Decodable`, JSON convertibility, and extern keyability share one parameterised fixpoint.
-- **Finite-schema closure** — whether a type admits a finite JSON schema, required wherever a schema is needed (agent and `exec` outputs, fallible casts, parameters, extern signatures).
+Recursive types make some questions global. `semantics/analyses.py` answers them as cached analyses of the declaration graph: whether a declaration has any finite value, whether a type supports equality, hashing, or conversion to and from JSON, and whether it has a finite JSON schema. The last is required wherever a schema is needed, such as agent and `exec` output.
 
 ## The Typecheck Pass
 
-The checker selects the concrete behavior the evaluator relies on and publishes it in checked-program side tables, so lowering never re-infers.
+The checker selects the concrete behavior the evaluator relies on and publishes it in side tables, so lowering never re-infers. Checked artifacts hold concrete types and no solver state.
 
-- **Member selection** — one field/method rule for selection and assignment targets. Candidates come from the receiver's type (a record's own and its owning enums', an exception's own and its ancestors', a builtin type's, a trait value's members), falling back to visible trait methods whose trait applies to the receiver. Several candidates are ambiguous; none is an error.
-- **Built-ins** — dispatched from scope's classification and bound by the zones of their `builtin def`, like any call. `ask`/`exec` take result types from context with documented defaults, and every target carries a `Decodable` constraint.
-- **Casts and parsing** — one classification over type terms (`cast_plan`, `ir/cast_plans.py`) chooses each source/target conversion; `cast_classification` (`semantics/type_table.py`) turns it into the checker's cast kind: total, nominal up/downcast, fallible, or a static error. A cast over type variables that does not hold under every instantiation is generic (`as_cast_classification`): the evaluator plans it from the actual terms (`IrGenericCast`). A cast from `text` whose reading uses a `Parse` instance or given takes `Parse` evidence instead (`CastSpec.parses`); a generic one holds it beside the terms. Generic cast tests need source `Show` only if their target may be `text`; other generic casts also need it to report failures.
-- **Generics** — rank-1: type parameters are rigid at the definition, freshly instantiated per use in an inference region (`typecheck/inference.py`), and erased after checking. Declared constraints and their supertraits are *givens*; instantiation sites and builtin operators register *goals*, solved against builtin derivations, givens, and instances (`semantics/traits.py`). Heads are matched and overlap is judged with aliases (`semantics/instances.py`): the candidate needing the least alias expansion wins. Matching keeps independent alias choices separate; existence queries skip ranking. Method selection considers only the instances of the module's dependency closure (`TypeEnvironment.instance_modules`).
-- **Evidence** — a solved goal that carries run-time data is recorded per occurrence as an evidence term (`semantics/evidence.py`, which lists the kinds); `Eq`/`Hashable` are erased. `Show` and `Complete` are derived for every type, `Parse` for `Decodable` ones; instances come first. What generic declarations need without writing it is inferred per import SCC (`typecheck/implied.py`). Lowering turns the terms into operands ([execution/lowering.md](../execution/lowering.md)).
-- **Traits and instances** — registered in the `TypeTable` (`typecheck/builder.py`, `instances.py`, which also holds the home rule and the program-wide overlap check). Member signatures derive from the trait declaration or the instance header; trait construction and member calls reuse the ordinary constructor and method-selection paths.
-- **Functions** — declared headers resolve program-wide; unannotated return types are inferred in provisional passes per import SCC (`typecheck/function_inference.py`); bodies are then checked against finalized signatures, and only that final check publishes artifacts. All bodies of an import SCC are checked before any of its modules is finalized.
-- **Module-level bindings** — a program-wide pre-pass types every static-root module's exported bindings before function inference, ordering same-module constants by dependency.
-- **Arguments and patterns** — one zone-binding algorithm (`semantics/arguments.py`, AST-free) serves calls, constructors, and constructor patterns. Exhaustiveness belongs to match compilation.
-- **Common types** — branch results, literal elements, and inferred type arguments join concrete types, including aliases to their closest common ancestor, `int` → `decimal` widening, and widening to a known enum target. The solver unifies structurally, ignoring aliases; `typecheck/alias_flow.py` settles them separately: constraints only build a graph of positions, whose chains are then a pure function of it, so constraint order never matters. A block takes its last item's type.
-- **`extern def`** — shares the body-less signature path; a `Decodable` entry hands the companion the type's descriptor, a `Show`, `Complete` or `Parse` entry its member as a callable ([execution/ffi.md](../execution/ffi.md)).
-- **Shell command holes** — for each argument a direct call binds to a `@shell-command` parameter, `typecheck/shell_holes.py` warns on command-template holes that are not `int`/`decimal`/`bool`, constant, a `@shell-quoted` call, or `@exempts`-exempt, and on quoting holes inside author-written shell quotes, judged by the pure quote-state scan in `util/posix_shell.py`.
-- **Reference summaries** — `typecheck/references.py` summarizes what each callable, initializer, and default reads; `typecheck/reachability.py` walks the summaries across modules to compute the functions and `@param`s reachable from a program ([hosting.md](../hosting.md)).
-- **`@config`** — keys resolve by ordinary scope lookup; values are checked as constants against the target's type.
-- **`@test`** — the checker enforces the test signature, and checks `@cases` as a constant array assignable element-wise to the parameter.
+**Order.** Types and declared headers resolve program-wide first. Unannotated return types are then inferred per import SCC, and a final pass checks every body against finalized signatures; only that pass publishes artifacts (`typecheck/program.py`).
 
-Checked artifacts hold concrete types and no solver state. Each checked module owns one immutable type interface and a journal of its own declarations, replayed onto later environments ([modules.md](../modules.md)).
+**Generics and traits.** Generics are rank-1: type parameters are rigid at the definition, instantiated afresh per use, and erased after checking. A declaration's constraints are *givens*, and each use that needs a trait poses a *goal*, solved against givens, instances, and the derivations of the built-in traits (`semantics/traits.py`). A solved goal that carries run-time data is recorded as an *evidence* term (`semantics/evidence.py`), which lowering turns into operands. Generic code may also need evidence it does not declare; that is inferred per import SCC (`typecheck/implied.py`).
+
+**Aliases in inference.** The solver unifies structurally and ignores aliases. `typecheck/alias_flow.py` settles them separately, as a function of the collected constraints, so constraint order never matters.
+
+**Shared rules.** Several language rules have one implementation that every use goes through:
+
+- argument binding by parameter zone, for calls, constructors, and constructor patterns (`semantics/arguments.py`);
+- member selection by receiver type, for fields, methods, and trait methods;
+- cast classification over type terms, shared with the evaluator, which applies it to generic casts at run time (`ir/cast_plans.py`).
+
+**Program reachability.** Reference summaries of callables, initializers, and defaults yield the functions and host parameters a program reaches ([hosting.md](../hosting.md)).
+
+Exhaustiveness belongs to match compilation ([matchcompile.md](matchcompile.md)).
 
 ## Code Entry Points
 
-- `src/agnette/agl/semantics/` — values, semantic types, `TypeTable`, traits, evidence terms and instance heads, whole-table analyses, exceptions, the pure argument binder, arithmetic signals.
-- `src/agnette/agl/typecheck/` — `program.py` (whole-program driver, binding pre-pass), `env.py` (type environment, checked-module artifacts and journal), `checker.py`, `builder.py` (type building), builtin rules and contracts, shell command hole warnings, the inference solver, function-header inference, declaration validation, trait and instance members, reference summaries and reachability.
-- `src/agnette/agl/semantics/shapes.py` — checker types as terms and nominal shapes; `src/agnette/agl/type_schema.py` — compile-time adapter onto the wire-format derivation; `src/agnette/agl/type_derivation.py` — the checker-free JSON schema, decode, encode-plan, and descriptor derivation over them.
+- `src/agnette/agl/semantics/types.py`, `type_table.py`, `analyses.py` — semantic types, the type table, whole-table analyses.
+- `src/agnette/agl/semantics/traits.py`, `instances.py`, `evidence.py` — goal solving, instance heads, evidence terms; `show_plans.py`, `parse_plans.py` — plans of derived rendering and parsing.
+- `src/agnette/agl/semantics/values.py`, `exceptions.py`, `arguments.py` — runtime values, the exception model, the argument binder.
+- `src/agnette/agl/typecheck/program.py`, `checker.py`, `env.py` — the whole-program driver, the body checker, the type environment and checked artifacts.
+- `src/agnette/agl/typecheck/builder.py`, `declaration_validation.py`, `instances.py`, `instance_members.py`, `trait_members.py` — type building, declaration validation, instances, trait members.
+- `src/agnette/agl/typecheck/function_inference.py`, `inference.py`, `alias_flow.py`, `implied.py` — return-type inference, the solver, alias settling, inferred evidence.
+- `src/agnette/agl/typecheck/builtins.py`, `builtin_contracts.py`, `constructors.py`, `shell_holes.py` — built-in calls and contracts, constructors, shell command hole warnings.
+- `src/agnette/agl/typecheck/references.py`, `reachability.py` — reference summaries and reachability.
+- `src/agnette/agl/semantics/shapes.py`, `src/agnette/agl/type_schema.py`, `type_derivation.py` — from checker types to wire formats ([execution/lowering.md](../execution/lowering.md#the-ir)).

@@ -817,7 +817,7 @@ class ExternRegistry:
         That reuse is conditional on the file's identity stamp, so an edited
         companion is imported again rather than serving the code a long-lived
         process happened to read first.  The fresh import produces a new module
-        object, and :meth:`_bind_module` drops the callables resolved from the
+        object, and :meth:`_bind_companion` drops the callables resolved from the
         old one; a value already handed out keeps denoting the version it was
         taken from, as a superseded declaration does.
 

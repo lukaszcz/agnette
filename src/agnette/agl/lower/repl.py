@@ -1,4 +1,8 @@
-"""Incremental lowering support for the AgL REPL."""
+"""Incremental lowering support for the AgL REPL.
+
+A session owns one :class:`LinkImage`. Each entry links into it only what it adds, so the
+symbols, functions and closures of earlier entries and of linked library modules stay valid.
+"""
 
 from __future__ import annotations
 

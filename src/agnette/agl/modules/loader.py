@@ -9,17 +9,15 @@ of the AgL module system from the parsed entry:
 3. BFS over transitive import and export declarations, resolving each module id
    to its canonical file via :func:`~agnette.agl.modules.resolver.resolve_module` (or
    :func:`~agnette.agl.modules.resolver.expand_wildcard` for ``/*`` imports),
-   parsing each file with a monotonically growing ``start_id`` seed so that
-   **node ids are disjoint across all modules in the graph**. A module under a
-   standard-library root comes instead from the process-global cache in
-   :mod:`agnette.agl.modules.parsed_module_cache`, whose reserved id band keeps it
-   disjoint from every graph it is served into.
+   and parsing each file through the process-global cache in
+   :mod:`agnette.agl.modules.parsed_module_cache`, whose id namespaces keep
+   **node ids disjoint across all modules in the graph**.
 4. Terminate traversal when a module id is already loaded — this makes cycles
    finite and safe.
 5. Reject any import that resolves to the entry file under an id other than
    the entry's own.
-6. Compute Strongly-Connected Components (SCCs) via Tarjan's algorithm for
-   diagnostics.
+6. Compute the graph's strongly connected components (SCCs), in the order in which
+   the whole-program passes process them.
 
 The result is a :class:`ModuleGraph` keyed by one
 :class:`~agnette.agl.modules.ids.ModuleId` per module. The entry is keyed by the
@@ -576,8 +574,8 @@ def _load_into_graph(
     Core of :func:`build_repl_graph`.  *seed_modules*
     are already-loaded library modules reused without re-parsing (empty for a
     fresh whole-program load; the REPL cache otherwise).  Newly-discovered
-    modules are parsed with node ids seeded from *start_id* so ids stay disjoint
-    across the graph.
+    modules take their node ids from the parsed-module cache's namespaces, so ids stay
+    disjoint across the graph and *start_id* is returned unchanged.
 
     The import-graph adjacency list is captured during traversal: every wildcard
     is expanded exactly once (feeding both the BFS queue and the adjacency list),
@@ -600,9 +598,8 @@ def _load_into_graph(
     next_id = start_id
 
     # BFS queue: (module id, dependency decl, canonical target path). We sort each
-    # batch of newly-discovered ids before enqueuing so the traversal order —
-    # and therefore the start_id seed assignments — are stable regardless of
-    # dict/set ordering.
+    # batch of newly-discovered ids before enqueuing so the traversal order is
+    # stable regardless of dict/set ordering.
     queue: deque[_ResolvedDependency] = deque()
     # Successful lookups are stable within this load, never across graph builds.
     dependency_paths: dict[tuple[tuple[str, ...], bool], dict[ModuleId, Path]] = {}

@@ -87,8 +87,8 @@ class EntryResult:
         Pre-execution error diagnostics (parse/scope/typecheck/matchcompile/
         contract/unset program argument).  Empty on success.
     ``warnings``
-        Advisory warnings from the lexer and static passes (for example a TAB
-        or unused binding), surfaced on every non-parse/scope path.
+        Advisory warnings from the lexer and static passes (for example a TAB),
+        surfaced on every non-parse/scope path.
     ``error``
         The uncaught AgL exception mapped to a ``RunError`` when the entry raised
         during evaluation; ``None`` otherwise.

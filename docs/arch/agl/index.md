@@ -1,6 +1,6 @@
 # AgL Language Implementation
 
-AgL (Agnette Language) is the statically typed workflow DSL run by AgM; agent and shell calls are ordinary typed expressions. The implementation is a compiler frontend, a typeless execution layer, and a host runtime. `PipelineDriver` drives `agm exec`, `agm check`, `agm test`, and registered package commands; the REPL reuses its passes incrementally, and package validation stops after scope.
+AgL (Agnette Language) is the statically typed workflow DSL run by AgM; agent and shell calls are ordinary typed expressions. The implementation is a compiler frontend, a typeless execution layer, and a host runtime. `PipelineDriver` drives `agm exec`, `agm check`, `agm test`, and registered package commands; the REPL reuses its passes incrementally, and package validation runs them only as far as it needs ([packages.md](../packages.md)).
 
 ## Compilation Pipeline
 
@@ -41,7 +41,7 @@ The lazy `agnette.agl` façade preserves leaf imports. The temporary `agl` modul
 
 ## Expression-Oriented Design
 
-AgL has no statement category: bindings, assignment, loops, and `if` without `else` are typed expressions, and a block yields its last item. Built-ins such as `print`, `exec`, and `ask` are ordinary calls classified during resolution and are first-class function values. Methods are selected by receiver type for nominal and builtin receivers alike, falling back to trait methods whose trait applies to the receiver. Hence one call node in the AST and a unit type in the type system.
+AgL has no statement category: bindings, assignment, loops, and `if` without `else` are typed expressions, and a block yields its last item. Built-ins such as `print`, `exec`, and `ask`, and methods, are ordinary calls classified during resolution and checking, and all are first-class function values. Hence one call node in the AST and a unit type in the type system.
 
 ## Programs and Modules
 
@@ -69,8 +69,10 @@ A **program** is the entry module plus its transitive import and re-export depen
 | Highlighting ([highlighting.md](../highlighting.md)) | `src/agnette/agl/highlight/` |
 | Editor navigation (go-to-definition) | `src/agnette/agl/navigation.py` |
 | Pipeline orchestrator and host leaves | `src/agnette/agl/pipeline.py`, `diagnostics.py`, `recursion.py`, `warning_policy.py`, `standard_decoders.py`, `self_validation.py` |
-| Wire-format derivation | `src/agnette/agl/semantics/shapes.py`, `type_schema.py`, `type_derivation.py` |
+| Program code run for the host, value completion | `src/agnette/agl/host_interpreter.py`, `completion.py` |
+| Wire-format derivation | `src/agnette/agl/type_derivation.py`, `type_schema.py`, `semantics/shapes.py` |
 | Compilation caches | `src/agnette/agl/artifact_cache.py`, `artifact_serialization.py`, `artifact_storage.py` |
+| Shared vocabulary leaves | `src/agnette/agl/keywords.py`, `operator_names.py`, `zones.py`, `attributes.py`, `builtin_traits.py`, `warnings.py` |
 
 ## Layering
 
@@ -79,14 +81,14 @@ A test enforces the import contract ([testing.md](../testing.md)):
 - The IR's data modules and the vocabulary leaves are the foundation; `semantics` builds on them; `syntax` is an AST-only leaf.
 - `typecheck` reaches only scope's output, lower layers, and IR leaves; `matchcompile` imports nothing downstream.
 - The IR depends only on its own data, the engine-key catalog, and the vocabulary leaves; the evaluator imports no frontend module directly; the runtime is eval-free; the pipeline sits on top. `highlight` sits above it; within AgL only the REPL and navigation import `highlight`.
-- Vocabulary leaves sit below every pass — `value_syntax/`, `keywords.py`, `operator_names.py`, `zones.py`, `attributes.py`, `modules/ids.py`, `builtin_traits.py`, `warnings.py` — so passes share vocabulary without depending on one another for it.
+- The vocabulary leaves, with `value_syntax/` and `modules/ids.py`, sit below every pass, so passes share vocabulary without depending on one another for it.
 
 ## What To Read Next
 
 - [frontend/index.md](frontend/index.md) — lexer, parser, AST, scope, typecheck, match compilation.
 - [execution/index.md](execution/index.md) — lowering, the IR, the evaluator, the host runtime, and the Python FFI.
 - [modules.md](modules.md) — the module system and the compilation caches.
-- [hosting.md](hosting.md) — the pipeline orchestrator, parameters, engine settings, diagnostics.
+- [hosting.md](hosting.md) — the pipeline orchestrator, host parameters, tests, engine settings, diagnostics, warnings.
 - [repl.md](repl.md) — the incremental REPL session and its front ends.
 
 The language is documented for users in `docs/agl/reference/`; the standard library's sources under `packages/stdlib/src/` are its own reference.

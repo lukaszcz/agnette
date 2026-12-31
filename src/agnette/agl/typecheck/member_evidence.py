@@ -1,4 +1,9 @@
-"""Evidence evaluated at member invocation rather than trait value construction."""
+"""Evidence evaluated at member invocation rather than trait value construction.
+
+A function value captures its evidence when it is created. A polymorphic member receives
+further givens with each call, so evidence of its implementation that reads those is
+evaluated per call instead.
+"""
 
 from __future__ import annotations
 

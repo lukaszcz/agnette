@@ -1,4 +1,8 @@
-"""Independently lowered module bodies and their linkable tables."""
+"""Independently lowered module bodies and their linkable tables.
+
+An imported module lowers once, allocating its symbols and functions in a namespace of its
+own, so its IR is reusable across programs and processes; each program links it unchanged.
+"""
 
 from __future__ import annotations
 
