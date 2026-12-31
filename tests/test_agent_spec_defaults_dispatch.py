@@ -10,6 +10,7 @@ from typer.main import get_command
 
 import agnette.agm.cli as cli
 from agnette.packages.layout import MODULE_TREE_DIRNAME
+from tests._agent_cli_helpers import AgentOutput, FakeAgentCli
 from tests._agl_helpers import write_file_program
 from tests._package_helpers import install_directory
 from tests._rpc_helpers import RpcStub
@@ -568,21 +569,13 @@ def test_exec_applies_the_configured_sandbox_to_a_call_omitting_it(
 def test_chat_applies_the_configured_sandbox(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: str
 ) -> None:
-    import agnette.core.process as process
-
-    commands: list[list[str]] = []
-
-    def foreground(argv: list[str], **_: object) -> int:
-        commands.append(argv)
-        return 0
-
-    monkeypatch.setattr(process, "run_foreground_ignoring_signals", foreground)
+    claude = FakeAgentCli(monkeypatch, tmp_path, [AgentOutput()])
 
     result = _exec(tmp_path, monkeypatch, f"{call}\n", home_config=_NATIVE_CLAUDE)
 
     assert result.exit_code == 0, result.output
-    [argv] = commands
-    assert _is_native(argv)
+    [chat] = claude.calls
+    assert _is_native(chat.argv)
 
 
 def test_the_configured_sandbox_is_visible_on_requests_and_sessions(

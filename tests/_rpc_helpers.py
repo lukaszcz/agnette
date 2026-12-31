@@ -43,7 +43,8 @@ def running(pid):
 starts = root / "starts.jsonl"
 earlier = starts.read_text().splitlines() if starts.exists() else []
 record("starts.jsonl", {
-    "pid": os.getpid(), "argv": argv, "session": session, "env": dict(os.environ),
+    "pid": os.getpid(), "argv": argv, "session": session,
+    "env": dict(os.environ), "cwd": os.getcwd(),
     "beside": [pid for pid in (json.loads(line)["pid"] for line in earlier) if running(pid)],
 })
 if "--mode" not in argv:

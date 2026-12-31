@@ -783,6 +783,10 @@ class TestCapturedOutput:
         out = CapturedOutput(data="é".encode()[-1:] + b"ok", truncated=False, head_truncated=True)
         assert out.text() == "ok"
 
+    def test_text_keeps_a_character_the_dropped_head_left_whole(self) -> None:
+        out = CapturedOutput(data="éa".encode(), truncated=False, head_truncated=True)
+        assert out.text() == "éa"
+
     def test_text_of_only_orphaned_continuation_bytes_is_empty(self) -> None:
         out = CapturedOutput(data=b"\x80\x80", truncated=False, head_truncated=True)
         assert out.text() == ""

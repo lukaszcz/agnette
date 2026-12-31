@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-import agnette.vcs.git as git_helpers
 from agnette.agl.runtime.arguments import option_none_raw
 from agnette.config.general import (
     ConfigFileError,
@@ -268,27 +267,16 @@ def test_workspace_config_follows_repo_dir(
 def test_repeated_config_reads_resolve_the_workspace_once(
     tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A later read needs no git."""
     project, workspace = _workspace_project(tmp_path, env)
-    run_capture = git_helpers.run_capture
-    calls: list[list[str]] = []
-
-    def counting(
-        cmd: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None
-    ) -> tuple[int, str, str]:
-        calls.append(cmd)
-        return run_capture(cmd, cwd=cwd, env=env)
-
-    monkeypatch.setattr(git_helpers, "run_capture", counting)
 
     def limit() -> str | None:
         config = load_run_config(home=tmp_path / "home", proj_dir=project, cwd=workspace)
         return config.memory_limit_for("b")
 
     assert limit() == "2G"
-    assert calls
-    calls.clear()
+    monkeypatch.setenv("PATH", "")
     assert limit() == "2G"
-    assert calls == []
 
 
 def test_workspace_config_is_omitted_without_an_invocation_directory(

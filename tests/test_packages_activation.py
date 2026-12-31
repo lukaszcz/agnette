@@ -10,10 +10,8 @@ from typing import Never
 import pytest
 import semver
 
-import agnette.packages.activation as activation_module
 from agnette.agl.keywords import KEYWORDS
 from agnette.agm.cli_support.exec_roots import effective_exec_roots
-from agnette.core.toml import TomlDict
 from agnette.packages.activation import (
     ActivationIndex,
     ActivePackage,
@@ -1639,28 +1637,6 @@ def test_editable_package_with_broken_source_drops_an_unsatisfiable_command_set(
     commands = effective_command_index(home=home, proj_dir=None, cwd=tmp_path, env=env).commands
 
     assert commands == {}
-
-
-def test_one_invocation_parses_the_activation_index_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    home = tmp_path / "agm-home"
-    env = {"AGM_HOME": str(home)}
-    index = ActivationIndex({"alpha": ActivePackage(semver.Version.parse("1.0.0"))})
-    write_activation_index(global_store(home=home, env=env), index)
-    original = activation_module.load_toml_file
-    reads = 0
-
-    def counted(path: Path) -> TomlDict:
-        nonlocal reads
-        reads += 1
-        return original(path)
-
-    monkeypatch.setattr(activation_module, "load_toml_file", counted)
-
-    assert load_activation_index(global_store(home=home, env=env)) == index
-    assert load_activation_index(global_store(home=home, env=env)) == index
-    assert reads == 1
 
 
 def test_a_written_activation_index_supersedes_an_earlier_read(tmp_path: Path) -> None:

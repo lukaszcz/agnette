@@ -7,7 +7,6 @@ import os
 import re
 import resource
 import signal
-import subprocess
 from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -28,6 +27,7 @@ from agnette.sandbox.request import SandboxLimits
 from tests._agl_helpers import (
     session_sandbox_context,
     write_sandbox_home,
+    write_transparent_sandbox_shims,
 )
 from tests._popen_helpers import reap_once, record_popen
 from tests._proc_helpers import open_fd_count
@@ -486,27 +486,27 @@ def test_sandboxed_spawn_follows_the_process_working_directory(
     """A sandboxed Pi RPC child starts in the process's current directory
     (e.g. after `os::chdir`), not the directory the sandbox context was built in.
     """
-    monkeypatch.setattr("shutil.which", lambda *args, **kwargs: "/usr/bin/tool")
+    stub = RpcStub(tmp_path, monkeypatch)
+    write_transparent_sandbox_shims(stub.root, log_dir=tmp_path / "shims")
     home = tmp_path / "home"
     write_sandbox_home(home)
     moved = tmp_path / "moved"
     moved.mkdir()
     monkeypatch.chdir(moved)
-    spawned: dict[str, object] = {}
 
-    def fake_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
-        spawned.update(kwargs)
-        raise OSError("stop")
+    backend = PiRpcSessionBackend.open(
+        AgentPi("", "", ""),
+        BackendSettings(
+            get_sandbox_context=session_sandbox_context(home),
+            env=dict(os.environ),
+            sandbox=SandboxLimits(),
+        ),
+    )
+    [start] = stub.wait_for("starts.jsonl")
+    backend.close()
 
-    monkeypatch.setattr(subprocess, "Popen", fake_popen)
-    with pytest.raises(SessionHostError):
-        PiRpcSessionBackend.open(
-            AgentPi("", "", ""),
-            BackendSettings(
-                get_sandbox_context=session_sandbox_context(home), env={}, sandbox=SandboxLimits()
-            ),
-        )
-    assert spawned["cwd"] == Path.cwd()
+    assert (tmp_path / "shims" / "srt").exists()
+    assert start["cwd"] == str(moved)
 
 
 def test_sandboxed_spawn_with_removed_working_directory_is_a_session_error(

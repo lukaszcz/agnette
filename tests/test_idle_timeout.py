@@ -6,6 +6,7 @@ import sys
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
+from threading import TIMEOUT_MAX
 
 import pytest
 
@@ -111,6 +112,9 @@ class TestParsePositiveTimeout:
 class TestPositiveTimeout:
     def test_seconds_become_the_wait(self) -> None:
         assert positive_timeout(Decimal("90.5")) == 90.5
+
+    def test_the_longest_wait_a_thread_can_take_is_accepted(self) -> None:
+        assert positive_timeout(Decimal(TIMEOUT_MAX)) == TIMEOUT_MAX
 
     @pytest.mark.parametrize(
         ("seconds", "problem"),

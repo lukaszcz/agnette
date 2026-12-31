@@ -362,6 +362,11 @@ class TestFetch:
         assert remotes_with_branch(repo, "branch-x", env=env) == ["fork", "origin"]
         git_run(tmp_path / "origin.git", ["branch", "-D", "branch-x", "-q"], env)
         git_run(tmp_path / "fork.git", ["branch", "-D", "branch-x", "-q"], env)
+        # Only the git config of *env*'s HOME says where this remote is.
+        git_run(repo, ["remote", "set-url", "fork", "agm-remote/fork.git"], env)
+        Path(env["HOME"], ".gitconfig").write_text(
+            f'[url "{tmp_path}/"]\n\tinsteadOf = "agm-remote/"\n', encoding="utf-8"
+        )
 
         fetch_prune_all(repo, env=env)
 
@@ -1113,6 +1118,17 @@ class TestRemoteBranchResolution:
         assert remotes_with_branch(repo, "branch-x", env=env) == ["fork"]
         assert remotes_with_branch(repo, "main", env=env) == ["fork", "origin"]
         assert remotes_with_branch(repo, "absent", env=env) == []
+
+    def test_remotes_configured_only_by_the_supplied_environment_count(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        repo = init_repo(tmp_path / "repo", env)
+        git_run(repo, ["update-ref", "refs/remotes/extra/branch-x", "HEAD"], env)
+        Path(env["HOME"], ".gitconfig").write_text(
+            '[remote "extra"]\n\turl = nowhere\n', encoding="utf-8"
+        )
+
+        assert remotes_with_branch(repo, "branch-x", env=env) == ["extra"]
 
     def test_unique_remote_branch_ref_resolves_single_remote(
         self, tmp_path: Path, env: dict[str, str]
