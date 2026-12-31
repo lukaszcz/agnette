@@ -950,6 +950,19 @@ def test_definitions_resolve_record_update_fields_of_a_local_record(nav_dir: Pat
     ]
 
 
+def test_definitions_are_located_in_a_file_starting_with_blank_lines(nav_dir: Path) -> None:
+    files = {
+        "blank.agl": "\n\ndef one() -> int = 1\n",
+        "main.agl": "import blank\n\nlet n = blank::one()\n",
+    }
+
+    (module,) = _find(nav_dir, "main.agl", "blank\n", 0, files)
+    (function,) = _find(nav_dir, "main.agl", "one()", 0, files)
+
+    assert (module.line, module.column, module.text) == (1, 1, "")
+    assert (function.line, function.column, function.text) == (3, 5, "def one() -> int = 1")
+
+
 def test_definitions_ignore_unknown_record_update_fields(nav_dir: Path) -> None:
     files = {"main.agl": "record Box\n  a: int\n\ndef edit(b: Box) -> Box = b with zz = 3\n"}
     assert _find(nav_dir, "main.agl", "zz = 3", 0, files) == []

@@ -867,9 +867,11 @@ import stops
 exception Oops extends Exception
   first: stops::Stop
   second: stops::Mark
+  third: stops::Mark
 
 program def main() -> unit =
-  raise Oops(message = "m", first = stops::Stop("a"), second = stops::Mark("hidden"))
+  let mark = stops::Mark("hidden")
+  raise Oops(message = "m", first = stops::Stop("a"), second = mark, third = mark)
 """
     own = 'import stops\nprogram def main() -> unit =\n  raise stops::Stopped(message = "hidden")\n'
     driver = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
@@ -881,7 +883,7 @@ program def main() -> unit =
     assert whole is not None
     assert fields.type_name == "Oops"
     report = fields.to_message()
-    assert "first = <stops::Stop>, second = <stops::Mark>" in report
+    assert "first = <stops::Stop>, second = <stops::Mark>, third = <stops::Mark>" in report
     assert "hidden" not in report
     assert "<Stopped>" in whole.to_message()
 
