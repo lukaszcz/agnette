@@ -447,6 +447,21 @@ def test_a_type_may_name_an_inline_member_of_a_later_generic_enum(tmp_path: Path
     assert evaluate_ir_graph(source, {}, tmp_path)["item"] == IntValue(7)
 
 
+def test_a_member_takes_the_parameters_its_fields_keep_through_other_members(
+    tmp_path: Path,
+) -> None:
+    source = (
+        "enum Outer[T] | Wrap(inner: Middle[T]::Mid) | Raw(item: T)\n"
+        "enum Middle[T] | Mid(leaf: Inner[T]::Leaf) | Other(item: T)\n"
+        "enum Inner[T] | Leaf | Item(item: T)\n"
+        "let wrap: Outer::Wrap = Wrap(Mid(Leaf))\n"
+        "let shown = show(wrap)"
+    )
+    assert evaluate_ir_graph(source, {}, tmp_path)["shown"] == TextValue(
+        "Outer::Wrap(inner = Middle::Mid(leaf = Inner::Leaf))"
+    )
+
+
 def test_a_type_applied_reference_to_a_constructor_with_only_defaults_is_its_value(
     tmp_path: Path,
 ) -> None:

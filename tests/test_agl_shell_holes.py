@@ -204,6 +204,26 @@ program def main() -> unit =
     assert _hole_warnings(source) == [(8, "unquoted-exec-hole"), (10, "unquoted-exec-hole")]
 
 
+def test_a_constant_shown_by_its_own_show_does_not_quote_the_command() -> None:
+    source = """\
+import std/exec::{shell-quote}
+type Mark = text
+instance Show[Mark]
+  def show(self) = "-"
+let quote = "'"
+let mark: Mark = "'"
+program def main(value: text) -> unit =
+  exec "echo %{quote}%{shell-quote(value)}%{quote}"
+  exec "echo %{mark}%{shell-quote(value)}%{mark}"
+"""
+
+    assert _hole_warnings(source) == [
+        (8, "shell-quoted-hole"),
+        (9, "unquoted-exec-hole"),
+        (9, "unquoted-exec-hole"),
+    ]
+
+
 def test_shell_command_accepts_an_alias_of_text() -> None:
     source = "def f(@shell-command command: path) -> unit = ()\n"
 
