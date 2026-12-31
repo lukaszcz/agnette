@@ -122,6 +122,7 @@ from agnette.agl.syntax.types import (
     UnitT,
 )
 from agnette.agl.syntax.visitor import walk
+from agnette.agl.typecheck.checker import EnumOwnerMismatchError
 from agnette.agl.typecheck.env import (
     AglTypeError,
     CheckedModule,
@@ -261,6 +262,12 @@ def framing_functions(error: AglError, source: str) -> list[str]:
     """The functions whose declarations *error*'s notes cite, in note order."""
     cited = (span_text(source, span) or "" for _, span in error.related)
     return [match[1] for text in cited if (match := re.match(r"def ([\w-]+)\(", text))]
+
+
+def assert_type(source: str, expected: str, *, default_stdlib: bool = True) -> None:
+    """Assert *source* is accepted and ends in an expression of the type shown as *expected*."""
+    checked = resolve_and_check_repl_entry(source, default_stdlib=default_stdlib)
+    assert repr(checked.node_types[checked.resolved.program.body.items[-1].node_id]) == expected
 
 
 def _expected_type(checked: CheckedModule, expected: Type | str) -> Type | None:
@@ -550,7 +557,7 @@ class TestComparableTypes:
         that key, then rejects with the ordinary key type mismatch, not a
         crash.
         """
-        reject_type("def f(n: int) =\n  if n == 0 => 1 in {} else => f(n - 1)\n")
+        reject_at("def f(n: int) =\n  if n == 0 => 1 in {} else => f(n - 1)\n", "{}")
 
     def test_array_of_bound_type_variable_comparable_with_real_bounds(self) -> None:
         tv = TypeVarType("T")
@@ -582,13 +589,13 @@ class TestGenericEqualityOnTypeVariableBounds:
     """
 
     def test_bare_type_variable_needs_a_bound(self) -> None:
-        reject_type("def f[T](a: T, b: T) -> bool = a == b")
+        reject_at("def f[T](a: T, b: T) -> bool = a == b", "a == b")
 
     def test_array_of_unbounded_generic_parameter_self_equality_rejected(self) -> None:
-        reject_type("def f[T](xs: array[T]) -> bool = xs == xs")
+        reject_at("def f[T](xs: array[T]) -> bool = xs == xs", "xs == xs")
 
     def test_option_of_unbounded_generic_parameter_self_equality_rejected(self) -> None:
-        reject_type("def g[T](xs: Option[T]) -> bool = xs == xs")
+        reject_at("def g[T](xs: Option[T]) -> bool = xs == xs", "xs == xs")
 
     def test_bare_type_variable_with_eq_bound_accepted(self) -> None:
         resolve_and_check_repl_entry("def f[T]{Eq[T]}(a: T, b: T) -> bool = a == b")
@@ -605,14 +612,14 @@ class TestGenericEqualityOnTypeVariableBounds:
     def test_literal_pattern_against_unbounded_type_variable_rejected(self) -> None:
         # A literal is always a concrete scalar, so it can never structurally
         # equal a type variable's own type — bound or not.
-        reject_type("def f[T](x: T) -> bool = case x of | 1 => true | _ => false")
+        reject_at("def f[T](x: T) -> bool = case x of | 1 => true | _ => false", "1")
 
     def test_literal_pattern_against_bounded_type_variable_still_rejected(self) -> None:
-        reject_type("def f[T]{Eq[T]}(x: T) -> bool = case x of | 1 => true | _ => false")
+        reject_at("def f[T]{Eq[T]}(x: T) -> bool = case x of | 1 => true | _ => false", "1")
 
     def test_in_over_array_of_functions_rejected(self) -> None:
         # A function type never satisfies 'Eq', bound or not.
-        reject_type("def f(fs: array[(int) -> int], g: (int) -> int) -> bool = g in fs")
+        reject_at("def f(fs: array[(int) -> int], g: (int) -> int) -> bool = g in fs", "g in fs")
 
     def test_in_over_dict_with_bounded_key_accepted(self) -> None:
         resolve_and_check_repl_entry(
@@ -620,22 +627,13 @@ class TestGenericEqualityOnTypeVariableBounds:
         )
 
     def test_in_over_dict_with_unbounded_key_rejected(self) -> None:
-        reject_type("def f[K, V](k: K, d: dict[K, V]) -> bool = k in d")
+        reject_at("def f[K, V](k: K, d: dict[K, V]) -> bool = k in d", "k in d")
 
     def test_bare_type_variable_with_eq_bound_accepts_not_equal(self) -> None:
         resolve_and_check_repl_entry("def f[T]{Eq[T]}(a: T, b: T) -> bool = a != b")
 
     def test_bare_type_variable_needs_a_bound_for_not_equal(self) -> None:
-        reject_type("def f[T](a: T, b: T) -> bool = a != b")
-
-    def test_bare_type_variable_equality_rejection_is_a_type_error_for_both_operators(
-        self,
-    ) -> None:
-        """The shared 'needs Eq' diagnostic must fire as a type error for '==' and '!='."""
-        eq_error = reject_type("def f[T](a: T, b: T) -> bool = a == b")
-        ne_error = reject_type("def f[T](a: T, b: T) -> bool = a != b")
-        assert isinstance(eq_error, AglTypeError)
-        assert isinstance(ne_error, AglTypeError)
+        reject_at("def f[T](a: T, b: T) -> bool = a != b", "a != b")
 
     def test_lambda_closing_over_bounded_type_variable_accepted(self) -> None:
         resolve_and_check_repl_entry(
@@ -643,7 +641,9 @@ class TestGenericEqualityOnTypeVariableBounds:
         )
 
     def test_lambda_closing_over_unbounded_type_variable_rejected(self) -> None:
-        reject_type("def f[T](a: T, b: T) -> bool = (fn(x: T, y: T) -> bool => x == y)(a, b)")
+        reject_at(
+            "def f[T](a: T, b: T) -> bool = (fn(x: T, y: T) -> bool => x == y)(a, b)", "x == y"
+        )
 
     def test_bound_reaching_a_method_receiver_parameter_accepted(self) -> None:
         resolve_and_check_repl_entry(
@@ -652,9 +652,10 @@ class TestGenericEqualityOnTypeVariableBounds:
         )
 
     def test_unbounded_method_receiver_parameter_rejected(self) -> None:
-        reject_type(
+        reject_at(
             "record Box[T]\n  value: T\n"
-            "def Box::same[T](self, other: Box[T]) -> bool = self.value == other.value\n"
+            "def Box::same[T](self, other: Box[T]) -> bool = self.value == other.value\n",
+            "self.value == other.value",
         )
 
 
@@ -1257,10 +1258,9 @@ class TestAssignImmutability:
 
     def test_assign_to_slot_falling_back_to_outer_var_is_allowed(self) -> None:
         """A slot resolving to an enclosing ``var`` stays assignable."""
-        r = resolve_and_check_repl_entry(
-            "var n = 0\nenum Flag\n  | on\ncase Flag::on of\n  | on =>\n    n := 2\n"
+        assert_type(
+            "var n = 0\nenum Flag\n  | on\ncase Flag::on of\n  | on =>\n    n := 2\n", "unit"
         )
-        assert r.resolved.program is not None
 
 
 class TestScopedBindingTypes:
@@ -1868,7 +1868,7 @@ class TestScopedBuiltinTypes:
         same region: the subclass's resolved ``extends`` key carries the
         region's scope path, which must compare equal to the canonical
         (path-``()``) hierarchy once re-rooted."""
-        r = resolve_and_check_repl_entry(
+        resolve_and_check_repl_entry(
             "scope A\n"
             "  builtin\n"
             "  exception Exception\n"
@@ -1879,7 +1879,6 @@ class TestScopedBuiltinTypes:
             "()\n",
             default_stdlib=False,
         )
-        assert r.resolved.program is not None
 
     def test_builtin_exception_extending_an_out_of_region_same_named_base_is_rejected(self) -> None:
         """Only a base that re-roots onto the canonical (``std/prelude``, path
@@ -1907,7 +1906,7 @@ class TestScopedBuiltinTypes:
         """A record field referencing another builtin type declared in the
         same region resolves under that region's scope path too, and must
         compare equal to the canonical shape once re-rooted."""
-        r = resolve_and_check_repl_entry(
+        resolve_and_check_repl_entry(
             "scope A\n"
             "  builtin\n"
             "  record OutputContract\n"
@@ -1925,21 +1924,19 @@ class TestScopedBuiltinTypes:
             "()\n",
             default_stdlib=False,
         )
-        assert r.resolved.program is not None
 
     def test_scoped_builtin_def_signature_naming_a_scoped_sibling_type_typechecks(self) -> None:
         """A ``builtin def``'s declared result type names a builtin type
         declared in the same region: the resolved signature's result type
         carries that region's scope path and must validate against the
         canonical (path-``()``) signature once re-rooted."""
-        r = resolve_and_check_repl_entry(
+        resolve_and_check_repl_entry(
             "scope A\nbuiltin trait Decodable[A]\n"
             f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
             "builtin def exec[T]{Decodable[T]}("
             "@arg-pos @shell-command command: text) -> T\nend A\n()\n",
             default_stdlib=False,
         )
-        assert r.resolved.program is not None
 
     def test_shell_value_uses_the_scoped_live_contract(self) -> None:
         result = resolve_and_check_repl_entry(
@@ -1953,9 +1950,10 @@ class TestScopedBuiltinTypes:
         assert result.node_types[value.node_id] == FunctionType((TextType(),), contract.handle())
 
     def test_unbound_builtin_agent_method_rejects_too_many_type_args(self) -> None:
-        reject_type(
+        reject_at(
             'let worker: Agent = AgentCommand("worker")\n'
-            'Agent::ask::[text, int](worker, "Question")\n'
+            'Agent::ask::[text, int](worker, "Question")\n',
+            'Agent::ask::[text, int](worker, "Question")',
         )
 
     def test_builtin_agent_method_with_explicit_type_args_can_be_a_value(self) -> None:
@@ -2045,16 +2043,15 @@ class TestBuiltinDeclarationUniqueness:
     """
 
     def test_same_builtin_type_at_distinct_scoped_names_is_accepted(self) -> None:
-        r = resolve_and_check_repl_entry(
+        resolve_and_check_repl_entry(
             f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n"
             f"scope B\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end B\n"
             "()\n",
             default_stdlib=False,
         )
-        assert r.resolved.program is not None
 
     def test_same_builtin_function_at_distinct_scoped_names_is_accepted(self) -> None:
-        r = resolve_and_check_repl_entry(
+        resolve_and_check_repl_entry(
             "scope A\n  builtin def print[T](@arg-pos value: T) -> unit\nend A\n"
             "\n"
             "scope B\n  builtin def print[T](@arg-pos value: T) -> unit\nend B\n"
@@ -2062,7 +2059,6 @@ class TestBuiltinDeclarationUniqueness:
             "()\n",
             default_stdlib=False,
         )
-        assert r.resolved.program is not None
 
     def test_same_scoped_builtin_declaration_is_rejected(self) -> None:
         declaration = f"builtin record ShellResult\n{_SHELL_RESULT_FIELDS}"
@@ -2114,7 +2110,7 @@ class TestBuiltinTypeModuleIdentity:
         ``default_stdlib=False`` because ``std/prelude`` already declares root
         ``Exception``.
         """
-        r = resolve_and_check_repl_entry(
+        resolve_and_check_repl_entry(
             "builtin\n"
             "exception Exception\n"
             "  @arg-named message: text\n"
@@ -2122,7 +2118,6 @@ class TestBuiltinTypeModuleIdentity:
             "()\n",
             default_stdlib=False,
         )
-        assert r.resolved.program is not None
 
     def test_shipped_stdlib_builtin_record_type_spells_bare_in_diagnostics(self) -> None:
         """A type-mismatch diagnostic spells a built-in record type bare.
@@ -2185,7 +2180,7 @@ class TestCaughtExceptionShadowedByBuiltinRedeclaration:
         """The in-scope half: a ``catch`` clause inside the declaring region
         resolves the bare name to that region's own declaration -- exactly
         the identity the host mints there -- so it is unaffected."""
-        r = resolve_and_check_repl_entry(
+        assert_type(
             "scope A\n"
             "  builtin\n"
             "  exception ExecError extends Exception\n"
@@ -2201,9 +2196,9 @@ class TestCaughtExceptionShadowedByBuiltinRedeclaration:
             "      2\n"
             "end A\n"
             "\n"
-            "A::f()\n"
+            "A::f()\n",
+            "int",
         )
-        assert r.resolved.program is not None
 
     def test_catch_with_no_redeclaration_still_matches_the_standard_declaration(self) -> None:
         """Guard against over-rejection: with no program-declared ``builtin``
@@ -2591,18 +2586,15 @@ class TestBlockTyping:
         reject_at("1\n()", "1")
 
     def test_non_final_bottom_expression_is_allowed(self) -> None:
-        r = resolve_and_check_repl_entry('raise Abort(message = "x")\n()')
-        assert r.resolved.program is not None
+        resolve_and_check_repl_entry('raise Abort(message = "x")\n()')
 
     def test_assign_at_end_is_valid(self) -> None:
         # AssignStmt at end is valid (it produces unit, not a LetDecl)
-        r = resolve_and_check_repl_entry("var x = 1\nx := 2")
-        assert r.resolved.program is not None
+        resolve_and_check_repl_entry("var x = 1\nx := 2")
 
     def test_funcdef_at_end_is_ok(self) -> None:
         # FuncDef at end is a declaration, not LetDecl/VarDecl — OK
-        r = resolve_and_check_repl_entry("def f() -> int = 1")
-        assert r.resolved.program is not None
+        resolve_and_check_repl_entry("def f() -> int = 1")
 
     def test_top_level_after_divergent_expression_is_still_checked(self) -> None:
         reject_at(
@@ -2610,8 +2602,7 @@ class TestBlockTyping:
         )
 
     def test_unit_literal_valid(self) -> None:
-        r = resolve_and_check_repl_entry("()")
-        assert r.resolved.program is not None
+        resolve_and_check_repl_entry("()")
 
     def test_let_followed_by_expr(self) -> None:
         r = resolve_and_check_repl_entry("let x = 1\nlet y = 2\nx + y")
@@ -2754,7 +2745,7 @@ class TestUnitPropagation:
         assert r.node_types[assign.value.node_id] == IntType()
         assert r.node_types[r.resolved.program.body.items[2].node_id] == UnitType()
         # The assigned value is checked against the target's type.
-        reject_type('var x = 1\nx := "two"\n()')
+        reject_at('var x = 1\nx := "two"\n()', 'x := "two"')
 
     def test_non_final_ask_uses_unit_context(self) -> None:
         r = resolve_and_check_repl_entry('ask("notify")\n()')
@@ -2823,22 +2814,22 @@ class TestLiterals:
 
 class TestPrint:
     def test_print_int(self) -> None:
-        resolve_and_check_repl_entry("print(42)")
+        assert_type("print(42)", "unit")
 
     def test_print_text(self) -> None:
-        resolve_and_check_repl_entry('print("hello")')
+        assert_type('print("hello")', "unit")
 
     def test_print_bool(self) -> None:
-        resolve_and_check_repl_entry("print(true)")
+        assert_type("print(true)", "unit")
 
     def test_print_null(self) -> None:
-        resolve_and_check_repl_entry("print(null)")
+        assert_type("print(null)", "unit")
 
     def test_print_unit(self) -> None:
-        resolve_and_check_repl_entry("print(())")
+        assert_type("print(())", "unit")
 
     def test_print_function_accepted(self) -> None:
-        resolve_and_check_repl_entry("let f = fn(x: int) -> int => x\nprint(f)")
+        assert_type("let f = fn(x: int) -> int => x\nprint(f)", "unit")
 
     def test_print_wrong_arg_count(self) -> None:
         reject_at("print(1, 2)", "2")
@@ -2874,7 +2865,7 @@ class TestRenderBuiltin:
         assert r.type_env.get_binding_type(decl.node_id) == TextType()
 
     def test_render_accepts_options(self) -> None:
-        resolve_and_check_repl_entry('render("hello", pretty = false, quote-strings = false)')
+        assert_type('render("hello", pretty = false, quote-strings = false)', "text")
 
     def test_render_wrong_arg_count_rejected(self) -> None:
         reject_at("render(1, 2)", "2")
@@ -2948,7 +2939,7 @@ class TestAsk:
         reject_at("ask()", "ask()")
 
     def test_ask_wrong_agent_type(self) -> None:
-        reject_type('record Other\nOther().ask("Q")')
+        reject_at('record Other\nOther().ask("Q")', "Other().ask")
 
     def test_ask_with_json_codec(self) -> None:
         r = resolve_and_check_repl_entry('let n: int = ask("Q", format = "json")\nn')
@@ -3020,8 +3011,7 @@ class TestAskCodecOptions:
     """
 
     def test_ask_target_without_a_codec_is_rejected(self) -> None:
-        err = reject_type('exception E\nlet e: E = ask("Q")\ne')
-        assert isinstance(err, AglTypeError)
+        reject_at('exception E\nlet e: E = ask("Q")\ne', 'ask("Q")')
 
     def test_validate_format_option_unsupported_kind(self) -> None:
         # Codec 'text' doesn't support 'int' kind
@@ -3060,13 +3050,14 @@ class TestAskRequest:
         assert binding_type == selected.handle()
 
     def test_accepts_agent_argument(self) -> None:
-        resolve_and_check_repl_entry(
-            'let reviewer = AgentCommand("reviewer")\nask-request("Q", agent = reviewer)'
+        assert_type(
+            'let reviewer = AgentCommand("reviewer")\nask-request("Q", agent = reviewer)',
+            "AgentRequest",
         )
 
     def test_accepts_agent_method(self) -> None:
-        resolve_and_check_repl_entry(
-            'let reviewer = AgentCommand("reviewer")\nreviewer.ask-request("Q")'
+        assert_type(
+            'let reviewer = AgentCommand("reviewer")\nreviewer.ask-request("Q")', "AgentRequest"
         )
 
     def test_no_prompt_raises(self) -> None:
@@ -3090,7 +3081,7 @@ class TestAskRequest:
         ),
     )
     def test_accepts_the_same_shaping_options_as_ask(self, call: str) -> None:
-        resolve_and_check_repl_entry(call)
+        assert_type(call, "AgentRequest")
 
     def test_type_argument_selects_the_requested_contract(self) -> None:
         r = resolve_and_check_repl_entry('ask-request::[int]("Q")')
@@ -3210,7 +3201,7 @@ class TestExec:
         assert decodable_targets(r)[call.node_id] == UnitType()
 
     def test_non_final_exec_rejects_parse_options(self) -> None:
-        reject_type('exec("ls", parse-error-retries = 0)\n()')
+        reject_at('exec("ls", parse-error-retries = 0)\n()', "parse-error-retries = 0")
 
     def test_exec_function_target_rejected(self) -> None:
         reject_at('let f: (int) -> int = exec("ls")\nf(1)', 'exec("ls")')
@@ -3237,7 +3228,7 @@ class TestExec:
         assert [w.warning_name for w in r.warnings] == ["noop-parse-retries"]
 
     def test_exec_accepts_zero_retries(self) -> None:
-        resolve_and_check_repl_entry('let n: int = exec("ls", parse-error-retries = 0)\nn')
+        assert_type('let n: int = exec("ls", parse-error-retries = 0)\nn', "int")
 
     def test_unannotated_exec_follows_the_text_target_option_rules(self) -> None:
         r = resolve_and_check_repl_entry('let x = exec("ls", parse-error-retries = 0)\nx')
@@ -3394,10 +3385,8 @@ class TestVerbatimLiteralTypingParity:
         assert decodable_targets(verbatim_checked)[node_id] == UnitType()
 
     def test_ask_payload_has_no_agent_slot(self) -> None:
-        resolve_and_check_repl_entry("ask $ agent = reviewer")
-        resolve_and_check_repl_entry(
-            'let reviewer = AgentCommand("reviewer")\nreviewer.ask("prompt")',
-        )
+        assert_type("ask $ agent = reviewer", "text")
+        assert_type('let reviewer = AgentCommand("reviewer")\nreviewer.ask("prompt")', "text")
 
 
 # ---------------------------------------------------------------------------
@@ -3440,8 +3429,8 @@ class TestFuncDef:
         )
 
     def test_annotated_polymorphically_recursive_generic_is_accepted(self) -> None:
-        resolve_and_check_repl_entry(
-            "def depth[T](value: T) -> int = if true => 0 else => depth([value])\ndepth(0)"
+        assert_type(
+            "def depth[T](value: T) -> int = if true => 0 else => depth([value])\ndepth(0)", "int"
         )
 
     def test_unannotated_uniformly_recursive_generic_infers_its_rigid_result(self) -> None:
@@ -3931,7 +3920,7 @@ class TestFuncDef:
         reject_type(self._recursive_pair_literal(elements))
 
     def test_direct_recursive_candidate_does_not_hide_concrete_body_errors(self) -> None:
-        reject_type("def f(n: int) = if n == 0 => 0 else => f(n - 1) + true")
+        reject_at("def f(n: int) = if n == 0 => 0 else => f(n - 1) + true", "f(n - 1) + true")
 
     @pytest.mark.parametrize(
         ("condition_position", "source"),
@@ -3998,11 +3987,12 @@ class TestFuncDef:
     def test_generic_mutual_recursion_if_condition_does_not_hide_concrete_type_errors(
         self,
     ) -> None:
-        reject_type(
+        reject_at(
             "def f[T](a: T, n: int) = if n == 0 => 0 else => g(a, n - 1)\n"
             "def g[T](a: T, n: int) = "
             "if n == 0 => 0 else => (if f(a, n - 1) => 0 else => 1)\n"
-            "g"
+            "g",
+            "f(a, n - 1)",
         )
 
     def test_candidate_artifacts_are_discarded_before_authoritative_publication(self) -> None:
@@ -4482,7 +4472,7 @@ class TestFuncDef:
         )
 
     def test_direct_recursive_candidate_skips_defaults_until_authoritative_check(self) -> None:
-        reject_type('def f(n: int = "bad") = if n == 0 => 0 else => f(n - 1)')
+        reject_at('def f(n: int = "bad") = if n == 0 => 0 else => f(n - 1)', 'n: int = "bad"')
 
     @pytest.mark.parametrize(
         "body",
@@ -4634,26 +4624,30 @@ class TestFuncDef:
         assert checked.function_signatures["recurse"].result == BoolType()
 
     def test_direct_recursive_membership_rejects_concrete_invalid_operands(self) -> None:
-        reject_type("def recurse(n: int) = if n == 0 => 1 in 2 else => false\nrecurse")
+        reject_at("def recurse(n: int) = if n == 0 => 1 in 2 else => false\nrecurse", "1 in 2")
 
     def test_direct_recursive_membership_rechecks_deferred_operands(self) -> None:
-        reject_type(
-            "def recurse(n: int) = if n == 0 => recurse(n) in recurse(n) else => false\nrecurse"
+        reject_at(
+            "def recurse(n: int) = if n == 0 => recurse(n) in recurse(n) else => false\nrecurse",
+            "recurse(n) in recurse(n)",
         )
 
     def test_direct_recursive_membership_defers_only_potentially_valid_operands(self) -> None:
-        reject_type(
-            'def recurse(n: int) = if n == 0 => recurse(n) in "true" else => false\nrecurse'
+        reject_at(
+            'def recurse(n: int) = if n == 0 => recurse(n) in "true" else => false\nrecurse',
+            'recurse(n) in "true"',
         )
-        reject_type(
-            'def recurse(n: int) = if n == 0 => 1 in {"value": recurse(n)} else => false\nrecurse'
+        reject_at(
+            'def recurse(n: int) = if n == 0 => 1 in {"value": recurse(n)} else => false\nrecurse',
+            '1 in {"value": recurse(n)}',
         )
-        reject_type(
+        reject_at(
             "record Box[T]\n"
             "  value: T\n"
             "def recurse(n: int) = if n == 0 => recurse(n) in "
             "Box(value = recurse(n)) else => false\n"
-            "recurse"
+            "recurse",
+            "recurse(n) in Box(value = recurse(n))",
         )
 
     @pytest.mark.parametrize(
@@ -5121,18 +5115,20 @@ class TestPartialConstructorAndValueCalls:
         )
 
     def test_generic_member_constructor_rejects_wrong_expected_enum_arguments(self) -> None:
-        reject_type(
-            "enum Option[T]\n  | some(value: T)\nlet make: (int) -> Option[text] = some\nmake"
+        reject_at(
+            "enum Option[T]\n  | some(value: T)\nlet make: (int) -> Option[text] = some\nmake",
+            "some",
         )
 
     def test_generic_member_constructor_rejects_an_unrelated_expected_enum_value(self) -> None:
-        reject_type(
+        reject_at(
             "enum Option[T]\n"
             "  | some(value: T)\n"
             "enum Other\n"
             "  | none\n"
             "let value: Other = Option::some(value = 1)\n"
-            "value"
+            "value",
+            "let value: Other = Option::some(value = 1)",
         )
 
     def test_generic_constructor_uses_expected_function_type_for_hole(self) -> None:
@@ -5555,7 +5551,9 @@ class TestLambda:
 
         # The lambda's own result type, not the enclosing def's, checks the
         # returned value: an int payload is rejected against ``-> text``.
-        reject_type("def outer() -> int =\n  let f = fn() -> text => return 1\n  1\nouter()")
+        reject_at(
+            "def outer() -> int =\n  let f = fn() -> text => return 1\n  1\nouter()", "return 1"
+        )
 
     def test_lambda_infers_return_type(self) -> None:
         r = resolve_and_check_repl_entry("fn(flag: bool) => if flag => (return 1) | else => 2")
@@ -5860,8 +5858,11 @@ class TestPatternTyping:
 
     def test_constructor_pattern_wrong_variant_raises(self) -> None:
         # Exercises the error when a constructor pattern variant is not found in the enum.
-        err = reject_type("enum E\n  | A\n  | B\nlet e: E = A()\ncase e of | E::C() => 1 | _ => 0")
-        assert isinstance(err, AglScopeError)
+        reject_at(
+            "enum E\n  | A\n  | B\nlet e: E = A()\ncase e of | E::C() => 1 | _ => 0",
+            "E::C",
+            UnknownMemberError,
+        )
 
     def test_constructor_pattern_without_qualifier(self) -> None:
         # Exercises a constructor pattern without a qualifier.
@@ -5939,8 +5940,8 @@ class TestTryFinally:
         return r.node_types[node.node_id]
 
     def test_non_unit_finally_body_is_rejected(self) -> None:
-        reject_type("try 1 finally => 2")
-        reject_type("try 1 catch _ => 2 finally => 3")
+        reject_at("try 1 finally => 2", "2")
+        reject_at("try 1 catch _ => 2 finally => 3", "3")
 
     @pytest.mark.parametrize(
         "finalizer",
@@ -6126,8 +6127,8 @@ class TestCatchReachability:
 
 class TestRaise:
     def test_rethrow_has_bottom_type(self) -> None:
-        resolve_and_check_repl_entry(
-            'try\n  raise Abort(message = "stop")\ncatch _ =>\n  let n: int = raise\n  n\n'
+        assert_type(
+            'try\n  raise Abort(message = "stop")\ncatch _ =>\n  let n: int = raise\n  n\n', "int"
         )
 
     def test_raise_abort_ok(self) -> None:
@@ -6176,7 +6177,7 @@ class TestTemplate:
         assert r.node_types[decl.value.node_id] == TextType()
 
     def test_interpolated_function_accepted(self) -> None:
-        resolve_and_check_repl_entry('let f = fn(x: int) -> int => x\n"%{f}"')
+        assert_type('let f = fn(x: int) -> int => x\n"%{f}"', "text")
 
     def test_interpolated_int_is_ok(self) -> None:
         r = resolve_and_check_repl_entry('let n = 1\n"n is %{n}"')
@@ -6274,7 +6275,7 @@ class TestBinaryOps:
         assert r.node_types[node.node_id] == DecimalType()
 
     def test_add_text_is_rejected(self) -> None:
-        reject_type('"a" + "b"')
+        reject_at('"a" + "b"', '"a" + "b"')
 
     def test_add_type_mismatch(self) -> None:
         reject_at('1 + "hello"', '1 + "hello"')
@@ -6345,25 +6346,28 @@ class TestBinaryOps:
         assert r.node_types[node.node_id] == BoolType()
 
     def test_in_array_uses_member_record_assignability_without_widening_containers(self) -> None:
-        resolve_and_check_repl_entry(
+        assert_type(
             "enum Tree\n"
             "  | Leaf\n"
             "def contains(member: Tree::Leaf, members: array[Tree]) -> bool = member in members\n"
-            "contains"
+            "contains",
+            "(Tree::Leaf, array[Tree]) -> bool",
         )
-        reject_type(
+        reject_at(
             "enum Tree\n"
             "  | Leaf\n"
             "record Other\n"
             "def contains(member: Other, members: array[Tree]) -> bool = member in members\n"
-            "contains"
+            "contains",
+            "member in members",
         )
-        reject_type(
+        reject_at(
             "enum Tree\n"
             "  | Leaf\n"
             "def contains(member: array[Tree::Leaf], members: array[array[Tree]]) -> bool = "
             "member in members\n"
-            "contains"
+            "contains",
+            "member in members",
         )
 
     def test_in_dict(self) -> None:
@@ -6381,81 +6385,88 @@ class TestBinaryOps:
         reject_at("1 or true", "1")
 
     def test_eq_different_types_raises(self) -> None:
-        reject_type('1 == "hello"')
+        reject_at('1 == "hello"', '1 == "hello"')
 
     # Transitive no-equality: function/agent/unit inside containers/records/enums.
     def test_eq_array_of_fn_raises(self) -> None:
-        reject_type(
+        reject_at(
             "def f(n: int) -> int = n\n"
             "def g(n: int) -> int = n\n"
             "let fs: array[(int) -> int] = [f, g]\n"
             "let gs: array[(int) -> int] = [f]\n"
-            "let r = (fs == gs)\nr"
+            "let r = (fs == gs)\nr",
+            "fs == gs",
         )
 
     def test_eq_dict_of_fn_raises(self) -> None:
-        reject_type(
+        reject_at(
             "def f(n: int) -> int = n\n"
             'let d1: dict[text, (int) -> int] = {"a": f}\n'
             'let d2: dict[text, (int) -> int] = {"b": f}\n'
-            "let r = (d1 == d2)\nr"
+            "let r = (d1 == d2)\nr",
+            "d1 == d2",
         )
 
     def test_eq_record_with_fn_field_raises(self) -> None:
-        reject_type(
+        reject_at(
             "def f(n: int) -> int = n\n"
             "record R\n  cb: (int) -> int\n"
             "let r1 = R(cb = f)\n"
             "let r2 = R(cb = f)\n"
-            "let result = (r1 == r2)\nresult"
+            "let result = (r1 == r2)\nresult",
+            "r1 == r2",
         )
 
     def test_eq_enum_with_fn_field_raises(self) -> None:
-        reject_type(
+        reject_at(
             "def f(n: int) -> int = n\n"
             "enum E\n  | A(cb: (int) -> int)\n  | B\n"
             "let e1: E = E::A(cb = f)\n"
             "let e2: E = E::B\n"
-            "let result = (e1 == e2)\nresult"
+            "let result = (e1 == e2)\nresult",
+            "e1 == e2",
         )
 
     def test_eq_array_of_unit_raises(self) -> None:
-        reject_type(
-            "let us1: array[unit] = [()]\nlet us2: array[unit] = [()]\nlet r = (us1 == us2)\nr"
+        reject_at(
+            "let us1: array[unit] = [()]\nlet us2: array[unit] = [()]\nlet r = (us1 == us2)\nr",
+            "us1 == us2",
         )
 
     # Regression: bare function/agent/unit still rejected.
     def test_eq_bare_fn_raises(self) -> None:
-        reject_type("def f(n: int) -> int = n\nlet r = (f == f)\nr")
+        reject_at("def f(n: int) -> int = n\nlet r = (f == f)\nr", "f == f")
 
     def test_eq_bare_unit_raises(self) -> None:
-        reject_type("let r = (() == ())\nr")
+        reject_at("let r = (() == ())\nr", "() == ()")
 
     # Still-accept: lists/records/dicts of equatable scalars must stay green.
     def test_eq_array_of_int_accepted(self) -> None:
-        resolve_and_check_repl_entry(
-            "let xs: array[int] = [1, 2]\nlet ys: array[int] = [3]\nlet r = (xs == ys)\nr"
+        assert_type(
+            "let xs: array[int] = [1, 2]\nlet ys: array[int] = [3]\nlet r = (xs == ys)\nr", "bool"
         )
 
     def test_eq_dict_of_text_accepted(self) -> None:
-        resolve_and_check_repl_entry(
+        assert_type(
             'let d1: dict[text, text] = {"a": "x"}\n'
             'let d2: dict[text, text] = {"b": "y"}\n'
-            "let r = (d1 == d2)\nr"
+            "let r = (d1 == d2)\nr",
+            "bool",
         )
 
     def test_eq_json_accepted(self) -> None:
-        resolve_and_check_repl_entry("let a: json = null\nlet b: json = null\nlet r = (a == b)\nr")
+        assert_type("let a: json = null\nlet b: json = null\nlet r = (a == b)\nr", "bool")
 
     def test_eq_int_decimal_cross_accepted(self) -> None:
-        resolve_and_check_repl_entry("let r = (1 == 1.0)\nr")
+        assert_type("let r = (1 == 1.0)\nr", "bool")
 
     def test_eq_record_with_scalar_fields_accepted(self) -> None:
-        resolve_and_check_repl_entry(
+        assert_type(
             "record Point\n  x: int\n  y: int\n"
             "let p1 = Point(x = 0, y = 0)\n"
             "let p2 = Point(x = 1, y = 1)\n"
-            "let r = (p1 == p2)\nr"
+            "let r = (p1 == p2)\nr",
+            "bool",
         )
 
     def test_mixed_numeric_literal_elements_widen_to_decimal(self) -> None:
@@ -6666,7 +6677,7 @@ class TestOperatorValues:
         reject_type(source)
 
     def test_abstract_type_variable_operands_are_rejected(self) -> None:
-        reject_type("def same[T](a: T, b: T) -> bool = (==)(a, b)\n()")
+        reject_at("def same[T](a: T, b: T) -> bool = (==)(a, b)\n()", "(==)")
 
 
 # ---------------------------------------------------------------------------
@@ -6698,7 +6709,7 @@ class TestLeadingDotExpressions:
         ids=("absent", "non-unary", "unresolved", "enum-receiver", "non-callable-field"),
     )
     def test_field_projection_preserves_context_and_member_rules(self, source: str) -> None:
-        reject_type(source)
+        reject_at(source, ".reason")
 
     def test_receiver_type_comes_from_annotated_function_context(self) -> None:
         checked = resolve_and_check_repl_entry(
@@ -7291,16 +7302,17 @@ class TestIsTest:
         reject_at("enum Status\n  | Pass\nlet x = 1\nx is Pass", "x is Pass")
 
     def test_is_unknown_variant_raises(self) -> None:
-        err = reject_type(
-            "enum Status\n  | Pass\n  | Fail\nlet s: Status = Pass()\ns is Status::Gone"
+        reject_at(
+            "enum Status\n  | Pass\n  | Fail\nlet s: Status = Pass()\ns is Status::Gone",
+            "Status::Gone",
+            UnknownMemberError,
         )
-        assert isinstance(err, AglScopeError)
 
     def test_is_test_wrong_qualifier_raises(self) -> None:
         reject_at("enum A\n  | X\nenum B\n  | X\nlet a = A::X()\na is B::X", "a is B::X")
 
     def test_is_test_rejects_variant_alias_owned_by_another_enum(self) -> None:
-        reject_type(
+        reject_at(
             "use First::F::A as AliasForFirstA\n"
             "\n"
             "scope First\n"
@@ -7312,6 +7324,7 @@ class TestIsTest:
             "end Second\n"
             "\n"
             "let value = Second::E::A\n"
+            "value is AliasForFirstA",
             "value is AliasForFirstA",
             default_stdlib=False,
         )
@@ -7377,7 +7390,11 @@ class TestIsTest:
         assert r.node_types[test.node_id] == BoolType()
 
         # A variant of some other enum is not a legal qualifier here.
-        reject_type("enum E\n  | A\n  | B\nenum F\n  | C\nlet e: E = E::A()\ne is F::C")
+        reject_at(
+            "enum E\n  | A\n  | B\nenum F\n  | C\nlet e: E = E::A()\ne is F::C",
+            "e is F::C",
+            EnumOwnerMismatchError,
+        )
 
     def test_is_test_scope_qualified_enum_member_record(self) -> None:
         """A scope-qualified enum member declared inside a plain (non-type) scope."""
@@ -7397,8 +7414,11 @@ class TestIsTest:
 
     def test_is_test_qualifier_not_enum_raises(self) -> None:
         # Exercises the error path when the qualifier resolves to a non-enum type.
-        err = reject_type("enum A\n  | X\nrecord R\n  x: int\nlet a = A::X()\na is R::X")
-        assert isinstance(err, AglScopeError)
+        reject_at(
+            "enum A\n  | X\nrecord R\n  x: int\nlet a = A::X()\na is R::X",
+            "R::X",
+            UnknownMemberError,
+        )
 
     def test_is_test_unknown_qualifier_raises(self) -> None:
         # Exercises the error path when the qualifier name is not a known enum.
@@ -7429,9 +7449,10 @@ class TestIsTest:
 
         # The scrutinee's enum, not the shared spelling, decides: a bare
         # variant that only the *other* enum declares is rejected.
-        reject_type(
+        reject_at(
             "enum Left\n  | Same\n  | OnlyLeft\nenum Right\n  | Same\n  | OnlyRight\n"
-            "let value: Left = Left::Same()\nvalue is OnlyRight"
+            "let value: Left = Left::Same()\nvalue is OnlyRight",
+            "value is OnlyRight",
         )
 
 
@@ -7634,8 +7655,7 @@ class TestConstructors:
         reject_at("enum A\n  | Pass\nenum B\n  | Pass\nPass()", "Pass", AmbiguousConstructorError)
 
     def test_enum_variant_unknown_raises(self) -> None:
-        err = reject_type("enum Status\n  | Pass\nStatus::Gone()")
-        assert isinstance(err, AglScopeError)
+        reject_at("enum Status\n  | Pass\nStatus::Gone()", "Status::Gone", UnknownMemberError)
 
     def test_exception_constructor(self) -> None:
         r = resolve_and_check_repl_entry('Abort(message = "error")')
@@ -7680,12 +7700,10 @@ class TestConstructors:
         assert constructed.name == "Ok"
 
     def test_qualified_constructor_wrong_enum_raises(self) -> None:
-        err = reject_type("enum A\n  | X\nenum B\n  | Y\nA::Y()")
-        assert isinstance(err, AglScopeError)
+        reject_at("enum A\n  | X\nenum B\n  | Y\nA::Y()", "A::Y", UnknownMemberError)
 
     def test_qualified_constructor_not_enum_raises(self) -> None:
-        err = reject_type("record R\n  x: int\nR::Something()")
-        assert isinstance(err, AglScopeError)
+        reject_at("record R\n  x: int\nR::Something()", "R::Something", UnknownMemberError)
 
 
 class TestConstructorFieldDefaults:
@@ -7826,7 +7844,7 @@ class TestExceptionFieldKindParity:
         assert isinstance(constructed, ExceptionType)
         assert constructed.name == "Boom"
 
-        reject_type(decl + 'Boom(6, "c", message = "m")')
+        reject_at(decl + 'Boom(6, "c", message = "m")', "6")
 
     def test_positional_only_exception_field_rejected_by_name(self) -> None:
         # A positional-only exception field cannot be passed by name, mirroring the
@@ -7855,12 +7873,13 @@ class TestExceptionFieldKindParity:
         # The inherited kind is the parent's declared one, not a default: mark
         # the same field ``@arg-named`` and the positional argument no longer
         # reaches it.
-        reject_type(
+        reject_at(
             "exception Base extends Exception\n"
             "  @arg-named code: int\n"
             "exception Boom extends Base\n"
             "  detail: text\n"
-            'Boom(5, detail = "x", message = "m")'
+            'Boom(5, detail = "x", message = "m")',
+            'detail = "x"',
         )
 
     def test_field_kinds_flattens_a_three_level_base_chain_in_order(self) -> None:
@@ -8002,11 +8021,12 @@ class TestConstructorRefDispatch:
 
         # The scrutinee really is what selects: a bare pattern naming a
         # variant only the *other* enum declares is rejected.
-        reject_type(
+        reject_at(
             "enum Color\n  | Red\n  | Blue\n"
             "enum Shade\n  | Red\n  | Green\n"
             "let c: Color = Color::Blue\n"
-            "case c of | Red => 1 | Green => 2"
+            "case c of | Red => 1 | Green => 2",
+            "Green",
         )
 
     def test_bare_variant_pattern_aliasing_distinct_variants_of_owner_is_ambiguous(self) -> None:
@@ -8284,8 +8304,11 @@ class TestConstructorRefDispatch:
         reject_at('record Box\n  value: int\nBox(value = "hello")', '"hello"')
 
     def test_qualified_variant_not_found_errors(self) -> None:
-        err = reject_type("enum Status\n  | Pass\n  | Fail\nStatus::Missing()")
-        assert isinstance(err, AglScopeError)
+        reject_at(
+            "enum Status\n  | Pass\n  | Fail\nStatus::Missing()",
+            "Status::Missing",
+            UnknownMemberError,
+        )
 
     def test_positional_arg_on_unqualified_constructor_rejected(self) -> None:
         # Constructors only accept named args; positional arg must be rejected.
@@ -8332,7 +8355,7 @@ class TestConstructorRefDispatch:
             "x": TextType(),
             "y": IntType(),
         }
-        reject_type('record P\n  x: text\n  y: int\nP(2, "a")')
+        reject_at('record P\n  x: text\n  y: int\nP(2, "a")', "2")
 
     def test_standard_record_mixed_pos_named(self) -> None:
         # Standard-zone record fields: positional then named allowed. The lone positional
@@ -8342,7 +8365,7 @@ class TestConstructorRefDispatch:
             "x": TextType(),
             "y": IntType(),
         }
-        reject_type("record P\n  x: text\n  y: int\nP(1, y = 2)")
+        reject_at("record P\n  x: text\n  y: int\nP(1, y = 2)", "1")
 
     def test_pos_only_field_by_name_rejected(self) -> None:
         # A pos-only field cannot be passed by name.
@@ -8376,7 +8399,7 @@ class TestBareConstructorTypeApply:
         assert result_type.result.name == "some"
         assert result_type.result.type_args == (IntType(),)
 
-    def test_legacy_nullary_constructor_owner_type_apply_is_precise_member_value(self) -> None:
+    def test_nullary_constructor_owner_type_apply_is_precise_member_value(self) -> None:
         checked = resolve_and_check_repl_entry(self._OPT + "let z = none::[int]\nz")
         expr = checked.resolved.program.body.items[-1]
         assert isinstance(expr, VarRef)
@@ -8396,7 +8419,7 @@ class TestBareConstructorTypeApply:
         assert value_type.name == "some"
         assert value_type.type_args == (IntType(),)
 
-    def test_legacy_nullary_constructor_owner_type_apply_widens_to_enum_context(self) -> None:
+    def test_nullary_constructor_owner_type_apply_widens_to_enum_context(self) -> None:
         checked = resolve_and_check_repl_entry(self._OPT + "let z: Option[int] = none::[int]\nz")
         binding = checked.resolved.program.body.items[-2]
         assert isinstance(binding, LetDecl)
@@ -8407,9 +8430,8 @@ class TestBareConstructorTypeApply:
     def test_owner_apply_on_a_record_selects_only_its_own_constructor(self) -> None:
         """A record owner's only inline member is its own constructor spelling."""
         box = "record Box[T]\n  value: T\nrecord Box::In\n  x: int\n"
-        resolve_and_check_repl_entry(box + "Box[int]::Box(value = 1)")
-        error = reject_type(box + "Box[int]::In(x = 1)")
-        assert isinstance(error, TypeArgumentsError)
+        assert_type(box + "Box[int]::Box(value = 1)", "Box[int]")
+        reject_at(box + "Box[int]::In(x = 1)", "Box[int]", TypeArgumentsError)
 
     def test_applied_unknown_owner_member_is_rejected(self) -> None:
         source = "let v: Missing[int]::Bar = 1\nv"
@@ -8434,7 +8456,7 @@ class TestBareConstructorTypeApply:
         assert function_type.result.name == "ok"
         assert function_type.result.type_args == (IntType(),)
 
-    def test_legacy_member_owner_type_apply_substitutes_captured_parameters(self) -> None:
+    def test_member_owner_type_apply_substitutes_captured_parameters(self) -> None:
         checked = resolve_and_check_repl_entry(
             "enum Outcome[T, E]\n"
             "  | ok(value: T)\n"
@@ -8946,7 +8968,7 @@ class TestTypeDeclarations:
         decl = r.resolved.program.body.items[1]
         assert isinstance(decl, LetDecl)
         assert r.type_env.get_binding_type(decl.node_id) == IntType()
-        reject_type('type MyInt = int\nlet x: MyInt = "no"\nx')
+        reject_at('type MyInt = int\nlet x: MyInt = "no"\nx', 'let x: MyInt = "no"')
 
     def test_parameterized_alias_param_in_body(self) -> None:
         # A parameterized alias body may reference its own type parameter, and
@@ -8956,7 +8978,7 @@ class TestTypeDeclarations:
         decl = r.resolved.program.body.items[1]
         assert isinstance(decl, LetDecl)
         assert r.type_env.get_binding_type(decl.node_id) == ArrayType(elem=IntType())
-        reject_type('type Wrap[A] = array[A]\nlet w: Wrap[int] = ["a"]\nw')
+        reject_at('type Wrap[A] = array[A]\nlet w: Wrap[int] = ["a"]\nw', '"a"')
 
     def test_parameterized_alias_unused_params(self) -> None:
         r = resolve_and_check_repl_entry(
@@ -9025,10 +9047,7 @@ class TestTypeDeclarations:
     def test_enum_recursion_with_base_case_is_accepted(self) -> None:
         # Nil is a base-case variant, so List is inhabited despite Cons
         # referencing List itself.
-        r = resolve_and_check_repl_entry(
-            "enum List\n  | Cons(value: int, rest: List)\n  | Nil\nNil()"
-        )
-        assert r.resolved.program is not None
+        assert_type("enum List\n  | Cons(value: int, rest: List)\n  | Nil\nNil()", "List::Nil")
 
     def test_record_duplicate_field_raises(self) -> None:
         reject_at("record R\n  x: int\n  x: text\nR(x = 1)", "x: text")
@@ -9140,7 +9159,7 @@ class TestVarAssign:
         assert isinstance(decl, VarDecl)
         assert r.type_env.get_binding_type(decl.node_id) == IntType()
         assert r.node_types[r.resolved.program.body.items[2].node_id] == IntType()
-        reject_type('var x: int = 0\nx := "no"\nx')
+        reject_at('var x: int = 0\nx := "no"\nx', 'x := "no"')
 
     def test_assign_type_mismatch_raises(self) -> None:
         reject_at('var x: int = 0\nx := "hello"', 'x := "hello"')
@@ -9419,7 +9438,7 @@ class TestHostContractBuiltinIdentity:
         )
 
     def test_scoped_agent_receiver_value_rejected_for_ask_request(self) -> None:
-        reject_type(
+        reject_at(
             "scope A\n"
             f"builtin enum Agent\n{_AGENT_VARIANTS_TC}"
             "builtin def Agent::ask-request[T]{Decodable[T]}(\n"
@@ -9428,7 +9447,8 @@ class TestHostContractBuiltinIdentity:
             ") -> AgentRequest\n"
             'let worker: Agent = Agent::AgentCommand("x")\n'
             "let build = worker.ask-request\n"
-            "end A\n()\n"
+            "end A\n()\n",
+            "worker.ask-request",
         )
 
     def test_scoped_agent_receiver_accepted_for_ask(self) -> None:
@@ -9875,13 +9895,14 @@ class TestIndexTypechecking:
         assert isinstance(checked.node_types[assignment.target.node_id], EnumType)
 
     def test_field_assignment_rejects_method_target(self) -> None:
-        reject_type(
+        reject_at(
             "record Box\n"
             "  var value: int\n"
             "def Box::replace(self, value: int) -> unit =\n"
             "  self.value := value\n"
             "let box = Box(value = 1)\n"
-            "box.replace := 2"
+            "box.replace := 2",
+            "box.replace",
         )
 
 
@@ -10005,7 +10026,7 @@ class TestProgramFunctionDefinitions:
         assert checked.function_signatures["main"].result == UnitType()
 
     def test_program_func_def_rejects_inferred_non_unit_result(self) -> None:
-        reject_type("program def main() = 1")
+        reject_at("program def main() = 1", "program def main() = 1")
 
 
 class TestProgramParameterValidation:
@@ -10166,32 +10187,28 @@ class TestAskUnknownArgs:
 
     def test_ask_valid_named_arg_combinations_still_accepted(self) -> None:
         # All supported parse options work on an explicit Agent receiver.
-        r = resolve_and_check_repl_entry(
+        assert_type(
             'let a = AgentCommand("a")\nlet n: int = a.ask("Q", format = "json",'
-            " strict-json = true, parse-error-retries = 0)\nn"
+            " strict-json = true, parse-error-retries = 0)\nn",
+            "int",
         )
-        assert r.resolved.program is not None
 
 
 class TestAskSandboxArgument:
     """``sandbox`` is accepted on every ask-like call except a session-routed ``ask``."""
 
     def test_ask_accepts_disabled(self) -> None:
-        resolve_and_check_repl_entry(
-            'ask("Q", agent = AgentCommand("a"), sandbox = AgentSandbox::Disabled)'
-        )
+        assert_type('ask("Q", agent = AgentCommand("a"), sandbox = AgentSandbox::Disabled)', "text")
 
     def test_ask_accepts_native(self) -> None:
-        resolve_and_check_repl_entry(
-            'ask("Q", agent = AgentCommand("a"), sandbox = AgentSandbox::Native)'
-        )
+        assert_type('ask("Q", agent = AgentCommand("a"), sandbox = AgentSandbox::Native)', "text")
 
     def test_ask_accepts_bare_sandbox_all_defaults(self) -> None:
-        resolve_and_check_repl_entry('ask("Q", agent = AgentCommand("a"), sandbox = Sandbox)')
+        assert_type('ask("Q", agent = AgentCommand("a"), sandbox = Sandbox)', "text")
 
     def test_ask_accepts_bare_sandbox_with_fields(self) -> None:
-        resolve_and_check_repl_entry(
-            'ask("Q", agent = AgentCommand("a"), sandbox = Sandbox(memory = Some("8G")))'
+        assert_type(
+            'ask("Q", agent = AgentCommand("a"), sandbox = Sandbox(memory = Some("8G")))', "text"
         )
 
     def test_ask_rejects_a_qualified_sandbox_member(self) -> None:
@@ -10209,14 +10226,15 @@ class TestAskSandboxArgument:
     def test_ask_request_accepts_sandbox(self) -> None:
         # ask-request never routes through a session, so it accepts sandbox
         # even without an explicit agent.
-        resolve_and_check_repl_entry('ask-request("Q", sandbox = AgentSandbox::Native)')
+        assert_type('ask-request("Q", sandbox = AgentSandbox::Native)', "AgentRequest")
 
     def test_agent_receiver_ask_accepts_sandbox(self) -> None:
-        resolve_and_check_repl_entry('let a = AgentCommand("a")\na.ask("Q", sandbox = Sandbox)')
+        assert_type('let a = AgentCommand("a")\na.ask("Q", sandbox = Sandbox)', "text")
 
     def test_agent_receiver_ask_request_accepts_sandbox(self) -> None:
-        resolve_and_check_repl_entry(
-            'let a = AgentCommand("a")\na.ask-request("Q", sandbox = AgentSandbox::Native)'
+        assert_type(
+            'let a = AgentCommand("a")\na.ask-request("Q", sandbox = AgentSandbox::Native)',
+            "AgentRequest",
         )
 
     def test_bare_ask_without_agent_rejects_an_explicit_sandbox(self) -> None:
@@ -10243,14 +10261,15 @@ class TestAskEnvArgument:
     _IMPORT = "import std/env::Environ\n"
 
     def test_ask_accepts_ambient_environ(self) -> None:
-        resolve_and_check_repl_entry(
-            self._IMPORT + 'ask("Q", agent = AgentCommand("a"), env = std/env::environ)'
+        assert_type(
+            self._IMPORT + 'ask("Q", agent = AgentCommand("a"), env = std/env::environ)', "text"
         )
 
     def test_ask_accepts_extended_environ(self) -> None:
-        resolve_and_check_repl_entry(
+        assert_type(
             self._IMPORT + 'ask("Q", agent = AgentCommand("a"), '
-            'env = std/env::environ.extended({"A": "B"}))'
+            'env = std/env::environ.extended({"A": "B"}))',
+            "text",
         )
 
     def test_ask_rejects_wrong_type_env(self) -> None:
@@ -10267,8 +10286,8 @@ class TestAskEnvArgument:
         )
 
     def test_agent_receiver_ask_accepts_env(self) -> None:
-        resolve_and_check_repl_entry(
-            self._IMPORT + 'let a = AgentCommand("a")\na.ask("Q", env = std/env::environ)'
+        assert_type(
+            self._IMPORT + 'let a = AgentCommand("a")\na.ask("Q", env = std/env::environ)', "text"
         )
 
     def test_agent_receiver_ask_request_rejects_env(self) -> None:
@@ -10288,8 +10307,8 @@ class TestAskEnvArgument:
     def test_bare_ask_with_explicit_agent_accepts_env(self) -> None:
         # An explicit ``agent`` routes directly to the agent, not the default
         # session, so ``env`` is meaningful here.
-        resolve_and_check_repl_entry(
-            self._IMPORT + 'ask("Q", agent = AgentCommand("a"), env = std/env::environ)'
+        assert_type(
+            self._IMPORT + 'ask("Q", agent = AgentCommand("a"), env = std/env::environ)', "text"
         )
 
     def test_session_ask_rejects_an_explicit_env(self) -> None:
@@ -10324,19 +10343,19 @@ class TestExecUnknownArgs:
 
     def test_exec_valid_named_arg_combinations_still_accepted(self) -> None:
         # format, strict_json, parse_error_retries are valid for exec.
-        r = resolve_and_check_repl_entry(
+        assert_type(
             'let n: int = exec("ls", format = "json", strict-json = true,'
-            " parse-error-retries = 0)\nn"
+            " parse-error-retries = 0)\nn",
+            "int",
         )
-        assert r.resolved.program is not None
 
 
 class TestExecSandbox:
     def test_exec_accepts_an_absent_sandbox(self) -> None:
-        resolve_and_check_repl_entry('exec("ls", sandbox = None)')
+        assert_type('exec("ls", sandbox = None)', "text")
 
     def test_exec_accepts_a_sandbox_option(self) -> None:
-        resolve_and_check_repl_entry('exec("ls", sandbox = Some(Sandbox()))')
+        assert_type('exec("ls", sandbox = Some(Sandbox()))', "text")
 
     def test_exec_rejects_a_bare_sandbox_record(self) -> None:
         # ``exec``'s ``sandbox`` is ``Option[Sandbox]``, never a bare
@@ -10612,7 +10631,7 @@ class TestFunctionSignatureTypeParams:
 
 class TestResolveTypeExprTypeVars:
     def test_self_qualified_unknown_applied_type_rejected(self) -> None:
-        reject_type("let x: ::Missing[int] = null\nx")
+        reject_at("let x: ::Missing[int] = null\nx", "::Missing", UnknownMemberError)
 
     def test_name_in_type_vars_resolves_to_typevar(self) -> None:
 
@@ -10652,11 +10671,11 @@ class TestResolveTypeExprTypeVars:
 
     @pytest.mark.parametrize("target", ["array[T]", "Slot[T]"])
     def test_alias_applied_before_its_declaration_checks_its_arity(self, target: str) -> None:
-        error = reject_type(
+        reject_at(
             "enum Slot[T]\n  | Filled(value: T)\n  | Empty\n"
-            f"type A = W[int, int]\ntype W[T] = {target}"
+            f"type A = W[int, int]\ntype W[T] = {target}",
+            "type A = W[int, int]",
         )
-        assert isinstance(error, AglTypeError)
 
     def test_bare_generic_name_rejected(self) -> None:
         with pytest.raises(UnappliedGenericTypeError) as exc_info:
@@ -10813,9 +10832,10 @@ class TestGenericFunctionInferenceRegions:
         self._assert_finalized(checked)
 
     def test_generic_arguments_reject_coercions_and_json_as_equality_evidence(self) -> None:
-        reject_type("def same[T](left: T, right: T) -> T = left\nsame(1, 2.0)")
-        reject_type(
-            "def same[T](left: T, right: T) -> T = left\nlet value: json = 2\nsame(1, value)"
+        reject_at("def same[T](left: T, right: T) -> T = left\nsame(1, 2.0)", "2.0")
+        reject_at(
+            "def same[T](left: T, right: T) -> T = left\nlet value: json = 2\nsame(1, value)",
+            "value",
         )
 
     def test_context_completes_empty_collection_arguments_after_their_shape_is_known(self) -> None:
@@ -10838,7 +10858,10 @@ class TestGenericFunctionInferenceRegions:
             'def id[T](x: T) -> T = x\nlet n: int = id(raise Abort(message = "stop"))\nn'
         )
         self._assert_finalized(checked)
-        reject_type('def id[T](x: T) -> T = x\nid(raise Abort(message = "stop"))')
+        reject_at(
+            'def id[T](x: T) -> T = x\nid(raise Abort(message = "stop"))',
+            'id(raise Abort(message = "stop"))',
+        )
 
     def test_bottom_does_not_prevent_sibling_evidence_from_solving_a_generic_call(self) -> None:
         checked = resolve_and_check_repl_entry(
@@ -10852,7 +10875,7 @@ class TestGenericFunctionInferenceRegions:
         self._assert_finalized(checked)
 
     def test_unannotated_generic_value_cannot_escape_binding_region(self) -> None:
-        reject_type("def id[T](x: T) -> T = x\nlet f = id\nf(0)")
+        reject_at("def id[T](x: T) -> T = x\nlet f = id\nf(0)", "id")
 
     def test_conflicting_arguments_include_prior_constraint_location(self) -> None:
         reject_at('def same[T](left: T, right: T) -> T = left\nsame(1, "x")', '"x"', notes=("1",))
@@ -10870,13 +10893,14 @@ class TestGenericFunctionInferenceRegions:
         )
 
     def test_generic_constructor_function_conflict_is_rejected(self) -> None:
-        reject_type(
+        reject_at(
             "record Pair[T]\n"
             "  left: T -> T\n"
             "  right: T -> T\n"
             "def int-id(value: int) -> int = value\n"
             "def text-id(value: text) -> text = value\n"
-            "Pair(left = int-id, right = text-id)"
+            "Pair(left = int-id, right = text-id)",
+            "text-id",
         )
 
 
@@ -10889,17 +10913,17 @@ class TestGenerics:
     # ------------------------------------------------------------------
 
     def test_generic_id_def_accepted(self) -> None:
-        resolve_and_check_repl_entry("def id[T](x: T) -> T = x\nid(1)")
+        assert_type("def id[T](x: T) -> T = x\nid(1)", "int")
 
     def test_generic_const_def_accepted(self) -> None:
-        resolve_and_check_repl_entry("def const[A, B](a: A, b: B) -> A = a\nconst(1, true)")
+        assert_type("def const[A, B](a: A, b: B) -> A = a\nconst(1, true)", "int")
 
     def test_generic_first_container_index_allowed(self) -> None:
         # array[T] indexing yields T — indexing on a container of T is fine
-        resolve_and_check_repl_entry("def first[T](xs: array[T]) -> T = xs[0]\nfirst([1, 2, 3])")
+        assert_type("def first[T](xs: array[T]) -> T = xs[0]\nfirst([1, 2, 3])", "int")
 
     def test_generic_wrap_def_accepted(self) -> None:
-        resolve_and_check_repl_entry("def wrap[T](x: T) -> array[T] = [x]\nwrap(1)")
+        assert_type("def wrap[T](x: T) -> array[T] = [x]\nwrap(1)", "array[int]")
 
     # ------------------------------------------------------------------
     # Type argument inference
@@ -11043,45 +11067,42 @@ class TestGenerics:
     # Strict parametricity — reject operations on bare TypeVarType
     # ------------------------------------------------------------------
 
-    def test_d2_equality_on_T_rejected(self) -> None:
-        reject_type("def eq[T](a: T, b: T) -> bool = a == b")
-
-    def test_d2_ordering_on_T_rejected(self) -> None:
+    def test_ordering_on_T_rejected(self) -> None:
         reject_at("def lt[T](a: T, b: T) -> bool = a < b", "a < b")
 
-    def test_d2_add_on_T_rejected(self) -> None:
+    def test_add_on_T_rejected(self) -> None:
         reject_at("def add[T](a: T, b: T) -> T = a + b", "a + b")
 
-    def test_d2_sub_on_T_rejected(self) -> None:
+    def test_sub_on_T_rejected(self) -> None:
         reject_at("def sub[T](a: T, b: T) -> T = a - b", "a - b")
 
-    def test_d2_mul_on_T_rejected(self) -> None:
+    def test_mul_on_T_rejected(self) -> None:
         reject_at("def mul[T](a: T, b: T) -> T = a * b", "a * b")
 
-    def test_d2_div_on_T_rejected(self) -> None:
+    def test_div_on_T_rejected(self) -> None:
         reject_at("def div[T](a: T, b: T) -> T = a / b", "a / b")
 
-    def test_d2_unary_neg_on_T_rejected(self) -> None:
+    def test_unary_neg_on_T_rejected(self) -> None:
         reject_at("def neg[T](x: T) -> T = -x", "-x")
 
-    def test_d2_print_on_T_accepted(self) -> None:
+    def test_print_on_T_accepted(self) -> None:
         resolve_and_check_repl_entry("def show[T](x: T) -> unit = print(x)")
 
-    def test_d2_interpolation_on_T_accepted(self) -> None:
+    def test_interpolation_on_T_accepted(self) -> None:
         resolve_and_check_repl_entry('def show[T](x: T) -> text = "%{x}"')
 
-    def test_d2_field_access_on_T_rejected(self) -> None:
+    def test_field_access_on_T_rejected(self) -> None:
         reject_at("def get[T](x: T) -> int = x.field", "x.field")
 
-    def test_d2_index_on_T_rejected(self) -> None:
+    def test_index_on_T_rejected(self) -> None:
         reject_at("def get[T](x: T) -> int = x[0]", "x[0]")
 
-    def test_d2_is_test_on_T_rejected(self) -> None:
+    def test_is_test_on_T_rejected(self) -> None:
         reject_at("enum E\n  | A\ndef check[T](x: T) -> bool = x is E::A", "x is E::A")
 
-    def test_d2_in_op_bare_T_rejected(self) -> None:
+    def test_in_op_bare_T_rejected(self) -> None:
         # T `in` array[T] — element type T is unbounded, so 'in' needs Eq/Hashable.
-        reject_type("def contains[T](x: T, xs: array[T]) -> bool = x in xs")
+        reject_at("def contains[T](x: T, xs: array[T]) -> bool = x in xs", "x in xs")
 
     def test_in_over_array_of_eq_bounded_type_variable_accepted(self) -> None:
         resolve_and_check_repl_entry("def contains[T]{Eq[T]}(x: T, xs: array[T]) -> bool = x in xs")
@@ -11091,15 +11112,11 @@ class TestGenerics:
             "def contains[T]{Hashable[T]}(x: T, xs: array[T]) -> bool = x in xs"
         )
 
-    def test_d2_container_of_T_index_allowed(self) -> None:
-        # xs: array[T]; xs[0] yields T — container index is fine
-        resolve_and_check_repl_entry("def first[T](xs: array[T]) -> T = xs[0]\nfirst([1])")
-
     # ------------------------------------------------------------------
     # Generic def used as a value
     # ------------------------------------------------------------------
 
-    def test_d5_generic_def_as_value_with_expected(self) -> None:
+    def test_generic_def_as_value_with_expected(self) -> None:
         r = resolve_and_check_repl_entry("def id[T](x: T) -> T = x\nlet f: (int) -> int = id\nf(1)")
         decl = r.resolved.program.body.items[1]
         assert isinstance(decl, LetDecl)
@@ -11108,37 +11125,33 @@ class TestGenerics:
         )
         assert r.node_types[r.resolved.program.body.items[2].node_id] == IntType()
 
-    def test_d5_generic_def_as_value_no_expected_errors(self) -> None:
+    def test_generic_def_as_value_no_expected_errors(self) -> None:
         reject_at("def id[T](x: T) -> T = x\nlet f = id\nf", "id")
-
-    def test_d5_generic_def_still_callable(self) -> None:
-        resolve_and_check_repl_entry("def id[T](x: T) -> T = x\nid(42)")
 
     # ------------------------------------------------------------------
     # A generic agent/exec target needs a Decodable bound
     # ------------------------------------------------------------------
 
-    def test_d3_ask_with_type_var_target_rejected(self) -> None:
+    def test_ask_with_type_var_target_rejected(self) -> None:
         reject_at("def fetch[T](p: text) -> T = ask::[T](p)", "ask::[T](p)")
 
-    def test_d3_ask_explicit_concrete_target_accepted(self) -> None:
-        r = resolve_and_check_repl_entry('let n: int = ask::[int]("Q")\nn')
-        assert r.resolved.program is not None
+    def test_ask_explicit_concrete_target_accepted(self) -> None:
+        assert_type('let n: int = ask::[int]("Q")\nn', "int")
 
-    def test_d3_ask_explicit_too_many_args_error(self) -> None:
+    def test_ask_explicit_too_many_args_error(self) -> None:
         reject_at('ask::[int, text]("Q")', 'ask::[int, text]("Q")')
 
-    def test_d3_ask_value_explicit_too_many_args_error(self) -> None:
+    def test_ask_value_explicit_too_many_args_error(self) -> None:
         reject_at("let query = ask::[int, text]\nquery", "ask::[int, text]")
 
-    def test_d3_ask_value_defaults_after_unconstrained_generic_context(self) -> None:
+    def test_ask_value_defaults_after_unconstrained_generic_context(self) -> None:
         checked = resolve_and_check_repl_entry(
             "def identity[T](value: T) -> T = value\nlet query = identity(ask)\nquery"
         )
         result = checked.resolved.program.body.items[-1]
         assert checked.node_types[result.node_id] == FunctionType((TextType(),), TextType())
 
-    def test_d3_exec_value_defaults_after_unconstrained_generic_context(self) -> None:
+    def test_exec_value_defaults_after_unconstrained_generic_context(self) -> None:
         checked = resolve_and_check_repl_entry(
             "def identity[T](value: T) -> T = value\nlet run = identity(exec)\nrun"
         )
@@ -11146,14 +11159,14 @@ class TestGenerics:
         assert checked.node_types[result.node_id] == FunctionType((TextType(),), TextType())
 
     @pytest.mark.parametrize("body", ("ask", "exec"))
-    def test_d3_builtin_defaults_contribute_function_return_evidence(self, body: str) -> None:
+    def test_builtin_defaults_contribute_function_return_evidence(self, body: str) -> None:
         checked = resolve_and_check_repl_entry(f"def operation() = {body}\noperation")
         result = checked.resolved.program.body.items[-1]
         assert checked.node_types[result.node_id] == FunctionType(
             (), FunctionType((TextType(),), TextType())
         )
 
-    def test_d3_bound_builtin_default_contributes_function_return_evidence(self) -> None:
+    def test_bound_builtin_default_contributes_function_return_evidence(self) -> None:
         checked = resolve_and_check_repl_entry("def operation(agent: Agent) = agent.ask\noperation")
         result = checked.resolved.program.body.items[-1]
         agent = checked.type_env.type_table.builtin_declaration("Agent")
@@ -11162,7 +11175,7 @@ class TestGenerics:
             (agent.handle(),), FunctionType((TextType(),), TextType())
         )
 
-    def test_d3_computed_builtin_callee_uses_call_result_context(self) -> None:
+    def test_computed_builtin_callee_uses_call_result_context(self) -> None:
         checked = resolve_and_check_repl_entry(
             'let answer: int = (if true => ask else => ask)("Question")\nanswer'
         )
@@ -11170,7 +11183,7 @@ class TestGenerics:
         assert checked.node_types[result.node_id] == IntType()
 
     @pytest.mark.parametrize("builtin", ("ask", "exec"))
-    def test_d3_builtin_value_uses_later_array_element_context(self, builtin: str) -> None:
+    def test_builtin_value_uses_later_array_element_context(self, builtin: str) -> None:
         checked = resolve_and_check_repl_entry(
             f"let values = [{builtin}, fn(prompt: text) -> int => 0]\nvalues"
         )
@@ -11179,53 +11192,52 @@ class TestGenerics:
             FunctionType((TextType(),), IntType())
         )
 
-    def test_d3_ask_and_exec_values_share_one_default_type(self) -> None:
+    def test_ask_and_exec_values_share_one_default_type(self) -> None:
         checked = resolve_and_check_repl_entry("let values = [ask, exec]\nvalues")
         result = checked.resolved.program.body.items[-1]
         assert checked.node_types[result.node_id] == ArrayType(
             FunctionType((TextType(),), TextType())
         )
 
-    def test_d3_ask_value_uses_later_generic_context(self) -> None:
+    def test_ask_value_uses_later_generic_context(self) -> None:
         checked = resolve_and_check_repl_entry(
             "def identity[T](value: T) -> T = value\nlet query: text -> int = identity(ask)\nquery"
         )
         result = checked.resolved.program.body.items[-1]
         assert checked.node_types[result.node_id] == FunctionType((TextType(),), IntType())
 
-    def test_d3_exec_value_uses_later_generic_context(self) -> None:
+    def test_exec_value_uses_later_generic_context(self) -> None:
         checked = resolve_and_check_repl_entry(
             "def identity[T](value: T) -> T = value\nlet run: text -> int = identity(exec)\nrun"
         )
         result = checked.resolved.program.body.items[-1]
         assert checked.node_types[result.node_id] == FunctionType((TextType(),), IntType())
 
-    def test_d3_exec_with_type_var_rejected(self) -> None:
+    def test_exec_with_type_var_rejected(self) -> None:
         reject_at("def run[T](cmd: text) -> T = exec::[T](cmd)", "exec::[T](cmd)")
 
-    def test_d3_exec_explicit_concrete_target_accepted(self) -> None:
-        r = resolve_and_check_repl_entry('let x: text = exec::[text]("ls")\nx')
-        assert r.resolved.program is not None
+    def test_exec_explicit_concrete_target_accepted(self) -> None:
+        assert_type('let x: text = exec::[text]("ls")\nx', "text")
 
-    def test_d3_exec_too_many_type_args_error(self) -> None:
+    def test_exec_too_many_type_args_error(self) -> None:
         reject_at('exec::[text, int]("ls")', 'exec::[text, int]("ls")')
 
-    def test_d3_ask_with_array_of_T_rejected(self) -> None:
+    def test_ask_with_array_of_T_rejected(self) -> None:
         # array[T] as target also contains a type var
         reject_at("def fetch[T](p: text) -> array[T] = ask::[array[T]](p)", "ask::[array[T]](p)")
 
-    def test_d3_ask_contextual_type_var_target_rejected(self) -> None:
+    def test_ask_contextual_type_var_target_rejected(self) -> None:
         # Regression: a bare type-var target inferred from the generic def's
         # return type (no explicit ::[…]) must give the clean  error, not a
         # codec-selection error.
         reject_at("def fetch[T](p: text) -> T = ask(p)", "ask(p)")
 
-    def test_d3_ask_contextual_composite_type_var_target_rejected(self) -> None:
+    def test_ask_contextual_composite_type_var_target_rejected(self) -> None:
         # Regression: a composite contextual target (array[T]) previously crashed
         # in schema generation; it must now be a clean static error.
         reject_at("def fetch[T](p: text) -> array[T] = ask(p)", "ask(p)")
 
-    def test_d3_exec_contextual_type_var_target_rejected(self) -> None:
+    def test_exec_contextual_type_var_target_rejected(self) -> None:
         reject_at("def run[T](cmd: text) -> T = exec(cmd)", "exec(cmd)")
 
     def test_bounded_targets_are_accepted_and_record_their_evidence(self) -> None:
@@ -11248,17 +11260,12 @@ class TestGenerics:
             "def pick-exec[T]{Decodable[T]}() -> (text) -> T = exec\n()"
         )
 
-    def test_d3_ask_contextual_concrete_generic_instance_accepted(self) -> None:
+    def test_ask_contextual_concrete_generic_instance_accepted(self) -> None:
         # A concrete generic instance (no free type var) is a valid ask target.
-        r = resolve_and_check_repl_entry(
-            'enum Option[T]\n  | none\n  | some(value: T)\nlet x: Option[int] = ask("Q")\nx'
+        assert_type(
+            'enum Option[T]\n  | none\n  | some(value: T)\nlet x: Option[int] = ask("Q")\nx',
+            "Option[int]",
         )
-        assert r.resolved.program is not None
-
-    def test_d3_non_type_var_cases_unaffected(self) -> None:
-        # Concrete targets (non-generic context) are unaffected
-        resolve_and_check_repl_entry('let n: int = ask("Q")\nn')
-        resolve_and_check_repl_entry('let x: text = exec("ls")\nx')
 
     def test_later_solved_ask_and_exec_targets_materialize_concrete_contracts(self) -> None:
         result = resolve_and_check_repl_entry(
@@ -11373,35 +11380,35 @@ class TestGenerics:
         assert err.span is not None and err.span.start_line == 2 + line
         assert_no_inference_placeholder(err)
 
-    def test_d2_right_eq_T_rejected(self) -> None:
+    def test_right_eq_T_rejected(self) -> None:
         # left is concrete, right is TypeVarType
-        reject_type("def f[T](x: T) -> bool = 1 == x")
+        reject_at("def f[T](x: T) -> bool = 1 == x", "1 == x")
 
-    def test_d2_right_ordering_T_rejected(self) -> None:
+    def test_right_ordering_T_rejected(self) -> None:
         reject_at("def f[T](x: T) -> bool = 1 < x", "1 < x")
 
-    def test_d2_right_add_T_rejected(self) -> None:
+    def test_right_add_T_rejected(self) -> None:
         reject_at("def f[T](x: T) -> T = 1 + x", "1 + x")
 
-    def test_d2_right_sub_T_rejected(self) -> None:
+    def test_right_sub_T_rejected(self) -> None:
         reject_at("def f[T](x: T) -> T = 1 - x", "1 - x")
 
-    def test_d2_right_mul_T_rejected(self) -> None:
+    def test_right_mul_T_rejected(self) -> None:
         reject_at("def f[T](x: T) -> T = 1 * x", "1 * x")
 
-    def test_d2_right_div_T_rejected(self) -> None:
+    def test_right_div_T_rejected(self) -> None:
         reject_at("def f[T](x: T) -> T = 1 / x", "1 / x")
 
-    def test_d2_right_in_T_rejected(self) -> None:
+    def test_right_in_T_rejected(self) -> None:
         # right operand is a bare TypeVarType in an 'in' operation — not text,
         # array, or dict, so this is a structural rejection regardless of bounds.
-        reject_type('def f[T](x: T) -> bool = "a" in x')
+        reject_at('def f[T](x: T) -> bool = "a" in x', '"a" in x')
 
     # ------------------------------------------------------------------
     # cannot infer type arg for generic-as-value from context
     # ------------------------------------------------------------------
 
-    def test_d5_wrong_arity_context_is_a_mismatch(self) -> None:
+    def test_wrong_arity_context_is_a_mismatch(self) -> None:
         # id is (T) -> T but context is () -> int: no T fits, so the shape is reported.
         err = reject_at("def id[T](x: T) -> T = x\nlet f: () -> int = id\nf()", "id")
         assert "Type mismatch" in str(err)
@@ -11427,10 +11434,11 @@ class TestGenerics:
         assert r.node_types[r.resolved.program.body.items[-1].node_id] == IntType()
         # T really came from the function value: a mismatched second argument
         # no longer agrees with it.
-        reject_type(
+        reject_at(
             "def apply[T](f: (T) -> T, x: T) -> T = f(x)\n"
             "def inc(n: int) -> int = n + 1\n"
-            'apply(inc, "one")'
+            'apply(inc, "one")',
+            '"one"',
         )
 
     # ------------------------------------------------------------------
@@ -11447,7 +11455,9 @@ class TestGenerics:
         assert r.node_types[decl.value.node_id] == DictType(key=TextType(), value=TextType())
         # Nothing else can fix T here: without the annotation the call has no
         # evidence for it at all.
-        reject_type("def empty-dict[T]() -> dict[text, T] = {}\nlet d = empty-dict()\nd")
+        reject_at(
+            "def empty-dict[T]() -> dict[text, T] = {}\nlet d = empty-dict()\nd", "empty-dict()"
+        )
 
     def test_concrete_result_type_mismatch_is_rejected(self) -> None:
         # A concrete result cannot satisfy an incompatible expected type.
@@ -11458,8 +11468,7 @@ class TestGenerics:
     # ------------------------------------------------------------------
 
     def test_generic_named_arg_call_accepted(self) -> None:
-        r = resolve_and_check_repl_entry("def f[T](x: T, y: T) -> T = x\nf(x = 1, y = 2)")
-        assert r.resolved.program is not None
+        assert_type("def f[T](x: T, y: T) -> T = x\nf(x = 1, y = 2)", "int")
 
     def test_generic_named_arg_call_error_unknown(self) -> None:
         # T is inferred from positional arg; then named arg 'z' is unknown
@@ -11528,16 +11537,13 @@ class TestGenericTypeDecl:
     """Tests for generic record and enum type declarations."""
 
     def test_generic_record_accepted(self) -> None:
-        r = resolve_and_check_repl_entry(
-            "record Box[T]\n  value: T\nlet b: Box[int] = Box(value = 42)\nb"
-        )
-        assert r.resolved.program is not None
+        assert_type("record Box[T]\n  value: T\nlet b: Box[int] = Box(value = 42)\nb", "Box[int]")
 
     def test_generic_enum_accepted(self) -> None:
-        r = resolve_and_check_repl_entry(
-            "enum Option[T]\n  | none\n  | some(value: T)\nlet x: Option[int] = some(value = 1)\nx"
+        assert_type(
+            "enum Option[T]\n  | none\n  | some(value: T)\nlet x: Option[int] = some(value = 1)\nx",
+            "Option[int]",
         )
-        assert r.resolved.program is not None
 
     def test_generic_record_two_type_params(self) -> None:
         r = resolve_and_check_repl_entry(
@@ -12030,12 +12036,13 @@ class TestGenericPatterns:
         assert isinstance(case_expr, Case)
         binder = _named_field_binder(case_expr.branches[0])
         assert r.type_env.get_binding_type(binder.node_id) == IntType()
-        reject_type(
+        reject_at(
             "enum Option[T]\n"
             "  | none\n"
             "  | some(value: T)\n"
             'let x: Option[text] = some(value = "a")\n'
-            "case x of | some(value = _ as v) => v + 1 | none() => 0"
+            "case x of | some(value = _ as v) => v + 1 | none() => 0",
+            "v + 1",
         )
 
 
@@ -12236,11 +12243,13 @@ class TestGenericEnumQualifiersAndTypeVarScoping:
 
     def test_mismatched_generic_enum_qualifier_rejected(self) -> None:
         # A qualifier naming a different generic enum than the scrutinee.
-        reject_type(
+        reject_at(
             self._OPTION
             + "enum Maybe[T]\n  | nothing\n  | just(value: T)\n"
             + "let o: Option[int] = some(value = 5)\n"
-            + "if o is Maybe::just => print 1\n"
+            + "if o is Maybe::just => print 1\n",
+            "o is Maybe::just",
+            EnumOwnerMismatchError,
         )
 
     def test_type_var_lambda_annotation_in_generic_def_body(self) -> None:
@@ -12350,14 +12359,14 @@ class TestGenericCoverageEdgeCases:
     def test_applied_t_with_unknown_name_in_field(self) -> None:
         """AppliedT where name is not a record/enum triggers a resolve error."""
         # Box[T] is a generic record; Wrapper has a field of type Box[Unknown[int]].
-        err = reject_type(
+        reject_at(
             "record Box[T]\n"
             "  value: T\n"
             "record Wrapper\n"
             "  box: Box[Unknown[int]]\n"
-            "let w = Wrapper(box = Box(value = 1))\nw"
+            "let w = Wrapper(box = Box(value = 1))\nw",
+            "Unknown[int]",
         )
-        assert err is not None
 
 
 # ---------------------------------------------------------------------------
@@ -12462,35 +12471,36 @@ class TestGenericRecursiveTypes:
     def test_generic_record_indirect_via_array_is_accepted(self) -> None:
         # children: array[Tree[T]] is guarded: the empty array is always a
         # value regardless of the element type.
-        r = resolve_and_check_repl_entry(
-            "record Tree[T]\n  value: T\n  children: array[Tree[T]]\nTree(value = 1, children = [])"
+        assert_type(
+            "record Tree[T]\n  value: T\n  children: array[Tree[T]]\n"
+            "Tree(value = 1, children = [])",
+            "Tree[int]",
         )
-        assert r.resolved.program is not None
 
     def test_generic_record_indirect_via_dict_is_accepted(self) -> None:
         # dict[text, Tree[T]] is guarded the same way as array.
-        r = resolve_and_check_repl_entry(
+        assert_type(
             "record Tree[T]\n"
             "  value: T\n"
             "  children: dict[text, Tree[T]]\n"
-            "Tree(value = 1, children = {})"
+            "Tree(value = 1, children = {})",
+            "Tree[int]",
         )
-        assert r.resolved.program is not None
 
     def test_generic_wrapper_around_type_var_is_accepted(self) -> None:
         # Box[T] needs only the caller-provided T value; substituting the
         # wrapper's type variable must not recurse forever in inhabitation.
-        r = resolve_and_check_repl_entry(
-            "record Box[T]\n  value: T\nrecord Wrap[T]\n  box: Box[T]\nWrap(box = Box(value = 1))"
+        assert_type(
+            "record Box[T]\n  value: T\nrecord Wrap[T]\n  box: Box[T]\nWrap(box = Box(value = 1))",
+            "Wrap[int]",
         )
-        assert r.resolved.program is not None
 
     def test_generic_enum_direct_recursion_with_base_case_is_accepted(self) -> None:
         # enum L[T] | nil | cons(tail: L[T]): nil is a base-case variant.
-        r = resolve_and_check_repl_entry(
-            "enum L[T]\n  | nil\n  | cons(head: T, tail: L[T])\nlet xs: L[int] = nil()\nxs"
+        assert_type(
+            "enum L[T]\n  | nil\n  | cons(head: T, tail: L[T])\nlet xs: L[int] = nil()\nxs",
+            "L[int]",
         )
-        assert r.resolved.program is not None
 
     def test_generic_mutual_recursion_is_uninhabitable(self) -> None:
         # record A[T] with field b: B[T] and record B[T] with field a: A[T]:
@@ -12534,10 +12544,7 @@ class TestGenericRecursiveTypes:
     def test_phantom_generic_argument_self_reference_is_accepted(self) -> None:
         # Phantom[T] does not use T in its value shape, so Phantom[A] does not
         # require an A value and the record has a finite value.
-        r = resolve_and_check_repl_entry(
-            "record Phantom[T]\nrecord A\n  child: Phantom[A]\nA(child = Phantom())"
-        )
-        assert r.resolved.program is not None
+        assert_type("record Phantom[T]\nrecord A\n  child: Phantom[A]\nA(child = Phantom())", "A")
 
     @pytest.mark.parametrize(
         "field_type",
@@ -12546,11 +12553,10 @@ class TestGenericRecursiveTypes:
     def test_nested_instantiation_of_one_generic_record_is_accepted(self, field_type: str) -> None:
         # A generic record applied to itself is not recursion: every level
         # bottoms out at a primitive argument.
-        r = resolve_and_check_repl_entry(
+        resolve_and_check_repl_entry(
             "record Box[T]\n  value: T\nrecord Pair[A, B]\n  first: A\n  second: B\n"
             f"record W\n  v: {field_type}\n()"
         )
-        assert r.resolved.program is not None
 
     @pytest.mark.parametrize(
         "declarations",
@@ -12565,8 +12571,7 @@ class TestGenericRecursiveTypes:
     ) -> None:
         # The record's own type is only one argument of the enum reference; the
         # enum reaches a base case at the other argument, or through an array.
-        r = resolve_and_check_repl_entry(f"{declarations}()")
-        assert r.resolved.program is not None
+        resolve_and_check_repl_entry(f"{declarations}()")
 
 
 # ---------------------------------------------------------------------------
@@ -12596,38 +12601,37 @@ class TestExceptionRecursiveTypes:
     def test_exception_self_field_via_array_is_accepted(self) -> None:
         # exception E extends Exception (kids: array[E]): array-guarded
         # recursion through its own field.
-        r = resolve_and_check_repl_entry(
-            'exception E extends Exception\n  kids: array[E]\nE(message = "m", kids = [])'
+        assert_type(
+            'exception E extends Exception\n  kids: array[E]\nE(message = "m", kids = [])', "E"
         )
-        assert r.resolved.program is not None
 
     def test_exception_declared_without_extends_breaks_a_field_cycle(self) -> None:
-        r = resolve_and_check_repl_entry(
+        assert_type(
             "exception Root\nexception Holder extends Root\n  root: Root\n"
-            'Holder(message = "h", root = Root(message = "r"))'
+            'Holder(message = "h", root = Root(message = "r"))',
+            "Holder",
         )
-        assert r.resolved.program is not None
 
     def test_child_of_exception_declared_without_extends_inherits_message(self) -> None:
-        r = resolve_and_check_repl_entry(
+        assert_type(
             "exception Root\n"
             "  detail: text\n"
             "exception Good extends Root\n"
             "  code: int\n"
-            'Good(message = "m", detail = "ok", code = 1)'
+            'Good(message = "m", detail = "ok", code = 1)',
+            "Good",
         )
-        assert r.resolved.program is not None
 
     def test_record_field_of_builtin_exception_type_is_accepted(self) -> None:
         # A field whose type is a built-in exception (not a user ExceptionDef)
         # must not be treated as a self-recursive re-entry: it is a plain,
         # non-recursive nominal type reference.
-        r = resolve_and_check_repl_entry(
+        assert_type(
             "record R\n  e: CastError\n"
             'R(e = CastError(message = "m", '
-            'source-type = "text", target-type = "int", raw = "x"))'
+            'source-type = "text", target-type = "int", raw = "x"))',
+            "R",
         )
-        assert r.resolved.program is not None
 
 
 # ---------------------------------------------------------------------------
@@ -12648,12 +12652,10 @@ class TestInhabitationMatrix:
         reject_at("let unrelated = 1\nrecord R\n  next: R\nR(next = ())", "record R\n  next: R")
 
     def test_array_guarded_record_is_accepted(self) -> None:
-        r = resolve_and_check_repl_entry("record R\n  children: array[R]\nR(children = [])")
-        assert r.resolved.program is not None
+        assert_type("record R\n  children: array[R]\nR(children = [])", "R")
 
     def test_dict_guarded_record_is_accepted(self) -> None:
-        r = resolve_and_check_repl_entry("record R\n  children: dict[text, R]\nR(children = {})")
-        assert r.resolved.program is not None
+        assert_type("record R\n  children: dict[text, R]\nR(children = {})", "R")
 
     def test_bare_mutual_record_pair_is_rejected(self) -> None:
         reject_at("record A\n  b: B\nrecord B\n  a: A\nA(b = B(a = ()))", "record A\n  b: B")
@@ -12662,13 +12664,13 @@ class TestInhabitationMatrix:
         # A's only field is Choice (an enum); Choice's Skip variant is a base
         # case that does not need a B, so A is inhabited via Skip even though
         # its other variant carries a genuine B round-trip.
-        r = resolve_and_check_repl_entry(
+        assert_type(
             "record A\n  choice: Choice\n"
             "enum Choice\n  | Skip\n  | Take(b: B)\n"
             "record B\n  a: A\n"
-            "A(choice = Choice::Skip())"
+            "A(choice = Choice::Skip())",
+            "A",
         )
-        assert r.resolved.program is not None
 
     def test_enum_whose_only_variant_carries_itself_is_rejected(self) -> None:
         # A single variant that requires another instance of the same enum,
@@ -12678,14 +12680,14 @@ class TestInhabitationMatrix:
     def test_generic_recursive_enum_with_base_case_is_accepted(self) -> None:
         # enum Expr[T] | Lit(value: T) | Add(lhs: Expr[T], rhs: Expr[T]):
         # Lit is the base case (its only field is the type parameter itself).
-        r = resolve_and_check_repl_entry(
+        assert_type(
             "enum Expr[T]\n"
             "  | Lit(value: T)\n"
             "  | Add(lhs: Expr[T], rhs: Expr[T])\n"
             "let e: Expr[int] = Lit(value = 1)\n"
-            "e"
+            "e",
+            "Expr[int]",
         )
-        assert r.resolved.program is not None
 
 
 # ---------------------------------------------------------------------------
@@ -13248,25 +13250,24 @@ class TestNoFiniteSchemaUseSites:
         # A FALLIBLE cast to a plain scalar target (no record/enum anywhere
         # in it) never has a schema to derive, so it stays legal —
         # no_finite_schema_message must be a safe no-op here.
-        r = resolve_and_check_repl_entry('let raw: text = "42"\nraw as int')
-        assert r.resolved.program is not None
+        assert_type('let raw: text = "42"\nraw as int', "int")
 
     def test_cast_growing_type_as_render_source_is_legal(self) -> None:
         # TOTAL_RENDER never derives a schema — only a FALLIBLE cast to a
         # record/enum TARGET does — so a growing type stays legal as a cast
         # SOURCE.
-        r = resolve_and_check_repl_entry(
+        assert_type(
             _GROWING_TYPE_SRC
-            + "let p: Perfect[int] = Single(value = 1)\nlet t: text = p as text\nt"
+            + "let p: Perfect[int] = Single(value = 1)\nlet t: text = p as text\nt",
+            "text",
         )
-        assert r.resolved.program is not None
 
     def test_cast_growing_type_as_json_source_is_legal(self) -> None:
-        r = resolve_and_check_repl_entry(
+        assert_type(
             _GROWING_TYPE_SRC
-            + "let p: Perfect[int] = Single(value = 1)\nlet j: json = p as json\nj"
+            + "let p: Perfect[int] = Single(value = 1)\nlet j: json = p as json\nj",
+            "json",
         )
-        assert r.resolved.program is not None
 
     def test_ask_finite_recursive_type_accepted(self) -> None:
         # `check` alone must accept a finite recursive output type — lowering
@@ -13277,16 +13278,13 @@ class TestNoFiniteSchemaUseSites:
         assert strip_decl_ids(decodable_targets(r)[call.node_id]) == EnumType(name="Tree")
 
     def test_exec_finite_recursive_type_accepted(self) -> None:
-        r = resolve_and_check_repl_entry(_TREE_SRC + 'exec::[Tree]("cmd")')
-        assert r.resolved.program is not None
+        assert_type(_TREE_SRC + 'exec::[Tree]("cmd")', "Tree")
 
     def test_cast_finite_recursive_type_accepted(self) -> None:
-        r = resolve_and_check_repl_entry(_TREE_SRC + 'let raw: text = "{}"\nraw as Tree')
-        assert r.resolved.program is not None
+        assert_type(_TREE_SRC + 'let raw: text = "{}"\nraw as Tree', "Tree")
 
     def test_program_parameter_finite_recursive_type_accepted(self) -> None:
-        r = resolve_and_check_repl_entry(_TREE_SRC + "program def main(t: Tree) -> unit = ()")
-        assert r.resolved.program is not None
+        resolve_and_check_repl_entry(_TREE_SRC + "program def main(t: Tree) -> unit = ()")
 
     @pytest.mark.parametrize(
         "use_site",
@@ -13384,19 +13382,18 @@ class TestSelfRefTypeInSingleModule:
 
     def test_self_ref_own_record_type_accepted(self) -> None:
         """'::MyRecord' in a single-module program resolves to the local record type."""
-        r = resolve_and_check_repl_entry(
-            "record MyRecord\n  x: int\ndef f() -> ::MyRecord = MyRecord(x = 1)\nf()"
+        assert_type(
+            "record MyRecord\n  x: int\ndef f() -> ::MyRecord = MyRecord(x = 1)\nf()", "MyRecord"
         )
         # accept_type returns CheckedModule; just checking it doesn't raise
-        assert r is not None
 
     def test_self_ref_unknown_type_rejected(self) -> None:
         """'::NoSuch' when NoSuch is not declared → type error."""
-        reject_type("def f() -> ::NoSuch = 1\nf()")
+        reject_at("def f() -> ::NoSuch = 1\nf()", "::NoSuch", UnknownMemberError)
 
     def test_module_qualifier_in_single_module_rejected(self) -> None:
         """'mylib::Point' with no 'mylib' import present → type error."""
-        reject_type("def f() -> mylib::Point = 1\nf()")
+        reject_at("def f() -> mylib::Point = 1\nf()", "mylib::Point", UnknownQualifierError)
 
 
 # ---------------------------------------------------------------------------
@@ -13534,7 +13531,7 @@ class TestFieldAssignmentSyntaxChecks:
         }
         # It really is ``x`` that the positional slot fills: an int there no
         # longer agrees with the field's type.
-        reject_type("record R\n  x: text\n  y: int\nlet v = 1\nlet r = R(v, y = 1)\nr")
+        reject_at("record R\n  x: text\n  y: int\nlet v = 1\nlet r = R(v, y = 1)\nr", "v")
 
     def test_positional_enum_arg_binds_standard_field(self) -> None:
         r = resolve_and_check_repl_entry('enum E\n  | A(x: text)\nlet v = "s"\nlet e = A(v)\ne')
@@ -13544,7 +13541,7 @@ class TestFieldAssignmentSyntaxChecks:
         assert isinstance(constructed, RecordType)
         assert constructed.name == "A"
         assert _constructed_record_fields(r, decl.value.node_id) == {"x": TextType()}
-        reject_type("enum E\n  | A(x: text)\nlet v = 7\nlet e = A(v)\ne")
+        reject_at("enum E\n  | A(x: text)\nlet v = 7\nlet e = A(v)\ne", "v")
 
     def test_positional_and_explicit_same_field_is_duplicate(self) -> None:
         """A field supplied positionally and explicitly is a duplicate."""
@@ -13783,13 +13780,13 @@ class TestGenericDictKeyParamDeferral:
 
     def test_own_type_param_key_instantiated_at_text_is_json_convertible(self) -> None:
         source = 'record Box[K]\n  d: dict[K, int]\nlet b: Box[text] = Box(d = {"a": 1})\nb as json'
-        resolve_and_check_repl_entry(source)
+        assert_type(source, "json")
 
     def test_own_type_param_key_instantiated_at_a_non_hashable_type_rejected_as_json(self) -> None:
-        err = reject_type(
-            "record Box[K]\n  d: dict[K, int]\nlet b: Box[array[int]] = Box(d = {})\nb as json"
+        reject_at(
+            "record Box[K]\n  d: dict[K, int]\nlet b: Box[array[int]] = Box(d = {})\nb as json",
+            "b as json",
         )
-        assert isinstance(err, AglTypeError)
 
     def test_own_type_param_key_instantiated_at_text_castable_from_json(self) -> None:
         source = (
@@ -13799,7 +13796,7 @@ class TestGenericDictKeyParamDeferral:
             "let b = j as Box[text]\n"
             "b"
         )
-        resolve_and_check_repl_entry(source)
+        assert_type(source, "Box[text]")
 
     def test_own_type_param_key_instantiated_at_int_accepted_from_json_cast(self) -> None:
         source = (
@@ -13809,17 +13806,17 @@ class TestGenericDictKeyParamDeferral:
             "let b = j as Box[int]\n"
             "b"
         )
-        resolve_and_check_repl_entry(source)
+        assert_type(source, "Box[int]")
 
     def test_own_type_param_key_instantiated_at_array_rejected_from_json_cast(self) -> None:
-        err = reject_type(
+        reject_at(
             "record Box[K]\n"
             "  d: dict[K, int]\n"
             'let j: json = {"d": {"a": 1}}\n'
             "let b = j as Box[array[int]]\n"
-            "b"
+            "b",
+            "j as Box[array[int]]",
         )
-        assert isinstance(err, AglTypeError)
 
     def test_own_type_param_key_transitive_through_nominal_argument(self) -> None:
         """A key parameter propagates through a nominal field's own type argument:
@@ -13833,7 +13830,7 @@ class TestGenericDictKeyParamDeferral:
             'let o: Outer[text] = Outer(b = Box(d = {"a": 1}))\n'
             "o as json"
         )
-        resolve_and_check_repl_entry(source)
+        assert_type(source, "json")
 
     def test_own_type_param_key_transitive_through_nominal_argument_at_int(self) -> None:
         source = (
@@ -13844,7 +13841,7 @@ class TestGenericDictKeyParamDeferral:
             "let o: Outer[int] = Outer(b = Box(d = {1: 1}))\n"
             "o as json"
         )
-        resolve_and_check_repl_entry(source)
+        assert_type(source, "json")
 
     def test_own_type_param_key_transitive_through_nominal_argument_rejected(self) -> None:
         source = (
@@ -13855,8 +13852,7 @@ class TestGenericDictKeyParamDeferral:
             "let o: Outer[array[int]] = Outer(b = Box(d = {}))\n"
             "o as json"
         )
-        err = reject_type(source)
-        assert isinstance(err, AglTypeError)
+        reject_at(source, "o as json")
 
 
 class TestBuiltinCallInGenericSlot:
