@@ -2132,3 +2132,23 @@ def test_an_import_item_naming_nothing_in_a_cycle_is_an_error_where_written(
     assert (phase, error) == ("scope", UnknownMemberError)
     assert span is not None and span.source.label.endswith("al.agl")
     assert span_text(cycling, span) == imports
+
+
+def test_an_alias_of_what_its_import_cycle_exports_has_the_members_of_its_target(
+    tmp_path: Path,
+) -> None:
+    """``b`` exports ``T::R`` only once ``a``'s ``T`` is read, so ``V`` first names nothing."""
+    phase, _error, _span, identity = inline_verdict(
+        tmp_path,
+        {
+            "entry": "import a\na::V::Red",
+            "a": "import b\nimport c\ntype T = c::K\ntype V = b::T::R\n",
+            "b": "import a\nexport a::{T::R}\nexport a::{V::h}\n",
+            "c": (
+                "record K\n  n: int\n\nscope K\n  enum R = Red | Blue\nend K\n\n"
+                "def K::R::h() -> int = 1\n"
+            ),
+        },
+    )
+
+    assert (phase, identity) == ("accepted", "record c::K::R::Red")

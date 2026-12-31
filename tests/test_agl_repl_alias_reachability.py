@@ -114,3 +114,32 @@ def test_an_enum_injects_the_record_behind_an_earlier_entrys_alias() -> None:
         assert result.ok, result.diagnostics
 
     assert session.eval_entry("f(R(n = 3))").value == IntValue(3)
+
+
+@pytest.mark.parametrize(
+    ("uses", "reachable"),
+    [("use u::C::*\nuse t::*", False), ("use t::*\nuse u::C::*", True)],
+    ids=["before-the-ambiguity", "after-the-ambiguity"],
+)
+def test_a_use_reads_an_earlier_alias_by_the_uses_written_before_it(
+    uses: str, reachable: bool
+) -> None:
+    """``use t::*`` makes the alias's target ambiguous, so it keeps the members it had."""
+    session = ReplSession(default_stdlib=False)
+    for entry in (
+        "scope s\n  enum E = A | B\nend s",
+        "scope t\n  enum E = M | N\nend t",
+        "use s::*",
+        "scope u\n  type C = E\nend u",
+        "use s::* hiding E::A",
+        uses,
+    ):
+        result = session.eval_entry(entry)
+        assert result.ok, result.diagnostics
+
+    assert session.eval_entry("B").ok
+    if reachable:
+        assert session.eval_entry("A").ok
+    else:
+        with pytest.raises(HiddenMemberError):
+            session.type_of("A")
