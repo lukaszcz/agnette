@@ -292,6 +292,14 @@ class TestExternDictKeyability:
         source = "record Box[T]\n  x: T\nextern def f(b: Box[dict[array[int], text]]) -> int\n0"
         assert _span_text(source, reject_extern(source)) == "b: Box[dict[array[int], text]]"
 
+    @pytest.mark.parametrize(
+        "field", ["(dict[K, int]) -> unit", "() -> dict[K, int]", "array[dict[K, int]]"]
+    )
+    def test_bad_argument_for_a_key_nested_in_a_generic_field_rejected(self, field: str) -> None:
+        record = f"record Table[K]\n  x: {field}\n"
+        check_extern(record + "extern def f(t: Table[text]) -> int\n0")
+        reject_extern(record + "extern def f(t: Table[array[int]]) -> int\n0")
+
     def test_non_hashable_keyed_dict_return_rejected(self) -> None:
         source = "extern def f(x: int) -> dict[array[int], int]\n0"
         err = reject_extern(source)
