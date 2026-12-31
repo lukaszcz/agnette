@@ -31,7 +31,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from types import MappingProxyType
 from typing import TYPE_CHECKING, assert_never, cast
 
@@ -99,6 +99,10 @@ class StrictJsonParseError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+class JsonNumberRangeError(StrictJsonParseError):
+    """The JSON text holds a number no decimal can hold."""
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +187,8 @@ def parse_json_strict(text: str) -> object:
 
     :returns: The parsed Python object (``dict``, ``list``, ``str``, ``int``,
               :class:`decimal.Decimal`, ``bool``, or ``None``).
-    :raises StrictJsonParseError: On any malformed or non-conforming input.
+    :raises StrictJsonParseError: On any malformed or non-conforming input;
+        :exc:`JsonNumberRangeError` for a number no decimal can hold.
     """
     stripped = text.strip()
     if not stripped:
@@ -195,6 +200,9 @@ def parse_json_strict(text: str) -> object:
         # such as "42 extra" is already rejected with JSONDecodeError.
         obj = loads_exact_json(stripped)
     except ValueError as exc:
+        # ``parse_json_decimal`` chains the decimal failure of an exponent it cannot hold.
+        if isinstance(exc.__cause__, DecimalException):
+            raise JsonNumberRangeError("number is outside the decimal range") from exc
         raise StrictJsonParseError(f"JSON parse error: {exc}") from exc
 
     return obj

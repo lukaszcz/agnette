@@ -2,7 +2,11 @@
   "diagnostic": {
     "line": 5,
     "message_contains": [
-      "'Boom' has no JSON representation"
+      "'Boom'",
+      "decoded"
+    ],
+    "message_excludes": [
+      "JSON representation"
     ]
   }
 }

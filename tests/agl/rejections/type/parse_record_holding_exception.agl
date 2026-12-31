@@ -1,0 +1,11 @@
+# An exception encodes to JSON but does not decode.
+exception Boom extends Exception
+
+record Report
+  cause: Boom
+
+def encode(report: Report) -> json = report as json
+
+def decode(source: text) -> dict[text, Report] = parse(source)
+
+program def main() -> unit = print(decode("{}"))

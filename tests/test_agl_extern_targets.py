@@ -483,8 +483,8 @@ class TestResolutionErrors:
         [
             ("(int) -> int", "has no JSON representation"),
             ("array[(int) -> int]", "has no JSON representation"),
-            ("Oops", "has no JSON representation"),
-            ("dict[text, Oops]", "has no JSON representation"),
+            ("Oops", "decoded"),
+            ("dict[text, Oops]", "decoded"),
         ],
     )
     def test_target_outside_the_json_contract_rejected(self, target: str, needle: str) -> None:

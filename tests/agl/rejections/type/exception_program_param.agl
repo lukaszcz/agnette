@@ -1,0 +1,4 @@
+# An exception encodes to JSON but does not decode, so it is no parameter type.
+exception Boom extends Exception
+
+program def main(cause: Boom) -> unit = print(cause as json)

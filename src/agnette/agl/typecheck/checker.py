@@ -2601,8 +2601,7 @@ class _Checker:
         if not decodable:
             raise AglTypeError(
                 f"Parameter type '{typ!r}' cannot be decoded from JSON (it is not Decodable) "
-                "and has no Parse instance; use text, a JSON-serializable data type, "
-                "or declare an instance.",
+                "and has no Parse instance; use text, a Decodable type, or declare an instance.",
                 span=span,
             )
         return None

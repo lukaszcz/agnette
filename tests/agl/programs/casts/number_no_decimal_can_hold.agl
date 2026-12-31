@@ -1,0 +1,18 @@
+# A JSON number no decimal can hold is refused as out of range, not as a syntax error, wherever
+# it stands in the text; other text that is not JSON keeps its own reason.
+def report[T]{Parse[T]}(label: text, source: text) -> unit =
+  case try-parse::[T](source) of
+    | Ok(value) => print("%{label}: %{value}")
+    | Err(error) => print("%{label}: range %{error.message.contains("range")}")
+
+program def main() -> unit =
+  report::[json]("json", "1e99999999999999999999")
+  report::[json]("negative", "-1e99999999999999999999")
+  report::[json]("tiny", "1e-99999999999999999999")
+  report::[json]("nested", "{\"a\": [1e99999999999999999999]}")
+  report::[int]("int", "1e99999999999999999999")
+  report::[decimal]("decimal", "1e99999999999999999999")
+  report::[decimal]("decimal past the range", "1e1000000")
+  report::[json]("largest", "1e1000000")
+  report::[text]("text", "1e99999999999999999999")
+  report::[json]("trailing word", "1 x")

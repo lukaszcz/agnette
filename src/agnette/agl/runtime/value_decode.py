@@ -46,6 +46,7 @@ from agnette.agl.ir.contracts import (
 )
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.runtime.convert import (
+    JsonNumberRangeError,
     StrictJsonParseError,
     decode_value,
     find_enum_variant,
@@ -608,9 +609,9 @@ def host_text_to_json(
     is not a wire value of the slot (``{}`` for an entries-form dict) still
     gets its value-syntax reading, at every depth of nested host strings. Text
     that is not JSON and is no value either reports why it is no value (the
-    JSON reason would mostly restate it); JSON that
-    fits nowhere is returned as parsed, for the caller's own decode to reject
-    with its precise message.
+    JSON reason would mostly restate it), except where a number no decimal can
+    hold is the JSON reason; JSON that fits nowhere is returned as parsed, for
+    the caller's own decode to reject with its precise message.
 
     *cursor* follows a parse plan: either form accepts any text at its slots, and the slots of
     the chosen one are then read. No slot is read where no form is chosen.
@@ -625,6 +626,9 @@ def host_text_to_json(
     is_json: bool
     try:
         parsed = parse_json_strict(text)
+    except JsonNumberRangeError as exc:
+        # Value syntax has no exponents, so it cannot read such a number either.
+        raise ValueDecodeError(exc.message) from exc
     except StrictJsonParseError:
         is_json = False
     else:

@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "numbers_are_reported_out_of_range",
+      "expect": {
+        "stdout": "json: range true\nnegative: range true\ntiny: range true\nnested: range true\nint: range true\ndecimal: range true\ndecimal past the range: range true\nlargest: 1E+1000000\ntext: 1e99999999999999999999\ntrailing word: range false\n"
+      }
+    }
+  ]
+}

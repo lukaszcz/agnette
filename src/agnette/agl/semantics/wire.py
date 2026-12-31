@@ -22,7 +22,7 @@ from agnette.agl.semantics.type_table import (
     NonDataLeaf,
     Through,
 )
-from agnette.agl.semantics.types import Type, TypeVarType, spell_bounded
+from agnette.agl.semantics.types import ExceptionType, Type, TypeVarType, spell_bounded
 
 __all__ = ["ObstacleKind", "WireObstacle", "reached_through"]
 
@@ -85,6 +85,9 @@ class WireObstacle:
                     f"type variable '{self.leaf!r}' may stand for a type with no JSON "
                     "representation"
                 )
+            case ObstacleKind.NO_WIRE_FORM if isinstance(self.leaf, ExceptionType):
+                # An exception may encode to JSON; no exception decodes.
+                text = f"exception '{spell_bounded(self.leaf)}' cannot be decoded"
             case ObstacleKind.NO_WIRE_FORM:
                 text = f"'{spell_bounded(self.leaf)}' has no JSON representation"
             case _ as unreachable:  # pragma: no cover
