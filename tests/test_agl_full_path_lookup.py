@@ -378,6 +378,17 @@ _SCENARIOS = {
             "outside-the-region-the-import-brings-it": accepted(_OUTSIDE_THE_REGION, _ONE_RED),
         },
     ),
+    "a-use-of-an-alias-with-parameters-exposes-its-target-members": Scenario(
+        modules={"lib": "enum Opt[T]\n  | Som(v: T)\n  | Non\ntype Same[X] = Opt[X]\n"},
+        header=("import lib",),
+        probes={
+            "every-member": accepted(_in_region("use lib::Same::*", "Som(v = 1).v"), "int"),
+            "selected-member": accepted(_in_region("use lib::Same::{Som}", "Som(v = 1).v"), "int"),
+            "hidden-member": rejected(
+                _in_region("use lib::Same::* hiding Som", "Som(v = 1).v"), HiddenMemberError, "Som"
+            ),
+        },
+    ),
     "a-use-of-a-routed-alias-brings-its-target-members-to-its-region": Scenario(
         modules={"one": _ALIASED_ENUM},
         header=("import one",),
