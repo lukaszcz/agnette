@@ -11,6 +11,7 @@ from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.modules.ids import ENTRY_ID
 from agnette.agl.syntax.nodes import Block, FuncDef, LetDecl
 from tests._agl_helpers import check_agl_program, run_inline_code
+from tests.agl.qualifier_support import span_text
 
 _DECLARATIONS = """
 type P = text
@@ -495,6 +496,37 @@ def test_a_result_that_does_not_fit_its_context_is_an_ordinary_mismatch(
 def test_a_value_of_unknown_alias_arguments_takes_the_others(tmp_path: Path) -> None:
     body = "  let joined = pk(pk(mktag(), tag-n), tag-n)\n"
     assert _types(tmp_path, "", body) == "Tag[int]"
+
+
+@pytest.mark.parametrize(
+    ("slot", "argument"),
+    [
+        pytest.param("Tag[U]", "mktag()", id="call"),
+        pytest.param("array[Tag[U]]", "[mktag()]", id="element"),
+        pytest.param("array[Tag[U]]", "gid([mktag()])", id="through-a-call"),
+        pytest.param("Box[Tag[U]]", "Box(mktag())", id="constructed"),
+        pytest.param("Opt[Tag[U]]", "Opt::One(mktag())", id="enum-member"),
+        pytest.param("U -> Tag[U]", "fn(x) => mktag()", id="lambda-result"),
+        pytest.param("array[Tag[U]]", "[mktag(), mktag()]", id="elements"),
+        pytest.param("array[Tag[U]]", "pk([mktag()], [mktag()])", id="joined-calls"),
+        pytest.param("Tag[U]", "(if true => mktag() | else => mktag())", id="branches"),
+    ],
+)
+def test_an_unknown_argument_of_an_alias_is_inferred_from_the_slot(
+    tmp_path: Path, slot: str, argument: str
+) -> None:
+    outcomes = _outcomes(tmp_path, "Tag[U]", ((slot, argument), ("U", "p")), bound=False)
+    assert set(outcomes.values()) == {"Tag[P]"}, outcomes
+
+
+def test_a_call_leaving_an_alias_argument_unknown_is_reported_there(tmp_path: Path) -> None:
+    source = (
+        f"{_DECLARATIONS}def give[U](xs: array[Tag[U]]) -> Tag[U] = xs[0]\n"
+        "let given = give([mktag()])\n"
+    )
+    with pytest.raises(AglTypeError) as raised:
+        check_agl_program(tmp_path, {"entry": source})
+    assert span_text(source, raised.value.span) == "give([mktag()])"
 
 
 _CONSUMERS = """
