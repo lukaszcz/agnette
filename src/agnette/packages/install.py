@@ -471,7 +471,9 @@ def uninstall_package(layers: StoreLayers, target: str) -> str | None:
 
     Editable packages have no copied tree or record, so removal only drops
     their activation selection, as it does for a selection whose store tree is
-    already gone; that case returns a warning to report. The remaining
+    already gone. A stored tree holding a file it does not record is refused
+    unchanged; such files left by an interrupted removal are moved aside. A
+    missing tree and moved files each return a warning to report. The remaining
     effective selection is checked over the inherited one (*layers*: see
     :class:`~agnette.packages.store.StoreLayers`).
     """
@@ -504,17 +506,15 @@ def _uninstall_package(layers: StoreLayers, target: str) -> str | None:
         raise PackageInstallError(f"package store path is invalid for {name!r}: {exc}") from exc
     active = index.packages.get(name)
     if version is not None and (active is None or active.version != version):
-        _uninstall_inactive_version(store, name, version)
-        return None
+        return _uninstall_inactive_version(store, name, version)
     if active is None:
         if tombstone.exists():
-            _finish_uninstall(store, name, tombstone)
-            return None
+            return _finish_uninstall(store, name, tombstone)
         raise _not_installed(store, name, None)
     packages = dict(index.packages)
     del packages[name]
     missing = missing_store_tree(store, name, active)
-    if missing is not None and not tombstone.exists():
+    if missing is not None and not (tombstone / RECORD_NAME).exists():
         _commit_deactivation(store, name, ActivationIndex(packages), inherited)
         if not dry_run.enabled():
             _remove_package_provenance(store, name, active.version)
@@ -528,7 +528,7 @@ def _uninstall_package(layers: StoreLayers, target: str) -> str | None:
         try:
             root = store.canonical_package_path(name, active.version)
             if not root.exists() and tombstone.exists():
-                entries = read_record(tombstone)
+                entries = _read_removable_record(tombstone)
                 manifest = load_installed_manifest(tombstone / "package.toml")
                 if canonical_package_identity(manifest.name, manifest.version) != (
                     name,
@@ -543,7 +543,7 @@ def _uninstall_package(layers: StoreLayers, target: str) -> str | None:
                 else:
                     tombstone.replace(root)
             else:
-                entries = read_record(root)
+                entries = _read_removable_record(root)
         except (ManifestError, OSError, RecordError, ValueError) as exc:
             raise PackageInstallError(
                 f"package integrity check failed for {name!r}: {error_detail(exc)}"
@@ -555,8 +555,7 @@ def _uninstall_package(layers: StoreLayers, target: str) -> str | None:
             _remove_package_provenance(store, name, active.version)
         return None
 
-    if tombstone.exists():
-        _finish_uninstall(store, name, tombstone)
+    leftover = _finish_uninstall(store, name, tombstone) if tombstone.exists() else None
     try:
         root.replace(tombstone)
     except OSError as exc:
@@ -572,8 +571,7 @@ def _uninstall_package(layers: StoreLayers, target: str) -> str | None:
                 f"{error_detail(rollback_error)}"
             ) from activation_error
         raise
-    _finish_uninstall(store, name, tombstone, version=active.version)
-    return None
+    return _finish_uninstall(store, name, tombstone, version=active.version) or leftover
 
 
 def _commit_deactivation(
@@ -587,19 +585,18 @@ def _commit_deactivation(
         raise PackageInstallError(f"cannot uninstall package {name!r}: {exc}") from exc
 
 
-def _uninstall_inactive_version(store: PackageStore, name: str, version: semver.Version) -> None:
-    """Remove an unselected stored tree without changing activation."""
+def _uninstall_inactive_version(
+    store: PackageStore, name: str, version: semver.Version
+) -> str | None:
+    """Remove an unselected stored tree without changing activation; may return a warning."""
 
     try:
         root = store.canonical_package_path(name, version)
     except ValueError as exc:
         raise PackageInstallError(f"package store path is invalid for {name!r}: {exc}") from exc
     tombstone = root.parent / f".uninstalling-{version}"
-    if tombstone.exists():
-        if not dry_run.enabled():
-            _finish_uninstall(store, name, tombstone)
-            if not root.exists():
-                return
+    if tombstone.exists() and not root.exists() and not dry_run.enabled():
+        return _finish_uninstall(store, name, tombstone)
     if not root.is_dir():
         raise _not_installed(store, name, version)
     try:
@@ -608,18 +605,19 @@ def _uninstall_inactive_version(store: PackageStore, name: str, version: semver.
             raise RecordError(
                 f"the manifest at {root} declares {manifest.name!r} version {manifest.version}"
             )
-        read_record(root)
+        _read_removable_record(root)
     except (ManifestError, OSError, RecordError) as exc:
         raise PackageInstallError(
             f"package integrity check failed for {name!r}: {error_detail(exc)}"
         ) from exc
     if dry_run.enabled():
-        return
+        return None
+    leftover = _finish_uninstall(store, name, tombstone) if tombstone.exists() else None
     try:
         root.replace(tombstone)
     except OSError as exc:
         raise PackageInstallError(f"cannot remove package {name!r}: {error_detail(exc)}") from exc
-    _finish_uninstall(store, name, tombstone, version=version)
+    return _finish_uninstall(store, name, tombstone, version=version) or leftover
 
 
 def _not_installed(
@@ -1606,8 +1604,11 @@ def _finish_uninstall(
     tombstone: Path,
     *,
     version: semver.Version | None = None,
-) -> None:
-    """Finish cleanup of a hidden immutable tree, including after an interrupted attempt."""
+) -> str | None:
+    """Finish cleanup of a hidden immutable tree, including after an interrupted attempt.
+
+    Return a warning when it held files the package does not record, which are moved aside.
+    """
 
     if tombstone.is_symlink() or not tombstone.is_dir():
         raise PackageInstallError(
@@ -1623,10 +1624,13 @@ def _finish_uninstall(
     if version is not None:
         _remove_package_provenance(store, name, version)
     try:
-        entries = read_record(tombstone) if (tombstone / "RECORD").exists() else ()
-        _remove_recorded_tree(tombstone, entries)
+        entries = read_record(tombstone) if (tombstone / RECORD_NAME).exists() else ()
+        kept = _remove_recorded_tree(tombstone, entries)
     except (OSError, RecordError) as exc:
         raise PackageInstallError(f"cannot remove package {name!r}: {error_detail(exc)}") from exc
+    if kept is None:
+        return None
+    return f"files that are not part of package {name!r} were kept in {display_path(kept)}"
 
 
 def _remove_package_provenance(store: PackageStore, name: str, version: semver.Version) -> None:
@@ -1642,17 +1646,53 @@ def _remove_package_provenance(store: PackageStore, name: str, version: semver.V
         ) from exc
 
 
-def _remove_recorded_tree(root: Path, entries: tuple[RecordEntry, ...]) -> None:
-    """Idempotently remove a verified or partially removed immutable tree."""
+def _read_removable_record(root: Path) -> tuple[RecordEntry, ...]:
+    """Read *root*'s record, rejecting a tree with a file its removal would not cover."""
 
+    entries = read_record(root)
+    unrecorded = _unrecorded_files(root, entries)
+    if unrecorded:
+        names = ", ".join(path.relative_to(root).as_posix() for path in unrecorded)
+        raise RecordError(
+            f"{display_path(root)} holds files that are not part of the package: {names}; "
+            "move or delete them first"
+        )
+    return entries
+
+
+def _unrecorded_files(root: Path, entries: tuple[RecordEntry, ...]) -> list[Path]:
+    """Return the files below *root* that are neither recorded nor cache or VCS residue."""
+
+    recorded = {RECORD_NAME, *(entry.path for entry in entries)}
+    return [
+        path
+        for path in sorted(fs.rglob(root, "*"))
+        if (path.is_symlink() or not path.is_dir())
+        and (relative := path.relative_to(root).as_posix()) not in recorded
+        and not is_cache_or_vcs_path(relative)
+    ]
+
+
+def _remove_recorded_tree(root: Path, entries: tuple[RecordEntry, ...]) -> Path | None:
+    """Idempotently remove a verified or partially removed immutable tree.
+
+    Files it does not record are moved, with their directories, to the returned sibling.
+    """
+
+    unrecorded = _unrecorded_files(root, entries)
     for entry in entries:
         fs.unlink(root / entry.path, missing_ok=True)
     fs.unlink(root / RECORD_NAME, missing_ok=True)
     _remove_cache_residue(root)
-    directories = sorted((path for path in fs.rglob(root, "*") if path.is_dir()), reverse=True)
-    for directory in directories:
+    needed = {parent for path in unrecorded for parent in path.parents}
+    directories = (path for path in fs.rglob(root, "*") if path.is_dir() and not path.is_symlink())
+    for directory in sorted({root, *directories} - needed, reverse=True):
         fs.rmdir(directory)
-    fs.rmdir(root)
+    if not unrecorded:
+        return None
+    if dry_run.enabled():
+        return root
+    return root.replace(mkdtemp(prefix=".kept-", dir=root.parent))
 
 
 def _remove_cache_residue(root: Path) -> None:
@@ -1660,8 +1700,7 @@ def _remove_cache_residue(root: Path) -> None:
 
     A ``RECORD`` describes exactly the files an install created, so removal
     would otherwise strand a tree that acquired unrecorded content while it was
-    installed. Only content no package distributes is cleared here; anything
-    else still fails the directory sweep loudly rather than being deleted.
+    installed. Only content no package distributes is cleared here.
     """
 
     for path in fs.rglob(root, "*"):

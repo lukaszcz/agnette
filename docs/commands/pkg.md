@@ -712,12 +712,15 @@ Removes the active package `NAME`, or the exact stored version `NAME@VERSION`.
 | `--project` | Use the current project's store, not the global one; this rebuilds its [Python overlay](#python-overlay), rerunning the installer |
 | `--dry-run` | Validate and report the removals without performing them |
 
-- **Steps.** `uninstall` verifies the `RECORD`, validates the selection without that package,
+- **Steps.** `uninstall` reads the `RECORD`, validates the selection without that package,
   deactivates, and removes the recorded files (plus cache and VCS residue).
+- **Unrecorded files.** A package whose store directory holds files that are not part of it is an
+  error naming them; the package stays installed. Such files left by an interrupted uninstall are
+  moved to a `.kept-…` directory beside the package's versions, with a warning naming it.
 - **Editable packages** are only deactivated.
 - **Missing store tree.** A selection whose store directory is already gone is only deactivated,
-  with a warning naming the directory; exit status 0. A tree that is present but fails its
-  `RECORD` check is still an error.
+  with a warning naming the directory; exit status 0. A present tree whose `RECORD` is missing
+  or malformed is an error.
 - **Commands.** Command ownership displaced by the removed package is restored.
 - **`NAME@VERSION`** removes that exact stored version; when another version is active,
   activation stays unchanged. A matching active editable package is deactivated.
@@ -751,7 +754,7 @@ agm pkg info NAME
 Shows an active package's:
 
 - metadata;
-- command registrations with their prose;
+- command aliases, and command registrations with their prose;
 - direct dependencies: whether each is active, unsatisfied, or missing, including the inferred
   `std` upper bound;
 - `[python]` requirements, as `requires python package SPEC: STATUS`. The status is taken in

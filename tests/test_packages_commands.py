@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from importlib import metadata
 from pathlib import Path
 
@@ -780,3 +781,75 @@ def test_creating_and_installing_ignore_tests(tmp_path: Path, operation: str) ->
     else:
         install_command.run(PkgInstallArgs(str(package.root), editable=False, shadow=False))
         assert "alpha" in load_activation_index(global_store(home=_context(tmp_path).home)).packages
+
+
+@pytest.mark.parametrize(("version", "target"), [("1.0.2", "alpha"), ("1.0.1", "alpha@1.0.1")])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_uninstall_refuses_a_tree_holding_an_unrecorded_file(
+    tmp_path: Path, version: str, target: str, dry_run: bool
+) -> None:
+    """The refusal names the file and leaves the package installed; removing it allows a retry."""
+    home = _context(tmp_path).home
+    for installed in ("1.0.1", "1.0.2"):
+        install_directory(_versioned_package(tmp_path, installed), home=home, env={})
+    tree = home / ".agm" / "packages" / "alpha" / version
+    notes = tree / "src" / "my-notes.txt"
+    notes.write_text("mine", encoding="utf-8")
+    files = {path: path.read_bytes() for path in tree.rglob("*") if path.is_file()}
+    listing = _invoke(["pkg", "list"]).stdout
+
+    result = _invoke(["pkg", "uninstall", *(["--dry-run"] if dry_run else []), target])
+
+    assert result.exit_code == 1
+    assert "src/my-notes.txt" in result.stderr
+    assert {path: path.read_bytes() for path in tree.rglob("*") if path.is_file()} == files
+    assert _invoke(["pkg", "list"]).stdout == listing
+
+    notes.unlink()
+    assert _invoke(["pkg", "uninstall", target]).exit_code == 0
+    assert not tree.exists()
+
+
+def _kept_notes(store: Path) -> str:
+    """Return the text of the one ``my-notes.txt`` anywhere below *store*."""
+
+    (notes,) = store.rglob("my-notes.txt")
+    return notes.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("state", ["reinstalled", "deleted-tree", "not-installed", "inactive"])
+def test_a_file_left_by_an_earlier_uninstall_is_kept_without_blocking_the_next(
+    tmp_path: Path, state: str
+) -> None:
+    home = _context(tmp_path).home
+    source = _versioned_package(tmp_path, "1.0.1")
+    install_directory(source, home=home, env={})
+    store = home / ".agm" / "packages" / "alpha"
+    leftover = store / (".uninstalling-1.0.1" if state == "inactive" else ".uninstalling")
+    (leftover / "src").mkdir(parents=True)
+    (leftover / "src" / "my-notes.txt").write_text("mine", encoding="utf-8")
+    target = "alpha"
+    if state == "deleted-tree":
+        shutil.rmtree(store / "1.0.1")
+    elif state == "not-installed":
+        assert _invoke(["pkg", "uninstall", "alpha"]).exit_code == 0
+        leftover = next(store.rglob("my-notes.txt")).parents[1].rename(leftover)
+    elif state == "inactive":
+        install_directory(_versioned_package(tmp_path, "1.0.2"), home=home, env={})
+        target = "alpha@1.0.1"
+
+    before = sorted(store.rglob("*"))
+    assert _invoke(["pkg", "uninstall", "--dry-run", target]).exit_code == 0
+    assert sorted(store.rglob("*")) == before
+
+    result = _invoke(["pkg", "uninstall", target])
+
+    assert result.exit_code == 0
+    assert _kept_notes(store) == "mine"
+    assert not (store / "1.0.1").exists()
+    assert (store / "1.0.2").exists() == (state == "inactive")
+
+    install_directory(source, home=home, env={})
+    assert _invoke(["pkg", "uninstall", "alpha@1.0.1"]).exit_code == 0
+    assert not (store / "1.0.1").exists()
+    assert _kept_notes(store) == "mine"
