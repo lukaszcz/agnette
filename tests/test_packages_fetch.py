@@ -167,9 +167,10 @@ def test_fetch_streams_hashes_and_hands_off_the_archive(
 def test_fetch_reports_hash_mismatch_and_never_hands_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    digest = hashlib.sha256(b"wrong bytes").hexdigest()
     install(monkeypatch, [_body(b"wrong bytes")])
 
-    with pytest.raises(FetchError, match=r"tools >= 1\.0\.0"):
+    with pytest.raises(FetchError, match=rf"tools >= 1\.0\.0.*{'0' * 64}.*{digest}"):
         fetch_archive(
             requirement="tools >= 1.0.0",
             url=_URL,
@@ -187,7 +188,7 @@ def test_fetch_rejects_a_non_sha256_hash_before_transport(
 ) -> None:
     adapter = install(monkeypatch, [])
 
-    with pytest.raises(FetchError, match=r"tools >= 1\.0\.0"):
+    with pytest.raises(FetchError, match=rf"{expected_hash}.*tools >= 1\.0\.0"):
         fetch_archive(
             requirement="tools >= 1.0.0",
             url=_URL,

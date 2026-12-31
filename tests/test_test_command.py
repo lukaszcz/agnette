@@ -449,7 +449,7 @@ class TestModules:
 
         assert ran.code == 1
         assert ran.out.count("missing-name") == 1
-        assert ran.err.count("nonexistent-root") == 1
+        assert ran.err.count("'nonexistent-root'") == 1
         assert ran.err.count("tab-indentation") == 1
         assert _verdicts(ran) == [
             "FAIL tests/broken-a.agl: did not compile",

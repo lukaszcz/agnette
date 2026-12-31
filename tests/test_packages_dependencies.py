@@ -406,5 +406,5 @@ def test_a_cycle_of_ordinary_dependencies_stays_an_error_when_tests_are_included
         '\n[dependencies]\nbravo = { version = "1", path = "../bravo" }\n',
     )
 
-    with pytest.raises(DependencyError, match="cyclic"):
+    with pytest.raises(DependencyError, match="alpha -> bravo -> alpha"):
         validate_dependencies(global_layers(tmp_path / "home", {}), alpha, include_tests=True)

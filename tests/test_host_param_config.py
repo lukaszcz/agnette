@@ -454,7 +454,7 @@ def test_each_value_keeps_the_origin_of_the_source_that_won_it() -> None:
     manifest = MEMORY_DIR / "package.toml"
     values = {**tiers.lower, **tiers.upper}
     assert {key: item.origin for key, item in values.items()} == {
-        debug: _config_origin(f"configuration key workflow.run.std.config.debug in {file}"),
+        debug: _config_origin(f'configuration key workflow.run."std.config.debug" in {file}'),
         strict_json: _config_origin(f"configuration key exec.strict-json in {file}"),
         timeout: _config_origin(f"manifest configuration key config.timeout in {manifest}"),
         trace: ValueOrigin.argument("--std.config.trace"),
@@ -997,7 +997,7 @@ def test_a_module_root_is_reported_before_its_scope_routes(
     )
 
     reported = capsys.readouterr().err
-    assert "trace" not in reported
+    assert "config key 'trace'" not in reported
     assert reported.index("stray") < reported.index("typo")
 
 
@@ -1071,13 +1071,11 @@ def test_reports_surface_modules_missing_from_the_recorded_closure(
     binding = _binding("A/logging", "verbose")
     program = _program(closure=(ModuleId.from_path("app/main"),))
 
-    _resolve(
-        _config({"A": {"logging": {"verbose": True, "misspelled": True}}}), program, (binding,)
-    )
+    _resolve(_config({"A": {"logging": {"verbose": True, "verbos": True}}}), program, (binding,))
 
     reported = capsys.readouterr().err
-    assert "misspelled" in reported
-    assert "'verbose'" not in reported
+    assert "did you mean 'verbose'" in reported
+    assert "config key 'verbose'" not in reported
 
 
 class TestDeclaredButUnreachableParams:
@@ -2058,7 +2056,7 @@ class TestOverlappingRoutesWarnOnce:
 
         err = capsys.readouterr().err
         assert "bogus" in err
-        assert "'other'" not in err
+        assert "config key 'other'" not in err
 
     def test_a_module_route_leaf_is_not_warned_by_a_function_route_on_the_same_table(
         self, capsys: pytest.CaptureFixture[str]
@@ -2076,8 +2074,8 @@ class TestOverlappingRoutesWarnOnce:
         err = capsys.readouterr().err
         assert raw_values(tiers.lower) == {module_param.key: 6, function_param.key: 2}
         assert "bogus" in err
-        assert "'other'" not in err
-        assert "'steps'" not in err
+        assert "config key 'other'" not in err
+        assert "config key 'steps'" not in err
 
     def test_a_command_group_leaf_consumed_by_the_program_is_not_warned_by_a_module_route(
         self, capsys: pytest.CaptureFixture[str]
@@ -2102,7 +2100,7 @@ class TestOverlappingRoutesWarnOnce:
         err = capsys.readouterr().err
         assert raw_values(tiers.upper) == {program.param_key("steps"): 6}
         assert "bogus" in err
-        assert "'steps'" not in err
+        assert "config key 'steps'" not in err
 
 
 class TestNestedRouteTablesAreNotLeafValues:
@@ -2272,7 +2270,7 @@ class TestUndeclaredKeyReports:
         err = capsys.readouterr().err
         assert values == {refine.key: 3}
         assert "'bogus'" in err
-        assert "'steps'" not in err
+        assert "config key 'steps'" not in err
 
     def test_an_unreached_function_parameter_is_declared_by_its_route(
         self, capsys: pytest.CaptureFixture[str]

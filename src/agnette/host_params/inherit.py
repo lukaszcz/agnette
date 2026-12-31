@@ -20,6 +20,7 @@ from agnette.packages.command_registry import (
     CommandRegistry,
     ProgramTarget,
     split_command_address,
+    unsplit_address_reason,
 )
 
 __all__ = [
@@ -105,9 +106,10 @@ def resolve_inherited_values(
         for address in request.addresses:
             split = split_command_address(address, scope.registry)
             if split is None:
+                reason = unsplit_address_reason(address, scope.registry, "a package registers")
                 print(
-                    f"warning: @inherit address '{address}' of parameter {request.label} "
-                    "names no registered command and will be ignored",
+                    f"warning: ignoring the @inherit address of parameter {request.label}: "
+                    f"'{address}' {reason}",
                     file=sys.stderr,
                 )
                 continue

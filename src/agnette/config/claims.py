@@ -14,6 +14,8 @@ matching :attr:`ConfigSource.manifest`.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -103,18 +105,15 @@ def _table_path_replaced(config: TomlDict, path: Table) -> bool:
     return False
 
 
-def display_table_path(path: Table) -> str:
-    """Render *path* as the dot-joined TOML table spelling a user would write.
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
-    A path whose first segment is a slash-joined module route (the anchor
-    spelling from :func:`agnette.config.qualified_keys.route_table_paths`) is
-    rendered as a single quoted key (``["a/b"].c``) since a bare ``a/b.c`` is
-    not valid TOML; every other path is plain dot-joined (``a.b``).
-    """
-    first, *rest = path
-    if "/" in first:
-        return ".".join((f'["{first}"]', *rest))
-    return ".".join(path)
+
+def display_table_path(path: Table) -> str:
+    """Render *path* as the dotted TOML key a user would write, quoting where a segment needs it."""
+    return ".".join(
+        segment if _BARE_KEY.fullmatch(segment) else json.dumps(segment, ensure_ascii=False)
+        for segment in path
+    )
 
 
 def key_origin(key: str, file: Path | None, domain: str = "configuration key") -> str:
@@ -124,7 +123,7 @@ def key_origin(key: str, file: Path | None, domain: str = "configuration key") -
 
 def config_key_error_message(error: ConfigKeyError) -> str:
     """Word *error* naming its key and, once located (:meth:`GeneralConfig.locate`), its file."""
-    return f"invalid {key_origin('.'.join(error.key), error.file)}: {error}"
+    return f"invalid {key_origin(display_table_path(error.key), error.file)}: {error}"
 
 
 @dataclass(frozen=True)
@@ -235,6 +234,11 @@ class ClaimsIndex:
                         Claim(claimant, tier, tier == 0 and path in foreign)
                     )
 
+    def leaves(self, source: ConfigSource, table: Table) -> tuple[str, ...]:
+        """Return, sorted, the keys of *table* that :meth:`consumed` accepts."""
+        claimed = self._tables(source.manifest).get(table, {})
+        return tuple(sorted(leaf for leaf in claimed if self.consumed(source, table, leaf)))
+
     def consumed(self, source: ConfigSource, table: Table, leaf: str) -> bool:
         """Return whether some claim consumes *leaf* of *table* (undeclared-key warnings)."""
         claims = self._tables(source.manifest).get(table, {}).get(leaf, ())
@@ -252,9 +256,11 @@ class ClaimsIndex:
                 if len({c.param for c in claimants}) < 2 or not source.is_set(table, leaf):
                     continue
                 labels = list({c.label: None for c in claimants})
+                key = display_table_path((*table, leaf))
+                origin = key_origin(key, source.defining_file(table, leaf), "config key")
                 raise QualifiedConfigLookupError(
-                    f"config key {display_table_path(table)}.{leaf} matches multiple parameters: "
-                    f"{', '.join(labels)}"
+                    f"{origin} matches multiple parameters: {', '.join(labels)}; set it in a table "
+                    "of only one of them instead, or give one another name by @opt-name"
                 )
 
     def resolve(self, source: ConfigSource) -> dict[Claimant, ConfiguredValue]:
@@ -306,11 +312,12 @@ class ClaimsIndex:
                                 (table, leaf, contents[leaf])
                             )
             for claimant, found in hits.items():
-                keys = [f"{display_table_path(path)}.{leaf}" for path, leaf, _ in found]
+                keys = [display_table_path((*path, leaf)) for path, leaf, _ in found]
                 if len(found) > 1:
                     raise QualifiedConfigLookupError(
-                        f"config key {claimant.label} is set by conflicting tables: "
-                        f"{', '.join(keys)}"
+                        f"{claimant.label} is set by several config keys of "
+                        f"{display_path(source.file_of(config_dir))}: {', '.join(keys)}; "
+                        "keep one of them"
                     )
                 resolved[claimant] = ConfiguredValue(
                     found[0][2], config_dir, keys[0], source.file_of(config_dir)

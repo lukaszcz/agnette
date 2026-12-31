@@ -313,10 +313,18 @@ charlie = { version = "3", url = "https://example.test/charlie.agmpkg", hash = "
             load_manifest(path)
 
     @pytest.mark.parametrize(
-        "entry",
-        ("std = 1",),
+        ("entry", "named"),
+        (
+            ("std = 1", "'std'.*1"),
+            ("alpha = 1.50", "'alpha'.*1.50"),
+            ("alpha = [true, 'a', {}]", r"\[true, 'a', a table\]"),
+            ("alpha = '>=1'", "'>=1'.*operator"),
+            ("alpha = { version = 1 }", "'version'.*1"),
+        ),
     )
-    def test_rejects_invalid_dependency_entries(self, tmp_path: Path, entry: str) -> None:
+    def test_rejects_invalid_dependency_entries(
+        self, tmp_path: Path, entry: str, named: str
+    ) -> None:
         path = _write_manifest(
             tmp_path,
             '[package]\nname = "review_tools"\nversion = "1.2.3"\n\n[dependencies]\n'
@@ -324,7 +332,7 @@ charlie = { version = "3", url = "https://example.test/charlie.agmpkg", hash = "
             + "\n",
         )
 
-        with pytest.raises(ManifestError):
+        with pytest.raises(ManifestError, match=named):
             load_manifest(path)
 
     def test_nested_command_tables_match_space_separated_paths(self) -> None:
@@ -385,18 +393,21 @@ program = "review_tools/main::review"
             load_manifest_text(manifest)
 
     @pytest.mark.parametrize(
-        "commands",
+        ("commands", "named"),
         (
-            "[commands]\nrun = 'review_tools/main::main'\n",
-            "[commands]\nrun = { doc = 'missing program' }\n",
+            ("[commands]\nrev = 'review_tools/main::main'\n", "review_tools/main::main"),
+            ("[commands]\nrev = { doc = 'missing program' }\n", "'rev' names no program"),
+            ("[commands]\nrev = { progam = 'review_tools/main::main' }\n", "progam"),
         ),
     )
-    def test_rejects_invalid_command_entries(self, tmp_path: Path, commands: str) -> None:
+    def test_rejects_invalid_command_entries(
+        self, tmp_path: Path, commands: str, named: str
+    ) -> None:
         path = _write_manifest(
             tmp_path, '[package]\nname = "review_tools"\nversion = "1.2.3"\n\n' + commands
         )
 
-        with pytest.raises(ManifestError):
+        with pytest.raises(ManifestError, match=named):
             load_manifest(path)
 
     @pytest.mark.parametrize(
@@ -509,6 +520,20 @@ program = "review_tools/main::review"
     ) -> None:
         with pytest.raises(ManifestError, match="rev"):
             load_manifest(_write_manifest(tmp_path, self._ALIAS_TO_UNKNOWN))
+
+    @pytest.mark.parametrize(
+        ("target", "named"),
+        (("devel reveiw", "'devel review'"), ("rev", "'devel review'"), ("nothing", "'devel re")),
+    )
+    def test_an_alias_to_no_command_names_the_commands_to_write_instead(
+        self, target: str, named: str
+    ) -> None:
+        with pytest.raises(ManifestError, match=named):
+            load_manifest_text(
+                '[package]\nname = "review_tools"\nversion = "1.2.3"\n\n'
+                '[commands.devel.review]\nprogram = "review_tools/main::main"\n\n'
+                f'[aliases]\nrev = "devel review"\nr = "{target}"\n'
+            )
 
     def test_commands_complete_false_defers_the_lonely_group_check(self, tmp_path: Path) -> None:
         manifest = load_manifest(
@@ -750,8 +775,10 @@ class TestPythonDependencies:
         ),
     )
     def test_rejects_malformed_requirements(self, table: str) -> None:
-        with pytest.raises(ManifestError):
+        with pytest.raises(ManifestError) as raised:
             load_manifest_text(self._HEADER + table)
+
+        assert "\n" not in str(raised.value)
 
     def test_an_accepted_package_keeps_its_requirements_unchecked(self, tmp_path: Path) -> None:
         """Checked on acceptance and by ``pkg check``; a run does not pay for it."""

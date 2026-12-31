@@ -14,7 +14,7 @@ from agnette.agl.runtime.arguments import option_none_raw
 from agnette.config.general import (
     ConfigFileError,
     ConfigKeyError,
-    load_merged_config,
+    load_general_config,
     load_run_config,
     save_repl_setting,
 )
@@ -297,7 +297,7 @@ def test_workspace_config_is_omitted_without_an_invocation_directory(
     project, workspace = _workspace_project(tmp_path, env)
     monkeypatch.setenv("REPO_DIR", str(workspace))
 
-    merged = load_merged_config(home=tmp_path / "home", proj_dir=project, cwd=None)
+    merged = load_general_config(home=tmp_path / "home", proj_dir=project, cwd=None).merged
 
     assert merged == {"run": {command: {"memory": "1G"} for command in "abc"}}
 
@@ -385,7 +385,7 @@ def test_an_escaped_reference_in_a_config_path_stays_literal(
         encoding="utf-8",
     )
 
-    merged = load_merged_config(home=home, proj_dir=None, cwd=tmp_path)
+    merged = load_general_config(home=home, proj_dir=None, cwd=tmp_path).merged
 
     exec_values = _exec_values(home, tmp_path)
     assert exec_values["trace-file"] == "$PROMPT_DIR/prompt.md"
@@ -409,7 +409,7 @@ def test_config_strings_expand_defined_environment_variables(
         encoding="utf-8",
     )
 
-    merged = load_merged_config(home=tmp_path / "home", proj_dir=None, cwd=tmp_path)
+    merged = load_general_config(home=tmp_path / "home", proj_dir=None, cwd=tmp_path).merged
 
     assert merged["review"] == {
         "main": {
@@ -427,9 +427,9 @@ def test_config_expansion_uses_the_given_environment(tmp_path: Path) -> None:
     config_dir.mkdir()
     (config_dir / "config.toml").write_text('[a]\nb = "$GIVEN_VALUE"\n', encoding="utf-8")
 
-    merged = load_merged_config(
+    merged = load_general_config(
         home=tmp_path / "home", proj_dir=None, cwd=tmp_path, env={"GIVEN_VALUE": "given"}
-    )
+    ).merged
 
     assert merged["a"] == {"b": "given"}
 
@@ -462,7 +462,7 @@ def test_a_later_layer_replaces_a_key_whose_kind_changed(
     (project / "config").mkdir(parents=True)
     (project / "config" / "config.toml").write_text(project_entry, encoding="utf-8")
 
-    merged = load_merged_config(home=home, proj_dir=project, cwd=tmp_path)
+    merged = load_general_config(home=home, proj_dir=project, cwd=tmp_path).merged
 
     assert merged["workflow"] == expected
 
@@ -542,7 +542,7 @@ class TestConfigFileErrors:
         config = self._config(tmp_path, content)
 
         with pytest.raises(ConfigFileError, match="config.toml") as raised:
-            load_merged_config(home=tmp_path, proj_dir=None, cwd=None)
+            load_general_config(home=tmp_path, proj_dir=None, cwd=None)
         with pytest.raises(ConfigFileError):
             load_module_roots(home=tmp_path, proj_dir=None, cwd=tmp_path / "elsewhere")
 
@@ -554,7 +554,7 @@ class TestConfigFileErrors:
         config.chmod(0)
 
         with pytest.raises(ConfigFileError) as raised:
-            load_merged_config(home=tmp_path, proj_dir=None, cwd=None)
+            load_general_config(home=tmp_path, proj_dir=None, cwd=None)
 
         assert str(config) in str(raised.value)
 

@@ -287,7 +287,7 @@ class TestModuleRootsConfigChecks:
         expected = ["absent-root", "a-file"] if key == "roots" else ["absent-root"]
         assert len(cfg.warnings) == len(expected)
         for warning, entry in zip(cfg.warnings, expected, strict=True):
-            assert entry in warning
+            assert str(home / ".agm" / entry) in warning
             assert f"modules.{key}" in warning
             assert str(config_file) in warning
 

@@ -69,8 +69,8 @@ class TestAmbiguity:
         with pytest.raises(QualifiedConfigLookupError) as exc_info:
             index.reject_ambiguities(_source({"a": {"run": {"k": 1}}}))
 
-        assert "first" in str(exc_info.value)
-        assert "second" in str(exc_info.value)
+        for named in ("first", "second", "a.run.k", "config.toml"):
+            assert named in str(exc_info.value)
 
     def test_a_claim_in_an_inherited_tier_is_as_ambiguous_as_an_exact_one(self) -> None:
         index = ClaimsIndex()
@@ -175,10 +175,12 @@ class TestValues:
 
     def test_two_spellings_of_one_claimant_in_a_tier_and_layer_conflict(self) -> None:
         index = ClaimsIndex()
-        index.claim(_param("p"), (_EXACT,), ("k", "alias"))
+        index.claim(_param("p"), (_EXACT,), ("k", "p.k"))
 
-        with pytest.raises(QualifiedConfigLookupError):
-            index.resolve(_source({"a": {"run": {"k": 1, "alias": 2}}}))
+        with pytest.raises(
+            QualifiedConfigLookupError, match=r'config\.toml.*a\.run\.k.*a\.run\."p\.k"'
+        ):
+            index.resolve(_source({"a": {"run": {"k": 1, "p.k": 2}}}))
 
     def test_two_spellings_in_the_manifest_root_conflict(self) -> None:
         index = ClaimsIndex()

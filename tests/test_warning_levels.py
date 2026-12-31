@@ -25,7 +25,7 @@ from agnette.agm.cli_support.warning_levels import (
 from agnette.config.context import ConfigContext
 from agnette.config.general import (
     ConfigKeyError,
-    load_merged_config,
+    load_general_config,
     warning_levels_from_merged,
 )
 
@@ -125,7 +125,7 @@ class TestConfigReading:
             home_toml=f'[warnings]\n{_NAME} = "deny"\n{_OTHER} = "allow"\n',
             cwd_toml=f'[warnings]\n{_NAME} = "allow"\n',
         )
-        merged = load_merged_config(home=context.home, proj_dir=None, cwd=context.cwd)
+        merged = load_general_config(home=context.home, proj_dir=None, cwd=context.cwd).merged
 
         assert warning_levels_from_merged(merged) == {_NAME: "allow", _OTHER: "allow"}
 

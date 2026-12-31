@@ -18,13 +18,13 @@ from agnette.command_catalog import (
     is_subcommand_path,
 )
 from agnette.core.path import display_path
-from agnette.core.toml import TomlDict, TomlError, parse_toml, toml_dict
-from agnette.packages.errors import error_detail
+from agnette.core.toml import TomlDict, TomlError, parse_toml, toml_dict, toml_value_text
+from agnette.packages.errors import error_detail, with_known_names
 from agnette.packages.record import is_sha256_hex
 from agnette.util.text import normalize_newlines
 
 _SHA256_PREFIXES = ("sha256=", "sha256:", "sha256-")
-_SHA256_FORM = "'sha256=' followed by 64 hexadecimal digits"
+SHA256_FORM = "'sha256=' followed by 64 hexadecimal digits"
 _COMMAND_FIELDS = frozenset({"program", "doc"})
 
 
@@ -186,8 +186,11 @@ def validate_command_set(manifest: PackageManifest) -> None:
     commands = manifest.commands
     for path, spec in commands.items():
         if spec.program is None and not has_subcommands(path, commands):
+            # An unknown field is then usually the misspelled 'program'.
+            context = f"command {path!r}"
             raise ManifestError(
-                f"command {path!r} names no program and has no subcommands; "
+                describe_unknown_fields(f for f in manifest.unknown_fields if f.context == context)
+                or f"{context} names no program and has no subcommands; "
                 "give it a 'program' or a subcommand"
             )
     if not manifest.aliases:
@@ -196,10 +199,25 @@ def validate_command_set(manifest: PackageManifest) -> None:
     added: set[str] = set()
     for alias, target in manifest.aliases.items():
         if target not in canonical_paths:
-            raise ManifestError(f"alias {alias!r} names unknown canonical command {target!r}")
+            message = f"alias {alias!r} names {target!r}, which is"
+            if target in manifest.aliases:
+                raise ManifestError(
+                    f"{message} itself an alias; name {manifest.aliases[target]!r} instead"
+                )
+            raise ManifestError(
+                with_known_names(
+                    f"{message} no command of the package",
+                    target,
+                    sorted(canonical_paths),
+                    "its commands",
+                )
+            )
         for path in _alias_additions(commands, alias, target):
             if path in canonical_paths or path in added:
-                raise ManifestError(f"alias {alias!r} conflicts with command {path!r}")
+                raise ManifestError(
+                    f"alias {alias!r} registers the command path {path!r}, which another "
+                    "command or alias of the package already registers"
+                )
             added.add(path)
 
 
@@ -346,9 +364,10 @@ def _parse_manifest(
     test_dependencies = _dependencies(
         _optional_table(test, "dependencies", parent="test."), unknown, parent="test."
     )
-    for repeated in sorted(dependencies.keys() & test_dependencies.keys()):
+    if repeated := sorted(dependencies.keys() & test_dependencies.keys()):
         raise ManifestError(
-            f"dependency {repeated!r} is in both [dependencies] and [test.dependencies]"
+            f"[test.dependencies] repeats {', '.join(map(repr, repeated))} of [dependencies], "
+            "which tests may import too; remove the repetition"
         )
     manifest = PackageManifest(
         name=name,
@@ -421,7 +440,10 @@ def _dependencies(
         elif isinstance(value, dict):
             dependencies[name] = _dependency_table(toml_dict(value), unknown, context)
         else:
-            raise ManifestError(f"{context} must be a version string or table")
+            raise ManifestError(
+                f"{context} must be a minimum version string such as '1.2', or a table with one "
+                f"under 'version', got {toml_value_text(value)}"
+            )
     return dependencies
 
 
@@ -434,16 +456,18 @@ def _dependency_table(raw: TomlDict, unknown: list[UnknownField], context: str) 
     if path is not None:
         windows_path = PureWindowsPath(path)
         if PurePosixPath(path).root or windows_path.drive or windows_path.root:
-            raise ManifestError(f"{context} path must be relative")
+            raise ManifestError(
+                f"{context} path {path!r} must be relative to the package directory"
+            )
     if path is not None and url is not None:
         raise ManifestError(f"{context} cannot specify both path and url")
     if url is not None and content_hash is None:
-        raise ManifestError(f"{context} with a url requires a hash ({_SHA256_FORM})")
+        raise ManifestError(f"{context} with a url requires a hash ({SHA256_FORM})")
     if content_hash is not None and url is None:
         raise ManifestError(f"{context} hash requires a url")
     if content_hash is not None and parse_sha256(content_hash) is None:
         raise ManifestError(
-            f"{context} hash {content_hash!r} is not a SHA-256 digest (expected {_SHA256_FORM})"
+            f"{context} hash {content_hash!r} is not a SHA-256 digest (expected {SHA256_FORM})"
         )
     return DependencySpec(version, path=path, url=url, hash=content_hash)
 
@@ -465,7 +489,7 @@ def _python_dependencies(
     for spec in specs:
         defect = requirement_defect(spec)
         if defect is not None:
-            raise ManifestError(f"{table} python dependency {spec!r} {defect}")
+            raise ManifestError(f"{table} dependency {spec!r} {defect}")
     return specs
 
 
@@ -503,7 +527,10 @@ def _collect_commands(
     for name, value in raw.items():
         path = f"{prefix} {name}" if prefix else name
         if not isinstance(value, dict):
-            raise ManifestError(f"command {path!r} must be a table")
+            raise ManifestError(
+                f"command {path!r} must be a table such as {{ program = 'MODULE::PROGRAM' }}, "
+                f"got {toml_value_text(value)}"
+            )
         command = toml_dict(value)
         metadata = {
             key: field
@@ -543,7 +570,8 @@ def _minimum_version(value: str, label: str) -> semver.Version:
         return semver.Version.parse(value, optional_minor_and_patch=True)
     except ValueError as exc:
         raise ManifestError(
-            f"{label} {value!r} is not a minimum version (expected MAJOR[.MINOR[.PATCH]])"
+            f"{label} {value!r} is not a minimum version "
+            "(expected MAJOR[.MINOR[.PATCH]], without an operator)"
         ) from exc
 
 
@@ -559,14 +587,20 @@ def _optional_table(raw: TomlDict, key: str, *, parent: str = "") -> TomlDict:
         return {}
     value = raw[key]
     if not isinstance(value, dict):
-        raise ManifestError(f"manifest [{parent}{key}] must be a table")
+        raise ManifestError(
+            f"manifest [{parent}{key}] must be a table, got {toml_value_text(value)}"
+        )
     return toml_dict(value)
 
 
 def _required_str(raw: TomlDict, key: str, context: str) -> str:
-    value = raw.get(key)
+    if key not in raw:
+        raise ManifestError(f"{context} has no {key!r}, a required string")
+    value = raw[key]
     if not isinstance(value, str) or not value:
-        raise ManifestError(f"{context} requires a non-empty string {key!r}")
+        raise ManifestError(
+            f"{context} {key!r} must be a non-empty string, got {toml_value_text(value)}"
+        )
     return value
 
 
@@ -581,7 +615,9 @@ def _optional_str_list(raw: TomlDict, key: str, context: str) -> tuple[str, ...]
         return ()
     value = raw[key]
     if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
-        raise ManifestError(f"{context} {key!r} must be a list of non-empty strings")
+        raise ManifestError(
+            f"{context} {key!r} must be a list of non-empty strings, got {toml_value_text(value)}"
+        )
     return tuple(value)
 
 

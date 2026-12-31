@@ -18,9 +18,9 @@ from agnette.packages.discipline import (
 from agnette.packages.manifest import ManifestError
 from agnette.packages.model import PackageInfo
 from agnette.packages.python_deps import (
+    module_python_requirements,
     overlay_for,
-    python_dependencies,
-    unsatisfied_python_dependencies,
+    python_requirement_failure,
 )
 from agnette.packages.source_commands import package_with_source_commands
 from agnette.packages.store import context_layers
@@ -38,16 +38,14 @@ def run(args: PkgCheckArgs) -> None:
         layers = context_layers(home=context.home, proj_dir=context.proj_dir)
         dependencies = validate_dependencies(layers, package, include_tests=True)
         validate_package(package, dependency_packages=dependencies, include_tests=True)
-        unsatisfied = unsatisfied_python_dependencies(
-            python_dependencies((package,)), overlay_for(package)
-        )
+        overlay = overlay_for(package)
+        failures = [
+            python_requirement_failure(package, specs, test=test, overlay=overlay)
+            for test, specs in module_python_requirements(package, test_module=True)
+        ]
     except (DependencyError, DisciplineError, ManifestError, PackageActivationError) as exc:
         fail(exc)
-    for spec, status in unsatisfied:
-        print(
-            f"error: python requirement {spec} of package {package.manifest.name!r}: "
-            f"{status.describe()}",
-            file=sys.stderr,
-        )
-    if unsatisfied:
+    for failure in filter(None, failures):
+        print(f"error: {failure}", file=sys.stderr)
+    if any(failures):
         raise SystemExit(1)

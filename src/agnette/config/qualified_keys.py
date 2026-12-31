@@ -216,7 +216,11 @@ def full_spelling_collision(declarations: Iterable[tuple[str, str]]) -> str | No
         labels.setdefault(spelling, []).append(label)
     for spelling, sharers in labels.items():
         if len(sharers) > 1:
-            return f"parameters {', '.join(sharers)} share the spelling '{spelling}'"
+            return (
+                f"parameters {', '.join(sharers)} share the spelling '{spelling}', so neither the "
+                "command line nor a config file can tell them apart; give one another name, "
+                "such as by @opt-name"
+            )
     return None
 
 

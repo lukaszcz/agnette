@@ -21,7 +21,6 @@ from agnette.config.general import (
     ConfigKeyError,
     exec_options_from_merged,
     load_general_config,
-    load_merged_config,
 )
 from agnette.core.log import TraceDecision
 from tests._engine_settings import resolve_every_setting
@@ -46,7 +45,7 @@ class TestExecConfigFromConfigFiles:
         home = tmp_path / "home"
         home.mkdir()
         assert self._settings(home, tmp_path) == EngineSettings({}, {})
-        merged = load_merged_config(home=home, proj_dir=None, cwd=tmp_path)
+        merged = load_general_config(home=home, proj_dir=None, cwd=tmp_path).merged
         assert exec_options_from_merged(merged).echo is False
 
     def test_exec_settings_load_from_toml(self, tmp_path: Path) -> None:
@@ -64,7 +63,7 @@ class TestExecConfigFromConfigFiles:
         config.parent.mkdir(parents=True)
         config.write_text("[exec]\necho = true\n")
 
-        merged = load_merged_config(home=home, proj_dir=None, cwd=tmp_path)
+        merged = load_general_config(home=home, proj_dir=None, cwd=tmp_path).merged
         assert exec_options_from_merged(merged).echo is True
 
     def test_project_config_overrides_home(self, tmp_path: Path) -> None:
@@ -687,4 +686,4 @@ class TestSiblingProgramTable:
         assert "'stray'" in own.err
         assert "'depth'" in own.err
         for valid in ("timeout", "trace", "mode", "own", "quiet"):
-            assert f"'{valid}'" not in own.err
+            assert f"config key '{valid}'" not in own.err

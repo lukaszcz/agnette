@@ -67,7 +67,7 @@ class TestRouteTables:
         with pytest.raises(QualifiedConfigLookupError) as exc_info:
             _value(_REVIEW, "max-tries", config)
 
-        assert '["review-tools/judge"].review' in str(exc_info.value)
+        assert '"review-tools/judge".review.max-tries' in str(exc_info.value)
 
     @pytest.mark.parametrize(
         "reserved_name",

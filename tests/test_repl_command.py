@@ -858,7 +858,7 @@ class TestReplRun:
         err = capsys.readouterr().err
         assert err.count("default-agent") == 1
         assert err.count("default-sandbox") == 1
-        assert err.count("echo") == 0
+        assert "config key 'echo'" not in err
 
     @pytest.mark.parametrize(
         ("args", "expected_seed", "expected_seconds"),

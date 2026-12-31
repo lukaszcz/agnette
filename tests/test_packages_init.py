@@ -178,6 +178,17 @@ class TestPackageInit:
         assert result.stderr
         assert list(tmp_path.iterdir()) == []
 
+    @pytest.mark.parametrize("directory", ["my.package", "run"])
+    def test_a_directory_whose_name_no_package_may_have_needs_the_name_option(
+        self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, directory: str
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+
+        result = invoke(runner, ["pkg", "init", directory])
+
+        assert result.exit_code == 1
+        assert "--name" in result.stderr
+
     def test_names_the_version_option_it_refuses(
         self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

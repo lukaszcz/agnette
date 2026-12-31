@@ -38,6 +38,7 @@ from agnette.config.general import (
 )
 from agnette.config.home import agm_home_dir, expand_env_root
 from agnette.core.env import resolve_env
+from agnette.core.path import display_path
 from agnette.packages.stdlib import StdlibResolutionError as StdlibResolutionError
 from agnette.packages.stdlib import StdlibSelection, select_std_package
 from agnette.packages.stdlib import StdlibVersionMismatchError as StdlibVersionMismatchError
@@ -134,10 +135,12 @@ def _text_entry(value: object, name: str) -> str:
 def _missing_root_warning(entry: tuple[str, Path], name: str, file: Path | None) -> list[str]:
     """Return the warning for a configured root *entry* naming no directory, if it does not."""
     raw, origin_dir = entry
-    if root_path(raw, origin_dir).is_dir():
+    path = root_path(raw, origin_dir)
+    if path.is_dir():
         return []
     origin = key_origin(".".join(_key(name)), file)
-    return [f"ignoring module search root {raw!r} from {origin}: no such directory"]
+    fault = f"{display_path(path)} is not a directory"
+    return [f"ignoring module search root {raw!r} from {origin}: {fault}"]
 
 
 def resolve_lib_root(

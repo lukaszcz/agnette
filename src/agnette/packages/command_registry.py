@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import NamedTuple
 
+from agnette.packages.errors import with_known_names
 from agnette.packages.manifest import (
     CommandSpec,
     command_paths_for_program,
@@ -19,6 +20,7 @@ __all__ = [
     "RegisteredCommand",
     "command_registry",
     "split_command_address",
+    "unsplit_address_reason",
 ]
 
 
@@ -65,6 +67,29 @@ def _program_target(registered: RegisteredCommand) -> ProgramTarget | None:
         return None
     command_paths = command_paths_for_program(registered.package.manifest, reference)
     return ProgramTarget(registered.package, module_segments, declaration_path, command_paths)
+
+
+def unsplit_address_reason(address: str, registry: CommandRegistry, registered_by: str) -> str:
+    """Say why *address*, which :func:`split_command_address` rejects, names no command's key.
+
+    *registered_by* qualifies the commands of *registry*, as in ``registered by demo``.
+    """
+    words = address.split(".")
+    for length in range(len(words), 0, -1):
+        registered = registry.get(tuple(words[:length]))
+        if registered is None:
+            continue
+        path = ".".join(words[:length])
+        if registered.spec.program is None:
+            return f"names the command group {path!r}, not a program command followed by a key"
+        return f"names the program command {path!r} without a key after it"
+    programs = [".".join(path) for path, command in registry.items() if command.spec.program]
+    return with_known_names(
+        f"names no command {registered_by}",
+        ".".join(words[:-1]),
+        sorted(programs),
+        "program commands",
+    )
 
 
 def split_command_address(

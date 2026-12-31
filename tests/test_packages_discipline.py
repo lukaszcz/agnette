@@ -293,22 +293,24 @@ class TestPackageDiscipline:
             validate_package(package)
 
     @pytest.mark.parametrize(
-        "reference",
+        ("reference", "named"),
         (
-            "custom/main",
-            "1custom/main::main",
-            "custom/main::invalid/path",
-            "outside/main::main",
-            "custom/missing::main",
+            ("custom/main", "MODULE::PROGRAM"),
+            ("1custom/main::main", "1custom"),
+            ("custom/main::invalid/path", "'invalid/path'"),
+            ("outside/main::main", "'custom/'"),
+            ("custom/missing::main", r"src/missing\.agl.*'custom/main'"),
+            ("custom/mian::main", "did you mean 'custom/main'"),
+            ("custom/main::mian", "did you mean 'main'"),
         ),
     )
     def test_rejects_malformed_or_unavailable_program_references(
-        self, tmp_path: Path, reference: str
+        self, tmp_path: Path, reference: str, named: str
     ) -> None:
         package = _custom_package(tmp_path, command_path="start", program=reference)
         (package.module_root / "main.agl").write_text("program def main() -> unit = ()\n")
 
-        with pytest.raises(DisciplineError):
+        with pytest.raises(DisciplineError, match=named):
             validate_package(package)
 
     @pytest.mark.parametrize(
@@ -407,7 +409,7 @@ class TestPackageDiscipline:
         outside.write_text("program def main() -> unit = ()\n")
         (package.module_root / "main.agl").symlink_to(outside)
 
-        with pytest.raises(DisciplineError):
+        with pytest.raises(DisciplineError, match="symbolic link"):
             validate_package(package)
 
     def test_maps_files_under_a_symlinked_module_tree_to_their_owning_package(
@@ -1223,7 +1225,7 @@ class TestManifestConfigDiscipline:
             "program def main() -> unit = ()\n",
         )
 
-        with pytest.raises(DisciplineError):
+        with pytest.raises(DisciplineError, match="known keys: 'start'"):
             validate_package(package)
 
     def test_accepts_a_program_argument_at_every_level_it_is_reached_from(
@@ -1621,7 +1623,7 @@ class TestInheritAddressDiscipline:
     def test_rejects_a_leaf_outside_the_targets_superset(
         self, tmp_path: Path, address: str
     ) -> None:
-        with pytest.raises(DisciplineError):
+        with pytest.raises(DisciplineError, match="'limit'"):
             validate_package(self._own(tmp_path, address))
 
     @pytest.mark.parametrize("leaf", ["knob", "std.knob.knob"], ids=["bare", "qualified"])
@@ -1649,8 +1651,8 @@ class TestInheritAddressDiscipline:
 
     @pytest.mark.parametrize(
         "address",
-        ["nope.limit", "tools.limit", "tools.review"],
-        ids=["unregistered", "group_only", "no_leaf"],
+        ["nope.limit", "tools.reveiw.limit", "tools.limit", "tools.review"],
+        ids=["unregistered", "mistyped", "group_only", "no_leaf"],
     )
     def test_rejects_an_address_without_a_registered_program_prefix(
         self, tmp_path: Path, address: str
@@ -2005,7 +2007,7 @@ class TestPackageCheckTestModules:
         (root / "tests").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
 
         assert _check(root) == 1
-        assert "custom" in capsys.readouterr().err
+        assert "symbolic link" in capsys.readouterr().err
 
     def test_a_test_dependency_is_not_one_of_the_shipped_modules_dependencies(
         self, tmp_path: Path

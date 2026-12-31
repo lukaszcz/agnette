@@ -3332,7 +3332,7 @@ class TestProgramValueArguments:
             exec_engine.run(exec_args_no_trace(agl_file), entry_module_segments=("tools", "main"))
 
         assert exc_info.value.code == 1
-        assert "error: config key" in capsys.readouterr().err
+        assert '"tools/main".main.tag' in capsys.readouterr().err
 
 
 class TestProgramOptionAttributesCLI:

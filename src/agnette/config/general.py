@@ -24,6 +24,7 @@ from agnette.core.toml import (
     load_toml_doc,
     set_toml_table_value,
     toml_dict,
+    toml_value_text,
 )
 from agnette.util.text import one_of
 
@@ -55,8 +56,7 @@ class ConfigKeyError(ValueError):
 
 def invalid_config_value(key: tuple[str, ...], expected: str, value: object) -> ConfigKeyError:
     """Reject the configured *value* of *key*: expected *expected*, got *value*."""
-    shown = str(value).lower() if isinstance(value, bool) else repr(value)
-    return ConfigKeyError(key, f"expected {expected}, got {shown}")
+    return ConfigKeyError(key, f"expected {expected}, got {toml_value_text(value)}")
 
 
 def closed_table(
@@ -70,7 +70,7 @@ def closed_table(
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise ConfigKeyError(path, "expected a table")
+        raise invalid_config_value(path, "a table", value)
     table = toml_dict(value)
     known = sorted(keys)
     expected = one_of([*known, *([] if subtables is None else [subtables])])
@@ -289,22 +289,6 @@ def load_general_config(
     )
 
 
-def load_merged_config(
-    *,
-    home: Path,
-    proj_dir: Path | None,
-    cwd: Path | None,
-    env: Mapping[str, str] | None = None,
-) -> TomlDict:
-    """Load the conventional merged config view.
-
-    Kept for readers that do not need per-file provenance. Qualified config
-    consumers must use :func:`load_general_config` and retain its layers.
-    """
-
-    return load_general_config(home=home, proj_dir=proj_dir, cwd=cwd, env=env).merged
-
-
 _EXPECTED_KINDS: dict[type, str] = {str: "text", bool: "true or false"}
 
 
@@ -434,7 +418,7 @@ def warning_levels_from_merged(merged: TomlDict) -> dict[str, WarningLevel]:
     """
     table = merged.get("warnings", {})
     if not isinstance(table, dict):
-        raise ConfigKeyError(("warnings",), "expected a table of warning names to levels")
+        raise invalid_config_value(("warnings",), "a table of warning names to levels", table)
     levels: dict[str, WarningLevel] = {}
     for name, value in table.items():
         try:

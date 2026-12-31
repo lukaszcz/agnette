@@ -17,7 +17,7 @@ from agnette.agent.spec_defaults import (
     with_configured_defaults,
 )
 from agnette.agent.values import parse_agent_shorthand
-from agnette.config.general import load_merged_config
+from agnette.config.general import load_general_config
 from agnette.core.toml import TomlDict
 
 _AGENT_TABLE: TomlDict = {
@@ -226,7 +226,9 @@ def test_the_agent_section_merges_across_config_files(tmp_path: Path) -> None:
         '[agent.claude.opus]\neffort = "high"\n[agent.codex."gpt-5.1-codex"]\neffort = "xhigh"\n'
     )
 
-    config = AgentConfig.from_merged(load_merged_config(home=home, proj_dir=proj_dir, cwd=tmp_path))
+    config = AgentConfig.from_merged(
+        load_general_config(home=home, proj_dir=proj_dir, cwd=tmp_path).merged
+    )
 
     assert with_configured_defaults(AgentClaude("opus", ""), config) == AgentClaude("opus", "high")
     assert with_configured_defaults(AgentClaude("haiku", ""), config) == AgentClaude("haiku", "low")
@@ -242,7 +244,9 @@ def test_a_bracketed_model_table_configures_its_shorthand(tmp_path: Path) -> Non
     (home / ".agm").mkdir(parents=True)
     (home / ".agm" / "config.toml").write_text('[agent.claude."opus[1m]"]\neffort = "high"\n')
 
-    config = AgentConfig.from_merged(load_merged_config(home=home, proj_dir=None, cwd=tmp_path))
+    config = AgentConfig.from_merged(
+        load_general_config(home=home, proj_dir=None, cwd=tmp_path).merged
+    )
 
     spec = parse_agent_shorthand("claude/opus[1m]")
     assert spec is not None

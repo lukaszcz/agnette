@@ -49,17 +49,17 @@ from agnette.config.claims import display_table_path
 from agnette.config.qualified_keys import full_spelling_collision, param_spellings_for
 from agnette.core import fs
 from agnette.core.path import display_path
-from agnette.core.toml import TomlDict
+from agnette.core.toml import TomlDict, toml_value_text
 from agnette.host_params.projection import decode_engine_config_value
 from agnette.packages.command_registry import (
-    CommandRegistry,
     ProgramTarget,
     command_registry,
     split_command_address,
+    unsplit_address_reason,
 )
 from agnette.packages.distribution import MANIFEST_NAME, distribution_files, normalized_manifest
 from agnette.packages.errors import DisciplineError as DisciplineError
-from agnette.packages.errors import error_detail
+from agnette.packages.errors import error_detail, with_known_names
 from agnette.packages.layout import MODULE_TREE_DIRNAME, TEST_TREE_DIRNAME
 from agnette.packages.manifest import (
     PackageManifest,
@@ -213,7 +213,8 @@ def _validate_no_tests(modules: Mapping[ModuleId, object], resolutions: _ModuleR
         for function in resolution.test_functions():
             raise DisciplineError(
                 f"{_source_site(modules[module_id], function.span)}: "
-                f"'@{TEST_ATTRIBUTE}' is not allowed under {MODULE_TREE_DIRNAME}/"
+                f"'@{TEST_ATTRIBUTE}' is not allowed under {MODULE_TREE_DIRNAME}/; "
+                f"move the test to a module in {TEST_TREE_DIRNAME}/"
             )
 
 
@@ -248,9 +249,12 @@ def validate_staged_distribution(resolution: PackageResolution, staged: PackageI
             continue
         if _digest(normalize_newlines(fs.read_text(staged_path))) != digest:
             raise DisciplineError(
-                f"staged package module {staged_path} differs from the validated "
-                f"source {resolution.modules[module_id]}"
+                f"package module {resolution.modules[module_id]} changed while the package was "
+                "being installed; install it again"
             )
+
+
+_DISTRIBUTION_FILTER = "hidden files, caches and files .gitignore ignores are left out"
 
 
 def validate_distribution_view(
@@ -274,7 +278,8 @@ def validate_distribution_view(
     module_root = MODULE_TREE_DIRNAME + "/"
     if not any(path.startswith(module_root) for path in paths):
         raise DisciplineError(
-            f"package {manifest.name!r} ships no file under its module tree {MODULE_TREE_DIRNAME!r}"
+            f"package {manifest.name!r} ships no file under its module tree {module_root}, "
+            f"as {_DISTRIBUTION_FILTER}"
         )
     root = resolution.package.root
     retained = {
@@ -282,13 +287,24 @@ def validate_distribution_view(
         for module_id, path in resolution.modules.items()
         if path.relative_to(root).as_posix() in paths
     }
-    for module_id, path in retained.items():
-        for target in resolution.adjacency.get(module_id, ()):
-            if target in resolution.modules and target not in retained:
-                raise DisciplineError(
-                    f"module {resolution.modules[target]} imported by {path} "
-                    "is excluded from the package distribution"
-                )
+    uses = [
+        *(
+            (target, f"imported by {display_path(path)}")
+            for module_id, path in retained.items()
+            for target in resolution.adjacency.get(module_id, ())
+        ),
+        *(
+            (ModuleId(split_program_reference(command.program)[0]), f"of command {name!r}")
+            for name, command in manifest.commands.items()
+            if command.program is not None
+        ),
+    ]
+    for target, use in uses:
+        if target in resolution.modules and target not in retained:
+            raise DisciplineError(
+                f"module {display_path(resolution.modules[target])} {use} is not in the package "
+                f"distribution, as {_DISTRIBUTION_FILTER}"
+            )
     _validate_command_programs(
         manifest, {module_id: resolution.resolutions[module_id] for module_id in retained}
     )
@@ -296,6 +312,7 @@ def validate_distribution_view(
         retained,
         resolution.resolutions,
         exists=lambda relative: _archive_resource_exists(relative, paths),
+        lacking=f"is not in the package distribution, as {_DISTRIBUTION_FILTER}",
     )
 
 
@@ -568,8 +585,12 @@ def _validate_resources(
     resolutions: _ModuleResolutions,
     *,
     exists: Callable[[str], bool],
+    lacking: str = "names no file or directory inside the package",
 ) -> None:
-    """Verify that every literal resource target in package modules is present."""
+    """Verify that every literal resource target in package modules is present.
+
+    *lacking* says what is wrong with one that *exists* denies.
+    """
 
     for module_id, module_path in modules.items():
         for call, kind in _resource_calls(resolutions[module_id]):
@@ -582,7 +603,7 @@ def _validate_resources(
             if relative is not None and not exists(relative):
                 raise DisciplineError(
                     f"resource {relative!r} referenced at {_source_site(module_path, call.span)} "
-                    "does not exist in the package"
+                    f"{lacking}"
                 )
 
 
@@ -614,7 +635,8 @@ def package_module_files(package: PackageInfo) -> dict[ModuleId, Path]:
     module_root = package.module_root
     if not module_root.is_relative_to(package.root):
         raise DisciplineError(
-            f"package {package.manifest.name!r} module tree escapes the package root"
+            f"{MODULE_TREE_DIRNAME}/ of package {package.manifest.name!r} is a symbolic link "
+            "leading outside the package"
         )
     if not fs.is_dir(module_root):
         raise DisciplineError(
@@ -636,7 +658,8 @@ def package_test_files(package: PackageInfo) -> dict[ModuleId, Path]:
     test_root = package.test_root
     if not test_root.is_relative_to(package.root):
         raise DisciplineError(
-            f"package {package.manifest.name!r} test tree escapes the package root"
+            f"{TEST_TREE_DIRNAME}/ of package {package.manifest.name!r} is a symbolic link "
+            "leading outside the package"
         )
     return _tree_modules(
         package.manifest.name, package.module_trees[1], iter_module_files(test_root)
@@ -650,7 +673,10 @@ def _tree_modules(name: str, tree: ModuleTree, files: Iterable[Path]) -> dict[Mo
         relative = path.relative_to(tree.root).with_suffix("").as_posix()
         target = path.resolve()
         if not target.is_relative_to(tree.root):
-            raise DisciplineError(f"package module {relative!r} escapes its module tree")
+            raise DisciplineError(
+                f"package module {display_path(path)} leads outside {display_path(tree.root)} "
+                "through a symbolic link"
+            )
         modules[_package_module_id(name, relative, tree.segments)] = target
     return modules
 
@@ -705,22 +731,37 @@ def _validate_program_reference(
         ) from exc
     declaration = tuple(declaration_path.split("::"))
     if not all(is_identifier(segment) for segment in declaration):
-        raise DisciplineError(f"program reference {reference!r} has an invalid declaration path")
+        raise DisciplineError(
+            f"program reference {reference!r} has an invalid program path {declaration_path!r} "
+            "(expected an identifier, after its scopes if any: PROGRAM or SCOPE::PROGRAM)"
+        )
     if module_id.segments[0] != manifest.name:
         raise DisciplineError(
-            f"program reference {reference!r} is outside package {manifest.name!r}"
+            f"program reference {reference!r} is outside package {manifest.name!r}: "
+            f"its module path must begin with '{manifest.name}/'"
         )
     resolution = resolutions.get(module_id)
     if resolution is None:
         raise DisciplineError(
-            f"program reference {reference!r} names no module of package {manifest.name!r} "
-            f"(expected file {MODULE_TREE_DIRNAME}/{'/'.join(module_id.segments[1:])}.agl)"
+            with_known_names(
+                f"program reference {reference!r} names no module of package {manifest.name!r} "
+                f"(expected file {MODULE_TREE_DIRNAME}/{'/'.join(module_id.segments[1:])}.agl)",
+                module_path,
+                (module.path_str() for module in resolutions),
+                "its modules",
+            )
         )
 
-    function = _program_declarations(resolution).get(declaration)
+    programs = _program_declarations(resolution)
+    function = programs.get(declaration)
     if function is None:
         raise DisciplineError(
-            f"program reference {reference!r} names no 'program def' in module {module_path!r}"
+            with_known_names(
+                f"program reference {reference!r} names no 'program def' in module {module_path!r}",
+                declaration_path,
+                ("::".join(path) for path in programs),
+                "its programs",
+            )
         )
     if function.type_param_slots or (
         function.return_type is not None and not isinstance(function.return_type, UnitT)
@@ -896,7 +937,7 @@ def _validate_manifest_engine_leaf(
     if name in OPTION_ENGINE_KEYS and (
         isinstance(raw, bool) or not isinstance(raw, (str, int, float, Decimal))
     ):
-        raise ValueError(f"Setting {name!r}: expected a string or number, got {raw!r}.")
+        raise ValueError(f"expected a string or number, got {toml_value_text(raw)}")
     return decode_engine_config_value(name, raw, decoders)
 
 
@@ -924,8 +965,9 @@ def _validate_config_level(
         if is_command_word:
             if not isinstance(value, dict):
                 raise DisciplineError(
-                    f"manifest config key {display_table_path(path)!r} registers a command "
-                    "and must be a table"
+                    f"manifest config key {display_table_path(path)!r} names a registered "
+                    "command, so it must be a table of that command's settings, "
+                    f"got {toml_value_text(value)}"
                 )
             nested: TomlDict = value
             _validate_config_level(
@@ -947,9 +989,19 @@ def _validate_config_level(
                 ) from exc
             continue
         if key not in param_spellings and key not in level_arguments:
+            commands = (command[len(prefix)] for command in registered if command[:-1] == prefix)
             raise DisciplineError(
-                f"manifest config key {display_table_path(path)!r} names neither a registered "
-                "command nor a known argument, parameter or engine setting"
+                with_known_names(
+                    f"manifest config key {display_table_path(path)!r} names neither a registered "
+                    "command nor a known argument, parameter or engine setting",
+                    key,
+                    (
+                        name
+                        for names in (commands, level_arguments, engine_spellings, param_spellings)
+                        for name in sorted(names)
+                    ),
+                    "known keys",
+                )
             )
 
 
@@ -1011,15 +1063,17 @@ def _validate_inherit_addresses(
     for site, address in addresses:
         split = split_command_address(address, registry)
         if split is None:
-            reason = _unsplit_reason(address, registry)
+            reason = unsplit_address_reason(
+                address, registry, "registered by the package or its declared dependencies"
+            )
             raise DisciplineError(f"{site}: @inherit address {address!r} {reason}")
         targets.append((site, address, *split))
     resolutions, adjacency = _target_resolutions(
         package, dependency_packages, {_target_module(target) for _, _, target, _ in targets}
     )
-    engine = frozenset(_engine_spellings())
+    engine = _engine_spellings()
     # Each program's spellings are computed once, however many addresses name it.
-    spellings: dict[tuple[tuple[str, ...], tuple[str, ...]], frozenset[str] | None] = {}
+    spellings: dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[str, ...] | None] = {}
     for site, address, target, leaf in targets:
         where = f"{site}: @inherit address {address!r}"
         key = (target.module_segments, target.declaration_path)
@@ -1034,23 +1088,14 @@ def _validate_inherit_addresses(
             )
         if leaf not in accepted:
             raise DisciplineError(
-                f"{where}: {leaf!r} is no argument, parameter or engine setting "
-                "of the target program"
+                with_known_names(
+                    f"{where}: {leaf!r} is no argument, parameter or engine setting "
+                    "of the target program",
+                    leaf,
+                    accepted,
+                    "it has",
+                )
             )
-
-
-def _unsplit_reason(address: str, registry: CommandRegistry) -> str:
-    """Say why *address* names no program command followed by a key."""
-    words = address.split(".")
-    for length in range(len(words), 0, -1):
-        registered = registry.get(tuple(words[:length]))
-        if registered is None:
-            continue
-        path = ".".join(words[:length])
-        if registered.spec.program is None:
-            return f"names the command group {path!r}, not a program command followed by a key"
-        return f"names the program command {path!r} without a key after it"
-    return "names no command registered by the package or its declared dependencies"
 
 
 def _target_module(target: ProgramTarget) -> ModuleId:
@@ -1094,9 +1139,9 @@ def _target_spellings(
     target: ProgramTarget,
     resolutions: _ModuleResolutions,
     adjacency: Mapping[ModuleId, tuple[ModuleId, ...]],
-    engine: frozenset[str],
-) -> frozenset[str] | None:
-    """Return the leaves an ``@inherit`` address may name on *target*'s program.
+    engine: Iterable[str],
+) -> tuple[str, ...] | None:
+    """Return the leaves an ``@inherit`` address may name on *target*'s program, its own first.
 
     ``None`` when its module declares no such program.
     """
@@ -1106,4 +1151,5 @@ def _target_spellings(
         return None
     closure = _import_closure(module_id, adjacency)
     param_spellings = _closure_param_spellings({m: resolutions[m] for m in closure})
-    return _program_argument_spellings(resolutions[module_id], function) | param_spellings | engine
+    arguments = _program_argument_spellings(resolutions[module_id], function)
+    return tuple(name for names in (arguments, engine, param_spellings) for name in sorted(names))

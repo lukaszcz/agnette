@@ -307,11 +307,29 @@ def test_a_pin_falls_back_to_the_global_store(world: _World) -> None:
 
 
 def test_a_pin_naming_no_stored_version_is_an_error(world: _World) -> None:
-    world.install_project(_source(world.tmp / "src-p", "alpha", "3.0.0"))
+    world.install_global(_source(world.tmp / "src-g", "alpha", "3.0.0"))
     world.pin(alpha="9.0.0")
 
-    with pytest.raises(PackageActivationError):
+    with pytest.raises(PackageActivationError) as raised:
         world.select()
+
+    # Uninstalling the package would not drop its pin.
+    message = str(raised.value)
+    assert "9.0.0" in message
+    assert "3.0.0" in message
+    assert "[packages]" in message
+    assert "uninstall" not in message
+
+
+def test_a_missing_project_tree_names_the_project_remedies(world: _World) -> None:
+    alpha = world.install_project(_source(world.tmp / "src-p", "alpha"))
+    shutil.rmtree(alpha.root)
+
+    with pytest.raises(PackageActivationError) as raised:
+        world.select()
+
+    assert "agm pkg install --project" in str(raised.value)
+    assert "agm pkg uninstall --project alpha" in str(raised.value)
 
 
 def _go_source(world: _World, name: str, version: str = "1.0.0", *, command: str = "go") -> Path:

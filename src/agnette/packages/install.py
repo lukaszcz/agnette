@@ -54,7 +54,7 @@ from agnette.packages.distribution import (
     manifests_equivalent,
     materialize_distribution,
 )
-from agnette.packages.errors import DisciplineError, FetchError, error_detail
+from agnette.packages.errors import DisciplineError, FetchError, error_detail, with_known_names
 from agnette.packages.errors import PackageInstallError as PackageInstallError
 from agnette.packages.layout import StoreScope
 from agnette.packages.manifest import (
@@ -91,11 +91,14 @@ from agnette.packages.record import (
 from agnette.packages.store import (
     PackageStore,
     StoreLayers,
+    dependency_cycle,
     describe_store,
-    iter_store_version_dirs,
+    iter_store_package_dirs,
     met_by_tested_package,
+    project_flag,
     satisfying_inherited,
     satisfying_installed_package,
+    stored_versions,
     unsatisfied_requirement,
 )
 from agnette.packages.store import (
@@ -229,7 +232,8 @@ class _InstallState:
     index: ActivationIndex
     inherited: tuple[PackageInfo, ...] = ()
     missing: dict[str, ActivePackage] = field(default_factory=dict)
-    installing: set[Path] = field(default_factory=set)
+    #: Names by root of the packages whose dependencies are being resolved, outermost first.
+    installing: dict[Path, str] = field(default_factory=dict)
     resolved: set[Path] = field(default_factory=set)
     created: list[Path] = field(default_factory=list)
     replaced: list[tuple[Path, Path, Path]] = field(default_factory=list)
@@ -314,7 +318,9 @@ def activate_installed_package_with_plan(
 
     def activate(state: _InstallState) -> PackageInfo:
         if is_std_package_name(name):
-            raise PackageInstallError("the AgM-managed std package cannot be installed or switched")
+            raise PackageInstallError(
+                "the AgM-managed std package cannot be switched: it always has the version of AgM"
+            )
         package = next(
             (
                 package
@@ -384,7 +390,9 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
                 package.manifest.name, package.manifest.version
             )
         except ValueError as exc:
-            raise PackageInstallError(f"cannot refresh managed std package: {exc}") from exc
+            raise PackageInstallError(
+                f"cannot refresh managed std package: {error_detail(exc)}"
+            ) from exc
         installed = PackageInfo(destination, package.manifest)
         if dry_run.enabled():
             dry_run.print_operation("refresh-managed-stdlib", str(source))
@@ -442,9 +450,11 @@ def refresh_managed_stdlib(store: PackageStore, source: Path) -> PackageInfo:
                 except OSError as rollback_exc:
                     raise PackageInstallError(
                         f"cannot refresh managed std package and restore its previous tree: "
-                        f"{rollback_exc}"
+                        f"{error_detail(rollback_exc)}"
                     ) from rollback_exc
-            raise PackageInstallError(f"cannot refresh managed std package: {exc}") from exc
+            raise PackageInstallError(
+                f"cannot refresh managed std package: {error_detail(exc)}"
+            ) from exc
         finally:
             if staging is not None and staging.exists():
                 fs.rmtree(staging)
@@ -503,7 +513,7 @@ def _uninstall_package(layers: StoreLayers, target: str) -> str | None:
     try:
         tombstone = store.canonical_package_path(name, placeholder_version).parent / ".uninstalling"
     except ValueError as exc:
-        raise PackageInstallError(f"package store path is invalid for {name!r}: {exc}") from exc
+        raise PackageInstallError(f"cannot uninstall package {name!r}: {exc}") from exc
     active = index.packages.get(name)
     if version is not None and (active is None or active.version != version):
         return _uninstall_inactive_version(store, name, version)
@@ -593,7 +603,7 @@ def _uninstall_inactive_version(
     try:
         root = store.canonical_package_path(name, version)
     except ValueError as exc:
-        raise PackageInstallError(f"package store path is invalid for {name!r}: {exc}") from exc
+        raise PackageInstallError(f"cannot uninstall package {name!r}: {exc}") from exc
     tombstone = root.parent / f".uninstalling-{version}"
     if tombstone.exists() and not root.exists() and not dry_run.enabled():
         return _finish_uninstall(store, name, tombstone)
@@ -626,22 +636,31 @@ def _not_installed(
     """Say that *store* lacks *name* (at *version*, else any active version), naming what it has."""
 
     where = f"in the {describe_store(store)}"
-    try:
-        name_dir = store.package_path(name, semver.Version(0, 0, 0)).parent
-        stored = [path.name for path in iter_store_version_dirs(name_dir)]
-    except (OSError, ValueError):
-        stored = []
+    stored = ", ".join(stored_versions(store, name))
     if version is not None:
-        versions = f"; installed versions: {', '.join(stored)}" if stored else ""
-        return PackageInstallError(
-            f"package {name!r} version {version} is not installed {where}{versions}"
-        )
-    if stored:
+        subject = f"package {name!r} version {version}"
+        if stored:
+            return PackageInstallError(
+                f"{subject} is not installed {where}; installed versions: {stored}"
+            )
+    elif stored:
         return PackageInstallError(
             f"package {name!r} has no active version {where}; remove a stored one with "
-            f"`agm pkg uninstall {name}@VERSION` (stored: {', '.join(stored)})"
+            f"`agm pkg uninstall{project_flag(store)} {name}@VERSION` (stored: {stored})"
         )
-    return PackageInstallError(f"package {name!r} is not installed {where}")
+    else:
+        subject = f"package {name!r}"
+    # The index adds the editable packages, which have no directory in the store.
+    installed = {path.name for path in iter_store_package_dirs(store)}
+    installed.update(load_activation_index(store).packages)
+    return PackageInstallError(
+        with_known_names(
+            f"{subject} is not installed {where}",
+            name,
+            sorted(installed - {name, STD_PACKAGE_NAME}),
+            "installed packages",
+        )
+    )
 
 
 def _quarantine_refresh_digest(path: Path) -> Path | None:
@@ -686,7 +705,8 @@ def _validated_directory_package(source: Path) -> tuple[PackageInfo, bytes]:
 
     if source.is_symlink():
         raise PackageInstallError(
-            f"cannot install package from {source}: the package root is a symbolic link"
+            f"cannot install package from {source}: the package root is a symbolic link; "
+            "use the directory it points to"
         )
     root = source.resolve()
     try:
@@ -1026,7 +1046,7 @@ def _install_archive(
                 dependency_packages=state.resource_packages.values(),
             )
             if revalidated != metadata:
-                raise PackageInstallError(f"package archive changed while validating {archive}")
+                raise PackageInstallError("the archive changed while it was being validated")
         _activate_package(installed, state, editable_root=None, shadow=shadow)
         return installed
     except (ArchiveError, DisciplineError, PackageInstallError, ValueError) as exc:
@@ -1154,10 +1174,10 @@ def _resolve_dependencies(
     # Without this a diamond-shaped graph would be walked exponentially.
     root = package.root.resolve()
     if root in state.installing:
-        raise PackageInstallError(f"cyclic package dependency at {root}")
+        raise PackageInstallError(dependency_cycle(state.installing, root))
     if root in state.resolved:
         return
-    state.installing.add(root)
+    state.installing[root] = package.manifest.name
     try:
         _resolve_dependency_requirements(package, package.manifest.dependencies, state)
         if include_tests:
@@ -1165,7 +1185,7 @@ def _resolve_dependencies(
             _resolve_dependency_requirements(package, package.manifest.test_dependencies, state)
             state.tested = None
     finally:
-        state.installing.remove(root)
+        del state.installing[root]
     state.resolved.add(root)
 
 
@@ -1312,7 +1332,8 @@ def _fetch_archive_install(
     if dry_run.enabled():
         dry_run.print_operation("fetch-package", url)
         raise PackageInstallError(
-            f"cannot install URL package dependency during dry-run: {requirement} from {url}"
+            f"a dry run downloads nothing, so it cannot check the dependency {requirement} "
+            f"from {url}; install that package first"
         )
     scratch = state.store.root
     try:

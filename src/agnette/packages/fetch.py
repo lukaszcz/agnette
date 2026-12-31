@@ -12,7 +12,7 @@ from uuid import uuid4
 from agnette.core import http as core_http
 from agnette.packages.errors import FetchError as FetchError
 from agnette.packages.errors import error_detail
-from agnette.packages.manifest import parse_sha256
+from agnette.packages.manifest import SHA256_FORM, parse_sha256
 
 # Bounds one connect or read of the transport, and how long the archive's first
 # byte may take to arrive.  A healthy transfer of any size keeps going; the
@@ -55,7 +55,8 @@ def fetch_archive[T](
             digest = _download(requirement, url, archive, on_headers=connected)
         if digest != expected_digest:
             raise FetchError(
-                f"hash mismatch for {requirement}: expected sha256 {expected_digest}, got {digest}"
+                f"hash mismatch for {requirement}: the manifest gives sha256 {expected_digest}, "
+                f"but the downloaded archive has {digest}"
             )
         return handoff(archive)
     except BaseException:
@@ -165,5 +166,5 @@ def _expected_digest(requirement: str, expected_hash: str) -> str:
 
     digest = parse_sha256(expected_hash)
     if digest is None:
-        raise FetchError(f"hash mismatch for {requirement}")
+        raise FetchError(f"the hash {expected_hash!r} of {requirement} is not {SHA256_FORM}")
     return digest

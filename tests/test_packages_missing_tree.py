@@ -12,15 +12,14 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from semver import Version
 from typer.main import get_command
 
 import agnette.agm.cli as cli
-from agnette.packages.activation import load_activation_index, missing_tree_error
+from agnette.packages.activation import load_activation_index
 from agnette.packages.archive import write_archive
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import verify_record
-from agnette.packages.store import global_store, project_store
+from agnette.packages.store import global_store
 from tests._package_helpers import install_directory
 
 
@@ -136,13 +135,6 @@ def test_other_operations_name_both_remedies(tmp_path: Path, argv: list[str]) ->
     assert "agm pkg uninstall alpha" in result.stderr
     assert not _tree(tmp_path, "bravo").exists()
     assert _selected(tmp_path) == {"alpha": "1.0.0"}
-
-
-def test_a_project_selection_names_the_project_remedies(tmp_path: Path) -> None:
-    message = str(missing_tree_error(project_store(tmp_path), "alpha", Version.parse("1.0.0")))
-
-    assert "agm pkg install --project" in message
-    assert "agm pkg uninstall --project alpha" in message
 
 
 def test_a_linked_store_tree_is_not_taken_for_a_missing_one(tmp_path: Path) -> None:

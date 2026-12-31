@@ -11,7 +11,11 @@ from agnette.core.toml import dumps_toml, empty_toml_doc, set_toml_table_value
 from agnette.packages.discipline import DisciplineError, validate_unreserved_package_name
 from agnette.packages.distribution import MANIFEST_NAME
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from agnette.packages.manifest import ManifestError, load_manifest_text, parse_package_version
+from agnette.packages.manifest import (
+    ManifestError,
+    parse_package_version,
+    validate_package_name,
+)
 
 STARTER_MODULE_NAME = "main.agl"
 STARTER_MODULE_SOURCE = "program def main() -> unit = ()\n"
@@ -23,11 +27,13 @@ def run(args: PkgInitArgs) -> None:
     root = Path.cwd() if args.directory is None else Path(args.directory)
     try:
         parse_package_version(args.version, "--version")
-        content = render_manifest(
-            name=root.resolve().name if args.name is None else args.name, version=args.version
-        )
-        manifest = load_manifest_text(content)
-        validate_unreserved_package_name(manifest.name)
+        name = root.resolve().name if args.name is None else args.name
+        try:
+            validate_unreserved_package_name(validate_package_name(name))
+        except (DisciplineError, ManifestError) as exc:
+            choice = "" if args.name is not None else "; choose another with --name"
+            raise ManifestError(f"{exc}{choice}") from exc
+        content = render_manifest(name=name, version=args.version)
         manifest_path = root / MANIFEST_NAME
         if fs.exists(manifest_path):
             raise ManifestError(f"{manifest_path} already exists; {root} is already a package")
@@ -41,7 +47,7 @@ def run(args: PkgInitArgs) -> None:
         fs.write_text(manifest_path, content)
         if module_path in created:
             fs.write_text(module_path, STARTER_MODULE_SOURCE)
-    except (DisciplineError, ManifestError) as exc:
+    except ManifestError as exc:
         fail(exc)
     except OSError as exc:
         fail(exc, doing=f"cannot initialize a package in {root}")

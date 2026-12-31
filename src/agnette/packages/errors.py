@@ -1,6 +1,9 @@
 """Shared errors for package store operations."""
 
+from collections.abc import Iterable
 from pathlib import Path
+
+from agnette.util.text import name_clause
 
 
 class PackageInstallError(ValueError):
@@ -31,3 +34,16 @@ def error_detail(exc: BaseException, *, at: Path | None = None) -> str:
             return exc.strerror
         return f"{exc.strerror}: {filename}"
     return str(exc)
+
+
+def with_known_names(message: str, name: str, known: Iterable[str], label: str) -> str:
+    """Return *message* on the unknown *name*, followed by its :func:`name_clause` if any.
+
+    Names of more dot-separated words are listed after the others.
+    """
+
+    def words(candidate: str) -> int:
+        return candidate.count(".")
+
+    names = sorted(known, key=words)
+    return "; ".join(filter(None, (message, name_clause(name, names, label))))

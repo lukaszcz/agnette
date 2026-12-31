@@ -12,6 +12,8 @@ import pytest
 
 from agnette.packages.record import RecordError, read_record, verify_record, write_record
 
+_DIGEST = "sha256=" + "0" * 64
+
 
 def _package_tree(tmp_path: Path) -> Path:
     root = tmp_path / "review-tools"
@@ -125,23 +127,23 @@ def test_read_record_rejects_windows_drive_relative_and_rooted_paths(
 
 
 @pytest.mark.parametrize(
-    "content",
+    ("content", "named"),
     [
-        "\n",
-        "package.toml,sha256=" + "0" * 64 + "\npackage.toml,sha256=" + "0" * 64 + "\n",
-        "package.toml,not-a-digest\n",
-        "package.toml\n",
-        '"package.toml"unexpected,sha256=' + "0" * 64 + "\n",
-        '"package.toml,sha256=' + "0" * 64 + "\n",
-        '"package.toml"',
+        ("\n", "entry 1"),
+        (f"package.toml,{_DIGEST}\npackage.toml,{_DIGEST}\n", "package.toml"),
+        ("package.toml,not-a-digest\n", "'package.toml'.*'not-a-digest'"),
+        (f"a,{_DIGEST}\npackage.toml\n", "entry 2.*'package.toml'"),
+        (f'"package.toml"unexpected,{_DIGEST}\n', "record"),
+        (f'"package.toml,{_DIGEST}\n', "record"),
+        ('"package.toml"', "'package.toml'"),
     ],
 )
-def test_read_record_rejects_malformed_entries(tmp_path: Path, content: str) -> None:
+def test_read_record_rejects_malformed_entries(tmp_path: Path, content: str, named: str) -> None:
     root = tmp_path / "package"
     root.mkdir()
     (root / "RECORD").write_text(content, encoding="utf-8")
 
-    with pytest.raises(RecordError):
+    with pytest.raises(RecordError, match=named):
         read_record(root)
 
 
@@ -253,6 +255,19 @@ def test_record_wraps_hash_io_failures(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(Path, "open", fail_open)
     with pytest.raises(RecordError, match="blocked"):
         write_record(root)
+
+
+def test_verify_record_reports_every_difference_at_once(tmp_path: Path) -> None:
+    root = _package_tree(tmp_path)
+    (root / "gone.txt").write_text("recorded", encoding="utf-8")
+    write_record(root)
+
+    (root / "gone.txt").unlink()
+    _add_unrecorded_file(root)
+    _change_recorded_file(root)
+
+    with pytest.raises(RecordError, match=r"gone\.txt.*extra\.txt.*main\.agl"):
+        verify_record(root)
 
 
 def _change_recorded_file(root: Path) -> None:

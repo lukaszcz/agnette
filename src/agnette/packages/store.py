@@ -140,7 +140,7 @@ class PackageStore:
         candidate = logical_candidate
         while candidate != self.root:
             if candidate.is_symlink():
-                raise StorePathError(f"package store path contains a symlink: {candidate}")
+                raise StorePathError(f"package store path {candidate} is a symbolic link")
             candidate = candidate.parent
         return logical_candidate.resolve()
 
@@ -166,7 +166,7 @@ def unsatisfied_requirement(
     (the target store's packages) supplies the versions that were too low.
     """
 
-    need = f"package {requirer.manifest.name!r} requires {name!r} >= {requirement.version}"
+    need = _need(requirer, name, requirement)
     if source is not None:
         return (
             f"{need}, but its declared source provides {source.manifest.name!r} "
@@ -178,6 +178,21 @@ def unsatisfied_requirement(
         f"only {', '.join(versions)} {verb} installed" if versions else f"{name!r} is not installed"
     )
     return f"{need}, but {found} and the dependency declares no path or url to install it from"
+
+
+def _need(requirer: PackageInfo, name: str, requirement: DependencySpec) -> str:
+    return f"package {requirer.manifest.name!r} requires {name!r} >= {requirement.version}"
+
+
+def dependency_cycle(chain: Mapping[Path, str], root: Path) -> str:
+    """Describe the cycle closed by reaching the package at *root* again.
+
+    *chain* maps the roots of the packages being resolved to their names, outermost first.
+    """
+
+    roots = list(chain)
+    cycle = [chain[member] for member in (*roots[roots.index(root) :], root)]
+    return f"packages depend on each other in a cycle: {' -> '.join(cycle)}"
 
 
 def met_by_tested_package(
@@ -198,7 +213,10 @@ def met_by_tested_package(
     if tested is None or tested.manifest.name != name:
         return False
     if tested.manifest.version < requirement.version:
-        raise error(unsatisfied_requirement(requirer, name, requirement, source=tested))
+        raise error(
+            f"{_need(requirer, name, requirement)}, but {name!r}, the package under test, "
+            f"has version {tested.manifest.version}"
+        )
     return True
 
 
@@ -289,6 +307,16 @@ def iter_store_version_dirs(name_dir: Path) -> Iterator[Path]:
     """
 
     yield from _managed_subdirs(name_dir)
+
+
+def stored_versions(store: PackageStore, name: str) -> tuple[str, ...]:
+    """Return the versions of *name* installed in *store*; none for a name no package can have."""
+
+    try:
+        name_dir = store.package_path(name, semver.Version(0, 0, 0)).parent
+        return tuple(path.name for path in iter_store_version_dirs(name_dir))
+    except (OSError, ValueError):
+        return ()
 
 
 def _managed_subdirs(directory: Path) -> Iterator[Path]:

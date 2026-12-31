@@ -64,6 +64,7 @@ from agnette.host_params.inherit import (
 )
 from agnette.host_params.projection import config_raw_value
 from agnette.host_params.surface import ParamSurface, ParamSurfaceEntry
+from agnette.packages.errors import with_known_names
 
 __all__ = [
     "DeclaredProgram",
@@ -179,14 +180,19 @@ def _file_suffix(word: str, file: Path | None) -> str:
 
 
 def _warn_ignored_config_key(
-    source: ConfigSource, table: Table, leaf: str, kind: str, reason: str
+    source: ConfigSource, index: ClaimsIndex, table: Table, leaf: str, kind: str, reason: str
 ) -> None:
-    """Print the warning that the *kind* key *leaf* *source* sets in *table* is ignored."""
-    print(
+    """Print the warning that the *kind* key *leaf* *source* sets in *table* is ignored.
+
+    One that addresses nothing also gets the keys *index* accepts there.
+    """
+    warning = (
         f"warning: {kind} '{leaf}' in the '{display_table_path(table)}' table"
-        f"{_file_suffix('of', source.defining_file(table, leaf))} {reason} and will be ignored",
-        file=sys.stderr,
+        f"{_file_suffix('of', source.defining_file(table, leaf))} {reason} and will be ignored"
     )
+    if reason in (_UNDECLARED, _NOT_A_PARAMETER):
+        warning = with_known_names(warning, leaf, index.leaves(source, table), "known keys there")
+    print(warning, file=sys.stderr)
 
 
 def _report_undeclared_config_keys(
@@ -226,7 +232,7 @@ def _report_undeclared_config_keys(
                 reason = _LOOSE_ENTRY
             else:
                 reason = _POSITIONAL_ONLY if leaf in positional_only else _UNDECLARED
-            _warn_ignored_config_key(source, table, leaf, "config key", reason)
+            _warn_ignored_config_key(source, index, table, leaf, "config key", reason)
 
 
 def _report_unused_manifest_leaves(
@@ -254,7 +260,7 @@ def _report_unused_manifest_leaves(
         if table not in own_tables or index.consumed(source, table, leaf):
             continue
         reason = _POSITIONAL_ONLY if leaf in positional_only else _NOT_A_PARAMETER
-        _warn_ignored_config_key(source, table, leaf, "manifest config key", reason)
+        _warn_ignored_config_key(source, index, table, leaf, "manifest config key", reason)
 
 
 def resolve_param_values(

@@ -451,7 +451,7 @@ class TestResolveStdlibRoot:
             ActivationIndex({"std": ActivePackage(semver.Version.parse(AGM_VERSION))}),
         )
 
-        with pytest.raises(StdlibResolutionError, match="symlink"):
+        with pytest.raises(StdlibResolutionError, match="symbolic link"):
             select_stdlib_root(home=home, env={})
 
     def test_active_stdlib_store_path_must_be_a_directory(self, tmp_path: Path) -> None:

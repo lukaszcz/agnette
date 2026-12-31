@@ -82,7 +82,8 @@ def discover_development_packages(stores: StoreLayers, anchor: Path) -> tuple[Pa
             if dependency_root.is_symlink():
                 raise ValueError(
                     f"dependency {dependency_name!r} of package {manifest.name!r} cannot use "
-                    f"symbolic-link path {display_path(dependency_root)}"
+                    f"symbolic-link path {display_path(dependency_root)}; "
+                    "use the directory it points to"
                 )
             dependency_root = dependency_root.resolve()
             if is_package(dependency_root):

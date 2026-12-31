@@ -75,6 +75,17 @@ def toml_dict(value: object) -> TomlDict:
     return {}
 
 
+def toml_value_text(value: object) -> str:
+    """Spell the parsed TOML *value* for a message: a table as such, any other value as written."""
+    if isinstance(value, dict):
+        return "a table"
+    if isinstance(value, list):
+        return f"[{', '.join(map(toml_value_text, value))}]"
+    if isinstance(value, bool):
+        return str(value).lower()
+    return repr(value) if isinstance(value, str) else str(value)
+
+
 class TomlFileError(TomlError):
     """A TOML file that is not UTF-8 text or does not parse.
 

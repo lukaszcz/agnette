@@ -503,7 +503,7 @@ def test_effective_command_index_rejects_a_pinned_command_conflict_without_prove
 
     # bravo is newly pinned and has no provenance sidecar, so reconciling its
     # colliding command has no shadow history to consult.
-    with pytest.raises(PackageActivationError):
+    with pytest.raises(PackageActivationError, match="uninstall 'bravo'.*--shadow"):
         effective_command_index(home=home, proj_dir=project, cwd=project, env=env)
 
 
@@ -540,7 +540,7 @@ def test_effective_command_index_rejects_a_pinned_command_conflict_without_shado
 
     # bravo's own provenance sidecar records a later registration that never
     # claimed shadow intent over alpha's existing "launch" command.
-    with pytest.raises(PackageActivationError):
+    with pytest.raises(PackageActivationError, match="uninstall 'bravo'.*--shadow"):
         effective_command_index(home=home, proj_dir=project, cwd=project, env=env)
 
 
@@ -1087,30 +1087,25 @@ def test_activation_index_rejects_invalid_toml(tmp_path: Path) -> None:
         load_activation_index(global_store(home=home, env={"AGM_HOME": str(home)}))
 
 
-@pytest.mark.parametrize("pin", ("1.0", "not-a-version"))
-def test_package_pins_must_be_complete_semver(tmp_path: Path, pin: str) -> None:
-    project = tmp_path / "project"
-    config = project / "config"
-    config.mkdir(parents=True)
-    (config / "config.toml").write_text(f'[packages]\nalpha = "{pin}"\n', encoding="utf-8")
-
-    with pytest.raises(PackageActivationError):
-        select_active_packages(
-            home=tmp_path / "home",
-            proj_dir=project,
-            cwd=project,
-            env={},
-        )
-
-
-@pytest.mark.parametrize("config_text", ("[packages]\nalpha = 1\n", 'packages = "wrong"\n'))
-def test_package_pins_must_be_a_table_of_version_strings(tmp_path: Path, config_text: str) -> None:
+@pytest.mark.parametrize(
+    ("config_text", "key", "fault"),
+    (
+        ('[packages]\nalpha = "1.0"\n', "packages.alpha", "'1.0'"),
+        ("[packages]\nalpha = 1.0\n", "packages.alpha", "1.0"),
+        ('[packages]\n"a.b" = "1.0.0"\n', 'packages."a.b"', "'a.b'"),
+        ('[packages]\nstd = "1.0.0"\n', "packages.std", "remove the pin"),
+        ('packages = "wrong"\n', "packages", "'wrong'"),
+    ),
+)
+def test_an_invalid_package_pin_is_reported_with_its_key_and_file(
+    tmp_path: Path, config_text: str, key: str, fault: str
+) -> None:
     project = tmp_path / "project"
     config = project / "config"
     config.mkdir(parents=True)
     (config / "config.toml").write_text(config_text, encoding="utf-8")
 
-    with pytest.raises(PackageActivationError):
+    with pytest.raises(PackageActivationError) as raised:
         select_active_packages(
             home=tmp_path / "home",
             proj_dir=project,
@@ -1118,18 +1113,12 @@ def test_package_pins_must_be_a_table_of_version_strings(tmp_path: Path, config_
             env={},
         )
 
+    for named in (f" {key} ", str(config / "config.toml"), fault):
+        assert named in str(raised.value)
+
 
 def test_package_pins_are_empty_when_the_section_is_absent(tmp_path: Path) -> None:
     assert load_package_pins(home=tmp_path / "home", proj_dir=None, cwd=tmp_path, env={}) == {}
-
-
-def test_a_pin_of_the_managed_std_package_is_invalid(tmp_path: Path) -> None:
-    project = tmp_path / "project"
-    (project / "config").mkdir(parents=True)
-    (project / "config" / "config.toml").write_text('[packages]\nstd = "1.0.0"\n', encoding="utf-8")
-
-    with pytest.raises(PackageActivationError):
-        load_package_pins(home=tmp_path / "home", proj_dir=project, cwd=project, env={})
 
 
 def test_non_editable_package_cannot_escape_the_canonical_store_root(tmp_path: Path) -> None:

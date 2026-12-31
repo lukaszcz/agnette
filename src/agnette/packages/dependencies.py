@@ -19,6 +19,7 @@ from agnette.packages.model import PackageInfo, is_std_package_name, unmet_std_r
 from agnette.packages.store import (
     PackageStore,
     StoreLayers,
+    dependency_cycle,
     met_by_tested_package,
     satisfying_inherited,
     satisfying_installed_package,
@@ -36,7 +37,8 @@ class _CheckState:
     inherited: tuple[PackageInfo, ...] = ()
     # The package under test while its test dependencies are checked.
     tested: PackageInfo | None = None
-    checking: set[Path] = field(default_factory=set)
+    # Names by root of the packages being checked, outermost first.
+    checking: dict[Path, str] = field(default_factory=dict)
     checked: set[Path] = field(default_factory=set)
     resolved: dict[str, PackageInfo] = field(default_factory=dict)
     installed: tuple[PackageInfo, ...] | None = None
@@ -79,10 +81,10 @@ def _validate_package_dependencies(
     # revisiting it would only re-walk its subtree exponentially.
     root = package.root.resolve()
     if root in state.checking:
-        raise DependencyError(f"cyclic path dependency at {root}")
+        raise DependencyError(dependency_cycle(state.checking, root))
     if root in state.checked:
         return
-    state.checking.add(root)
+    state.checking[root] = package.manifest.name
     try:
         _validate_requirements(package, package.manifest.dependencies, state)
         if include_tests:
@@ -90,7 +92,7 @@ def _validate_package_dependencies(
             _validate_requirements(package, package.manifest.test_dependencies, state)
             state.tested = None
     finally:
-        state.checking.remove(root)
+        del state.checking[root]
     state.checked.add(root)
 
 
@@ -169,7 +171,9 @@ def _path_package(
     root = requirer.root / requirement.path
     subject = f"path dependency {name!r} of package {requirer.manifest.name!r}"
     if root.is_symlink():
-        raise DependencyError(f"cannot use {subject}: {root} is a symbolic link")
+        raise DependencyError(
+            f"cannot use {subject}: {root} is a symbolic link; use the directory it points to"
+        )
     try:
         # A path source is live source, satisfied on identity and structure.
         selected = PackageInfo.live_source(root.resolve())

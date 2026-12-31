@@ -17,6 +17,7 @@ from agnette.packages.errors import error_detail
 
 RECORD_NAME = "RECORD"
 _DIGEST_PREFIX = "sha256="
+_DIGEST_FORM = f"{_DIGEST_PREFIX}DIGEST (64 lowercase hexadecimal digits)"
 _LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 _HEX_DIGITS = frozenset("0123456789abcdef")
 
@@ -106,14 +107,16 @@ def parse_record(content: str) -> tuple[RecordEntry, ...]:
         raise RecordError(f"package record has a malformed entry: {exc}") from exc
     entries: list[RecordEntry] = []
     seen: set[str] = set()
-    for row in rows:
+    for number, row in enumerate(rows, 1):
         if len(row) != 2:
-            raise RecordError("package record entries must have a path and SHA-256 digest")
+            raise RecordError(
+                f"package record entry {number} must be PATH,{_DIGEST_FORM}, got {','.join(row)!r}"
+            )
         path = _record_path(row[0])
         if path in seen:
             raise RecordError(f"package record repeats path {path!r}")
         seen.add(path)
-        entries.append(RecordEntry(path, _record_digest(row[1])))
+        entries.append(RecordEntry(path, _record_digest(path, row[1])))
     return tuple(entries)
 
 
@@ -129,21 +132,22 @@ def verify_record(root: Path) -> tuple[RecordEntry, ...]:
         for path in paths
         if path.is_file() and path != record_path
     }
-    if expected.keys() != actual.keys():
-        differences = (
-            f"{label}: {', '.join(sorted(paths))}"
-            for label, paths in (
-                ("missing", expected.keys() - actual.keys()),
-                ("unrecorded", actual.keys() - expected.keys()),
-            )
-            if paths
+    changed = {
+        path
+        for path in expected.keys() & actual.keys()
+        if not hmac.compare_digest(expected[path], file_digest(actual[path]))
+    }
+    differences = [
+        f"{label}: {', '.join(sorted(paths))}"
+        for label, paths in (
+            ("missing", expected.keys() - actual.keys()),
+            ("unrecorded", actual.keys() - expected.keys()),
+            ("changed", changed),
         )
+        if paths
+    ]
+    if differences:
         raise RecordError(f"package files in {root} do not match RECORD ({'; '.join(differences)})")
-    for path, digest in expected.items():
-        if not hmac.compare_digest(digest, file_digest(actual[path])):
-            raise RecordError(
-                f"package file {path!r} in {root} does not match its SHA-256 digest in RECORD"
-            )
     return entries
 
 
@@ -259,14 +263,18 @@ def _record_path(value: str) -> str:
         or any(character in _LINE_BREAKS for character in value)
         or value == RECORD_NAME
     ):
-        raise RecordError(f"invalid package record path {value!r}")
+        raise RecordError(
+            f"package file path {value!r} cannot be recorded: it must be a relative path of "
+            "'/'-separated names, with no backslash, drive prefix, line break, '.' or '..', "
+            f"and not {RECORD_NAME} itself"
+        )
     return value
 
 
-def _record_digest(value: str) -> str:
-    """Validate and return one serialized SHA-256 digest."""
+def _record_digest(path: str, value: str) -> str:
+    """Validate and return the serialized SHA-256 digest of *path*."""
 
     digest = value.removeprefix(_DIGEST_PREFIX)
     if not value.startswith(_DIGEST_PREFIX) or not is_sha256_hex(digest):
-        raise RecordError("package record has an invalid SHA-256 digest")
+        raise RecordError(f"package record gives {path!r} the digest {value!r}, not {_DIGEST_FORM}")
     return digest

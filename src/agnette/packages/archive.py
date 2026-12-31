@@ -10,6 +10,7 @@ import zipfile
 import zlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, TypeVar, cast
 
@@ -75,9 +76,9 @@ def _too_many_entries() -> str:
     return f"package archive exceeds the {MAX_ARCHIVE_ENTRIES}-entry limit"
 
 
-def _entry_too_large(name: object = None) -> str:
-    entry = "an entry" if name is None else f"entry {name}"
-    return f"package archive {entry} exceeds the {MAX_ARCHIVE_ENTRY_SIZE // _MIB} MiB size limit"
+def _entry_too_large(name: object) -> str:
+    limit = MAX_ARCHIVE_ENTRY_SIZE // _MIB
+    return f"package archive entry {name} exceeds the {limit} MiB size limit"
 
 
 def _total_too_large() -> str:
@@ -86,6 +87,15 @@ def _total_too_large() -> str:
 
 class ArchiveError(ValueError):
     """Raised when a package archive cannot be safely created or verified."""
+
+
+def _foreign_archive(difference: str) -> ArchiveError:
+    """Reject an archive for a *difference* from what ``agm pkg create`` writes."""
+    return ArchiveError(f"{difference}; archives must be written by `agm pkg create`")
+
+
+def _damaged_archive(fault: str) -> ArchiveError:
+    return ArchiveError(f"package archive is damaged: {fault}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +136,8 @@ def write_archive(package_root: Path, destination: Path) -> ArchiveMetadata:
     root = _package_root(package_root)
     if not _directory_publication_supported():
         raise ArchiveError(
-            "cannot safely publish package archive: directory-relative operations are unavailable"
+            "cannot create a package archive on this platform, which lacks "
+            "directory-relative file operations"
         )
     source_root = _capture_source_root(root)
     try:
@@ -466,7 +477,7 @@ def _verify_open_archive(archive: zipfile.ZipFile) -> ArchiveMetadata:
         if name != record_name
     )
     if manifest_bytes != normalized_manifest(manifest):
-        raise ArchiveError("archive package manifest is not normalized")
+        raise _foreign_archive(f"{MANIFEST_NAME} in the package archive is not in normalized form")
     if entries != expected_entries:
         raise ArchiveError(
             "archive contents do not match RECORD for: "
@@ -487,10 +498,7 @@ def _read_archive(archive_path: Path, operation: Callable[[zipfile.ZipFile], T])
             _validate_central_directory_limits(archive_file)
             with zipfile.ZipFile(archive_file) as archive:
                 if archive.comment:
-                    raise ArchiveError(
-                        "package archive has a ZIP comment; archives must be written by "
-                        "`agm pkg create`"
-                    )
+                    raise _foreign_archive("package archive has a ZIP comment")
                 return operation(archive)
     except ArchiveError:
         raise
@@ -537,7 +545,7 @@ def _validate_central_directory_limits(archive: IO[bytes]) -> None:
                     )
                 directory_start = file_size - tail_size + offset - directory_size
                 if directory_start < 0:
-                    raise ArchiveError("package archive has an invalid central directory")
+                    raise _damaged_archive("its ZIP entry list is longer than the file")
                 archive.seek(directory_start)
                 remaining = directory_size
                 actual_entries = 0
@@ -547,30 +555,35 @@ def _validate_central_directory_limits(archive: IO[bytes]) -> None:
                         len(header) != _CENTRAL_DIRECTORY_HEADER_SIZE
                         or header[:4] != _CENTRAL_DIRECTORY_SIGNATURE
                     ):
-                        raise ArchiveError("package archive has an invalid central directory")
+                        raise _damaged_archive("its ZIP entry list is not where the file says")
                     variable_size = sum(
                         int.from_bytes(header[start : start + 2], "little")
                         for start in (28, 30, 32)
                     )
                     record_size = _CENTRAL_DIRECTORY_HEADER_SIZE + variable_size
                     if record_size > remaining:
-                        raise ArchiveError("package archive has an invalid central directory")
+                        raise _damaged_archive("its ZIP entry list is cut short")
                     actual_entries += 1
                     if actual_entries > MAX_ARCHIVE_ENTRIES:
                         raise ArchiveError(_too_many_entries())
                     archive.seek(variable_size, os.SEEK_CUR)
                     remaining -= record_size
                 if actual_entries != entries:
-                    raise ArchiveError("package archive central directory entry count is invalid")
+                    raise _damaged_archive(
+                        f"it lists {actual_entries} ZIP entries, not the {entries} it declares"
+                    )
                 return
         search_end = offset
 
 
 def _package_root(path: Path) -> Path:
     if path.is_symlink():
-        raise ArchiveError(f"package root {path} is a symbolic link")
+        raise ArchiveError(
+            f"package root {path} is a symbolic link; use the directory it points to"
+        )
     if not path.is_dir():
-        raise ArchiveError(f"package root {path} is not a directory")
+        problem = "is not a directory" if path.exists() else "does not exist"
+        raise ArchiveError(f"package root {path} {problem}")
     return path.resolve()
 
 
@@ -694,7 +707,11 @@ def _archive_contents(root: Path, manifest: PackageManifest) -> dict[str, bytes]
     )
     _validate_size_limits(
         len(selected) + 2,
-        [*(size for _, _, size in selected), len(manifest_content), record_size],
+        [
+            *((relative, size) for relative, _, size in selected),
+            (MANIFEST_NAME, len(manifest_content)),
+            (RECORD_NAME, record_size),
+        ],
     )
 
     contents = {MANIFEST_NAME: manifest_content}
@@ -757,42 +774,50 @@ def _archive_layout(
 ) -> tuple[str, str, str, dict[str, zipfile.ZipInfo]]:
     if not infos:
         raise ArchiveError("package archive is empty")
-    _validate_size_limits(len(infos), (info.file_size for info in infos))
+    _validate_size_limits(len(infos), ((info.filename, info.file_size) for info in infos))
     names = [info.filename for info in infos]
-    if any(stat.S_ISLNK(info.external_attr >> 16) for info in infos):
-        raise ArchiveError("package archive contains a symlink")
-    if any(info.is_dir() for info in infos):
-        raise ArchiveError("package archive contains a directory entry")
     for info in infos:
+        if stat.S_ISLNK(info.external_attr >> 16):
+            raise _foreign_archive(f"package archive entry {info.filename!r} is a symbolic link")
+        if info.is_dir():
+            raise _foreign_archive(f"package archive entry {info.filename!r} is a directory")
         _archive_path(info.filename)
         _validate_zip_info(info)
-    if names != sorted(names):
-        raise ArchiveError("package archive entries are not sorted")
-    if len(names) != len(set(names)):
-        raise ArchiveError("package archive repeats an entry")
+    for previous, name in pairwise(names):
+        if name == previous:
+            raise _foreign_archive(f"package archive repeats the entry {name!r}")
+        if name < previous:
+            raise _foreign_archive(
+                f"package archive entries are not sorted: {name!r} comes after {previous!r}"
+            )
     _reject_casefolding_collisions(names)
     _reject_file_descendant_conflicts(names)
     paths = tuple(PurePosixPath(name) for name in names)
     prefix_part = paths[0].parts[0]
-    if any(path.parts[0] != prefix_part or len(path.parts) < 2 for path in paths):
-        raise ArchiveError("package archive entries must share one directory prefix")
+    for path in paths:
+        if path.parts[0] != prefix_part or len(path.parts) < 2:
+            raise _foreign_archive(
+                f"package archive entry {str(path)!r} is not in the one top-level "
+                "NAME-VERSION directory that must hold every entry"
+            )
     prefix = prefix_part + "/"
     manifest_name = prefix + MANIFEST_NAME
     record_name = prefix + RECORD_NAME
-    if manifest_name not in names or record_name not in names:
-        raise ArchiveError("package archive requires package.toml and RECORD")
+    missing = [name for name in (manifest_name, record_name) if name not in names]
+    if missing:
+        raise _foreign_archive(f"package archive has no {' and no '.join(missing)}")
     return prefix, manifest_name, record_name, dict(zip(names, infos, strict=True))
 
 
-def _validate_size_limits(entry_count: int, sizes: Iterable[int]) -> None:
-    """Apply the archive reader's entry and expanded-size limits."""
+def _validate_size_limits(entry_count: int, sizes: Iterable[tuple[str, int]]) -> None:
+    """Apply the archive reader's entry and expanded-size limits to ``(name, size)`` pairs."""
 
     if entry_count > MAX_ARCHIVE_ENTRIES:
         raise ArchiveError(_too_many_entries())
     total_size = 0
-    for size in sizes:
+    for name, size in sizes:
         if size > MAX_ARCHIVE_ENTRY_SIZE:
-            raise ArchiveError(_entry_too_large())
+            raise ArchiveError(_entry_too_large(name))
         total_size += size
         if total_size > MAX_ARCHIVE_TOTAL_SIZE:
             raise ArchiveError(_total_too_large())
@@ -814,15 +839,17 @@ def _validate_zip_info(info: zipfile.ZipInfo) -> None:
         or info.volume != 0
         or info.reserved != 0
     ):
-        raise ArchiveError(
-            f"package archive entry {info.filename!r} has noncanonical ZIP metadata; "
-            "archives must be written by `agm pkg create`"
+        raise _foreign_archive(
+            f"package archive entry {info.filename!r} has noncanonical ZIP metadata"
         )
 
 
 def _archive_path(value: str) -> PurePosixPath:
     if not is_portable_relative_path(value):
-        raise ArchiveError(f"invalid package archive entry {value!r}")
+        raise ArchiveError(
+            f"package file path {value!r} is not a portable relative path "
+            "('/'-separated names, with no backslash, colon, '.' or '..')"
+        )
     path = PurePosixPath(value)
     if len(path.parts) > MAX_ARCHIVE_PATH_COMPONENTS:
         raise ArchiveError(
@@ -843,11 +870,16 @@ def _validate_portable_components(parts: tuple[str, ...], value: str) -> None:
             or stem in {"con", "prn", "aux", "nul"}
             or (len(stem) == 4 and stem[:3] in {"com", "lpt"} and stem[3] in "123456789¹²³")
         ):
-            raise ArchiveError(f"invalid Windows-portable archive component in {value!r}")
+            raise ArchiveError(
+                f"package file path {value!r} cannot be created on Windows because of the name "
+                f"{component!r}; rename it"
+            )
 
 
 def _validate_content_paths(prefix: str, contents: dict[str, bytes]) -> None:
-    _validate_size_limits(len(contents), (len(content) for content in contents.values()))
+    _validate_size_limits(
+        len(contents), ((path, len(content)) for path, content in contents.items())
+    )
     for path in contents:
         _archive_path(prefix + path)
     _reject_casefolding_collisions(contents)
@@ -866,21 +898,23 @@ def _manifest_from_bytes(content: bytes) -> PackageManifest:
     try:
         return load_manifest_text(content.decode())
     except (ManifestError, UnicodeDecodeError) as exc:
-        raise ArchiveError(f"cannot parse archive package manifest: {exc}") from exc
+        raise ArchiveError(
+            f"invalid {MANIFEST_NAME} in the package archive: {error_detail(exc)}"
+        ) from exc
 
 
 def _record_from_bytes(content: bytes) -> tuple[RecordEntry, ...]:
     try:
         entries = parse_record(content.decode())
     except (RecordError, UnicodeDecodeError) as exc:
-        raise ArchiveError(f"cannot parse archive RECORD: {exc}") from exc
+        raise ArchiveError(f"invalid RECORD in the package archive: {error_detail(exc)}") from exc
     for entry in entries:
         _archive_path(entry.path)
     _reject_casefolding_collisions(entry.path for entry in entries)
     if entries != tuple(sorted(entries, key=record_path_key)):
-        raise ArchiveError("archive RECORD entries are not sorted")
+        raise _foreign_archive("RECORD entries in the package archive are not sorted")
     if content != serialize_record(entries).encode():
-        raise ArchiveError("archive RECORD is not canonical")
+        raise _foreign_archive("RECORD in the package archive is not in canonical form")
     return entries
 
 
@@ -922,10 +956,13 @@ def _reject_file_descendant_conflicts(paths: Iterable[str]) -> None:
     """Reject ZIP entries that require one path to be both file and directory."""
 
     names = set(paths)
-    for name in names:
-        path = PurePosixPath(name)
-        if any(parent.as_posix() in names for parent in path.parents):
-            raise ArchiveError(f"package archive file conflicts with descendant entry {name!r}")
+    for name in sorted(names):
+        for parent in PurePosixPath(name).parents:
+            if parent.as_posix() in names:
+                raise _foreign_archive(
+                    f"package archive entry {parent.as_posix()!r} is a file, "
+                    f"but the entry {name!r} is inside it"
+                )
 
 
 def _reject_casefolding_collisions(paths: Iterable[str]) -> None:

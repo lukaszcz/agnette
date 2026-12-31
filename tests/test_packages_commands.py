@@ -602,10 +602,25 @@ def test_version_targets_reject_missing_versions_without_changing_selection(tmp_
     install_directory(_package(tmp_path).root, home=home, env={})
 
     for command in ("switch", "uninstall"):
-        assert _invoke(["pkg", command, "alpha@2.0.0"]).exit_code == 1
+        result = _invoke(["pkg", command, "alpha@2.0.0"])
+        assert result.exit_code == 1
+        assert "installed versions: 1.0.0" in result.stderr
         assert (
             str(load_activation_index(global_store(home=home)).packages["alpha"].version) == "1.0.0"
         )
+
+
+@pytest.mark.parametrize("target", ["alhpa", "alhpa@1.0.0"])
+def test_uninstall_names_the_installed_package_a_mistyped_name_is_like(
+    tmp_path: Path, target: str
+) -> None:
+    home = _context(tmp_path).home
+    install_directory(_package(tmp_path).root, home=home, env={}, editable=True)
+
+    result = _invoke(["pkg", "uninstall", target])
+
+    assert result.exit_code == 1
+    assert "did you mean 'alpha'" in result.stderr
 
 
 def test_switch_rejects_incomplete_targets_and_keeps_activation(tmp_path: Path) -> None:
@@ -736,6 +751,7 @@ def test_check_command_reports_unsatisfied_python_requirements(
     assert "agm-test-absent-alpha>=1" in err
     assert "packaging<1" in err
     assert "packaging>=1" not in err
+    assert "agm pkg install" in err
     assert python_installer.runs == []
 
 

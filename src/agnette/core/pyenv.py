@@ -171,12 +171,17 @@ def _parse_requirement(spec: str) -> Requirement | str:
     try:
         requirement = Requirement(spec)
     except InvalidRequirement as exc:
-        return f"is not a PEP 508 requirement: {exc}"
+        # Only the first line says why; the rest draws a caret under the text.
+        reason, *_ = str(exc).splitlines()
+        return f"is not a PEP 508 requirement such as 'requests>=2.31': {reason}"
     if requirement.url is not None:
         return "must not be a direct URL reference"
     marker = requirement.marker
     if marker is not None and marker_value(marker, context="requirement") is None:
-        return "has a marker it cannot evaluate"
+        return (
+            "has a marker that cannot be evaluated: it uses a variable that requirements do not "
+            "have, such as 'extra', or compares incomparable values"
+        )
     return requirement
 
 

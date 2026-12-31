@@ -2030,7 +2030,7 @@ def test_install_refuses_cyclic_and_mismatched_path_dependencies(tmp_path: Path)
         "1.0.0",
         '\n[dependencies]\nalpha = { version = "1", path = "../alpha" }\n',
     )
-    with pytest.raises(PackageInstallError):
+    with pytest.raises(PackageInstallError, match="alpha -> bravo -> alpha"):
         install_directory(alpha, home=home, env={})
 
     wrong = _package(tmp_path / "wrong", "wrong", "1.0.0")

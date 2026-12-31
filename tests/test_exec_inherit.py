@@ -451,7 +451,9 @@ class TestPrecedence:
 
 
 class TestUnregisteredTargets:
-    @pytest.mark.parametrize("address", ["nope.limit", "tools.review", "tools.limit"])
+    @pytest.mark.parametrize(
+        "address", ["nope.limit", "tools.reveiw.limit", "tools.review", "tools.limit"]
+    )
     def test_an_address_naming_no_command_warns_and_contributes_nothing(
         self,
         address: str,
@@ -466,6 +468,7 @@ class TestUnregisteredTargets:
 
         assert out == "1\n"
         assert address in err
+        assert "tools.review" in err
 
     def test_a_declared_command_group_is_not_a_target(
         self,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import struct
 import tempfile
 import zipfile
@@ -975,7 +976,7 @@ def test_write_archive_reports_uninspectable_destination_and_source(
 
 
 def test_write_archive_reports_invalid_roots_manifests_and_destinations(tmp_path: Path) -> None:
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match="does not exist"):
         write_archive(tmp_path / "missing", tmp_path / "package.agmpkg")
 
     package = _package_tree(tmp_path)
@@ -1250,7 +1251,7 @@ def test_archive_verification_rejects_file_descendant_conflicts(tmp_path: Path) 
         ],
     )
 
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match=r"src/custom' .*src/custom/main\.agl"):
         _verify(archive_path)
 
 
@@ -1266,7 +1267,7 @@ def test_archive_verification_rejects_repeated_entries(tmp_path: Path) -> None:
             ],
         )
 
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match=r"package\.toml"):
         _verify(archive_path)
 
 
@@ -1278,7 +1279,7 @@ def test_archive_verification_rejects_a_symlink_entry(tmp_path: Path) -> None:
         archive.writestr(record, b"")
         archive.writestr("review_tools-1.2.3/package.toml", b"")
 
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match="RECORD"):
         _verify(archive_path)
 
 
@@ -1298,7 +1299,7 @@ def test_archive_reader_rejects_manifest_prefix_and_record_errors(tmp_path: Path
 
     contents[prefix + "package.toml"] = b"[package\n"
     write_zip(archive_path, list(contents.items()))
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match=r"package\.toml"):
         _verify(archive_path)
 
     write_archive(root, archive_path)
@@ -1328,7 +1329,7 @@ def test_archive_reader_rejects_a_tree_without_its_manifest_or_its_record(
     del contents["review_tools-1.2.3/" + missing]
     write_zip(archive_path, list(contents.items()))
 
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match=f"no .*{missing}"):
         _verify(archive_path)
 
 
@@ -1359,7 +1360,7 @@ def test_write_archive_rejects_windows_portability_invalid_components(
     root = _package_tree(tmp_path)
     (root / component).write_text("bad", encoding="utf-8")
 
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match=re.escape(component)):
         write_archive(root, tmp_path / "package.agmpkg")
 
 
@@ -1612,7 +1613,7 @@ def test_archive_readers_reject_directory_entries(tmp_path: Path) -> None:
     with zipfile.ZipFile(archive_path, "w") as archive:
         archive.writestr("review_tools-1.2.3/directory/", b"")
 
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match="directory/"):
         _verify(archive_path)
 
 
@@ -1798,7 +1799,7 @@ def test_validate_archive_source_rejects_a_resource_the_distribution_excludes(
     (prompts / "review.md").write_text("review", encoding="utf-8")
     (root / ".gitignore").write_text("prompts/\n", encoding="utf-8")
 
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match="gitignore"):
         validate_archive_source(root)
 
 
@@ -1828,7 +1829,7 @@ def test_validate_archive_source_parses_each_module_once(
 
 
 def test_validate_archive_source_rejects_a_module_the_distribution_excludes(tmp_path: Path) -> None:
-    """An ignored module still imported by one that ships."""
+    """An ignored module still imported by one that ships, or run by a command."""
     root = _package_tree(tmp_path)
     (root / MODULE_TREE_DIRNAME / "helper.agl").write_text(
         "def twice(x: int) -> int = x + x\n", encoding="utf-8"
@@ -1838,7 +1839,13 @@ def test_validate_archive_source_rejects_a_module_the_distribution_excludes(tmp_
     )
     (root / ".gitignore").write_text("helper.agl\n", encoding="utf-8")
 
-    with pytest.raises(ArchiveError):
+    with pytest.raises(ArchiveError, match=r"helper\.agl.*main\.agl.*gitignore"):
+        validate_archive_source(root)
+
+    (root / ".gitignore").write_text("main.agl\n", encoding="utf-8")
+    with (root / "package.toml").open("a", encoding="utf-8") as manifest:
+        manifest.write('[commands]\nreview = { program = "review_tools/main::main" }\n')
+    with pytest.raises(ArchiveError, match=r"main\.agl of command .*gitignore"):
         validate_archive_source(root)
 
 
