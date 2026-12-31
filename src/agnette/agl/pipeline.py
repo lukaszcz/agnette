@@ -1937,21 +1937,12 @@ class PipelineDriver:
         # exactly once per host invocation, however many times the host resumes
         # the pipeline.
         if executable is None:
-            from agnette.agl.lower import lower_program
-            from agnette.agl.syntax.resources import ResourceError
-            from agnette.agl.typecheck.program import top_level_type_labeller
-
-            try:
-                with frontend_recursion_boundary():
-                    executable = lower_program(
-                        compiled, label_type=top_level_type_labeller(resolved, compiled.checked)
-                    )
-            except (AglError, ResourceError) as exc:
-                diagnostic = diagnostic_from_span(str(exc), exc.span)
+            executable, lowering_diagnostics = _run_lower_program(compiled, resolved)
+            if executable is None:
                 return (
                     RunResult(
                         ok=False,
-                        diagnostics=[diagnostic],
+                        diagnostics=list(lowering_diagnostics),
                         error=None,
                         warnings=list(warnings),
                     ),
@@ -2558,12 +2549,34 @@ def _run_matchcompile_program(
     return result.compiled, ()
 
 
-def check_resolved_statically(resolved: "ResolvedProgram") -> "tuple[Diagnostic, ...]":
-    """Type-check and match-compile *resolved*, returning the failing stage's diagnostics."""
+def _run_lower_program(
+    compiled: "MatchCompiledProgram",
+    resolved: "ResolvedProgram",
+) -> "tuple[ExecutableProgram | None, tuple[Diagnostic, ...]]":
+    """Lower and link a match-compiled program without raising."""
+    from agnette.agl.lower import lower_program
+    from agnette.agl.syntax.resources import ResourceError
+    from agnette.agl.typecheck.program import top_level_type_labeller
+
+    try:
+        with frontend_recursion_boundary():
+            executable = lower_program(
+                compiled, label_type=top_level_type_labeller(resolved, compiled.checked)
+            )
+    except (AglError, ResourceError) as exc:
+        return None, (diagnostic_from_span(str(exc), exc.span),)
+    return executable, ()
+
+
+def compilation_diagnostics(resolved: "ResolvedProgram") -> "tuple[Diagnostic, ...]":
+    """Type-check, match-compile and lower *resolved*, returning the failing stage's diagnostics."""
     checked, diagnostics = _run_typecheck_program(resolved)
     if checked is None:
         return diagnostics
-    return _run_matchcompile_program(checked, resolved)[1]
+    compiled, diagnostics = _run_matchcompile_program(checked, resolved)
+    if compiled is None:
+        return diagnostics
+    return _run_lower_program(compiled, resolved)[1]
 
 
 def _extern_declaration_sort_key(

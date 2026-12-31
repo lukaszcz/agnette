@@ -7293,17 +7293,19 @@ class TestPackageInstall:
         env["AGM_HOME"] = str(tmp_path / "agm-home")
         one = _write_store_test_package(tmp_path / "alpha-one", "alpha", "1.0.0")
         two = _write_store_test_package(tmp_path / "alpha-two", "alpha", "2.0.0")
-        # Name resolution is part of install-time package validation, so the
-        # version that must not be selected fails later, when it is typechecked.
-        (two / "src" / "main.agl").write_text(
-            'let broken: int = "text"\nprogram def main() -> unit = ()\n', encoding="utf-8"
-        )
+        for package, label in ((one, "one"), (two, "two")):
+            (package / "src" / "main.agl").write_text(
+                f'def label() -> text = "{label}"\n', encoding="utf-8"
+            )
         project = tmp_path / "project"
         config = project / "config"
         config.mkdir(parents=True)
         (config / "config.toml").write_text('[packages]\nalpha = "1.0.0"\n', encoding="utf-8")
         program = project / "program.agl"
-        program.write_text("import alpha/main\nprogram def main() -> unit = ()\n", encoding="utf-8")
+        program.write_text(
+            "import alpha/main as alpha\nprogram def main() -> unit = print(alpha::label())\n",
+            encoding="utf-8",
+        )
 
         run_agm(["pkg", "install", str(one)], env=env, cwd=tmp_path)
         run_agm(["pkg", "install", str(two)], env=env, cwd=tmp_path)
@@ -7312,7 +7314,7 @@ class TestPackageInstall:
         pinned = run_agm(["exec", str(program)], env=env, cwd=project)
         pinned_listing = run_agm(["pkg", "list"], env=env, cwd=project)
         del env["PROJ_DIR"]
-        unpinned = run_agm(["exec", str(program)], env=env, cwd=tmp_path, check=False)
+        unpinned = run_agm(["exec", str(program)], env=env, cwd=tmp_path)
 
         store = tmp_path / "agm-home" / "packages" / "alpha"
         assert (store / "1.0.0").is_dir()
@@ -7323,8 +7325,8 @@ class TestPackageInstall:
             "alpha 1.0.0 active global",
             "alpha 2.0.0 active global (shadowed)",
         ]
-        assert pinned.returncode == 0
-        assert unpinned.returncode == 1
+        assert pinned.stdout == "one\n"
+        assert unpinned.stdout == "two\n"
 
 
 def _write_marked_package(

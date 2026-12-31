@@ -609,16 +609,18 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
     ("pkg", "check"): textwrap.dedent("""\
         agm pkg check [DIR]
 
-        Validate the package in DIR (default: the current directory): manifest,
-        module-tree discipline, registered program references, test modules in
-        tests/ with [test.dependencies], and [python] and [test.python]
-        requirements, which are reported, not installed (see agm pkg sync).
+        Validate and compile the package in DIR (default: the current directory):
+        manifest, module-tree discipline, registered program references, every
+        module including those in tests/, with [test.dependencies], and [python]
+        and [test.python] requirements, which are reported, not installed (see
+        agm pkg sync).
     """),
     ("pkg", "create"): textwrap.dedent("""\
         agm pkg create [-o FILE] [--dry-run] [DIR]
 
-        Validate the package in DIR (default: the current directory) and write
-        a deterministic <name>-<version>.agmpkg archive beside it, or to FILE.
+        Validate and compile the package in DIR (default: the current directory)
+        and write a deterministic <name>-<version>.agmpkg archive beside it, or
+        to FILE.
         tests/ and the manifest's [test] tables are left out.
 
         Options:
@@ -628,11 +630,12 @@ _PATH_HELP_TEXTS: dict[tuple[str, ...], str] = {
         agm pkg install [--project] [--editable] [--reinstall] [--shadow] [--dry-run] SRC
 
         Install a package directory or .agmpkg archive into the store and
-        activate it. URL dependencies are fetched and verified against their
-        SHA-256. If any [python] requirement of the packages a sync covers (see
-        sync) is unsatisfied, all of them are installed together into AgM's
-        interpreter (uv, else pip); a failure fails the install. Installing a
-        selected version whose store directory is gone re-creates it.
+        activate it. A package that does not compile is refused. URL
+        dependencies are fetched and verified against their SHA-256. If any
+        [python] requirement of the packages a sync covers (see sync) is
+        unsatisfied, all of them are installed together into AgM's interpreter
+        (uv, else pip); a failure fails the install. Installing a selected
+        version whose store directory is gone re-creates it.
 
         With --project the package goes into the current project's store, which
         is visible only inside the project and whose packages replace

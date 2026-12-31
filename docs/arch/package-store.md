@@ -14,7 +14,7 @@ A source directory ships as its *distribution*: a normalized manifest plus the f
 
 - **Transactional.** Installation resolves the dependency closure, stages and verifies the tree, and publishes it by atomic rename under a store lock. A failure before activation rolls back.
 - **One target store.** Every operation changes one store. A project operation sees the global selection beneath it; a global operation never sees project stores.
-- **Checked before activation.** Command conflicts and Python requirements are settled before a selection is published.
+- **Checked before activation.** The package must compile, and command conflicts and Python requirements are settled before a selection is published.
 - **Verified at installation.** Each tree carries hashes of its files. Reading or running a package does not verify them again, except for `std`.
 - **Development installs.** An editable installation also resolves the package's own test dependencies.
 

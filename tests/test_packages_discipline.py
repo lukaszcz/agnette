@@ -187,22 +187,6 @@ class TestPackageDiscipline:
                 read_module=modules.__getitem__,
             )
 
-    def test_defers_archive_import_validation_until_dependencies_are_available(self) -> None:
-        modules = {f"{MODULE_TREE_DIRNAME}/main.agl": "import helpers/api\n"}
-        manifest = PackageManifest(
-            "custom",
-            semver.Version.parse("1.0.0"),
-            dependencies={
-                "helpers": DependencySpec(semver.Version.parse("1.0.0")),
-            },
-        )
-
-        validate_archive_package(
-            manifest,
-            archive_paths=modules,
-            read_module=modules.__getitem__,
-        )
-
     def test_archive_import_validation_accepts_a_bundled_extern_companion(self) -> None:
         files = {
             f"{MODULE_TREE_DIRNAME}/main.agl": "extern def execute() -> unit\n",
@@ -518,22 +502,30 @@ class TestPackageDiscipline:
         validate_package(package)
 
     @pytest.mark.parametrize(
-        ("declaration", "call"),
+        ("declaration", "call", "inherited"),
         (
-            ("scope S\n  record resource\n    value: text\nend S", "S::resource"),
-            ("enum Value | resource(value: text)", "Value::resource"),
-            ("scope S\n  exception resource\n    value: text\nend S", "S::resource"),
-            ("scope S\n  record resource-dir\n    value: text\nend S", "S::resource-dir"),
-            ("enum Value | resource-dir(value: text)", "Value::resource-dir"),
-            ("scope S\n  exception resource-dir\n    value: text\nend S", "S::resource-dir"),
+            ("scope S\n  record resource\n    value: text\nend S", "S::resource", ""),
+            ("enum Value | resource(value: text)", "Value::resource", ""),
+            (
+                "scope S\n  exception resource\n    value: text\nend S",
+                "S::resource",
+                ', message = "m"',
+            ),
+            ("scope S\n  record resource-dir\n    value: text\nend S", "S::resource-dir", ""),
+            ("enum Value | resource-dir(value: text)", "Value::resource-dir", ""),
+            (
+                "scope S\n  exception resource-dir\n    value: text\nend S",
+                "S::resource-dir",
+                ', message = "m"',
+            ),
         ),
     )
     def test_accepts_qualified_constructor_named_like_resource_builtin(
-        self, tmp_path: Path, declaration: str, call: str
+        self, tmp_path: Path, declaration: str, call: str, inherited: str
     ) -> None:
         package = _custom_package(tmp_path)
         (package.module_root / "main.agl").write_text(
-            f'{declaration}\nlet value = {call}(value = "not/a/resource")\n'
+            f'{declaration}\nlet value = {call}(value = "not/a/resource"{inherited})\n'
         )
 
         validate_package(package)
@@ -554,7 +546,7 @@ class TestPackageDiscipline:
         package = _custom_package(tmp_path)
         (package.module_root / "main.agl").write_text(
             "import std/prelude::{resource as asset}\n"
-            "program def main() -> text =\n"
+            "def main() -> text =\n"
             f"  {binding} asset = fn(path: text) => path\n"
             '  asset("not/a/resource")\n'
         )
@@ -2060,11 +2052,6 @@ class TestPackageCheckTestModules:
         assert [m.path_str() for m in resolution.test_modules] == ["custom/tests/entry"]
         assert resolution.resolutions.keys() == resolution.modules.keys()
         assert not resolution.test_modules.keys() & resolution.shipped_resolutions.keys()
-
-    def test_a_package_without_tests_is_not_type_checked(self, tmp_path: Path) -> None:
-        root = _tested_package(tmp_path, {"src/main.agl": 'def f() -> int = "text"\n'})
-
-        assert _check(root) == 0
 
     @pytest.mark.parametrize("stored", [False, True], ids=["path", "store"])
     def test_accepts_a_test_dependency_depending_back_on_the_package(

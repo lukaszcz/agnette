@@ -375,7 +375,7 @@ def test_scoped_function_blocks_scoped_resource_alias_during_nested_lookup(
         "  def asset(path: text) -> text = path\n"
         "\n"
         "  scope Templates\n"
-        '    let prompt = asset("prompts/missing.md")\n'
+        '    def prompt() -> text = asset("prompts/missing.md")\n'
         "  end Templates\n"
         "end Assets\n"
         "\n"
@@ -416,7 +416,7 @@ def test_package_validation_uses_the_resolved_resource_declaration(tmp_path: Pat
     (module_root / "main.agl").write_text(
         """import std/prelude::{resource as asset}
 def asset(path: text) -> text = path
-let local = asset("prompts/missing.md")
+def local() -> text = asset("prompts/missing.md")
 program def main() -> unit = ()
 """,
         encoding="utf-8",
