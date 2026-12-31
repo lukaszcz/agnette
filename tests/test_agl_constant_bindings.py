@@ -1,53 +1,58 @@
-"""Tests for module-local constant classification and folding."""
+"""Constants reached through a chain of bindings that doubles its references at every step.
+
+Following every path of such a chain would never end.
+"""
 
 from __future__ import annotations
 
-from agnette.agl.modules.ids import ENTRY_ID
-from agnette.agl.scope.symbols import ModuleResolution
-from agnette.agl.syntax.nodes import Expr, LetDecl
-from agnette.agl.syntax.types import TypeExpr
-from agnette.agl.typecheck.constant_bindings import ModuleConstantBindings
-from tests.agl.module_graph import resolve_entry
+import pytest
 
-_DEPTH = 20
+from agnette.agl.typecheck.env import AglTypeError
+from tests.agl.module_graph import resolve_and_check_entry
+from tests.agl.qualifier_support import span_text
 
-
-class _CountingBindings(ModuleConstantBindings):
-    """Count initializer lookups while exercising the public binding behavior."""
-
-    def __init__(self, resolved: ModuleResolution) -> None:
-        self.initializer_lookups = 0
-        super().__init__(resolved, ENTRY_ID, is_constructor=lambda _node_id: False)
-
-    def initializer_for(self, node_id: int) -> tuple[Expr, TypeExpr | None] | None:
-        self.initializer_lookups += 1
-        return super().initializer_for(node_id)
+_DEPTH = 64
 
 
-def _chain() -> tuple[_CountingBindings, Expr]:
-    source = 'let a0 = ""\n' + "".join(
+def _chain(first: str) -> str:
+    """*first* declares ``a0``; each later binding reads the one before it twice."""
+    return f"{first}\n" + "".join(
         f'let a{index} = "%{{a{index - 1}}}%{{a{index - 1}}}"\n' for index in range(1, _DEPTH + 1)
     )
-    resolved = resolve_entry(source, default_stdlib=False)
-    declaration = next(
-        item
-        for item in resolved.program.body.items
-        if isinstance(item, LetDecl) and item.name == f"a{_DEPTH}"
+
+
+@pytest.mark.parametrize(
+    ("first", "fixed"),
+    [('let a0 = ""', True), ('var a0 = ""', False), ('@param\nlet a0 = ""', False)],
+    ids=["let", "var", "param"],
+)
+def test_a_shell_hole_is_fixed_if_every_binding_of_its_chain_is(first: str, fixed: bool) -> None:
+    source = _chain(first) + f'program def main() -> unit =\n  exec "echo %{{a{_DEPTH}}}"\n'
+
+    warnings = resolve_and_check_entry(source).warnings
+
+    assert [warning.warning_name for warning in warnings] == (
+        [] if fixed else ["unquoted-exec-hole"]
     )
-    return _CountingBindings(resolved), declaration.value
 
 
-def test_fixed_classification_memoizes_shared_initializers() -> None:
-    bindings, initializer = _chain()
+@pytest.mark.parametrize(
+    ("first", "key", "duplicate"),
+    [
+        ('let a0 = ""', '""', True),
+        ('let a0 = ""', '"x"', False),
+        ('var a0 = ""', '""', False),
+    ],
+    ids=["same-text", "other-text", "var"],
+)
+def test_a_dict_key_is_compared_by_the_text_its_chain_folds_to(
+    first: str, key: str, duplicate: bool
+) -> None:
+    source = _chain(first) + f"let d = {{a{_DEPTH}: 1, {key}: 2}}\n"
 
-    assert bindings.is_fixed(initializer)
-    assert bindings.initializer_lookups <= 3 * _DEPTH
-
-
-def test_hole_folding_memoizes_shared_initializers() -> None:
-    from agnette.agl.syntax.module_constants import fold_hole_text
-
-    bindings, initializer = _chain()
-
-    assert fold_hole_text(initializer, initializer_for=bindings.initializer_for) == ""
-    assert bindings.initializer_lookups <= 3 * _DEPTH
+    if not duplicate:
+        resolve_and_check_entry(source)
+        return
+    with pytest.raises(AglTypeError) as caught:
+        resolve_and_check_entry(source)
+    assert span_text(source, caught.value.span) == f"{key}: 2"
