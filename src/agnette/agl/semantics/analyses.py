@@ -503,10 +503,7 @@ def compute_declaration_flags(table: TypeTable, policy: LeafPolicy) -> Declarati
             templates = templates_of[decl_id]
             own_var_field_bad = policy.var_fields_bad and (
                 bool(typedef.mutable_fields)
-                or (
-                    typedef.kind == "enum"
-                    and any(defs[member.decl_id].mutable_fields for member in typedef.members)
-                )
+                or any(defs[member.decl_id].mutable_fields for member in typedef.members)
             )
             template_bad = own_var_field_bad or any(
                 _template_is_flagged(

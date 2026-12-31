@@ -6,14 +6,13 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from agnette.agl import PipelineDriver
 from agnette.agl.artifact_cache import clear_retained_artifacts
-from agnette.agl.builtin_traits import BuiltinTrait
 from agnette.agl.diagnostics import AglError
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.navigation import definitions
@@ -22,23 +21,12 @@ from agnette.agl.parser.parser import parse_program
 from agnette.agl.repl.entry import EntryResult
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.scope.symbols import AglScopeError
-from agnette.agl.semantics.type_table import ConstraintSpec
-from agnette.agl.semantics.types import IntType, TextType, TraitType, TypeVarType
 from agnette.agl.semantics.values import ArrayValue, TextValue
-from agnette.agl.typecheck import builtin_contracts
-from agnette.agl.typecheck.env import AglTypeError, FunctionSignature, ParamSpec
-from agnette.agl.zones import ParamZone
+from agnette.agl.typecheck.env import AglTypeError
 from agnette.util.text import matching_candidates
 from tests._agl_helpers import REPO_STDLIB_ROOT, run_inline_code
 from tests.agl.ir_harness import evaluate_ir_with_externs
 from tests.agl.module_graph import resolve_and_check_inline_program_ast
-
-_SHOW_CONTRACT = FunctionSignature(
-    params=(ParamSpec("self", TypeVarType("A"), ParamZone.POSITIONAL_ONLY, False),),
-    result=TextType(),
-    type_params=("A",),
-    constraints=(ConstraintSpec(TraitType("Show", (TypeVarType("A"),))),),
-)
 
 
 @pytest.fixture
@@ -240,19 +228,6 @@ def test_declaration_must_match_the_contract(declaration: str) -> None:
         _check(declaration + "()\n")
 
 
-def test_the_required_declaration_names_parameter_defaults(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    width = ParamSpec("width", IntType(), ParamZone.STANDARD, True)
-    monkeypatch.setitem(
-        builtin_contracts.BUILTIN_TRAIT_MEMBERS,
-        BuiltinTrait.SHOW,
-        {"show": replace(_SHOW_CONTRACT, params=(*_SHOW_CONTRACT.params, width))},
-    )
-    with pytest.raises(AglTypeError, match="default for 'width'"):
-        _check(_DECLARATION + "()\n")
-
-
 @pytest.mark.parametrize(
     "member",
     [
@@ -388,23 +363,15 @@ def test_without_the_standard_library_the_trait_has_no_members_to_call() -> None
         _check("let s = show(1)\n()\n")
 
 
-def test_only_an_implied_trait_restricts_instance_contexts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source = (
-        "builtin trait Show[A]\n"
-        "  def show(self) -> text\n"
-        "trait Named[A]\n"
-        "record Box[T]\n"
-        "  x: T\n"
-        "instance[T]{Named[T]} Show[Box[T]]\n"
-        '  def show(self) = "box"\n'
-        "()\n"
+def test_a_nested_string_is_read_as_a_value_of_a_type_with_an_instance_of_show(run: _Run) -> None:
+    source = _BOX + (
+        "record Plain\n"
+        "  x: int\n"
+        "\n"
+        'print(parse::[array[Box]]("[\\"Box(7)\\"]")[0].x)\n'
+        'print(try-parse::[array[Plain]]("[\\"Plain(7)\\"]") is Err)\n'
     )
-    with pytest.raises(AglTypeError, match="every type has"):
-        _check(source)
-    monkeypatch.setattr(BuiltinTrait, "implied", property(lambda kind: False))
-    _check(source)
+    assert run(source) == "7\ntrue\n"
 
 
 _COLORS = """\

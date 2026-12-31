@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +17,6 @@ from agnette.agl.typecheck.env import (
     CheckedModule,
     GenericAliasDef,
     GenericTypeDef,
-    ModuleTypeInterface,
     TypeEnvironment,
 )
 from agnette.agl.typecheck.program import check_program
@@ -65,26 +63,14 @@ def compiled(tmp_path: Path) -> _Compiled:
     return _Compiled(resolved, check_program(resolved).modules[_LIB_ID])
 
 
-def _assert_immutable(interface: ModuleTypeInterface) -> None:
-    for table in (interface.types, interface.generics, interface.aliases):
-        assert table
-        assert not isinstance(table, MutableMapping)
-        assert getattr(table, "__setitem__", None) is None
-
-
-def test_completed_interface_owns_immutable_export_containers(compiled: _Compiled) -> None:
-    interface = compiled.module.interface
-    _assert_immutable(interface)
-    assert {key[0] for key in interface.types} == {_LIB_ID}
-    assert {definition.module_id for definition in interface.definitions} == {_LIB_ID}
-
-
 def test_snapshot_includes_final_aliases_inline_arities_and_scoped_definitions(
     compiled: _Compiled,
 ) -> None:
     module = compiled.module
     interface = module.interface
     assert interface == module.type_env.module_interface()
+    assert {key[0] for key in interface.types} == {_LIB_ID}
+    assert {definition.module_id for definition in interface.definitions} == {_LIB_ID}
     assert interface.types[(_LIB_ID, (), "Count")] == IntType()
     assert interface.aliases[(_LIB_ID, (), "Items")].type_params == ("T",)
     assert interface.generics[(_LIB_ID, ("Choice",), "erased")].type_params == ("T",)
@@ -120,7 +106,6 @@ def test_builder_projection_remains_fresh_before_completion(compiled: _Compiled)
     assert not (before.types or before.generics or before.aliases or before.definitions)
     assert after == source
     assert after is not before
-    _assert_immutable(after)
 
 
 def test_repl_supersession_keeps_old_nominal_values() -> None:

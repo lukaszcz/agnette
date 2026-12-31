@@ -354,13 +354,17 @@ def test_array_dict_record_enum_exception_hash_raises() -> None:
             hash(value)
 
 
-def test_json_eq_compares_numbers_but_not_bools_with_numbers() -> None:
+def test_json_eq_compares_numbers_and_bools_by_value_but_not_with_each_other() -> None:
     """``json_eq`` equates numerically equal numbers and keeps bools distinct from them."""
     from agnette.agl.semantics.values import json_eq, json_hash
 
     assert json_eq(1, decimal.Decimal("1")) is True
     assert json_hash(1) == json_hash(decimal.Decimal("1.0"))
     assert json_eq(True, 1) is False
+    assert json_eq(1, True) is False
+    assert json_eq(True, False) is False
+    assert json_eq({"x": [True]}, {"x": [False]}) is False
+    assert json_eq({"x": [True]}, {"x": [True]}) is True
 
 
 def test_ir_closure_value_identity_equality() -> None:

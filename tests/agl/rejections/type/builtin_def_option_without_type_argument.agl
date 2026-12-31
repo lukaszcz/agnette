@@ -1,0 +1,17 @@
+import std/env::Environ
+import std/exec::ShellResult
+
+scope mine
+  enum Option
+    | None
+
+  builtin def shell(
+    @arg-pos @shell-command command: text,
+    @arg-named env: Environ = std/env::environ,
+    @arg-named cwd: Option = None,
+    @arg-named timeout: Option = None,
+    @arg-named sandbox: Option = None,
+  ) -> ShellResult
+end mine
+
+program def main() -> unit = ()

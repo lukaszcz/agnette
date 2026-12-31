@@ -58,7 +58,9 @@ class TestEvidenceParsing:
     def test_an_entry_is_any_expression(self) -> None:
         call = body("g::{h(s), (a)}(x)")
         assert isinstance(call, Call)
-        assert isinstance(call.evidence[0], Call)
+        applied, plain = call.evidence
+        assert isinstance(applied, Call) and names(applied.args) == ["s"]
+        assert names([plain]) == ["a"]
 
     def test_a_trailing_comma_is_allowed(self) -> None:
         call = body("g::{d,}(x)")
@@ -92,6 +94,8 @@ class TestEvidenceParsing:
         node = body("g::[int]::{d}")
         assert isinstance(node, EvidenceApply)
         assert isinstance(node.expr, TypeApply)
+        assert isinstance(node.expr.expr, VarRef) and node.expr.expr.name == "g"
+        assert names(node.entries) == ["d"]
 
     def test_parentheses_around_an_evidence_application_are_transparent(self) -> None:
         call = body("(g::{d})(x)")

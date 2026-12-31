@@ -534,8 +534,10 @@ class TestWireObstacle:
 
     def test_a_phantom_variable_is_named(self) -> None:
         zoo = _zoo()
-        obstacle = self._obstacle(zoo.table, zoo.types["open_phantom"])
-        assert obstacle.leaf == T
+        phantom = zoo.types["open_phantom"]
+        assert self._obstacle(zoo.table, phantom).leaf == T
+        both = replace(phantom, type_args=(FunctionType((T,), U),))
+        assert self._obstacle(zoo.table, both, _holds_decodable("T")).leaf == U
 
     def test_the_search_is_parameterized_by_policy(self) -> None:
         zoo = _zoo()

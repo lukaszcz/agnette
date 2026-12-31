@@ -973,11 +973,10 @@ class TypeTable:
         # name preserves every declaration identity that contributes it.
         self._methods: dict[DeclId, dict[str, dict[DeclKey, MethodDef]]] = {}
         self._builtin_methods: dict[str, dict[str, dict[DeclKey, MethodDef]]] = {}
-        # Declaration key -> the one candidate map holding it. Registering a
-        # method first retires its declaration wherever it stood, so each key
-        # occupies exactly one map and supersession is a lookup rather than a
-        # walk of every receiver's methods.
-        self._method_sites: dict[DeclKey, dict[DeclKey, MethodDef]] = {}
+        # Declaration key -> the candidate map holding it, by receiver. Registering
+        # a method first retires its declaration from every current receiver, so
+        # besides superseded ones, which keep theirs, a key has one receiver.
+        self._method_sites: dict[DeclKey, dict[DeclId | str, dict[DeclKey, MethodDef]]] = {}
         # Whole-table declaration-flags fixpoint (see :meth:`nominal_satisfies`),
         # one result per DataProperty, computed lazily on first use and
         # invalidated (cleared) whenever a declaration is added, removed, or
@@ -1101,17 +1100,17 @@ class TypeTable:
         result._exception_field_kinds_cache = self._exception_field_kinds_cache.copy()
         result._exception_field_has_default_cache = self._exception_field_has_default_cache.copy()
 
-        def copy_methods[K](
+        def copy_methods[K: DeclId | str](
             index: dict[K, dict[str, dict[DeclKey, MethodDef]]],
         ) -> dict[K, dict[str, dict[DeclKey, MethodDef]]]:
             copied = {
                 key: {name: candidates.copy() for name, candidates in methods.items()}
                 for key, methods in index.items()
             }
-            for methods in copied.values():
+            for receiver, methods in copied.items():
                 for candidates in methods.values():
                     for declaration_key in candidates:
-                        result._method_sites[declaration_key] = candidates
+                        result._method_sites.setdefault(declaration_key, {})[receiver] = candidates
             return copied
 
         result._methods = copy_methods(self._methods)
@@ -1654,9 +1653,13 @@ class TypeTable:
         unpromoted REPL entry both remain registered under their own
         identity (:meth:`get_by_id` still reaches them), but neither one is
         what :meth:`get` resolves their shared name path to any more, so
-        this returns ``False`` for both.
+        this returns ``False`` for both. An inline member record is superseded
+        with the enum declaring it, whether or not a later enum declares the name.
         """
         match declaration:
+            case TypeDef(is_inline_enum_member=True):
+                enum_def = self._declaring_enum(declaration)
+                return self._name_index.get(enum_def.declaration_key) == enum_def.decl_node_id
             case TypeDef():
                 index = self._name_index
             case AliasDef():
@@ -1696,14 +1699,18 @@ class TypeTable:
         """
         typedef = self._defs.get(decl_id)
         if typedef is not None and typedef.is_inline_enum_member:
-            owner = (typedef.module_id, typedef.scope_path)
-            enum_def = next(
-                enum_def
-                for enum_def in self._enum_defs_owning_id(decl_id)
-                if (enum_def.module_id, (*enum_def.scope_path, enum_def.name)) == owner
-            )
+            enum_def = self._declaring_enum(typedef)
             return NominalLabels(owner=self._supersession_label(enum_def.decl_node_id))
         return NominalLabels(name=self._supersession_label(decl_id))
+
+    def _declaring_enum(self, member: TypeDef) -> TypeDef:
+        """Return the enum declaring the inline *member* record."""
+        owner = (member.module_id, member.scope_path)
+        return next(
+            enum_def
+            for enum_def in self._enum_defs_owning_id(member.decl_node_id)
+            if (enum_def.module_id, (*enum_def.scope_path, enum_def.name)) == owner
+        )
 
     def is_nameable(self, typ: Type) -> bool:
         """Return whether source can write *typ*: nothing in it is unknown or superseded."""
@@ -1724,31 +1731,48 @@ class TypeTable:
     def _method_level(cls, methods: Mapping[DeclKey, MethodDef]) -> tuple[MethodDef, ...]:
         return tuple(sorted(methods.values(), key=cls._method_sort_key))
 
-    def _remove_method_declaration(self, declaration_key: DeclKey) -> None:
-        """Remove a superseded method declaration from the receiver holding it."""
-        site = self._method_sites.pop(declaration_key, None)
-        if site is not None:
-            del site[declaration_key]
+    def _remove_method_declaration(self, receiver: DeclId | str, declaration_key: DeclKey) -> None:
+        """Remove the method *declaration_key* names from *receiver*."""
+        del self._method_sites[declaration_key].pop(receiver)[declaration_key]
+
+    def _is_superseded_receiver(self, receiver: DeclId | str) -> bool:
+        if isinstance(receiver, str):
+            return False
+        declaration = self.declaration_by_id(receiver)
+        return declaration is not None and not self.is_current(declaration)
 
     def _forget_methods_of(self, decl_id: DeclId) -> None:
         """Drop every method a superseded declaration owns, index included."""
         for candidates in self._methods.pop(decl_id, {}).values():
             for key in candidates:
-                del self._method_sites[key]
+                del self._method_sites[key][decl_id]
 
-    def _file_method(self, candidates: dict[DeclKey, MethodDef], method: MethodDef) -> None:
-        """Move *method*'s declaration into *candidates*, recording where it lands."""
+    def _file_method(
+        self,
+        receiver: DeclId | str,
+        candidates: dict[DeclKey, MethodDef],
+        method: MethodDef,
+    ) -> None:
+        """Move *method*'s declaration into *receiver*'s *candidates*.
+
+        A superseded type or trait keeps the method it declared under the same path.
+        """
         key = method.declaration_key
         if candidates.get(key) is method:
             return
-        self._remove_method_declaration(key)
+        sites = self._method_sites.setdefault(key, {})
+        for holder in tuple(sites):
+            if not self._is_superseded_receiver(holder):
+                self._remove_method_declaration(holder, key)
         candidates[key] = method
-        self._method_sites[key] = candidates
+        sites[receiver] = candidates
 
     def _put_method(self, decl_id: DeclId, method: MethodDef) -> None:
         if decl_id in self._traits:
             self._trait_methods_by_name.setdefault(method.name, set()).add(decl_id)
-        self._file_method(self._methods.setdefault(decl_id, {}).setdefault(method.name, {}), method)
+        self._file_method(
+            decl_id, self._methods.setdefault(decl_id, {}).setdefault(method.name, {}), method
+        )
 
     def register_method(self, owner: NominalOwner | TraitType, method: MethodDef) -> None:
         """Register *method* under a nominal type, or under a trait for a derived method."""
@@ -1761,7 +1785,9 @@ class TypeTable:
     def register_builtin_method(self, constructor: str, method: MethodDef) -> None:
         """Register *method* under a built-in receiver type constructor."""
         self._file_method(
-            self._builtin_methods.setdefault(constructor, {}).setdefault(method.name, {}), method
+            constructor,
+            self._builtin_methods.setdefault(constructor, {}).setdefault(method.name, {}),
+            method,
         )
 
     def rewind_methods_from(self, previous: TypeTable, declaration_ids: Collection[int]) -> None:
@@ -1784,8 +1810,8 @@ class TypeTable:
         declaration_keys = {method.declaration_key for _, _, method in removed}
         if not declaration_keys:
             return
-        for key in declaration_keys:
-            self._remove_method_declaration(key)
+        for receiver, _, method in removed:
+            self._remove_method_declaration(receiver, method.declaration_key)
         for decl_id, methods in previous._methods.items():
             for candidates in methods.values():
                 for key, method in candidates.items():
@@ -3426,8 +3452,8 @@ class _Visit:
     """A declaration reference the culprit search reached.
 
     *identity* is what the search deduplicates on: the declaration for a reference its
-    parent's field names literally (revisiting a declaration's own recursion adds nothing,
-    however its arguments grow), else the reference itself. *ref* is the owner,
+    parent's field names literally at arguments that grow without end (revisiting such a
+    recursion adds nothing), else the reference itself. *ref* is the owner,
     schema-canonical and interned. *via* is the field of *parent*'s owner that carries it
     (``None`` for a seed or an exception's base or descendant).
     """
@@ -3560,8 +3586,13 @@ class _CulpritSearch:
         literal: bool = False,
     ) -> _Visit:
         interned = cast(_Nominal, self.pool.intern(ref))
+        growing = literal and any(
+            self.table.reaches_infinite(part.decl_id)
+            for part in iter_distinct_types(interned)
+            if isinstance(part, (RecordType, EnumType, ExceptionType))
+        )
         return _Visit(
-            interned.decl_id if literal else self.pool.identity(interned), interned, parent, via
+            interned.decl_id if growing else self.pool.identity(interned), interned, parent, via
         )
 
     def blame(self, visit: _Visit) -> TraitCulprit | None:

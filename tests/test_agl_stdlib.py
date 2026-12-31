@@ -608,11 +608,23 @@ def test_builtin_optional_must_reference_option_members() -> None:
         )
 
 
-def test_builtin_agent_sandbox_must_reference_the_builtin_sandbox_record() -> None:
-    with pytest.raises(AglTypeError, match=r"\bAgentSandbox\b"):
+@pytest.mark.parametrize(
+    "fields",
+    [
+        "",
+        "    memory: Optional[text] = Default\n"
+        "    swap: Optional[text] = Default\n"
+        "    settings: Option[path] = None\n"
+        "    patch: bool = true\n",
+    ],
+    ids=["another shape", "the same shape"],
+)
+def test_builtin_agent_sandbox_must_reference_the_builtin_sandbox_record(fields: str) -> None:
+    with pytest.raises(AglTypeError, match="expected 'builtin enum AgentSandbox"):
         _check(
             "scope Fake\n"
             "  record Sandbox\n"
+            f"{fields}"
             "end Fake\n"
             "\n"
             "builtin enum AgentSandbox\n"
