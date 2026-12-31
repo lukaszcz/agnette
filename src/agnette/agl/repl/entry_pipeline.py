@@ -355,14 +355,13 @@ class EntryPipeline:
             # objects, so their compiled sites carry over on identity alone.
             self._ctx._last_match_compilation = compiled
 
-            checked = self._checked_program_from_module(entry_cm)
             if check_only:
-                return self._ctx._build_check_only_result(orig_program, checked, warnings)
+                return self._ctx._build_check_only_result(orig_program, entry_cm, warnings)
 
         return self._evaluate_ir_program(
             text=text,
             orig_program=orig_program,
-            checked=checked,
+            checked=entry_cm,
             resolved_program=resolved_program,
             checked_program=checked_program,
             compiled=compiled,
@@ -566,34 +565,6 @@ class EntryPipeline:
             entry_repl_session_fixities=self._ctx._accumulated_infix,
             cached_modules=self._current_artifacts(self._ctx._retained_resolved_modules, graph),
             resolutions=resolutions,
-        )
-
-    @staticmethod
-    def _checked_program_from_module(entry: CheckedModule) -> CheckedModule:
-        """Adapt entry-module checker output for REPL static-state promotion."""
-        from agnette.agl.typecheck.env import CheckedModule
-
-        return CheckedModule(
-            resolved=entry.resolved,
-            node_types=entry.node_types,
-            evidence=entry.evidence,
-            warnings=entry.warnings,
-            type_env=entry.type_env,
-            function_signatures=entry.function_signatures,
-            cast_specs=entry.cast_specs,
-            argument_bindings=entry.argument_bindings,
-            pattern_classifications=entry.pattern_classifications,
-            partial_calls=entry.partial_calls,
-            slot_resolution=entry.slot_resolution,
-            slot_constructor_refs=entry.slot_constructor_refs,
-            selected_constructor_refs=entry.selected_constructor_refs,
-            pattern_binding_refs=entry.pattern_binding_refs,
-            pattern_constructor_refs=entry.pattern_constructor_refs,
-            pattern_constructor_owners=entry.pattern_constructor_owners,
-            method_selections=entry.method_selections,
-            declaration_references=entry.declaration_references,
-            binding_references=entry.binding_references,
-            field_default_references=entry.field_default_references,
         )
 
     def _prepare_entry_program(
