@@ -6,7 +6,7 @@ import contextlib
 import io
 import os
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from copy import copy
 from dataclasses import dataclass
 from functools import wraps
@@ -676,6 +676,14 @@ def _engine_setting_completion_items(incomplete: str) -> list[CompletionItem[str
     ]
 
 
+def _merged_completion_items(
+    *groups: Iterable[CompletionItem[str]],
+) -> list[CompletionItem[str]]:
+    """Join *groups*, offering a value once: at its first place, as its last item."""
+
+    return list({item.value: item for group in groups for item in group}.values())
+
+
 def _program_value_completer(
     param: ProgramParamInfo | HostParamInfo, instances: _InstanceCompleter | None
 ) -> Callable[[click.Context, list[str], str], list[str]]:
@@ -990,7 +998,7 @@ class ExecCommand(TyperCommand):
         if not incomplete.startswith("-"):
             return base
         discovery, tail = _exec_selection_inputs(ctx)
-        engine_only = [*base, *_engine_setting_completion_items(incomplete)]
+        engine_only = _merged_completion_items(base, _engine_setting_completion_items(incomplete))
 
         def complete() -> list[CompletionItem[str]]:
             selection = discovery.selection(tail.file)
@@ -1001,10 +1009,7 @@ class ExecCommand(TyperCommand):
                 incomplete,
                 discovery.params_for(tail.file, selection.selected),
             )
-            items_by_value: dict[str, CompletionItem[str]] = {}
-            for item in (*base, *extra):
-                items_by_value[item.value] = item
-            return list(items_by_value.values())
+            return _merged_completion_items(base, extra)
 
         # A failure past the shared discovery (option-map projection, item
         # building) degrades to the engine-only surface.
@@ -1053,4 +1058,4 @@ class ReplCommand(TyperCommand):
         base = super().shell_complete(ctx, incomplete)
         if not incomplete.startswith("-"):
             return base
-        return [*base, *_engine_setting_completion_items(incomplete)]
+        return _merged_completion_items(base, _engine_setting_completion_items(incomplete))

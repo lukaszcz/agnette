@@ -308,6 +308,13 @@ class TestEngineSettingCompletion:
 
         assert "--timeout" in values
 
+    @pytest.mark.parametrize("command", ["repl", "exec"])
+    def test_every_flag_is_offered_once(self, command: str) -> None:
+        values = _completion_values([command], "--")
+
+        assert "--help" in values
+        assert len(values) == len(set(values))
+
     def test_repl_offers_no_engine_flag_for_a_non_option_word(self) -> None:
         from typer._click.shell_completion import _resolve_context
 
