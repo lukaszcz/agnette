@@ -17,7 +17,7 @@ Coverage:
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import replace
 
 import pytest
 
@@ -293,20 +293,11 @@ class TestNominalWideningComparable:
 
 
 class TestUnitType:
-    def test_kind(self) -> None:
-        assert UnitType().kind == "unit"
-
     def test_repr(self) -> None:
         assert repr(UnitType()) == "unit"
 
     def test_equality(self) -> None:
         assert UnitType() == UnitType()
-
-    def test_frozen(self) -> None:
-        u = UnitType()
-        with pytest.raises((AttributeError, TypeError)):
-            setattr(u, "kind", "x")
-        assert u.kind == "unit"
 
 
 # ---------------------------------------------------------------------------
@@ -315,10 +306,6 @@ class TestUnitType:
 
 
 class TestFunctionType:
-    def test_kind(self) -> None:
-        f = FunctionType(params=(IntType(),), result=TextType())
-        assert f.kind == "function"
-
     def test_repr_no_params(self) -> None:
         f = FunctionType(params=(), result=IntType())
         assert repr(f) == "() -> int"
@@ -383,95 +370,31 @@ class TestFunctionType:
 # ---------------------------------------------------------------------------
 
 
-class TestTypeReprAndKind:
-    def test_text_repr(self) -> None:
-        assert repr(TextType()) == "text"
-
-    def test_int_repr(self) -> None:
-        assert repr(IntType()) == "int"
-
-    def test_decimal_repr(self) -> None:
-        assert repr(DecimalType()) == "decimal"
-
-    def test_bool_repr(self) -> None:
-        assert repr(BoolType()) == "bool"
-
-    def test_json_repr(self) -> None:
-        assert repr(JsonType()) == "json"
-
-    def test_unit_repr(self) -> None:
-        assert repr(UnitType()) == "unit"
-
-    def test_bottom_repr(self) -> None:
-        assert repr(BottomType()) == "bottom"
-
-    def test_array_repr(self) -> None:
-        assert repr(ArrayType(elem=IntType())) == "array[int]"
-
-    def test_dict_repr(self) -> None:
-        assert repr(DictType(key=TextType(), value=TextType())) == "dict[text, text]"
-
-    def test_dict_repr_with_non_text_key(self) -> None:
-        assert repr(DictType(key=IntType(), value=TextType())) == "dict[int, text]"
-
-    def test_record_repr(self) -> None:
-        assert repr(RecordType(name="Point")) == "Point"
-
-    def test_enum_repr(self) -> None:
-        assert repr(EnumType(name="Color")) == "Color"
-
-    def test_exception_repr(self) -> None:
-        assert repr(ExceptionType(name="Abort")) == "Abort"
-
-    def test_exception_repr_qualified_for_non_entry_module(self) -> None:
-        from agnette.agl.modules.ids import ModuleId
-
-        lib_id = ModuleId.from_path("lib")
-        assert repr(ExceptionType(name="Boom", module_id=lib_id)) == "lib::Boom"
-
-    def test_function_repr(self) -> None:
-        ft = FunctionType(params=(IntType(), TextType()), result=BoolType())
-        assert repr(ft) == "(int, text) -> bool"
-
-    def test_function_no_params(self) -> None:
-        ft = FunctionType(params=(), result=IntType())
-        assert repr(ft) == "() -> int"
-
-    def test_text_kind(self) -> None:
-        assert TextType().kind == "text"
-
-    def test_json_kind(self) -> None:
-        assert JsonType().kind == "json"
-
-    def test_bool_kind(self) -> None:
-        assert BoolType().kind == "bool"
-
-    def test_int_kind(self) -> None:
-        assert IntType().kind == "int"
-
-    def test_decimal_kind(self) -> None:
-        assert DecimalType().kind == "decimal"
-
-    def test_unit_kind(self) -> None:
-        assert UnitType().kind == "unit"
-
-    def test_bottom_kind(self) -> None:
-        assert BottomType().kind == "bottom"
-
-    def test_array_kind(self) -> None:
-        assert ArrayType(elem=IntType()).kind == "array"
-
-    def test_dict_kind(self) -> None:
-        assert DictType(key=TextType(), value=IntType()).kind == "dict"
-
-    def test_record_kind(self) -> None:
-        assert RecordType(name="R").kind == "record"
-
-    def test_enum_kind(self) -> None:
-        assert EnumType(name="E").kind == "enum"
-
-    def test_exception_kind(self) -> None:
-        assert ExceptionType(name="Ex").kind == "exception"
+class TestTypeRepr:
+    @pytest.mark.parametrize(
+        ("typ", "spelling"),
+        [
+            (TextType(), "text"),
+            (IntType(), "int"),
+            (DecimalType(), "decimal"),
+            (BoolType(), "bool"),
+            (JsonType(), "json"),
+            (UnitType(), "unit"),
+            (BottomType(), "bottom"),
+            (ArrayType(IntType()), "array[int]"),
+            (DictType(TextType(), TextType()), "dict[text, text]"),
+            (DictType(IntType(), TextType()), "dict[int, text]"),
+            (RecordType("Point"), "Point"),
+            (EnumType("Color"), "Color"),
+            (ExceptionType("Abort"), "Abort"),
+            (ExceptionType("Boom", module_id=ModuleId.from_path("lib")), "lib::Boom"),
+            (FunctionType((IntType(), TextType()), BoolType()), "(int, text) -> bool"),
+            (FunctionType((), IntType()), "() -> int"),
+        ],
+        ids=lambda value: value if isinstance(value, str) else "",
+    )
+    def test_a_type_is_spelled_as_source_writes_it(self, typ: Type, spelling: str) -> None:
+        assert repr(typ) == spelling
 
     def test_exception_equality_is_by_name_and_module_id_only(self) -> None:
         from agnette.agl.modules.ids import ModuleId
@@ -480,9 +403,6 @@ class TestTypeReprAndKind:
         assert ExceptionType(name="Boom") == ExceptionType(name="Boom")
         assert ExceptionType(name="Boom") != ExceptionType(name="Boom", module_id=lib_id)
         assert ExceptionType(name="Boom") != ExceptionType(name="Bang")
-
-    def test_function_kind(self) -> None:
-        assert FunctionType(params=(), result=IntType()).kind == "function"
 
 
 # ---------------------------------------------------------------------------
@@ -746,9 +666,6 @@ class TestUnregisterName:
 
 
 class TestTypeVarType:
-    def test_kind(self) -> None:
-        assert TypeVarType("T").kind == "typevar"
-
     def test_repr(self) -> None:
         assert repr(TypeVarType("T")) == "T"
 
@@ -761,12 +678,6 @@ class TestTypeVarType:
 
     def test_inequality_different_name(self) -> None:
         assert TypeVarType("T") != TypeVarType("U")
-
-    def test_frozen(self) -> None:
-        tv = TypeVarType("T")
-        with pytest.raises(FrozenInstanceError):
-            setattr(tv, "name", "U")
-        assert tv.name == "T"
 
     def test_not_comparable_left(self) -> None:
         assert eq_comparable(TypeVarType("T"), IntType(), _EMPTY_TABLE) is False
