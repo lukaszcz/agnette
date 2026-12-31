@@ -284,6 +284,11 @@ _RECORD_ROWS = {
         "Flag(on = true)",
         "Flag(on = false)",
     ),
+    "use-rename": pytest.param(
+        _case("import lib\nuse lib::Flag as F\n", "lib::Flag"),
+        "lib::Flag(on = true)",
+        "F(on = false)",
+    ),
     "imported-alias-route": pytest.param(
         _case("import la3\n", "la3::F"), "la3::F(on = true)", "la3::F(on = false)"
     ),

@@ -440,6 +440,16 @@ def test_lambda_captures_the_index_of_an_enclosing_element_assignment() -> None:
     assert evaluate_ir_output(source) == "[1, 9, 3]\n"
 
 
+def test_lambda_captures_a_binding_only_its_condition_reads() -> None:
+    source = (
+        "def chooser(flag: bool) -> () -> int = fn() => if flag => 1 | else => 2\n"
+        "let result = [chooser(true)(), chooser(false)()]\n"
+        "print(result)"
+    )
+
+    assert evaluate_ir_output(source) == "[1, 2]\n"
+
+
 def test_constructor_descriptor_carries_lowered_field_defaults() -> None:
     """A record's ``NominalDescriptor.field_defaults`` holds the lowered default
     expression per field, ``None`` for a required field, in declaration order —
