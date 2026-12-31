@@ -315,6 +315,11 @@ def test_joins_in_context(tmp_path: Path, expression: str, expected: str) -> Non
     assert _joined(tmp_path, expression, _HELPERS) == expected
 
 
+def test_a_context_gives_its_aliases_to_an_unknown_argument(tmp_path: Path) -> None:
+    source = f"{_DECLARATIONS}def probe() -> unit =\n  let v: array[P] = none()\n  ()\n()\n"
+    assert _let_types(tmp_path, source) == ["array[P]"]
+
+
 _SOLVER_CASES = """
 record Left[T]
   value: T

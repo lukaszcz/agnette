@@ -3802,6 +3802,17 @@ class TestFuncDef:
 
         assert_no_inference_placeholder(err)
 
+    @pytest.mark.parametrize("operand", ["none()[0] + 1", "if none()[0] => 1 else => 2"])
+    def test_an_unknown_operand_reports_its_own_call_among_several_unresolved_ones(
+        self, operand: str
+    ) -> None:
+        reject_at(
+            "def none[T]() -> array[T] = []\ndef other[T]() -> array[T] = []\n"
+            "def take[T](xs: array[T], n: int) -> int = n\n"
+            f"take(other(), {operand})",
+            "none()",
+        )
+
     def test_match_on_unresolved_call_argument_reports_the_pending_type_argument(self) -> None:
         err = reject_at(
             "def first[T](xs: array[T]) -> T = xs[0]\nlet n: int = case first([]) of | _ => 3\nn",
@@ -4688,6 +4699,25 @@ class TestFuncDef:
 
         # The diagnostic is located at the read of the binding.
         assert span_text(source, err.span) == "cache"
+
+    @pytest.mark.parametrize("body", ["if limit == 0 => self.n else => 1", "limit"])
+    def test_a_binding_and_the_method_it_calls_that_need_each_other_ask_for_an_annotation(
+        self, body: str
+    ) -> None:
+        reject_at(
+            "record Counter\n  n: int\nlet limit = Counter(1).size()\n"
+            f"def Counter::size(self) = {body}\n()",
+            "limit",
+        )
+
+    def test_mutually_recursive_methods_without_return_types_are_inferred(self) -> None:
+        assert_type(
+            "record Counter\n  n: int\n"
+            "def Counter::even(self) = if self.n == 0 => true else => Counter(self.n - 1).odd()\n"
+            "def Counter::odd(self) = if self.n == 0 => false else => Counter(self.n - 1).even()\n"
+            "let result = Counter(3).odd()\nresult",
+            "bool",
+        )
 
     def test_direct_recursive_membership_defers_provisional_operand(self) -> None:
         checked = resolve_and_check_repl_entry(
