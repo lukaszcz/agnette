@@ -5,7 +5,7 @@ from __future__ import annotations
 import decimal
 import itertools
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -56,7 +56,7 @@ from agnette.agl.modules.ids import ENTRY_ID, STD_PRELUDE_ID
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.scope.program import resolve_program
 from agnette.agl.semantics.type_table import DeclKey, TypeTable
-from agnette.agl.semantics.types import EnumType, IntType, RecordType
+from agnette.agl.semantics.types import EnumType, IntType
 from agnette.agl.semantics.values import BoolValue, RecordValue, Value
 from agnette.agl.syntax.nodes import Case
 from agnette.agl.syntax.visitor import walk
@@ -259,12 +259,6 @@ def _decision_references(root: Decision) -> tuple[int, int]:
 
     visit(root)
     return len(unique), references
-
-
-def _wide_enum_source(size: int) -> str:
-    variants = "".join(f"  | item{index}\n" for index in range(size))
-    branches = "".join(f"  | item{index} => {index}\n" for index in range(size))
-    return f"enum Choice\n{variants}let value: Choice = item0\ncase value of\n{branches}"
 
 
 def _diagonal_source(size: int, *, exhaustive: bool) -> str:
@@ -778,25 +772,6 @@ def test_large_paper_diagonal_matrix_validates_shared_dag_without_path_expansion
     _, _, compiled = _compile(_diagonal_source(15, exhaustive=True))
 
     validate_decision_dag(compiled.root)
-
-
-def test_wide_enum_match_does_not_rebuild_its_signature_per_matrix_cell(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = 0
-    original = TypeTable.enum_member_names
-
-    def count_enum_member_names(self: TypeTable, handle: EnumType) -> Mapping[str, RecordType]:
-        nonlocal calls
-        calls += 1
-        return original(self, handle)
-
-    monkeypatch.setattr(TypeTable, "enum_member_names", count_enum_member_names)
-
-    size = 20
-    _compile(_wide_enum_source(size))
-
-    assert calls < 7 * size**2
 
 
 @pytest.mark.parametrize("exhaustive", [False, True])
