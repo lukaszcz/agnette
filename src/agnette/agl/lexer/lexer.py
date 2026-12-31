@@ -876,6 +876,10 @@ def _tight_route(tokens: list[Token], index: int) -> tuple[int, int] | None:
     return (first, last) if names >= 2 else None
 
 
+def _start_line(token: Token) -> int:
+    return token_span(token).start_line
+
+
 def _clinging_slash_error(
     tokens: list[Token], index: int, type_positions: Callable[[], list[bool]]
 ) -> LexError:
@@ -886,9 +890,7 @@ def _clinging_slash_error(
     *type_positions* yields :func:`_type_positions` of *tokens* (computed once by the caller).
     """
     span = token_span(tokens[index])
-    opening = tokens[
-        bisect_left(tokens, span.start_line, key=lambda tok: token_span(tok).start_line)
-    ]
+    opening = tokens[bisect_left(tokens, span.start_line, key=_start_line)]
     if opening in (KW_IMPORT, KW_EXPORT):
         return LexError(
             f"One '{opening}' names one module, as in '{opening} a/b'; write one for each module, "
@@ -1058,7 +1060,6 @@ def _mark_typearg_lsqb(tokens: list[Token]) -> list[Token]:
     for i, tok in enumerate(result):
         if (
             tok.type == INDEX_LSQB
-            and i > 0
             and result[i - 1].type == NAME
             and _precedes_type_member(result, closes, i)
         ):

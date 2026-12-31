@@ -2504,9 +2504,8 @@ class AstBuilder(Transformer):
 
         Returns a Block for a sequence, or the single item on its own.
         """
-        items = [a for a in args if a is not None and not isinstance(a, Token)]
-        if len(items) == 1:
-            return self._body_as_expr(meta, cast(_RawItem, items[0]))
+        if len(args) == 1:
+            return self._body_as_expr(meta, cast(_RawItem, args[0]))
         return self._block_from_items(meta, args)
 
     def catch_pattern(self, meta: Meta, args: _Args) -> tuple[str | None, str | None]:
@@ -2540,7 +2539,7 @@ class AstBuilder(Transformer):
 
     def try_expr(self, meta: Meta, args: _Args) -> syntax.Try:
         """try_expr: "try" try_body try_clause+; a ``finally`` must be the last clause."""
-        try_body, *clauses = (a for a in args if a is not None and not isinstance(a, Token))
+        try_body, *clauses = args
         handlers: list[syntax.CatchClause] = []
         finalizer: _Finalizer | None = None
         for clause in clauses:
@@ -2774,10 +2773,10 @@ class AstBuilder(Transformer):
         return _Selection()
 
     def selection_braces(self, meta: Meta, args: _Args) -> _Selection:
-        return _Selection(braces=next(a for a in args if isinstance(a, _Braces)))
+        return _Selection(braces=cast(_Braces, args[0]))
 
     def selection_single(self, meta: Meta, args: _Args) -> _Selection:
-        return _Selection(atom=next(a for a in args if isinstance(a, _SelectedAtom)))
+        return _Selection(atom=cast(_SelectedAtom, args[0]))
 
     def import_tail_clause(self, meta: Meta, args: _Args) -> _Selection:
         return next(a for a in args if isinstance(a, _Selection))
@@ -3112,14 +3111,7 @@ class AstBuilder(Transformer):
     def qualifier_applied_segment(self, meta: Meta, args: _Args) -> _QualifierChainSegment:
         """Build one type-applied qualifier-chain segment."""
         name_tok = next(arg for arg in args if _is_name_token(arg))
-        type_args = cast(
-            tuple[TypeExpr, ...],
-            next(
-                arg
-                for arg in args
-                if isinstance(arg, tuple) and (not arg or isinstance(arg[0], _ALL_TYPE_EXPRS))
-            ),
-        )
+        type_args = cast(tuple[TypeExpr, ...], next(arg for arg in args if isinstance(arg, tuple)))
         end_token = next(
             arg for arg in reversed(args) if isinstance(arg, Token) and arg.type == "RSQB"
         )
