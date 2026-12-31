@@ -157,6 +157,37 @@ def test_first_module_error_of_an_import_cycle_is_reported(
     assert _error_site(raised.value)[0] == "a.agl"
 
 
+@pytest.mark.parametrize(
+    "instance",
+    [
+        "instance def itself: Show[Tag] = Show(show = shown::[Tag])",
+        "instance def itself: Parse[Tag] = Parse(parse = read::[Tag])",
+    ],
+)
+def test_an_instance_whose_value_takes_itself_as_nested_evidence_is_rejected(
+    tmp_path: Path, instance: str
+) -> None:
+    source = (
+        "import std/value::ParseOrigin\n"
+        "record Tag\n"
+        "def shown[T]{Show[array[T]]}(x: T) -> text = show([x])\n"
+        "def read[T]{Parse[T]}(source: text, origin: ParseOrigin) -> T = parse::[T](source)\n"
+    )
+    with pytest.raises(AglTypeError) as raised:
+        check_agl_program(tmp_path, {"entry": f"{source}{instance}\n()"})
+    assert _error_site(raised.value) == (_ENTRY_LABEL, 5)
+
+
+def test_completions_of_a_type_do_not_depend_on_its_show_instance(tmp_path: Path) -> None:
+    source = (
+        "record Tag\n"
+        'def completed[T]{Complete[array[T]]}(x: T) -> text = show(completions::[array[T]](""))\n'
+        "instance def tags: Show[Tag] = Show(show = completed::[Tag])\n"
+        "let shown = show(Tag)"
+    )
+    assert evaluate_ir_graph(source, {}, tmp_path)["shown"] == TextValue("[]")
+
+
 def test_initialization_error_precedes_a_too_deep_later_module(tmp_path: Path) -> None:
     with pytest.raises(AglTypeError) as raised:
         with frontend_recursion_boundary():
