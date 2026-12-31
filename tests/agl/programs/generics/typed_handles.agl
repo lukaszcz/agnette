@@ -1,0 +1,60 @@
+# Resolving references between tickets and people: a handle is text tagged with the type it
+# points to. The tags are never written at a call; generic helpers infer them from the store,
+# from a sibling argument or from the declared result.
+type Handle[T] = text
+
+record Person
+  name: text
+
+record Ticket
+  title: text
+  points: int
+  owner: Handle[Person]
+
+enum Lookup[T]
+  | Found(item: T)
+  | Dangling(handle: Handle[T])
+
+record Store[T]
+  items: dict[Handle[T], T]
+
+def Store::find[T](self, handle: Handle[T]) -> Lookup[T] =
+  case self.items.get?(handle) of
+    | Some(value) => Found(value)
+    | None => Dangling(handle)
+
+def handle[T](raw: text) -> Handle[T] = raw.trim()
+
+# Only the element type of ``handles`` and ``fallback`` tell which items are meant.
+def resolve[T](store: Store[T], handles: array[Handle[T]], fallback: T) -> array[T] =
+  handles.map(fn(one) =>
+    case store.find(one) of
+      | Found(item) => item
+      | Dangling(_) => fallback
+  )
+
+def total[T](items: array[T], weigh: T -> decimal) -> decimal =
+  items.fold(0.0, fn(sum, item) => sum + weigh(item))
+
+def first-match[T](items: array[T], judge: T -> Lookup[T]) -> text =
+  case judge(items[0]) of
+    | Found(item) => "found %{item}"
+    | Dangling(handle) => "nothing at %{handle}"
+
+program def main() -> unit =
+  let people = Store({"ann": Person("Ann"), "bo": Person("Bo")})
+  let tickets = Store(
+    {"t1": Ticket("Fix login", 3, "ann"), "t2": Ticket("Add search", 5, handle("  bo "))},
+  )
+  let backlog = resolve(tickets, [handle("t2 "), handle("t1"), handle("t9")], Ticket("Unknown", 0, "nobody"))
+  for ticket in backlog do
+    let owner = case people.find(ticket.owner) of
+      | Found(item) => item.name
+      | Dangling(handle) => "nobody (%{handle})"
+    print("%{ticket.title}: %{owner}")
+  done
+  # The annotated lambdas state the item type; their results widen as the helpers expect.
+  let average = total(backlog, fn(ticket: Ticket) => ticket.points) / backlog.size()
+  print(average > 2.6)
+  print(first-match([1, 2], fn(n: int) => Found(n * 10)))
+  print(first-match(["draft"], fn(name: text) => Dangling(name)))

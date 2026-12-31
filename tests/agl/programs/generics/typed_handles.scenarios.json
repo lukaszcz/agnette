@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    {"name": "references_resolve_without_written_tags",
+     "expect": {"stdout": "Add search: Bo\nFix login: Ann\nUnknown: nobody (nobody)\ntrue\nfound 10\nnothing at draft\n"}}
+  ]
+}
