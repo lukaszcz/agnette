@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 
 import click
@@ -10,16 +11,22 @@ import pytest
 
 from agnette.util.text import (
     bounded,
+    character_name,
     close_names,
     counted,
     first_paragraph,
     format_description_column,
+    index_out_of_range,
     keep_indented_paragraphs,
+    keys_clause,
+    matching_candidates,
     name_clause,
     normalize_newlines,
     one_of,
     quoted_excerpt,
     quoted_tail,
+    sentence_case,
+    with_known_names,
 )
 
 
@@ -67,6 +74,57 @@ def test_a_long_list_of_known_names_is_cut_and_counts_the_rest() -> None:
     assert "'option11'" in clause
     assert "option12" not in clause
     assert clause.endswith("and 3 more")
+
+
+def test_fewer_dots_come_first_among_the_known_names_listed() -> None:
+    message = with_known_names("no 'zzz'", "zzz", ["a.b.c", "a.b", "top", "a.d"], "known keys")
+    assert message.startswith("no 'zzz'")
+    assert re.findall(r"'([^']*)'", message) == ["zzz", "top", "a.b", "a.d", "a.b.c"]
+
+
+def test_a_message_with_no_known_names_stays_as_it_is() -> None:
+    assert with_known_names("no 'zzz'", "zzz", [], "known keys") == "no 'zzz'"
+
+
+def test_the_keys_of_a_small_container_are_listed() -> None:
+    clause = keys_clause("dict", 2, iter(["'a'", "x" * 100]))
+    assert "'a'" in clause
+    assert "x" * 60 in clause
+    assert "x" * 61 not in clause
+
+
+def test_an_empty_container_is_told_from_one_too_large_to_list() -> None:
+    assert keys_clause("dict", 0, []) != ""
+    assert "k11" in keys_clause("dict", 12, [f"k{index}" for index in range(12)])
+    assert keys_clause("dict", 13, [f"k{index}" for index in range(13)]) == ""
+
+
+@pytest.mark.parametrize(
+    ("length", "last", "numbers"),
+    [(3, None, [7, 3, -3, 2]), (3, 3, [7, 3, -3, 3]), (1, None, [7, 1, -1, 0]), (0, None, [7, 0])],
+)
+def test_a_missed_index_is_answered_with_the_valid_ones(
+    length: int, last: int | None, numbers: list[int]
+) -> None:
+    message = index_out_of_range("array", 7, length, last=last)
+    assert [int(number) for number in re.findall(r"-?\d+", message)] == numbers
+
+
+@pytest.mark.parametrize(("text", "message"), [("bad URL", "Bad URL"), ("", ""), ("éa", "Éa")])
+def test_a_message_begins_with_a_capital(text: str, message: str) -> None:
+    assert sentence_case(text) == message
+
+
+def test_candidates_match_a_prefix_and_fit_on_one_line() -> None:
+    candidates = ["alpha", "beta", "al\npha", "al\rpha", "al"]
+    assert matching_candidates(candidates, "al") == ("alpha", "al")
+
+
+@pytest.mark.parametrize(
+    ("character", "name"), [("a", "'a'"), (" ", "U+0020"), ("\u00a0", "U+00A0"), ("\x01", "U+0001")]
+)
+def test_only_a_visible_character_names_itself(character: str, name: str) -> None:
+    assert character_name(character) == name
 
 
 def test_an_unknown_name_with_nothing_known_gets_no_clause() -> None:
