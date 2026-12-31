@@ -471,6 +471,22 @@ def test_managed_stdlib_refresh_replaces_the_complete_tree(
     assert active.version == refreshed.manifest.version
 
 
+def test_managed_stdlib_refresh_refuses_to_drop_a_package_whose_tree_is_gone(
+    tmp_path: Path, prebuilt_store: Callable[..., Path]
+) -> None:
+    home = prebuilt_store(_SHIPPED_STDLIB)
+    store = global_store(home=home, env={})
+    alpha = install_directory(_package(tmp_path / "alpha", "alpha", "1.0.0"), home=home, env={})
+    shutil.rmtree(alpha.root)
+    selected = load_activation_index(store)
+
+    with pytest.raises(PackageInstallError, match="alpha"):
+        refresh_managed_stdlib(store, _stdlib_source())
+
+    assert load_activation_index(store) == selected
+    assert verify_record(_store_root(home, "std", AGM_VERSION))
+
+
 def test_managed_stdlib_refresh_retries_post_commit_cleanup(
     prebuilt_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
