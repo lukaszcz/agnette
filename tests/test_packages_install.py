@@ -1568,6 +1568,61 @@ def test_install_resolves_path_dependencies_before_activation(tmp_path: Path) ->
     assert bravo.is_dir()
 
 
+class _Diamond(NamedTuple):
+    """Alpha needs bravo 1, the active version, and charlie; charlie needs bravo 2."""
+
+    home: Path
+    alpha: Path
+
+    def active(self) -> dict[str, str]:
+        index = load_activation_index(global_store(home=self.home, env={}))
+        return {name: str(active.version) for name, active in index.packages.items()}
+
+
+@pytest.fixture
+def diamond(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Diamond:
+    """The diamond with bravo 2 on a server. Only bravo 1 has the module ``bravo/extra``."""
+    home = tmp_path / "home"
+    archive = tmp_path / "bravo.agmpkg"
+    write_archive(_package(tmp_path / "bravo-newer", "bravo", "2.0.0"), archive)
+    content = archive.read_bytes()
+    install(monkeypatch, [{"status": 200, "body_hex": content.hex()}])
+    requirement = _BRAVO_BY_URL.replace("0" * 64, hashlib.sha256(content).hexdigest())
+    requirement = requirement.replace('version = "1"', 'version = "2"')
+    older = _package(tmp_path / "bravo", "bravo", "1.0.0")
+    (older / MODULE_TREE_DIRNAME / "extra.agl").write_text("def f() -> int = 1\n")
+    install_directory(older, home=home, env={})
+    _package(tmp_path / "charlie", "charlie", "1.0.0", requirement)
+    alpha = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        '\n[dependencies]\nbravo = "1"\ncharlie = { version = "1", path = "../charlie" }\n',
+    )
+    return _Diamond(home, alpha)
+
+
+def test_an_install_upgrades_a_dependency_another_requirement_already_selected(
+    diamond: _Diamond,
+) -> None:
+    install_directory(diamond.alpha, home=diamond.home, env={})
+
+    assert diamond.active() == {"alpha": "1.0.0", "bravo": "2.0.0", "charlie": "1.0.0"}
+
+
+def test_a_package_is_checked_against_the_dependency_versions_the_install_ends_with(
+    diamond: _Diamond,
+) -> None:
+    (diamond.alpha / MODULE_TREE_DIRNAME / "main.agl").write_text(
+        "import bravo/extra::{f}\nprogram def main() -> unit = print f()\n"
+    )
+
+    with pytest.raises(PackageInstallError, match="bravo/extra"):
+        install_directory(diamond.alpha, home=diamond.home, env={})
+
+    assert diamond.active() == {"bravo": "1.0.0"}
+
+
 def test_install_activates_an_installed_dependency_missing_from_the_index(tmp_path: Path) -> None:
     home = tmp_path / "home"
     bravo = _package(
