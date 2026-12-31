@@ -19,6 +19,8 @@ from tests._agl_helpers import unavailable_sandbox_context
 from tests._proc_helpers import wait_for_path, wait_until
 from tests._sandbox_helpers import MINIMAL_SETTINGS_JSON
 
+# Without ``--mode`` the stub is Pi's terminal UI: the ``chat`` entry of its script gives the exit
+# ``status`` and the script that replaces it ``then``. In RPC mode it plays the script's actions.
 # Actions are looked up as ``<command>@<session>`` first, then ``<command>``; the session
 # is ``root`` for a fresh process, the resumed id, or ``child`` once a clone succeeded.
 _STUB = r"""#!{python}
@@ -34,10 +36,21 @@ def record(name, value):
         fcntl.flock(out, fcntl.LOCK_EX)
         out.write(json.dumps(value) + "\n")
         out.flush()
-record(
-    "starts.jsonl",
-    {"pid": os.getpid(), "argv": argv, "session": session, "env": dict(os.environ)},
-)
+def running(pid):
+    try: os.kill(pid, 0)
+    except ProcessLookupError: return False
+    return True
+starts = root / "starts.jsonl"
+earlier = starts.read_text().splitlines() if starts.exists() else []
+record("starts.jsonl", {
+    "pid": os.getpid(), "argv": argv, "session": session, "env": dict(os.environ),
+    "beside": [pid for pid in (json.loads(line)["pid"] for line in earlier) if running(pid)],
+})
+if "--mode" not in argv:
+    chat = settings.get("chat", {})
+    if "then" in chat:
+        (root / "script.json").write_text(json.dumps(chat["then"]))
+    sys.exit(chat.get("status", 0))
 def expand(value, command):
     if isinstance(value, str):
         return value.replace("$id", command["id"]).replace(
@@ -133,11 +146,17 @@ class RpcStub:
         monkeypatch.setenv("PATH", f"{self.root}{os.pathsep}{os.environ['PATH']}")
 
     def script(
-        self, actions: dict[str, object] | None, *, stats: dict[str, object] | None = None
+        self,
+        actions: dict[str, object] | None,
+        *,
+        stats: dict[str, object] | None = None,
+        chat: dict[str, object] | None = None,
     ) -> None:
         """Script every Pi process started from now on; running ones keep their script."""
         script_actions = dict[str, object]() if actions is None else actions
         script: dict[str, object] = {"actions": script_actions, "stats": stats}
+        if chat is not None:
+            script["chat"] = chat
         (self.root / "script.json").write_text(json.dumps(script))
 
     def records(self, name: str) -> list[dict[str, object]]:

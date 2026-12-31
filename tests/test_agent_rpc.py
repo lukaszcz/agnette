@@ -134,6 +134,11 @@ def test_echo_streams_pi_tool_progress_and_stderr_without_replacing_final_respon
                 },
                 {
                     "type": "message_update",
+                    "assistantMessageEvent": {"type": "text_delta", "delta": "Again"},
+                },
+                {"type": "message_end", "message": {"role": "assistant", "content": []}},
+                {
+                    "type": "message_update",
                     "assistantMessageEvent": {"type": "text_delta", "delta": "done"},
                 },
                 {
@@ -203,6 +208,7 @@ def test_echo_streams_pi_tool_progress_and_stderr_without_replacing_final_respon
             "tool_call_id": "c1",
             "text": "!",
         },
+        {"phase": "progress", "type": "message", "text": "Again"},
     ]
     backend.close()
 
@@ -1147,13 +1153,18 @@ def test_production_host_routes_every_rpc_lifecycle_operation_natively(
     host.compact(handle, "retain")
     host.set_name(handle, "renamed")
     host.stats(handle)
+    host.chat(handle, "discuss")
     child = host.fork(handle)
     host.close_all()
 
+    [chat] = _chats(stub)
+    assert option_value(chat["argv"], "--") == "discuss"
     assert command_types(stub) == [
         "compact",
         "set_session_name",
         "get_session_stats",
+        "get_state",
+        "get_state",
         "get_state",
         "get_state",
         "clone",
@@ -1562,23 +1573,13 @@ def test_portable_of_a_closed_session_is_a_session_error(
         backend.portable()
 
 
-_CHAT_ARGV = ["pi", "--session-id", "root", "--provider", "provider", "--model", "model"]
-
-
-def _chat_terminal(
-    monkeypatch: pytest.MonkeyPatch, during: object = None, *, status: int = 0
-) -> list[list[str]]:
-    """Stand in for the terminal hand-over; run *during* while the chat holds the terminal."""
-    chats: list[list[str]] = []
-
-    def foreground(argv: list[str], **_options: object) -> int:
-        chats.append(argv)
-        if callable(during):
-            during()
-        return status
-
-    monkeypatch.setattr("agnette.core.process.run_foreground_ignoring_signals", foreground)
-    return chats
+def _chats(stub: RpcStub) -> list[dict[str, object]]:
+    """The starts of Pi's terminal UI, as opposed to its RPC mode."""
+    return [
+        start
+        for start in stub.records("starts.jsonl")
+        if option_value(start["argv"], "--mode") is None
+    ]
 
 
 def test_chat_hands_the_session_to_the_terminal_and_resumes_it_afterwards(
@@ -1586,13 +1587,16 @@ def test_chat_hands_the_session_to_the_terminal_and_resumes_it_afterwards(
 ) -> None:
     stub = RpcStub(tmp_path, monkeypatch)
     backend = open_backend()
-    pid = cast(int, stub.wait_for("starts.jsonl")[0]["pid"])
-    chats = _chat_terminal(monkeypatch, lambda: assert_exited(pid))
 
     backend.chat("hello")
 
-    assert chats == [[*_CHAT_ARGV, "--thinking", "high", "--", "hello"]]
-    resumed = stub.wait_for("starts.jsonl", count=2)[1]
+    [chat] = _chats(stub)
+    assert chat["argv"] == [
+        *("--session-id", "root", "--provider", "provider", "--model", "model"),
+        *("--thinking", "high", "--", "hello"),
+    ]
+    assert chat["beside"] == []
+    resumed = stub.wait_for("starts.jsonl", count=3)[-1]
     assert option_value(resumed["argv"], "--session-id") == "root"
     assert backend.ask(SessionAskRequest("again")).content == "answer"
     backend.close()
@@ -1602,15 +1606,14 @@ def test_a_failed_chat_still_resumes_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub = RpcStub(tmp_path, monkeypatch)
+    stub.script(None, chat={"status": 3})
     backend = open_backend()
-    _chat_terminal(monkeypatch, status=3)
 
     with pytest.raises(SessionAskError) as failure:
         backend.chat("hello")
 
     assert (failure.value.cause, failure.value.exit_code) == ("nonzero_exit", 3)
     assert backend.ask(SessionAskRequest("again")).content == "answer"
-    assert len(stub.records("starts.jsonl")) == 2
     backend.close()
 
 
@@ -1618,11 +1621,10 @@ def test_a_session_that_cannot_be_resumed_after_a_chat_is_left_terminated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub = RpcStub(tmp_path, monkeypatch)
-    backend = open_backend()
     another = {"id": "$id", "type": "response", "command": "get_state", "success": True}
     another["data"] = {"sessionId": "another", "isStreaming": False}
-    script = json.dumps({"actions": {"get_state": [another]}, "stats": None})
-    _chat_terminal(monkeypatch, lambda: (stub.root / "script.json").write_text(script))
+    stub.script(None, chat={"then": {"actions": {"get_state": [another]}, "stats": None}})
+    backend = open_backend()
 
     with pytest.raises(SessionHostError) as failure:
         backend.chat("hello")
@@ -1630,5 +1632,6 @@ def test_a_session_that_cannot_be_resumed_after_a_chat_is_left_terminated(
         backend.chat("again")
 
     assert failure.value.operation == later.value.operation == "chat"
-    for start in stub.records("starts.jsonl"):
-        assert_exited(cast(int, start["pid"]))
+    assert len(_chats(stub)) == 1
+    for pid in stub.pids(3):
+        assert_exited(pid)

@@ -173,6 +173,8 @@ def test_events_without_a_reply_or_progress_leave_both_untouched(
                 "assistantMessageEvent": {"type": "text_delta", "delta": "a"},
             },
             _assistant_end(stopReason="stop", content=[{"type": "text", "text": "answer"}]),
+            {"type": "compaction_end", "result": {"summary": "kept"}, "aborted": False},
+            {"type": "compaction_end", "result": None, "aborted": True},
             {"type": "agent_settled"},
         ),
     )
@@ -709,7 +711,7 @@ def test_prompt_output_limit_closes_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     delta = {"type": "text_delta", "delta": "x" * 5_000_000}
-    RpcStub(
+    stub = RpcStub(
         tmp_path,
         monkeypatch,
         _prompt(
@@ -722,6 +724,7 @@ def test_prompt_output_limit_closes_the_session(
     with pytest.raises(SessionAskError) as raised:
         backend.ask(SessionAskRequest("hello"))
     assert raised.value.cause == "protocol_failure"
+    assert_exited(stub.pids()[0])
     backend.close()
 
 

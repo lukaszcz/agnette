@@ -85,6 +85,10 @@ def test_typed_ask_uses_native_schema(
             {"type": "array", "items": {"type": "boolean"}},
         ),
         (
+            {"type": "array", "items": {"const": "red"}},
+            {"type": "array", "items": {"type": "string", "enum": ["red"]}},
+        ),
+        (
             {"oneOf": [{"const": "red"}, {"const": "blue"}]},
             {"anyOf": [{"type": "string", "enum": ["red"]}, {"type": "string", "enum": ["blue"]}]},
         ),

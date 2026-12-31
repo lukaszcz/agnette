@@ -336,6 +336,36 @@ def test_claude_echo_stream_rejects_an_undecodable_final_response(
     assert raised.value.cause == "protocol_failure"
 
 
+@pytest.mark.parametrize(
+    ("agent", "last_line"),
+    [
+        (
+            AgentClaude("", ""),
+            '{"type":"stream_event","event":{"type":"content_block_start",'
+            '"content_block":{"type":"tool_use","name":"Read"}}}',
+        ),
+        (
+            AgentCodex("", ""),
+            '{"type":"item.started","item":{"type":"mcp_tool_call","tool":"Read"}}',
+        ),
+    ],
+)
+def test_an_agent_that_stops_within_a_line_still_echoes_that_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, agent: AgentSpec, last_line: str
+) -> None:
+    FakeAgentCli(monkeypatch, tmp_path, [AgentOutput(last_line, returncode=1)])
+    output: list[str] = []
+
+    with pytest.raises(SessionAskError):
+        open_cli_backend(agent).ask(
+            SessionAskRequest(
+                "question", output_callback=lambda _phase, text, **_: output.append(text)
+            )
+        )
+
+    assert output == ["[Read]\n"]
+
+
 def test_codex_echo_stream_decodes_response_and_echoes_command_progress(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -733,7 +763,8 @@ def test_codex_reply_preserves_unicode_jsonl_separators(
     "output",
     [
         "not json",
-        '{"type":"thread.started","thread_id":42}',
+        '{"type":"thread.started","thread_id":42}\n{"type":"item.completed","item":'
+        '{"type":"agent_message","text":"answer"}}',
         '{"type":"thread.started","thread_id":""}\n{"type":"item.completed","item":'
         '{"type":"agent_message","text":"answer"}}',
         '{"type":"thread.started","thread_id":"first"}\n'
@@ -1288,6 +1319,8 @@ def test_codex_ignores_unrecognized_protocol_events(
                         '{"type":"thread.started","thread_id":"first"}',
                         '{"type":"turn.started"}',
                         '{"type":"turn.introduced_later","detail":{"kind":"unknown"}}',
+                        '{"type":"other","payload":{"type":"turn.failed","error":"replayed"}}',
+                        '{"type":"event_msg","payload":null}',
                         '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}',
                         '{"type":"turn.completed"}',
                     )
