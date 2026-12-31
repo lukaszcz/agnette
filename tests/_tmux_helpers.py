@@ -2,12 +2,34 @@
 
 from __future__ import annotations
 
+import os
 import stat
+from collections.abc import Sequence
 from pathlib import Path
+
+import pytest
 
 FAKE_TMUX_SCRIPT = r"""#!/bin/bash
 log="${TMUX_LOG:?TMUX_LOG must be set}"
 echo "CMD: $*" >> "$log"
+
+# Set _session to the running session that the -t option names, and fail if there
+# is none.  Like real tmux, a target without a leading "=" also matches a prefix.
+_find_session() {
+  local arg prev="" name target=""
+  _session=""
+  for arg in "$@"; do
+    [[ "$prev" == "-t" ]] && target="$arg"
+    prev="$arg"
+  done
+  while IFS= read -r name; do
+    if [[ "$name" == "${target#=}" || ( "$target" != =* && "$name" == "$target"* ) ]]; then
+      _session="$name"
+      return 0
+    fi
+  done < <(cat "$log.sessions" 2>/dev/null)
+  return 1
+}
 
 # Split compound commands on ';' tokens and process each subcommand.
 # When tmux.sh passes e.g.  new-session ... \; split-window ... \;
@@ -18,6 +40,12 @@ echo "CMD: $*" >> "$log"
 
 _dispatch() {
   # $1 is the tmux subcommand, remaining args are its options.
+  if [[ "$1" == "${TMUX_FAIL:-}" ]]; then
+    echo tmux-out
+    echo tmux-err >&2
+    _status=3
+    return
+  fi
   case "$1" in
     new-session)
       # With -dP (detach + print), real tmux prints the session name
@@ -37,16 +65,13 @@ _dispatch() {
       ;;
     has-session)
       # Real tmux exits 0 when the session exists and non-zero otherwise.
-      # The target may be given in tmux's exact-match form ("=name").
-      target=""
-      prev=""
-      for arg in "$@"; do
-        [[ "$prev" == "-t" ]] && target="${arg#=}"
-        prev="$arg"
-      done
-      if ! grep -qxF "$target" "$log.sessions" 2>/dev/null; then
-        _status=1
-      fi
+      _find_session "$@" || _status=1
+      ;;
+    list-sessions)
+      cat "$log.sessions" 2>/dev/null || _status=1
+      ;;
+    list-windows)
+      printf '@0\n@1\n'
       ;;
     display-message)
       # Real tmux expands #{var} in the format argument.
@@ -54,6 +79,7 @@ _dispatch() {
       for arg in "$@"; do
         case "$arg" in
           *window_id*)     echo "@0"; break ;;
+          *pane_id*)       echo "%17"; break ;;
           *window_width*)  echo "200"; break ;;
           *window_height*) echo "50"; break ;;
         esac
@@ -84,19 +110,12 @@ _dispatch() {
     kill-session)
       # Drop the session from the registry so a later open can recreate it.
       # Like real tmux, killing a session that is not running fails.
-      target=""
-      prev=""
-      for arg in "$@"; do
-        [[ "$prev" == "-t" ]] && target="${arg#=}"
-        prev="$arg"
-      done
-      if ! grep -qxF "$target" "$log.sessions" 2>/dev/null; then
-        echo "can't find session: $target" >&2
-        _status=1
-      fi
-      if [[ -f "$log.sessions" ]]; then
-        grep -vxF "$target" "$log.sessions" > "$log.sessions.tmp" || true
+      if _find_session "$@"; then
+        grep -vxF "$_session" "$log.sessions" > "$log.sessions.tmp" || true
         mv "$log.sessions.tmp" "$log.sessions"
+      else
+        echo "can't find session" >&2
+        _status=1
       fi
       ;;
     split-window|select-layout|select-pane|switch-client|attach-session)
@@ -158,6 +177,36 @@ def install_fake_tmux(bin_dir: Path, log_path: Path, env: dict[str, str]) -> Non
     env["TMUX_LOG"] = str(log_path)
 
 
+def use_fake_tmux(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    running: Sequence[str] = (),
+    failing: str | None = None,
+) -> Path:
+    """Put the fake ``tmux`` on this process's *PATH* and return its log.
+
+    The sessions named in *running* already exist. The *failing* subcommand, if any,
+    prints ``tmux-out`` and ``tmux-err`` to the respective streams and exits 3.
+    """
+    log_path = tmp_path / "tmux.log"
+    fake_env = {"PATH": os.environ["PATH"]}
+    install_fake_tmux(tmp_path / "bin", log_path, fake_env)
+    if failing is not None:
+        fake_env["TMUX_FAIL"] = failing
+    for name, value in fake_env.items():
+        monkeypatch.setenv(name, value)
+    Path(f"{log_path}.sessions").write_text("".join(f"{name}\n" for name in running))
+    return log_path
+
+
+def running_tmux_sessions(log_path: Path) -> list[str]:
+    """Return the names of the sessions that the fake ``tmux`` logging to *log_path* keeps."""
+    return Path(f"{log_path}.sessions").read_text().splitlines()
+
+
 def logged_tmux_commands(log_path: Path) -> list[str]:
-    """Return the logged tmux argument lines, without the ``CMD: `` prefix."""
+    """Return the logged tmux argument lines, without the ``CMD: `` prefix; none without a log."""
+    if not log_path.exists():
+        return []
     return [line.removeprefix("CMD: ") for line in log_path.read_text().splitlines()]

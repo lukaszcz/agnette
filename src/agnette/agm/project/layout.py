@@ -137,19 +137,9 @@ def current_workspace_or_project_root(
 def discover_current_project_dir(
     cwd: Path | None = None, *, env: Mapping[str, str] | None = None
 ) -> Path | None:
-    """Return the current valid AgM project directory, if one can be discovered."""
+    """Return the project around *cwd*, else the one ``PROJ_DIR`` names, unchecked."""
 
-    current = _resolved_cwd(cwd)
-    cwd_project_dir = _valid_project_dir_from_cwd(current, env=env)
-    if cwd_project_dir is not None:
-        return cwd_project_dir
-
-    env_project_dir = _project_dir_from_env(env)
-    if env_project_dir is not None:
-        return env_project_dir
-
-    candidate = current_workspace_or_project_root(current, env=env)
-    return candidate if is_project_dir(candidate) else None
+    return _valid_project_dir_from_cwd(_resolved_cwd(cwd), env=env) or _project_dir_from_env(env)
 
 
 def is_split_project(project_dir: Path) -> bool:
@@ -160,8 +150,12 @@ def is_embedded_project(project_dir: Path) -> bool:
     return project_dir.name == ".agm" and git_helpers.is_git_repo(project_dir.parent)
 
 
+def _is_checkout_root(path: Path) -> bool:
+    return git_helpers.find_checkout_root(path) == path.resolve()
+
+
 def is_project_dir(project_dir: Path) -> bool:
-    return is_embedded_project(project_dir) or git_helpers.is_git_repo(project_dir / "repo")
+    return is_embedded_project(project_dir) or _is_checkout_root(project_dir / "repo")
 
 
 def require_project_dir(project_dir: Path, *, named_by: str | None = None) -> Path:

@@ -53,12 +53,10 @@ def load_command_index(*, home: Path, proj_dir: Path | None, cwd: Path) -> Activ
 def set_dry_run(ctx: object, param: object, value: bool) -> None:
     """Set invocation-wide dry-run state from any command level."""
     del param
-    root = cast(click.Context, ctx)
-    while root.parent is not None:
-        root = root.parent
-    root_meta = cast(dict[str, bool], root.meta)
-    enabled = value or bool(root_meta.get("dry_run"))
-    root_meta["dry_run"] = enabled
+    # Click shares one ``meta`` among the contexts of an invocation.
+    meta = cast(dict[str, bool], cast(click.Context, ctx).meta)
+    enabled = value or bool(meta.get("dry_run"))
+    meta["dry_run"] = enabled
     dry_run.set_enabled(enabled)
 
 

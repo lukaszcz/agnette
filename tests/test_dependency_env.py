@@ -443,6 +443,18 @@ class TestUpdateMainDependencyConfigs:
         update_dependency_configs(project_dir, None)
         assert read_deps_table(config_toml_file(project_dir, None)) == {"mylib": "gone"}
 
+    def test_a_missing_dependency_directory_does_not_stop_the_others(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project_dir = _project(tmp_path)
+        init_repo(project_dir / "deps" / "present" / "main", env)
+        _declare(project_dir, None, absent="gone", present="gone")
+        update_dependency_configs(project_dir, None)
+        assert read_deps_table(config_toml_file(project_dir, None)) == {
+            "absent": "gone",
+            "present": "main",
+        }
+
 
 # ---------------------------------------------------------------------------
 # update_dependency_configs: workspace config

@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-import agnette.agm.project.worktree as worktree_mod
 from agnette.agm.project.worktree import (
     branch_exists,
     ensure_worktree,
@@ -21,7 +20,7 @@ from agnette.agm.project.worktree import (
     remove_worktree,
     sync_remote_tracking_branches,
 )
-from tests._git_helpers import clone_with_fork_remote, init_repo
+from tests._git_helpers import add_linked_worktree, clone_with_fork_remote, init_repo
 
 
 def _git(*args: str, cwd: Path, env: dict[str, str]) -> str:
@@ -76,13 +75,18 @@ def _plain_repo(tmp_path: Path, env: dict[str, str]) -> Path:
 
 def _local_branches(repo: Path, env: dict[str, str]) -> list[str]:
     """Return the repository's local branch names, sorted."""
-    output = _git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=repo, env=env)
+    output = _git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads", cwd=repo, env=env)
     return sorted(line for line in output.splitlines() if line)
 
 
 def _upstream(repo: Path, branch: str, env: dict[str, str]) -> str:
     """Return the upstream ref configured for *branch*."""
     return _git("rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}", cwd=repo, env=env).strip()
+
+
+def _config(repo: Path, key: str, env: dict[str, str]) -> str:
+    """Return the value git's configuration of *repo* sets *key* to."""
+    return _git("config", "--get", key, cwd=repo, env=env).strip()
 
 
 def _head_branch(checkout: Path, env: dict[str, str]) -> str:
@@ -141,26 +145,18 @@ class TestSyncRemoteTrackingBranches:
 
         assert _git("rev-parse", "feat-a", cwd=repo, env=env).strip() == before
 
-    def test_skips_the_remote_head_pointer(
-        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    def test_a_local_branch_named_like_the_remote_one_does_not_replace_it(
+        self, tmp_path: Path, env: dict[str, str]
     ) -> None:
-        """``origin/HEAD`` names the default branch, not a branch to track.
-
-        Git's own ref listing never spells the pointer that way, so the listing
-        is stubbed at the git boundary; the assertion is still on the branches
-        the repository ends up with.
-        """
         project = _make_project(tmp_path, env, branches=["feat-a"])
         repo = project / "repo"
-        monkeypatch.setattr(
-            worktree_mod.git_helpers,
-            "remote_unmerged_branches",
-            lambda repo_dir, *, base_ref, env=None: ["origin/HEAD", "origin/feat-a"],
-        )
+        _git("branch", "origin/feat-a", "main", cwd=repo, env=env)
 
         sync_remote_tracking_branches(repo, env=env)
 
-        assert _local_branches(repo, env) == ["feat-a", "main"]
+        assert _local_branches(repo, env) == ["feat-a", "main", "origin/feat-a"]
+        assert _config(repo, "branch.feat-a.merge", env) == "refs/heads/feat-a"
+        assert _config(repo, "branch.feat-a.remote", env) == "origin"
 
 
 class TestHasExpectedWorktree:
@@ -199,6 +195,14 @@ class TestHasExpectedWorktree:
         )
 
         assert not has_expected_worktree(project, "feat", env=env)
+
+    def test_false_when_another_branch_sits_at_the_expected_path(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_project(tmp_path, env)
+        add_linked_worktree(project / "repo", project / "worktrees" / "feat", env, branch="other")
+
+        assert has_expected_worktree(project, "feat", env=env) is False
 
     def test_false_when_the_branch_is_not_checked_out_at_all(
         self, tmp_path: Path, env: dict[str, str]
@@ -269,11 +273,14 @@ class TestEnsureWorktree:
         # The existing branch was checked out, not recreated off main.
         assert (result / "feat-a.txt").is_file()
 
+    @pytest.mark.parametrize("shadowed", [False, True])
     def test_checks_out_a_branch_carried_only_by_the_remote(
-        self, tmp_path: Path, env: dict[str, str]
+        self, tmp_path: Path, env: dict[str, str], shadowed: bool
     ) -> None:
         project = _make_project(tmp_path, env, branches=["feat-a"])
         repo = project / "repo"
+        if shadowed:
+            _git("branch", "origin/feat-a", "main", cwd=repo, env=env)
 
         result = ensure_worktree(
             new_branch=None,
@@ -284,7 +291,8 @@ class TestEnsureWorktree:
         )
 
         assert (result / "feat-a.txt").is_file()
-        assert _upstream(repo, "feat-a", env) == "origin/feat-a"
+        assert _config(repo, "branch.feat-a.merge", env) == "refs/heads/feat-a"
+        assert _config(repo, "branch.feat-a.remote", env) == "origin"
 
     def test_exits_when_the_branch_exists_nowhere(
         self, tmp_path: Path, env: dict[str, str]
@@ -372,6 +380,28 @@ class TestEnsureWorktree:
 
         assert "worktrees/feat" in capsys.readouterr().err
 
+    @pytest.mark.parametrize("checked_out", ["other branch here", "branch elsewhere"])
+    def test_an_occupied_place_or_branch_is_not_taken_for_the_wanted_worktree(
+        self, tmp_path: Path, env: dict[str, str], checked_out: str
+    ) -> None:
+        project = _make_project(tmp_path, env)
+        repo = project / "repo"
+        if checked_out == "branch elsewhere":
+            add_linked_worktree(repo, tmp_path / "elsewhere", env, branch="feat")
+        else:
+            _git("branch", "feat", cwd=repo, env=env)
+            add_linked_worktree(repo, project / "worktrees" / "feat", env, branch="other")
+
+        with pytest.raises(SystemExit):
+            ensure_worktree(
+                new_branch=None,
+                worktrees_dir=None,
+                branch="feat",
+                existing_ok=True,
+                cwd=repo,
+                env=env,
+            )
+
     def test_ignores_worktrees_belonging_to_other_branches(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -405,6 +435,19 @@ class TestEnsureWorktree:
 
         # The branch's own commit is present: it was reused, not recreated.
         assert (result / "feat-a.txt").is_file()
+
+    def test_a_new_branch_must_not_exist_unless_it_may_be_reused(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_project(tmp_path, env)
+        _git("branch", "feat", cwd=project / "repo", env=env)
+
+        with pytest.raises(SystemExit):
+            ensure_worktree(
+                new_branch="feat", worktrees_dir=None, branch=None, cwd=project / "repo", env=env
+            )
+
+        assert len(_worktree_paths(project / "repo", env)) == 1
 
     def test_reuse_existing_branch_still_creates_a_missing_branch(
         self, tmp_path: Path, env: dict[str, str]
@@ -444,11 +487,14 @@ class TestEnsureWorktree:
 
         assert second.resolve() == first.resolve()
 
+    @pytest.mark.parametrize("shadowed", [False, True])
     def test_starts_a_new_branch_at_the_requested_start_point(
-        self, tmp_path: Path, env: dict[str, str]
+        self, tmp_path: Path, env: dict[str, str], shadowed: bool
     ) -> None:
         project = _make_project(tmp_path, env, branches=["feat-a"])
         repo = project / "repo"
+        if shadowed:
+            _git("branch", "origin/feat-a", "main", cwd=repo, env=env)
 
         result = ensure_worktree(
             new_branch="derived",

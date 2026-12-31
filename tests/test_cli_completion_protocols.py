@@ -191,7 +191,7 @@ def test_zsh_keeps_what_precedes_an_attached_or_home_value(
         ("agm exec --max-call-depth ", "_files"),
         ("agm exec --max-call-depth=", "compset -P '[^=]#=' && _files"),
         # Only an option takes an attached value.
-        ("agm config cp --no-such=", "compset -P '[^=]#=' && _files"),
+        ("agm help --no-such=", "compset -P '[^=]#=' && _files"),
     ],
 )
 def test_zsh_completes_files_when_nothing_is_offered(
@@ -358,6 +358,7 @@ def test_bash_offers_what_replaces_the_word_it_split(
     [
         ("agm  config cp a", ("agm", "config", "cp", "a"), "a' 'b"),
         ("agm config cp 'a", ("agm", "config", "cp", "'a"), "a b"),
+        ("agm config cp 'a ", ("agm", "config", "cp", "'a "), "a b"),
         ("agm config cp ", ("agm", "config", "cp", ""), "a' 'b"),
         ("agm config cp a\\ b", ("agm", "config", "cp", "a\\ b"), "a' 'b"),
     ],
@@ -533,6 +534,67 @@ def test_exec_file_separator_stops_host_options_but_not_program_options(
         )
         == "--warning=tab-indentation=allow"
     )
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"), [("-- ", "alpha"), ("-- alpha ", "beta"), ("alpha -- ", "beta")]
+)
+def test_a_program_separator_does_not_shift_the_positional_slot(
+    complete: Complete, tmp_path: Path, typed: str, expected: str
+) -> None:
+    program = tmp_path / "p.agl"
+    program.write_text(
+        "enum First\n  | alpha\n\nenum Second\n  | beta\n\n"
+        "program def main(first: First, second: Second) -> unit = ()\n"
+    )
+
+    line = f"agm exec {program} {typed}"
+    answer = complete("fish", {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"})
+
+    assert answer == expected
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("", ["alpha", "gamma"]),
+        ("--first gamma ", ["beta"]),
+        ("-f gamma ", ["beta"]),
+        ("gamma ", ["beta"]),
+        ("--other gamma ", ["alpha", "gamma"]),
+    ],
+)
+def test_a_parameter_given_by_name_leaves_its_positional_slot_to_the_next(
+    complete: Complete, tmp_path: Path, typed: str, expected: list[str]
+) -> None:
+    program = tmp_path / "p.agl"
+    program.write_text(
+        "enum First\n  | alpha\n  | gamma\n\nenum Second\n  | beta\n\n"
+        "program def main(\n"
+        '  @arg-std @opt-short("f") first: First = First::alpha,\n'
+        "  second: Second,\n"
+        "  @arg-named other: First = First::alpha,\n"
+        ") -> unit = ()\n"
+    )
+
+    line = f"agm exec {program} {typed}"
+    answer = complete("fish", {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"})
+
+    assert answer.splitlines() == expected
+
+
+def test_flags_offered_after_the_file_omit_positional_only_parameters(
+    complete: Complete, tmp_path: Path
+) -> None:
+    program = tmp_path / "p.agl"
+    program.write_text(
+        "program def main(region: text, @arg-named regime: text) -> unit = ()\n", encoding="utf-8"
+    )
+
+    line = f"agm exec {program} --reg"
+    answer = complete("fish", {**_zsh(line), "_TYPER_COMPLETE_FISH_ACTION": "get-args"})
+
+    assert [entry.split("\t")[0] for entry in answer.splitlines()] == ["--regime"]
 
 
 def test_double_dash_preserves_positional_value_with_equals(complete: Complete) -> None:

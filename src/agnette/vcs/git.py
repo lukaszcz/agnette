@@ -188,7 +188,7 @@ def _worktree_create_start_point(
         return start_point
     remote_ref = unique_remote_branch_ref(repo_dir, start_point, env=env)
     if remote_ref is not None:
-        return remote_ref
+        return f"refs/remotes/{remote_ref}"
     return start_point
 
 
@@ -430,14 +430,14 @@ def unique_remote_branch_ref(
 
 
 def default_remote_branch_ref(repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
-    """Return the local remote-tracking ref for origin's default branch, or exit.
+    """Return the full remote-tracking ref of origin's default branch, or exit.
 
-    The ref is ``refs/remotes/origin/HEAD``, which ``git clone`` records and a remote
+    ``refs/remotes/origin/HEAD`` names it, which ``git clone`` records and a remote
     added later lacks until ``git remote set-head`` sets it.
     """
 
     returncode, stdout, _ = capture_or_exit(
-        [*_git_args(repo_dir), "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+        [*_git_args(repo_dir), "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
         env=env,
     )
     default_ref = stdout.strip() if returncode == 0 else ""
@@ -464,13 +464,13 @@ def remote_unmerged_branches(
     base_ref: str,
     env: dict[str, str] | None = None,
 ) -> list[str]:
-    """Return remote branches not merged into *base_ref*."""
+    """Return origin's branches, as ``origin/NAME``, not merged into *base_ref*."""
 
     output = require_capture(
         [
             *_git_args(repo_dir),
             "for-each-ref",
-            "--format=%(refname:short)",
+            "--format=%(refname:lstrip=2)",
             f"--no-merged={base_ref}",
             "refs/remotes/origin",
         ],
@@ -516,7 +516,7 @@ def default_branch_from_remote(repo_url: str, *, env: dict[str, str] | None = No
 def default_branch_from_repo(repo_path: Path, *, env: dict[str, str] | None = None) -> str:
     """Return the default branch of the local repository's origin, or exit."""
 
-    return default_remote_branch_ref(repo_path, env=env).removeprefix("origin/")
+    return default_remote_branch_ref(repo_path, env=env).removeprefix("refs/remotes/origin/")
 
 
 def repo_name_from_url(repo_url: str) -> str:

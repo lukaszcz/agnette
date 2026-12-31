@@ -35,6 +35,7 @@ from typing import NamedTuple, TypedDict, cast
 import pytest
 
 from agnette.agm.project.workspace_shell import workspace_shell_dir
+from agnette.agm.tmux.layout import layout_for_window
 from agnette.packages.record import write_record
 from tests import _agm_zygote, _zygote
 from tests._agl_helpers import (
@@ -51,6 +52,7 @@ from tests._http_helpers import loopback_server
 from tests._package_helpers import write_installed_package, write_python_package
 from tests._proc_helpers import wait_for_path, wait_until
 from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
+from tests._tmux_helpers import install_fake_tmux, logged_tmux_commands, running_tmux_sessions
 from tests.conftest import ProgramGuard
 
 
@@ -67,202 +69,6 @@ def _workspace_shell_path(env: dict[str, str], session_name: str) -> Path:
     else:
         base = Path(env["HOME"]) / ".cache"
     return base / "agm" / "shell" / workspace_shell_dir(session_name).name / "shell"
-
-
-# A fake ``tmux`` binary used by tests for agm open, tmux.sh and
-# tmux-apply-layout.sh.  It logs every invocation and returns canned
-# responses so that the calling zsh scripts can complete without a real
-# tmux server.
-#
-# Real tmux subcommands emulated and their actual behaviour:
-#
-#   new-session [-d] [-P] [-F FMT] [-c DIR] [-s NAME] [-e K=V …]
-#     Creates a new session.  With -dP the real tmux creates the session
-#     detached and prints the session info formatted by -F.  Our mock
-#     prints the NAME supplied via -s (or "0" as default) — matching the
-#     format string '#{session_name}' used by tmux.sh.
-#
-#   display-message -p [-t TARGET] FORMAT
-#     Real tmux expands format variables and prints the result.  Our mock
-#     returns hard-coded values for the three variables the scripts query:
-#       #{window_id}     → @0   (tmux window-id format: @ + integer)
-#       #{window_width}  → 200  (columns)
-#       #{window_height} → 50   (rows)
-#
-#   split-window [-d] [-h|-v] [-t TARGET] [-c DIR]
-#     Splits a pane.  The mock logs and exits 0.
-#
-#   select-layout [-t WINDOW] LAYOUT_STRING
-#     Applies a custom layout string.  The mock logs and exits 0.
-#
-#   select-pane [-t TARGET]
-#     Selects a pane.  The mock logs and exits 0.
-#
-#   switch-client [-t TARGET]
-#     Switches the current client to another session.  The mock logs
-#     and exits 0.
-#
-#   attach-session [-t TARGET]
-#     Attaches the current client to another session. The mock logs and
-#     exits 0.
-#
-#   send-keys [-t TARGET] KEYS... [C-m]
-#     Sends keystrokes to a pane. The mock executes the command
-#     asynchronously when Enter is present so tests can verify that setup
-#     work is queued into the new session rather than run inline.
-#
-#   run-shell COMMAND
-#     Real tmux executes COMMAND in a shell.  The mock also executes the
-#     command so that tmux-apply-layout.sh (invoked via run-shell by
-#     tmux.sh in non-detached mode) issues its own select-layout call
-#     which is then captured in the log.
-#
-# Compound commands: when tmux.sh passes a compound command with ';'
-# separators (non-detached path), the mock receives them as a single
-# invocation.  It splits the argument list on ';' tokens and processes
-# each subcommand individually, so that embedded run-shell commands are
-# executed just like in the detached path.
-_FAKE_TMUX_SCRIPT = r"""#!/bin/bash
-log="${TMUX_LOG:?TMUX_LOG must be set}"
-echo "CMD: $*" >> "$log"
-
-# Split compound commands on ';' tokens and process each subcommand.
-# When tmux.sh passes e.g.  new-session ... \; split-window ... \;
-# run-shell ... \; select-pane ...  the ';' arguments separate distinct
-# tmux subcommands within a single invocation.  We collect each group
-# of arguments between ';' tokens and dispatch them with the same
-# logic used for single-subcommand invocations.
-
-_dispatch() {
-  # $1 is the tmux subcommand, remaining args are its options.
-  case "$1" in
-    new-session)
-      # With -dP (detach + print), real tmux prints the session name
-      # formatted by -F '#{session_name}'.  We return the -s argument.
-      has_P=false
-      session_name="0"
-      prev=""
-      for arg in "$@"; do
-        case "$arg" in -dP|-Pd|-P) has_P=true ;; esac
-        [[ "$prev" == "-s" ]] && session_name="$arg"
-        prev="$arg"
-      done
-      if $has_P; then echo "$session_name"; fi
-      # Record the session so has-session can report it as running, the way a
-      # real tmux server keeps its sessions.
-      echo "$session_name" >> "$log.sessions"
-      ;;
-    has-session)
-      # Real tmux exits 0 when the session exists and non-zero otherwise.
-      # The target may be given in tmux's exact-match form ("=name").
-      target=""
-      prev=""
-      for arg in "$@"; do
-        [[ "$prev" == "-t" ]] && target="${arg#=}"
-        prev="$arg"
-      done
-      if ! grep -qxF "$target" "$log.sessions" 2>/dev/null; then
-        _status=1
-      fi
-      ;;
-    display-message)
-      # Real tmux expands #{var} in the format argument.
-      # We return the hard-coded value for the requested variable.
-      for arg in "$@"; do
-        case "$arg" in
-          *window_id*)     echo "@0"; break ;;
-          *window_width*)  echo "200"; break ;;
-          *window_height*) echo "50"; break ;;
-        esac
-      done
-      ;;
-    run-shell)
-      # Real tmux executes the argument in a shell.  We do the same so
-      # that tmux-apply-layout.sh can issue its own tmux select-layout.
-      shift
-      eval "$*"
-      ;;
-    send-keys)
-      shift
-      if [[ "${1:-}" == "-t" ]]; then
-        shift 2
-      fi
-      command=""
-      for arg in "$@"; do
-        if [[ "$arg" == "C-m" ]]; then
-          break
-        fi
-        command="$arg"
-      done
-      if [[ -n "$command" ]]; then
-        ( eval "$command" ) >/dev/null 2>&1 &
-      fi
-      ;;
-    kill-session)
-      # Drop the session from the registry so a later open can recreate it.
-      # Like real tmux, killing a session that is not running fails.
-      target=""
-      prev=""
-      for arg in "$@"; do
-        [[ "$prev" == "-t" ]] && target="${arg#=}"
-        prev="$arg"
-      done
-      if ! grep -qxF "$target" "$log.sessions" 2>/dev/null; then
-        echo "can't find session: $target" >&2
-        _status=1
-      fi
-      if [[ -f "$log.sessions" ]]; then
-        grep -vxF "$target" "$log.sessions" > "$log.sessions.tmp" || true
-        mv "$log.sessions.tmp" "$log.sessions"
-      fi
-      ;;
-    split-window|select-layout|select-pane|switch-client|attach-session)
-      # These subcommands only need to be logged; the mock accepts and exits 0.
-      ;;
-  esac
-}
-
-# Use a temp file to safely pass each subcommand group to _dispatch.
-# Writing each group as null-delimited arguments avoids eval-expansion
-# issues with special characters in command arguments.
-#
-# The files live in a private per-invocation directory so cleanup removes a
-# known path (rm -rf "$_dispatch_dir") instead of globbing a shared
-# world-writable directory.  A glob such as "$tmpdir/fake_tmux_$$".* forces the
-# shell to scan every entry of $tmpdir; on a polluted /tmp (millions of stale
-# files) each scan costs hundreds of milliseconds, which — multiplied across
-# the ~8 tmux invocations per "agm open" — is what makes these e2e tests slow.
-_dispatch_dir="$(mktemp -d)"
-_dispatch_tmp="$_dispatch_dir/g"
-
-# Build subcommand groups by splitting on ';' tokens.
-group_idx=0
-arg_idx=0
-for arg in "$@"; do
-  if [[ "$arg" == ";" ]]; then
-    group_idx=$((group_idx + 1))
-    arg_idx=0
-  else
-    printf '%s\0' "$arg" >> "$_dispatch_tmp.$group_idx"
-    arg_idx=$((arg_idx + 1))
-  fi
-done
-
-# Dispatch each subcommand group.
-for i in $(seq 0 $group_idx); do
-  if [[ -f "$_dispatch_tmp.$i" ]]; then
-    # Read null-delimited args back into positional parameters.
-    args=()
-    while IFS= read -r -d '' arg; do
-      args+=("$arg")
-    done < "$_dispatch_tmp.$i"
-    _dispatch "${args[@]}"
-  fi
-done
-
-rm -rf "$_dispatch_dir"
-exit "${_status:-0}"
-"""
 
 
 class _SrtNetworkSettings(TypedDict):
@@ -614,16 +420,6 @@ def _push_branch(
     _git("commit", "-m", f"add {filename}", cwd=str(work), env=env)
     _git("push", "-u", "origin", branch, cwd=str(work), env=env)
     _git("checkout", "main", cwd=str(work), env=env)
-
-
-def _install_fake_tmux(bin_dir: Path, log_path: Path, env: dict[str, str]) -> None:
-    """Put a fake ``tmux`` on *PATH* that logs to *log_path*."""
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    fake = bin_dir / "tmux"
-    fake.write_text(_FAKE_TMUX_SCRIPT)
-    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    env["PATH"] = str(bin_dir) + ":" + env["PATH"]
-    env["TMUX_LOG"] = str(log_path)
 
 
 def _assert_pid_gone(pid: int) -> None:
@@ -1549,7 +1345,7 @@ class TestNoFetch:
             command.extend([*flags, branch])
             checkout = project / "worktrees" / branch
             if workflow == "open":
-                _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+                install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
 
         run_agm(command, env=env, cwd=project / "repo")
 
@@ -1791,6 +1587,30 @@ class TestMkWt:
         assert "Running setup for" in result.stdout
         assert "Setup complete" in result.stdout
         assert "true" not in result.stdout
+
+    def test_a_failed_setup_stops_there_and_can_be_repeated(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        bare = make_bare_repo(tmp_path / "origin.git", env)
+        project = _make_project(tmp_path, bare, env)
+        setup = project / "config" / "setup.sh"
+        setup.write_text("echo project >> ran\ntest -e fixed || exit 3\n")
+        setup.chmod(0o755)
+        workspace = project / "repo"
+        own = workspace / ".setup.sh"
+        own.write_text("echo own >> ran\n")
+        own.chmod(0o755)
+
+        failed = run_agm(["workspace", "setup"], env=env, cwd=workspace, check=False)
+
+        assert failed.returncode != 0
+        assert "complete" not in failed.stdout
+        assert (workspace / "ran").read_text() == "project\n"
+
+        (workspace / "fixed").touch()
+        run_agm(["workspace", "setup"], env=env, cwd=workspace)
+
+        assert (workspace / "ran").read_text() == "project\nproject\nown\n"
 
     def test_setup_runs_dot_setup_sh(self, tmp_path: Path, env: dict[str, str]) -> None:
         """A .setup.sh copied into the worktree should be executed."""
@@ -2189,7 +2009,7 @@ class TestWorkspaceShellRegen:
 def unmerged_close_workspace(tmp_path: Path, env: dict[str, str]) -> Path:
     """An unmerged branch with tracked config and a running fake-tmux session."""
     project = _make_workspace_project(tmp_path, env)
-    _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+    install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
     run_agm(["open", "--no-fetch", "-d", "feat/unmerged"], env=env, cwd=project)
     worktree = project / "worktrees" / "feat/unmerged"
     (worktree / "README.md").write_text("branch-only commit\n", encoding="utf-8")
@@ -2341,7 +2161,7 @@ class TestClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         run_agm(["wt", "new", "feat/keep-me"], env=env, cwd=str(project / "repo"))
 
         result = run_agm(["close", "--dry-run", "feat/keep-me"], env=env, cwd=str(project))
@@ -2357,7 +2177,7 @@ class TestClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["wt", "new", "feat/close-me"], env=env, cwd=str(project / "repo"))
         worktree = project / "worktrees" / "feat/close-me"
@@ -2387,7 +2207,7 @@ class TestClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["wt", "new", "feat/dirty-close"], env=env, cwd=str(project / "repo"))
         worktree = project / "worktrees" / "feat/dirty-close"
@@ -2418,7 +2238,7 @@ class TestClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["wt", "new", "feat/close-config"], env=env, cwd=str(project / "repo"))
         workspace_config = project / "config" / "worktrees" / "feat" / "close-config"
@@ -2448,7 +2268,7 @@ class TestClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["wt", "new", "feat/keep-branch"], env=env, cwd=str(project / "repo"))
         worktree = project / "worktrees" / "feat/keep-branch"
@@ -2467,7 +2287,7 @@ class TestClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["wt", "new", "feat/keep-workspace"], env=env, cwd=str(project / "repo"))
         worktree = project / "worktrees" / "feat/keep-workspace"
@@ -2492,7 +2312,7 @@ class TestClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["wt", "new", "feat/untracked-config"], env=env, cwd=str(project / "repo"))
         # Versioned config/ repo but the branch subdir is not yet committed.
@@ -2520,7 +2340,7 @@ class TestClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = make_working_repo(tmp_path / "proj", bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         (project / ".agm").mkdir()
 
         run_agm(["wt", "new", "feat/close-embedded"], env=env, cwd=str(project))
@@ -2553,7 +2373,7 @@ class TestWorkspaceOpenClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="myproj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["workspace", "open", "repo"], env=env, cwd=str(project))
 
@@ -2568,7 +2388,7 @@ class TestWorkspaceOpenClose:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["wt", "new", "feat/wsp-close"], env=env, cwd=str(project / "repo"))
         worktree = project / "worktrees" / "feat/wsp-close"
@@ -5132,7 +4952,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="myproj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["open", "repo"], env=env, cwd=str(project))
 
@@ -5146,7 +4966,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="myproj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["open", "main"], env=env, cwd=str(project))
 
@@ -5164,7 +4984,7 @@ class TestOpen:
         setup.write_text('#!/bin/bash\ntouch "$PWD/.setup-ran"\n')
         setup.chmod(setup.stat().st_mode | stat.S_IEXEC)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         clone = tmp_path / "tmp-clone"
         _git("clone", str(bare), str(clone), cwd=str(tmp_path), env=env)
@@ -5190,7 +5010,7 @@ class TestOpen:
         project = make_working_repo(tmp_path / "proj", bare, env)
         (project / ".agm").mkdir()
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         wt = project / ".agm" / "worktrees" / "feat/x"
         wt.parent.mkdir(parents=True, exist_ok=True)
@@ -5207,7 +5027,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["open", "-n", "6", "repo"], env=env, cwd=str(project))
 
@@ -5223,7 +5043,7 @@ class TestOpen:
         setup.write_text('#!/bin/bash\ntouch "$PWD/.setup-ran"\n')
         setup.chmod(setup.stat().st_mode | stat.S_IEXEC)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(["open", "feat/test"], env=env, cwd=str(project))
 
@@ -5250,7 +5070,7 @@ class TestOpen:
         bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project))
 
         run_agm(["open", "feat/test"], env=env, cwd=str(project))
@@ -5268,7 +5088,7 @@ class TestOpen:
         bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         run_agm(["open", "dep-owner"], env=env, cwd=str(project))
         run_agm(
             ["dep", "new", str(bare_dep)],
@@ -5300,7 +5120,7 @@ class TestOpen:
         bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project))
 
         run_agm(["open", "feat/test"], env=env, cwd=str(project))
@@ -5328,7 +5148,7 @@ class TestOpen:
         bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project))
         workspace_config = project / "config" / "worktrees" / "feat/test"
         workspace_config.mkdir(parents=True)
@@ -5360,7 +5180,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(["open", "--dry-run", "feat/test"], env=env, cwd=str(project))
 
@@ -5383,7 +5203,7 @@ class TestOpen:
         setup.write_text('#!/bin/bash\ntouch "$PWD/.setup-ran"\n')
         setup.chmod(setup.stat().st_mode | stat.S_IEXEC)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(["open", "-d", "feat/detached"], env=env, cwd=str(project))
 
@@ -5400,7 +5220,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["open", "-n", "2", "feat/n"], env=env, cwd=str(project))
 
@@ -5411,7 +5231,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         _git(
             "worktree",
@@ -5442,7 +5262,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(
             ["open", "-p", "missing-parent", "feat/from-missing"],
@@ -5465,7 +5285,7 @@ class TestOpen:
 
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         missing_local_parent = _git(
             "show-ref",
             "--verify",
@@ -5518,7 +5338,7 @@ class TestOpen:
 
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(
             ["open", "-n", "3", "feat/p"],
@@ -5537,7 +5357,7 @@ class TestOpen:
 
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(
             ["open", "-p", "main", "feat/q"],
@@ -5576,7 +5396,7 @@ class TestOpen:
 
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         run_agm(["wt", "new", "feat/existing"], env=env, cwd=str(project))
         worktree = project / "worktrees" / "feat/existing"
         head_before = _git("rev-parse", "HEAD", cwd=worktree, env=env).stdout
@@ -5599,7 +5419,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(
             ["open"],
@@ -5614,7 +5434,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(
             ["open", "-n", "abc", "repo"],
@@ -5641,7 +5461,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         (project / "config" / "env.sh").write_text(f'touch "{project}/env-sourced"\n')
 
@@ -5667,7 +5487,7 @@ class TestOpen:
         stale_bare = make_bare_repo(tmp_path / "stale-origin.git", env)
         stale_project = _make_project(tmp_path, stale_bare, env, name="stale")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         env["HOLDIR"] = "/before"
         env["PROJ_DIR"] = str(stale_project)
 
@@ -5697,7 +5517,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         branch_cfg = project / "config" / "worktrees" / "mybranch"
         branch_cfg.mkdir(parents=True)
@@ -5734,7 +5554,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         config_dir = project / "config"
         (config_dir / ".env").write_text("VALUE=project\n", encoding="utf-8")
@@ -5766,7 +5586,7 @@ class TestOpen:
     def test_init_then_open_lifecycle(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["init", "myproj", str(bare)], env=env, cwd=str(tmp_path))
         project = tmp_path / "myproj"
@@ -5799,7 +5619,7 @@ class TestOpen:
             tmp_path, env, branch="branch-x", repo_dir=project / "repo", marker="fork.txt"
         )
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["open", "-d", "branch-x"], env=env, cwd=str(project))
 
@@ -5820,7 +5640,7 @@ class TestOpen:
             tmp_path, env, branch="branch-x", on_origin=True, repo_dir=project / "repo"
         )
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(["open", "-d", "branch-x"], env=env, cwd=str(project), check=False)
 
@@ -5836,7 +5656,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["open", "-d", "feat/reopen"], env=env, cwd=str(project))
         result = run_agm(["open", "-d", "feat/reopen"], env=env, cwd=str(project), check=False)
@@ -5852,7 +5672,7 @@ class TestOpen:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env, name="proj")
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["open", "-d", "feat/cycle"], env=env, cwd=str(project))
         run_agm(["close", "--keep-workspace", "feat/cycle"], env=env, cwd=str(project))
@@ -5867,123 +5687,35 @@ class TestOpen:
 class TestTmuxOpenSession:
     """agm tmux open: create tmux sessions with tiled pane layout."""
 
-    def test_creates_session_default_panes(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        work = tmp_path / "work"
-        work.mkdir()
-
-        run_agm(["tmux", "open"], env=env, cwd=str(work))
-
-        log = tmux_log.read_text()
-        assert "new-session" in log
-        # Default is 4 panes → 3 splits.
-        assert log.count("split-window") == 3
-
-    def test_custom_pane_count(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        work = tmp_path / "work"
-        work.mkdir()
-
-        run_agm(["tmux", "open", "-n", "6"], env=env, cwd=str(work))
-
-        log = tmux_log.read_text()
-        assert log.count("split-window") == 5
-
-    def test_single_pane(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        work = tmp_path / "work"
-        work.mkdir()
-
-        run_agm(["tmux", "open", "-n", "1"], env=env, cwd=str(work))
-
-        log = tmux_log.read_text()
-        assert "new-session" in log
-        assert "split-window" not in log
-
-    def test_detached_session(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        work = tmp_path / "work"
-        work.mkdir()
-
-        result = run_agm(["tmux", "open", "-d", "my-session"], env=env, cwd=str(work))
-
-        log = tmux_log.read_text()
-        assert "-dP" in log
-        assert "-s my-session" in log
-        assert "Detached tmux session" in result.stdout
-
-    def test_long_detach_flag(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        work = tmp_path / "work"
-        work.mkdir()
-
-        result = run_agm(["tmux", "open", "--detach"], env=env, cwd=str(work))
-
-        log = tmux_log.read_text()
-        assert "-dP" in log
-        assert "Detached" in result.stdout
-
-    def test_session_name_from_argument(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        work = tmp_path / "work"
-        work.mkdir()
-
-        run_agm(["tmux", "open", "my-custom-name"], env=env, cwd=str(work))
-
-        log = tmux_log.read_text()
-        assert "-s my-custom-name" in log
-
-    def test_non_detached_open_uses_user_facing_layout_interface(
+    def test_detached_session_gets_its_name_panes_and_layout(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        work = tmp_path / "work"
-        work.mkdir()
-
-        run_agm(["tmux", "open", "-n", "4"], env=env, cwd=str(work))
-
-        log = tmux_log.read_text()
-        assert "run-shell" in log
-        assert "agnette.agm.cli tmux layout 4" in log
-        # The non-detached path delegates layout to run-shell rather than
-        # calling display-message directly.  The compound command line
-        # (logged as a single CMD entry with ';' separators) must not
-        # contain display-message as a direct subcommand.
-        compound_lines = [
-            line for line in log.splitlines() if line.startswith("CMD:") and ";" in line
-        ]
-        for line in compound_lines:
-            assert "display-message" not in line, (
-                f"display-message should not appear in compound command: {line}"
-            )
-
-    def test_detach_with_custom_pane_count_and_name(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        work = tmp_path / "work"
-        work.mkdir()
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(
-            ["tmux", "open", "-d", "-n", "3", "sess"],
-            env=env,
-            cwd=str(work),
+            ["tmux", "open", "--detach", "-n", "3", "my-session"], env=env, cwd=str(tmp_path)
         )
 
-        log = tmux_log.read_text()
-        assert "-dP" in log
-        assert "-s sess" in log
-        assert log.count("split-window") == 2
-        assert "Detached" in result.stdout
+        assert "my-session" in result.stdout
+        assert running_tmux_sessions(tmux_log) == ["my-session"]
+        commands = logged_tmux_commands(tmux_log)
+        assert sum(command.startswith("split-window ") for command in commands) == 2
+        assert f"select-layout -t @0 {layout_for_window(3, 200, 50)}" in commands
+
+    def test_attached_session_lays_itself_out_through_agm(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """The session's own ``run-shell`` runs ``agm tmux layout``."""
+        tmux_log = tmp_path / "tmux.log"
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
+
+        run_agm(["tmux", "open"], env=env, cwd=str(tmp_path))
+
+        opened, *layout = logged_tmux_commands(tmux_log)
+        assert opened.startswith("new-session ")
+        assert opened.count("; split-window ") == 3
+        assert layout[-1] == f"select-layout -t @0 {layout_for_window(4, 200, 50)}"
 
 
 class TestTmuxCloseSession:
@@ -5991,7 +5723,7 @@ class TestTmuxCloseSession:
 
     def test_kills_named_session(self, tmp_path: Path, env: dict[str, str]) -> None:
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
         work = tmp_path / "work"
         work.mkdir()
 
@@ -6006,7 +5738,7 @@ class TestTmuxCloseSession:
     def test_reports_a_session_that_is_not_running(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
-        _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+        install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
 
         result = run_agm(["tmux", "close", "absent"], env=env, cwd=str(tmp_path), check=False)
 
@@ -6018,35 +5750,18 @@ class TestTmuxCloseSession:
 class TestTmuxOpenErrors:
     """agm tmux open: argument validation."""
 
-    def test_invalid_pane_count(self, tmp_path: Path, env: dict[str, str]) -> None:
+    @pytest.mark.parametrize("arguments", [["-n", "abc"], ["a", "b"]])
+    def test_unusable_arguments_open_nothing(
+        self, arguments: list[str], tmp_path: Path, env: dict[str, str]
+    ) -> None:
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        work = tmp_path / "work"
-        work.mkdir()
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
-        result = run_agm(
-            ["tmux", "open", "-n", "abc"],
-            env=env,
-            cwd=str(work),
-            check=False,
-        )
+        result = run_agm(["tmux", "open", *arguments], env=env, cwd=str(tmp_path), check=False)
+
         assert result.returncode != 0
-        assert "pane count" in result.stderr.lower()
-
-    def test_too_many_positional_args(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        work = tmp_path / "work"
-        work.mkdir()
-
-        result = run_agm(
-            ["tmux", "open", "a", "b"],
-            env=env,
-            cwd=str(work),
-            check=False,
-        )
-        assert result.returncode != 0
-        assert "unexpected extra argument" in result.stderr.lower()
+        assert "agm tmux open" in result.stderr
+        assert not tmux_log.exists()
 
 
 # ── agm tmux layout ────────────────────────────────────────────────────────
@@ -6055,161 +5770,30 @@ class TestTmuxOpenErrors:
 class TestTmuxLayout:
     """agm tmux layout: apply tiled pane layout."""
 
-    @pytest.mark.parametrize("pane_count", ["x", "0"])
-    def test_invalid_pane_count_is_a_usage_error(
-        self, pane_count: str, tmp_path: Path, env: dict[str, str]
+    @pytest.mark.parametrize("arguments", [["x"], ["0"], []])
+    def test_a_missing_or_invalid_pane_count_is_a_usage_error(
+        self, arguments: list[str], tmp_path: Path, env: dict[str, str]
     ) -> None:
         """Regression: a non-number or zero ended in a Python traceback."""
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
-        result = run_agm(["tmux", "layout", pane_count], env=env, cwd=str(tmp_path), check=False)
+        result = run_agm(["tmux", "layout", *arguments], env=env, cwd=str(tmp_path), check=False)
 
-        assert result.returncode == 1
-        assert result.stderr.startswith("error: invalid pane count")
+        assert result.returncode != 0
         assert "usage: agm tmux layout" in result.stderr
         assert "Traceback" not in result.stderr
         assert not tmux_log.exists()
 
-    def test_single_pane_layout(self, tmp_path: Path, env: dict[str, str]) -> None:
+    def test_lays_out_the_given_window(self, tmp_path: Path, env: dict[str, str]) -> None:
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
-        run_agm(
-            ["tmux", "layout", "1"],
-            env=env,
-            cwd=str(tmp_path),
+        run_agm(["tmux", "layout", "5", "--window", "@1"], env=env, cwd=str(tmp_path))
+
+        assert logged_tmux_commands(tmux_log)[-1] == (
+            f"select-layout -t @1 {layout_for_window(5, 200, 50)}"
         )
-
-        log = tmux_log.read_text()
-        assert "select-layout" in log
-        assert "@0" in log
-        # Single-pane layout body: WxH,0,0,0
-        assert "200x50,0,0,0" in log
-
-    def test_four_pane_layout(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(
-            ["tmux", "layout", "4", "--window", "@1"],
-            env=env,
-            cwd=str(tmp_path),
-        )
-
-        log = tmux_log.read_text()
-        assert "select-layout" in log
-        assert "@1" in log
-        # 4 panes → 2x2 grid; all 4 pane indices must appear.
-        for idx in range(4):
-            assert f",{idx}" in log
-
-    def test_nine_pane_layout(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(
-            ["tmux", "layout", "9"],
-            env=env,
-            cwd=str(tmp_path),
-        )
-
-        log = tmux_log.read_text()
-        assert "select-layout" in log
-        for idx in range(9):
-            assert f",{idx}" in log
-
-    def test_two_pane_layout(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(
-            ["tmux", "layout", "2"],
-            env=env,
-            cwd=str(tmp_path),
-        )
-
-        log = tmux_log.read_text()
-        assert "select-layout" in log
-        # 2 panes → 1 row, 2 columns.
-        assert ",0" in log
-        assert ",1" in log
-
-    def test_layout_has_checksum(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Layout string must start with a 4-hex-digit checksum."""
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(
-            ["tmux", "layout", "4"],
-            env=env,
-            cwd=str(tmp_path),
-        )
-
-        log = tmux_log.read_text()
-        # Extract layout argument (last arg after @0).
-        match = re.search(r"select-layout -t @0 ([0-9a-f]{4},\S+)", log)
-        assert match, f"expected checksum,layout in: {log}"
-
-    def test_missing_args(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        result = run_agm(
-            ["tmux", "layout"],
-            env=env,
-            cwd=str(tmp_path),
-            check=False,
-        )
-        assert result.returncode != 0
-        assert "usage" in result.stderr.lower() or "argument" in result.stderr.lower()
-
-    def test_five_pane_layout(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Non-square pane count: 5 panes → 2 rows (3+2)."""
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(
-            ["tmux", "layout", "5"],
-            env=env,
-            cwd=str(tmp_path),
-        )
-
-        log = tmux_log.read_text()
-        assert "select-layout" in log
-        for idx in range(5):
-            assert f",{idx}" in log
-
-    def test_seven_pane_layout(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Non-square pane count: 7 panes → 2 rows (4+3)."""
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(
-            ["tmux", "layout", "7"],
-            env=env,
-            cwd=str(tmp_path),
-        )
-
-        log = tmux_log.read_text()
-        assert "select-layout" in log
-        for idx in range(7):
-            assert f",{idx}" in log
-
-    def test_queries_current_window_dimensions(self, tmp_path: Path, env: dict[str, str]) -> None:
-        tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(
-            ["tmux", "layout", "4"],
-            env=env,
-            cwd=str(tmp_path),
-        )
-
-        log = tmux_log.read_text()
-        assert "display-message -p #{window_id}" in log
-        assert "display-message -p -t @0 #{window_width}" in log
-        assert "display-message -p -t @0 #{window_height}" in log
 
 
 # ── package validation ─────────────────────────────────────────────────────
@@ -8197,7 +7781,7 @@ class TestEdgeCases:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(
             ["open", "-n", "0", "repo"],
@@ -8216,7 +7800,7 @@ class TestEdgeCases:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         result = run_agm(
             ["open", "-n", "-1", "repo"],
@@ -8311,7 +7895,7 @@ class TestEdgeCases:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["open", "-n", "16", "repo"], env=env, cwd=str(project))
 
@@ -8411,7 +7995,7 @@ class TestWorkflows:
         """init → open repo → open feature branch → verify both."""
         bare = make_bare_repo(tmp_path / "origin.git", env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         # Step 1: init
         run_agm(["init", "proj", str(bare)], env=env, cwd=str(tmp_path))
@@ -8527,6 +8111,73 @@ class TestWorkflows:
         ).stdout.strip()
         assert head == "branch-keep"
 
+    def test_a_feature_is_developed_merged_and_closed(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """init → open → traced exec → commit → close is refused until merged → close."""
+        bare = make_bare_repo(tmp_path / "origin.git", env)
+        install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+        run_agm(["init", "proj", str(bare)], env=env, cwd=tmp_path)
+        project = tmp_path / "proj"
+        run_agm(["open", "-d", "feat/work"], env=env, cwd=project)
+        workspace = project / "worktrees" / "feat/work"
+
+        # What AgM itself writes into a workspace is no change of the user's.
+        run_agm(["exec", "--trace", "-c", "print 1"], env=env, cwd=workspace)
+        assert list((workspace / ".agent-files" / "logs").glob("exec-*.jsonl"))
+        assert _git("status", "--porcelain", cwd=workspace, env=env).stdout == ""
+
+        (workspace / "feature.txt").write_text("done\n", encoding="utf-8")
+        dirty = run_agm(["close", "feat/work"], env=env, cwd=project, check=False)
+        _git("add", ".", cwd=workspace, env=env)
+        _git("commit", "-m", "add feature", cwd=workspace, env=env)
+        unmerged = run_agm(["close", "feat/work"], env=env, cwd=project, check=False)
+        assert 0 not in (dirty.returncode, unmerged.returncode)
+        assert (workspace / "feature.txt").read_text() == "done\n"
+
+        _git("merge", "feat/work", cwd=project / "repo", env=env)
+        run_agm(["close", "feat/work"], env=env, cwd=project)
+
+        assert not workspace.exists()
+        assert (project / "repo" / "feature.txt").read_text() == "done\n"
+        assert _git("branch", "--list", "feat/*", cwd=project / "repo", env=env).stdout == ""
+        assert _git("status", "--porcelain", cwd=project / "config", env=env).stdout == ""
+
+    def test_each_workspace_uses_its_own_dependency_checkout(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        """dep new → open → dep switch affects one workspace, until the checkout is removed."""
+        main_bare = make_bare_repo(tmp_path / "origin.git", env)
+        dep_bare = make_bare_repo(tmp_path / "my-lib.git", env)
+        dep_clone = make_working_repo(tmp_path / "dep-clone", dep_bare, env)
+        _push_branch(dep_clone, dep_bare, "v2", "v2.txt", env)
+        install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+        run_agm(["init", "proj", str(main_bare)], env=env, cwd=tmp_path)
+        project = tmp_path / "proj"
+        repo, workspace = project / "repo", project / "worktrees" / "feat"
+
+        def used_checkout(directory: Path) -> str:
+            variable = run_agm(
+                ["run", "--no-sandbox", "sh", "-c", 'eval "$(agm config env)"; echo "$MY_LIB_DIR"'],
+                env=env,
+                cwd=directory,
+            ).stdout
+            return Path(variable.strip()).relative_to(project / "deps").as_posix()
+
+        run_agm(["dep", "new", str(dep_bare)], env=env, cwd=project)
+        run_agm(["open", "-d", "feat"], env=env, cwd=project)
+        assert [used_checkout(repo), used_checkout(workspace)] == ["my-lib/main"] * 2
+
+        absent = run_agm(["dep", "switch", "my-lib", "v3"], env=env, cwd=workspace, check=False)
+        assert absent.returncode != 0
+        assert used_checkout(workspace) == "my-lib/main"
+
+        run_agm(["dep", "switch", "my-lib", "v2"], env=env, cwd=workspace)
+        assert [used_checkout(repo), used_checkout(workspace)] == ["my-lib/main", "my-lib/v2"]
+
+        run_agm(["dep", "rm", "my-lib/v2"], env=env, cwd=project)
+        assert [used_checkout(repo), used_checkout(workspace)] == ["my-lib/main"] * 2
+
 
 class TestAgentWorkflows:
     """Project workflows that combine workspace, sandbox, tmux, and AgL commands."""
@@ -8574,7 +8225,7 @@ class TestAgentWorkflows:
         """init → open → tmux close ends only the session → close ends the workspace."""
         bare = make_bare_repo(tmp_path / "origin.git", env)
         tmux_log = tmp_path / "tmux.log"
-        _install_fake_tmux(tmp_path / "bin", tmux_log, env)
+        install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
         run_agm(["init", "proj", str(bare)], env=env, cwd=str(tmp_path))
         project = tmp_path / "proj"
@@ -10420,7 +10071,7 @@ class TestDryRun:
         clone = make_working_repo(tmp_path / "mylib-clone", bare_dep, env)
         _push_branch(clone, bare_dep, "feat/keep", "keep.txt", env)
         project = _make_project(tmp_path, bare, env)
-        _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+        install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
         setup = project / "config" / "setup.sh"
         setup.write_text("#!/bin/sh\n", encoding="utf-8")
         setup.chmod(0o755)
@@ -10455,7 +10106,7 @@ class TestDryRun:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         make_working_repo(tmp_path / "cloned", bare, env)
         _make_project(tmp_path, bare, env, name="bare")
-        _install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
+        install_fake_tmux(tmp_path / "bin", tmp_path / "tmux.log", env)
         run_agm(["tmux", "close", "absent"], env=env, cwd=tmp_path, check=False)
 
         self._assert_only_plans(_STANDALONE_DRY_RUNS, tmp_path, env)

@@ -18,7 +18,6 @@ from agnette.agm.project.layout import (
     project_config_dir,
     project_deps_dir,
     project_notes_dir,
-    project_repo_dir,
     project_scripts_dir,
 )
 from agnette.core import dry_run
@@ -56,8 +55,6 @@ def write_file_if_missing(path: Path, content: str) -> None:
 
 
 def ensure_gitignore_entry(path: Path, entry: str) -> None:
-    if not entry:
-        return
     if exists(path):
         content = read_text(path, encoding="utf-8")
         existing_lines = content.splitlines()
@@ -136,7 +133,7 @@ def configure_project_dir(
     for dirname in layout_dirs:
         mkdir(dirname)
     if not embedded:
-        repo_dir = project_repo_dir(project_dir)
+        repo_dir = project_dir / "repo"
         if not skip_repo_git:
             ensure_git_repo(repo_dir)
         if git_helpers.is_git_repo(repo_dir):
@@ -187,9 +184,6 @@ def use_embedded_layout(args: InitArgs, *, project_dir: Path, repo_url: str) -> 
 
 def run(args: InitArgs) -> None:
     positional: list[str] = args.positional
-    if len(positional) > 2:
-        raise SystemExit(1)
-
     proj = ""
     repo_url = ""
     if not positional:

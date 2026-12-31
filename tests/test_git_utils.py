@@ -874,11 +874,11 @@ class TestDefaultRemoteBranchRef:
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         _source, clone = clone_local_remote(tmp_path, env)
-        assert default_remote_branch_ref(clone, env=env) == "origin/main"
+        assert default_remote_branch_ref(clone, env=env) == "refs/remotes/origin/main"
 
     def test_follows_a_non_main_default_branch(self, tmp_path: Path, env: dict[str, str]) -> None:
         _source, clone = clone_local_remote(tmp_path, env, default_branch="develop")
-        assert default_remote_branch_ref(clone, env=env) == "origin/develop"
+        assert default_remote_branch_ref(clone, env=env) == "refs/remotes/origin/develop"
 
     def test_a_repo_without_origin_says_so(
         self, tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]

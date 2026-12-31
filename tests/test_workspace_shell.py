@@ -698,6 +698,7 @@ class TestSelfHealE2E:
             "s", project_dir=project_dir, workspace_dir=workspace_dir, env={"SHELL": sh}
         )
         rc_paths = (
+            shell_dir / "zsh" / ".zshenv",
             shell_dir / "zsh" / ".zshrc",
             shell_dir / "bash" / "bashrc",
             shell_dir / "sh" / "shrc",

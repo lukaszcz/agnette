@@ -83,7 +83,6 @@ def create_configured_workspace_session(
     repo_path: Path,
     run_setup: bool,
 ) -> None:
-    validate_pane_count(pane_count)
     created_session = create_tmux_session(
         detach=True,
         pane_count=pane_count,

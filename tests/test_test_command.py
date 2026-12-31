@@ -352,17 +352,19 @@ class TestRunning:
 
     def test_one_job_runs_the_tests_one_after_another(self, tmp_path: Path, demo: Path) -> None:
         log = tmp_path / "log"
-        for name in ("a", "b"):
+        # Tests that overlapped would mix their entries.
+        names, entries = "abcd", 4
+        for name in names:
             write_file(
                 demo / "tests" / f"{name}.agl",
-                f'@test\ndef logs() -> unit =\n  let _ = exec "echo {name} >> {log}"\n'
-                f'  let _ = exec "echo {name} >> {log}"\n',
+                "@test\ndef logs() -> unit =\n"
+                + f'  let _ = exec "echo {name} >> {log}"\n' * entries,
             )
 
         ran = _forking(tmp_path, "--jobs", "1")
 
         assert ran.code == 0, ran
-        assert log.read_text().split() == ["a", "a", "b", "b"]
+        assert log.read_text().split() == [name for name in names for _ in range(entries)]
 
     @pytest.mark.parametrize(
         "option",

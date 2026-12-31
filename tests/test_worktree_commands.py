@@ -5,15 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
-from typer.main import get_command
 
-from agnette.agm.cli import app
-from tests._git_helpers import add_linked_worktree, commit_file, git_output, git_run, init_repo
-
-
-def _worktree(*argv: str) -> Result:
-    return CliRunner().invoke(get_command(app), ["worktree", *argv], prog_name="agm")
+from tests._agm_helpers import invoke_agm
+from tests._git_helpers import (
+    add_linked_worktree,
+    clone_local_remote,
+    commit_file,
+    git_output,
+    git_run,
+    init_repo,
+)
 
 
 @pytest.fixture
@@ -39,12 +40,44 @@ def test_new_commits_the_workspace_config_of_a_worktree_outside_the_project(
     commit_file(config, env, name="config.toml", content='[deps]\nmylib = "main"\n')
     monkeypatch.chdir(project)
 
-    result = _worktree("new", "-d", str(tmp_path / "elsewhere"), "topic")
+    result = invoke_agm("worktree", "new", "-d", str(tmp_path / "elsewhere"), "topic")
 
     assert result.exit_code == 0
     assert (tmp_path / "elsewhere" / "topic" / "README.md").is_file()
     assert git_output(config, ["status", "--porcelain"], env) == ""
     assert git_output(config, ["ls-files", "worktrees/topic"], env) != ""
+
+
+@pytest.mark.parametrize("fetch", [True, False])
+def test_new_finds_a_branch_published_since_the_last_fetch_only_when_told_to_fetch(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch, fetch: bool
+) -> None:
+    source, repo = clone_local_remote(
+        tmp_path, env, source_name="source", clone_name="project/repo"
+    )
+    (tmp_path / "project" / "worktrees").mkdir()
+    git_run(source, ["checkout", "-q", "-b", "topic"], env)
+    commit_file(source, env, name="topic.txt", content="topic\n")
+    monkeypatch.chdir(repo)
+
+    result = invoke_agm("worktree", "new", *(["--fetch"] if fetch else []), "topic")
+
+    assert result.exit_code == 0
+    worktree = tmp_path / "project" / "worktrees" / "topic"
+    assert git_output(worktree, ["branch", "--show-current"], env) == "topic"
+    assert (worktree / "topic.txt").exists() is fetch
+
+
+def test_new_in_a_plain_repository_keeps_its_worktrees_inside(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = init_repo(tmp_path / "plain", env)
+    monkeypatch.chdir(repo)
+
+    result = invoke_agm("worktree", "new", "topic")
+
+    assert result.exit_code == 0
+    assert git_output(repo / "worktrees" / "topic", ["branch", "--show-current"], env) == "topic"
 
 
 def test_new_run_in_a_worktree_keeps_the_existing_worktree_of_its_branch(
@@ -53,7 +86,7 @@ def test_new_run_in_a_worktree_keeps_the_existing_worktree_of_its_branch(
     worktree = project / "worktrees" / "feature"
     monkeypatch.chdir(worktree)
 
-    result = _worktree("new", "feature")
+    result = invoke_agm("worktree", "new", "feature")
 
     assert result.exit_code == 0
     assert git_output(worktree, ["branch", "--show-current"], env) == "feature"
@@ -74,7 +107,7 @@ def test_remove_run_in_the_worktree_removes_it_and_its_branch(
     worktree = project / ("worktrees" if in_project else "checkouts") / "feature"
     monkeypatch.chdir(worktree)
 
-    result = _worktree("remove", "feature")
+    result = invoke_agm("worktree", "remove", "feature")
 
     assert result.exit_code == 0
     assert not worktree.exists()
@@ -86,7 +119,7 @@ def test_remove_run_in_a_worktree_rejects_the_main_workspace(
 ) -> None:
     monkeypatch.chdir(project / "worktrees" / "feature")
 
-    result = _worktree("remove", "main")
+    result = invoke_agm("worktree", "remove", "main")
 
     assert result.exit_code == 1
     assert "main workspace" in result.stderr
@@ -101,9 +134,9 @@ def test_only_a_forced_remove_overrides_a_lock(
     git_run(project / "repo", ["worktree", "lock", str(worktree)], env)
     monkeypatch.chdir(project)
 
-    assert _worktree("remove", "feature").exit_code != 0
+    assert invoke_agm("worktree", "remove", "feature").exit_code != 0
     assert (worktree / "README.md").is_file()
 
-    assert _worktree("remove", "-f", "feature").exit_code == 0
+    assert invoke_agm("worktree", "remove", "-f", "feature").exit_code == 0
     assert not worktree.exists()
     assert _branches(project, env) == ["main"]

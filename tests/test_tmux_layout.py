@@ -1,18 +1,20 @@
-"""Comprehensive tests for agnette.agm.tmux.layout."""
+"""The pane layout: its tmux layout string, and `agm tmux layout`, which applies it."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 
 from agnette.agm.tmux.layout import (
-    apply_layout,
     build_row_layout,
     build_window_layout,
     layout_checksum,
     layout_for_window,
-    resolve_window_layout_target,
-    tmux_display,
 )
+from tests._agm_helpers import invoke_agm
+from tests._dry_run_helpers import unplanned_lines
+from tests._tmux_helpers import logged_tmux_commands, use_fake_tmux
 
 # ---------------------------------------------------------------------------
 # layout_checksum
@@ -96,146 +98,49 @@ def test_build_window_layout_last_row_gets_remaining_height() -> None:
 
 
 # ---------------------------------------------------------------------------
-# tmux_display (mocked)
+# agm tmux layout
 # ---------------------------------------------------------------------------
 
 
-def test_tmux_display_calls_require_capture_without_target(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("options", "window"), [([], "@0"), (["--window", "@5"], "@5")], ids=["current", "given"]
+)
+def test_layout_arranges_the_panes_of_the_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], window: str
 ) -> None:
-    captured_cmd: list[list[str]] = []
+    log = use_fake_tmux(tmp_path, monkeypatch)
 
-    def fake_require_capture(cmd: list[str]) -> str:
-        captured_cmd.append(cmd)
-        return "  @1\n"
+    assert invoke_agm("tmux", "layout", *options, "4").exit_code == 0
 
-    monkeypatch.setattr("agnette.agm.tmux.layout.require_capture", fake_require_capture)
+    *queries, change = logged_tmux_commands(log)
+    assert change == f"select-layout -t {window} {layout_for_window(4, 200, 50)}"
+    # The size is that of the window laid out, not of the current one.
+    assert [q for q in queries if "window_id" not in q] == [
+        f"display-message -p -t {window} #{{window_width}}",
+        f"display-message -p -t {window} #{{window_height}}",
+    ]
 
-    result = tmux_display("#{window_id}")
 
-    assert result == "@1"
-    assert captured_cmd == [["tmux", "display-message", "-p", "#{window_id}"]]
-
-
-def test_tmux_display_calls_require_capture_with_target(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("failing", ["display-message", "select-layout"])
+def test_a_failing_tmux_is_the_exit_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
-    captured_cmd: list[list[str]] = []
+    log = use_fake_tmux(tmp_path, monkeypatch, failing=failing)
 
-    def fake_require_capture(cmd: list[str]) -> str:
-        captured_cmd.append(cmd)
-        return "160\n"
+    result = invoke_agm("tmux", "layout", "2")
 
-    monkeypatch.setattr("agnette.agm.tmux.layout.require_capture", fake_require_capture)
-
-    result = tmux_display("#{window_width}", target="@1")
-
-    assert result == "160"
-    assert captured_cmd == [["tmux", "display-message", "-p", "-t", "@1", "#{window_width}"]]
+    assert result.exit_code == 3
+    assert logged_tmux_commands(log)[-1].startswith(failing)
 
 
-# ---------------------------------------------------------------------------
-# resolve_window_layout_target (mocked)
-# ---------------------------------------------------------------------------
-
-
-def test_resolve_window_layout_target_without_window_id(
-    monkeypatch: pytest.MonkeyPatch,
+def test_dry_run_plans_the_layout_without_applying_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: list[list[str]] = []
+    log = use_fake_tmux(tmp_path, monkeypatch)
 
-    def fake_require_capture(cmd: list[str]) -> str:
-        calls.append(cmd)
-        if "#{window_id}" in cmd:
-            return "@2\n"
-        if "#{window_width}" in cmd:
-            return "200\n"
-        if "#{window_height}" in cmd:
-            return "50\n"
-        return ""
+    result = invoke_agm("tmux", "layout", "--dry-run", "2")
 
-    monkeypatch.setattr("agnette.agm.tmux.layout.require_capture", fake_require_capture)
-
-    window_id, width, height = resolve_window_layout_target()
-
-    assert window_id == "@2"
-    assert width == 200
-    assert height == 50
-    assert any("#{window_id}" in cmd for cmd in calls)
-    assert any("#{window_width}" in cmd for cmd in calls)
-    assert any("#{window_height}" in cmd for cmd in calls)
-
-
-def test_resolve_window_layout_target_with_window_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[list[str]] = []
-
-    def fake_require_capture(cmd: list[str]) -> str:
-        calls.append(cmd)
-        if "#{window_width}" in cmd:
-            return "160\n"
-        if "#{window_height}" in cmd:
-            return "40\n"
-        return ""
-
-    monkeypatch.setattr("agnette.agm.tmux.layout.require_capture", fake_require_capture)
-
-    window_id, width, height = resolve_window_layout_target(window_id="@5")
-
-    assert window_id == "@5"
-    assert width == 160
-    assert height == 40
-    # Should NOT have queried #{window_id} since it was provided
-    assert not any("#{window_id}" in cmd for cmd in calls)
-    # But should have used -t @5 for width/height queries
-    assert any("-t" in cmd and "@5" in cmd for cmd in calls)
-
-
-def test_resolve_window_layout_target_uses_resolved_id_as_target(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    targets_used: list[str] = []
-
-    def fake_require_capture(cmd: list[str]) -> str:
-        if "-t" in cmd:
-            idx = cmd.index("-t")
-            targets_used.append(cmd[idx + 1])
-        if "#{window_id}" in cmd:
-            return "@3\n"
-        if "#{window_width}" in cmd:
-            return "80\n"
-        if "#{window_height}" in cmd:
-            return "24\n"
-        return ""
-
-    monkeypatch.setattr("agnette.agm.tmux.layout.require_capture", fake_require_capture)
-
-    resolve_window_layout_target()
-
-    # All target usages must reference the resolved window id
-    assert all(t == "@3" for t in targets_used)
-
-
-# ---------------------------------------------------------------------------
-# apply_layout (mocked)
-# ---------------------------------------------------------------------------
-
-
-def test_apply_layout_calls_select_layout_with_correct_args(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: list[list[str]] = []
-
-    def fake_require_success(cmd: list[str], **_kwargs: object) -> None:
-        captured.append(cmd)
-
-    monkeypatch.setattr("agnette.agm.tmux.layout.require_success", fake_require_success)
-
-    apply_layout(pane_count=4, window_id="@1", width=100, height=50)
-
-    assert len(captured) == 1
-    cmd = captured[0]
-    assert cmd[:4] == ["tmux", "select-layout", "-t", "@1"]
-    expected_layout = layout_for_window(4, 100, 50)
-    assert cmd[4] == expected_layout
+    assert result.exit_code == 0
+    assert unplanned_lines(result.stdout) == []
+    assert layout_for_window(2, 200, 50) in result.stdout
+    assert "select-layout" not in log.read_text()

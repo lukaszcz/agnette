@@ -88,6 +88,13 @@ class TestDefaultBranchFromRepo:
         _source, clone = clone_local_remote(tmp_path, env, default_branch="develop")
         assert default_branch_from_repo(clone, env=env) == "develop"
 
+    def test_a_local_branch_named_like_the_remote_one_changes_nothing(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        _source, clone = clone_local_remote(tmp_path, env)
+        git_run(clone, ["branch", "origin/main"], env)
+        assert default_branch_from_repo(clone, env=env) == "main"
+
     def test_exits_when_the_checkout_has_no_origin(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -625,6 +632,7 @@ class TestDepSwitchRun:
         tmp_path: Path,
         env: dict[str, str],
         monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
         location: str,
     ) -> None:
         project_dir, dep_dir, repo_path = self._setup_dep(tmp_path, env)
@@ -647,6 +655,8 @@ class TestDepSwitchRun:
             )
 
         assert raised.value.code != 0
+        # The branch exists, so nothing may suggest creating it.
+        assert "hint:" not in capsys.readouterr().err
         self._assert_config(project_dir, env, "repo")
         assert git_rev(project_dir / "config", env) == config_head
         assert _worktree_paths(repo_path, env) == before_worktrees
@@ -668,7 +678,9 @@ class TestDepSwitchRun:
             dep_switch.run(DepSwitchArgs(dep="nonexistent", branch="feature", create_branch=False))
 
         assert raised.value.code == 1
-        assert "'mylib'" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "'mylib'" in err
+        assert err.count("error:") == 1
         assert not (project_dir / "deps" / "nonexistent").exists()
         self._assert_config(project_dir, env, "repo")
         assert git_rev(project_dir / "config", env) == config_head

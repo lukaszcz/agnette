@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 import agnette.agm.commands.workspace.open as open_module
-import agnette.agm.tmux.session as session_module
 from agnette.agm.cli_support.args import OpenArgs
 from agnette.agm.commands.workspace.open import (
     checkout_workspace,
@@ -23,28 +19,25 @@ from agnette.agm.commands.workspace.open import (
     validate_pane_count,
 )
 from agnette.agm.project import workspace_shell
-from agnette.core import dry_run, process
+from agnette.core import dry_run
+from tests._agm_helpers import invoke_agm
 from tests._dry_run_helpers import unplanned_lines
 from tests._git_helpers import (
     add_linked_worktree,
     clone_with_fork_remote,
+    commit_file,
     git_output,
     git_run,
     init_repo,
 )
-from tests._tmux_helpers import install_fake_tmux, logged_tmux_commands
+from tests._tmux_helpers import logged_tmux_commands, running_tmux_sessions, use_fake_tmux
 
 
-def _fake_tmux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Put the logging fake ``tmux`` on PATH; return its log."""
-    log_path = tmp_path / "tmux.log"
-    log_path.touch()
-    fake_env = {"PATH": os.environ["PATH"]}
-    install_fake_tmux(tmp_path / "bin", log_path, fake_env)
-    for name, value in fake_env.items():
-        monkeypatch.setenv(name, value)
+@pytest.fixture(autouse=True)
+def tmux_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep the session shell wrappers under the test's own directory and fake tmux; its log."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    return log_path
+    return use_fake_tmux(tmp_path, monkeypatch)
 
 
 def _make_git_project(tmp_path: Path, env: dict[str, str]) -> Path:
@@ -84,8 +77,6 @@ class TestQueueSetupAndFocusSession:
     def test_detached_returns_without_focusing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        cache = tmp_path / "cache"
-        monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
         dry_run.set_enabled(True)
 
         queue_setup_and_focus_workspace_session(
@@ -108,8 +99,6 @@ class TestQueueSetupAndFocusSession:
     def test_not_detached_raises_system_exit(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        cache = tmp_path / "cache"
-        monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
         dry_run.set_enabled(True)
         monkeypatch.delenv("TMUX", raising=False)
 
@@ -153,7 +142,6 @@ class TestOpenSession:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         dry_run.set_enabled(True)
-        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         project = _make_git_project(tmp_path, env)
 
         open_workspace(detached=True, pane_count=None, branch=None, cwd=project)
@@ -164,14 +152,33 @@ class TestOpenSession:
         assert f"-c {repo_dir}" in out
         assert unplanned_lines(out) == []
 
-    def test_exits_when_worktree_not_at_expected_path(
+    def test_a_branch_checked_out_without_agm_gets_its_workspace_config(
         self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_git_project(tmp_path, env)
+        config = init_repo(project / "config", env)
+        init_repo(project / "deps" / "mylib" / "main", env)
+        commit_file(config, env, name="config.toml", content='[deps]\nmylib = "main"\n')
+        add_linked_worktree(
+            project / "repo", project / "worktrees" / "feature", env, branch="feature"
+        )
+
+        open_workspace(detached=True, pane_count=None, branch="feature", cwd=project)
+
+        settings = (config / "worktrees" / "feature" / "config.toml").read_text(encoding="utf-8")
+        assert tomllib.loads(settings) == {"deps": {"mylib": "main"}}
+        assert git_output(config, ["status", "--porcelain"], env) == ""
+
+    def test_exits_when_worktree_not_at_expected_path(
+        self, tmp_path: Path, env: dict[str, str], tmux_log: Path
     ) -> None:
         # "feature" worktree is absent — has_expected_worktree returns False for real.
         project = _make_git_project(tmp_path, env)
         with pytest.raises(SystemExit) as exc_info:
             open_workspace(detached=True, pane_count=None, branch="feature", cwd=project)
         assert exc_info.value.code == 1
+        assert not tmux_log.exists()
+        assert not (project / "config" / "worktrees").exists()
 
     def test_opens_branch_session_when_worktree_exists(
         self,
@@ -181,7 +188,6 @@ class TestOpenSession:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         dry_run.set_enabled(True)
-        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         project = _make_git_project(tmp_path, env)
         feat_path = project / "worktrees" / "feature"
         subprocess.run(
@@ -196,6 +202,8 @@ class TestOpenSession:
         out = capsys.readouterr().out
         assert "tmux new-session -dP" in out
         assert f"-c {feat_path}" in out
+        # Set up when it was created.
+        assert "workspace setup" not in out
         assert unplanned_lines(out) == []
 
     def test_commits_config_with_worktree_env(
@@ -235,7 +243,7 @@ class TestOpenSession:
         monkeypatch.setenv("GIT_COMMITTER_EMAIL", "worktree@test.com")
         monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
-        _fake_tmux(tmp_path, monkeypatch)
+        use_fake_tmux(tmp_path, monkeypatch)
 
         open_workspace(detached=True, pane_count=None, branch="feature", cwd=project)
 
@@ -288,6 +296,31 @@ class TestNewSession:
         assert "worktree add -b feature" in capsys.readouterr().out
         assert not (project / "worktrees" / "feature").exists()
 
+    def test_a_new_workspace_starts_with_its_parents_commits_and_config(
+        self, tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _make_git_project(tmp_path, env)
+        dependency = init_repo(project / "deps" / "mylib" / "main", env)
+        add_linked_worktree(dependency, dependency.parent / "v2", env, branch="v2")
+        develop = add_linked_worktree(
+            project / "repo", project / "worktrees" / "develop", env, branch="develop"
+        )
+        commit_file(develop, env, name="develop.txt", content="develop\n")
+        parent_config = project / "config" / "worktrees" / "develop"
+        parent_config.mkdir(parents=True)
+        (parent_config / "config.toml").write_text('[deps]\nmylib = "v2"\n', encoding="utf-8")
+        # Sourced in the new workspace, before its files are checked out.
+        (parent_config / "env.sh").write_text('basename "$PWD" > "$PROJ_DIR/sourced-in"\n')
+        monkeypatch.chdir(project)
+
+        result = invoke_agm("open", "-d", "-p", "develop", "topic")
+
+        assert result.exit_code == 0
+        assert (project / "worktrees" / "topic" / "develop.txt").is_file()
+        config = (project / "config" / "worktrees" / "topic" / "config.toml").read_text()
+        assert tomllib.loads(config) == {"deps": {"mylib": "v2"}}
+        assert (project / "sourced-in").read_text() == "topic\n"
+
     def test_plans_new_worktree_from_parent_start_point(
         self,
         tmp_path: Path,
@@ -316,9 +349,8 @@ class TestNewSession:
         self,
         tmp_path: Path,
         env: dict[str, str],
-        monkeypatch: pytest.MonkeyPatch,
+        tmux_log: Path,
     ) -> None:
-        tmux_log = _fake_tmux(tmp_path, monkeypatch)
         project = _make_git_project(tmp_path, env)
 
         with pytest.raises(SystemExit) as exc_info:
@@ -332,7 +364,7 @@ class TestNewSession:
 
         assert exc_info.value.code == 1
         assert not (project / "worktrees" / "feature").exists()
-        assert not any(line.startswith("new-session") for line in logged_tmux_commands(tmux_log))
+        assert running_tmux_sessions(tmux_log) == []
 
 
 # ===========================================================================
@@ -365,6 +397,24 @@ class TestCheckoutSession:
 
 
 class TestSmartOpenSession:
+    @pytest.mark.parametrize("target", ["main", "repo"])
+    def test_the_main_workspace_ignores_a_parent(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        tmux_log: Path,
+        target: str,
+    ) -> None:
+        project = _make_git_project(tmp_path, env)
+        monkeypatch.chdir(project)
+
+        result = invoke_agm("open", "-d", "-p", "develop", target)
+
+        assert (result.exit_code, result.stderr) == (0, "")
+        assert running_tmux_sessions(tmux_log) == ["proj"]
+        assert not (project / "config" / "worktrees").exists()
+
     def test_opens_main_session_when_main_branch(
         self,
         tmp_path: Path,
@@ -473,7 +523,8 @@ class TestSmartOpenSession:
             detached=True, pane_count=None, parent=None, branch="remote-feat", cwd=project
         )
 
-        out = capsys.readouterr().out
+        out, err = capsys.readouterr()
+        assert err == ""
         assert "worktree add" in out
         assert "-b remote-feat" not in out
         assert "remote-feat" in out
@@ -482,9 +533,8 @@ class TestSmartOpenSession:
         self,
         tmp_path: Path,
         env: dict[str, str],
-        monkeypatch: pytest.MonkeyPatch,
+        tmux_log: Path,
     ) -> None:
-        tmux_log = _fake_tmux(tmp_path, monkeypatch)
         project = _make_git_project(tmp_path, env)
 
         with pytest.raises(SystemExit) as exc_info:
@@ -498,7 +548,7 @@ class TestSmartOpenSession:
 
         assert exc_info.value.code == 1
         assert not (project / "worktrees" / "feature").exists()
-        assert not any(line.startswith("new-session") for line in logged_tmux_commands(tmux_log))
+        assert running_tmux_sessions(tmux_log) == []
 
     def test_creates_create_workspace_when_branch_doesnt_exist(
         self,
@@ -525,7 +575,7 @@ class TestSmartOpenSession:
         settings.parent.mkdir()
         settings.write_text("{}\n")
         (project / "config" / "config.toml").write_text('[run]\nmemory = "1G"\n')
-        _fake_tmux(tmp_path, monkeypatch)
+        use_fake_tmux(tmp_path, monkeypatch)
 
         open_or_create_workspace(
             detached=True, pane_count=None, parent=None, branch="sandbox", cwd=project
@@ -533,6 +583,26 @@ class TestSmartOpenSession:
 
         assert [path.name for path in settings.parent.iterdir()] == ["default.json"]
         assert (project / "worktrees" / "sandbox").is_dir()
+
+    def test_a_new_workspace_gets_its_own_config_wherever_it_is_opened_from(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+    ) -> None:
+        project = _make_git_project(tmp_path, env)
+        current = add_linked_worktree(
+            project / "repo", project / "worktrees" / "current", env, branch="current"
+        )
+        for branch in ("current", "new"):
+            config = project / "config" / "worktrees" / branch
+            config.mkdir(parents=True)
+            (config / f".{branch}-tool").write_text(branch)
+        (project / "config" / ".shared-tool").write_text("shared")
+        use_fake_tmux(tmp_path, monkeypatch)
+        monkeypatch.chdir(current)
+
+        assert invoke_agm("open", "--detach", "new").exit_code == 0
+
+        copied = {path.name for path in (project / "worktrees" / "new").glob(".*-tool")}
+        assert copied == {".shared-tool", ".new-tool"}
 
 
 # ===========================================================================
@@ -551,7 +621,6 @@ class TestOpenRun:
         dry_run.set_enabled(True)
         project = _make_git_project(tmp_path, env)
         monkeypatch.chdir(project)
-        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
 
         open_module.run(OpenArgs(detached=True, pane_count=None, parent=None, branch="main"))
 
@@ -584,16 +653,13 @@ class TestOpenWorkspaceRemoteBranches:
         )
         return project
 
-    def _silence_session(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-        return _fake_tmux(tmp_path, monkeypatch)
-
     def test_checks_out_the_fork_branch_instead_of_creating_a_new_one(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
     ) -> None:
         project = self._project(tmp_path, env)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
-        tmux_log = self._silence_session(tmp_path, monkeypatch)
+        tmux_log = use_fake_tmux(tmp_path, monkeypatch)
 
         open_or_create_workspace(
             detached=True, pane_count=None, parent=None, branch="branch-x", cwd=project
@@ -621,7 +687,7 @@ class TestOpenWorkspaceRemoteBranches:
         git_run(project / "repo", ["remote", "remove", "fork"], env)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
-        self._silence_session(tmp_path, monkeypatch)
+        use_fake_tmux(tmp_path, monkeypatch)
 
         open_or_create_workspace(
             detached=True,
@@ -642,7 +708,7 @@ class TestOpenWorkspaceRemoteBranches:
         project = self._project(tmp_path, env, on_origin=True)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
-        self._silence_session(tmp_path, monkeypatch)
+        use_fake_tmux(tmp_path, monkeypatch)
 
         with pytest.raises(SystemExit) as exc_info:
             open_or_create_workspace(
@@ -666,6 +732,8 @@ class TestOpenWorkspaceRunningSession:
     ) -> None:
         project = _make_git_project(tmp_path, env)
         repo = project / "repo"
+        source = init_repo(tmp_path / "source", env)
+        git_run(repo, ["remote", "add", "origin", str(source)], env)
         branch = state if state in {"repo", "main"} else "feature"
         session_name = "proj" if state in {"repo", "main"} else "proj/feature"
         if state == "branch":
@@ -686,33 +754,14 @@ class TestOpenWorkspaceRunningSession:
 
         refs_before = git_output(repo, ["for-each-ref"], env)
         worktrees_before = git_output(repo, ["worktree", "list", "--porcelain"], env)
+        use_fake_tmux(tmp_path, monkeypatch, running=[session_name])
         files_before = project_files()
-        fetches: list[list[str]] = []
-        session_checks: list[list[str]] = []
 
-        def occupied_session(cmd: list[str], **_kwargs: object) -> tuple[int, str, str]:
-            session_checks.append(cmd)
-            assert cmd == ["tmux", "has-session", "-t", f"={session_name}"]
-            return 0, "", ""
-
-        def failing_fetch(cmd: list[str], **_kwargs: object) -> int:
-            assert cmd == ["git", "-C", str(repo), "fetch"]
-            fetches.append(cmd)
-            return 73
-
-        monkeypatch.setattr(session_module, "run_capture", occupied_session)
-        monkeypatch.setattr(process, "run_foreground", failing_fetch)
-
-        result = CliRunner().invoke(
-            get_command(cli.app),
-            ["workspace", "open", "--fetch", "--detach", branch],
-            prog_name="agm",
-        )
+        result = invoke_agm("workspace", "open", "--fetch", "--detach", branch)
 
         assert result.exit_code == 1
         assert session_name in result.stderr
-        assert session_checks
-        assert fetches == []
+        # A fetch would leave `FETCH_HEAD` and the remote's branches.
         assert git_output(repo, ["for-each-ref"], env) == refs_before
         assert git_output(repo, ["worktree", "list", "--porcelain"], env) == worktrees_before
         assert project_files() == files_before
@@ -735,11 +784,11 @@ def test_a_workspace_on_another_branch_is_reported_without_changing_anything(
     git_run(repo, ["branch", "other"], env)
     worktree = add_linked_worktree(repo, project / "worktrees" / "feature", env, branch="feature")
     git_run(worktree, ["checkout", "-q", checked_out or "--detach"], env)
-    tmux_log = _fake_tmux(tmp_path, monkeypatch)
+    tmux_log = use_fake_tmux(tmp_path, monkeypatch)
     monkeypatch.chdir(project)
     paths = set(project.rglob("*"))
 
-    result = CliRunner().invoke(get_command(cli.app), ["open", "--detach", target], prog_name="agm")
+    result = invoke_agm("open", "--detach", target)
 
     assert result.exit_code == 1
     assert (checked_out or "detached") in result.stderr

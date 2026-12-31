@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -40,6 +41,16 @@ def write_home_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents:
     (home / ".agm" / "config.toml").write_text(contents)
     use_home(monkeypatch, home, tmp_path)
     return home
+
+
+def put_replying_agent_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: str) -> str:
+    """Put an executable that prints *reply* on ``PATH``; return the AgL agent value running it."""
+    agent = tmp_path / "bin" / "probe-agent"
+    agent.parent.mkdir()
+    agent.write_text(f"#!/bin/sh\necho {reply}\n")
+    agent.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{agent.parent}{os.pathsep}{os.environ['PATH']}")
+    return f'AgentCommand("{agent.name}")'
 
 
 #: A type whose own ``Parse`` records where each text came from.

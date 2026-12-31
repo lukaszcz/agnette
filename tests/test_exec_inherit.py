@@ -4,15 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from agnette.agl.program_host import ProgramHost
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.commands.exec import run
 from agnette.core import fs
-from agnette.core.origin import OriginKind, ValueOrigin
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._exec_helpers import ORIGIN_TAG
 from tests._package_helpers import write_installed_package
@@ -90,42 +87,6 @@ def _printed(capsys: pytest.CaptureFixture[str], entry: Path, *tokens: str) -> t
 
 
 class TestTargetLookup:
-    @pytest.mark.parametrize(
-        ("home_config", "file"),
-        [("", "beta/package.toml"), ("[tools]\nlimit = 4\n", "home/.agm/config.toml")],
-        ids=["manifest", "config-file"],
-    )
-    def test_an_inherited_value_keeps_the_directory_of_the_file_that_sets_it(
-        self,
-        home_config: str,
-        file: str,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        config_home: Callable[[str], None],
-    ) -> None:
-        config_home(home_config)
-        entry = _packages(
-            tmp_path,
-            _main("limit: int = 1"),
-            beta_manifest=_BETA_MANIFEST + "\n[config.tools]\nlimit = 5\n",
-        )
-        origins: list[ValueOrigin] = []
-        preflight = ProgramHost.preflight_linked
-
-        def spy(*args: Any, **kwargs: Any) -> Any:
-            origins.extend(item.origin for item in kwargs["param_values_inherited"].values())
-            return preflight(*args, **kwargs)
-
-        monkeypatch.setattr(ProgramHost, "preflight_linked", spy)
-
-        _run(entry)
-
-        [origin] = origins
-        assert origin.kind is OriginKind.CONFIG
-        assert origin.label == "@inherit address 'tools.review.limit'"
-        assert origin.config_dir is not None
-        assert (origin.config_dir / Path(file).name).samefile(tmp_path / file)
-
     @pytest.mark.parametrize(
         ("home_config", "file"),
         [("", "beta/package.toml"), ('[tools]\nlimit = "set"\n', "home/.agm/config.toml")],

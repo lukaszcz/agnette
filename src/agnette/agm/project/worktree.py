@@ -28,11 +28,12 @@ def sync_remote_tracking_branches(repo_dir: Path, *, env: dict[str, str] | None 
     for remote_branch in git_helpers.remote_unmerged_branches(
         repo_dir, base_ref=default_branch_ref, env=env
     ):
-        if remote_branch == "origin/HEAD":
-            continue
         local_branch = remote_branch.removeprefix("origin/")
         if not git_helpers.local_branch_exists(repo_dir, local_branch, env=env):
-            git_helpers.create_tracking_branch(repo_dir, local_branch, remote_branch, env=env)
+            # A local branch may be named like the remote one, so name the latter in full.
+            git_helpers.create_tracking_branch(
+                repo_dir, local_branch, f"refs/remotes/{remote_branch}", env=env
+            )
 
 
 def has_expected_worktree(
@@ -137,7 +138,7 @@ def ensure_worktree(
         if remote_ref is not None:
             create_branch = True
             track_remote = True
-            start_point = remote_ref
+            start_point = f"refs/remotes/{remote_ref}"
 
     git_helpers.worktree_add(
         repo_dir,
