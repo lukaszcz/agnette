@@ -65,6 +65,17 @@ def test_the_last_token_of_an_indented_block_is_styled() -> None:
     assert last_line[-1] == ("class:agl.operator", ")")
 
 
+def test_an_entry_with_an_error_stays_plain_although_it_ends_in_an_open_literal() -> None:
+    lines = _styled_lines('"bad\\q"\nask $')
+
+    assert [
+        ("".join(text for _, text in line), {style for style, _ in line}) for line in lines
+    ] == [
+        ('"bad\\q"', {""}),
+        ("ask $", {""}),
+    ]
+
+
 @pytest.mark.parametrize(
     ("source", "complete"),
     [
