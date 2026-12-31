@@ -30,7 +30,7 @@ from tests._git_helpers import (
     git_run,
     init_repo,
 )
-from tests._tmux_helpers import logged_tmux_commands, use_fake_tmux
+from tests._tmux_helpers import logged_tmux_commands, running_tmux_sessions, use_fake_tmux
 
 
 @pytest.fixture(autouse=True)
@@ -202,6 +202,8 @@ class TestOpenSession:
         out = capsys.readouterr().out
         assert "tmux new-session -dP" in out
         assert f"-c {feat_path}" in out
+        # Set up when it was created.
+        assert "workspace setup" not in out
         assert unplanned_lines(out) == []
 
     def test_commits_config_with_worktree_env(
@@ -396,6 +398,24 @@ class TestCheckoutSession:
 
 
 class TestSmartOpenSession:
+    @pytest.mark.parametrize("target", ["main", "repo"])
+    def test_the_main_workspace_ignores_a_parent(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        tmux_log: Path,
+        target: str,
+    ) -> None:
+        project = _make_git_project(tmp_path, env)
+        monkeypatch.chdir(project)
+
+        result = invoke_agm("open", "-d", "-p", "develop", target)
+
+        assert (result.exit_code, result.stderr) == (0, "")
+        assert running_tmux_sessions(tmux_log) == ["proj"]
+        assert not (project / "config" / "worktrees").exists()
+
     def test_opens_main_session_when_main_branch(
         self,
         tmp_path: Path,

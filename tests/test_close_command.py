@@ -92,13 +92,16 @@ class TestCloseSessionRemovesWorkspaceConfig:
             ["git", "commit", "-qm", "workspace configs"], cwd=config_repo, env=env, check=True
         )
         previous_head = git_output(config_repo, ["rev-parse", "HEAD"], env)
+        (sibling / "config.toml").write_text("[run]\ntimeout = 9\n")
 
         close_workspace(branch="feature", cwd=project)
 
         assert not target.exists()
         assert not worktree.exists()
-        assert (sibling / "config.toml").read_text() == "[run]\ntimeout = 7\n"
-        assert git_output(config_repo, ["status", "--porcelain"], env) == ""
+        assert (sibling / "config.toml").read_text() == "[run]\ntimeout = 9\n"
+        # The change someone else has in progress is not committed with the removal.
+        changed = git_output(config_repo, ["diff", "--name-only", "HEAD"], env)
+        assert changed == "worktrees/other/config.toml"
         head = git_output(config_repo, ["rev-parse", "HEAD"], env)
         assert (head == previous_head) is (config_kind == "missing")
 
