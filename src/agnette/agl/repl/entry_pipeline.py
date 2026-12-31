@@ -356,7 +356,7 @@ class EntryPipeline:
             self._ctx._last_match_compilation = compiled
 
             if check_only:
-                return self._ctx._build_check_only_result(orig_program, entry_cm, warnings)
+                return self._ctx._build_check_only_result(entry_cm, warnings)
 
         return self._evaluate_ir_program(
             text=text,
@@ -1166,7 +1166,7 @@ class EntryPipeline:
         value, value_type = self._ctx._echo_data_ir(orig_program, checked, captured)
         with self._ctx.spelling_superseded_apart():
             value_type_display = None if value_type is None else repr(value_type)
-        quote_strings = self._ctx._quote_strings_for_entry(orig_program)
+        quote_strings = self._ctx._quote_strings_for_entry(checked)
         from agnette.agl.repl.render import should_echo
 
         # Commit entry writes before echo, which may need a fresh interpreter.

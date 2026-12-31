@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
+from agnette.agent.session.service import create_agl_session_host
 from agnette.agent.spec import AgentCommand
 from agnette.agl.diagnostics import (
     AglError,
@@ -33,7 +34,7 @@ from agnette.agl.repl import ReplSession
 from agnette.agl.repl.entry import EntryResult
 from agnette.agl.repl.session import SessionOpenError
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
-from agnette.agl.runtime.sessions import AgentDispatcherSessionHost
+from agnette.agl.runtime.sessions import AgentDispatcherSessionHost, SessionHost
 from agnette.agl.runtime.types import HostParamInfo
 from agnette.agl.scope.symbols import (
     AglScopeError,
@@ -81,12 +82,13 @@ from tests._agl_helpers import (
     agent_value,
     declared_value,
     eval_ok,
+    hermetic_get_sandbox_context,
     repl_session_with_root,
 )
 from tests._agl_helpers import repl_session as open_session
 from tests._agl_interrupted_import import SLOW_PARAMETER, session_after_interrupted_import
 from tests._process_helpers import FakeShell
-from tests._repl_helpers import trace_records
+from tests._repl_helpers import loop_output, trace_records
 from tests.agl.qualifier_support import (
     accepted,
     all_groupings,
@@ -7269,30 +7271,17 @@ class TestExactlyOnce:
         assert not session.eval_entry("doomed").ok
         assert session.eval_entry("let doomed = 3").value == IntValue(3)
 
-    def test_standalone_ask_echo_is_unquoted(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
+    def test_only_the_text_of_a_standalone_ask_is_echoed_unquoted(self) -> None:
+        s = open_session(agent_dispatcher=CountingAgent("first", "second"))
 
-        agent = CountingAgent("the-answer")
-        s = open_session(agent_dispatcher=agent)
-        result = s.eval_entry('ask """say something"""')
-
-        assert result.ok
-        assert result.quote_strings is False
-        assert render_entry_result(result, echo=True) == "the-answer"
-
-    def test_stored_ask_result_echo_uses_normal_text_quoting(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        agent = CountingAgent("the-answer")
-        s = open_session(agent_dispatcher=agent)
-        first = s.eval_entry('let txt: text = ask """say something"""')
-        second = s.eval_entry("txt")
-
-        assert first.ok
-        assert first.quote_strings is True
-        assert second.ok
-        assert second.quote_strings is True
-        assert render_entry_result(second, echo=True) == '"the-answer"'
+        assert loop_output(
+            s,
+            'ask """say something"""',
+            'let txt: text = ask """say something"""',
+            "txt",
+            "scope Form\n  def ask(prompt: text) -> text = prompt\nend Form",
+            'Form::ask("name")',
+        ) == ["first", 'txt : text = "second"', '"second"', "Form declared", '"name"']
 
     def test_distinct_agent_responses_across_entries(self) -> None:
         agent = CountingAgent("first", "second", "third")
@@ -7363,11 +7352,18 @@ class TestAgentDeclarations:
 
 
 class TestReset:
-    def test_reset_starts_a_fresh_default_session(self) -> None:
-        from agnette.agent.spec import AgentCommand
-
-        host = AgentDispatcherSessionHost(None)
-        agent = AgentCommand(command="worker")
+    @pytest.mark.parametrize(
+        "host",
+        [
+            AgentDispatcherSessionHost(None),
+            create_agl_session_host(
+                idle_timeout=None, get_sandbox_context=hermetic_get_sandbox_context()
+            ),
+        ],
+        ids=["dispatcher", "production"],
+    )
+    def test_reset_starts_a_fresh_default_session(self, host: SessionHost) -> None:
+        agent = AgentCommand(command="worker %{SESSION_ID}")
         first = host.default(agent, "Cli", env={})
         session = open_session(session_host=host)
 

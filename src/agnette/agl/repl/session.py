@@ -1398,7 +1398,6 @@ class ReplSession:
 
     def _build_check_only_result(
         self,
-        program: "Program",
         checked: "CheckedModule",
         warnings: list[Diagnostic],
     ) -> EntryResult:
@@ -1418,7 +1417,7 @@ class ReplSession:
             warnings=warnings,
             error=None,
             ok=True,
-            quote_strings=self._quote_strings_for_entry(program),
+            quote_strings=self._quote_strings_for_entry(checked),
             type_table=checked.type_env.type_table,
         )
 
@@ -2032,19 +2031,20 @@ class ReplSession:
         # echo can confirm, so they read as statements.
         return "statement", None
 
-    def _quote_strings_for_entry(self, program: "Program") -> bool:
+    def _quote_strings_for_entry(self, checked: "CheckedModule") -> bool:
         """Return the top-level text quoting mode for REPL echo.
 
-        Only a syntactically standalone ``ask`` builtin call gets unquoted text
+        Only a standalone call of the ``ask`` builtin gets unquoted text
         display. Stored ask results, variables, bindings, and all other
         expressions use normal REPL value display.
         """
-        from agnette.agl.syntax.nodes import Call, VarRef
+        from agnette.agl.scope.symbols import BuiltinKind
 
-        last = program.body.items[-1] if program.body.items else None
-        if isinstance(last, Call) and isinstance(last.callee, VarRef):
-            return last.callee.name != "ask"
-        return True
+        items = checked.resolved.program.body.items
+        return (
+            not items
+            or checked.resolved.builtin_calls.get(items[-1].node_id) is not BuiltinKind.ASK
+        )
 
     def _value_type_of_last(self, checked: "CheckedModule") -> "Type | None":
         """Static type carried by the entry's final value, or ``None``.
