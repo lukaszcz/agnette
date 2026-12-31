@@ -97,10 +97,11 @@ scope TestInternals
   @doc("Run `action` with the fake of and the permission for `kind` effects suspended.")
   extern def suspended[T](kind: text, action: () -> T) -> T
 
-  @doc("Return the reply of `replies` for the call at `index`.")
-  def scripted[R](replies: array[R], index: int) -> R =
+  @doc("Return the reply of `replies` for the call at `index`, whose command or prompt is `asked`.")
+  def scripted[R](replies: array[R], index: int, asked: text) -> R =
     if index >= replies.size() =>
-      raise AssertionError(message = "No reply left: the script has %{replies.size()}")
+      raise AssertionError(message =
+        "No reply for call %{index + 1}, %{render(asked)}; replies in the script: %{replies.size()}")
     replies[index]
 
   @doc("Record an agent call and answer it with `reply`, given the call and its index.")
@@ -215,7 +216,7 @@ def fake-agent(handler: AgentCall -> text) -> Calls[AgentCall] =
   Raises `OutsideTestError` outside `agm test`.
 """)
 def script-agent(replies: array[text]) -> Calls[AgentCall] =
-  TestInternals::fake-agents(fn(_, index) => TestInternals::scripted(replies, index))
+  TestInternals::fake-agents(fn(call, index) => TestInternals::scripted(replies, index, call.prompt))
 
 @doc("""
   Answer every shell command with `handler` for the rest of the test, and return the calls.
@@ -236,7 +237,7 @@ def fake-exec(handler: ShellCall -> ShellResult) -> Calls[ShellCall] =
   Raises `OutsideTestError` outside `agm test`.
 """)
 def script-exec(results: array[ShellResult]) -> Calls[ShellCall] =
-  TestInternals::fake-shell(fn(_, index) => TestInternals::scripted(results, index))
+  TestInternals::fake-shell(fn(call, index) => TestInternals::scripted(results, index, call.command))
 
 @doc("""
   Let the agent calls of the rest of the test reach real agents, replacing any fake.

@@ -346,7 +346,7 @@ def test_an_extern_return_mismatch_names_each_part_by_its_alias(
         tmp_path,
     )
 
-    assert f"expected {expected}, found" in str(error.fields)
+    assert f"expected {expected}, " in str(error.fields)
 
 
 _DEPTH = 40
@@ -376,7 +376,7 @@ def test_an_extern_return_through_nested_aliases_names_an_element(tmp_path: Path
         tmp_path,
     )
 
-    assert "expected Key, found" in str(error.fields)
+    assert "expected Key, " in str(error.fields)
 
 
 @pytest.fixture

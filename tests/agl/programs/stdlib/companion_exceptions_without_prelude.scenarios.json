@@ -28,7 +28,7 @@
       "name": "text_index_of_missing_is_catchable",
       "no_stdlib": true,
       "params": {"surface": "text", "guarded": true},
-      "expect": {"stdout_contains": ["caught", "Text substring not found"]}
+      "expect": {"stdout_contains": ["caught", "Text has no substring"]}
     },
     {
       "name": "random_choice_on_empty_raises_index_error",

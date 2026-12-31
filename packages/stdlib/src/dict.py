@@ -16,8 +16,8 @@ KeyError = nominals.std.errors.KeyError
 Pair = nominals.std.pair.Pair
 
 
-def _key_error(key: object) -> NoReturn:
-    raise_key_error(KeyError, "Dictionary key not found", key)
+def _key_error(values: object, key: object) -> NoReturn:
+    raise_key_error(KeyError, "Dictionary key not found", key, container="dict", keys=values)
 
 
 def size(values: object) -> int:
@@ -30,7 +30,7 @@ _ABSENT = object()
 def get(values: object, key: object) -> object:
     found = values.get(key, _ABSENT)
     if found is _ABSENT:
-        _key_error(key)
+        _key_error(values, key)
     return found
 
 
@@ -42,7 +42,7 @@ def get_option(values: object, key: object) -> object:
 def remove(values: object, key: object) -> object:
     found = values.pop(key, _ABSENT)
     if found is _ABSENT:
-        _key_error(key)
+        _key_error(values, key)
     return found
 
 

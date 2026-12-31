@@ -761,11 +761,14 @@ class TypeDescriptor:
                 return f"Argument 'strict-json' is not accepted by a {self.label} target"
             return None
         if format_name not in ("", self.codec):
-            return f"Format {format_name!r} does not match the {self.codec!r} codec of {self.label}"
+            return (
+                f"Argument 'format' is {format_name!r}, but {self.label} is read as "
+                f"{self.codec!r}; omit the argument"
+            )
         if strict_json and self.codec != "json":
             return (
-                f"Argument 'strict-json' requires the 'json' codec, "
-                f"but {self.label} uses {self.codec!r}"
+                f"Argument 'strict-json' applies only to JSON output, but {self.label} is read as "
+                f"{self.codec!r}; omit the argument"
             )
         return None
 

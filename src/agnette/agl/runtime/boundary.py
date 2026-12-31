@@ -7,6 +7,7 @@ import decimal
 import operator
 from collections.abc import (
     Callable,
+    Collection,
     ItemsView,
     Iterable,
     Iterator,
@@ -54,6 +55,7 @@ from agnette.agl.semantics.values import (
     value_equal,
 )
 from agnette.util.scoping import ScopedVar
+from agnette.util.text import keys_clause
 
 
 class _SortKey(Protocol):
@@ -146,15 +148,28 @@ def raise_index_error(
     raise AglException(exc_cls(message=message, index=index, length=length))
 
 
-def raise_key_error(exc_cls: AglExceptionClass, message: str, key: object) -> NoReturn:
+def raise_key_error(
+    exc_cls: AglExceptionClass,
+    message: str,
+    key: object,
+    *,
+    container: str = "",
+    keys: Collection[object] | None = None,
+) -> NoReturn:
     """Raise the key-carrying AgL exception *exc_cls* (``KeyError``, ``DuplicateKeyError``).
 
     The exception's ``key`` field is the host *key* rendered in AgL value syntax
     (text quoted), exactly as a missing-key index failure renders it; the message
-    ends with it, as ``<message>: <key>``.
+    gives it as ``<message>: <key>``, then the host *keys* of *container* when given
+    and few (see :func:`~agnette.util.text.keys_clause`).
     """
-    rendered = render_key_value_syntax(decode_boundary_value(key), current_descriptors())
-    raise AglException(exc_cls(message=f"{message}: {rendered}", key=rendered))
+
+    def render(host_key: object) -> str:
+        return render_key_value_syntax(decode_boundary_value(host_key), current_descriptors())
+
+    rendered = render(key)
+    clause = "" if keys is None else keys_clause(container, len(keys), map(render, keys))
+    raise AglException(exc_cls(message=f"{message}: {rendered}{clause}", key=rendered))
 
 
 def raise_parse_error(exc_cls: AglExceptionClass, raw: str, message: str) -> NoReturn:
@@ -268,7 +283,8 @@ def _require_exact_fields(
     constructs outside every call too (companion import, companion threads).
     """
     if fields.keys() != cls._agl_field_set:
-        raise TypeError(f"expected fields {cls._agl_fields!r}")
+        expected, got = (", ".join(names) or "none" for names in (cls._agl_fields, fields))
+        raise TypeError(f"{cls.__name__} takes exactly the fields {expected}; got {got}")
 
 
 def _decode_written_value(value: object) -> Value:

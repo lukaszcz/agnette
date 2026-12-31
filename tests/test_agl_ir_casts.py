@@ -460,7 +460,7 @@ let x = "{\\"v\\": \\"z\\", \\"extra\\": 1}" as Node
 ()
 """
     message = str(evaluate_ir_raises(source).fields["message"])
-    positions = [message.index(part) for part in ("extra", '"z"', "tag")]
+    positions = [message.index(part) for part in ("'extra'", '"z"', "missing field 'tag'")]
     assert positions == sorted(positions)
 
 

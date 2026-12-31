@@ -5,8 +5,7 @@ from __future__ import annotations
 import json
 from typing import cast
 
-from agnette.agent.transport import AgentOutputCallback
-from agnette.util.text import quoted_excerpt
+from agnette.agent.transport import AgentOutputCallback, unreadable_output
 from agnette.util.unicode import loads_json
 
 
@@ -157,6 +156,10 @@ def claude_schema_unmet(output: str) -> bool:
     )
 
 
+def _claude_violation(problem: str, output: str) -> ValueError:
+    return ValueError(unreadable_output("claude", problem, output))
+
+
 def decode_claude_stream_json(output: str, *, structured: bool = False) -> str:
     """Extract the final assistant response from Claude's stream-json output.
 
@@ -170,11 +173,9 @@ def decode_claude_stream_json(output: str, *, structured: bool = False) -> str:
         try:
             decoded: object = loads_json(line)
         except json.JSONDecodeError as exc:
-            raise ValueError(
-                f"Claude returned malformed stream-json: {quoted_excerpt(line)}"
-            ) from exc
+            raise _claude_violation("Claude printed a line that is not JSON", line) from exc
         if not isinstance(decoded, dict):
-            raise ValueError("Claude stream-json event was not an object")
+            raise _claude_violation("Claude printed an event that is not an object", line)
         event = cast(dict[str, object], decoded)
         if event.get("type") == "result":
             if structured:
@@ -184,17 +185,19 @@ def decode_claude_stream_json(output: str, *, structured: bool = False) -> str:
                     final_response = ""
                     continue
                 if event.get("is_error") is True:
-                    raise ValueError(f"Claude reported an error: {event.get('result')}")
+                    raise ValueError(
+                        f"Claude reported an error: {event.get('result') or event.get('subtype')}"
+                    )
                 value = json_field(line, "structured_output")
                 if value is not None:
                     final_response = value
                     continue
             result = event.get("result")
             if not isinstance(result, str):
-                raise ValueError("Claude final stream-json result was not text")
+                raise _claude_violation("Claude reported a result without text", line)
             final_response = result
     if final_response is None:
-        raise ValueError("Claude stream-json output had no final result")
+        raise _claude_violation("Claude reported no final result", output)
     return final_response
 
 

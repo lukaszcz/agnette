@@ -86,7 +86,7 @@ def _validate_host(host: str) -> None:
         _require_valid_percent_encoding(host)
         case_insensitive_part = _PERCENT_ENCODED_OCTET_RE.sub("", host)
     if case_insensitive_part != case_insensitive_part.lower():
-        raise ValueError(f"non-canonical host {host!r}")
+        raise ValueError(f"host {host!r} is not in lowercase")
 
 
 def _require_valid_percent_encoding(component: str) -> None:
@@ -108,15 +108,17 @@ def _decode_pairs(query: str) -> list[tuple[str, str]]:
 def parse(value: str) -> object:
     """Parse *value* into its components; see ``url.agl`` for the exact rules."""
     if _CONTROL_OR_SPACE_RE.search(value):
-        _parse_error(value, "contains a control character or space")
+        _parse_error(
+            value, "contains a control character or space; percent-encode it (a space is %20)"
+        )
     try:
         parts = urlsplit(value)
     except ValueError as exc:
         _parse_error(value, str(exc))
     if not parts.scheme:
-        _parse_error(value, "missing scheme")
+        _parse_error(value, "missing scheme, such as 'https://'")
     if value[len(parts.scheme) : len(parts.scheme) + 3] != "://":
-        _parse_error(value, "missing authority")
+        _parse_error(value, "expected '://' after the scheme")
     if parts.username is not None or parts.password is not None:
         _parse_error(value, "URL carries userinfo, which Url cannot represent")
     try:
@@ -179,7 +181,9 @@ def render(self: object) -> str:
     different record.
     """
     if not _LOWERCASE_SCHEME_RE.fullmatch(self.scheme):
-        _parse_error(self.scheme, "invalid or non-canonical scheme", "render a URL with scheme")
+        _parse_error(
+            self.scheme, "expected a lowercase scheme such as 'https'", "render a URL with scheme"
+        )
     if not self.host and self.scheme != "file":
         _parse_error(self.host, "missing host", _RENDER_HOST)
     if self.host:
@@ -292,7 +296,11 @@ def _recompose(
 def _validate_reference(reference: str) -> None:
     """Raise ``UrlParseError(raw=reference)`` on the same textual defects ``parse`` rejects."""
     if _CONTROL_OR_SPACE_RE.search(reference):
-        _parse_error(reference, "contains a control character or space", _PARSE_REFERENCE)
+        _parse_error(
+            reference,
+            "contains a control character or space; percent-encode it (a space is %20)",
+            _PARSE_REFERENCE,
+        )
     try:
         _require_valid_percent_encoding(reference)
     except ValueError as exc:

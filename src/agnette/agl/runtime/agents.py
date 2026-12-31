@@ -145,7 +145,7 @@ def run_agent_chat(
         raise AgentCallHostError(
             cause="sandbox_failure",
             exit_code=None,
-            stderr_tail="The host does not provide sandbox preparation.",
+            stderr_tail="this host does not provide sandboxing",
             elapsed=0.0,
         )
     sandbox = (

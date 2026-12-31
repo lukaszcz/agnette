@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypeAlias
 
-from agnette.util.text import quoted_tail
+from agnette.util.text import quoted_excerpt, quoted_tail
 
 AgentOutputPhase: TypeAlias = Literal["progress", "final", "stderr"]
 AgentOutputType: TypeAlias = Literal["message", "tool_call", "tool_result"]
@@ -70,21 +70,50 @@ def stderr_tail(stderr: str) -> str:
     return stderr[-_STDERR_TAIL_CHARS:]
 
 
+#: What each failure cause means, worded to follow "failed: ".
+_CAUSE_TEXT: dict[str, str] = {
+    "spawn_failure": "the agent command could not be started",
+    "sandbox_failure": "the sandbox could not be prepared",
+    "timeout": "no output within the idle timeout (set by --timeout or [exec] timeout)",
+    "interpolation_failure": "a placeholder in the agent command cannot be filled in",
+    "protocol_failure": "the agent's output could not be read",
+    "invalid_agent": "the agent command is invalid",
+    "no_dispatcher": "this host runs no agents",
+}
+
+
+#: Causes whose tail is AgM's own wording of the failure, complete by itself.
+_SELF_EXPLAINED = frozenset({"spawn_failure", "interpolation_failure", "invalid_agent"})
+
+
+def unreadable_output(cli: str, problem: str, output: str) -> str:
+    """Word a violation of *cli*'s output format: the *problem*, then the *output* showing it."""
+    return (
+        f"{problem}: {quoted_excerpt(output)}; "
+        f"the installed {cli} version may be incompatible with this AgM version"
+    )
+
+
 def transport_failure_text(
     cause: str, exit_code: int | None, stderr_tail: str, detail: str | None = None
 ) -> str:
-    """Word a transport failure on one line: its cause, exit code and detail, then its tail.
+    """Word a transport failure on one line: its cause and detail, then its tail.
 
     The tail is host text explaining the failure — usually the end of the agent's
-    stderr — so it is quoted, not labelled.
+    stderr — so it is quoted, not labelled. One that only repeats *detail* is left out.
     """
-    tail = quoted_tail(stderr_tail)
-    return (
-        cause
-        + (f" (exit {exit_code})" if exit_code is not None else "")
-        + (f": {detail}" if detail else "")
-        + (f": {tail}" if tail else "")
-    )
+    reason = " ".join(stderr_tail.split())
+    if reason and cause in _SELF_EXPLAINED:
+        return reason
+    detail = " ".join((detail or "").split())
+    tail = "" if detail.endswith(reason) else quoted_tail(stderr_tail)
+    if cause == "nonzero_exit":
+        summary = (
+            f"exited with code {exit_code}" if exit_code else "the agent did not finish its answer"
+        )
+    else:
+        summary = _CAUSE_TEXT.get(cause, cause)
+    return summary + (f": {detail}" if detail else "") + (f": {tail}" if tail else "")
 
 
 class AgentTransportError(Exception):

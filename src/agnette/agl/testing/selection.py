@@ -21,6 +21,7 @@ from agnette.core import fs
 from agnette.core.path import display_path
 from agnette.packages.layout import TEST_TREE_DIRNAME
 from agnette.packages.walk import is_package, iter_module_files
+from agnette.util.text import name_clause
 
 __all__ = [
     "SelectedTest",
@@ -28,6 +29,7 @@ __all__ = [
     "Target",
     "TargetError",
     "TestSource",
+    "Unmatched",
     "resolve_targets",
     "select_tests",
     "target_files",
@@ -65,11 +67,19 @@ class SelectedTest:
 
 
 @dataclass(frozen=True, slots=True)
+class Unmatched:
+    """A target that matched nothing: its text, and what it could have named."""
+
+    text: str
+    hint: str
+
+
+@dataclass(frozen=True, slots=True)
 class Selection:
-    """The runs, in order, and the texts of the targets that matched nothing."""
+    """The runs, in order, and the targets that matched nothing."""
 
     tests: tuple[SelectedTest, ...]
-    unmatched: tuple[str, ...]
+    unmatched: tuple[Unmatched, ...]
 
 
 def resolve_targets(
@@ -93,7 +103,10 @@ def resolve_targets(
     if texts:
         return tuple(_resolve(text, cwd, sources) for text in texts)
     if package_root is None:
-        raise TargetError("no target given, and the current directory is not in a package")
+        raise TargetError(
+            "no target given, and the current directory is not in a package; "
+            "name a test file or a directory"
+        )
     return (Target(str(package_root), _search(package_root.resolve(), sources)),)
 
 
@@ -112,7 +125,7 @@ def select_tests(
     contributes nothing, and no target naming it is reported as matching nothing.
     """
     runs: dict[tuple[Path, tuple[str, ...], int | None], SelectedTest] = {}
-    unmatched: list[str] = []
+    unmatched: list[Unmatched] = []
     for target in targets:
         matched = False
         for file in target.files:
@@ -121,8 +134,22 @@ def select_tests(
                     matched = True
                     runs.setdefault((file, test.path, case), SelectedTest(file, test, case))
         if not matched and all(file in discovered for file in target.files):
-            unmatched.append(target.text)
+            tests = [test for file in target.files for test in discovered[file]]
+            unmatched.append(Unmatched(target.text, _unmatched_hint(target, tests)))
     return Selection(tuple(runs.values()), tuple(unmatched))
+
+
+def _unmatched_hint(target: Target, tests: Sequence[DiscoveredTest]) -> str:
+    """Say what the unmatched *target* could name among the *tests* of its files."""
+    if not target.path:
+        return "no '@test' function is there; a package's tests are in its 'tests' directory"
+    if target.label is not None:
+        labels = [
+            label for test in tests if test.path == target.path for label in test.case_labels or ()
+        ]
+        if labels:
+            return name_clause(target.label, labels, "its cases")
+    return name_clause("::".join(target.path), ["::".join(t.path) for t in tests], "tests there")
 
 
 def matches_path(target: Target, path: tuple[str, ...]) -> bool:
@@ -160,6 +187,8 @@ def _resolve(text: str, cwd: Path, sources: _Sources) -> Target:
     location = (cwd / file_text).resolve()
     if fs.is_dir(location) and not marker:
         return Target(text, _search(location, sources))
+    if not location.exists():
+        raise TargetError(f"'{text}': no such file or directory")
     if location.suffix != _MODULE_SUFFIX or not fs.is_file(location):
         expected = "an .agl file" if marker else "a directory or an .agl file"
         if fs.exists(location):
@@ -167,7 +196,7 @@ def _resolve(text: str, cwd: Path, sources: _Sources) -> Target:
         raise TargetError(f"'{text}': {display_path(location)} does not exist; expected {expected}")
     files = sources.test_files([location])
     if not files:
-        raise TargetError(f"'{text}': the file declares no test")
+        raise TargetError(f"'{text}': the file has no '@test' function")
     return Target(text, files, path, label)
 
 
@@ -201,8 +230,10 @@ def _test_source(file: Path) -> TestSource | None:
     """The canonical *file*, or ``None`` if it parses and carries no ``@test``, even misplaced."""
     try:
         text = fs.read_text(file)
-    except (OSError, UnicodeDecodeError) as exc:
-        return Diagnostic(f"cannot read the file: {exc}")
+    except UnicodeDecodeError:
+        return Diagnostic("Cannot read the file: it is not valid UTF-8 text.")
+    except OSError as exc:
+        return Diagnostic(f"Cannot read the file: {fs.os_error_reason(exc)}.")
     parsed = PipelineDriver.parse_entry(text, entry_path=file)
     return parsed if parsed.program is None or _carries_test(parsed.program) else None
 

@@ -12,6 +12,7 @@ from agl import AglException, array, nominals
 from agnette.agl.runtime.boundary import raise_parse_error
 from agnette.core.parse import InvalidTimeoutError, duration_candidates
 from agnette.core.parse import read_duration as _read_duration
+from agnette.util.text import quoted_excerpt, sentence_case
 
 TimeParseError = nominals.std.time.TimeParseError
 RangeError = nominals.std.errors.RangeError
@@ -59,7 +60,9 @@ def read_duration(source: str) -> Decimal:
     try:
         return _read_duration(source)
     except InvalidTimeoutError as exc:
-        raise_parse_error(TimeParseError, source, f"Could not read a duration: {exc.problem}")
+        raise_parse_error(
+            TimeParseError, source, f"{sentence_case(exc.problem)}, got {quoted_excerpt(source)}"
+        )
 
 
 def now() -> Decimal:
@@ -109,8 +112,9 @@ def parse(raw: str, fmt: str) -> Decimal:
     """Parse a strptime value, interpreting offset-free input as UTC."""
     try:
         return _epoch_seconds(datetime.strptime(raw, fmt))
-    except (OverflowError, ValueError):
-        _parse_error(raw, f"it does not match the format {fmt!r}")
+    except (OverflowError, ValueError) as exc:
+        # Python says whether the text or the format itself is wrong.
+        _parse_error(raw, str(exc))
 
 
 __all__ = [

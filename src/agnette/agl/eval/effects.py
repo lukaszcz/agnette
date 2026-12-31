@@ -1348,7 +1348,7 @@ class EffectHandlers:
             get_context = self._ctx._get_sandbox_context
             if get_context is None:
                 self._raise_sandbox_preparation_error(
-                    "exec sandbox requires a host-provided sandbox context", cmd, location
+                    "this host does not provide sandboxing", cmd, location
                 )
             context = get_context()
             try:
@@ -1451,7 +1451,10 @@ class EffectHandlers:
                 span=self._ctx._user_location(location),
             )
             stdout_text, stderr_text, note = _decode_exec_streams(result.stdout, result.stderr)
-            message = f"Shell command timed out (idle timeout exceeded): {quoted_excerpt(cmd)}"
+            message = (
+                f"Shell command wrote no output for {invocation.timeout:g}s, its idle timeout, "
+                f"and was stopped: {quoted_excerpt(cmd)}"
+            )
             self._raise_exec_error(
                 _exec_failure_message(message, note, stderr_text),
                 command=cmd,

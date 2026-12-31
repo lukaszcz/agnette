@@ -3,7 +3,7 @@
     {
       "name": "casts_read_with_the_targets_parse",
       "expect": {
-        "stdout": "1800\n5\n120\nas?: 3m\nas? failed: none\nCannot cast 'text' to 'Span': Cannot parse 'text' as 'int': expected int, got the unquoted word 'soon'; expected constructor 'Span', got 'soon'\ntext Span soon\nCannot cast 'note' to 'Span': Cannot parse 'text' as 'int': expected int, got the unquoted word 'q'; expected constructor 'Span', got 'q'\nnote Span\nprogram\n[Source(at = \"program\")]\ntrue\ntrue\nboom\n[\"1m\", \"2m\"]\n{\"+\": \"1m\"}\noption: Option::Some(value = \"1m\")\nPlan(name = \"a\", limit = \"4m\")\n[\"a\"]\nblocked: no agent\n3m\ntrue\ntrue\n[\"3m\", \"1m\"]\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\n"
+        "stdout": "1800\n5\n120\nas?: 3m\nas? failed: none\nCannot cast 'text' to 'Span': Cannot parse 'text' as 'int': expected int, got the word 'soon'; read as data: expected constructor 'Span', got 'soon'\ntext Span soon\nCannot cast 'note' to 'Span': Cannot parse 'text' as 'int': expected int, got the word 'q'; read as data: expected constructor 'Span', got 'q'\nnote Span\nprogram\n[Source(at = \"program\")]\ntrue\ntrue\nboom\n[\"1m\", \"2m\"]\n{\"+\": \"1m\"}\noption: Option::Some(value = \"1m\")\nPlan(name = \"a\", limit = \"4m\")\n[\"a\"]\nblocked: no agent\n3m\ntrue\ntrue\n[\"3m\", \"1m\"]\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\n"
       }
     }
   ]

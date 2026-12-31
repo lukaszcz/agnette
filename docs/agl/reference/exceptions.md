@@ -175,7 +175,7 @@ ordered across the whole `extends` chain, base fields first (see [Uniform
 rendering rules](strings-and-interpolation.md#uniform-rendering-rules)):
 
 ```text
-KeyError(message = "Dict key \"b\" is missing", key = "\"b\"")
+KeyError(message = "Dict key \"b\" is missing; the dict has \"a\"", key = "\"b\"")
 ```
 
 Each field is shown by its own [`Show`](traits.md#show), and an instance for an

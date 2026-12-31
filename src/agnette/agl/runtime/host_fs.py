@@ -52,7 +52,9 @@ def run_fs_action(
     Python's filesystem and process calls raise for a bad path.
     """
     if "\x00" in path:
-        raise_fs_error(fs_error, path, operation)
+        raise_fs_error(
+            fs_error, path, operation, error=ValueError("the path contains a NUL character")
+        )
     try:
         return action()
     except (OSError, UnicodeDecodeError, ValueError) as error:

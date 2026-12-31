@@ -437,7 +437,6 @@ def _make_validation_error(
     """
     path = json_path(error.path)
 
-    message = validation_message(error)
     if error.validator == "required":
         # jsonschema yields one error per missing field, in ``required`` order, and
         # names the field only in its message: the n-th error at a path is the
@@ -448,9 +447,14 @@ def _make_validation_error(
         key = tuple(error.absolute_path)
         index = missing_seen.get(key, 0)
         missing_seen[key] = index + 1
+        field = missing[index]
         return ValidationError(
-            category="missing_field", message=message, path=path, field=missing[index]
+            category="missing_field",
+            message=f"missing field {quoted(field)}",
+            path=path,
+            field=field,
         )
+    message = validation_message(error)
     if error.validator == "additionalProperties":
         return ValidationError(category="unknown_field", message=message, path=path, field=None)
     if error.validator == "type":
@@ -619,7 +623,9 @@ def _parse_json_core(
         try:
             parsed_obj = parse_json_strict(raw)
         except StrictJsonParseError as exc:
-            return ParseResult.failure(f"Strict JSON parse failed: {exc.message}")
+            return ParseResult.failure(
+                f"{exc.message} (with strict-json, the {source.value} must be one JSON value)"
+            )
         return _validate_and_decode_core(
             raw.strip(), parsed_obj, schema_dict, decode_schema, defs, default_resolver
         )

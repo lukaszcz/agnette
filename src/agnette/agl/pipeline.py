@@ -2121,7 +2121,10 @@ def _declared_tests(
         if values is not None and not values:
             expression = cast("Expr", entry.attributes.tests[item.node_id])
             diagnostics.append(
-                diagnostic_from_span(f"test {item.name!r} has no cases", expression.span)
+                diagnostic_from_span(
+                    f"Test '{item.name}' has no cases: the array of its '@cases' is empty.",
+                    expression.span,
+                )
             )
         declared.append((item, test, values))
 

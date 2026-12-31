@@ -916,7 +916,9 @@ class ProcessHost:
         try:
             return self._entries[id]
         except KeyError:
-            raise ProcessHostError(f"unknown, detached, or foreign process {id!r}") from None
+            raise ProcessHostError(
+                f"process {id!r} is unknown here: it was detached, or another process forked it"
+            ) from None
 
     def _pump(self, done: Callable[[], bool], deadline: float | None = None) -> None:
         """Read the pipes of all running children until *done*; an interrupt propagates.

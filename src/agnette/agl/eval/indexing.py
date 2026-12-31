@@ -3,7 +3,8 @@
 Used by the IR evaluator.
 This module is the single source of truth for array/dict/text indexing semantics.
 
-IMPORTANT: Only imports from stdlib, agnette.agl.semantics.values, and agnette.agl.ir.operations.
+IMPORTANT: Only imports from stdlib, agnette.util, agnette.agl.semantics.values, and
+agnette.agl.ir.operations.
 No syntax, scope, or typecheck imports are permitted here.
 """
 
@@ -13,6 +14,7 @@ from typing import assert_never, cast
 
 from agnette.agl.ir.operations import IndexKind, MutableIndexKind
 from agnette.agl.semantics.values import ArrayValue, DictValue, IntValue, TextValue, Value
+from agnette.util.text import index_out_of_range
 
 __all__ = [
     "AglIndexOutOfRange",
@@ -27,7 +29,7 @@ class AglIndexOutOfRange(Exception):
 
     def __init__(self, index: int, length: int, kind: IndexKind) -> None:
         label = "Array" if kind is IndexKind.ARRAY else "Text"
-        super().__init__(f"{label} index {index} out of range for length {length}")
+        super().__init__(index_out_of_range(label, index, length))
         self.index = index
         self.length = length
 
@@ -35,9 +37,10 @@ class AglIndexOutOfRange(Exception):
 class AglMissingKey(Exception):
     """Sentinel: dict key missing. *key* is the key ``Value``, not its rendering."""
 
-    def __init__(self, key: Value) -> None:
+    def __init__(self, key: Value, container: DictValue) -> None:
         super().__init__("dict key is missing")
         self.key = key
+        self.container = container
 
 
 def _normalize_index(index: int, length: int, kind: IndexKind) -> int:
@@ -65,7 +68,7 @@ def index_get(kind: IndexKind, container: Value, index: Value) -> Value:
             container = cast(DictValue, container)
             found = container.lookup(index)
             if found is None:
-                raise AglMissingKey(index)
+                raise AglMissingKey(index, container)
             return found
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)
@@ -90,6 +93,6 @@ def index_set(kind: MutableIndexKind, container: Value, index: Value, value: Val
         case IndexKind.DICT:
             container = cast(DictValue, container)
             if not container.update_existing(index, value):
-                raise AglMissingKey(index)
+                raise AglMissingKey(index, container)
         case _ as unreachable:  # pragma: no cover
             assert_never(unreachable)

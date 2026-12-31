@@ -42,6 +42,14 @@ class Hole:
 Segment: TypeAlias = Literal | Hole
 
 
+#: How a message words each error kind, around the ``%{...}`` text it concerns.
+_PROBLEMS: Final[dict[str, str]] = {
+    "unterminated hole": "'{hole}' has no closing brace",
+    "invalid hole name": "'{hole}' does not name a variable; expected '%{{NAME}}'",
+    "missing variable": "'{hole}' has no value; no variable of that name is set",
+}
+
+
 class InterpolationError(ValueError):
     """A malformed interpolation template or unavailable interpolation value."""
 
@@ -57,7 +65,8 @@ class InterpolationError(ValueError):
         # Callers that interpolate several templates in a row set *context* to
         # say which one failed; the offset alone is ambiguous across them.
         self.context = None
-        super().__init__(f"{kind} {text!r} at offset {offset}")
+        hole = text if text.startswith(INTERP_OPEN) else f"{INTERP_OPEN}{text}}}"
+        super().__init__(_PROBLEMS[kind].format(hole=hole))
 
     def __str__(self) -> str:
         message = super().__str__()

@@ -6,7 +6,7 @@ from agl import array, json, nominals, option_none, option_some
 
 from agnette.agl.runtime.boundary import raise_key_error, raise_parse_error
 from agnette.agl.runtime.codec import extract_json_text
-from agnette.agl.runtime.convert import StrictJsonParseError, parse_json_strict
+from agnette.agl.runtime.convert import StrictJsonParseError, json_excerpt, parse_json_strict
 
 JsonParseError = nominals.std.errors.JsonParseError
 KeyError = nominals.std.errors.KeyError
@@ -66,8 +66,12 @@ def has(value: object, key: str) -> bool:
 
 def get(value: object, key: str) -> object:
     raw = value.value
-    if not isinstance(raw, dict) or key not in raw:
-        raise_key_error(KeyError, "JSON object key not found", key)
+    if not isinstance(raw, dict):
+        raise_key_error(
+            KeyError, f"Expected a JSON object, got {json_excerpt(raw)}, when reading the key", key
+        )
+    if key not in raw:
+        raise_key_error(KeyError, "JSON object key not found", key, container="object", keys=raw)
     return json(raw[key])
 
 

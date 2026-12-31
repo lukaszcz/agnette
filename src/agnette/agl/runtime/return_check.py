@@ -166,8 +166,8 @@ def _mismatch(value: Value, expected: ExpectedReturn, path: _Path) -> ReturnMism
         display = step(display)
     found = type(value).__name__.removesuffix("Value").lower()
     return ReturnMismatch(
-        f"expected {render_term(display, expected.shapes)}, found {found},"
-        f" at {''.join(where)}the result"
+        f"expected {render_term(display, expected.shapes)}, got {found}"
+        + (f" at {''.join(where)}the result" if where else "")
     )
 
 

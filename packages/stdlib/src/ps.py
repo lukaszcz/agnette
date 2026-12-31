@@ -18,6 +18,7 @@ from agl import (
 )
 
 from agnette.agl.runtime.boundary import current_descriptors
+from agnette.util.text import sentence_case
 
 ProcessError = nominals.std.ps.ProcessError
 ProcessExitError = nominals.std.ps.ProcessExitError
@@ -47,7 +48,7 @@ def _process_errors() -> Iterator[None]:
     try:
         yield
     except (ProcessHostError, TransferError) as error:
-        raise AglException(ProcessError(message=str(error))) from error
+        raise AglException(ProcessError(message=sentence_case(str(error)))) from error
 
 
 def _summary(carrier: AglException) -> str:

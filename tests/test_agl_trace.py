@@ -213,7 +213,7 @@ class TestExecCommandRecord:
                 {"command": "sleep 99", "returncode": 7, "stdout": "partial", "timed_out": True}
             ]
         )
-        rec = self._exec_record(tmp_path, 'exec "sleep 99"', shell)
+        rec = self._exec_record(tmp_path, 'exec("sleep 99", timeout = Some(5))', shell)
 
         assert rec["timed_out"] is True
         assert rec["exit_code"] == 7
@@ -223,7 +223,7 @@ class TestExecCommandRecord:
         shell = FakeShell(
             responses=[{"command": "sleep 99", "returncode": None, "timed_out": True}]
         )
-        rec = self._exec_record(tmp_path, 'exec "sleep 99"', shell)
+        rec = self._exec_record(tmp_path, 'exec("sleep 99", timeout = Some(5))', shell)
 
         assert rec["timed_out"] is True
         assert rec["exit_code"] == -1

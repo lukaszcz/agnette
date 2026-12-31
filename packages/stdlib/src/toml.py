@@ -11,6 +11,7 @@ import tomlkit
 from agl import AglException, json, nominals
 
 from agnette.agl.runtime.boundary import raise_parse_error
+from agnette.agl.runtime.convert import json_excerpt
 from agnette.util.decimal import parse_json_decimal
 
 TomlParseError = nominals.std.toml.TomlParseError
@@ -78,7 +79,7 @@ def _toml_value(value: object) -> object:
 def render(value: object) -> str:
     raw = value.value
     if not isinstance(raw, dict):
-        _render_error("TOML documents must have a table root")
+        _render_error(f"TOML documents must have a table root, got {json_excerpt(raw)}")
     _validate_renderable(raw)
     return tomlkit.dumps(_toml_value(raw))
 
