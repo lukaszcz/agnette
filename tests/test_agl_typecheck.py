@@ -3178,6 +3178,13 @@ class TestBuiltinAgentMethodSelection:
         r = resolve_and_check_repl_entry(_USER_ASK_METHODS + use + "\n")
         assert r.node_types[r.resolved.program.body.items[-1].node_id] == expected
 
+    def test_a_qualified_method_named_like_a_builtin_one_is_an_ordinary_call(self) -> None:
+        method = (
+            "record Desk\n  number: int\ndef Desk::ask(self, extra: int) -> int = self.number\n"
+        )
+        assert_type(f"{method}Desk::ask(Desk(1), 2)", "int")
+        reject_at(f'{method}Desk::ask(Desk(1), "question")', '"question"')
+
 
 # ---------------------------------------------------------------------------
 # exec() builtin
@@ -4046,6 +4053,14 @@ class TestFuncDef:
     ) -> None:
         reject_at(f"{source}\nprogram def main() -> unit = ()", offender)
 
+    def test_a_conflict_beside_an_omitted_argument_is_reported_at_its_argument(self) -> None:
+        reject_at('def f[T](a: T, b: T, c: int = 1) -> T = a\nf(1, "x")', '"x"')
+
+    def test_nested_generic_calls_are_checked_once(self) -> None:
+        depth = 64
+        nested = f"{'id(' * depth}1{')' * depth}"
+        assert_type(f"def id[T](x: T) -> T = x\n{nested}", "int")
+
     def test_nested_failed_operations_keep_the_original_candidate_frame(self) -> None:
         reject_at(
             'def recurse(n: int) = if n == 0 => 0 else => recurse(n - 1)\n(recurse(0) + "x") + 1',
@@ -4123,6 +4138,42 @@ class TestFuncDef:
     ) -> None:
         source = f"def recurse(n: int) = if n == 0 => 0 else => recurse(n - 1)\n{boundary}"
         reject_at(source, offender, framed_by=("recurse",))
+
+    @pytest.mark.parametrize(
+        ("definitions", "use"),
+        [
+            ("", "let n: int =\n  let first = 1\n  f()"),
+            ("let g = fn(x: int) => return f()\n", "let n: int = g(1)"),
+            ("record Box[T]\n  value: T\nlet box = Box(f())\n", "let n: Box[int] = box"),
+        ],
+        ids=["block-result", "returned-by-a-lambda", "field-of-the-result"],
+    )
+    def test_a_mismatch_names_the_function_its_type_was_inferred_from(
+        self, definitions: str, use: str
+    ) -> None:
+        reject_at(f'def f() = "x"\n{definitions}{use}', use, framed_by=("f",))
+
+    @pytest.mark.parametrize("operator", ["+", "-", "*"])
+    def test_an_arithmetic_mismatch_names_the_functions_its_operands_were_inferred_from(
+        self, operator: str
+    ) -> None:
+        names = ("a", "b", "c", "d", "e", "f")
+        # Bodies of different lengths, so that no order but the declared one is a natural one.
+        functions = "".join(
+            f"def {name}() = {' + '.join('1' * (7 * index % 5 + 1))}\n"
+            for index, name in enumerate(names)
+        )
+        use = f"let t: text = {f' {operator} '.join(f'{name}()' for name in reversed(names))}"
+        reject_at(functions + use, use, framed_by=names)
+
+    def test_a_mismatch_names_no_function_its_type_does_not_depend_on(self) -> None:
+        use = "let other: Box[text] = box"
+        reject_at(
+            'def f() = "x"\nrecord Box[T]\n  value: T\n  note: text\n'
+            f"let box = Box(value = 1, note = f())\n{use}",
+            use,
+            framed_by=(),
+        )
 
     def test_fixed_result_choices_clear_candidate_provenance(self) -> None:
         sources = (
@@ -4651,6 +4702,38 @@ class TestFuncDef:
             "Box(value = recurse(n)) else => false\n"
             "recurse",
             "recurse(n) in Box(value = recurse(n))",
+        )
+
+    def test_a_membership_test_waits_for_a_key_type_still_being_inferred(self) -> None:
+        assert_type(
+            "def recurse(n: int) = "
+            "if n == 0 => Some(true) in {Some(recurse(n)): 1} else => false\nrecurse",
+            "int -> bool",
+        )
+
+    @pytest.mark.parametrize(
+        ("getter", "result"),
+        [("self.value", "int"), ("if self.value == 0 => 0 else => self.get()", "int")],
+        ids=["plain", "recursive"],
+    )
+    def test_a_binding_calling_a_method_does_not_decide_its_inferred_result(
+        self, getter: str, result: str
+    ) -> None:
+        assert_type(
+            f"record Box\n  value: int\ndef Box::get(self) = {getter}\n"
+            "let widened: decimal = Box(1).get()\nBox(2).get()",
+            result,
+        )
+
+    def test_a_function_named_like_a_called_method_is_not_called_by_it(self) -> None:
+        assert_type(
+            "record Box\n  value: int\n"
+            "def Box::visit(self) -> int = 1\n"
+            "def keep[T](x: T, box: Box) =\n  let visited = box.visit()\n  x\n"
+            "def visit(box: Box) =\n  let number = keep(1, box)\n"
+            '  let name = keep("a", box)\n  name\n'
+            "visit(Box(1))",
+            "text",
         )
 
     @pytest.mark.parametrize(
@@ -6955,6 +7038,15 @@ class TestFieldAccess:
         box_decimal = checked.type_env.instantiate_nominal("Box", (DecimalType(),))
         assert checked.node_types[decl.value.node_id] == FunctionType((DecimalType(),), box_decimal)
 
+    @pytest.mark.parametrize("result", ["array[U]", "int"])
+    def test_an_own_type_parameter_nothing_fixes_is_reported_at_the_method(
+        self, result: str
+    ) -> None:
+        value = "[]" if result == "array[U]" else "1"
+        method = f"record Box\n  value: int\ndef Box::make[U](self) -> {result} = {value}\n"
+        reject_at(f"{method}Box(1).make()", "Box(1).make")
+        assert_type(f"{method}Box(1).make::[text]()", result.replace("U", "text"))
+
     def test_direct_generic_method_call_rejects_conflicting_explicit_type_arg(self) -> None:
         reject_at(
             "record Box[T]\n"
@@ -7839,6 +7931,19 @@ class TestConstructorFieldDefaults:
         assert isinstance(case, Case)
         assert r.node_types[case.node_id] == IntType()
 
+    @pytest.mark.parametrize("read", ["direct", "through"])
+    def test_a_default_reading_a_binding_shown_by_an_instance_is_not_constant(
+        self, read: str
+    ) -> None:
+        source = (
+            "type Cents = int\n{instance}let cents: Cents = 1\n"
+            'let direct = "%{{cents}}"\nlet through = direct\n'
+            f"record Price\n  label: text = {read}\nPrice().label"
+        )
+        shown = 'instance Show[Cents]\n  def show(self) = "c"\n'
+        assert_type(source.format(instance=""), "text")
+        reject_at(source.format(instance=shown), read)
+
 
 # ---------------------------------------------------------------------------
 # Enum member construction
@@ -8711,6 +8816,13 @@ class TestDictLiterals:
 
     def test_dict_variable_in_json_context_raises(self) -> None:
         reject_at('let d: dict[text, int] = {"a": 1}\nlet j: json = d\nj', "let j: json = d")
+
+    @pytest.mark.parametrize("key", ["runtime", "early()"])
+    def test_constant_keys_are_compared_past_a_key_known_only_at_runtime(self, key: str) -> None:
+        reject_at(
+            f'def early() -> text = "a"\nvar runtime = "a"\n{{{key}: 0, "b": 1, "b": 2}}',
+            '"b": 2',
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -11962,6 +12074,9 @@ class TestGenericConstructorErrors:
     def test_positional_arg_to_named_only_constructor_rejected(self) -> None:
         reject_at("@arg-named\nrecord Box[T]\n  value: T\nBox(42)", "42")
 
+    def test_a_value_of_another_shape_than_a_generic_record_is_rejected(self) -> None:
+        reject_at("record Box[T]\n  value: T\ndef use[T](b: Box[T]) -> T = b.value\nuse(1)", "1")
+
 
 class TestGenericInvariance:
     """Tests for invariant type argument checking."""
@@ -13922,6 +14037,13 @@ class TestBuiltinCallInGenericSlot:
             f"  | _ as n => {expr}\n"
             "f()"
         )
+        assert decodable_targets(r)[_sole_evidence_node_id(r)] == IntType()
+
+    @pytest.mark.parametrize("call", ['ask "n"', 'exec "echo 1"'])
+    def test_an_annotated_binder_fixes_the_target_instead_of_the_text_default(
+        self, call: str
+    ) -> None:
+        r = resolve_and_check_repl_entry(f"def id[A](x: A) -> A = x\nlet n: int = id({call})\nn")
         assert decodable_targets(r)[_sole_evidence_node_id(r)] == IntType()
 
     def test_catch_all_case_uses_exec_default_without_context(self) -> None:

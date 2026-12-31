@@ -4,7 +4,7 @@ import pytest
 
 from agnette.agl import PipelineDriver
 from agnette.agl.diagnostics import AglTypeError
-from agnette.agl.syntax.nodes import LetDecl
+from agnette.agl.syntax.nodes import Call, LetDecl
 from tests._agl_helpers import run_inline_code
 from tests.agl.module_graph import resolve_and_check_inline_entry
 from tests.agl.qualifier_support import span_text
@@ -94,6 +94,34 @@ print(total(Pair({first}, "x"), "y") > 1.5)
     result = run_inline_code(runtime, source)
     assert result.ok, result.diagnostics
     assert capsys.readouterr().out == "true\n"
+
+
+@pytest.mark.parametrize(
+    ("known", "value"),
+    [
+        ("array[decimal]", "[whole, 2]"),
+        ("array[Option[int]]", "[some, None]"),
+        ("dict[text, Option[decimal]]", '{"a": Some(whole)}'),
+        ("array[json]", "[whole, [whole]]"),
+    ],
+)
+def test_nested_values_widen_to_a_partly_known_context(known: str, value: str) -> None:
+    checked = resolve_and_check_inline_entry(f"""
+record Pair[A, B]
+  first: A
+  second: B
+
+def second[B](pair: Pair[{known}, B], extra: B) -> B = extra
+
+let whole = 1
+let some = Some(whole)
+let pair = second(Pair({value}, "x"), "y")
+""")
+    pair = checked.resolved.program.body.items[-1]
+    assert isinstance(pair, LetDecl)
+    assert isinstance(pair.value, Call)
+    typed = repr(checked.node_types[pair.value.args[0].node_id]).replace("std/option::", "")
+    assert typed == f"Pair[{known}, text]"
 
 
 @pytest.mark.parametrize("run", ['fn(n) => "x"', "[1]"], ids=["result", "shape"])
