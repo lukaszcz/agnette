@@ -2712,6 +2712,25 @@ def _jump_the_clock_at_polls(seconds: float, until: float) -> None:
     before_each_poll(jump).start()
 
 
+def _fork_beside_an_overdue_termination(workdir: Path) -> list[Any]:
+    ready = _Gate()
+    with _host(grace=0) as host:
+        overdue = host.fork(_stubborn(ready, _Gate()), ())
+        ready.wait()
+        host.start_termination(overdue.id)
+
+        def awaits_a_child_of_its_own() -> bytes:
+            return json.dumps(_show(host.outcome(host.fork(lambda: b"own", ()).id))).encode()
+
+        return _show(host.outcome(host.fork(awaits_a_child_of_its_own, ()).id))
+
+
+def test_a_child_leaves_the_overdue_terminations_of_its_parent_alone(tmp_path: Path) -> None:
+    run = run_callable(_fork_beside_an_overdue_termination, tmp_path, timeout=RUN_TIMEOUT)
+
+    assert run.value == ["D", '["D", "own"]']
+
+
 def _host_session_grace(workdir: Path) -> dict[str, Any]:
     ready, gate = _Gate(), _Gate()
 
