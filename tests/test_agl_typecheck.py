@@ -12087,8 +12087,34 @@ class TestGenericConstructorErrors:
     def test_positional_arg_to_named_only_constructor_rejected(self) -> None:
         reject_at("@arg-named\nrecord Box[T]\n  value: T\nBox(42)", "42")
 
-    def test_a_value_of_another_shape_than_a_generic_record_is_rejected(self) -> None:
-        reject_at("record Box[T]\n  value: T\ndef use[T](b: Box[T]) -> T = b.value\nuse(1)", "1")
+    @pytest.mark.parametrize(
+        ("slot", "fitting"),
+        [
+            ("Box[T]", "box"),
+            ("array[T]", "[1]"),
+            ("dict[text, T]", '{"a": 1}'),
+            ("int -> T", "abs"),
+            ("Choice[T]", "choice"),
+            ("Holder[T]", "holder"),
+        ],
+    )
+    def test_a_generic_slot_rejects_every_value_of_another_shape(
+        self, slot: str, fitting: str
+    ) -> None:
+        source = (
+            "record Box[T]\n  value: T\n"
+            "enum Choice[T]\n  | Taken(value: T)\n  | Open\n"
+            "trait Holder[T]\n  def held() -> T\n"
+            "def abs(n: int) -> int = n\n"
+            "let box = Box(1)\nlet choice: Choice[int] = Choice::Taken(1)\n"
+            "let holder: Holder[int] = Holder(held = fn() => 1)\n"
+            f"def use[T](value: {slot}, other: T) -> T = other\n"
+        )
+        for value in ("box", "[1]", '{"a": 1}', "abs", "choice", "holder", "1"):
+            if value == fitting:
+                assert_type(f"{source}use({value}, 2)", "int")
+            else:
+                reject_at(f"{source}use({value}, 2)", value)
 
 
 class TestGenericInvariance:
