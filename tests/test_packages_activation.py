@@ -117,6 +117,8 @@ def test_package_provenance_is_a_record_external_sidecar(tmp_path: Path) -> None
         "activation = 'not a table'\n",
         "[activation]\nregistration-order = 1\nshadow = true\nextra = true\n",
         "[activation]\nregistration-order = 0\nshadow = true\n",
+        "[activation]\nregistration-order = true\nshadow = true\n",
+        '[activation]\nregistration-order = 1\nshadow = "yes"\n',
     ),
 )
 def test_package_provenance_rejects_invalid_state(
@@ -505,8 +507,11 @@ def test_effective_command_index_rejects_a_pinned_command_conflict_without_prove
         effective_command_index(home=home, proj_dir=project, cwd=project, env=env)
 
 
+@pytest.mark.parametrize(
+    ("alpha_order", "earlier", "later"), [(1, "alpha", "bravo"), (3, "bravo", "alpha")]
+)
 def test_effective_command_index_rejects_a_pinned_command_conflict_without_shadow_intent(
-    tmp_path: Path,
+    tmp_path: Path, alpha_order: int, earlier: str, later: str
 ) -> None:
     home = tmp_path / "agm-home"
     alpha = _write_package(home, "alpha", "1.0.0")
@@ -526,7 +531,7 @@ def test_effective_command_index_rejects_a_pinned_command_conflict_without_shado
     write_activation_index(
         global_store(home=home, env=env),
         ActivationIndex(
-            {"alpha": ActivePackage(version, registration_order=1)},
+            {"alpha": ActivePackage(version, registration_order=alpha_order)},
             {"launch": CommandRegistration("alpha", "alpha/main::main")},
         ),
     )
@@ -536,9 +541,8 @@ def test_effective_command_index_rejects_a_pinned_command_conflict_without_shado
         '[packages]\nbravo = "1.0.0"\n', encoding="utf-8"
     )
 
-    # bravo's own provenance sidecar records a later registration that never
-    # claimed shadow intent over alpha's existing "launch" command.
-    with pytest.raises(PackageActivationError, match="uninstall 'bravo'.*--shadow"):
+    # The package registered later never claimed shadow intent over the other's "launch".
+    with pytest.raises(PackageActivationError, match=f"'{earlier}'.*uninstall '{later}'"):
         effective_command_index(home=home, proj_dir=project, cwd=project, env=env)
 
 
@@ -984,12 +988,16 @@ def test_missing_activation_index_reads_as_empty(tmp_path: Path) -> None:
         '[packages.alpha]\nversion = "1.0.0"\neditable = "relative"\n',
         '[packages.alpha]\nversion = "1.0.0"\nshadow = "yes"\n',
         '[packages.alpha]\nversion = "1.0.0"\nregistration-order = "first"\n',
+        '[packages.alpha]\nversion = "1.0.0"\nregistration-order = true\n',
         '[packages]\nalpha = "1.0.0"\n',
         "[packages.alpha]\n",
         '[packages."bad/name"]\nversion = "1.0.0"\n',
         "commands = 1\n",
         '[commands.launch]\nprogram = "alpha/main::main"\n',
-        '[commands.launch]\npackage = "alpha"\nprogram = 1\n',
+        (
+            '[packages.alpha]\nversion = "1.0.0"\n\n[commands.launch]\n'
+            'package = "alpha"\nprogram = 1\n'
+        ),
         '[commands.launch]\npackage = 1\nprogram = "alpha/main::main"\n',
         '[commands.launch]\npackage = ""\nprogram = "alpha/main::main"\n',
         '[commands.launch]\npackage = "alpha"\ndoc = 1\n',
