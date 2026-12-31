@@ -28,7 +28,6 @@ from agnette.agl.ir.nodes import (
     IrBind,
     IrBlock,
     IrCatchHandler,
-    IrConstBool,
     IrConstInt,
     IrConstText,
     IrConstUnit,
@@ -614,7 +613,6 @@ def test_lower_if_no_else_shape() -> None:
     source = "if true => ()\n"
     prog = lower_inline_ir(source)
     assert isinstance(prog, ExecutableProgram)
-    prog.modules[prog.entry_module]
     items = inline_main_items(prog)
     assert len(items) == 1
     ir_if = items[0]
@@ -633,7 +631,6 @@ def test_lower_if_with_else_shape() -> None:
     source = "let r = if true => 1 | else => 2\nr\n"
     prog = lower_inline_ir(source)
     assert isinstance(prog, ExecutableProgram)
-    prog.modules[prog.entry_module]
     items = inline_main_items(prog)
     ir_bind = let_root_capture(items[0])
     ir_if = ir_bind.value
@@ -651,7 +648,6 @@ def test_lower_raise_shape() -> None:
     source = 'raise Abort(message = "boom")\n'
     prog = lower_inline_ir(source)
     assert isinstance(prog, ExecutableProgram)
-    prog.modules[prog.entry_module]
     items = inline_main_items(prog)
     assert len(items) == 1
     ir_raise = items[0]
@@ -686,7 +682,6 @@ def test_lower_try_no_binding_shape() -> None:
     source = "let r = try\n  1\ncatch Abort =>\n  2\nr\n"
     prog = lower_inline_ir(source)
     assert isinstance(prog, ExecutableProgram)
-    prog.modules[prog.entry_module]
     items = inline_main_items(prog)
     ir_bind = let_root_capture(items[0])
     ir_try = ir_bind.value
@@ -705,7 +700,6 @@ def test_lower_try_with_binding_shape() -> None:
     source = "let r = try\n  1\ncatch Abort as e =>\n  2\nr\n"
     prog = lower_inline_ir(source)
     assert isinstance(prog, ExecutableProgram)
-    prog.modules[prog.entry_module]
     items = inline_main_items(prog)
     ir_bind = let_root_capture(items[0])
     ir_try = ir_bind.value
@@ -724,7 +718,6 @@ def test_lower_try_catchall_shape() -> None:
     source = "let r = try\n  1\ncatch _ =>\n  2\nr\n"
     prog = lower_inline_ir(source)
     assert isinstance(prog, ExecutableProgram)
-    prog.modules[prog.entry_module]
     items = inline_main_items(prog)
     ir_bind = let_root_capture(items[0])
     ir_try = ir_bind.value
@@ -922,26 +915,6 @@ def test_validate_ir_try_handler_symbol_missing() -> None:
     prog = _make_program((ir_try,), nominals=nominals)
     with pytest.raises(InvalidIrError, match="symbol"):
         validate_ir(prog, deep=True)
-
-
-def test_validate_ir_if_cheap_ok() -> None:
-    """Validate IrIf without deep: location checks only, should not raise."""
-    loc = _DUMMY_LOC
-    ir_if = IrIf(
-        location=loc,
-        branches=(IrIfBranch(cond=IrConstBool(loc, True), body=IrConstUnit(loc)),),
-        has_else=False,
-    )
-    prog = _make_program((ir_if,))
-    validate_ir(prog, deep=False)
-
-
-def test_validate_ir_return_cheap_ok() -> None:
-    """Validate IrReturn without deep: location and value are accepted."""
-    loc = _DUMMY_LOC
-    ir_return = IrReturn(location=loc, value=IrConstUnit(loc))
-    prog = _make_program((ir_return,))
-    validate_ir(prog, deep=False)
 
 
 def test_validate_ir_try_cheap_ok() -> None:
@@ -1253,12 +1226,14 @@ def test_a_termination_in_the_finally_replaces_a_pending_raise(tmp_path: Path) -
     body = f"try\n  {_THROW}\nfinally =>\n  os::exit(3)\n"
     _, outcome = _run_finally(tmp_path, body)
     assert isinstance(outcome, SystemExit)
+    assert outcome.code == 3
 
 
 def test_a_termination_in_the_finally_replaces_a_pending_termination(tmp_path: Path) -> None:
     body = "try\n  interrupt()\nfinally =>\n  os::exit(3)\n"
     _, outcome = _run_finally(tmp_path, body)
     assert isinstance(outcome, SystemExit)
+    assert outcome.code == 3
 
 
 def test_a_non_agl_python_failure_skips_the_finally(

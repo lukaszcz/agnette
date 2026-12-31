@@ -102,7 +102,6 @@ let r = c is not Blue
 ()
 """
     prog = lower_inline_ir(source)
-    prog.modules[prog.entry_module]
     found = False
     for node in inline_main_items(prog):
         if isinstance(node, (IrSequence, IrBind)) and isinstance(

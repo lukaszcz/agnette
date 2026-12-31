@@ -522,7 +522,6 @@ def _program_bound_value(prog, name: str):
     bindings out of a single lowering instead of re-running the whole
     frontend once per name.
     """
-    prog.modules[prog.entry_module]
     for node in inline_main_items(prog):
         if isinstance(node, IrBind):
             desc = prog.symbols.get(node.symbol)
