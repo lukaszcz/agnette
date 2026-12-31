@@ -218,21 +218,18 @@ def test_blank_and_comment_only_entries_are_never_evaluated() -> None:
 
 
 def test_keyboard_interrupt_cancels_entry_without_exiting() -> None:
-    session = ReplSession()
     written: list[str] = []
-    calls = {"n": 0}
+    entries = scripted_reader(["1 + 1"])
+    interrupts = iter([True])
 
     def reader() -> str:
-        calls["n"] += 1
-        if calls["n"] == 1:
+        if next(interrupts, False):
             raise KeyboardInterrupt
-        if calls["n"] == 2:
-            return "1 + 1"
-        raise EOFError
+        return entries()
 
-    run_repl_loop(session, reader=reader, writer=written.append)
+    run_repl_loop(ReplSession(), reader=reader, writer=written.append)
 
-    assert any("2" in line for line in written)
+    assert written[1:] == ["2"]
 
 
 @pytest.mark.parametrize("line", ["let x = 1", ":bindings"])
@@ -247,7 +244,9 @@ def test_keyboard_interrupt_while_printing_a_result_does_not_exit(line: str) -> 
 
     run_repl_loop(ReplSession(), reader=scripted_reader([line, "20 + 3"]), writer=writer)
 
-    assert written[-1] == "23"
+    _banner, notice, result = written
+    assert notice
+    assert result == "23"
 
 
 # ---------------------------------------------------------------------------
