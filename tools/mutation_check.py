@@ -5,13 +5,12 @@ from __future__ import annotations
 import argparse
 import ast
 import builtins
-import hashlib
 import json
 import os
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import Field, asdict, dataclass, field, fields
 from importlib.machinery import SourceFileLoader
@@ -31,13 +30,12 @@ class Mutation:
     id: str
     path: str
     module: str
-    line: int
-    column: int
-    source_sha256: str
+    function: str
     before: str
     after: str
     mode: Literal["eval", "exec", "keyword"]
     tests: list[str]
+    occurrence: int | None = None
 
 
 class Failure(TypedDict):
@@ -83,8 +81,8 @@ def write_json(path: Path, value: object) -> None:
 def decode_record[T](record: Callable[..., T], value: object) -> T:
     """Read declared dataclass fields, ignoring extra manifest metadata."""
     data = cast(dict[str, object], value)
-    record_fields = cast(tuple[Field[object], ...], fields(cast(type, record)))
-    return record(**{item.name: data[item.name] for item in record_fields})
+    names = {item.name for item in cast(tuple[Field[object], ...], fields(cast(type, record)))}
+    return record(**{name: item for name, item in data.items() if name in names})
 
 
 def read_manifest() -> list[Mutation]:
@@ -101,30 +99,34 @@ def snippet(text: str, mode: str) -> ast.AST:
     return ast.parse(text).body[0]
 
 
+def scoped_nodes(tree: ast.AST, function: str) -> Iterator[ast.AST]:
+    """Yield, in source order, the located nodes directly under the dotted scope *function*."""
+
+    def walk(node: ast.AST, scope: tuple[str, ...]) -> Iterator[ast.AST]:
+        for child in ast.iter_child_nodes(node):
+            if hasattr(child, "lineno") and ".".join(scope) == function:
+                yield child
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                yield from walk(child, (*scope, child.name))
+            else:
+                yield from walk(child, scope)
+
+    return walk(tree, ())
+
+
 def mutated_tree(spec: Mutation) -> ast.Module:
-    """Check the pinned source and exact AST site, then compile-check its replacement."""
+    """Find the pinned AST site by its function and code, then compile-check its replacement."""
     path = ROOT / spec.path
-    source = path.read_bytes()
-    if hashlib.sha256(source).hexdigest() != spec.source_sha256:
-        raise ValueError(
-            f"{spec.id}: {spec.path} changed since the mutation was pinned; "
-            f"update its line, column and source_sha256 in {MANIFEST}"
-        )
-    tree = ast.parse(source, filename=str(path))
+    tree = ast.parse(path.read_bytes(), filename=str(path))
     wanted = ast.dump(snippet(spec.before, spec.mode))
-    matches = [
-        node
-        for node in ast.walk(tree)
-        if cast(object, getattr(node, "lineno", None)) == spec.line
-        and cast(object, getattr(node, "col_offset", None)) == spec.column
-        and ast.dump(node) == wanted
-    ]
-    if len(matches) != 1:
+    matches = [node for node in scoped_nodes(tree, spec.function) if ast.dump(node) == wanted]
+    index = 0 if spec.occurrence is None else spec.occurrence - 1
+    if index >= len(matches) or (spec.occurrence is None and len(matches) > 1):
         raise ValueError(
-            f"{spec.id}: expected one {spec.before!r} at {spec.path}:{spec.line}:{spec.column}, "
-            f"found {len(matches)}; correct the entry in {MANIFEST}"
+            f"{spec.id}: found {len(matches)} of {spec.before!r} in {spec.path}, "
+            f"function {spec.function!r}; correct the entry in {MANIFEST}"
         )
-    site = matches[0]
+    site = matches[index]
     replacement = snippet(spec.after, spec.mode)
     marker = ast.Call(func=ast.Name(id=MARKER, ctx=ast.Load()), args=[], keywords=[])
 
@@ -365,19 +367,19 @@ def main() -> int:
     except (ValueError, SyntaxError) as exc:
         parser.error(str(exc))
     report.mkdir(parents=True, exist_ok=True)
+
+    def check_baseline(index: int, tests: tuple[str, ...]) -> Result:
+        return run_case(f"baseline-{index}", list(tests), report, timeout)
+
+    def replay(spec: Mutation) -> Result:
+        return run_case(spec.id, spec.tests, report, timeout, spec)
+
     # Each distinct test selection must pass unchanged before any mutant runs.
     suites = sorted({tuple(spec.tests) for spec in selected})
-    baselines = [
-        run_case(f"baseline-{index}", list(tests), report, timeout)
-        for index, tests in enumerate(suites, 1)
-    ]
     results: list[Result] = []
-    if all(result["status"] == "passed" for result in baselines):
-
-        def replay(spec: Mutation) -> Result:
-            return run_case(spec.id, spec.tests, report, timeout, spec)
-
-        with ThreadPoolExecutor(max_workers=jobs) as pool:
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        baselines = list(pool.map(check_baseline, range(1, len(suites) + 1), suites))
+        if all(result["status"] == "passed" for result in baselines):
             results = list(pool.map(replay, selected))
     counts = Counter(result["status"] for result in results)
     write_json(

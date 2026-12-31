@@ -2,851 +2,695 @@
   {
     "id": "M001",
     "path": "src/agnette/core/env.py",
-    "line": 29,
-    "column": 11,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "resolve_env",
     "before": "os.environ if env is None else env",
     "after": "dict(os.environ if env is None else env)",
     "mode": "eval",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Break no-copy identity contract"
   },
   {
     "id": "M002",
     "path": "src/agnette/core/env.py",
-    "line": 34,
-    "column": 16,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "resolve_home",
     "before": "resolve_env(env)",
     "after": "resolve_env()",
     "mode": "eval",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Ignore explicit HOME"
   },
   {
     "id": "M003",
     "path": "src/agnette/core/env.py",
-    "line": 44,
-    "column": 11,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "help_width",
     "before": "max(min(shutil.get_terminal_size().columns, widest), narrowest)",
     "after": "min(shutil.get_terminal_size().columns, widest)",
     "mode": "eval",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Remove lower help-width clamp"
   },
   {
     "id": "M004",
     "path": "src/agnette/core/env.py",
-    "line": 48,
-    "column": 30,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "clone_env",
     "before": "env is None",
     "after": "not env",
     "mode": "eval",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Treat an explicit empty environment as ambient"
   },
   {
     "id": "M005",
     "path": "src/agnette/core/env.py",
-    "line": 83,
-    "column": 11,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "is_safe_shell_env_assignment_name",
     "before": "is_shell_identifier(name) and name not in _SHELL_ENV_ASSIGNMENT_SKIP_NAMES",
     "after": "is_shell_identifier(name) or name not in _SHELL_ENV_ASSIGNMENT_SKIP_NAMES",
     "mode": "eval",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Allow unsafe shell names"
   },
   {
     "id": "M006",
     "path": "src/agnette/core/env.py",
-    "line": 140,
-    "column": 12,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
+    "module": "agnette.core.env",
+    "function": "source_env_files",
+    "before": "cwd=None if cwd is None else dry_run.runnable_cwd(cwd)",
+    "after": "cwd=None",
+    "mode": "keyword",
     "tests": [
       "tests/test_env_utils.py",
       "tests/test_core_env.py",
       "tests/test_core_dotenv.py"
     ],
-    "module": "agnette.core.env",
-    "function": "source_env_files",
-    "before": "cwd=cwd",
-    "after": "cwd=None",
-    "mode": "keyword",
     "reason": "Ignore shell working directory"
   },
   {
     "id": "M007",
     "path": "src/agnette/core/env.py",
-    "line": 158,
-    "column": 17,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "source_env_files",
     "before": "result.stdout.split(b\"\\0\")",
     "after": "result.stdout.split(b\"\\n\")",
     "mode": "eval",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Use newline instead of NUL delimiters"
   },
   {
     "id": "M008",
     "path": "src/agnette/core/env.py",
-    "line": 162,
-    "column": 43,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "source_env_files",
     "before": "value.decode(\"utf-8\", errors=\"surrogateescape\")",
     "after": "value.decode(\"utf-8\", errors=\"replace\")",
     "mode": "eval",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Lose undecodable shell value bytes"
   },
   {
     "id": "M009",
     "path": "src/agnette/core/env.py",
-    "line": 193,
-    "column": 8,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "load_dotenv_file",
     "before": "resolved_env[binding.key] = resolved",
     "after": "pass",
     "mode": "exec",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Stop earlier assignments feeding later ones"
   },
   {
     "id": "M010",
     "path": "src/agnette/core/env.py",
-    "line": 205,
-    "column": 28,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "load_dotenv_files",
     "before": "load_dotenv_file(path, resolved_env)",
     "after": "load_dotenv_file(path)",
     "mode": "eval",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Use ambient environment for each dotenv layer"
   },
   {
     "id": "M011",
     "path": "src/agnette/core/env.py",
-    "line": 218,
-    "column": 12,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
-    "tests": [
-      "tests/test_env_utils.py",
-      "tests/test_core_env.py",
-      "tests/test_core_dotenv.py"
-    ],
     "module": "agnette.core.env",
     "function": "load_config_dotenv_files",
     "before": "[config_dir / \".env\", config_dir / \".env.local\"]",
     "after": "[config_dir / \".env.local\", config_dir / \".env\"]",
     "mode": "eval",
-    "reason": "Reverse dotenv precedence"
-  },
-  {
-    "id": "M012",
-    "path": "src/agnette/core/env.py",
-    "line": 230,
-    "column": 41,
-    "source_sha256": "e0c36dc0b5835b73c513d5889fd0fb964d60e27a103b74438c0d6b1dd9ed01a7",
     "tests": [
       "tests/test_env_utils.py",
       "tests/test_core_env.py",
       "tests/test_core_dotenv.py"
     ],
+    "reason": "Reverse dotenv precedence"
+  },
+  {
+    "id": "M012",
+    "path": "src/agnette/core/env.py",
     "module": "agnette.core.env",
     "function": "source_env_file",
     "before": "cwd=cwd",
     "after": "cwd=None",
     "mode": "keyword",
+    "tests": [
+      "tests/test_env_utils.py",
+      "tests/test_core_env.py",
+      "tests/test_core_dotenv.py"
+    ],
     "reason": "Drop cwd in single-file wrapper"
   },
   {
     "id": "M013",
     "path": "src/agnette/core/fs.py",
-    "line": 117,
-    "column": 11,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "lstat",
     "before": "path.lstat()",
     "after": "path.stat()",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Dereference final symlink"
   },
   {
     "id": "M014",
     "path": "src/agnette/core/fs.py",
-    "line": 140,
-    "column": 11,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "identity_stamp",
     "before": "(info.st_mtime_ns, info.st_size, info.st_ino)",
     "after": "(info.st_mtime_ns, info.st_size, 0)",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Lose replacement-file inode identity"
   },
   {
     "id": "M015",
     "path": "src/agnette/core/fs.py",
-    "line": 140,
-    "column": 11,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "identity_stamp",
     "before": "(info.st_mtime_ns, info.st_size, info.st_ino)",
     "after": "(info.st_mtime_ns, 0, info.st_ino)",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Lose size identity under preserved timestamp"
   },
   {
     "id": "M016",
     "path": "src/agnette/core/fs.py",
-    "line": 150,
-    "column": 11,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "is_settled",
     "before": "timestamp_ns <= observed_ns - _SETTLE_WINDOW_NS",
     "after": "timestamp_ns < observed_ns - _SETTLE_WINDOW_NS",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Exclude exact settle boundary"
   },
   {
     "id": "M017",
     "path": "src/agnette/core/fs.py",
-    "line": 150,
-    "column": 27,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "is_settled",
     "before": "observed_ns - _SETTLE_WINDOW_NS",
     "after": "observed_ns - 1_000_000_000",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Halve settle window"
   },
   {
     "id": "M018",
     "path": "src/agnette/core/fs.py",
-    "line": 196,
-    "column": 30,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "write_text_atomic",
     "before": "content.encode()",
     "after": "content.encode('ascii')",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Unicode writes must use UTF-8"
   },
   {
     "id": "M019",
     "path": "src/agnette/core/fs.py",
-    "line": 223,
-    "column": 42,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "write_bytes_atomic",
     "before": "0o600",
     "after": "0o644",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Expose temporary contents while writing"
   },
   {
     "id": "M020",
     "path": "src/agnette/core/fs.py",
-    "line": 226,
-    "column": 29,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "write_bytes_atomic",
     "before": "default_mode if destination_mode is None else destination_mode",
     "after": "default_mode",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Lose destination permissions"
   },
   {
     "id": "M021",
     "path": "src/agnette/core/fs.py",
-    "line": 229,
-    "column": 8,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "write_bytes_atomic",
     "before": "temporary_path.unlink(missing_ok=True)",
     "after": "pass",
     "mode": "exec",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Leak temporary file after stream failure"
   },
   {
     "id": "M022",
     "path": "src/agnette/core/fs.py",
-    "line": 215,
-    "column": 8,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "write_bytes_atomic",
     "before": "for _ in chunks:\n    pass",
     "after": "pass",
     "mode": "exec",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Do not drain dry-run stream"
   },
   {
     "id": "M023",
     "path": "src/agnette/core/fs.py",
-    "line": 320,
-    "column": 8,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "copy_tree",
     "before": "symlinks=True",
     "after": "symlinks=False",
     "mode": "keyword",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Dereference descendant links"
   },
   {
     "id": "M024",
     "path": "src/agnette/core/fs.py",
-    "line": 310,
-    "column": 7,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "copy_tree",
     "before": "source.is_symlink()",
     "after": "False",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Accept linked source roots"
   },
   {
     "id": "M025",
     "path": "src/agnette/core/fs.py",
-    "line": 314,
-    "column": 11,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "copy_tree",
     "before": "path.is_symlink()",
     "after": "False",
     "mode": "eval",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Accept linked destination paths"
   },
   {
     "id": "M026",
     "path": "src/agnette/core/fs.py",
-    "line": 291,
-    "column": 8,
-    "source_sha256": "d709423eee64dd556c2ab594302f0ec2ad5e95a752baa0b64e5126299d1dfe81",
-    "tests": [
-      "tests/test_core_fs.py"
-    ],
     "module": "agnette.core.fs",
     "function": "backup_file",
     "before": "backup_file(backup)",
     "after": "pass",
     "mode": "exec",
+    "tests": [
+      "tests/test_core_fs.py"
+    ],
     "reason": "Discard differing older backups"
   },
   {
     "id": "M027",
     "path": "src/agnette/util/graph.py",
-    "line": 72,
-    "column": 15,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "bfs_first",
     "before": "queue.popleft()",
     "after": "queue.pop()",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Use DFS instead of BFS"
   },
   {
     "id": "M028",
     "path": "src/agnette/util/graph.py",
-    "line": 77,
-    "column": 11,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "bfs_first",
     "before": "found is not None",
     "after": "bool(found)",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Ignore falsey non-None selections"
   },
   {
     "id": "M029",
     "path": "src/agnette/util/graph.py",
-    "line": 70,
-    "column": 22,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "bfs_first",
     "before": "deque(seeds)",
     "after": "deque(sorted(seeds, key=key))",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Sort seeds instead of retaining caller order"
   },
   {
     "id": "M030",
     "path": "src/agnette/util/graph.py",
-    "line": 79,
-    "column": 21,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "bfs_first",
     "before": "sorted((s for s in successors(node) if s not in seen), key=key)",
     "after": "list(s for s in successors(node) if s not in seen)",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Ignore successor key ordering"
   },
   {
     "id": "M031",
     "path": "src/agnette/util/graph.py",
-    "line": 178,
-    "column": 19,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "_SccTraversal.strongconnect",
     "before": "neighbour in self.on_stack",
     "after": "True",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Merge/lose components on edges to completed SCCs"
   },
   {
     "id": "M032",
     "path": "src/agnette/util/graph.py",
-    "line": 179,
-    "column": 44,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "_SccTraversal.strongconnect",
     "before": "min(self.lowlink[current], self.index[neighbour])",
     "after": "self.lowlink[current]",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Ignore SCC back-edge lowlink"
   },
   {
     "id": "M033",
     "path": "src/agnette/util/graph.py",
-    "line": 206,
-    "column": 12,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "_SccTraversal._finish",
     "before": "scc.sort(key=self.key)",
     "after": "pass",
     "mode": "exec",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Do not order members by key"
   },
   {
     "id": "M034",
     "path": "src/agnette/util/graph.py",
-    "line": 263,
-    "column": 15,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "toposort",
     "before": "ready.pop(0)",
     "after": "ready.pop()",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Reverse ready-node tie breaking"
   },
   {
     "id": "M035",
     "path": "src/agnette/util/graph.py",
-    "line": 269,
-    "column": 16,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "toposort",
     "before": "bisect.insort(ready, dep, key=key)",
     "after": "ready.append(dep)",
     "mode": "exec",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Append newly ready nodes without priority insertion"
   },
   {
     "id": "M036",
     "path": "src/agnette/util/graph.py",
-    "line": 271,
-    "column": 7,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
-    "tests": [
-      "tests/test_util_graph.py"
-    ],
     "module": "agnette.util.graph",
     "function": "toposort",
     "before": "len(order) < len(all_nodes)",
     "after": "len(order) <= len(all_nodes)",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_graph.py"
+    ],
     "reason": "Report complete DAG as cyclic"
   },
   {
     "id": "M037",
     "path": "src/agnette/util/ident.py",
-    "line": 18,
-    "column": 11,
-    "source_sha256": "1c50118e945a690e64dfb74c26164894b146fb1a97a977c2b864f6049e1a7a5d",
-    "tests": [
-      "tests/test_util_ident.py"
-    ],
     "module": "agnette.util.ident",
     "function": "is_identifier_start",
     "before": "character.isalpha()",
     "after": "character.isascii() and character.isalpha()",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_ident.py"
+    ],
     "reason": "Reject Unicode initial letters"
   },
   {
     "id": "M038",
     "path": "src/agnette/util/ident.py",
-    "line": 18,
-    "column": 34,
-    "source_sha256": "1c50118e945a690e64dfb74c26164894b146fb1a97a977c2b864f6049e1a7a5d",
-    "tests": [
-      "tests/test_util_ident.py"
-    ],
     "module": "agnette.util.ident",
     "function": "is_identifier_start",
     "before": "character == \"_\"",
     "after": "False",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_ident.py"
+    ],
     "reason": "Reject underscore initial names"
   },
   {
     "id": "M039",
     "path": "src/agnette/util/ident.py",
-    "line": 18,
-    "column": 11,
-    "source_sha256": "1c50118e945a690e64dfb74c26164894b146fb1a97a977c2b864f6049e1a7a5d",
-    "tests": [
-      "tests/test_util_ident.py"
-    ],
     "module": "agnette.util.ident",
     "function": "is_identifier_start",
     "before": "character.isalpha()",
     "after": "character.isalnum()",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_ident.py"
+    ],
     "reason": "Allow digit initial names"
   },
   {
     "id": "M040",
     "path": "src/agnette/util/ident.py",
-    "line": 25,
-    "column": 32,
-    "source_sha256": "1c50118e945a690e64dfb74c26164894b146fb1a97a977c2b864f6049e1a7a5d",
-    "tests": [
-      "tests/test_util_ident.py"
-    ],
     "module": "agnette.util.ident",
     "function": "is_identifier",
     "before": "name[0]",
     "after": "name[-1]",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_ident.py"
+    ],
     "reason": "Validate final character instead of first"
   },
   {
     "id": "M041",
     "path": "src/agnette/util/ident.py",
-    "line": 26,
-    "column": 20,
-    "source_sha256": "1c50118e945a690e64dfb74c26164894b146fb1a97a977c2b864f6049e1a7a5d",
-    "tests": [
-      "tests/test_util_ident.py"
-    ],
     "module": "agnette.util.ident",
     "function": "is_identifier",
     "before": "character in IDENT_STOP",
     "after": "character in (IDENT_STOP - {\":\"})",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_ident.py"
+    ],
     "reason": "Allow colon in identifiers"
   },
   {
     "id": "M042",
     "path": "src/agnette/util/ident.py",
-    "line": 26,
-    "column": 20,
-    "source_sha256": "1c50118e945a690e64dfb74c26164894b146fb1a97a977c2b864f6049e1a7a5d",
-    "tests": [
-      "tests/test_util_ident.py"
-    ],
     "module": "agnette.util.ident",
     "function": "is_identifier",
     "before": "character in IDENT_STOP",
     "after": "character in (IDENT_STOP - {\"\t\"})",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_ident.py"
+    ],
     "reason": "Allow tab in identifiers"
   },
   {
     "id": "M043",
     "path": "src/agnette/util/ident.py",
-    "line": 26,
-    "column": 20,
-    "source_sha256": "1c50118e945a690e64dfb74c26164894b146fb1a97a977c2b864f6049e1a7a5d",
-    "tests": [
-      "tests/test_util_ident.py"
-    ],
     "module": "agnette.util.ident",
     "function": "is_identifier",
     "before": "character in IDENT_STOP",
     "after": "character in (IDENT_STOP - {\".\"})",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_ident.py"
+    ],
     "reason": "Allow dot in identifiers"
   },
   {
     "id": "M044",
     "path": "src/agnette/util/ident.py",
-    "line": 26,
-    "column": 20,
-    "source_sha256": "1c50118e945a690e64dfb74c26164894b146fb1a97a977c2b864f6049e1a7a5d",
-    "tests": [
-      "tests/test_util_ident.py"
-    ],
     "module": "agnette.util.ident",
     "function": "is_identifier",
     "before": "character in IDENT_STOP",
     "after": "character in (IDENT_STOP - {\"@\"})",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_ident.py"
+    ],
     "reason": "Allow at-sign in identifiers"
   },
   {
     "id": "M045",
     "path": "src/agnette/util/interp.py",
-    "line": 59,
-    "column": 8,
-    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
     "module": "agnette.util.interp",
-    "function": "InterpolationError",
+    "function": "InterpolationError.__init__",
     "before": "self.context = None",
     "after": "self.context = \"unexpected\"",
     "mode": "exec",
+    "tests": [
+      "tests/test_util_interp.py"
+    ],
     "reason": "Inject unsolicited interpolation context"
   },
   {
     "id": "M046",
     "path": "src/agnette/util/interp.py",
-    "line": 64,
-    "column": 15,
-    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
     "module": "agnette.util.interp",
-    "function": "__str__",
+    "function": "InterpolationError.__str__",
     "before": "f\"{message} ({self.context})\" if self.context else message",
     "after": "message",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_interp.py"
+    ],
     "reason": "Drop caller error context"
   },
   {
     "id": "M047",
     "path": "src/agnette/util/interp.py",
-    "line": 96,
-    "column": 13,
-    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
     "module": "agnette.util.interp",
     "function": "split_template",
     "before": "trigger > position and text[trigger - 1] == \"\\\\\"",
     "after": "False",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_interp.py"
+    ],
     "reason": "Do not honor escaped holes"
   },
   {
     "id": "M048",
     "path": "src/agnette/util/interp.py",
-    "line": 110,
-    "column": 28,
-    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
     "module": "agnette.util.interp",
     "function": "split_template",
     "before": "Hole(name, trigger)",
     "after": "Hole(name, 0)",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_interp.py"
+    ],
     "reason": "Lose hole source offset"
   },
   {
     "id": "M050",
     "path": "src/agnette/util/interp.py",
-    "line": 85,
-    "column": 12,
-    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
     "module": "agnette.util.interp",
-    "function": "split_template",
+    "function": "split_template.flush_literal",
     "before": "literal.clear()",
     "after": "pass",
     "mode": "exec",
+    "tests": [
+      "tests/test_util_interp.py"
+    ],
     "reason": "Keep flushed literal prefix for later flush"
   },
   {
     "id": "M051",
     "path": "src/agnette/util/interp.py",
-    "line": 124,
-    "column": 12,
-    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
     "module": "agnette.util.interp",
     "function": "interp_segments",
     "before": "parts.append(variables[segment.name])",
     "after": "parts.append(segment.name)",
     "mode": "exec",
+    "tests": [
+      "tests/test_util_interp.py"
+    ],
     "reason": "Render hole name instead of value"
   },
   {
     "id": "M054",
     "path": "src/agnette/util/interp.py",
-    "line": 126,
-    "column": 71,
-    "source_sha256": "28763149d788af34980a9a9c7c5fe06b66a0bcba0250af40c54008b0b82198de",
-    "tests": [
-      "tests/test_util_interp.py"
-    ],
     "module": "agnette.util.interp",
     "function": "interp_segments",
     "before": "segment.offset",
     "after": "0",
     "mode": "eval",
+    "tests": [
+      "tests/test_util_interp.py"
+    ],
     "reason": "Lose missing-variable error offset"
   },
   {
     "id": "ARRAY_FIRST",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 40,
-    "column": 4,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "first",
     "before": "return _element_at(values, 0)",
     "after": "return _element_at(values, -1) if values else _element_at(values, 0)",
     "mode": "exec",
@@ -862,10 +706,7 @@
     "id": "ARRAY_LAST",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 48,
-    "column": 4,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "last",
     "before": "return _element_at(values, -1)",
     "after": "return _element_at(values, 0) if values else _element_at(values, -1)",
     "mode": "exec",
@@ -881,10 +722,7 @@
     "id": "ARRAY_FIRST_OPTION",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 44,
-    "column": 18,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "first_option",
     "before": "values[0] if values else None",
     "after": "values[-1] if values else None",
     "mode": "eval",
@@ -900,10 +738,7 @@
     "id": "ARRAY_LAST_OPTION",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 52,
-    "column": 18,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "last_option",
     "before": "values[-1] if values else None",
     "after": "values[0] if values else None",
     "mode": "eval",
@@ -919,10 +754,7 @@
     "id": "ARRAY_CONTAINS",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 93,
-    "column": 11,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "contains",
     "before": "value in values",
     "after": "True",
     "mode": "eval",
@@ -938,10 +770,7 @@
     "id": "ARRAY_ANY",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 156,
-    "column": 11,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "any",
     "before": "builtins.any(predicate(value) for value in values)",
     "after": "bool(values)",
     "mode": "eval",
@@ -957,10 +786,7 @@
     "id": "ARRAY_ALL",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 160,
-    "column": 11,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "all",
     "before": "builtins.all(predicate(value) for value in values)",
     "after": "True",
     "mode": "eval",
@@ -976,10 +802,7 @@
     "id": "ARRAY_FIND_MISS",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 167,
-    "column": 4,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "find",
     "before": "return option_none()",
     "after": "return option_some(values[0]) if values else option_none()",
     "mode": "exec",
@@ -995,10 +818,7 @@
     "id": "ARRAY_FIND_INDEX_MISS",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 174,
-    "column": 4,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "find_index",
     "before": "return option_none()",
     "after": "return option_some(0) if values else option_none()",
     "mode": "exec",
@@ -1014,10 +834,7 @@
     "id": "ARRAY_INDEX_ERRORS",
     "path": "packages/stdlib/src/array.py",
     "module": "agm_agl_extern_companion__std_array__0",
-    "loader": "companion",
-    "line": 30,
-    "column": 7,
-    "source_sha256": "efa450133f051c9b2601ab7021bb8b7c9ef66ebb1e7d663fdd913969932b1160",
+    "function": "_element_at",
     "before": "not -length <= index < length",
     "after": "index == 0 and length == 0",
     "mode": "eval",
@@ -1033,10 +850,7 @@
     "id": "TIME_NOW",
     "path": "packages/stdlib/src/time.py",
     "module": "agm_agl_extern_companion__std_time__0",
-    "loader": "companion",
-    "line": 48,
-    "column": 37,
-    "source_sha256": "e3f61cb8010884a442d6bf58fe21d606dd71d5e23b9eb6c972e942db692098e9",
+    "function": "now",
     "before": "time.time_ns()",
     "after": "time.monotonic_ns()",
     "mode": "eval",
@@ -1049,10 +863,7 @@
     "id": "TIME_MONOTONIC",
     "path": "packages/stdlib/src/time.py",
     "module": "agm_agl_extern_companion__std_time__0",
-    "loader": "companion",
-    "line": 58,
-    "column": 37,
-    "source_sha256": "e3f61cb8010884a442d6bf58fe21d606dd71d5e23b9eb6c972e942db692098e9",
+    "function": "monotonic",
     "before": "time.monotonic_ns()",
     "after": "time.time_ns()",
     "mode": "eval",
@@ -1065,10 +876,7 @@
     "id": "TIME_PRECISION",
     "path": "packages/stdlib/src/time.py",
     "module": "agm_agl_extern_companion__std_time__0",
-    "loader": "companion",
-    "line": 26,
-    "column": 11,
-    "source_sha256": "e3f61cb8010884a442d6bf58fe21d606dd71d5e23b9eb6c972e942db692098e9",
+    "function": "_seconds_from_nanoseconds",
     "before": "Decimal(nanoseconds) / _NANOSECONDS_PER_SECOND",
     "after": "Decimal(float(nanoseconds) / 1000000000)",
     "mode": "eval",
@@ -1081,10 +889,7 @@
     "id": "TIME_NOW_ISO",
     "path": "packages/stdlib/src/time.py",
     "module": "agm_agl_extern_companion__std_time__0",
-    "loader": "companion",
-    "line": 53,
-    "column": 11,
-    "source_sha256": "e3f61cb8010884a442d6bf58fe21d606dd71d5e23b9eb6c972e942db692098e9",
+    "function": "now_iso",
     "before": "datetime.now(UTC).isoformat()",
     "after": "datetime.now().isoformat()",
     "mode": "eval",
@@ -1097,10 +902,7 @@
     "id": "TIME_SLEEP",
     "path": "packages/stdlib/src/time.py",
     "module": "agm_agl_extern_companion__std_time__0",
-    "loader": "companion",
-    "line": 63,
-    "column": 4,
-    "source_sha256": "e3f61cb8010884a442d6bf58fe21d606dd71d5e23b9eb6c972e942db692098e9",
+    "function": "sleep",
     "before": "time.sleep(float(seconds))",
     "after": "time.sleep(0)",
     "mode": "eval",
@@ -1113,10 +915,7 @@
     "id": "RANDOM_UUID",
     "path": "packages/stdlib/src/random.py",
     "module": "agm_agl_extern_companion__std_random__0",
-    "loader": "companion",
-    "line": 77,
-    "column": 11,
-    "source_sha256": "24fa7aa571f2a0a2fc80a531f57bf99542b3d0802e8f6130752e343ef252b634",
+    "function": "uuid",
     "before": "str(uuid_module.uuid4())",
     "after": "'00000000-0000-4000-8000-000000000000'",
     "mode": "eval",
@@ -1129,9 +928,7 @@
     "id": "REPL_ECHO_UNIT_OFF",
     "path": "src/agnette/agl/repl/meta.py",
     "module": "agnette.agl.repl.meta",
-    "line": 207,
-    "column": 8,
-    "source_sha256": "9847d3071c484690728ee28d7e9c2063b5d2476913ab5d7cc7c74ca47f6e1558",
+    "function": "_set_bool_setting",
     "before": "ctx.echo_unit = value",
     "after": "ctx.echo_unit = True",
     "mode": "exec",
@@ -1144,9 +941,7 @@
     "id": "CONFIG_LAYER_PRECEDENCE",
     "path": "src/agnette/config/general.py",
     "module": "agnette.config.general",
-    "line": 94,
-    "column": 21,
-    "source_sha256": "e37566194da53852fa660d54fe631bdc50831cf60cd93562507e3a32021ca95f",
+    "function": "GeneralConfig.from_layers",
     "before": "_merge_config(merged, layer)",
     "after": "_merge_config(layer, merged)",
     "mode": "eval",
@@ -1159,9 +954,7 @@
     "id": "CONFIG_NESTED_MERGE",
     "path": "src/agnette/config/general.py",
     "module": "agnette.config.general",
-    "line": 107,
-    "column": 26,
-    "source_sha256": "e37566194da53852fa660d54fe631bdc50831cf60cd93562507e3a32021ca95f",
+    "function": "_merge_config",
     "before": "_merge_config(toml_dict(existing), toml_dict(value))",
     "after": "toml_dict(value)",
     "mode": "eval",
@@ -1174,9 +967,7 @@
     "id": "CONFIG_COMMAND_OVERRIDE",
     "path": "src/agnette/config/general.py",
     "module": "agnette.config.general",
-    "line": 140,
-    "column": 15,
-    "source_sha256": "e37566194da53852fa660d54fe631bdc50831cf60cd93562507e3a32021ca95f",
+    "function": "CommandSetting.for_command",
     "before": "self.overrides.get(command_name, self.default)",
     "after": "self.default",
     "mode": "eval",
@@ -1189,9 +980,7 @@
     "id": "CONFIG_GIT_COMMIT_SCOPE",
     "path": "src/agnette/agm/project/config_git.py",
     "module": "agnette.agm.project.config_git",
-    "line": 104,
-    "column": 8,
-    "source_sha256": "95a5552ad44947a28e1afaa29b51baeb4633ac50108c8ef4ec6376cd20b18992",
+    "function": "commit_config_dir_changes",
     "before": "commit_cmd += [\"--\", *commit_pathspec]",
     "after": "pass",
     "mode": "exec",
@@ -1204,9 +993,7 @@
     "id": "CONFIG_GIT_STAGE_NEW",
     "path": "src/agnette/agm/project/config_git.py",
     "module": "agnette.agm.project.config_git",
-    "line": 30,
-    "column": 10,
-    "source_sha256": "95a5552ad44947a28e1afaa29b51baeb4633ac50108c8ef4ec6376cd20b18992",
+    "function": "_add_paths",
     "before": "[\"git\", \"-C\", str(config_git_root), \"add\", \"-A\", \"--\", *relative_paths]",
     "after": "[\"git\", \"-C\", str(config_git_root), \"add\", \"-u\", \"--\", *relative_paths]",
     "mode": "eval",
@@ -1219,9 +1006,7 @@
     "id": "CONFIG_GIT_DISCOVER_NEW",
     "path": "src/agnette/agm/project/config_git.py",
     "module": "agnette.agm.project.config_git",
-    "line": 88,
-    "column": 28,
-    "source_sha256": "95a5552ad44947a28e1afaa29b51baeb4633ac50108c8ef4ec6376cd20b18992",
+    "function": "commit_config_dir_changes",
     "before": "sorted(path for path in rglob(config_dir, \"config.toml\") if path.is_file())",
     "after": "[]",
     "mode": "eval",
@@ -1234,9 +1019,7 @@
     "id": "DEP_ENV_LAYER_ORDER",
     "path": "src/agnette/agm/project/dependency_env.py",
     "module": "agnette.agm.project.dependency_env",
-    "line": 106,
-    "column": 8,
-    "source_sha256": "bc884487c399f9b72dfe454abefb7278498d49248740d0754b43dca88ffa834d",
+    "function": "workspace_dependencies",
     "before": "dependencies[dep_name] = WorkspaceDependency(checkout, inherited=False)",
     "after": "dependencies.setdefault(dep_name, WorkspaceDependency(checkout, inherited=False))",
     "mode": "exec",
@@ -1249,9 +1032,7 @@
     "id": "DEP_PRESERVE_EXISTING",
     "path": "src/agnette/agm/project/dependency_env.py",
     "module": "agnette.agm.project.dependency_env",
-    "line": 254,
-    "column": 11,
-    "source_sha256": "bc884487c399f9b72dfe454abefb7278498d49248740d0754b43dca88ffa834d",
+    "function": "update_dependency_configs",
     "before": "not _is_dependency_checkout(deps_dir / dep_name, dependency.checkout)",
     "after": "True",
     "mode": "eval",
@@ -1264,9 +1045,7 @@
     "id": "DEP_SWITCH_CHECKOUT_NAME",
     "path": "src/agnette/agm/commands/dep/switch.py",
     "module": "agnette.agm.commands.dep.switch",
-    "line": 76,
-    "column": 12,
-    "source_sha256": "99ed68dc118c7bffee4b72c40a15697f2f6495d0efef4c6c734b5a3555ebde50",
+    "function": "run",
     "before": "dep_branch=existing",
     "after": "dep_branch=args.branch",
     "mode": "keyword",
@@ -1279,9 +1058,7 @@
     "id": "DEP_SWITCH_FETCH",
     "path": "src/agnette/agm/commands/dep/switch.py",
     "module": "agnette.agm.commands.dep.switch",
-    "line": 96,
-    "column": 7,
-    "source_sha256": "99ed68dc118c7bffee4b72c40a15697f2f6495d0efef4c6c734b5a3555ebde50",
+    "function": "run",
     "before": "not args.no_fetch",
     "after": "False",
     "mode": "eval",
@@ -1294,9 +1071,7 @@
     "id": "PKG_ROLLBACK_CREATED",
     "path": "src/agnette/packages/install.py",
     "module": "agnette.packages.install",
-    "line": 339,
-    "column": 12,
-    "source_sha256": "3f05abdb4e711bea21a005519184426bcd0a2337e1e5f95beca5fc0285ba85ad",
+    "function": "_install_with_plan",
     "before": "_rollback_created_trees(state)",
     "after": "pass",
     "mode": "exec",
@@ -1311,9 +1086,7 @@
     "id": "PKG_ROLLBACK_REPLACEMENT",
     "path": "src/agnette/packages/install.py",
     "module": "agnette.packages.install",
-    "line": 1523,
-    "column": 8,
-    "source_sha256": "3f05abdb4e711bea21a005519184426bcd0a2337e1e5f95beca5fc0285ba85ad",
+    "function": "_rollback_created_trees",
     "before": "_rollback_managed_refresh(destination, staging, previous)",
     "after": "pass",
     "mode": "exec",
@@ -1328,9 +1101,8 @@
     "id": "PKG_UNINSTALL_RESTORE",
     "path": "src/agnette/packages/install.py",
     "module": "agnette.packages.install",
-    "line": 545,
-    "column": 12,
-    "source_sha256": "3f05abdb4e711bea21a005519184426bcd0a2337e1e5f95beca5fc0285ba85ad",
+    "function": "_uninstall_package",
+    "occurrence": 2,
     "before": "tombstone.replace(root)",
     "after": "pass",
     "mode": "exec",
@@ -1345,9 +1117,7 @@
     "id": "PKG_PROVENANCE_RESTORE",
     "path": "src/agnette/packages/install.py",
     "module": "agnette.packages.install",
-    "line": 1461,
-    "column": 8,
-    "source_sha256": "3f05abdb4e711bea21a005519184426bcd0a2337e1e5f95beca5fc0285ba85ad",
+    "function": "_publish_activation",
     "before": "_restore_package_provenance(provenance)",
     "after": "pass",
     "mode": "exec",
@@ -1362,9 +1132,7 @@
     "id": "PKG_STAGING_CLEANUP",
     "path": "src/agnette/packages/install.py",
     "module": "agnette.packages.install",
-    "line": 721,
-    "column": 8,
-    "source_sha256": "3f05abdb4e711bea21a005519184426bcd0a2337e1e5f95beca5fc0285ba85ad",
+    "function": "_stage_directory_package",
     "before": "fs.rmtree(staging)",
     "after": "pass",
     "mode": "exec",
@@ -1379,9 +1147,7 @@
     "id": "PKG_EXISTING_CONTENT_HASH",
     "path": "src/agnette/packages/install.py",
     "module": "agnette.packages.install",
-    "line": 1302,
-    "column": 11,
-    "source_sha256": "3f05abdb4e711bea21a005519184426bcd0a2337e1e5f95beca5fc0285ba85ad",
+    "function": "_verify_existing_install",
     "before": "content_hash(entries) != package_hash",
     "after": "False",
     "mode": "eval",
@@ -1396,9 +1162,7 @@
     "id": "PKG_DEP_MINIMUM_INCLUSIVE",
     "path": "src/agnette/packages/activation.py",
     "module": "agnette.packages.activation",
-    "line": 1293,
-    "column": 15,
-    "source_sha256": "739d3e5446190a318801b3bf90963d550088573d77558cc9570cd728482709bc",
+    "function": "unmet_requirements",
     "before": "dependency.manifest.version < requirement.version",
     "after": "dependency.manifest.version <= requirement.version",
     "mode": "eval",
@@ -1412,9 +1176,7 @@
     "id": "SANDBOX_CODEX_PROMPT_OPTIONS",
     "path": "src/agnette/sandbox/prepare.py",
     "module": "agnette.sandbox.prepare",
-    "line": 353,
-    "column": 18,
-    "source_sha256": "5b8513c145d720bb274a160ad4adb2051731abd21d5e40ac2c80ea06c84fafb3",
+    "function": "prepare",
     "before": "command[1 : command.index(\"--\")] if \"--\" in command else command[1:]",
     "after": "command[1:]",
     "mode": "eval",
@@ -1427,9 +1189,7 @@
     "id": "SANDBOX_LIMIT_DEFAULT",
     "path": "src/agnette/sandbox/prepare.py",
     "module": "agnette.sandbox.prepare",
-    "line": 228,
-    "column": 15,
-    "source_sha256": "5b8513c145d720bb274a160ad4adb2051731abd21d5e40ac2c80ea06c84fafb3",
+    "function": "_resolve_raw_limit",
     "before": "configured or default",
     "after": "default",
     "mode": "eval",
@@ -1442,9 +1202,7 @@
     "id": "SANDBOX_PTY_RELAY",
     "path": "src/agnette/sandbox/prepare.py",
     "module": "agnette.sandbox.prepare",
-    "line": 360,
-    "column": 18,
-    "source_sha256": "5b8513c145d720bb274a160ad4adb2051731abd21d5e40ac2c80ea06c84fafb3",
+    "function": "prepare",
     "before": "[sys.executable, \"-m\", \"agnette.sandbox.pty\", \"--\"] if request.pty else []",
     "after": "[]",
     "mode": "eval",
@@ -1457,9 +1215,7 @@
     "id": "SANDBOX_BACKEND_ENV",
     "path": "src/agnette/sandbox/prepare.py",
     "module": "agnette.sandbox.prepare",
-    "line": 373,
-    "column": 8,
-    "source_sha256": "5b8513c145d720bb274a160ad4adb2051731abd21d5e40ac2c80ea06c84fafb3",
+    "function": "prepare",
     "before": "env = active_backend.prepare_env(request, env)",
     "after": "pass",
     "mode": "exec",
@@ -1472,9 +1228,7 @@
     "id": "SANDBOX_DRY_RUN_SETTINGS",
     "path": "src/agnette/sandbox/prepare.py",
     "module": "agnette.sandbox.prepare",
-    "line": 365,
-    "column": 11,
-    "source_sha256": "5b8513c145d720bb274a160ad4adb2051731abd21d5e40ac2c80ea06c84fafb3",
+    "function": "prepare",
     "before": "resolve_settings",
     "after": "True",
     "mode": "eval",
@@ -1487,9 +1241,7 @@
     "id": "RUN_NO_LIMIT_FLAG",
     "path": "src/agnette/agm/commands/run.py",
     "module": "agnette.agm.commands.run",
-    "line": 46,
-    "column": 7,
-    "source_sha256": "b4c7faea8fbc9658ff698a4bfdfba9007df6ab64cc2069c1ebc3a614be4454eb",
+    "function": "_limit_spec",
     "before": "no_limit",
     "after": "False",
     "mode": "eval",
@@ -1502,9 +1254,7 @@
     "id": "RUN_EXPLICIT_LIMIT",
     "path": "src/agnette/agm/commands/run.py",
     "module": "agnette.agm.commands.run",
-    "line": 49,
-    "column": 8,
-    "source_sha256": "b4c7faea8fbc9658ff698a4bfdfba9007df6ab64cc2069c1ebc3a614be4454eb",
+    "function": "_limit_spec",
     "before": "return flag_value",
     "after": "return Default",
     "mode": "exec",
@@ -1517,9 +1267,7 @@
     "id": "RUN_NO_PATCH_FLAG",
     "path": "src/agnette/agm/commands/run.py",
     "module": "agnette.agm.commands.run",
-    "line": 140,
-    "column": 8,
-    "source_sha256": "b4c7faea8fbc9658ff698a4bfdfba9007df6ab64cc2069c1ebc3a614be4454eb",
+    "function": "run",
     "before": "patch=not args.no_patch",
     "after": "patch=True",
     "mode": "keyword",
@@ -1532,9 +1280,7 @@
     "id": "RUN_NO_PTY_FLAG",
     "path": "src/agnette/agm/commands/run.py",
     "module": "agnette.agm.commands.run",
-    "line": 128,
-    "column": 20,
-    "source_sha256": "b4c7faea8fbc9658ff698a4bfdfba9007df6ab64cc2069c1ebc3a614be4454eb",
+    "function": "run",
     "before": "configured_pty if args.pty is None else args.pty",
     "after": "configured_pty",
     "mode": "eval",
@@ -1547,9 +1293,7 @@
     "id": "AGL_AND_SHORT_CIRCUIT",
     "path": "src/agnette/agl/eval/ir_interpreter.py",
     "module": "agnette.agl.eval.ir_interpreter",
-    "line": 1743,
-    "column": 23,
-    "source_sha256": "77fe157d12c81c7916aaa9353187515dd125b2d5699e3ce1453ac18f949f0a96",
+    "function": "IrInterpreter._eval",
     "before": "not lhs_val.value",
     "after": "False",
     "mode": "eval",
@@ -1563,9 +1307,8 @@
     "id": "AGL_OR_SHORT_CIRCUIT",
     "path": "src/agnette/agl/eval/ir_interpreter.py",
     "module": "agnette.agl.eval.ir_interpreter",
-    "line": 1750,
-    "column": 23,
-    "source_sha256": "77fe157d12c81c7916aaa9353187515dd125b2d5699e3ce1453ac18f949f0a96",
+    "function": "IrInterpreter._eval",
+    "occurrence": 2,
     "before": "lhs_val.value",
     "after": "False",
     "mode": "eval",
@@ -1579,9 +1322,7 @@
     "id": "AGL_CATCH_SUBTYPE",
     "path": "src/agnette/agl/eval/ir_interpreter.py",
     "module": "agnette.agl.eval.ir_interpreter",
-    "line": 1033,
-    "column": 19,
-    "source_sha256": "77fe157d12c81c7916aaa9353187515dd125b2d5699e3ce1453ac18f949f0a96",
+    "function": "IrInterpreter._matching_handler",
     "before": "nominal_conforms(self._program.nominals, nominal, (handler.nominal,))",
     "after": "False",
     "mode": "eval",
@@ -1595,9 +1336,7 @@
     "id": "AGL_DECIMAL_NEGATION",
     "path": "src/agnette/agl/eval/arith.py",
     "module": "agnette.agl.eval.arith",
-    "line": 169,
-    "column": 32,
-    "source_sha256": "52d6b88d44908570b14173f4d99582ebda3749c1dc1b5b9c7ead2d5913610ef8",
+    "function": "negate",
     "before": "value.value.copy_negate()",
     "after": "-value.value",
     "mode": "eval",
@@ -1611,9 +1350,7 @@
     "id": "AGL_MIXED_ARITHMETIC",
     "path": "src/agnette/agl/lower/lowerer.py",
     "module": "agnette.agl.lower.lowerer",
-    "line": 2900,
-    "column": 11,
-    "source_sha256": "2635dcdb8f5def166f2598131137751d974e5c8b72c4cb1d66cd06ee8af21a7c",
+    "function": "_Lowerer._lower_arith",
     "before": "isinstance(lhs.type, DecimalType) or isinstance(rhs.type, DecimalType)",
     "after": "isinstance(lhs.type, DecimalType) and isinstance(rhs.type, DecimalType)",
     "mode": "eval",
@@ -1627,9 +1364,7 @@
     "id": "AGL_IF_ELSE_RESULT",
     "path": "src/agnette/agl/lower/lowerer.py",
     "module": "agnette.agl.lower.lowerer",
-    "line": 4662,
-    "column": 12,
-    "source_sha256": "2635dcdb8f5def166f2598131137751d974e5c8b72c4cb1d66cd06ee8af21a7c",
+    "function": "_Lowerer._lower_if",
     "before": "has_else=has_else",
     "after": "has_else=False",
     "mode": "keyword",
@@ -1644,9 +1379,7 @@
     "id": "AGL_EQUALITY_LOWERING",
     "path": "src/agnette/agl/lower/lowerer.py",
     "module": "agnette.agl.lower.lowerer",
-    "line": 2935,
-    "column": 15,
-    "source_sha256": "2635dcdb8f5def166f2598131137751d974e5c8b72c4cb1d66cd06ee8af21a7c",
+    "function": "_Lowerer._lower_equality",
     "before": "CmpOp.EQ if op is BinOp.EQ else CmpOp.NEQ",
     "after": "CmpOp.EQ",
     "mode": "eval",
@@ -1660,9 +1393,7 @@
     "id": "REPL_EXCEPTION_WRONG_BASE",
     "path": "src/agnette/agl/repl/type_display.py",
     "module": "agnette.agl.repl.type_display",
-    "line": 106,
-    "column": 34,
-    "source_sha256": "a59b2127c1a3789323bb7df7b2a2beda119f38a27a8c4bde9b990300b69709b0",
+    "function": "_format_exception_type_with_name",
     "before": "base_spelling(base_type)",
     "after": "base_spelling(typ)",
     "mode": "eval",
@@ -1675,9 +1406,7 @@
     "id": "REPL_EXCEPTION_OMIT_BASE",
     "path": "src/agnette/agl/repl/type_display.py",
     "module": "agnette.agl.repl.type_display",
-    "line": 106,
-    "column": 22,
-    "source_sha256": "a59b2127c1a3789323bb7df7b2a2beda119f38a27a8c4bde9b990300b69709b0",
+    "function": "_format_exception_type_with_name",
     "before": "f' extends {base_spelling(base_type)}'",
     "after": "''",
     "mode": "eval",
@@ -1690,9 +1419,7 @@
     "id": "INHABITATION_LIVE_TOPOLOGY",
     "path": "src/agnette/agl/semantics/analyses.py",
     "module": "agnette.agl.semantics.analyses",
-    "line": 162,
-    "column": 18,
-    "source_sha256": "d8af3e0d36678818a645e2641f028c7f05d1b67cde99db0fd9c9fb39d8cc7488",
+    "function": "compute_uninhabited",
     "before": "tuple(sorted(table.exception_children(decl_id)))",
     "after": "()",
     "mode": "eval",
@@ -1705,9 +1432,7 @@
     "id": "BOOTSTRAP_DISCOVERY_VALIDATION",
     "path": "src/agnette/agl/repl/session.py",
     "module": "agnette.agl.repl.session",
-    "line": 920,
-    "column": 19,
-    "source_sha256": "f993069c828df53726de293556cd64b07fd4c91284ce83dd03689957739b597c",
+    "function": "ReplSession._bootstrap_discovery_matches",
     "before": "resolve_module(module_id, roots) != module.path",
     "after": "False",
     "mode": "eval",
@@ -1720,9 +1445,7 @@
     "id": "SESSION_IR_RESOURCE_VALIDATION",
     "path": "src/agnette/agl/lower/module.py",
     "module": "agnette.agl.lower.module",
-    "line": 147,
-    "column": 11,
-    "source_sha256": "6bb6d4e2c6a0f7dd9cd8cf42adec2b56b3837f48e712671cbb33e25b31397595",
+    "function": "load_session",
     "before": "cached is None or not _resources_intact(cached.module)",
     "after": "cached is None",
     "mode": "eval",
@@ -1735,9 +1458,7 @@
     "id": "SESSION_IR_DEPENDENCY_HANDLES",
     "path": "src/agnette/agl/lower/program.py",
     "module": "agnette.agl.lower.program",
-    "line": 475,
-    "column": 33,
-    "source_sha256": "bb10a9c6c35dd4656dfb83fff6edfaf53a05ee158ff764f944e1e71aa4583508",
+    "function": "lower_program",
     "before": "repr((context, handles))",
     "after": "repr((context, ()))",
     "mode": "eval",
@@ -1747,28 +1468,10 @@
     "reason": "Ignore dependency allocation changes after a retry"
   },
   {
-    "id": "MATCH_CURRENT_OWNER_PREFERENCE",
-    "path": "src/agnette/agl/artifact_cache.py",
-    "module": "agnette.agl.artifact_cache",
-    "line": 456,
-    "column": 11,
-    "source_sha256": "bc9b5ece2da8fbdcdaac3bcb7797e1a083deb8181c223ea3498f26cc9e763d5f",
-    "before": "owners is not None and sites.owner is owners.get(mid)",
-    "after": "False",
-    "mode": "eval",
-    "tests": [
-      "tests/test_agl_repl_library_image.py",
-      "tests/test_agl_artifact_cache.py::test_match_sites_preserve_the_matching_owner_over_a_different_global_owner"
-    ],
-    "reason": "Replace a matching session owner with an unrelated global owner"
-  },
-  {
     "id": "TYPE_TABLE_FORK_ORPHAN_ISOLATION",
     "path": "src/agnette/agl/semantics/type_table.py",
     "module": "agnette.agl.semantics.type_table",
-    "line": 908,
-    "column": 27,
-    "source_sha256": "fc225ec8fece4da3658d445510f307d26dd30477fa1d515e7ed9804cde64ab17",
+    "function": "TypeTable.fork",
     "before": "self._orphaned.copy()",
     "after": "self._orphaned",
     "mode": "eval",
@@ -1781,9 +1484,7 @@
     "id": "TYPE_TABLE_FORK_METHOD_ISOLATION",
     "path": "src/agnette/agl/semantics/type_table.py",
     "module": "agnette.agl.semantics.type_table",
-    "line": 959,
-    "column": 28,
-    "source_sha256": "fc225ec8fece4da3658d445510f307d26dd30477fa1d515e7ed9804cde64ab17",
+    "function": "TypeTable.fork.copy_methods",
     "before": "candidates.copy()",
     "after": "candidates",
     "mode": "eval",
@@ -1796,9 +1497,7 @@
     "id": "SESSION_IR_SOURCE_VERSION_CAPTURE",
     "path": "src/agnette/agl/lower/module.py",
     "module": "agnette.agl.lower.module",
-    "line": 78,
-    "column": 11,
-    "source_sha256": "6bb6d4e2c6a0f7dd9cd8cf42adec2b56b3837f48e712671cbb33e25b31397595",
+    "function": "capture",
     "before": "allocation_start <= fid.value < allocation_end",
     "after": "fn.module_id == module.module_id",
     "mode": "eval",
@@ -1811,9 +1510,7 @@
     "id": "READ_MEMO_WEAK_OWNER",
     "path": "src/agnette/agl/scope/read_memo.py",
     "module": "agnette.agl.scope.read_memo",
-    "line": 32,
-    "column": 21,
-    "source_sha256": "14a06b8ffacf2b872c6eacab7cee637132d0631a9d2b1f87de8fec2b5e817893",
+    "function": "KeptRead.__init__",
     "before": "ref(table)",
     "after": "lambda: table",
     "mode": "eval",
@@ -1826,9 +1523,7 @@
     "id": "READ_MEMO_DEAD_OWNER_PROPAGATION",
     "path": "src/agnette/agl/scope/read_memo.py",
     "module": "agnette.agl.scope.read_memo",
-    "line": 98,
-    "column": 31,
-    "source_sha256": "14a06b8ffacf2b872c6eacab7cee637132d0631a9d2b1f87de8fec2b5e817893",
+    "function": "ValueReads.bound",
     "before": "kept.parents",
     "after": "kept.parents if table is not None else ()",
     "mode": "eval",
@@ -1841,9 +1536,7 @@
     "id": "REPL_ALIAS_CURRENT_SELECTION",
     "path": "src/agnette/agl/scope/sources.py",
     "module": "agnette.agl.scope.sources",
-    "line": 2147,
-    "column": 11,
-    "source_sha256": "540295593407f5ce2fca9d95504161f144f9115fe274b24cc7078f6f5e97bbca",
+    "function": "ResolvedSources.type_name_selection_at",
     "before": "not self._repl_session",
     "after": "True",
     "mode": "eval",
@@ -1853,27 +1546,10 @@
     "reason": "Freeze retained alias selections despite current constructor hiding"
   },
   {
-    "id": "SCOPE_SOURCE_FACTORY_OWNERSHIP",
-    "path": "src/agnette/agl/scope/program.py",
-    "module": "agnette.agl.scope.program",
-    "line": 1231,
-    "column": 43,
-    "source_sha256": "6ab7ffcb832b1da0ef4bd938dd68151764d80e329a16fe73461f65b89e6af830",
-    "before": "proxy(source_factory)",
-    "after": "source_factory",
-    "mode": "eval",
-    "tests": [
-      "tests/test_agl_repl_alias_reachability.py"
-    ],
-    "reason": "Retain discarded source factories through their index callbacks"
-  },
-  {
     "id": "IR_SOURCE_BOUNDS_FRESHNESS",
     "path": "src/agnette/agl/ir/validate.py",
     "module": "agnette.agl.ir.validate",
-    "line": 338,
-    "column": 15,
-    "source_sha256": "0a30a5e071db83766eb8dbf2971b24750824fc6d87c3eeb690ef9d7d0d0e4c1f",
+    "function": "_check_location_deep",
     "before": "len(source.normalized_text)",
     "after": "10 ** 100",
     "mode": "eval",
@@ -1886,9 +1562,7 @@
     "id": "IR_NONEMPTY_PAYLOAD_REQUIREMENTS",
     "path": "src/agnette/agl/ir/validate.py",
     "module": "agnette.agl.ir.validate",
-    "line": 1023,
-    "column": 27,
-    "source_sha256": "0a30a5e071db83766eb8dbf2971b24750824fc6d87c3eeb690ef9d7d0d0e4c1f",
+    "function": "_validate_expr",
     "before": "frozenset(collector) if collector else _EMPTY_PAYLOAD_REQUIREMENTS",
     "after": "_EMPTY_PAYLOAD_REQUIREMENTS",
     "mode": "eval",
@@ -1901,9 +1575,7 @@
     "id": "CHECKED_INTERFACE_IMMUTABLE_MAPS",
     "path": "src/agnette/agl/typecheck/env.py",
     "module": "agnette.agl.typecheck.env",
-    "line": 1296,
-    "column": 19,
-    "source_sha256": "dd1cc9d1e16630cebee7b447a360d5d5e6564dc63a8a99d6a4cafc91c99eecc4",
+    "function": "TypeEnvironment.module_interface.own",
     "before": "Map((key, value) for key, value in table.items() if key[0] == self._module_id)",
     "after": "dict((key, value) for key, value in table.items() if key[0] == self._module_id)",
     "mode": "eval",
@@ -1916,9 +1588,7 @@
     "id": "CHECKED_INTERFACE_OWNED_SNAPSHOT",
     "path": "src/agnette/agl/typecheck/env.py",
     "module": "agnette.agl.typecheck.env",
-    "line": 1296,
-    "column": 19,
-    "source_sha256": "dd1cc9d1e16630cebee7b447a360d5d5e6564dc63a8a99d6a4cafc91c99eecc4",
+    "function": "TypeEnvironment.module_interface.own",
     "before": "Map((key, value) for key, value in table.items() if key[0] == self._module_id)",
     "after": "table",
     "mode": "eval",
@@ -1928,29 +1598,12 @@
     "reason": "Expose live program declarations instead of a snapshot owned before the first consumer"
   },
   {
-    "id": "CHECKED_INTERFACE_REPLACEMENT_IDENTITY",
-    "path": "src/agnette/agl/typecheck/env.py",
-    "module": "agnette.agl.typecheck.env",
-    "line": 680,
-    "column": 11,
-    "source_sha256": "dd1cc9d1e16630cebee7b447a360d5d5e6564dc63a8a99d6a4cafc91c99eecc4",
-    "before": "self.interface is _UNMATERIALIZED_INTERFACE",
-    "after": "True",
-    "mode": "eval",
-    "tests": [
-      "tests/test_agl_checked_interface.py"
-    ],
-    "reason": "Recompute an owned interface when replacing only source presentation or program metadata"
-  },
-  {
     "id": "BUILDER_INTERFACE_FRESH_PROJECTION",
     "path": "src/agnette/agl/typecheck/env.py",
     "module": "agnette.agl.typecheck.env",
-    "line": 1298,
-    "column": 8,
-    "source_sha256": "dd1cc9d1e16630cebee7b447a360d5d5e6564dc63a8a99d6a4cafc91c99eecc4",
-    "before": "return ModuleTypeInterface(own(self._program_type_table), own(self._program_generic_table), own(self._program_alias_table), tuple((td for td in self._type_table.entries() if td.module_id == self._module_id)), tuple((trait for trait in self._type_table.traits() if trait.module_id == self._module_id)), tuple((binding for binding in self._type_table.trait_bindings() if binding.key[0] == self._module_id)), tuple((instance for instance in self._type_table.instances() if instance.module_id == self._module_id)))",
-    "after": "return self.__dict__.setdefault('_mutation_interface', ModuleTypeInterface(own(self._program_type_table), own(self._program_generic_table), own(self._program_alias_table), tuple((td for td in self._type_table.entries() if td.module_id == self._module_id)), tuple((trait for trait in self._type_table.traits() if trait.module_id == self._module_id)), tuple((binding for binding in self._type_table.trait_bindings() if binding.key[0] == self._module_id)), tuple((instance for instance in self._type_table.instances() if instance.module_id == self._module_id))))",
+    "function": "TypeEnvironment.module_interface",
+    "before": "return ModuleTypeInterface(own(self._program_type_table), own(self._program_generic_table), own(self._program_alias_table), tuple((td for td in self._type_table.entries() if td.module_id == self._module_id)), tuple((trait for trait in self._type_table.traits() if trait.module_id == self._module_id)), tuple((binding for binding in self._type_table.trait_bindings() if binding.key[0] == self._module_id)), tuple((instance for instance in self._type_table.instances() if instance.module_id == self._module_id)), tuple((alias for alias in self._type_table.alias_defs() if alias.module_id == self._module_id)))",
+    "after": "return self.__dict__.setdefault('_mutation_interface', ModuleTypeInterface(own(self._program_type_table), own(self._program_generic_table), own(self._program_alias_table), tuple((td for td in self._type_table.entries() if td.module_id == self._module_id)), tuple((trait for trait in self._type_table.traits() if trait.module_id == self._module_id)), tuple((binding for binding in self._type_table.trait_bindings() if binding.key[0] == self._module_id)), tuple((instance for instance in self._type_table.instances() if instance.module_id == self._module_id)), tuple((alias for alias in self._type_table.alias_defs() if alias.module_id == self._module_id))))",
     "mode": "exec",
     "tests": [
       "tests/test_agl_checked_interface.py"
@@ -1961,9 +1614,7 @@
     "id": "IMPORT_GEOMETRY_VALUE_IDENTITY",
     "path": "src/agnette/agl/scope/imports.py",
     "module": "agnette.agl.scope.imports",
-    "line": 570,
-    "column": 11,
-    "source_sha256": "835bd48e08197a5ae607f754dc0742c9e5e9769ce1c85061bf8a1175a139a360",
+    "function": "_same_surface",
     "before": "current == frozen and all(current[atom] is value for atom, value in frozen.items())",
     "after": "current == frozen",
     "mode": "eval",
@@ -1976,9 +1627,7 @@
     "id": "IMPORT_GEOMETRY_SURFACE_CONTENT",
     "path": "src/agnette/agl/scope/imports.py",
     "module": "agnette.agl.scope.imports",
-    "line": 570,
-    "column": 11,
-    "source_sha256": "835bd48e08197a5ae607f754dc0742c9e5e9769ce1c85061bf8a1175a139a360",
+    "function": "_same_surface",
     "before": "current == frozen and all(current[atom] is value for atom, value in frozen.items())",
     "after": "all(current[atom] is value for atom, value in frozen.items() if atom in current)",
     "mode": "eval",
@@ -1991,9 +1640,7 @@
     "id": "IMPORT_GEOMETRY_FRESH_ALIAS_DEPTH",
     "path": "src/agnette/agl/scope/imports.py",
     "module": "agnette.agl.scope.imports",
-    "line": 697,
-    "column": 20,
-    "source_sha256": "835bd48e08197a5ae607f754dc0742c9e5e9769ce1c85061bf8a1175a139a360",
+    "function": "build_import_env",
     "before": "maximum_depth = max(maximum_depth, *(len(item.item) for item in items))",
     "after": "maximum_depth = geometry.maximum_depth",
     "mode": "exec",
@@ -2006,9 +1653,7 @@
     "id": "IMPORT_HIDING_EXPORTED_WITHHOLDING",
     "path": "src/agnette/agl/scope/sources.py",
     "module": "agnette.agl.scope.sources",
-    "line": 1858,
-    "column": 15,
-    "source_sha256": "540295593407f5ce2fca9d95504161f144f9115fe274b24cc7078f6f5e97bbca",
+    "function": "ModuleSources._hiding",
     "before": "way.withheld or self._import_env.decl_hiding.get(way.node_id)",
     "after": "self._import_env.decl_hiding.get(way.node_id)",
     "mode": "eval",
@@ -2021,9 +1666,7 @@
     "id": "PROGRAM_BINDING_SEED_FORK_ISOLATION",
     "path": "src/agnette/agl/typecheck/program.py",
     "module": "agnette.agl.typecheck.program",
-    "line": 1269,
-    "column": 38,
-    "source_sha256": "4eef20a850516370f41d470d64f90a7419585064a7cafd1d2d8a451ef7b3bb9d",
+    "function": "_seed_program_bindings",
     "before": "bindings.fork()",
     "after": "bindings",
     "mode": "eval",
@@ -2036,9 +1679,7 @@
     "id": "PROGRAM_BINDING_SEED_ENTRY_OVERLAY",
     "path": "src/agnette/agl/typecheck/program.py",
     "module": "agnette.agl.typecheck.program",
-    "line": 1265,
-    "column": 11,
-    "source_sha256": "4eef20a850516370f41d470d64f90a7419585064a7cafd1d2d8a451ef7b3bb9d",
+    "function": "_seed_program_bindings",
     "before": "mid == entry_id",
     "after": "False",
     "mode": "eval",
@@ -2052,9 +1693,6 @@
     "path": "src/agnette/agl/typecheck/checker.py",
     "module": "agnette.agl.typecheck.checker",
     "function": "_Checker._constant_bindings",
-    "line": 2180,
-    "column": 33,
-    "source_sha256": "76e0f3e0b5a52295d26f81bafb1a96350832883dbff685d4a9a33ad53dbe0f71",
     "before": "proxy(self)",
     "after": "self",
     "mode": "eval",
@@ -2069,9 +1707,6 @@
     "path": "src/agnette/util/graph.py",
     "module": "agnette.util.graph",
     "function": "sccs",
-    "line": 149,
-    "column": 4,
-    "source_sha256": "af4d6647265082545cfc109e418b1e5906aec9dc38fd9187e0925ddb9132b567",
     "before": "traversal = _SccTraversal(adj, key)",
     "after": "if True:\n    traversal = _SccTraversal(adj, key)\n    def retain_traversal():\n        return retain_traversal, traversal",
     "mode": "exec",
@@ -2086,9 +1721,6 @@
     "path": "src/agnette/agl/typecheck/function_inference.py",
     "module": "agnette.agl.typecheck.function_inference",
     "function": "_function_dependencies",
-    "line": 361,
-    "column": 8,
-    "source_sha256": "7c9931f98d06a1cd5cbd958bf022e841afa7e6d23b98d7db530d47df9b98f7c4",
     "before": "traversal = _CandidateDependencyWalk(functions, binding_values, methods_by_name)",
     "after": "if True:\n    traversal = _CandidateDependencyWalk(functions, binding_values, methods_by_name)\n    def retain_traversal():\n        return retain_traversal, traversal",
     "mode": "exec",
@@ -2102,9 +1734,6 @@
     "path": "src/agnette/agl/matchcompile/compiler.py",
     "module": "agnette.agl.matchcompile.compiler",
     "function": "_first_failure_constraints",
-    "line": 321,
-    "column": 4,
-    "source_sha256": "0d75f3be3c7d01c33923ac9ef42d9c4f9162d39fd1c5eb84ea7c0bfc109329bd",
     "before": "return _failure_constraints(root, type_table, {})",
     "after": "if True:\n    def retain_traversal():\n        return retain_traversal, type_table\n    return _failure_constraints(root, type_table, {})",
     "mode": "exec",
@@ -2118,9 +1747,6 @@
     "path": "src/agnette/agl/matchcompile/compiler.py",
     "module": "agnette.agl.matchcompile.compiler",
     "function": "_validate_compiled_decisions",
-    "line": 976,
-    "column": 4,
-    "source_sha256": "0d75f3be3c7d01c33923ac9ef42d9c4f9162d39fd1c5eb84ea7c0bfc109329bd",
     "before": "validator = _DecisionValidator(compiled, occurrences_by_id, occurrence_groups)",
     "after": "if True:\n    validator = _DecisionValidator(compiled, occurrences_by_id, occurrence_groups)\n    def retain_traversal():\n        return retain_traversal, validator",
     "mode": "exec",
@@ -2134,9 +1760,6 @@
     "path": "src/agnette/agl/matchcompile/compiler.py",
     "module": "agnette.agl.matchcompile.compiler",
     "function": "_validate_semantic_replay",
-    "line": 1134,
-    "column": 4,
-    "source_sha256": "0d75f3be3c7d01c33923ac9ef42d9c4f9162d39fd1c5eb84ea7c0bfc109329bd",
     "before": "final_allocator = _SemanticReplay().replay(matrix_from_normalized(compiled.normalized), compiled.root, OccurrenceAllocator.for_case(compiled.normalized))",
     "after": "if True:\n    def retain_traversal():\n        return retain_traversal, compiled\n    final_allocator = _SemanticReplay().replay(matrix_from_normalized(compiled.normalized), compiled.root, OccurrenceAllocator.for_case(compiled.normalized))",
     "mode": "exec",
@@ -2150,9 +1773,6 @@
     "path": "src/agnette/agl/scope/program.py",
     "module": "agnette.agl.scope.program",
     "function": "resolve_program",
-    "line": 1584,
-    "column": 8,
-    "source_sha256": "6ab7ffcb832b1da0ef4bd938dd68151764d80e329a16fe73461f65b89e6af830",
     "before": "resolvers.clear()",
     "after": "if __import__('sys').exception() is None:\n    resolvers.clear()",
     "mode": "exec",
@@ -2167,15 +1787,10 @@
     "path": "src/agnette/agl/repl/entry.py",
     "module": "agnette.agl.repl.entry",
     "function": "detach_failure",
-    "line": 36,
-    "column": 8,
-    "source_sha256": "6e6b5c83b36d67af9ed7b87ccb50804367f4993da94ed43b3009a0f38f6960e8",
     "before": "error.with_traceback(None)",
     "after": "error.with_traceback(None) if error is failure else error",
     "mode": "eval",
     "tests": [
-      "tests/test_agl_repl_failure_lifetime.py::test_static_verdict_preserves_diagnostics_and_causal_objects_without_frames",
-      "tests/test_agl_repl_failure_lifetime.py::test_static_verdict_handles_shared_and_cyclic_causal_links",
       "tests/test_agl_repl_failure_lifetime.py::test_static_failure_data_does_not_keep_a_closed_session_alive"
     ],
     "reason": "Detach only the primary static rejection, leaving cause/context traceback frames retaining payloads despite preserved diagnostic and causal objects"
@@ -2185,9 +1800,6 @@
     "path": "src/agnette/agl/repl/entry_pipeline.py",
     "module": "agnette.agl.repl.entry_pipeline",
     "function": "EntryPipeline.__init__",
-    "line": 140,
-    "column": 20,
-    "source_sha256": "097605d1de2b3e669c4542f1dba47ae574fdf0fefa0ccac7ab4af3d2bed98b0e",
     "before": "cast(\"ReplSession\", proxy(ctx))",
     "after": "ctx",
     "mode": "eval",
@@ -2203,14 +1815,12 @@
     "path": "src/agnette/agl/repl/session.py",
     "module": "agnette.agl.repl.session",
     "function": "ReplSession._new_host",
-    "line": 2610,
-    "column": 26,
-    "source_sha256": "f993069c828df53726de293556cd64b07fd4c91284ce83dd03689957739b597c",
     "before": "current.get(\"debug\")",
     "after": "self._current.get(\"debug\")",
     "mode": "eval",
     "tests": [
-      "tests/test_agl_repl_failure_lifetime.py::test_host_debug_callback_retains_only_the_live_register_across_reset"
+      "tests/test_agl_repl_failure_lifetime.py",
+      "tests/test_agl_repl_builtin_settings.py"
     ],
     "reason": "Make retained host debug callbacks capture the session instead of only the live settings register, leaking closed sessions across reset"
   },
@@ -2219,9 +1829,6 @@
     "path": "src/agnette/agl/eval/ir_interpreter.py",
     "module": "agnette.agl.eval.ir_interpreter",
     "function": "IrInterpreter.__init__",
-    "line": 620,
-    "column": 24,
-    "source_sha256": "77fe157d12c81c7916aaa9353187515dd125b2d5699e3ce1453ac18f949f0a96",
     "before": "EffectHandlers(cast(IrInterpreter, proxy(self)))",
     "after": "EffectHandlers(self)",
     "mode": "eval",
@@ -2236,9 +1843,6 @@
     "path": "src/agnette/agl/eval/ir_interpreter.py",
     "module": "agnette.agl.eval.ir_interpreter",
     "function": "IrInterpreter.__init__",
-    "line": 618,
-    "column": 8,
-    "source_sha256": "77fe157d12c81c7916aaa9353187515dd125b2d5699e3ce1453ac18f949f0a96",
     "before": "self._extern_call_window_guard = ExternCallWindow()",
     "after": "if True:\n    self._extern_call_window_guard = ExternCallWindow()\n    self._extern_span_resolver = self._extern_trace_span",
     "mode": "exec",
@@ -2253,9 +1857,6 @@
     "path": "src/agnette/agl/highlight/unicode_vocabulary.py",
     "module": "agnette.agl.highlight.unicode_vocabulary",
     "function": "unicode_character_classes",
-    "line": 28,
-    "column": 7,
-    "source_sha256": "45f9a283c699974df7fab026d988b6d0787ca8e39404a002954f18bafc1f94cc",
     "before": "unicodedata.unidata_version == UNICODE_SNAPSHOT[0]",
     "after": "unicodedata.unidata_version != UNICODE_SNAPSHOT[0]",
     "mode": "eval",
@@ -2269,9 +1870,6 @@
     "path": "src/agnette/agl/highlight/unicode_vocabulary.py",
     "module": "agnette.agl.highlight.unicode_vocabulary",
     "function": "unicode_character_classes",
-    "line": 30,
-    "column": 11,
-    "source_sha256": "45f9a283c699974df7fab026d988b6d0787ca8e39404a002954f18bafc1f94cc",
     "before": "scan_unicode_classes()",
     "after": "UNICODE_SNAPSHOT[1]",
     "mode": "eval",
@@ -2285,9 +1883,6 @@
     "path": "src/agnette/agl/highlight/unicode_vocabulary.py",
     "module": "agnette.agl.highlight.unicode_vocabulary",
     "function": "scan_unicode_classes",
-    "line": 17,
-    "column": 11,
-    "source_sha256": "45f9a283c699974df7fab026d988b6d0787ca8e39404a002954f18bafc1f94cc",
     "before": "is_identifier_start(character)",
     "after": "character.isidentifier()",
     "mode": "eval",
@@ -2301,9 +1896,6 @@
     "path": "src/agnette/agl/highlight/unicode_vocabulary.py",
     "module": "agnette.agl.highlight.unicode_vocabulary",
     "function": "scan_unicode_classes",
-    "line": 19,
-    "column": 11,
-    "source_sha256": "45f9a283c699974df7fab026d988b6d0787ca8e39404a002954f18bafc1f94cc",
     "before": "is_operator_name_char(character)",
     "after": "character.isascii() and is_operator_name_char(character)",
     "mode": "eval",
@@ -2317,9 +1909,6 @@
     "path": "src/agnette/agl/highlight/unicode_vocabulary.py",
     "module": "agnette.agl.highlight.unicode_vocabulary",
     "function": "unicode_character_classes",
-    "line": 29,
-    "column": 15,
-    "source_sha256": "45f9a283c699974df7fab026d988b6d0787ca8e39404a002954f18bafc1f94cc",
     "before": "UNICODE_SNAPSHOT[1]",
     "after": "UNICODE_SNAPSHOT[1][::-1]",
     "mode": "eval",
@@ -2333,9 +1922,6 @@
     "path": "src/agnette/agl/semantics/types.py",
     "module": "agnette.agl.semantics.types",
     "function": "_primitive_hash",
-    "line": 82,
-    "column": 11,
-    "source_sha256": "23abf549a4b4ad84add3f2f9ee9b684fa511c54e0df2eefad78bbe84dc8ae5d6",
     "before": "hash(type(self))",
     "after": "hash(())",
     "mode": "eval",
@@ -2345,28 +1931,10 @@
     "reason": "Restore the shared empty-tuple hash for all primitive classes, violating their explicit class-distribution quality contract"
   },
   {
-    "id": "IR_HOST_REGISTER_ROLLBACK_IDENTITY",
-    "path": "src/agnette/agl/eval/ir_interpreter.py",
-    "module": "agnette.agl.eval.ir_interpreter",
-    "function": "_store_builtin_setting",
-    "line": 2219,
-    "column": 12,
-    "source_sha256": "77fe157d12c81c7916aaa9353187515dd125b2d5699e3ce1453ac18f949f0a96",
-    "before": "self._builtin_host_settings.update(previous)",
-    "after": "self._builtin_host_settings = previous",
-    "mode": "exec",
-    "tests": [
-      "tests/test_agl_interpreter_lifetime.py::test_owned_host_debug_stays_live_after_trace_reconfiguration_rollback"
-    ],
-    "reason": "Replace the live register on trace rollback, leaving the owned host's debug callback attached to stale settings"
-  },
-  {
     "id": "CONFIG_TABLE_MERGE_SHAPE",
     "path": "src/agnette/config/general.py",
     "module": "agnette.config.general",
-    "line": 106,
-    "column": 11,
-    "source_sha256": "e37566194da53852fa660d54fe631bdc50831cf60cd93562507e3a32021ca95f",
+    "function": "_merge_config",
     "before": "isinstance(existing, dict) and isinstance(value, dict)",
     "after": "(isinstance(existing, dict)) or (isinstance(value, dict))",
     "mode": "eval",
@@ -2375,16 +1943,13 @@
       "-k",
       "kind_changed"
     ],
-    "reason": "Merge a table into a later layer's scalar instead of replacing it",
-    "function": "_merge_config"
+    "reason": "Merge a table into a later layer's scalar instead of replacing it"
   },
   {
     "id": "CODEC_FENCED_REPAIR_PRIORITY",
     "path": "src/agnette/agl/runtime/codec.py",
     "module": "agnette.agl.runtime.codec",
-    "line": 341,
-    "column": 54,
-    "source_sha256": "205aacfd3072bfa2568081b164a38193b9b7eab417918ceda6a3232ddbacc28c",
+    "function": "_extract_json_text",
     "before": "repaired not in ('\"\"', 'null')",
     "after": "repaired in ('\"\"', 'null')",
     "mode": "eval",
@@ -2393,16 +1958,14 @@
       "-k",
       "fenced"
     ],
-    "reason": "Discard a repaired fenced value for JSON in the surrounding prose",
-    "function": "_extract_json_text"
+    "reason": "Discard a repaired fenced value for JSON in the surrounding prose"
   },
   {
     "id": "STD_RANDOM_SHUFFLE_LAST_SWAP",
     "path": "packages/stdlib/src/random.py",
     "module": "agm_agl_extern_companion__std_random__0",
-    "line": 70,
-    "column": 37,
-    "source_sha256": "24fa7aa571f2a0a2fc80a531f57bf99542b3d0802e8f6130752e343ef252b634",
+    "function": "shuffle_in_place",
+    "occurrence": 1,
     "before": "1",
     "after": "2",
     "mode": "eval",
@@ -2411,16 +1974,13 @@
       "-k",
       "stdlib/random"
     ],
-    "reason": "Start the shuffle one swap late so the last element never moves",
-    "function": "shuffle_in_place"
+    "reason": "Start the shuffle one swap late so the last element never moves"
   },
   {
     "id": "STD_RANDOM_BELOW_ONE",
     "path": "packages/stdlib/src/random.py",
     "module": "agm_agl_extern_companion__std_random__0",
-    "line": 43,
-    "column": 16,
-    "source_sha256": "24fa7aa571f2a0a2fc80a531f57bf99542b3d0802e8f6130752e343ef252b634",
+    "function": "below",
     "before": "0",
     "after": "1",
     "mode": "eval",
@@ -2429,16 +1989,13 @@
       "-k",
       "stdlib/random"
     ],
-    "reason": "Reject the smallest valid upper bound",
-    "function": "below"
+    "reason": "Reject the smallest valid upper bound"
   },
   {
     "id": "STD_TIME_SLEEP_WAITS",
     "path": "packages/stdlib/src/time.py",
     "module": "agm_agl_extern_companion__std_time__0",
-    "line": 63,
-    "column": 4,
-    "source_sha256": "e3f61cb8010884a442d6bf58fe21d606dd71d5e23b9eb6c972e942db692098e9",
+    "function": "sleep",
     "before": "time.sleep(float(seconds))",
     "after": "pass",
     "mode": "exec",
@@ -2447,16 +2004,13 @@
       "-k",
       "stdlib/time"
     ],
-    "reason": "Return from sleep without waiting",
-    "function": "sleep"
+    "reason": "Return from sleep without waiting"
   },
   {
     "id": "REPL_PROTECTED_ENGINE_TOKENS",
     "path": "src/agnette/agm/completion.py",
     "module": "agnette.agm.completion",
-    "line": 903,
-    "column": 8,
-    "source_sha256": "a5b8d701d23793d978ffd864c06da1180234d6a871f80e6253390eb0b5a12a1f",
+    "function": "ReplCommand.parse_args",
     "before": "parsed_params['tokens'] = tuple((replacements.get(token, token) for token in _string_list(parsed_params.get('tokens'))))",
     "after": "pass",
     "mode": "exec",
@@ -2465,7 +2019,6 @@
       "-k",
       "repl_keeps_an_engine_value"
     ],
-    "reason": "Leak placeholder tokens for REPL engine values that look like REPL options",
-    "function": "ReplCommand.parse_args"
+    "reason": "Leak placeholder tokens for REPL engine values that look like REPL options"
   }
 ]
