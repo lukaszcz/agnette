@@ -51,7 +51,7 @@ from tests._http_helpers import loopback_server
 from tests._package_helpers import write_installed_package, write_python_package
 from tests._proc_helpers import wait_for_path, wait_until
 from tests._timeouts import DEADLOCK_TIMEOUT, OUTLIVES_DEADLOCK
-from tests.conftest import InstallerGuard
+from tests.conftest import ProgramGuard
 
 
 def _workspace_shell_path(env: dict[str, str], session_name: str) -> Path:
@@ -6273,12 +6273,12 @@ def _install_fake_uv(directory: Path, env: dict[str, str]) -> Path:
 
 
 def test_a_real_installer_is_unreachable_from_the_agm_subprocess_environment(
-    env: dict[str, str], installer_guard: InstallerGuard
+    env: dict[str, str], program_guard: ProgramGuard
 ) -> None:
     staged = _agm_env(env)
 
-    assert shutil.which("uv", path=staged["PATH"]) == str(installer_guard.bin_dir / "uv")
-    assert shutil.which("pip", path=staged["PATH"]) == str(installer_guard.bin_dir / "pip")
+    assert shutil.which("uv", path=staged["PATH"]) == str(program_guard.bin_dir / "uv")
+    assert shutil.which("pip", path=staged["PATH"]) == str(program_guard.bin_dir / "pip")
     assert (staged["UV_OFFLINE"], staged["PIP_NO_INDEX"]) == ("1", "1")
 
 

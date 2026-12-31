@@ -28,7 +28,7 @@ The suite itself enforces:
 
 - **Self-validation** — compiler and runtime self-checks gated by `agnette.agl.self_validation` are on for in-process tests and off in e2e subprocesses and production.
 - **Hermeticity** — each test gets an empty home, no inherited AgM context, and the repository's standard library.
-- **No real agents or network** — starting an agent, sending unscripted HTTP, or running a package installer fails the test.
+- **No real agents, network, or tmux** — starting an agent, sending unscripted HTTP, or running a package installer or tmux fails the test.
 - **Resource limits** — a runaway allocation fails its own test, not the worker.
 
 Outside `just check`, `just test-neutral-tmp` finds assertions that pass only because of the test's own name, `just test-budget` ranks tests by cost, and `tools/mutation_check.py` replays pinned semantic mutants. `just test-kde`, `test-textmate`, `test-sublime`, and `test-emacs` run the generated definitions and the Emacs mode in their real engines.

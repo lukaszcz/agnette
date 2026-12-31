@@ -29,7 +29,7 @@ from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.conftest import (
     GIT_IDENTITY,
     LAUNCH_ENVIRONMENT,
-    InstallerGuard,
+    ProgramGuard,
     isolate_host_environment,
 )
 
@@ -207,24 +207,24 @@ def test_git_discovery_cannot_climb_into_a_repository_the_temp_root_sits_inside(
     assert fenced.returncode != 0
 
 
-def test_a_real_installer_invocation_is_blocked_and_logged(installer_guard: InstallerGuard) -> None:
+def test_a_blocked_program_fails_and_is_logged(program_guard: ProgramGuard) -> None:
     results = [
-        subprocess.run([name, "install", "demo"], capture_output=True, text=True)
-        for name in ("uv", "pip", "pip3")
+        subprocess.run(command, capture_output=True, text=True)
+        for command in (("uv", "sync"), ("pip", "list"), ("pip3", "list"), ("tmux", "-V"))
     ]
 
-    assert [result.returncode for result in results] == [97, 97, 97]
-    assert len(installer_guard.log.read_text(encoding="utf-8").splitlines()) == 3
-    installer_guard.log.write_text("", encoding="utf-8")
+    assert [result.returncode for result in results] == [97, 97, 97, 97]
+    assert len(program_guard.log.read_text(encoding="utf-8").splitlines()) == 4
+    program_guard.log.write_text("", encoding="utf-8")
 
 
-def test_the_installer_guard_survives_a_test_undoing_its_monkeypatch(
-    monkeypatch: pytest.MonkeyPatch, installer_guard: InstallerGuard
+def test_the_program_guard_survives_a_test_undoing_its_monkeypatch(
+    monkeypatch: pytest.MonkeyPatch, program_guard: ProgramGuard
 ) -> None:
     monkeypatch.setenv("PIP_NO_INDEX", "0")
     monkeypatch.undo()
 
-    assert os.environ["PATH"].split(os.pathsep)[0] == str(installer_guard.bin_dir)
+    assert os.environ["PATH"].split(os.pathsep)[0] == str(program_guard.bin_dir)
     assert os.environ["PIP_NO_INDEX"] == "1"
     assert os.environ["UV_OFFLINE"] == "1"
 

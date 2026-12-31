@@ -38,6 +38,7 @@ from tests._tmux_helpers import install_fake_tmux, logged_tmux_commands
 def _fake_tmux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Put the logging fake ``tmux`` on PATH; return its log."""
     log_path = tmp_path / "tmux.log"
+    log_path.touch()
     fake_env = {"PATH": os.environ["PATH"]}
     install_fake_tmux(tmp_path / "bin", log_path, fake_env)
     for name, value in fake_env.items():
@@ -315,7 +316,9 @@ class TestNewSession:
         self,
         tmp_path: Path,
         env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        tmux_log = _fake_tmux(tmp_path, monkeypatch)
         project = _make_git_project(tmp_path, env)
 
         with pytest.raises(SystemExit) as exc_info:
@@ -329,6 +332,7 @@ class TestNewSession:
 
         assert exc_info.value.code == 1
         assert not (project / "worktrees" / "feature").exists()
+        assert not any(line.startswith("new-session") for line in logged_tmux_commands(tmux_log))
 
 
 # ===========================================================================
@@ -478,7 +482,9 @@ class TestSmartOpenSession:
         self,
         tmp_path: Path,
         env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        tmux_log = _fake_tmux(tmp_path, monkeypatch)
         project = _make_git_project(tmp_path, env)
 
         with pytest.raises(SystemExit) as exc_info:
@@ -492,6 +498,7 @@ class TestSmartOpenSession:
 
         assert exc_info.value.code == 1
         assert not (project / "worktrees" / "feature").exists()
+        assert not any(line.startswith("new-session") for line in logged_tmux_commands(tmux_log))
 
     def test_creates_create_workspace_when_branch_doesnt_exist(
         self,

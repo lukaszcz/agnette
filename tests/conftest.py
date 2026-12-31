@@ -284,36 +284,36 @@ def isolated_compiler_cache(
 
 
 @dataclass(frozen=True, slots=True)
-class InstallerGuard:
-    """The stub installers every test sees on ``PATH`` unless it fakes one itself."""
+class ProgramGuard:
+    """The stub programs every test sees on ``PATH`` unless it fakes one itself."""
 
     bin_dir: Path
     log: Path
 
 
-_GUARDED_INSTALLERS = ("uv", "pip", "pip3")
+_BLOCKED_PROGRAMS = ("uv", "pip", "pip3", "tmux")
 
 
 @pytest.fixture(scope="session", autouse=True)
-def installer_guard(
+def program_guard(
     tmp_path_factory: pytest.TempPathFactory,
-) -> Generator[InstallerGuard, None, None]:
-    """Make every real Python installer unreachable for the whole suite.
+) -> Generator[ProgramGuard, None, None]:
+    """Make every real Python installer, and the user's tmux server, unreachable.
 
-    Stub ``uv``/``pip``/``pip3`` at the front of ``PATH`` log their argv and exit
-    97; the offline settings also stop ``python -m pip`` and any ``uv`` found by
+    Stub ``uv``/``pip``/``pip3``/``tmux`` at the front of ``PATH`` log their argv and
+    exit 97; the offline settings also stop ``python -m pip`` and any ``uv`` found by
     other means. The patch is this fixture's own, so a test's ``monkeypatch``
     cannot undo it; a fake a test installs is prepended later and wins.
     Subprocesses inherit all of it.
     """
-    bin_dir = tmp_path_factory.mktemp("installer-guard")
+    bin_dir = tmp_path_factory.mktemp("program-guard")
     log = bin_dir / "calls.log"
     log.touch()
-    for name in _GUARDED_INSTALLERS:
+    for name in _BLOCKED_PROGRAMS:
         stub = bin_dir / name
         stub.write_text(
             f'#!/bin/sh\necho "{name} $*" >> "{log}"\n'
-            'echo "real installer blocked in tests" >&2\nexit 97\n',
+            'echo "real program blocked in tests" >&2\nexit 97\n',
             encoding="utf-8",
         )
         stub.chmod(0o755)
@@ -324,7 +324,7 @@ def installer_guard(
     patch.setenv("PIP_NO_INDEX", "1")
     patch.setenv("PIP_CONFIG_FILE", os.devnull)
     try:
-        yield InstallerGuard(bin_dir, log)
+        yield ProgramGuard(bin_dir, log)
     finally:
         patch.undo()
 
@@ -349,12 +349,12 @@ def fresh_python_overlay_state(monkeypatch: pytest.MonkeyPatch) -> Generator[Non
 
 
 @pytest.fixture(autouse=True)
-def fail_on_blocked_installer(installer_guard: InstallerGuard) -> Generator[None, None, None]:
-    """Fail a test during which a real installer was invoked and blocked."""
-    before = installer_guard.log.stat().st_size
+def fail_on_blocked_program(program_guard: ProgramGuard) -> Generator[None, None, None]:
+    """Fail a test during which a real installer or tmux was invoked and blocked."""
+    before = program_guard.log.stat().st_size
     yield
-    assert installer_guard.log.stat().st_size <= before, (
-        "test invoked a real installer:\n" + installer_guard.log.read_text(encoding="utf-8")
+    assert program_guard.log.stat().st_size <= before, (
+        "test invoked a blocked program:\n" + program_guard.log.read_text(encoding="utf-8")
     )
 
 
