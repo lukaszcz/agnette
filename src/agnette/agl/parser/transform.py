@@ -3553,12 +3553,8 @@ def _find_member_tuple(args: _Args) -> tuple[syntax.VariantDef | syntax.VariantR
     )
 
 
-def _is_case_branch_tuple(a: object) -> bool:
-    return isinstance(a, tuple) and (len(a) == 0 or isinstance(a[0], syntax.CaseBranch))
-
-
 def _find_case_branch_tuple(args: _Args) -> tuple[syntax.CaseBranch, ...]:
-    return cast(tuple[syntax.CaseBranch, ...], next(a for a in args if _is_case_branch_tuple(a)))
+    return cast(tuple[syntax.CaseBranch, ...], next(a for a in args if isinstance(a, tuple)))
 
 
 def _require_literal_string(
