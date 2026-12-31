@@ -24,7 +24,6 @@ import agnette.packages.install as package_install
 import agnette.packages.model as package_model
 import agnette.stdlib_locator as stdlib_locator
 from agnette.agm.cli_support.args import PkgInstallArgs
-from agnette.config.context import ConfigContext
 from agnette.config.module_roots import select_stdlib_root
 from agnette.core import dry_run
 from agnette.packages.activation import (
@@ -2413,11 +2412,8 @@ def test_pkg_install_shadow_activates_a_conflicting_archive_command(
     write_archive(bravo, archive)
     home = tmp_path / "home"
     install_directory(alpha, home=home, env={})
-    monkeypatch.setattr(
-        install_command,
-        "current_config_context",
-        lambda: ConfigContext(home=home, proj_dir=None, cwd=tmp_path),
-    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(tmp_path)
 
     install_command.run(PkgInstallArgs(str(archive), editable=False, shadow=True))
 
