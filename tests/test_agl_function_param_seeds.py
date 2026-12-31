@@ -368,6 +368,9 @@ class TestSeeding:
             runtime, prepared, discovery, {_key(discovery, (), "local", "nope"): 1}
         )
         assert isinstance(failure, ArgumentPreflightFailure)
+        [diagnostic] = failure.result.diagnostics
+        assert "nope" in diagnostic.message
+        assert not failure.usage_diagnostics
 
 
 class TestTracing:
