@@ -1,4 +1,4 @@
-"""One precedence rule for every host parameter kind in ``PipelineDriver.preflight_arguments``.
+"""One precedence rule for every host parameter kind in ``ProgramHost.preflight_linked``.
 
 Module, function and engine-setting parameters and a program's own arguments are ranked
 by ``ParamTier`` in one loop: the higher tier of any adjacent pair wins, and a failure
@@ -21,7 +21,13 @@ from agnette.agl.program_host import ArgumentPreflight, ArgumentPreflightFailure
 from agnette.agl.runtime.arguments import ParamTier
 from agnette.agl.runtime.types import HostParamKind, ProgramDeclInfo
 from agnette.agl.semantics.values import IntValue
-from tests._agl_helpers import agl_roots, declared_value, host_values, inherited_value
+from tests._agl_helpers import (
+    agl_roots,
+    declared_value,
+    host_values,
+    inherited_value,
+    preflight_arguments,
+)
 
 _ENGINE_SETTING = "parse-error-retries"
 
@@ -147,19 +153,17 @@ def _preflight(
     if ParamTier.SUPPLIED in values:
         upper[key] = values[ParamTier.SUPPLIED]
         supplied = frozenset({key})
-    outcome = runtime.preflight_arguments(
+    outcome = preflight_arguments(
+        runtime,
         prepared,
         program,
-        compiled=discovery.compiled,
         param_values=host_values(upper),
-        param_values_lower=(
-            host_values({key: values[ParamTier.DECLARED]} if ParamTier.DECLARED in values else {})
+        param_values_lower=host_values(
+            {key: values[ParamTier.DECLARED]} if ParamTier.DECLARED in values else {}
         ),
-        param_values_inherited=(
-            {key: inherited_value(values[ParamTier.INHERITED])}
-            if ParamTier.INHERITED in values
-            else {}
-        ),
+        param_values_inherited={key: inherited_value(values[ParamTier.INHERITED])}
+        if ParamTier.INHERITED in values
+        else {},
         supplied=supplied,
     )
     return outcome, key
@@ -259,11 +263,11 @@ class TestProgramArguments:
         runtime, prepared, discovery = _prepare(source.replace("{config}", config), tmp_path)
         program = discovery.programs[0]
         keys = {program.param_key(n): v for n, v in (named or {}).items()}
-        outcome = runtime.preflight_arguments(
+        outcome = preflight_arguments(
+            runtime,
             prepared,
             program,
             positional=tuple(map(declared_value, positional)),
-            compiled=discovery.compiled,
             param_values=host_values(keys),
             supplied=frozenset(keys) if supplied else frozenset(),
         )
@@ -369,11 +373,11 @@ class TestProgramArguments:
             retries: "bad",
         }
 
-        failure = runtime.preflight_arguments(
+        failure = preflight_arguments(
+            runtime,
             prepared,
             program,
             positional=tuple(map(declared_value, ("bad",))),
-            compiled=discovery.compiled,
             param_values=host_values(upper),
             supplied=frozenset({program.param_key("scale"), retries}),
         )

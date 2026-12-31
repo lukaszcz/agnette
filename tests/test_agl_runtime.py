@@ -23,7 +23,6 @@ from agnette.agl.eval.ir_interpreter import IrInterpreter
 from agnette.agl.ir.contracts import EncodePlan, ExceptionFieldEncode, ScalarEncode, ScalarKind
 from agnette.agl.ir.ids import Location, NominalId, SourceId
 from agnette.agl.ir.program import (
-    ExecutableProgram,
     NominalDescriptor,
     NominalKind,
     ValueDescriptors,
@@ -38,16 +37,17 @@ from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.warnings import TAB_INDENTATION
 from tests._agl_helpers import (
     agl_roots,
-    host_values,
+    preflight_arguments,
     prepare_inline_code,
     run_inline_code,
+    run_preflighted,
     type_table_for,
 )
 from tests.conftest import FakeAgentTransport
 
 if TYPE_CHECKING:
-    from agnette.agl.ir.program import ExecutableProgram
-    from agnette.agl.pipeline import PreparedProgram
+    from agnette.agl.program_host import ArgumentPreflight
+    from agnette.agl.runtime.types import ProgramDeclInfo
     from agnette.agl.semantics.values import IrClosureValue, Value
 
 # ---------------------------------------------------------------------------
@@ -120,25 +120,22 @@ def _scalar_field_encodes(
 
 def _preflight_builtin_nominal(
     rt: PipelineDriver, source: str, name: str
-) -> tuple["PreparedProgram", "ExecutableProgram", NominalId]:
+) -> tuple[ProgramDeclInfo, ArgumentPreflight, NominalId]:
     """Lower *source* under *rt* and resolve *name*'s real compiled nominal id.
 
     A host agent callback that hand-constructs an ``ExceptionValue`` (to
     exercise interpreter-level raise handling) needs *this exact program's*
     own identity for a builtin type: ``exception_value_to_run_error`` looks
     the nominal up in the program's own descriptor table, so a fabricated or
-    reserved-fallback id would not resolve. Returns ``(prepared, executable,
-    nominal)`` — run with ``rt.run_prepared(prepared, executable=executable,
-    select_default_program=True)`` to execute the already-lowered program.
+    reserved-fallback id would not resolve. Returns ``(program, preflight, nominal)``;
+    execute the already-lowered program with ``run_preflighted(rt, program, preflight)``.
     """
 
     prepared = prepare_inline_code(source)
     discovery = rt.discover_programs(prepared)
-    entry_programs = [program for program in discovery.programs if program.module.is_entry]
-    program = entry_programs[0] if entry_programs else None
-    preflight = rt.preflight_arguments(prepared, program)
-    assert preflight.executable is not None
-    return prepared, preflight.executable, preflight.executable.builtin_nominals.resolve(name)
+    (program,) = (program for program in discovery.programs if program.module.is_entry)
+    preflight = preflight_arguments(rt, prepared, program)
+    return program, preflight, preflight.linked.executable.builtin_nominals.resolve(name)
 
 
 class TestOperatorProgramsRunEndToEnd:
@@ -507,11 +504,11 @@ class TestUncaughtAgentCallErrorSpan:
         rt = PipelineDriver(
             resolve_agent_spec=None, agent_dispatcher=agent, get_sandbox_context=None
         )
-        prepared, executable, nominal = _preflight_builtin_nominal(
+        program, preflight, nominal = _preflight_builtin_nominal(
             rt, 'let a = 1\nask("hi")', "Abort"
         )
         abort_nominal.append(nominal)
-        result = rt.run_prepared(prepared, executable=executable, select_default_program=True)
+        result = run_preflighted(rt, program, preflight)
         assert result.ok is False
         assert result.error is not None
         # The agent's own span (line 99) is kept, not replaced by the call site.
@@ -1590,9 +1587,9 @@ class TestRuntimeErrorPaths:
         rt = PipelineDriver(
             resolve_agent_spec=None, agent_dispatcher=bad_agent, get_sandbox_context=None
         )
-        prepared, executable, nominal = _preflight_builtin_nominal(rt, 'ask "hi"', "Abort")
+        program, preflight, nominal = _preflight_builtin_nominal(rt, 'ask "hi"', "Abort")
         abort_nominal.append(nominal)
-        result = rt.run_prepared(prepared, executable=executable, select_default_program=True)
+        result = run_preflighted(rt, program, preflight)
         assert result.ok is False
         assert result.error is not None
         assert result.error.type_name == "Abort"
@@ -2469,10 +2466,10 @@ class TestRunErrorToMessage:
 
 class TestConfigureExecutionServices:
     """A host can wire the real agent dispatcher/session host into a driver
-    instance after ``preflight_arguments`` already lowered the program on it —
+    instance after ``preflight_linked`` already read the program's arguments on it —
     e.g. once a ``@config`` timeout value is known only after preflight."""
 
-    def test_run_prepared_uses_services_configured_after_preflight(
+    def test_a_run_uses_services_configured_after_preflight(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
 
@@ -2489,13 +2486,8 @@ class TestConfigureExecutionServices:
         )
         discovery = runtime.discover_programs(prepared)
         program = discovery.programs[0]
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
-        assert preflight.executable is not None
 
         runtime.configure_execution_services(
             default_strict_json=False,
@@ -2506,13 +2498,7 @@ class TestConfigureExecutionServices:
             resolve_agent_spec=None,
         )
 
-        result = runtime.run_prepared(
-            prepared,
-            compiled=discovery.compiled,
-            executable=preflight.executable,
-            program_symbol=preflight.executable.program_symbols[program.node_id],
-            arguments=preflight.arguments,
-        )
+        result = run_preflighted(runtime, program, preflight)
 
         assert result.ok, result.diagnostics
         assert prompts == ["meaningful prompt"]
@@ -2944,44 +2930,6 @@ class TestRunPreparedEdgeCases:
         assert result.ok is False
         assert result.error is None
         assert [d.line for d in result.diagnostics] == [2]
-
-    def test_run_prepared_with_precompiled_binds_program_arguments(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """A precompiled graph binds and executes a program's own value arguments."""
-        from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
-        from agnette.agl.typecheck.program import check_program as real_check_program
-
-        roots = agl_roots()
-        prepared = prepare_inline_code(
-            "program def main(n: int) -> unit = print n", entry_path=None, roots=roots
-        )
-        rt = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        assert prepared.resolved is not None
-        checked = real_check_program(prepared.resolved)
-        match_result = compile_program_matches(checked)
-        assert isinstance(match_result.compiled, MatchCompiledProgram)
-
-        discovery = rt.discover_programs(prepared)
-        program = discovery.programs[0]
-        preflight = rt.preflight_arguments(
-            prepared,
-            program,
-            compiled=match_result.compiled,
-            param_values=host_values({program.param_key("n"): 7}),
-        )
-        assert preflight.result.ok
-        executable = preflight.executable
-        assert executable is not None
-        result = rt.run_prepared(
-            prepared,
-            compiled=match_result.compiled,
-            executable=executable,
-            program_symbol=executable.program_symbols[program.node_id],
-            arguments=preflight.arguments,
-        )
-        assert result.ok
-        assert capsys.readouterr().out == "7\n"
 
 
 class TestScopedAgentValues:

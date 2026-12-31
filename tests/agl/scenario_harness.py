@@ -61,8 +61,10 @@ from tests._agl_helpers import (
     agl_roots,
     function_param_values,
     module_param_values,
+    preflight_arguments,
     prepare_inline_code,
     program_config_engine_seeds,
+    run_preflighted,
     session_sandbox_context,
     write_sandbox_home,
     write_transparent_sandbox_shims,
@@ -1186,7 +1188,7 @@ def _run_prepared_entry(
 ) -> Any:
     """Run the sole selected file-style entry through the public pipeline seams.
 
-    Always routes through :meth:`PipelineDriver.preflight_arguments` (binding
+    Always routes through :func:`preflight_arguments` (binding
     *positional*/*param_values* as the entry program's own value arguments),
     so a parameterless entry's own ``@config`` — module parameter or engine
     setting — is evaluated and seeded exactly like one that declares
@@ -1217,7 +1219,8 @@ def _run_prepared_entry(
         **{entry_program.param_key(item.name): item for item in entry_program.parameters},
     }
     positional = positional or []
-    argument_preflight = runtime.preflight_arguments(
+    argument_preflight = preflight_arguments(
+        runtime,
         prepared,
         entry_program,
         positional=tuple(
@@ -1230,7 +1233,6 @@ def _run_prepared_entry(
                 ),
             )
         ),
-        compiled=discovery.compiled,
         param_values={
             key: argument_value(projected_raw(params[key], value) if key in params else value)
             for key, value in {
@@ -1245,15 +1247,10 @@ def _run_prepared_entry(
     )
     if not argument_preflight.result.ok:
         return argument_preflight.result
-    assert argument_preflight.executable is not None
-    return runtime.run_prepared(
-        prepared,
-        compiled=discovery.compiled,
-        executable=argument_preflight.executable,
-        program_symbol=argument_preflight.executable.program_symbols[entry_program.node_id],
-        arguments=argument_preflight.arguments,
-        param_seeds=argument_preflight.param_seeds,
-        function_param_seeds=argument_preflight.function_param_seeds,
+    return run_preflighted(
+        runtime,
+        entry_program,
+        argument_preflight,
         builtin_var_seeds={
             **program_config_engine_seeds(argument_preflight),
             **(engine_seeds or {}),

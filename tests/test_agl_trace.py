@@ -38,7 +38,9 @@ from tests._agl_helpers import (
     agl_roots,
     declared_value,
     host_values,
+    preflight_arguments,
     run_inline_code,
+    run_preflighted,
     write_file_program,
 )
 from tests._engine_flags import engine_flag_tokens
@@ -930,11 +932,11 @@ class TestRunBoundaryRecords:
         assert discovery.compiled is not None
         (program,) = discovery.programs
         parameters = discovery.params_for(program)
-        preflight = runtime.preflight_arguments(
+        preflight = preflight_arguments(
+            runtime,
             prepared,
             program,
             positional=tuple(map(declared_value, (7,))),
-            compiled=discovery.compiled,
             param_values=host_values(
                 {
                     program.param_key("label"): "release",
@@ -945,17 +947,13 @@ class TestRunBoundaryRecords:
             ),
         )
         assert preflight.result.ok
-        assert preflight.executable is not None
 
         trace_path = tmp_path / "trace.jsonl"
-        result = runtime.run_prepared(
-            prepared,
-            compiled=discovery.compiled,
-            executable=preflight.executable,
+        result = run_preflighted(
+            runtime,
+            program,
+            preflight,
             trace_file=trace_path,
-            program_symbol=preflight.executable.program_symbols[program.node_id],
-            arguments=preflight.arguments,
-            param_seeds=preflight.param_seeds,
             builtin_host_settings={
                 "strict-json": BoolValue(True),
                 "parse-error-retries": IntValue(2),

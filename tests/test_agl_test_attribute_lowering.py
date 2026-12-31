@@ -22,7 +22,10 @@ from agnette.agl.semantics.values import (
     TextValue,
     Value,
 )
-from tests._agl_helpers import agl_roots
+from tests._agl_helpers import (
+    agl_roots,
+    preflight_arguments,
+)
 
 _ENTRY = "import lib\nprogram def main() -> unit = ()\n"
 
@@ -35,10 +38,9 @@ def _lower(tmp_path: Path, library: str, *, entry: str = _ENTRY) -> ExecutablePr
     discovery = runtime.discover_programs(prepared)
     assert discovery.diagnostics == ()
     (program,) = discovery.programs
-    preflight = runtime.preflight_arguments(prepared, program, compiled=discovery.compiled)
+    preflight = preflight_arguments(runtime, prepared, program)
     assert preflight.result.ok
-    assert preflight.executable is not None
-    return preflight.executable
+    return preflight.linked.executable
 
 
 def _tests(executable: ExecutableProgram) -> dict[str | None, IrExpr | None]:

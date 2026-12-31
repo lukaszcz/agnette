@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from agnette.agent.spec_defaults import AgentSpecResolver
     from agnette.agl.host_interpreter import HostInterpreter
     from agnette.agl.ir.builtin_vars import BuiltinVarKey
-    from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder
+    from agnette.agl.ir.contracts import ExceptionFieldEncode
     from agnette.agl.ir.ids import Location, NominalId, SourceId, SymbolId
     from agnette.agl.ir.nodes import IrExpr
     from agnette.agl.ir.program import (
@@ -69,8 +69,8 @@ class ArgumentPreflight:
 
     ``result``
         A successful result carrying the warnings of the compilation.
-    ``executable``
-        The lowered program *arguments* were checked against.
+    ``linked``
+        The program *arguments* were checked against, for :meth:`ProgramHost.run_linked`.
     ``arguments``
         The bound, decoded arguments, ready for
         :attr:`RunOptions.arguments` — one entry per declared parameter, in declaration
@@ -90,18 +90,14 @@ class ArgumentPreflight:
         decoded winning value and winning :class:`ParamTier`. A setting no source
         sets is absent. The host derives the settings that depend on several keys
         (``trace``) from it.
-    ``engine_decoders``
-        The engine-setting decoders the settings were decoded through, for the host's own
-        values of those types.
     """
 
     result: "RunResult"
-    executable: "ExecutableProgram"
+    linked: LinkedProgram
     arguments: "tuple[Value | UseDefault, ...]"
     param_seeds: "Mapping[StaticBindingKey, Value]"
     function_param_seeds: "Mapping[FunctionParamKey, Value]"
     engine: EngineSettings
-    engine_decoders: "Mapping[str, ParamDecoder]"
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,12 +465,11 @@ class ProgramHost:
             )
         return ArgumentPreflight(
             result=result,
-            executable=executable,
+            linked=linked,
             arguments=resolution.arguments,
             param_seeds=resolution.param_seeds,
             function_param_seeds=resolution.function_param_seeds,
             engine=resolution.engine,
-            engine_decoders=linked.engine_decoders,
         )
 
     def run_linked(

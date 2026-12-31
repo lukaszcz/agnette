@@ -676,7 +676,7 @@ def run(
         resolve_agent_sandbox=host_agent_sandbox_resolver(
             config_view,
             argument_preflight.engine,
-            argument_preflight.engine_decoders,
+            linked.engine_decoders,
             from_manifest=param_tiers.from_manifest,
         ),
     )

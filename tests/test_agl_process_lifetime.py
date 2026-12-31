@@ -31,6 +31,7 @@ from tests._agl_helpers import (
     agl_roots,
     declared_value,
     host_values,
+    preflight_arguments,
     repl_session_with_root,
     run_inline_code,
 )
@@ -317,11 +318,8 @@ instance Parse[Tag]
     program = discovery.programs[0]
     param = next(p for p in discovery.params_for(program) if p.name == "wanted")
     _begin_case("program")
-    result = runtime.preflight_arguments(
-        prepared,
-        program,
-        compiled=discovery.compiled,
-        param_values=host_values({param.key: "invalid"}),
+    result = preflight_arguments(
+        runtime, prepared, program, param_values=host_values({param.key: "invalid"})
     )
     program_failed = isinstance(result, ArgumentPreflightFailure) and bool(
         result.result.diagnostics

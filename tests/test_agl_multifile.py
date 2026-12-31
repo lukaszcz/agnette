@@ -21,7 +21,14 @@ from agnette.agent.spec import AgentCommand
 from agnette.agl.modules.ids import ModuleId
 from agnette.agl.runtime.request import AgentRequest
 from agnette.agl.scope.program import resolve_program
-from tests._agl_helpers import agl_roots, host_values, prepare_inline_code, run_inline_code
+from tests._agl_helpers import (
+    agl_roots,
+    host_values,
+    preflight_arguments,
+    prepare_inline_code,
+    run_inline_code,
+    run_preflighted,
+)
 from tests.agl.ir_harness import make_graph_from_files as _make_graph_from_files
 
 MULTI_FILE_DIR = Path(__file__).parent / "agl" / "multi_file"
@@ -78,24 +85,17 @@ def _run_program(
     entry_program = next(program for program in discovery.programs if program.module.is_entry)
     if not entry_program.parameters:
         return rt.run_prepared(prepared, compiled=discovery.compiled, select_default_program=True)
-    preflight = rt.preflight_arguments(
+    preflight = preflight_arguments(
+        rt,
         prepared,
         entry_program,
-        compiled=discovery.compiled,
         param_values=host_values(
             {entry_program.param_key(name): value for name, value in (param_values or {}).items()}
         ),
     )
     if not preflight.result.ok:
         return preflight.result
-    assert preflight.executable is not None
-    return rt.run_prepared(
-        prepared,
-        compiled=discovery.compiled,
-        executable=preflight.executable,
-        program_symbol=preflight.executable.program_symbols[entry_program.node_id],
-        arguments=preflight.arguments,
-    )
+    return run_preflighted(rt, entry_program, preflight)
 
 
 def test_constructor_field_default_omitted_across_module_boundary(
@@ -138,20 +138,10 @@ def test_selected_program_does_not_wire_unreachable_extern(
         for program in discovery.programs
         if program.module.path_str() == "a" and program.name == "run"
     )
-    preflight = runtime.preflight_arguments(
-        prepared,
-        selected,
-        compiled=discovery.compiled,
-    )
+    preflight = preflight_arguments(runtime, prepared, selected)
     assert preflight.result.ok
-    assert preflight.executable is not None
 
-    result = runtime.run_prepared(
-        prepared,
-        compiled=discovery.compiled,
-        executable=preflight.executable,
-        program_symbol=preflight.executable.program_symbols[selected.node_id],
-    )
+    result = run_preflighted(runtime, selected, preflight)
 
     assert result.ok, result.diagnostics
     assert capsys.readouterr().out == "selected\n"

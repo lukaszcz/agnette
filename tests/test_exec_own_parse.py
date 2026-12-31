@@ -14,7 +14,13 @@ import agnette.agl.host_interpreter as host_interpreter
 import agnette.agm.commands.exec as exec_command
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.program_host import ArgumentPreflightFailure
-from tests._agl_helpers import agl_roots, host_values, prepare_inline_code, write_file_program
+from tests._agl_helpers import (
+    agl_roots,
+    host_values,
+    preflight_arguments,
+    prepare_inline_code,
+    write_file_program,
+)
 from tests._exec_helpers import ORIGIN_TAG, exec_args_no_trace, write_home_config
 from tests.agl.isolated_runner import run_callable
 from tests.conftest import FakeAgentTransport
@@ -382,10 +388,10 @@ program def main(tag: Tag, other: int = 0, @arg-named need: text) = ()
         discovery = driver.discover_programs(prepared)
         [program] = discovery.programs
 
-        outcome = driver.preflight_arguments(
+        outcome = preflight_arguments(
+            driver,
             prepared,
             program,
-            compiled=discovery.compiled,
             param_values=host_values(
                 {program.param_key("first"): 1, program.param_key("tag"): "x"}
             ),

@@ -24,7 +24,6 @@ from agnette.agl.compiled_entry import (
     CompiledEntry,
     LinkedProgram,
     ProgramInventory,
-    select_program_inventory,
 )
 from agnette.agl.diagnostics import (
     AglError,
@@ -39,8 +38,6 @@ from agnette.agl.eval.ir_interpreter import (
 from agnette.agl.ir.nodes import IrShowEvidence, UseDefault
 from agnette.agl.ir.static_keys import FunctionParamKey
 from agnette.agl.program_host import (
-    ArgumentPreflight,
-    ArgumentPreflightFailure,
     HostUnavailableError,
     ProgramHost,
     RunOptions,
@@ -51,7 +48,6 @@ from agnette.agl.program_host import (
 )
 from agnette.agl.recursion import frontend_recursion_boundary
 from agnette.agl.runtime.agents import AgentFn
-from agnette.agl.runtime.engine_config import EngineSettings
 from agnette.agl.runtime.host_session import HostSession
 from agnette.agl.runtime.types import (
     HostParamInfo,
@@ -78,7 +74,7 @@ if TYPE_CHECKING:
         ExecutableProgram,
         IrTest,
     )
-    from agnette.agl.ir.static_keys import HostParamKey, StaticBindingKey
+    from agnette.agl.ir.static_keys import StaticBindingKey
     from agnette.agl.matchcompile import MatchCompiledProgram
     from agnette.agl.matchcompile.stage import MatchCompilationResult
     from agnette.agl.modules.ids import ModuleId
@@ -98,7 +94,6 @@ if TYPE_CHECKING:
     from agnette.agl.syntax.spans import SourceSpan
     from agnette.agl.typecheck.env import CheckedModule
     from agnette.agl.typecheck.program import CheckedProgram
-    from agnette.core.origin import HostValue
     from agnette.packages.model import PackageInfo
     from agnette.sandbox.prepare import SandboxContext
 
@@ -114,19 +109,6 @@ class ArtifactProvenanceError(Exception):
     host-wiring bug with no user-facing remedy, not a diagnostic about the
     program. Only optional self-validation re-verifies artifact provenance.
     """
-
-
-@dataclass(frozen=True, slots=True)
-class _ExecutableProvenance:
-    """Pipeline-owned cache metadata kept out of the typeless execution IR.
-
-    ``executable`` is never read: it keeps the executable alive so its
-    ``id()``, which keys this cache, cannot be recycled by a later object.
-    """
-
-    executable: "ExecutableProgram"
-    prepared: "PreparedProgram"
-    selected_program: ProgramDeclInfo | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,27 +251,6 @@ class PipelineDriver(ProgramHost):
         )
         self._real_agents = real_agents
         self._warning_policy = warning_policy if warning_policy is not None else WarningPolicy()
-        # Only preflight exposes lowered executables for later resumption. Keep
-        # their source provenance here rather than in typeless IR.
-        self._executable_provenance: dict[int, _ExecutableProvenance] = {}
-
-    def _cached_executable_program(
-        self,
-        executable: "ExecutableProgram",
-        resolved: "ResolvedProgram",
-    ) -> ProgramDeclInfo | None:
-        """Return the program a preflight *executable* was lowered for.
-
-        ``None`` for an executable lowered for no program, as a test suite's is.
-        """
-        if self_validation_enabled() and (
-            id(executable) not in self._executable_provenance
-            or self._executable_provenance[id(executable)].prepared.resolved is not resolved
-        ):
-            raise ArtifactProvenanceError(
-                "Cached executable was not issued by this pipeline for the prepared source."
-            )
-        return self._executable_provenance[id(executable)].selected_program
 
     @staticmethod
     def parse_entry(
@@ -577,8 +538,7 @@ class PipelineDriver(ProgramHost):
         The successful artifact is returned for later lowering by
         :meth:`run_prepared`. Reports each
         program's own value-parameter signature (``ProgramDeclInfo.parameters``),
-        ready for :meth:`preflight_arguments`/:meth:`run_prepared` with
-        ``arguments``.
+        ready for :meth:`~agnette.agl.program_host.ProgramHost.preflight_linked`.
         """
         static = self._discover_static(prepared)
         checked = static.checked
@@ -598,8 +558,8 @@ class PipelineDriver(ProgramHost):
         linked: LinkedProgram | None = None
         failure: tuple[Diagnostic, ...] = ()
         if static.compiled is not None:
-            result, executable, checked = self._lower_and_record(
-                prepared, None, compiled=static.compiled
+            result, executable, checked = self._run_program(
+                prepared, RunOptions(check_only=True), compiled=static.compiled
             )
             if executable is None or checked is None:
                 failure = tuple(result.diagnostics)
@@ -632,8 +592,8 @@ class PipelineDriver(ProgramHost):
         static = self._discover_static(prepared)
         if static.compiled is None:
             return DiscoveredSuite(prepared, (), static.diagnostics, static.warnings)
-        result, executable, _checked = self._lower_and_record(
-            prepared, None, compiled=static.compiled
+        result, executable, _checked = self._run_program(
+            prepared, RunOptions(check_only=True), compiled=static.compiled
         )
         if executable is None:
             return DiscoveredSuite(prepared, (), tuple(result.diagnostics), tuple(result.warnings))
@@ -716,9 +676,6 @@ class PipelineDriver(ProgramHost):
 
         linked = cast(LinkedProgram, suite.linked)
         executable = linked.executable
-        self._cached_executable_program(
-            executable, cast("ResolvedProgram", suite.prepared.resolved)
-        )
         host_env = self.host_environment()
         # Writes nothing, but locates call sites.
         trace = TraceStore(path=None, sources=executable.sources)
@@ -785,7 +742,6 @@ class PipelineDriver(ProgramHost):
         program_function: str | None = None,
         program_span: "SourceSpan | None" = None,
         compiled: "MatchCompiledProgram | None" = None,
-        executable: "ExecutableProgram | None" = None,
         host_settings_policy: "HostSettingsPolicy | None" = None,
         builtin_host_settings: "Mapping[str, Value] | None" = None,
         builtin_var_seeds: "Mapping[BuiltinVarKey, Value] | None" = None,
@@ -824,7 +780,7 @@ class PipelineDriver(ProgramHost):
 
         ``arguments``
             *program_symbol*'s own bound value-parameter argument list, in
-            declaration order (:meth:`preflight_arguments`) — this method
+            declaration order (:attr:`ArgumentPreflight.arguments`) — this method
             does not validate a supplied *arguments* against the program's
             signature; preflight it first. ``None`` (the default) derives one
             from *program_symbol*'s own signature instead: every parameter
@@ -832,14 +788,6 @@ class PipelineDriver(ProgramHost):
             a clean pre-execution diagnostic. ``()`` explicitly means zero
             arguments, correct only for a parameterless program — passing it
             for a program with parameters is a caller contract violation.
-
-        ``executable``
-            When this driver has already lowered this exact program (via
-            :meth:`preflight_arguments`), pass the executable here to run it as-is:
-            lowering is skipped, so a program is lowered only once however many
-            times a host resumes it. An executable from another source or driver
-            is rejected. ``None`` lowers here, before the check-only stop or
-            evaluation.
         """
         result, _executable, _checked = self._run_program(
             prepared,
@@ -861,7 +809,6 @@ class PipelineDriver(ProgramHost):
                 arguments=arguments,
             ),
             compiled=compiled,
-            executable=executable,
         )
         return result
 
@@ -884,88 +831,17 @@ class PipelineDriver(ProgramHost):
         """Type-check *resolved*, or return ``None`` when type checking failed."""
         return _run_typecheck_program(resolved)[0]
 
-    def _lower_and_record(
-        self,
-        prepared: PreparedProgram,
-        program: ProgramDeclInfo | None,
-        *,
-        compiled: "MatchCompiledProgram | None" = None,
-    ) -> "tuple[RunResult, ExecutableProgram | None, CheckedProgram | None]":
-        """Lower *prepared* under ``check_only`` and record the executable's provenance.
-
-        The tail of :meth:`preflight_arguments` and :meth:`discover_tests`: lowers
-        the program, selecting *program*'s module if one is given, without executing
-        it, then registers the lowered executable's cache provenance so a later
-        ``run_prepared(executable=...)`` or ``run_test`` call can validate and reuse
-        it instead of lowering a second time.
-        """
-        result, executable, checked = self._run_program(
-            prepared,
-            RunOptions(check_only=True),
-            compiled=compiled,
-            selected_program=program,
-        )
-        if executable is not None:
-            self._executable_provenance[id(executable)] = _ExecutableProvenance(
-                executable=executable,
-                prepared=prepared,
-                selected_program=program,
-            )
-        return result, executable, checked
-
-    def preflight_arguments(
-        self,
-        prepared: PreparedProgram,
-        program: ProgramDeclInfo,
-        *,
-        positional: "tuple[HostValue, ...]" = (),
-        compiled: "MatchCompiledProgram | None" = None,
-        param_values: "Mapping[HostParamKey, HostValue] | None" = None,
-        param_values_lower: "Mapping[HostParamKey, HostValue] | None" = None,
-        param_values_inherited: "Mapping[HostParamKey, HostValue] | None" = None,
-        supplied: "frozenset[HostParamKey]" = frozenset(),
-        engine_seeds: "Callable[[EngineSettings], Mapping[str, Value]] | None" = None,
-        process_environment: "Mapping[str, str] | None" = None,
-    ) -> "ArgumentPreflight | ArgumentPreflightFailure":
-        """Validate program arguments and host parameter values before execution.
-
-        Runs the static pipeline exactly as :meth:`run_prepared` does under
-        ``check_only``, then binds and decodes the values against the lowered program
-        (:meth:`~agnette.agl.program_host.ProgramHost.preflight_linked`, which documents
-        them). Hand the lowered executable and the bound arguments back to
-        :meth:`run_prepared` (``executable=``, ``arguments=``) to execute it
-        without lowering it a second time.
-        """
-        result, executable, checked = self._lower_and_record(prepared, program, compiled=compiled)
-        if executable is None or checked is None:
-            return ArgumentPreflightFailure(result=result)
-        return self.preflight_linked(
-            link_program(prepared, checked, executable),
-            program,
-            positional=positional,
-            param_values=param_values,
-            param_values_lower=param_values_lower,
-            param_values_inherited=param_values_inherited,
-            supplied=supplied,
-            engine_seeds=engine_seeds,
-            process_environment=process_environment,
-            warnings=result.warnings,
-        )
-
     def _run_program(
         self,
         prepared: PreparedProgram,
         options: RunOptions,
         *,
         compiled: "MatchCompiledProgram | None" = None,
-        executable: "ExecutableProgram | None" = None,
-        selected_program: ProgramDeclInfo | None = None,
     ) -> "tuple[RunResult, ExecutableProgram | None, CheckedProgram | None]":
-        """Back program execution and parameter preflight with one pipeline body.
+        """Back program execution and compilation with one pipeline body.
 
-        Returns the run result together with the lowered program it ran (the one
-        supplied as *executable*, or the one lowered here) and its checked program, or
-        ``None`` for both when a pass before lowering failed.
+        Returns the run result together with the lowered program and its checked
+        program, or ``None`` for both when a pass before the end of lowering failed.
         """
         if prepared.resolved is None:
             outcome = self._govern_warnings(prepared, None)
@@ -982,8 +858,6 @@ class PipelineDriver(ProgramHost):
         resolved = prepared.resolved
 
         host_env = self.host_environment()
-        if executable is not None:
-            selected_program = self._cached_executable_program(executable, resolved)
         if compiled is not None:
             if self_validation_enabled():
                 _check_program_artifact_provenance(resolved, compiled.checked)
@@ -1024,26 +898,17 @@ class PipelineDriver(ProgramHost):
                     None,
                 )
 
-        # An already lowered program is not lowered again: the program is lowered
-        # exactly once per host invocation, however many times the host resumes
-        # the pipeline.
+        executable, lowering_diagnostics = _run_lower_program(compiled, resolved)
         if executable is None:
-            executable, lowering_diagnostics = _run_lower_program(compiled, resolved)
-            if executable is None:
-                return (
-                    RunResult(
-                        ok=False,
-                        diagnostics=list(lowering_diagnostics),
-                        error=None,
-                        warnings=list(warnings),
-                    ),
-                    None,
-                    None,
-                )
-
-        if selected_program is not None:
-            executable = select_program_inventory(
-                executable, resolved.graph.adjacency, selected_program
+            return (
+                RunResult(
+                    ok=False,
+                    diagnostics=list(lowering_diagnostics),
+                    error=None,
+                    warnings=list(warnings),
+                ),
+                None,
+                None,
             )
 
         if not options.check_only:

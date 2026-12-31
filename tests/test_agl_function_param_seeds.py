@@ -15,7 +15,13 @@ from agnette.agl.pipeline import PipelineDriver, PreparedProgram, ProgramDiscove
 from agnette.agl.program_host import ArgumentPreflight, ArgumentPreflightFailure
 from agnette.agl.runtime.types import HostParamInfo, HostParamKind
 from agnette.agl.semantics.values import IntValue, TextValue
-from tests._agl_helpers import agl_roots, declared_value, host_values
+from tests._agl_helpers import (
+    agl_roots,
+    declared_value,
+    host_values,
+    preflight_arguments,
+    run_preflighted,
+)
 
 _LIBRARY = """\
 def tries(@param count: int = 3, label: text = "l") -> text = "%{label}:%{count}"
@@ -89,10 +95,10 @@ def _preflight(
     supplied: frozenset[HostParamKey] = frozenset(),
     index: int = 0,
 ) -> ArgumentPreflight | ArgumentPreflightFailure:
-    return runtime.preflight_arguments(
+    return preflight_arguments(
+        runtime,
         prepared,
         discovery.programs[index],
-        compiled=discovery.compiled,
         param_values=host_values(values),
         param_values_lower=host_values(lower or {}),
         supplied=supplied,
@@ -109,16 +115,7 @@ def _run(
     trace_file: Path | None = None,
 ) -> None:
     program = discovery.programs[index]
-    result = runtime.run_prepared(
-        prepared,
-        compiled=discovery.compiled,
-        executable=preflight.executable,
-        program_symbol=preflight.executable.program_symbols[program.node_id],
-        arguments=preflight.arguments,
-        param_seeds=preflight.param_seeds,
-        function_param_seeds=preflight.function_param_seeds,
-        trace_file=trace_file,
-    )
+    result = run_preflighted(runtime, program, preflight, trace_file=trace_file)
     assert result.ok, result.diagnostics
 
 
@@ -198,7 +195,7 @@ class TestLoweredTables:
     def test_executable_carries_tables_for_reachable_functions(self, tmp_path: Path) -> None:
         runtime, prepared, discovery = _setup(_ENTRY, tmp_path)
         preflight = _ok(_preflight(runtime, prepared, discovery, {}))
-        executable = preflight.executable
+        executable = preflight.linked.executable
         local = _key(discovery, (), "local", "size")
         tries = _library_key("tries", "count")
         assert set(executable.function_param_bindings) == {local, tries}
@@ -213,7 +210,7 @@ class TestLoweredTables:
             "import library\nprogram def main() -> unit = ()\n", tmp_path
         )
         preflight = _ok(_preflight(runtime, prepared, discovery, {}))
-        assert preflight.executable.function_param_bindings == {}
+        assert preflight.linked.executable.function_param_bindings == {}
         failure = _preflight(runtime, prepared, discovery, {_library_key("tries", "count"): 1})
         assert isinstance(failure, ArgumentPreflightFailure)
 
@@ -238,7 +235,10 @@ class TestLoweredTables:
             preflight = _ok(
                 _preflight(runtime, prepared, discovery, {_library_key("tries", "count"): 6})
             )
-            assert _library_key("tries", "count") in preflight.executable.function_param_bindings
+            assert (
+                _library_key("tries", "count")
+                in preflight.linked.executable.function_param_bindings
+            )
             _run(runtime, prepared, discovery, preflight)
             outputs.append(capsys.readouterr().out)
         assert outputs == ["l:6\n2\n"] * 2
@@ -302,10 +302,10 @@ class TestSeeding:
     ) -> None:
         runtime, prepared, discovery = _setup(_RECURSIVE, tmp_path, library=None)
         preflight = _ok(
-            runtime.preflight_arguments(
+            preflight_arguments(
+                runtime,
                 prepared,
                 discovery.programs[0],
-                compiled=discovery.compiled,
                 positional=tuple(map(declared_value, (5,))),
             )
         )
@@ -326,10 +326,10 @@ class TestSeeding:
     ) -> None:
         runtime, prepared, discovery = _setup(_RECURSIVE, tmp_path, library=None)
         n = discovery.programs[0].param_key("n")
-        failure = runtime.preflight_arguments(
+        failure = preflight_arguments(
+            runtime,
             prepared,
             discovery.programs[0],
-            compiled=discovery.compiled,
             positional=tuple(map(declared_value, (5,))),
             param_values=host_values({n: 7}),
             supplied=frozenset({n}),

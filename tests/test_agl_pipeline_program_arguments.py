@@ -1,7 +1,7 @@
 """Tests for a ``program def``'s own value-parameter host surface.
 
 Covers ``PipelineDriver.discover_programs`` (typed parameter signatures, one
-per program), ``PipelineDriver.preflight_arguments`` (binding and decoding
+per program), ``ProgramHost.preflight_linked`` (binding and decoding
 host-supplied arguments against a program's signature without executing it),
 and ``PipelineDriver.run_prepared(arguments=...)`` (executing with the bound
 arguments) — the only host surface that can supply a value into a running
@@ -19,7 +19,12 @@ from agnette.agl.runtime.arguments import OptionSome
 from agnette.agl.semantics.types import BoolType, IntType, TextType
 from agnette.agl.semantics.values import RecordValue
 from agnette.agl.zones import ParamZone
-from tests._agl_helpers import declared_value, host_values
+from tests._agl_helpers import (
+    declared_value,
+    host_values,
+    preflight_arguments,
+    run_preflighted,
+)
 
 
 def _prepared(source: str) -> PreparedProgram:
@@ -114,11 +119,11 @@ class TestPreflightArgumentsAndRun:
         assert discovery.compiled is not None
         program = discovery.programs[0]
 
-        preflight = runtime.preflight_arguments(
+        preflight = preflight_arguments(
+            runtime,
             prepared,
             program,
             positional=tuple(map(declared_value, (3,))),
-            compiled=discovery.compiled,
             param_values=host_values(
                 {
                     program.param_key("label"): "hi",
@@ -127,15 +132,8 @@ class TestPreflightArgumentsAndRun:
             ),
         )
         assert preflight.result.ok
-        assert preflight.executable is not None
 
-        result = runtime.run_prepared(
-            prepared,
-            compiled=discovery.compiled,
-            executable=preflight.executable,
-            program_symbol=preflight.executable.program_symbols[program.node_id],
-            arguments=preflight.arguments,
-        )
+        result = run_preflighted(runtime, program, preflight)
         assert result.ok
         assert capsys.readouterr().out == "3\nhi\ntrue\n"
 
@@ -148,21 +146,10 @@ class TestPreflightArgumentsAndRun:
         discovery = runtime.discover_programs(prepared)
         program = discovery.programs[0]
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
-        assert preflight.executable is not None
 
-        result = runtime.run_prepared(
-            prepared,
-            compiled=discovery.compiled,
-            executable=preflight.executable,
-            program_symbol=preflight.executable.program_symbols[program.node_id],
-            arguments=preflight.arguments,
-        )
+        result = run_preflighted(runtime, program, preflight)
         assert result.ok
         assert capsys.readouterr().out == "false\n"
 
@@ -175,11 +162,7 @@ class TestPreflightArgumentsFailures:
         discovery = runtime.discover_programs(prepared)
         program = discovery.programs[0]
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert not preflight.result.ok
         assert preflight.result.error is None
         messages = " | ".join(d.message for d in preflight.result.diagnostics)
@@ -192,10 +175,10 @@ class TestPreflightArgumentsFailures:
         discovery = runtime.discover_programs(prepared)
         program = discovery.programs[0]
 
-        preflight = runtime.preflight_arguments(
+        preflight = preflight_arguments(
+            runtime,
             prepared,
             program,
-            compiled=discovery.compiled,
             param_values=host_values({program.param_key("value"): "not-an-int"}),
         )
         assert not preflight.result.ok
@@ -209,8 +192,11 @@ class TestPreflightArgumentsFailures:
         program = runtime.discover_programs(_prepared(good_source)).programs[0]
 
         bad_prepared = _prepared('program def main(value: int) -> unit = value + "x"\n')
-        preflight = runtime.preflight_arguments(
-            bad_prepared, program, param_values=host_values({program.param_key("value"): 1})
+        preflight = preflight_arguments(
+            runtime,
+            bad_prepared,
+            program,
+            param_values=host_values({program.param_key("value"): 1}),
         )
         assert isinstance(preflight, ArgumentPreflightFailure)
         assert not preflight.result.ok
@@ -218,7 +204,7 @@ class TestPreflightArgumentsFailures:
 
 class TestRunFacadeDerivesArgumentsFromTheProgramSignature:
     """``PipelineDriver.run``/``run_prepared`` never binds a program's own
-    value parameters (no ``preflight_arguments`` call): existing callers
+    value parameters (no preflight): existing callers
     that pass no ``arguments`` must keep working exactly as they did before
     a program could declare its own parameters — a defaulted parameter
     resolves to its default, and a required one is a clean diagnostic, never
@@ -266,21 +252,10 @@ class TestRaisingDefault:
         discovery = runtime.discover_programs(prepared)
         program = discovery.programs[0]
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
-        assert preflight.executable is not None
 
-        result = runtime.run_prepared(
-            prepared,
-            compiled=discovery.compiled,
-            executable=preflight.executable,
-            program_symbol=preflight.executable.program_symbols[program.node_id],
-            arguments=preflight.arguments,
-        )
+        result = run_preflighted(runtime, program, preflight)
         assert not result.ok
         assert result.error is not None
         assert result.error.type_name == "Boom"
@@ -319,8 +294,8 @@ def test_an_optional_parameter_takes_its_values_text_only_as_an_option_some(
     text = {"int": "1", "Point": "Point(x = 1)", "ticket": "#1", "Matcher": "a"}[content]
 
     plain, data, some = (
-        runtime.preflight_arguments(
-            prepared, program, param_values=host_values({program.param_key("value"): raw})
+        preflight_arguments(
+            runtime, prepared, program, param_values=host_values({program.param_key("value"): raw})
         )
         for raw in (text, {"$case": "Some", "value": text}, OptionSome(text))
     )

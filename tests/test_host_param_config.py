@@ -1251,7 +1251,7 @@ def test_a_cli_supplied_value_is_in_the_upper_tier_and_shadows_a_module_route_in
 def test_supplied_and_program_route_tiers_combine_over_module_route() -> None:
     """``upper`` (program route) and ``lower`` (module route) partition disjoint
     keys here; the full precedence chain, including where ``@config`` ranks
-    between them, is ``PipelineDriver.preflight_arguments``'s own merge."""
+    between them, is ``ProgramHost.preflight_linked``'s own merge."""
     module_only = _binding("A/logging", "verbose")
     program_routed = _binding("B/logging", "trace")
     program = _program(

@@ -16,7 +16,13 @@ from agnette.agl.runtime.types import HostParamInfo, HostParamKind, ProgramDeclI
 from agnette.agl.semantics.types import is_path_type
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
 from agnette.core.origin import HostValue
-from tests._agl_helpers import agl_roots, host_values, inherited_value
+from tests._agl_helpers import (
+    agl_roots,
+    host_values,
+    inherited_value,
+    preflight_arguments,
+    run_preflighted,
+)
 
 
 def _module_params(discovery: ProgramDiscovery, program: ProgramDeclInfo) -> list[HostParamInfo]:
@@ -57,10 +63,10 @@ def _preflight(
     param_values_inherited: dict[HostParamKey, HostValue] | None = None,
 ) -> ArgumentPreflight:
     """Preflight the first discovered program with no value arguments."""
-    return runtime.preflight_arguments(
+    return preflight_arguments(
+        runtime,
         prepared,
         discovery.programs[0],
-        compiled=discovery.compiled,
         param_values=host_values(param_values or {}),
         param_values_lower=host_values(param_values_lower or {}),
         param_values_inherited=param_values_inherited,
@@ -229,7 +235,7 @@ def test_a_param_of_an_imported_but_unreferenced_module_is_not_reachable(tmp_pat
     assert _reachable_names(discovery) == ["used"]
     assert [param.name for param in discovery.declared_params_for(program)] == ["used", "unused"]
     preflight = _preflight(runtime, prepared, discovery)
-    assert set(preflight.executable.param_bindings) == {
+    assert set(preflight.linked.executable.param_bindings) == {
         param.key for param in _module_params(discovery, program)
     }
 
@@ -465,16 +471,8 @@ program def main() -> unit =
         )
 
         assert preflight.result.ok
-        assert preflight.executable is not None
         assert set(preflight.param_seeds) == {param.key for param in params.values()}
-        result = runtime.run_prepared(
-            prepared,
-            compiled=discovery.compiled,
-            executable=preflight.executable,
-            program_symbol=preflight.executable.program_symbols[discovery.programs[0].node_id],
-            arguments=preflight.arguments,
-            param_seeds=preflight.param_seeds,
-        )
+        result = run_preflighted(runtime, discovery.programs[0], preflight)
 
         assert result.ok
         assert capsys.readouterr().out == "10\n20\n31\n40\n"
@@ -520,13 +518,11 @@ program def main() -> unit = print value
             param_values={value.key: 9},
         )
         assert preflight.result.ok
-        assert preflight.executable is not None
 
         run_result = runtime.run_prepared(
             prepared,
             check_only=True,
             compiled=discovery.compiled,
-            executable=preflight.executable,
             param_seeds=preflight.param_seeds,
         )
         check_result = runtime.check_prepared(prepared)
@@ -539,7 +535,7 @@ program def main() -> unit = print value
 
 
 class TestParamValueTierMerge:
-    """``preflight_arguments`` merges two raw tiers (``param_values`` = supplied/
+    """``preflight_linked`` merges two raw tiers (``param_values`` = supplied/
     program-route, ``param_values_lower`` = module-route) beneath the selected
     program's own ``@config`` param values: upper > @config > lower."""
 
@@ -735,10 +731,10 @@ class TestInheritedTier:
         discovery = runtime.discover_programs(prepared)
         (count,) = _module_params(discovery, discovery.programs[0])
 
-        failure = runtime.preflight_arguments(
+        failure = preflight_arguments(
+            runtime,
             prepared,
             discovery.programs[0],
-            compiled=discovery.compiled,
             param_values_inherited={count.key: inherited_value("not-an-int")},
         )
 
@@ -761,10 +757,10 @@ class TestInheritedTier:
         program = discovery.programs[0]
         key = program.param_key("count")
 
-        preflight = runtime.preflight_arguments(
+        preflight = preflight_arguments(
+            runtime,
             prepared,
             program,
-            compiled=discovery.compiled,
             param_values_lower=host_values({key: 5}),
             param_values_inherited={key: inherited_value(9)},
         )
@@ -780,10 +776,10 @@ class TestInheritedTier:
         discovery = runtime.discover_programs(prepared)
         program = discovery.programs[0]
 
-        failure = runtime.preflight_arguments(
+        failure = preflight_arguments(
+            runtime,
             prepared,
             program,
-            compiled=discovery.compiled,
             param_values_inherited={program.param_key("count"): inherited_value("nope")},
         )
 
@@ -812,10 +808,10 @@ class TestProgramArgumentTierMerge:
         discovery = runtime.discover_programs(prepared)
         program = discovery.programs[0]
         key = program.param_key("count")
-        preflight = runtime.preflight_arguments(
+        preflight = preflight_arguments(
+            runtime,
             prepared,
             program,
-            compiled=discovery.compiled,
             param_values=host_values({} if upper is None else {key: upper}),
             param_values_lower=host_values({} if lower is None else {key: lower}),
         )
@@ -850,10 +846,10 @@ class TestProgramArgumentTierMerge:
         program = discovery.programs[0]
         key = program.param_key("count")
 
-        preflight = runtime.preflight_arguments(
+        preflight = preflight_arguments(
+            runtime,
             prepared,
             program,
-            compiled=discovery.compiled,
             param_values=host_values({key: "not an int"}),
             supplied=frozenset({key}) if supplied else frozenset(),
         )
@@ -875,10 +871,10 @@ class TestProgramArgumentTierMerge:
         discovery = runtime.discover_programs(prepared)
         program = discovery.programs[0]
 
-        preflight = runtime.preflight_arguments(
+        preflight = preflight_arguments(
+            runtime,
             prepared,
             program,
-            compiled=discovery.compiled,
             param_values_lower=host_values({program.param_key("count"): "not an int"}),
         )
 

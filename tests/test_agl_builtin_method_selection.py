@@ -23,7 +23,10 @@ from agnette.agl.semantics.types import (
     UnitType,
 )
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from tests._agl_helpers import agl_std_package_roots
+from tests._agl_helpers import (
+    agl_std_package_roots,
+    preflight_arguments,
+)
 from tests.agl.ir_harness import run_inline_ir
 
 _FIXTURE_STDLIB = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
@@ -332,7 +335,7 @@ def test_method_modules_reached_through_source_imports_wire_their_externs(
     assert ModuleId.from_path("std/math") in prepared.resolved.graph.adjacency[STD_PRELUDE_ID]
     assert discovery.compiled is not None, discovery.diagnostics
     (program,) = discovery.programs
-    preflight = runtime.preflight_arguments(prepared, program, compiled=discovery.compiled)
+    preflight = preflight_arguments(runtime, prepared, program)
     assert preflight.result.ok, preflight.result.diagnostics
 
 

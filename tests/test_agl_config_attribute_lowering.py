@@ -27,7 +27,12 @@ from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, Json
 from agnette.agl.syntax.nodes import FuncDef, static_items
 from agnette.agl.typecheck.env import CheckedModule
 from agnette.agl.typecheck.program import check_program
-from tests._agl_helpers import agl_roots, host_values
+from tests._agl_helpers import (
+    agl_roots,
+    host_values,
+    preflight_arguments,
+    run_preflighted,
+)
 from tests.agl.ir_harness import make_file_graph_from_files
 from tests.agl.module_graph import resolve_and_check_entry
 
@@ -128,7 +133,7 @@ class TestFunctionParameterTargets:
         assert discovery.diagnostics == ()
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(prepared, program, compiled=discovery.compiled)
+        preflight = preflight_arguments(runtime, prepared, program)
 
         assert preflight.result.ok
         assert preflight.arguments == (IntValue(3), IntValue(5))
@@ -146,17 +151,11 @@ class TestFunctionParameterTargets:
         (program,) = discovery.programs
         key = program.param_key("count")
 
-        upper = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-            param_values=host_values({key: "9"}),
+        upper = preflight_arguments(
+            runtime, prepared, program, param_values=host_values({key: "9"})
         )
-        lower = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-            param_values_lower=host_values({key: "9"}),
+        lower = preflight_arguments(
+            runtime, prepared, program, param_values_lower=host_values({key: "9"})
         )
 
         assert upper.arguments == (IntValue(9),)
@@ -226,11 +225,7 @@ class TestPreflightProgramConfig:
         assert discovery.diagnostics == ()
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
         assert preflight.engine.values == {"trace": BoolValue(True)}
         assert preflight.engine.ranks == {"trace": ParamTier.CONFIG}
@@ -247,11 +242,7 @@ class TestPreflightProgramConfig:
         assert discovery.diagnostics == ()
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
         target = (program.module, (), "count")
         assert preflight.param_seeds == {target: IntValue(2)}
@@ -279,7 +270,7 @@ program def main(label: text) -> unit = ()
         assert discovery.diagnostics == ()
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(prepared, program, compiled=discovery.compiled)
+        preflight = preflight_arguments(runtime, prepared, program)
 
         assert preflight.result.ok
         assert preflight.arguments == (TextValue("value: <Pretty>"),)
@@ -296,11 +287,7 @@ program def main(label: text) -> unit = ()
         assert discovery.diagnostics == ()
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
         target = (program.module, (), "ratio")
         assert preflight.param_seeds == {target: DecimalValue(decimal.Decimal(2))}
@@ -316,11 +303,7 @@ program def main(label: text) -> unit = ()
         assert discovery.diagnostics == ()
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
         target = (program.module, (), "blob")
         assert preflight.param_seeds == {target: JsonValue(3)}
@@ -342,16 +325,11 @@ program def main(label: text) -> unit = ()
         assert discovery.diagnostics == ()
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
         target = (program.module, ("Logging",), "level")
         assert preflight.param_seeds == {target: IntValue(2)}
-        assert preflight.executable is not None
-        assert target in preflight.executable.param_bindings
+        assert target in preflight.linked.executable.param_bindings
 
     def test_a_target_the_program_does_not_reach_is_accepted_and_has_no_effect(
         self, tmp_path: Path
@@ -365,16 +343,11 @@ program def main(label: text) -> unit = ()
         assert discovery.diagnostics == ()
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
 
         assert preflight.result.ok
         assert preflight.param_seeds == {}
-        assert preflight.executable is not None
-        assert preflight.executable.param_bindings == {}
+        assert preflight.linked.executable.param_bindings == {}
 
     def test_a_cross_module_param_target_key_is_present_in_param_bindings(
         self, tmp_path: Path
@@ -391,17 +364,14 @@ program def main(label: text) -> unit = ()
         assert discovery.diagnostics == ()
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
-        assert preflight.executable is not None
-        helper_id = next(mid for mid in preflight.executable.modules if mid.segments == ("helper",))
+        helper_id = next(
+            mid for mid in preflight.linked.executable.modules if mid.segments == ("helper",)
+        )
         target = (helper_id, (), "value")
         assert preflight.param_seeds == {target: IntValue(2)}
-        assert target in preflight.executable.param_bindings
+        assert target in preflight.linked.executable.param_bindings
 
     def test_empty_when_the_program_carries_no_config(self, tmp_path: Path) -> None:
         source = "program def main() -> unit = ()\n"
@@ -410,11 +380,7 @@ program def main(label: text) -> unit = ()
         discovery = runtime.discover_programs(prepared)
         (program,) = discovery.programs
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            program,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, program)
         assert preflight.result.ok
         assert preflight.param_seeds == {}
 
@@ -433,19 +399,11 @@ program def main(label: text) -> unit = ()
         by_name = {program.name: program for program in discovery.programs}
         target = (by_name["build"].module, (), "count")
 
-        build_preflight = runtime.preflight_arguments(
-            prepared,
-            by_name["build"],
-            compiled=discovery.compiled,
-        )
+        build_preflight = preflight_arguments(runtime, prepared, by_name["build"])
         assert build_preflight.result.ok
         assert build_preflight.param_seeds == {target: IntValue(2)}
 
-        alt_preflight = runtime.preflight_arguments(
-            prepared,
-            by_name["alt"],
-            compiled=discovery.compiled,
-        )
+        alt_preflight = preflight_arguments(runtime, prepared, by_name["alt"])
         assert alt_preflight.result.ok
         assert alt_preflight.param_seeds == {target: IntValue(3)}
 
@@ -511,22 +469,11 @@ class TestProgramDefCalledAsAnOrdinaryFunction:
         assert discovery.diagnostics == ()
         main = next(program for program in discovery.programs if program.name == "main")
 
-        preflight = runtime.preflight_arguments(
-            prepared,
-            main,
-            compiled=discovery.compiled,
-        )
+        preflight = preflight_arguments(runtime, prepared, main)
         assert preflight.result.ok
         assert preflight.param_seeds == {}
-        assert preflight.executable is not None
 
-        result = runtime.run_prepared(
-            prepared,
-            compiled=discovery.compiled,
-            executable=preflight.executable,
-            program_symbol=preflight.executable.program_symbols[main.node_id],
-            arguments=preflight.arguments,
-        )
+        result = run_preflighted(runtime, main, preflight)
         assert result.ok, result.diagnostics
         assert capsys.readouterr().out == "1\n"
 
@@ -545,7 +492,7 @@ def test_a_config_value_that_fails_to_evaluate_is_a_diagnostic_at_the_expression
     discovery = runtime.discover_programs(prepared)
     [main] = discovery.programs
 
-    preflight = runtime.preflight_arguments(prepared, main, compiled=discovery.compiled)
+    preflight = preflight_arguments(runtime, prepared, main)
 
     assert not preflight.result.ok
     [diagnostic] = preflight.result.diagnostics

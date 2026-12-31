@@ -101,7 +101,12 @@ from agnette.agl.modules.ids import ENTRY_ID, STD_CONFIG_ID, ModuleId
 from agnette.agl.modules.loader import ModuleGraph
 from agnette.agl.modules.roots import RootSet, assemble_roots
 from agnette.agl.pipeline import PreparedProgram, ProgramDiscovery
-from agnette.agl.program_host import ArgumentPreflight, RunResult
+from agnette.agl.program_host import (
+    ArgumentPreflight,
+    ArgumentPreflightFailure,
+    RunOptions,
+    RunResult,
+)
 from agnette.agl.repl import ReplSession
 from agnette.agl.repl.entry import EntryResult
 from agnette.agl.runtime.engine_config import decode_engine_raw
@@ -391,6 +396,44 @@ def program_config_engine_seeds(
     }
 
 
+def preflight_arguments(
+    runtime: PipelineDriver, prepared: PreparedProgram, program: ProgramDeclInfo, **values: Any
+) -> Any:
+    """Compile *prepared* and bind the arguments of its *program*, as ``agm exec`` does.
+
+    *values* are the host values ``ProgramHost.preflight_linked`` takes.
+    """
+    entry = runtime.compile_entry(prepared)
+    if entry.linked is None:
+        diagnostics = [*entry.diagnostics, *entry.lowering_failure]
+        return ArgumentPreflightFailure(
+            RunResult(ok=False, diagnostics=diagnostics, error=None, warnings=list(entry.warnings))
+        )
+    return runtime.preflight_linked(
+        entry.linked.select(program), program, warnings=entry.warnings, **values
+    )
+
+
+def run_preflighted(
+    runtime: PipelineDriver, program: ProgramDeclInfo, preflight: ArgumentPreflight, **options: Any
+) -> RunResult:
+    """Run *program* with the arguments and parameter values *preflight* bound.
+
+    *options* are further ``RunOptions``.
+    """
+    return runtime.run_linked(
+        preflight.linked,
+        RunOptions(
+            program_symbol=preflight.linked.executable.program_symbols[program.node_id],
+            arguments=preflight.arguments,
+            param_seeds=preflight.param_seeds,
+            function_param_seeds=preflight.function_param_seeds,
+            **options,
+        ),
+        warnings=preflight.result.warnings,
+    )
+
+
 def run_inline_code(
     runtime: PipelineDriver,
     source: str,
@@ -402,7 +445,7 @@ def run_inline_code(
 ) -> RunResult:
     """Run test-only inline source through the same entry transform as ``agm exec -c``.
 
-    Routes through :meth:`PipelineDriver.preflight_arguments` for an entry's
+    Routes through :func:`preflight_arguments` for an entry's
     value arguments or its scenario module parameters, and otherwise through
     plain default-program selection.
     """
@@ -444,11 +487,11 @@ def run_inline_code(
             prepared, compiled=discovery.compiled, select_default_program=True, **run_kwargs
         )
 
-    argument_preflight = runtime.preflight_arguments(
+    argument_preflight = preflight_arguments(
+        runtime,
         prepared,
         entry_program,
         positional=tuple(map(declared_value, positional or ())),
-        compiled=discovery.compiled,
         param_values=host_values(
             {
                 **module_param_values(discovery, entry_program, module_params),
@@ -462,20 +505,15 @@ def run_inline_code(
     )
     if not argument_preflight.result.ok:
         return argument_preflight.result
-    assert argument_preflight.executable is not None
     engine_seeds = program_config_engine_seeds(argument_preflight)
     supplied_seeds = run_kwargs.pop("builtin_var_seeds", None)
     if supplied_seeds is not None:
         assert isinstance(supplied_seeds, Mapping)
         engine_seeds.update(supplied_seeds)
-    return runtime.run_prepared(
-        prepared,
-        compiled=discovery.compiled,
-        executable=argument_preflight.executable,
-        program_symbol=argument_preflight.executable.program_symbols[entry_program.node_id],
-        arguments=argument_preflight.arguments,
-        param_seeds=argument_preflight.param_seeds,
-        function_param_seeds=argument_preflight.function_param_seeds,
+    return run_preflighted(
+        runtime,
+        entry_program,
+        argument_preflight,
         builtin_var_seeds=engine_seeds or None,
         **run_kwargs,
     )

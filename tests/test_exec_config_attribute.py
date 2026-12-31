@@ -1,6 +1,6 @@
 """Host merge of the ``@config`` program attribute.
 
-``PipelineDriver.preflight_arguments`` evaluates a selected program's own
+``ProgramHost.preflight_linked`` evaluates a selected program's own
 ``@config`` entries and ranks them among the host parameter sources (see
 ``agnette.agl.pipeline``); ``agm exec`` (``agnette.agm.commands.exec_program.run``) is the
 host that seeds the result under these precedence chains:
