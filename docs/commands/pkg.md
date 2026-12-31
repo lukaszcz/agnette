@@ -561,16 +561,15 @@ Creates `DIR` when missing and writes `package.toml` (with no dependencies) plus
 agm pkg check [DIR]
 ```
 
-Validates a package without modifying anything. It reports the diagnostics `install` does and,
-unlike `install` and `create`, also validates the test modules. For a package that has them, it
-type-checks the package and checks match exhaustiveness, `src/` included.
+Validates and compiles a package without modifying anything. It reports the diagnostics
+`install` does and, unlike `install` and `create`, also covers the test modules.
 
 **What is validated.** `check` scans the module tree for `@command`-registered programs, merges
 them with `[commands]`, then validates:
 
 - the manifest and the `src/` module tree (`src/tests/` and `src/tests.agl` are errors);
 - the test modules in `tests/`: their imports and literal `resource` targets, and that they
-  register no `@command`; a package that has them is type-checked, tests included;
+  register no `@command`;
 - command program references;
 - literal `resource` targets;
 - import visibility;
@@ -578,6 +577,11 @@ them with `[commands]`, then validates:
   qualified spelling;
 - `@inherit` addresses (below);
 - dependency satisfiability.
+
+It then compiles every module, whether or not a program uses it: types, match exhaustiveness,
+and every other static error `agm exec` would report before running. Python companions are not
+imported. [Warnings](../agl/reference/warnings.md) are not reported and never fail the check,
+whatever level `[warnings]` gives them.
 
 **Dependencies.** The `std` floor is checked against the running AgM; other dependencies
 resolve from the store, then a `path`; a `url` counts as satisfiable and is not fetched. The
@@ -612,10 +616,10 @@ Validates the package's *distribution*, then writes a deterministic archive and 
 | `-o FILE`, `--output FILE` | Archive path. Default: `<name>-<version>.agmpkg` beside `DIR` |
 | `--dry-run` | Validate and report the archive path without writing it |
 
-- **Validation** is [`check`](#agm-pkg-check)'s without the test modules and the static check,
-  run on the distribution after merging the module tree's `@command` registrations into the
-  manifest. The archived manifest already carries that merged command table. `[python]`
-  requirements are not checked, and test dependencies are not needed.
+- **Validation** is [`check`](#agm-pkg-check)'s without the test modules, run on the
+  distribution after merging the module tree's `@command` registrations into the manifest. The
+  archived manifest already carries that merged command table. `[python]` requirements are not
+  checked, and test dependencies are not needed.
 - **Exclusions.** The distribution excludes the top-level `tests/` directory, hidden paths, VCS
   and cache directories, `.agmpkg` files, and anything matched by `.gitignore` files; a
   resource excluded this way fails creation. The archived manifest has no `[test]` tables.
@@ -644,9 +648,10 @@ An install proceeds in this order:
    declared `path` (installed alongside), then a `url` (fetched and hash-verified; never in
    `--dry-run`). With `--editable`, the closure includes the
    [`[test.dependencies]`](#test-dependencies) of `SRC` itself.
-2. **Validate**, as [`check`](#agm-pkg-check) does, but skipping the test modules and the static
-   check. From a directory source it first merges the module tree's `@command` registrations
-   into the manifest, so the stored package carries one complete command table.
+2. **Validate and compile**, as [`check`](#agm-pkg-check) does, but skipping the test modules. A
+   package that does not compile is not installed. From a directory source it first merges the
+   module tree's `@command` registrations into the manifest, so the stored package carries one
+   complete command table.
 3. **Store** the distribution in `<AgM-home>/packages/<name>/<version>/` (with `--project`, the
    [project store](#project-store)) with a SHA-256 `RECORD`. Versions are kept side by side, one
    per identity (build metadata included, as [above](#package)).

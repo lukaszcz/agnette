@@ -43,6 +43,7 @@ from agnette.packages.archive import (
     ArchiveError,
     ArchiveMetadata,
     extract_archive,
+    verify_archive,
     verify_archive_discipline,
 )
 from agnette.packages.distribution import (
@@ -962,7 +963,7 @@ def _install_archive(
     archive_path = archive.resolve()
     if dry_run.enabled():
         try:
-            metadata = verify_archive_discipline(archive_path)
+            metadata = verify_archive(archive_path)
             _validate_managed_stdlib_install(
                 metadata.manifest, store=state.store, source=None, editable=False
             )

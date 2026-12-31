@@ -20,7 +20,7 @@ from agnette.agl.ir.static_keys import (
     static_binding_key,
 )
 from agnette.agl.modules.ids import ModuleId
-from agnette.agl.modules.loader import ModuleGraph, build_repl_graph
+from agnette.agl.modules.loader import build_repl_graph
 from agnette.agl.modules.roots import RootSet
 from agnette.agl.parser.parser import parse_program_seeded
 from agnette.agl.recursion import frontend_recursion_boundary
@@ -30,6 +30,7 @@ from agnette.agl.scope import (
     recognize_program_registration,
     resolve_program,
 )
+from agnette.agl.scope.program import ResolvedProgram
 from agnette.agl.syntax.module_constants import ModuleConstants
 from agnette.agl.syntax.nodes import (
     Call,
@@ -120,6 +121,7 @@ class PackageResolution:
     ``test_modules`` the test tree's, empty unless tests were validated.
     ``all_resolutions`` covers every module the graph reached — package,
     dependencies, and ``std``; ``resolutions`` is its restriction to ``modules``.
+    ``program`` is the resolved graph itself, ``None`` for a package without modules.
     """
 
     package: PackageInfo
@@ -130,6 +132,7 @@ class PackageResolution:
     # Source-authored edges only: a program's closure, as at run time.
     source_adjacency: Mapping[ModuleId, tuple[ModuleId, ...]] = field(default_factory=dict)
     digests: Mapping[ModuleId, str] = field(default_factory=dict)
+    program: ResolvedProgram | None = None
 
     @property
     def resolutions(self) -> _ModuleResolutions:
@@ -151,10 +154,10 @@ def validate_package(
 ) -> PackageResolution:
     """Validate a package's module tree, commands, imports, resources, and references.
 
-    With *include_tests*, its test modules are loaded with the rest, so
-    *dependency_packages* must cover its test dependencies too. A package that
-    has test modules is also type-checked and match-compiled. Commands, ``[config]``, and
-    ``@inherit`` are validated against the module tree alone.
+    Every loaded module is also compiled. With *include_tests*, the test modules
+    are loaded with the rest, so *dependency_packages* must cover its test
+    dependencies too. Commands, ``[config]``, and ``@inherit`` are validated
+    against the module tree alone.
 
     The resolution it performed is returned so a caller that goes on to check
     this package's distribution reuses it. Raises :class:`DisciplineError`.
@@ -174,7 +177,21 @@ def validate_package(
 
     _validate_resolved_package(package.manifest, modules, resolution, exists=exists)
     _validate_test_modules(resolution, exists=exists)
+    _validate_compiles(resolution)
     return resolution
+
+
+def _validate_compiles(resolution: PackageResolution) -> None:
+    """Compile every module *resolution* loaded, up to the linked program; warnings are ignored."""
+    from agnette.agl.pipeline import compilation_diagnostics
+
+    if resolution.program is None:
+        return
+    diagnostics = compilation_diagnostics(resolution.program)
+    if diagnostics:
+        raise DisciplineError(
+            f"cannot compile package {resolution.package.manifest.name!r}: {_render(diagnostics)}"
+        )
 
 
 def _validate_resolved_package(
@@ -369,7 +386,6 @@ def _resolve_package_modules(
     A synthetic entry with a wildcard import per non-empty tree pulls all the
     modules into one graph, so every module is parsed exactly once and later
     checks read the compiler's own name resolution instead of re-deriving it.
-    With test modules, that graph is statically checked too.
     """
 
     name = package.manifest.name
@@ -379,22 +395,19 @@ def _resolve_package_modules(
     if not prefixes:
         return PackageResolution(package)
     entry, next_id = _graph_entry(prefixes, wildcard=True)
-    graph, resolved = _load_resolved(
-        package,
-        dependency_packages,
-        entry,
-        next_id,
-        subject=f"package {name!r}",
-        check=bool(test_modules),
+    resolved = _load_resolved(
+        package, dependency_packages, entry, next_id, subject=f"package {name!r}"
     )
+    graph = resolved.graph
     return PackageResolution(
         package,
         modules=dict(modules),
         test_modules=dict(test_modules),
-        all_resolutions=resolved,
+        all_resolutions=_module_resolutions(resolved),
         adjacency=dict(graph.adjacency),
         source_adjacency=dict(graph.source_adjacency),
         digests={module_id: _digest(graph.modules[module_id].source_text) for module_id in modules},
+        program=resolved,
     )
 
 
@@ -405,12 +418,10 @@ def _load_resolved(
     next_id: int,
     *,
     subject: str,
-    check: bool = False,
-) -> tuple[ModuleGraph, dict[ModuleId, ModuleResolution]]:
+) -> ResolvedProgram:
     """Load and name-resolve *entry*'s graph with *package* and its dependencies mounted.
 
-    With *check*, the graph is type-checked and match-compiled as well. A
-    failure is reported as one resolving, or checking, *subject*.
+    A failure is reported as one resolving *subject*.
     """
 
     stdlib_root = (
@@ -433,19 +444,13 @@ def _load_resolved(
                 roots=roots,
                 source_text="",
             )
-            resolved = resolve_program(graph)
+            return resolve_program(graph)
     except AglError as exc:
         raise DisciplineError(f"cannot resolve {subject}: {located(exc)}") from exc
-    if check:
-        from agnette.agl.pipeline import check_resolved_statically
 
-        diagnostics = check_resolved_statically(resolved)
-        if diagnostics:
-            raise DisciplineError(f"cannot check {subject}: {_render(diagnostics)}")
-    return graph, {
-        module_id: resolved_module.resolved
-        for module_id, resolved_module in resolved.modules.items()
-    }
+
+def _module_resolutions(program: ResolvedProgram) -> dict[ModuleId, ModuleResolution]:
+    return {module_id: module.resolved for module_id, module in program.modules.items()}
 
 
 def _digest(source_text: str) -> str:
@@ -506,18 +511,13 @@ def validate_archive_package(
             continue
         relative = PurePosixPath(path.removeprefix(module_root)).with_suffix("").as_posix()
         modules[_package_module_id(manifest.name, relative)] = path
-    available_dependencies = {dependency.manifest.name for dependency in dependencies}
-    if all(
-        is_std_package_name(name) or name in available_dependencies
-        for name in manifest.dependencies
-    ):
-        _validate_archive_content(
-            manifest,
-            modules,
-            archive_paths=frozenset(paths),
-            read_module=read_module,
-            dependency_packages=dependencies,
-        )
+    _validate_archive_content(
+        manifest,
+        modules,
+        archive_paths=frozenset(paths),
+        read_module=read_module,
+        dependency_packages=dependencies,
+    )
 
 
 def _validate_archive_content(
@@ -528,21 +528,22 @@ def _validate_archive_content(
     read_module: Callable[[str], str],
     dependency_packages: tuple[PackageInfo, ...],
 ) -> None:
-    """Materialize the archived manifest and modules to validate them as a package tree."""
+    """Materialize the archive, its files other than modules empty, to validate it as a package."""
 
     try:
         with TemporaryDirectory(prefix="agm-package-check-") as temporary:
             package = PackageInfo(Path(temporary), manifest)
             (package.root / MANIFEST_NAME).write_bytes(normalized_manifest(manifest))
-            materialized: dict[ModuleId, Path] = {}
-            for module_id, archive_path in modules.items():
-                module_path = package.root / PurePosixPath(archive_path)
-                module_path.parent.mkdir(parents=True, exist_ok=True)
-                module_path.write_text(read_module(archive_path), encoding="utf-8")
-                companion_path = str(PurePosixPath(archive_path).with_suffix(".py"))
-                if companion_path in archive_paths:
-                    module_path.with_suffix(".py").write_text("", encoding="utf-8")
-                materialized[module_id] = module_path
+            module_paths = set(modules.values())
+            for path in archive_paths - {MANIFEST_NAME}:
+                target = package.root / PurePosixPath(path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
+                    read_module(path) if path in module_paths else "", encoding="utf-8"
+                )
+            materialized = {
+                module_id: package.root / PurePosixPath(path) for module_id, path in modules.items()
+            }
             resolution = _resolve_package_modules(
                 package, materialized, test_modules={}, dependency_packages=dependency_packages
             )
@@ -553,8 +554,9 @@ def _validate_archive_content(
                 manifest,
                 modules,
                 resolution,
-                exists=lambda relative: _archive_resource_exists(relative, archive_paths),
+                exists=lambda relative: _resource_exists(package.root, relative),
             )
+            _validate_compiles(resolution)
     except (OSError, UnicodeDecodeError) as exc:
         raise DisciplineError(
             f"cannot load archive package {manifest.name!r}: {error_detail(exc)}"
@@ -1123,15 +1125,15 @@ def _target_resolutions(
         missing.setdefault(module.segments[0], []).append(module.segments)
     for owner, module_paths in missing.items():
         entry, next_id = _graph_entry(module_paths, wildcard=False)
-        graph, loaded = _load_resolved(
+        loaded = _load_resolved(
             package.package,
             dependency_packages,
             entry,
             next_id,
             subject=f"package {owner!r} (an @inherit target of {package.package.manifest.name!r})",
         )
-        resolutions.update(loaded)
-        adjacency.update(graph.source_adjacency)
+        resolutions.update(_module_resolutions(loaded))
+        adjacency.update(loaded.graph.source_adjacency)
     return resolutions, adjacency
 
 

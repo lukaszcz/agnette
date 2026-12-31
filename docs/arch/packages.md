@@ -13,7 +13,7 @@ A package is a portable, versioned AgL module collection: a `package.toml` manif
 
 ## Discipline Validation
 
-`agm pkg check`, `pkg create`, and `pkg install` share one validation: manifest and tree checks first, then the package's module graph is loaded and name-resolved once, under the visibility rules that apply at run time. Commands, resources, config keys, and imports are all checked against that resolution. Only `pkg check` includes test modules, which are also type-checked.
+`agm pkg check`, `pkg create`, and `pkg install` share one validation: manifest and tree checks first, then the package's module graph is loaded and name-resolved once, under the visibility rules that apply at run time. Commands, resources, config keys, and imports are all checked against that resolution, which is then compiled up to the linked program, so an installed package has no static errors. Warnings never fail validation. Only `pkg check` includes test modules.
 
 Unknown manifest keys are rejected when validating but tolerated when loading, so stored packages stay manageable across AgM versions.
 

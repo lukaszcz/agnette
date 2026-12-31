@@ -400,6 +400,11 @@ def _remove_temporary_at(
         )
 
 
+def verify_archive(archive_path: Path) -> ArchiveMetadata:
+    """Verify an archive's layout, manifest and ``RECORD``, and return its identity metadata."""
+    return _read_archive(archive_path, _verify_open_archive)
+
+
 def verify_archive_discipline(
     archive_path: Path, *, dependency_packages: Iterable[PackageInfo] = ()
 ) -> ArchiveMetadata:
