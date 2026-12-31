@@ -7415,6 +7415,7 @@ class TestLoadFile:
             ("# agm:repl-transcript:v1\n# agm:entry:1", {}),
             ("# agm:repl-transcript:v1\n# agm:entry:x\nlet a = 1\n", {"a": 1}),
             ("# agm:repl-transcript:v1\n# agm:entry:2\nlet a = 1\nlet b = 2\n", {"a": 1, "b": 2}),
+            ("# agm:repl-transcript:v1\n# agm:entry:9\nlet a = 12", {"a": 12}),
         ),
     )
     def test_malformed_saved_transcript_is_treated_as_an_ordinary_file(
