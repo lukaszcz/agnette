@@ -30,7 +30,7 @@ from agnette.agl.syntax.nodes import (
     VarRef,
 )
 from agnette.agl.syntax.rewrite import rewrite_children
-from agnette.agl.syntax.spans import span_covering
+from agnette.agl.syntax.spans import SourceSpan, span_covering
 
 Fixity = tuple[int, InfixAssoc]
 """An operator's priority and associativity."""
@@ -112,28 +112,34 @@ def group_infix(
     prefix_nots = [list(operand.prefix_nots) for operand in operands]
     comparisons: set[int] = set()
 
-    def prefixed(index: int) -> tuple[Expr, int]:
+    # Each expression is returned with its extent as an operand: its span and its parentheses.
+    def prefixed(index: int) -> tuple[Expr, SourceSpan, int]:
+        operand = operands[index]
         if prefix_nots[index]:
             prefix = prefix_nots[index].pop(0)
-            operand, following = climb(_NOT_PRIORITY, index)
-            return UnaryNot(operand=operand, span=prefix.span, node_id=prefix.node_id), following
-        return cast(Expr, operands[index].expr), index + 1
+            negated, extent, following = climb(_NOT_PRIORITY, index)
+            span = span_covering(prefix.span, extent)
+            return UnaryNot(negated, span=span, node_id=prefix.node_id), span, following
+        # A `not` before the operand is no part of what it negates.
+        start = operand.expr.span if operand.prefix_nots else operand.span
+        extent = span_covering(start, operand.span)
+        return cast(Expr, operand.expr), extent, index + 1
 
-    def climb(minimum: int, index: int) -> tuple[Expr, int]:
-        left, following = prefixed(index)
+    def climb(minimum: int, index: int) -> tuple[Expr, SourceSpan, int]:
+        left, extent, following = prefixed(index)
         while following - 1 < len(operators):
             operator = operators[following - 1]
             priority, assoc = fixities[following - 1]
             if priority < minimum:
                 break
-            right, following = climb(
+            right, right_extent, following = climb(
                 priority + 1 if assoc is InfixAssoc.LEFT else priority, following
             )
-            left = apply(left, operator, right)
-        return left, following
+            extent = span_covering(extent, right_extent)
+            left = apply(left, operator, right, extent)
+        return left, extent, following
 
-    def apply(left: Expr, operator: RawInfixOperator, right: Expr) -> Expr:
-        span = span_covering(left.span, right.span)
+    def apply(left: Expr, operator: RawInfixOperator, right: Expr, span: SourceSpan) -> Expr:
         builtin = BUILTIN_OPS.get(operator.name)
         if builtin is None:
             callee = VarRef(name=operator.name, span=operator.span, node_id=operator.callee_node_id)
@@ -154,7 +160,7 @@ def group_infix(
             comparisons.add(operator.node_id)
         return BinaryOp(op=builtin, left=left, right=right, span=span, node_id=operator.node_id)
 
-    grouped, _following = climb(0, 0)
+    grouped, _extent, _following = climb(0, 0)
     return grouped
 
 

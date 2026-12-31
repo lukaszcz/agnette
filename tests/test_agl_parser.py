@@ -122,6 +122,7 @@ from agnette.agl.syntax.types import (
 from agnette.agl.syntax.visitor import walk
 from agnette.core.process import CapturedOutput, ProcessCaptureResult
 from tests._agl_helpers import run_inline_code
+from tests.agl.qualifier_support import span_text
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -2664,6 +2665,13 @@ class TestBinaryOperators:
         e = first(parse("not x"))
         assert isinstance(e, UnaryNot)
         assert isinstance(e.operand, VarRef) and e.operand.name == "x"
+
+    @pytest.mark.parametrize(
+        "source",
+        ["not x", "not not (x)", "x or not y", "not x in y or z", "(x) + 1", "x * (y + z)"],
+    )
+    def test_an_operator_expression_spans_its_operands_as_written(self, source: str) -> None:
+        assert span_text(source, first(parse(source)).span) == source
 
     def test_not_binds_looser_than_in_but_tighter_than_or(self) -> None:
         e = first(parse("not k in numbers or k > 0"))
