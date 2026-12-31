@@ -6584,6 +6584,17 @@ class TestInferenceBoundaries:
 
 
 class TestFailureEffects:
+    def test_the_methods_an_entry_declared_before_it_failed_stay_usable(self) -> None:
+        s = open_session()
+        failed = s.eval_entry(
+            "record Box\n  size: int\n"
+            "def Box::scaled(self, by: int = 3) -> int = self.size * by\n"
+            "let bad = [1][4]"
+        )
+        assert not failed.ok
+
+        assert loop_output(s, "Box(2).scaled()", "Box(2).scaled(by = 5)") == ["6", "10"]
+
     def test_type_error_leaves_bindings_unchanged(self) -> None:
         s = open_session()
         s.eval_entry("let a = 10")
