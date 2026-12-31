@@ -188,7 +188,7 @@ def _worktree_create_start_point(
         return start_point
     remote_ref = unique_remote_branch_ref(repo_dir, start_point, env=env)
     if remote_ref is not None:
-        return remote_ref
+        return f"refs/remotes/{remote_ref}"
     return start_point
 
 
@@ -464,13 +464,13 @@ def remote_unmerged_branches(
     base_ref: str,
     env: dict[str, str] | None = None,
 ) -> list[str]:
-    """Return remote branches not merged into *base_ref*."""
+    """Return origin's branches, as ``origin/NAME``, not merged into *base_ref*."""
 
     output = require_capture(
         [
             *_git_args(repo_dir),
             "for-each-ref",
-            "--format=%(refname:short)",
+            "--format=%(refname:lstrip=2)",
             f"--no-merged={base_ref}",
             "refs/remotes/origin",
         ],
