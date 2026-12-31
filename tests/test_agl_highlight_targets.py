@@ -147,6 +147,9 @@ def test_kde_registration_determinism_metadata_and_structure() -> None:
             "context": "#stay",
         }
     assert root.find(".//keyword") is not None
+    keywords = root.find("./general/keywords")
+    assert keywords is not None and keywords.attrib["casesensitive"] == "1"
+    assert set(keywords.attrib["additionalDeliminator"]) == IDENT_STOP
     assert "weakDeliminator" not in output
 
 
@@ -400,6 +403,18 @@ def test_kde_generic_capture_backtracking_optional_empty_and_background() -> Non
         assert _render(grammar, source) == _expected(grammar, source)
 
 
+@pytest.mark.parametrize("optional", ["?", "??"])
+def test_kde_optional_captures_keep_their_greediness(optional: str) -> None:
+    rule = Rule(
+        f"(a)(b){optional}(b*)c",
+        Category.OPERATOR,
+        (Capture(2, Category.NAME), Capture(3, Category.NUMBER)),
+    )
+    grammar = Grammar((State("root", (rule,)),))
+    for source in ("ac", "abc", "abbc"):
+        assert _render(grammar, source) == _expected(grammar, source)
+
+
 def test_kde_capture_action_after_empty_tail_at_line_end() -> None:
     grammar = Grammar(
         (
@@ -442,6 +457,17 @@ def test_kde_line_end_and_empty_line_native_actions() -> None:
         assert _render(grammar, source) == _expected(grammar, source)
 
 
+def test_kde_consuming_rules_do_not_act_on_empty_lines() -> None:
+    grammar = Grammar(
+        (
+            State("root", (Rule("<", action=Push("inner")),)),
+            State("inner", (Rule(">", action=Pop()),), Category.STRING),
+        )
+    )
+    source = "a\n\nb<c\n\nd>e"
+    assert _render(grammar, source) == _expected(grammar, source)
+
+
 @pytest.mark.parametrize("pattern", [r"(?<=x)$", r"(?<=x)", r"x*$(?<!y)", r"(?=x$)", r"^a*"])
 def test_kde_rejects_context_dependent_line_end_actions(pattern: str) -> None:
     grammar = Grammar((State("root", (Rule(pattern, action=Switch("next")),)), State("next", ())))
@@ -458,6 +484,8 @@ def test_kde_rejects_context_dependent_line_end_actions(pattern: str) -> None:
         (r"(?:x|y)+$", "xy\nz"),
         (r"[()$]+", "($)z"),
         (r"[]()]+", "]()z"),
+        (r"[])]+", "])z"),
+        (r"[^])]+", "ab]"),
         (r"\[\(\?\)\]", "[(?)]z"),
     ],
 )

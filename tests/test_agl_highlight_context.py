@@ -120,7 +120,10 @@ def test_metadata_stays_in_its_markdown_container() -> None:
     assert metadata.context == ""
 
 
-@pytest.mark.parametrize("fence", ["```{.python .agl}", "```{}", '```{".agl"}', "```{.agl=x}"])
+@pytest.mark.parametrize(
+    "fence",
+    ["```{.python .agl}", "```{}", '```{".agl"}', "```{.agl=x}", "```python .agl}", "```{.agl"],
+)
 def test_non_agl_or_malformed_attributes_are_ignored(fence: str) -> None:
     assert fence_metadata([fence], 0) is None
 
@@ -146,6 +149,17 @@ def test_list_metadata_stays_in_its_container(start: str, continuation: str) -> 
     )
     assert metadata is not None
     assert metadata.context == ""
+
+
+def test_metadata_stops_at_the_line_that_starts_its_list_item() -> None:
+    lines = [
+        "  <!-- agl-context: let outside = 0 -->",
+        "- <!-- agl-context: let x = 1 -->",
+        "  ```agl",
+    ]
+    metadata = fence_metadata(lines, 2)
+    assert metadata is not None
+    assert (metadata.start, metadata.context) == (1, "let x = 1")
 
 
 def test_metadata_does_not_cross_new_list_item() -> None:
