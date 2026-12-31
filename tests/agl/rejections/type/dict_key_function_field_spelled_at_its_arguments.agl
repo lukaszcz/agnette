@@ -1,0 +1,6 @@
+record Handler[A, B]
+  run: A -> B
+
+program def main() -> unit =
+  let calls = {Handler(fn(x: int) => "a"): 1}
+  print(calls)
