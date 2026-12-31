@@ -4700,6 +4700,31 @@ class TestFuncDef:
         # The diagnostic is located at the read of the binding.
         assert span_text(source, err.span) == "cache"
 
+    @pytest.mark.parametrize(
+        ("result", "update", "offender"),
+        [
+            ("R(k)", 'n = "a"', '"a"'),
+            ("R(k)", "m = 2", "m = 2"),
+            ("k", "n = 2", "f(1) with n = 2"),
+        ],
+        ids=["wrong-value", "unknown-field", "not-a-record"],
+    )
+    def test_a_rejected_update_of_an_inferred_result_names_its_function(
+        self, result: str, update: str, offender: str
+    ) -> None:
+        reject_at(
+            f"record R\n  n: int\ndef f(k: int) = {result}\nlet r = f(1) with {update}\nr",
+            offender,
+            framed_by=("f",),
+        )
+
+    @pytest.mark.parametrize("field", ["other", "count"])
+    def test_a_member_field_is_not_a_field_of_its_enum(self, field: str) -> None:
+        reject_at(
+            f"enum E\n  | A(count: int)\n  | B(size: int)\ndef read(e: E) -> int = e.{field}\n()",
+            f"e.{field}",
+        )
+
     @pytest.mark.parametrize("body", ["if limit == 0 => self.n else => 1", "limit"])
     def test_a_binding_and_the_method_it_calls_that_need_each_other_ask_for_an_annotation(
         self, body: str
