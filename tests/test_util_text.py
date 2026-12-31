@@ -154,6 +154,9 @@ def test_bounded_keeps_short_text_and_cuts_long_text() -> None:
 def test_quoted_tail_quotes_the_end_of_text_on_one_line() -> None:
     assert quoted_tail("  \n") == ""
     assert quoted_tail("a\nb\n") == '"a\\nb"'
+    assert quoted_tail("0123456789", limit=10) == '"0123456789"'
+    assert quoted_tail("0123456789", limit=9).endswith('"123456789"')
+    assert "1 " in quoted_tail("0123456789", limit=9)
     long = quoted_tail("x" * 300 + "end", limit=10)
     assert long.endswith('"xxxxxxxend"')
     assert "293" in long
@@ -227,7 +230,8 @@ class TestFormatDescriptionColumn:
         assert format_description_column((), width=40) == []
 
     def test_an_entry_without_a_description_lists_its_name_alone(self) -> None:
-        assert format_description_column((("bare", ""),), width=40) == ["  bare"]
+        entries = (("bare", ""), ("open", "Open it"))
+        assert format_description_column(entries, width=40) == ["  bare", "  open  Open it"]
 
     def test_a_name_wider_than_the_width_keeps_one_word_per_line(self) -> None:
         lines = format_description_column((("verylongname", "alpha beta"),), width=10)
