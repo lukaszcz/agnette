@@ -100,8 +100,8 @@ RESERVED_NOMINAL_NAMES: tuple[str, ...] = (
     "AgentRequest",
     # Host-minted std/option::Option (see runtime/option.py).
     "Option",
-    # Reserved ids are positional; the artifact cache key (`_compiler_digest()`
-    # in artifact_storage.py) covers any change to this list.
+    # Reserved ids are positional; the artifact cache key (its code fingerprint,
+    # see artifact_storage.py) covers any change to this list.
     "SessionTransport",
     "Session",
     "SessionStats",

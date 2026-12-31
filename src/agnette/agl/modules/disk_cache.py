@@ -2,7 +2,7 @@
 
 Validates a parsed module by source content, node-id base, and default-stdlib
 flag, and a parsed entry by source content, label, and inline wrap, beyond the
-storage envelope's compiler-digest identity (``agnette.agl.artifact_storage``).
+storage envelope's code-fingerprint identity (``agnette.agl.artifact_storage``).
 A syntax-only unpickler restricts restored objects to the AST's dataclasses and
 enums.
 """

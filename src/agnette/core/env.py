@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import os
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -16,11 +15,6 @@ from agnette.core.fs import read_text_arg
 from agnette.core.path import display_path
 from agnette.core.process import exit_for_spawn_error
 
-#: The widest and narrowest help AgM renders itself, whatever the terminal
-#: reports: wide help grows unreadable, and a very narrow one leaves no room
-#: for a description column.
-_HELP_WIDTH_RANGE = (40, 80)
-
 
 def resolve_env(env: Mapping[str, str] | None = None) -> Mapping[str, str]:
     """Return *env*, or the process environment when *env* is None (no copy)."""
@@ -30,16 +24,6 @@ def resolve_env(env: Mapping[str, str] | None = None) -> Mapping[str, str]:
 def resolve_home(env: Mapping[str, str] | None = None) -> Path:
     """Return the invoking user's home directory as *env* (or the process) sees it."""
     return Path(resolve_env(env).get("HOME", "~"))
-
-
-def help_width() -> int:
-    """Return the column count AgM's hand-rendered help wraps to.
-
-    The terminal's width, clamped: ``COLUMNS`` overrides it, as it does for
-    every other command's Click-rendered help.
-    """
-    narrowest, widest = _HELP_WIDTH_RANGE
-    return max(min(shutil.get_terminal_size().columns, widest), narrowest)
 
 
 def clone_env(env: Mapping[str, str] | None = None) -> dict[str, str]:

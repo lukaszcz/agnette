@@ -561,7 +561,7 @@ def _served[V](
     is :func:`_retain`'s ``disk_form``.
 
     Admission checks shape (``isinstance``) and provenance (``_disk_key``'s
-    content digest, mixed with ``_compiler_digest()``'s code fingerprint at
+    content digest, mixed with the compiler's code fingerprint at
     ``artifact_entry``), never the fields inside an admitted object: the
     cache directory is the user's own disposable store, not untrusted input.
     """

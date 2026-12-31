@@ -99,7 +99,7 @@ AgM itself reads these variables:
 | `REPO_DIR` | The current workspace, when it names one of the project's; otherwise the workspace is found from the current directory |
 | `AGM_HOME` | The AgM home, which holds the user-level `config.toml`, sandbox settings, the global AgL library and the package store. Defaults to `<prefix>/.agm` for an executable installed as `<prefix>/bin/agm`, if that directory holds a package store index, else `~/.agm` |
 | `AGM_STDLIB` | Replaces the AgL standard library ([module resolution](agl.md#module-resolution)) |
-| `XDG_CACHE_HOME` | Where AgM keeps its caches, in `agm/`: per-session shell files (`agm/shell/`) and compiled AgL code; defaults to `~/.cache` |
+| `XDG_CACHE_HOME` | Where AgM keeps its caches, in `agm/`: per-session shell files (`agm/shell/`), help pages (`agm/help/`), and compiled AgL code; defaults to `~/.cache` |
 
 ## Configuration
 

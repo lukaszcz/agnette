@@ -13,7 +13,7 @@ from agnette.agm.cli_support.pkg_store import (
     replaced_version,
 )
 from agnette.config.context import current_config_context
-from agnette.core.env import help_width
+from agnette.core.terminal import help_width
 from agnette.packages.activation import (
     ActivePackage,
     PackageActivationError,

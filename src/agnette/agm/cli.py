@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, NoReturn, Protocol, cast
 import typer
 from typer.core import TyperCommand
 
-from agnette.agm import completion, shell_completion
+from agnette.agm import completion, help_cache, shell_completion
 from agnette.agm.cli_dispatch import RegisteredCommandGroup, set_dry_run
 from agnette.agm.cli_support.args import (
     CheckArgs,
@@ -50,8 +50,8 @@ from agnette.agm.parser import (
     command_path_named_by,
     error_clause,
     exit_with_usage_error,
-    print_help_for_command_path,
-    print_overview,
+    help_page_for,
+    overview_page,
 )
 from agnette.core.parse import (
     DEFAULT_TEST_TIMEOUT,
@@ -95,11 +95,21 @@ def _command_path_from_context(ctx: typer.Context) -> list[str]:
 
 
 def _print_command_help(command_path: Sequence[str]) -> None:
-    """Print one command path's help page, or the overview for the empty path."""
+    """Print a built-in command's help page, or the overview for the empty path, as all output.
+
+    Raises ``ValueError`` for a path that names no built-in command.
+    """
     if command_path:
-        print_help_for_command_path(list(command_path))
-    else:
-        print_overview()
+        page = help_page_for(command_path)
+        print(page, end="")
+        help_cache.keep(page)
+        return
+    page, complete = overview_page()
+    print(page, end="")
+    if complete:
+        from agnette.agm.cli_support.help_pages import keep_registry_page
+
+        keep_registry_page(page)
 
 
 def _print_context_help(ctx: typer.Context, param: object, value: bool) -> None:
@@ -118,9 +128,13 @@ def _print_versions(ctx: typer.Context, param: object, value: bool) -> None:
     from agnette.stdlib_locator import shipped_stdlib_root
     from agnette.version import AGM_VERSION
 
-    stdlib_manifest = load_manifest(shipped_stdlib_root() / "package.toml")
-    print(f"AgM (Agnette Manager) version: {AGM_VERSION}")
-    print(f"AgL (Agnette Language) stdlib version: {stdlib_manifest.version}")
+    manifest = shipped_stdlib_root() / "package.toml"
+    page = (
+        f"AgM (Agnette Manager) version: {AGM_VERSION}\n"
+        f"AgL (Agnette Language) stdlib version: {load_manifest(manifest).version}\n"
+    )
+    print(page, end="")
+    help_cache.keep(page, help_cache.Sources(files=[manifest]))
     raise typer.Exit()
 
 
@@ -284,15 +298,12 @@ def help(
     _help: bool = _help_option(),
 ) -> None:
     del _help
-    if not help_command:
-        print_overview()
-        raise typer.Exit()
     try:
-        print_help_for_command_path(help_command)
+        _print_command_help(help_command or ())
     except ValueError:
         from agnette.agm.cli_dispatch import print_registered_command_help
 
-        print_registered_command_help(help_command, ctx)
+        print_registered_command_help(help_command or (), ctx)
     raise typer.Exit()
 
 
@@ -726,7 +737,7 @@ def _exec_print_help(
     if not contains_help_flag(tokens):
         return False
     if file is None and code is None:
-        print_help_for_command_path(["exec"])
+        _print_command_help(["exec"])
         return True
     selection = discovery.selection(file)
     program_command = discovery.command_for_file(file)
@@ -742,7 +753,7 @@ def _exec_print_help(
                 file=sys.stderr,
             )
             raise SystemExit(1)
-        print_help_for_command_path(["exec"])
+        print(help_page_for(["exec"]), end="")
         _print_program_candidates(selection.entry_programs)
         return True
     print(
@@ -1559,7 +1570,7 @@ def run(
         settings_file=str(settings_file) if settings_file is not None else None,
     )
     if not run_command.normalize_run_command(list(typed_args.run_command)):
-        print_help_for_command_path(["run"])
+        _print_command_help(["run"])
         raise typer.Exit()
     run_command.run(typed_args)
 
