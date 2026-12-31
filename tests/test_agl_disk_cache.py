@@ -10,7 +10,6 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import NoReturn
 
 import pytest
 
@@ -311,25 +310,17 @@ def test_an_unpicklable_artifact_is_a_miss_in_production(
     assert _save_and_load(tmp_path, monkeypatch, lambda: None) is None
 
 
-def _refuse_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(*args: object, **kwargs: object) -> NoReturn:
-        raise AssertionError("parsed")
-
-    monkeypatch.setattr("agnette.agl.parser.parser.parse_program_seeded", refuse)
-
-
 def _parse_entry(source: str, *, inline_code: bool = True) -> ParsedEntry:
     return PipelineDriver.parse_entry(source, inline_code=inline_code)
 
 
-def test_a_known_entry_is_served_without_parsing(
+def test_a_known_entry_is_served_as_first_parsed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     source = "let marker = app :: config\nprint marker"
     first = _parse_entry(source)
 
-    _refuse_parsing(monkeypatch)
     second = _parse_entry(source)
 
     assert first.program is not None

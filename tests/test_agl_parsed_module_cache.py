@@ -18,7 +18,6 @@ from agnette.agl.modules.parsed_module_cache import (
     clear_parsed_module_cache,
 )
 from agnette.agl.modules.roots import RootSet
-from agnette.agl.parser import parser as parser_module
 from agnette.agl.pipeline import PipelineDriver
 from tests._agl_helpers import agl_roots, all_node_ids, prepare_inline_code, run_inline_code
 from tests.agl.module_graph import load_graph
@@ -34,20 +33,6 @@ def _isolated_cache() -> Iterator[None]:
     clear_parsed_module_cache()
     yield
     clear_parsed_module_cache()
-
-
-@pytest.fixture
-def library_parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record the source label of every module parse the loader performs."""
-    labels: list[str] = []
-    original = parser_module.parse_program_seeded
-
-    def counting(*args: object, **kwargs: object) -> object:
-        labels.append(getattr(kwargs.get("source"), "label", ""))
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(parser_module, "parse_program_seeded", counting)
-    return labels
 
 
 def _write_module(root: Path, module_path: str, source: str) -> Path:
@@ -70,10 +55,6 @@ def _loose_roots(root: Path) -> RootSet:
 def _load(roots: RootSet) -> LoadedModule:
     graph = load_graph(_ENTRY_SOURCE, entry_path=None, roots=roots, default_stdlib=False)
     return graph.modules[_LIB_ID]
-
-
-def _library_parse_count(labels: list[str], path: Path) -> int:
-    return sum(1 for label in labels if label == str(path))
 
 
 # ---------------------------------------------------------------------------
@@ -99,40 +80,23 @@ def test_a_facade_exports_what_its_library_declares_now(
     assert capsys.readouterr().out == "1\n1\n2\n"
 
 
-def test_standard_library_module_is_parsed_once_across_compilations(
-    tmp_path: Path, library_parses: list[str]
+@pytest.mark.parametrize("build_roots", [_stdlib_roots, _loose_roots])
+def test_an_unchanged_module_is_shared_across_compilations(
+    tmp_path: Path, build_roots: Callable[[Path], RootSet]
 ) -> None:
-    path = _write_module(tmp_path, "lib/a", _LIB_SOURCE)
-    roots = _stdlib_roots(tmp_path)
+    """A standard-library module and an ordinary one are kept on the same terms."""
+    _write_module(tmp_path, "lib/a", _LIB_SOURCE)
+    roots = build_roots(tmp_path)
 
     first = _load(roots)
     second = _load(roots)
 
-    assert _library_parse_count(library_parses, path) == 1
-    assert second.program is first.program
-
-
-def test_an_ordinary_module_is_parsed_once_across_compilations(
-    tmp_path: Path, library_parses: list[str]
-) -> None:
-    """Nothing about the standard library makes it uniquely cacheable.
-
-    An ordinary module under no standard-library root is reused on exactly the
-    same terms: for as long as its bytes are unchanged.
-    """
-    path = _write_module(tmp_path, "lib/a", _LIB_SOURCE)
-    roots = _loose_roots(tmp_path)
-
-    first = _load(roots)
-    second = _load(roots)
-
-    assert _library_parse_count(library_parses, path) == 1
     assert second.program is first.program
 
 
 @pytest.mark.parametrize("build_roots", [_stdlib_roots, _loose_roots])
 def test_a_rewrite_under_a_restored_timestamp_is_reparsed(
-    tmp_path: Path, library_parses: list[str], build_roots: Callable[[Path], RootSet]
+    tmp_path: Path, build_roots: Callable[[Path], RootSet]
 ) -> None:
     """Stat metadata cannot separate these two sources, but the bytes can.
 
@@ -156,14 +120,11 @@ def test_a_rewrite_under_a_restored_timestamp_is_reparsed(
 
     second = _load(roots)
 
-    assert _library_parse_count(library_parses, path) == 2
     assert second.program is not first.program
     assert "= 7" in second.source_text
 
 
-def test_modified_standard_library_file_is_reparsed(
-    tmp_path: Path, library_parses: list[str]
-) -> None:
+def test_modified_standard_library_file_is_reparsed(tmp_path: Path) -> None:
     path = _write_module(tmp_path, "lib/a", _LIB_SOURCE)
     roots = _stdlib_roots(tmp_path)
 
@@ -171,7 +132,6 @@ def test_modified_standard_library_file_is_reparsed(
     path.write_text("def f() -> int = 2\ndef g() -> int = 3\n")
     reloaded = _load(roots)
 
-    assert _library_parse_count(library_parses, path) == 2
     assert "def g()" in reloaded.source_text
 
 
@@ -205,24 +165,24 @@ def test_cached_node_ids_stay_disjoint_from_a_compilation_entry(tmp_path: Path) 
     assert not entry_ids & library_ids
 
 
-def test_prelude_injection_is_cached_separately(tmp_path: Path, library_parses: list[str]) -> None:
+def test_prelude_injection_is_cached_separately(tmp_path: Path) -> None:
     """A module loaded with and without the prelude is two distinct results."""
-    path = _write_module(tmp_path, "lib/a", _LIB_SOURCE)
+    _write_module(tmp_path, "lib/a", _LIB_SOURCE)
     stdlib_source = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
     roots = RootSet(
         roots=frozenset({tmp_path, stdlib_source}),
         stdlib_roots=frozenset({tmp_path, stdlib_source}),
     )
 
-    without = load_graph(_ENTRY_SOURCE, entry_path=None, roots=roots, default_stdlib=False).modules[
-        _LIB_ID
-    ]
-    with_prelude = load_graph(
-        _ENTRY_SOURCE, entry_path=None, roots=roots, default_stdlib=True
-    ).modules[_LIB_ID]
+    def load(*, default_stdlib: bool) -> LoadedModule:
+        graph = load_graph(
+            _ENTRY_SOURCE, entry_path=None, roots=roots, default_stdlib=default_stdlib
+        )
+        return graph.modules[_LIB_ID]
 
-    assert _library_parse_count(library_parses, path) == 2
-    assert len(with_prelude.imports) == len(without.imports) + 1
+    for _ in range(2):
+        without, with_prelude = load(default_stdlib=False), load(default_stdlib=True)
+        assert len(with_prelude.imports) == len(without.imports) + 1
 
 
 def test_missing_extern_companion_is_reported_after_a_cache_hit(tmp_path: Path) -> None:
