@@ -4,6 +4,7 @@ import std/config
 import std/dict
 import std/session::Session
 import std/fs
+import std/fun
 import std/git
 import std/log
 import std/os
@@ -17,10 +18,12 @@ import devel/simplify
 
 enum VerifyResult
   | Complete
-      @doc("file path of next unblocked task, or None if all tasks finished")
-      next-task-file: Option[path]
-  | Incomplete
-      reason: text
+  | Incomplete(reason: text)
+
+record VerifyAndSelectResult
+  result: VerifyResult
+  @doc("file path of next unblocked task, or None if all tasks finished")
+  next-task-file: Option[path]
 
 let progress-format = """
   ## Format of PROGRESS.md
@@ -100,9 +103,23 @@ def check-task-prompt(task-file: path) -> text =
   Verify if %{task-file} is completed. Check the implementation against the corresponding task file.
 
   IMPORTANT: A task is not done until all its acceptance criteria are satisfied. Do not mark partially done tasks as complete. Do not consider deferrals as signs of completion.
+
+  The verification result is `Complete` if the task is complete, or `Incomplete` with a reason for why the task is not complete.
   """
 
-def verify-task-prompt(task-file: path, tasks-dir: path) -> text =
+def verify-task-prompt(task-file: path) -> text =
+  """
+  %{check-task-prompt(task-file)}
+
+  The implementation is on the current branch in the current directory. Do not modify any files.
+  """
+
+def Agentic::verify-task(self, task-file: path) -> VerifyResult =
+  self.ask(verify-task-prompt(task-file))
+
+let next-task-response = "the next unblocked task file path, or None if all tasks are complete"
+
+def verify-and-select-next-task-prompt(task-file: path, tasks-dir: path) -> text =
   """
   %{check-task-prompt(task-file)}
 
@@ -110,27 +127,12 @@ def verify-task-prompt(task-file: path, tasks-dir: path) -> text =
 
   ## Response
 
-  - If %{task-file} is complete, return `Complete` with the path to the next unblocked task or `None` if all tasks are complete.
-  - If %{task-file} is not complete, return `Incomplete` with a reason for why the task is not complete.
+  Return the verification result and %{next-task-response}.
   """
 
-def Agentic::verify-task(self, task-file: path, tasks-dir: path) -> VerifyResult =
-  self.ask(verify-task-prompt(task-file, tasks-dir))
-
-def verify-worktree-task-prompt(task-file: path) -> text =
-  """
-  %{check-task-prompt(task-file)}
-
-  The implementation is on the current branch in the current directory. Do not modify any files.
-
-  ## Response
-
-  - If %{task-file} is complete, return `Complete` with `None`.
-  - If %{task-file} is not complete, return `Some` with a reason for why the task is not complete.
-  """
-
-def Agentic::verify-worktree-task(self, task-file: path) -> VerifyResult =
-  self.ask(verify-worktree-task-prompt(task-file))
+@doc("Verify `task-file`, update the task progress, and name the next task, all in one request.")
+def Agentic::verify-and-select-next-task(self, task-file: path, tasks-dir: path) -> VerifyAndSelectResult =
+  self.ask(verify-and-select-next-task-prompt(task-file, tasks-dir))
 
 def mark-done-prompt(task-file: Option[path]) -> text =
   case task-file of
@@ -144,29 +146,27 @@ def select-next-task-prompt(task-file: Option[path], tasks-dir: path) -> text =
 
   ## Response
 
-  Return the next unblocked task file path, or None if all tasks are complete.
+  Return %{next-task-response}.
   """
 
 def Agentic::select-next-task(self, task-file: Option[path], tasks-dir: path) -> Option[path] =
   self.ask(select-next-task-prompt(task-file, tasks-dir))
 
 @doc("""
-  Revise the implementation of `task-file` until `verify` reports it complete, and return the next task that `verify` names.
+  Revise the implementation of `task-file` until `verify` replies that it is complete, as read from the reply by `result`, and return that reply.
 """)
-def Agentic::revise-until-complete(self, task-file: path, verify: () -> VerifyResult) -> Option[path] =
-  do
-    log::info("Verifying task %{task-file}")
-    let r = verify()
-    case r of
-      | Complete(next-task-file) =>
-        log::info("Task complete")
-        return next-task-file
-      | Incomplete(reason) =>
-        log::info("Task incomplete: %{reason}")
-        log::info("\nRevising implementation of %{task-file}")
-        self.implement-task(task-file, Some(reason))
-  done
-  None
+def Agentic::revise-until-complete[R](self, task-file: path, verify: () -> R, result: R -> VerifyResult) -> R =
+  log::info("Verifying task %{task-file}")
+  let reply = verify()
+  case result(reply) of
+    | Complete =>
+      log::info("Task complete")
+      reply
+    | Incomplete(reason) =>
+      log::info("Task incomplete: %{reason}")
+      log::info("\nRevising implementation of %{task-file}")
+      self.implement-task(task-file, Some(reason))
+      self.revise-until-complete(task-file, verify, result)
 
 @doc("""
   Review and revise the changes made since `base` to implement `task-file`, in at most `max-refine-steps` rounds, then, if `simplify`, apply cleanups of them and commit those.
@@ -200,21 +200,24 @@ def Agentic::deliver-plan[E, V]{Agentic[E], Agentic[V]}(
     let base = git::resolve("HEAD")
     exec-agent.implement-task(task-file, None)
     if verify =>
-      next-task := exec-agent.revise-until-complete(task-file, fn() => self.verify-task(task-file, tasks-dir))
+      let reply = exec-agent.revise-until-complete(task-file, fn() => self.verify-and-select-next-task(task-file, tasks-dir), .result)
+      next-task := reply.next-task-file
     else =>
       next-task := self.select-next-task(Some(task-file), tasks-dir)
     refine-task(task-file, base, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews, simplify)
   done
 
 def select-ready-tasks-prompt(task-file: Option[path], in-progress: array[path], tasks-dir: path) -> text =
-  let in-progress-list = join(in-progress.map(fn(file: path) => "- %{file}"), "\n")
+  let in-progress-list =
+    if in-progress.is-empty() => "None"
+    else => join(in-progress.map(fn(file: path) => "- %{file}"), "\n")
   mark-done-prompt(task-file) ++
   update-task-progress-prompt(tasks-dir) ++
   """
 
   ## Tasks in progress
 
-  Only the following tasks are in progress now, whatever PROGRESS.md says:
+  The following tasks, and no others, are running now. PROGRESS.md may have outdated "in progress" entries: ignore them and correct them to match this list.
 
   %{in-progress-list}
 
@@ -250,7 +253,7 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
   exec-agent.implement-task(task-file, None)
   if verify =>
     let session = session::Session::open(verify-agent)
-    exec-agent.revise-until-complete(task-file, fn() => session.verify-worktree-task(task-file)) |> ignore
+    exec-agent.revise-until-complete(task-file, fn() => session.verify-task(task-file), fun::id) |> ignore
     session.close()
   var committed = false
   try
@@ -258,8 +261,8 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
     exec-agent.commit()
     committed := true
   finally =>
-    # The merge writes committed reviews into the main worktree. Copying them first can
-    # leave untracked files at those paths that Git refuses to overwrite.
+    # The merge writes committed reviews into the main worktree. Copying them first
+    # can leave untracked files at those paths that Git refuses to overwrite.
     let skipped = if committed => git::files([".agent-files/reviews"]) else => []
     copy-reviews(main-dir, skipped)
 

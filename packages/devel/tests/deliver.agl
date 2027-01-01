@@ -1,4 +1,5 @@
 import std/fs
+import std/fun
 import std/git
 import std/os
 import std/path as paths
@@ -17,9 +18,16 @@ let reviewer: Agent = AgentClaude("reviewer")
 let reviser: Agent = AgentClaude("reviser")
 
 def verdict(result: VerifyResult) -> text = "%{result as json}"
-def complete(next-task: Option[path] = None) -> text = verdict(VerifyResult::Complete(next-task))
+def complete() -> text = verdict(VerifyResult::Complete)
 def incomplete(reason: text) -> text = verdict(Incomplete(reason))
 def next-reply(task: Option[path]) -> text = "%{task as json}"
+def is-verification(call: AgentCall) -> bool = call.prompt.contains("\"reason\"")
+
+@doc("Reply to a request that verifies a task and selects the next one.")
+def verified(result: VerifyResult, next-task: Option[path]) -> text =
+  "%{VerifyAndSelectResult(result, next-task) as json}"
+
+def selects-after-verification(call: AgentCall) -> bool = call.prompt.contains("next-task-file")
 
 def assert-clean-at(file: path) -> unit =
   assert(fs::is-file(file), "%{file} is missing")
@@ -118,28 +126,35 @@ scope task-selection
       orchestrator.select-ready-tasks([task-file(4), task-file(1)], [task-file(2)], "tasks")
     assert-eq(selected, [task-file(3)])
     assert-sent(calls.all()[0], [task-file(1), task-file(2)])
+
+  @test
+  def states-that-no-task-is-running() -> unit =
+    let calls = script-agent(["[]"])
+    assert-eq(orchestrator.select-ready-tasks([], [], "tasks"), [])
+    assert-sent(calls.all()[0], ["None"])
 end task-selection
 
 scope verification
   @test
-  def returns-the-verdict() -> unit =
-    let calls = script-agent([incomplete("No tests")])
-    let result = orchestrator.verify-task("tasks/TASK_1.md", "tasks")
-    assert-eq(result, Incomplete("No tests"))
-    assert-sent(calls.all()[0], ["tasks/TASK_1.md", "tasks/PROGRESS.md"])
+  @cases([VerifyResult::Complete, Incomplete("No tests")])
+  def returns-the-verdict(result: VerifyResult) -> unit =
+    let calls = script-agent([verdict(result)])
+    assert-eq(orchestrator.verify-task("tasks/TASK_1.md"), result)
+    assert-sent(calls.all()[0], ["tasks/TASK_1.md", "`Complete`", "`Incomplete`"])
 
   @test
-  def returns-the-verdict-on-a-worktree() -> unit =
-    let calls = script-agent([complete()])
-    let result = orchestrator.verify-worktree-task("tasks/TASK_1.md")
-    assert-eq(result, VerifyResult::Complete(None))
-    assert-sent(calls.all()[0], ["tasks/TASK_1.md"])
+  def returns-the-verdict-and-the-next-task() -> unit =
+    let calls = script-agent([verified(VerifyResult::Complete, Some("tasks/TASK_2.md"))])
+    let reply = orchestrator.verify-and-select-next-task("tasks/TASK_1.md", "tasks")
+    assert-eq(reply, VerifyAndSelectResult(VerifyResult::Complete, Some("tasks/TASK_2.md")))
+    assert-sent(calls.all()[0],
+      ["tasks/TASK_1.md", "tasks/PROGRESS.md", "`Complete`", "`Incomplete`"])
 
   @test
   def does-not-revise-a-complete-task() -> unit =
     let calls = script-agent([])
-    let verify: () -> VerifyResult = fn() => VerifyResult::Complete(Some("tasks/TASK_2.md"))
-    assert-eq(executor.revise-until-complete("tasks/TASK_1.md", verify), Some("tasks/TASK_2.md"))
+    let final = VerifyAndSelectResult(VerifyResult::Complete, Some("tasks/TASK_2.md"))
+    assert-eq(executor.revise-until-complete("tasks/TASK_1.md", fn() => final, .result), final)
     assert-eq(calls.size(), 0)
 
   @test
@@ -148,10 +163,11 @@ scope verification
     let verdicts: array[VerifyResult] = [
       Incomplete("No tests"),
       Incomplete("No docs"),
-      VerifyResult::Complete(None),
+      VerifyResult::Complete,
     ]
     let verify = fn() => verdicts.remove-at(0)
-    assert-eq(executor.revise-until-complete("tasks/TASK_1.md", verify), None)
+    let final = executor.revise-until-complete("tasks/TASK_1.md", verify, fun::id)
+    assert-eq(final, VerifyResult::Complete)
     assert-eq(calls.size(), 2)
     assert-sent(calls.all()[0], ["tasks/TASK_1.md", "No tests"])
     assert-sent(calls.all()[1], ["tasks/TASK_1.md", "No docs"])
@@ -239,21 +255,25 @@ def deliver-sequentially(verify: bool) -> unit =
 
 scope sequential-delivery
   @test
-  @doc("The verifier's verdict sends the task back and names the next one.")
+  @doc("One reply of the verifier both sends the task back or accepts it, and names the next one.")
   def delivers-a-verified-task() -> unit =
     init-repo()
     let calls = script-agent([
       next-reply(Some("tasks/TASK_1.md")),
       "",
-      incomplete("No tests"),
+      verified(Incomplete("No tests"), Some("tasks/TASK_1.md")),
       "",
-      complete(),
+      verified(VerifyResult::Complete, Some("tasks/TASK_2.md")),
+      "",
+      verified(VerifyResult::Complete, None),
     ])
     deliver-sequentially(true)
     let agents = calls.all().map(.agent)
-    assert-eq(agents, [orchestrator, executor, orchestrator, executor, orchestrator])
+    assert-eq(agents,
+      [orchestrator, executor, orchestrator, executor, orchestrator, executor, orchestrator])
     assert-sent(calls.all()[1], ["tasks/TASK_1.md"])
     assert-sent(calls.all()[3], ["tasks/TASK_1.md", "No tests"])
+    assert-sent(calls.all()[5], ["tasks/TASK_2.md"])
 
   @test
   def selects-the-next-task-without-verification() -> unit =
@@ -357,7 +377,7 @@ def fail-at(stage: text, call: AgentCall) -> text =
 def orchestrate(second: path, call: AgentCall) -> text =
   if
     | call.agent != orchestrator => work(second, call)
-    | call.prompt.contains("next-task-file") => complete()
+    | is-verification(call) => complete()
     | call.prompt.contains("PROGRESS.md") => "%{["tasks/TASK_1.md", "tasks/TASK_2.md"] as json}"
     | else => unexpected(call)
 
@@ -484,7 +504,7 @@ scope parallel-delivery
     done
     # One selection at first and one after each merge; one verification per task.
     let orchestrated = prompts-of-agent(calls, orchestrator)
-    let selections = orchestrated.select(fn(prompt) => not prompt.contains("next-task-file"))
+    let selections = orchestrated.select(.contains("PROGRESS.md"))
     assert-eq(orchestrated.size(), 5)
     assert-eq(selections.size(), 3)
     # After the first merge one task is merged and the other running.
@@ -504,7 +524,8 @@ def deliver-one(call: AgentCall) -> text =
     | call.agent == executor and call.prompt.contains("TASK_1.md") =>
       commit-file("one.txt", "one\n") |> ignore
       ""
-    | call.agent == orchestrator and call.prompt.contains("next-task-file") => complete()
+    | call.agent == orchestrator and selects-after-verification(call) =>
+      verified(VerifyResult::Complete, None)
     | call.agent == orchestrator and call.prompt.contains("PROGRESS.md") =>
       next-reply(Some("tasks/TASK_1.md"))
     | else => unexpected(call)
@@ -515,7 +536,7 @@ def deliver-quietly(call: AgentCall) -> text =
     | is-cleanup-review(call) => "[]"
     | call.prompt.contains("\"severity\"") => "%{Review([]) as json}"
     | call.prompt.contains("\"boolean\"") => "false"
-    | call.prompt.contains("next-task-file") => complete()
+    | selects-after-verification(call) => verified(VerifyResult::Complete, None)
     | call.prompt.contains("PROGRESS.md") => next-reply(Some("tasks/TASK_1.md"))
     | call.prompt.contains("TASK_1.md") => ""
     | else => unexpected(call)
