@@ -9773,6 +9773,17 @@ class TestImports:
         assert preserved.ok, preserved.diagnostics
         assert _int(preserved.value) == 2
 
+    def test_an_entry_runs_every_item_after_its_wildcard_import(self, tmp_path: Path) -> None:
+        (tmp_path / "tools").mkdir()
+        (tmp_path / "tools" / "add.agl").write_text("def add() -> int = 1\n")
+        s = repl_session_with_root(tmp_path)
+
+        result = s.eval_entry("import tools/*::*\nlet one = add()\nlet two = one + 1\ntwo")
+
+        assert result.ok, result.diagnostics
+        assert result.value == IntValue(2)
+        assert {name for name, _, _ in s.bindings()} == {"one", "two"}
+
     def test_direct_imports_replaced_by_wildcard_for_each_matched_module(
         self, tmp_path: Path
     ) -> None:

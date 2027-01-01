@@ -3475,6 +3475,8 @@ class TestDivisionRequiresSurroundingSpace:
             ("a/b/2", "a/b"),
             ("2/a/b", "a/b"),
             ("f(x)/a/b", "a/b"),
+            ("f(a/b)", "a/b"),
+            ("a/b c", "a/b"),
         ],
     )
     def test_a_name_route_is_named_whole_and_only_by_its_names(
@@ -3485,9 +3487,10 @@ class TestDivisionRequiresSurroundingSpace:
 
         assert raised.value.route == route
 
-    def test_a_clinging_slash_not_in_a_route_names_none(self) -> None:
+    @pytest.mark.parametrize("source", ["10/2", "a/ b", "a /b c"])
+    def test_a_clinging_slash_not_in_a_route_names_none(self, source: str) -> None:
         with pytest.raises(LexError) as raised:
-            lark_tok("10/2")
+            lark_tok(source)
 
         assert not isinstance(raised.value, ModuleRouteError)
 
@@ -3711,6 +3714,10 @@ class TestSpacedQualifierAdvisories:
     def test_tight_qualifier_records_nothing(self) -> None:
         assert self._advisories("config::x") == []
         assert self._advisories("app/config::x") == []
+
+    @pytest.mark.parametrize("source", ["config ::", "config ::\n", "config ::1"])
+    def test_a_qualifier_with_no_member_records_nothing(self, source: str) -> None:
+        assert self._advisories(source) == []
 
     def test_spaced_route_records_its_full_run_and_member(self) -> None:
         (advisory,) = self._advisories("app/config ::x")

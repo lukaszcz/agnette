@@ -84,6 +84,16 @@ def test_static_diagnostics_name_the_file_and_use_file_positions(tmp_path: Path)
     )
 
 
+def test_a_diagnostic_of_an_entry_within_a_line_spans_its_file_columns(tmp_path: Path) -> None:
+    source = 'let a = 1; let b: int = "text"'
+
+    diagnostic = _load(tmp_path, source + "\n")[-1].diagnostics[0]
+
+    assert (diagnostic.line, diagnostic.end_line) == (1, 1)
+    assert diagnostic.column is not None and diagnostic.end_column is not None
+    assert source[diagnostic.column - 1 : diagnostic.end_column - 1] == 'let b: int = "text"'
+
+
 def test_warnings_name_the_file_and_use_file_positions(tmp_path: Path) -> None:
     path = tmp_path / "f.agl"
     path.write_text('let v = "x"\n\n\nexec $ echo %{v}\n', encoding="utf-8")

@@ -7,6 +7,7 @@ from pathlib import Path
 from agnette.agl.repl.session import ReplSession
 from agnette.agl.semantics.types import ExceptionType
 from tests._agl_helpers import eval_ok, repl_session
+from tests.agl.loop_steps import loop_steps_in
 
 
 def test_a_redeclared_cycle_of_bases_is_displayed() -> None:
@@ -143,3 +144,15 @@ def test_a_base_is_spelled_afresh_after_a_reset() -> None:
     shown = _extends_line(session.info_of("Y"))
 
     assert shown.endswith(("Z", "K"))
+
+
+def test_aliases_of_other_types_leave_the_work_of_spelling_a_base_alone() -> None:
+    def steps(aliases: int) -> int:
+        session = repl_session()
+        for entry in ["exception X", "exception Y extends X", "exception X"]:
+            eval_ok(session, entry)
+        eval_ok(session, "\n".join(f"type A{i} = int" for i in range(aliases)))
+        eval_ok(session, "Y")
+        return loop_steps_in(lambda: eval_ok(session, "Y"))
+
+    assert steps(20) < 1.5 * steps(5)

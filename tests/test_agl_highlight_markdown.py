@@ -198,6 +198,7 @@ def test_unmatched_inline_code_delimiter_does_not_hide_markdown_comments(prose: 
         "<script>\n<!-- literal <div> in raw HTML\n</script>\n\n",
         "<div>\n<section>\n</span>\n<hr>\n<!-- literal in raw HTML\n</div>\n\n",
         "<span>inline HTML <!-- note --></span>\n\n",
+        "<span>inline HTML left open.\n\n",
     ],
 )
 def test_comment_delimiters_in_markdown_blocks_do_not_hide_context(block: str) -> None:
