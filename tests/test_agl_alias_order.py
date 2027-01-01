@@ -493,6 +493,54 @@ def test_a_result_that_does_not_fit_its_context_is_an_ordinary_mismatch(
         check_agl_program(tmp_path, {"entry": source})
 
 
+@pytest.mark.parametrize("wrapping", ["{}", "gid({})", "gid(gid({}))", "pk(gid({0}), gid({0}))"])
+@pytest.mark.parametrize(
+    ("value", "stated", "expected"),
+    [
+        ("tp", "Tr[P]", "Tr[text]"),
+        ("held()", "array[Tr[P]]", "array[Tr[text]]"),
+        ("held()", "array[Tr[P]]", "array[Tr[PP]]"),
+        ("Box(tp)", "Box[Tr[P]]", "Box[Tr[text]]"),
+        ("taker()", "Tr[P] -> unit", "Tr[R] -> unit"),
+        ("eater()", "array[P] -> unit", "array[R] -> unit"),
+    ],
+)
+def test_a_value_keeps_the_arguments_it_states_through_generic_calls(
+    tmp_path: Path, wrapping: str, value: str, stated: str, expected: str
+) -> None:
+    definitions = """
+def held() -> array[Tr[P]] = raise Abort(message = "")
+def taker() -> Tr[P] -> unit = raise Abort(message = "")
+def eater() -> array[P] -> unit = raise Abort(message = "")
+"""
+    call = wrapping.format(value)
+    kept = _types(tmp_path / "kept", definitions, f"  let joined: {stated} = {call}\n")
+    other = _types(tmp_path / "other", definitions, f"  let joined: {expected} = {call}\n")
+    assert (kept, other) == (stated, None)
+
+
+@pytest.mark.parametrize(
+    "stated",
+    ["Tr[Id[Box[P]]]", "Tr[Box[Id[Box[P]]]]", "int -> Tr[Id[Box[P]]]", "array[Tr[Id[array[int]]]]"],
+)
+def test_a_function_passed_along_takes_the_trait_arguments_of_its_value(
+    tmp_path: Path, stated: str
+) -> None:
+    definitions = f"""
+def stating() -> {stated} = raise Abort(message = "")
+def passed[A](value: A, f: A -> A) -> A = f(value)
+"""
+    body = "  let joined = passed(stating(), gid)\n"
+    assert _types(tmp_path, definitions, body) == stated
+
+
+def test_values_stating_different_trait_arguments_disagree_through_generic_calls(
+    tmp_path: Path,
+) -> None:
+    body = "  let joined = pk(gid([tp]), gid([tt]))\n"
+    assert _types(tmp_path, "", body) is None
+
+
 def test_a_value_of_unknown_alias_arguments_takes_the_others(tmp_path: Path) -> None:
     body = "  let joined = pk(pk(mktag(), tag-n), tag-n)\n"
     assert _types(tmp_path, "", body) == "Tag[int]"
@@ -722,6 +770,36 @@ def boxed[A](x: A, f: Fun[A, Tag[A]]) -> Tag[A] = raise Abort(message = "")
 """
     body = f"  let f = pk2(fixed, ref)\n  let joined = {expression}\n"
     assert _types(tmp_path, _CONSUMERS + _TAGGED + definitions, body) == expected
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        pytest.param("crowded(p, crowd())", "P", id="takes-through-an-array"),
+        pytest.param("crowded(r, crowd())", None, id="takes-only-its-own"),
+        pytest.param("stocked(r, stock())", "text", id="takes-and-gives"),
+        pytest.param("settled(fn(x) => x, holder())", "Tr[P]", id="takes-a-trait-value"),
+    ],
+)
+def test_a_type_argument_converts_by_where_the_fields_take_and_give_it(
+    tmp_path: Path, expression: str, expected: str | None
+) -> None:
+    definitions = """
+record Crowd[A]
+  eaters: array[Eat[A]]
+record Stock[A]
+  first: Eat[A]
+  second: Eat[A]
+  stored: Box[A]
+def crowd() -> Crowd[P] = raise Abort(message = "")
+def stock() -> Stock[P] = raise Abort(message = "")
+def holder() -> Eat[Tr[P]] = raise Abort(message = "")
+def crowded[A](x: A, crowd: Crowd[A]) -> A = x
+def stocked[A](x: A, stock: Stock[A]) -> A = x
+def settled[A](f: A -> A, holder: Eat[A]) -> A = raise Abort(message = "")
+"""
+    body = f"  let joined = {expression}\n"
+    assert _types(tmp_path, _CONSUMERS + definitions, body) == expected
 
 
 @pytest.mark.parametrize(

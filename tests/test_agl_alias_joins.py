@@ -278,6 +278,21 @@ def test_mismatches_remain_errors(tmp_path: Path, expression: str, offender: str
     assert _rejected_at(tmp_path, _probe("", [expression])) == offender
 
 
+def test_a_branch_that_fits_no_sibling_alias_is_rejected_itself(tmp_path: Path) -> None:
+    declarations = """
+def turn(f: P -> P) -> R -> P = raise Abort(message = "")
+def given[A, B](value: B, f: A -> A) -> B = value
+def same[A](value: A) -> A = value
+"""
+    call = "given(1, if true => turn | else => same(turn))"
+    source = _probe(declarations, [call])
+    with pytest.raises(AglTypeError) as raised:
+        check_agl_program(tmp_path, {"entry": source})
+
+    assert raised.value.span is not None
+    assert raised.value.span.start_offset == source.index("same(turn)") + len("same(")
+
+
 _HELPERS = """
 def choose[A](a: A, f: A -> A, b: A) -> A = a
 def extend[A](items: array[A], item: A) -> array[A] = items
@@ -322,6 +337,7 @@ def test_joins_in_context(tmp_path: Path, expression: str, expected: str) -> Non
         pytest.param("none()", "array[P]", id="element"),
         pytest.param("blank()", "Tag[P]", id="phantom"),
         pytest.param("[blank()]", "array[Tag[P]]", id="phantom-element"),
+        pytest.param("pick(named(), named(), named())", "Id[P]", id="aliased-results"),
     ],
 )
 def test_a_context_gives_its_aliases_to_an_unknown_argument(
@@ -329,9 +345,19 @@ def test_a_context_gives_its_aliases_to_an_unknown_argument(
 ) -> None:
     source = (
         f'{_DECLARATIONS}def blank[A]() -> Tag[A] = ""\n'
+        "def named[A]() -> Id[A] = named()\n"
         f"def probe() -> unit =\n  let v: {expected} = {expression}\n  ()\n()\n"
     )
     assert _let_types(tmp_path, source) == [expected]
+
+
+def test_an_enum_member_takes_the_type_arguments_its_context_states(tmp_path: Path) -> None:
+    source = (
+        f"{_DECLARATIONS}enum Meal[T]\n  | Eater(eat: T -> unit)\n  | Nothing\n"
+        "def eat(x: P) -> unit = ()\n"
+        "def probe() -> unit =\n  let v: Meal[text] = Eater(eat)\n  ()\n()\n"
+    )
+    assert _let_types(tmp_path, source) == ["Meal::Eater[text]"]
 
 
 _SOLVER_CASES = """

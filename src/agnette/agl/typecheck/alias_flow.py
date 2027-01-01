@@ -86,6 +86,8 @@ class _Place:
     exact: bool = False
     # A parameter of the function type it is part of.
     param: bool = False
+    # Its type has exact arguments, as has that of every place a flow joins to it.
+    trait: bool = False
     # The chain stated for it: by a type it is part of, a type argument or a trait argument.
     stated: Chain | None = None
     # Stated by a written type or a type argument, which no sibling value decides.
@@ -379,6 +381,7 @@ class AliasFlow:
         if isinstance(typ, InferenceVarType):
             return self._place(typ)
         place = self._new_place(exact)
+        place.trait = exact_arguments(typ)
         place.stated, place.written, place.known = typ.aliases, not as_value, as_value and not exact
         inner = exact or exact_arguments(typ)
         for index, part in enumerate(type_children(typ)):
@@ -430,7 +433,7 @@ class AliasFlow:
 
     def _child(self, place: _Place, index: int, exact: bool, param: bool) -> _Place:
         """The place of child *index* of *place*; *param* for a function's parameter."""
-        exact = exact or place.exact
+        exact = exact or place.exact or place.trait
         child = place.children.get(index)
         if child is not None:
             if exact and not child.exact:
@@ -512,6 +515,8 @@ class AliasFlow:
         source.out.append(edge)
         target.into.append(edge)
         self._forget_values()
+        if source.trait != target.trait:
+            self._make_trait(target if source.trait else source)
         if source.stated is not None:
             if pin or (exact and not source.known):
                 self._state(target, edge.carry(source.stated), pin, constraint, source.written)
@@ -524,6 +529,21 @@ class AliasFlow:
             self._follow(edge, a, b)
         if exact:
             self._link(target, source, strip, add, True, pin, constraint, fill, offer)
+
+    def _make_trait(self, start: _Place) -> None:
+        """Mark *start* and the places flows join to it as of a type with exact arguments.
+
+        In ``gid(gid(names))`` with ``names: array[Display[Name]]``, the ``Name`` stays exact
+        through the element of both results.
+        """
+        pending = [start]
+        while pending:
+            place = pending.pop()
+            if place.trait:
+                continue
+            place.trait = True
+            pending += [edge.target for edge in place.out]
+            pending += [edge.source for edge in place.into]
 
     def _state(
         self, place: _Place, chain: Chain, pin: bool, constraint: Constraint, written: bool
@@ -986,8 +1006,11 @@ class AliasFlow:
             hidden is not None
             and hidden.hides
             and not (place is not None and place.written)
-            and not (
-                children or isinstance(result, (DecimalType, JsonType, EnumType, ExceptionType))
+            and (
+                hidden.exact
+                or not (
+                    children or isinstance(result, (DecimalType, JsonType, EnumType, ExceptionType))
+                )
             )
         ):
             return hidden.fresh()
@@ -1012,18 +1035,29 @@ class AliasFlow:
         if place in self._busy or value is not None and place not in self._wrapping:
             return value
         seen.add(place)
+        found = self._filled_through(place, seen, fill=False)
+        context = self._filled_through(place, seen, fill=True)
+        # A context stating a sibling of what takes the place is a mismatch, not a join.
+        if found is None or (
+            context is not None and _same(_common_suffix((found, context), self._agreed), context)
+        ):
+            found = context
+        if value is None:
+            return found
+        # What the unknown inside a wrapping value takes comes after its wrappers.
+        return value if found is None else value + strip_alias_wrappers(found, value)
+
+    def _filled_through(self, place: _Place, seen: set[_Place], *, fill: bool) -> Chain | None:
+        """What the places that *place* flows to ask of it: those of its context with *fill*."""
         found: Chain | None = None
         for edge in place.out:
-            if edge.target in seen or not self._counts(edge):
+            if edge.fill != fill or edge.target in seen or not self._counts(edge):
                 continue
             below = self._filled(edge.target, seen)
             if below is not None:
                 chain = edge.asks(below)
                 found = chain if found is None else _common_suffix((found, chain), self._agreed)
-        if value is None:
-            return found
-        # What the unknown inside a wrapping value takes comes after its wrappers.
-        return value if found is None else value + strip_alias_wrappers(found, value)
+        return found
 
     def _agreed(self, args: Sequence[Type]) -> Type | None:
         """The join of alias arguments as they stand, or ``None`` if they differ."""
@@ -1102,6 +1136,8 @@ class _Hidden:
     # What a function that is not a lambda returns: a stated chain there would dictate
     # the instance of a generic function, and with it the aliases of its parameters.
     returned: bool = False
+    # Beneath an exact argument, where no type widens to another.
+    exact: bool = False
 
     def below(self, node: Type, index: int) -> _Hidden | None:
         """The hiding for child *index* of *node*: one a lambda reads has none."""
@@ -1109,6 +1145,6 @@ class _Hidden:
             return None
         if self.reads is None and isinstance(node, FunctionType) and index == len(node.params):
             return replace(self, hides=True, returned=True)
-        if not self.hides and exact_arguments(node):
-            return replace(self, hides=True)
+        if not self.exact and exact_arguments(node):
+            return replace(self, hides=True, exact=True)
         return self

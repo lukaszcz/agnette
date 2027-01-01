@@ -629,7 +629,6 @@ class ConstructorChecker:
             variables = inferred
             instantiated = instantiated_signature(sig, variables)
             result = instantiated.result_template
-            self._unify_member_with_expected(result, expected, span, owner_name)
             # The expected type fixes the parameters before the arguments are checked: a
             # lambda without annotations takes its parameter types from it, and other
             # arguments widen to them.
