@@ -22,6 +22,19 @@ enum VerifyResult
   | Incomplete
       reason: text
 
+let progress-format = """
+  ## Format of PROGRESS.md
+
+  Only three sections:
+  1. Task status for each task (a list)
+      - done / blocked / unblocked (not started / in progress)
+  2. Next unblocked task
+  3. Completion log
+      - ONE line per task as each task lands (explicitly state this requirement)
+
+  Keep PROGRESS.md concise.
+  """
+
 def make-tasks-prompt(plan-file: path, tasks-dir: path, instructions: text = "") -> text =
   let instructions' =
     if text::is-empty(instructions) => ""
@@ -38,16 +51,7 @@ def make-tasks-prompt(plan-file: path, tasks-dir: path, instructions: text = "")
   - NONE of the created tasks may contain any unverified assumptions or open decisions. Make reasonable decisions to settle all questions and perform necessary verifications. Ask about major decisions only when you're unable to resolve them yourself.
   - When the plan requires benchmarking or time-consuming validation, make sure the validation is not excessive and does not block iterative development (but don't overrule the plan where it is explicit). Unless explicitly specified otherwise in the plan, avoid requiring heavy benchmarks or validation in multiple tasks, and prefer light intermediate checks with full validation only at the end of major milestones.
 
-  ## Format of PROGRESS.md
-
-  Only three sections:
-  1. Task status for each task (a list)
-      - done / blocked / unblocked (not started / in progress)
-  2. Next unblocked task
-  3. Completion log
-      - ONE line per task as each task lands (explicitly state this requirement)
-
-  Keep PROGRESS.md concise.
+  %{progress-format}
 
   %{instructions'}
   """
@@ -88,16 +92,7 @@ def update-task-progress-prompt(tasks-dir: path) -> text =
   """
   Update %{tasks-dir}/PROGRESS.md to track current task progress - completed and remaining tasks, next unblocked task (not yet completed and not blocked by other tasks).
 
-  ## Format of PROGRESS.md
-
-  Only three sections:
-  1. Task status for each task (list)
-      - done / blocked / unblocked (not started / in progress)
-  2. Next unblocked task
-  3. Completion log
-      - ONE line per task as each task lands (explicitly state this requirement)
-
-  Keep PROGRESS.md concise.
+  %{progress-format}
   """
 
 def check-task-prompt(task-file: path) -> text =
@@ -131,7 +126,7 @@ def verify-worktree-task-prompt(task-file: path) -> text =
   ## Response
 
   - If %{task-file} is complete, return `Complete` with `None`.
-  - If %{task-file} is not complete, return `Incomplete` with a reason for why the task is not complete.
+  - If %{task-file} is not complete, return `Some` with a reason for why the task is not complete.
   """
 
 def Agentic::verify-worktree-task(self, task-file: path) -> VerifyResult =
@@ -159,20 +154,19 @@ def Agentic::select-next-task(self, task-file: Option[path], tasks-dir: path) ->
   Revise the implementation of `task-file` until `verify` reports it complete, and return the next task that `verify` names.
 """)
 def Agentic::revise-until-complete(self, task-file: path, verify: () -> VerifyResult) -> Option[path] =
-  var next-task: Option[path] = None
   do
     log::info("Verifying task %{task-file}")
     let r = verify()
     case r of
       | Complete(next-task-file) =>
         log::info("Task complete")
-        next-task := next-task-file
+        return next-task-file
       | Incomplete(reason) =>
         log::info("Task incomplete: %{reason}")
         log::info("\nRevising implementation of %{task-file}")
         self.implement-task(task-file, Some(reason))
-  until r is Complete
-  next-task
+  done
+  None
 
 @doc("""
   Review and revise the changes made since `base` to implement `task-file`, in at most `max-refine-steps` rounds, then, if `simplify`, apply cleanups of them and commit those.

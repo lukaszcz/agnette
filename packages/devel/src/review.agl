@@ -26,7 +26,7 @@ record Issue
 record Review
   issues: array[Issue]
 
-enum ReviseIssueResponse
+enum IssueStatus
   | Valid(fix-description: text)
   | Invalid(reason: text)
 
@@ -52,12 +52,12 @@ def revise-issue-prompt(issue: Issue) -> text =
   - If the issue wasn't valid, respond with `Invalid` and the reason for invalidity.
   """
 
-def Agentic::revise-issue(self, issue: Issue) -> ReviseIssueResponse =
+def Agentic::revise-issue(self, issue: Issue) -> IssueStatus =
   self.ask(revise-issue-prompt(issue))
 
 @doc("Revise the issues of `review` one at a time, and return whether a valid one was MEDIUM, HIGH or CRITICAL.")
 def Agentic::revise-review(self, review: Review) -> bool =
-  var ct: bool = false
+  var result: bool = false
   for issue in review.issues do
     log::info(issue as json)
     let r = self.revise-issue(issue)
@@ -65,9 +65,9 @@ def Agentic::revise-review(self, review: Review) -> bool =
     log::info-nl()
     let counts = issue.severity is HIGH or issue.severity is CRITICAL or issue.severity is MEDIUM
     if r is Valid and counts =>
-      ct := true
+      result := true
   done
-  ct
+  result
 
 def revise-whole-review-prompt(review: text) -> text =
   """
