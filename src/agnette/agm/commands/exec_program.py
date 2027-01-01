@@ -450,6 +450,8 @@ def run(
     it, and the discovery's compiled entry is reused only if governed by it.
     """
     warning_policy = WarningPolicy() if warning_policy is None else warning_policy
+    cached = args.pipeline_cache
+    cached_pipeline = cached if isinstance(cached, ProgramDiscoveryArtifacts) else None
     # The program source comes either from an inline ``-c/--code`` argument
     # or from a file.  The CLI layer guarantees exactly one is provided; the
     # defensive ``else`` keeps ``run`` safe when called directly.
@@ -458,8 +460,13 @@ def run(
         entry_path: Path | None = None
         diagnostic_source_name: str | None = None
     elif args.file is not None:
-        source = read_text_arg(Path(args.file))
         entry_path = Path(args.file)
+        # Discovery may have read the file already, and a pipe can be read only once.
+        source = (
+            cached_pipeline.source
+            if cached_pipeline is not None and cached_pipeline.entry_path == entry_path
+            else read_text_arg(entry_path)
+        )
         diagnostic_source_name = args.file
     else:
         print(f"error: {NO_PROGRAM_SOURCE}", file=sys.stderr)
@@ -500,13 +507,11 @@ def run(
         exit_for_config_key_error(config_view.locate(exc))
     resolve_agent_spec = host_agent_spec_resolver(config_view)
 
-    cached_pipeline = args.pipeline_cache
     # Compiled once per invocation against the module roots assembled above: help and the
     # tail split that ran before this hand over what they compiled.
     discovery = (
         cached_pipeline.discovery
-        if isinstance(cached_pipeline, ProgramDiscoveryArtifacts)
-        and cached_pipeline.source == source
+        if cached_pipeline is not None
         and cached_pipeline.entry_path == entry_path
         and cached_pipeline.roots == exec_roots.roots
         and cached_pipeline.default_stdlib == (not args.no_stdlib)
@@ -758,7 +763,6 @@ def run_registered(
     args: ExecArgs,
     package: str | None = None,
     command_path: str | None = None,
-    pipeline_cache: ProgramDiscoveryArtifacts | None = None,
     warning_policy: WarningPolicy | None = None,
 ) -> None:
     """Run an installed reference, verifying a registered command against its manifest.
@@ -819,7 +823,6 @@ def run_registered(
             args,
             file=str(target.entry_path.resolve()),
             program=(target.declaration_path if args.program is None else args.program),
-            pipeline_cache=(pipeline_cache if pipeline_cache is not None else args.pipeline_cache),
         ),
         entry_module_segments=target.module_id.segments,
         reserved_flags=(EXEC_RESERVED_FLAGS if command_path is None else REGISTERED_RESERVED_FLAGS),

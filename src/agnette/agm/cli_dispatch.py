@@ -408,6 +408,7 @@ class RegisteredProgramCommand(TyperCommand):
         exec_args = ExecArgs(
             file=self._program,
             argument_tokens=list(ctx.args),
+            pipeline_cache=cached_pipeline,
             **cast(_RunOptionValues, ctx.params),
         )
         from agnette.agm.cli_support.warning_levels import command_warning_policy
@@ -421,7 +422,6 @@ class RegisteredProgramCommand(TyperCommand):
                 args=exec_args,
                 package=self._registration.package,
                 command_path=self._path_name,
-                pipeline_cache=cached_pipeline,
                 warning_policy=warning_policy,
             )
         except ProgramHelpRequested as exc:

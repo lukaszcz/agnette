@@ -911,6 +911,26 @@ class TestExecCommandInline:
         assert "error:" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("before_file", [False, True], ids=["after", "before"])
+def test_a_program_read_from_a_pipe_takes_its_options_on_either_side(
+    runner: CliRunner, before_file: bool
+) -> None:
+    """Finding the FILE after an option reads the program, and a pipe gives it only once."""
+    source = b"program def main(@arg-named name: text) -> unit = print name\n"
+    reader, writer = os.pipe()
+    try:
+        os.write(writer, source)
+        os.close(writer)
+        file = f"/dev/fd/{reader}"
+        option = ["--name", "there"]
+
+        result = invoke(runner, ["exec", *([*option, file] if before_file else [file, *option])])
+    finally:
+        os.close(reader)
+
+    assert result.output == "there\n"
+
+
 class TestInlineSourceDiagnostics:
     """Diagnostics that only inline (`-c`) source can trigger explain themselves.
 
