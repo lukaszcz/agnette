@@ -83,7 +83,7 @@ _FORMS: dict[str, str] = {
 #: The form each word opening a header begins, whether or not what follows it made it a keyword.
 _HEADERS: dict[str, str] = {
     KW_IMPORT: _IMPORT,
-    KW_USE: "A 'use' is written 'use S', 'use S::*' or 'use S::{name}'.",
+    KW_USE: "A 'use' is written 'use S as T', 'use S::*' or 'use S::{name}'.",
     KW_EXPORT: "An export is written 'export a/b' or 'export a/b::{name}'.",
 }
 

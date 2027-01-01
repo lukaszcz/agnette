@@ -83,6 +83,7 @@ def test_a_borrowed_statement_names_the_form_agl_writes(
         ("import std/text::(trim)", "'import a/b::{name}'"),
         ("export std/text::(trim)", "'export a/b::{name}'"),
         ("use std/text::(trim)", "'use S::{name}'"),
+        ("import std/text\nuse std/text", "'use S as T'"),
         ("enum C = A | B\n\nscope S\n  use C hiding A\nend S", "'use S::*'"),
         ("/* a remark */\nlet x = 1", "'#'"),
         ("let x =\u00a01", "ordinary space"),
