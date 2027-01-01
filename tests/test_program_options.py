@@ -151,6 +151,7 @@ def _registered_command_flags() -> set[str]:
 
     from agnette.agm import cli
     from agnette.agm.cli_dispatch import RegisteredProgramCommand, registered_run_options
+    from agnette.config.context import current_config_context
     from agnette.packages.activation import CommandRegistration
 
     command = RegisteredProgramCommand(
@@ -158,6 +159,7 @@ def _registered_command_flags() -> set[str]:
         "tools/run::main",
         CommandRegistration("tools", "tools/run::main"),
         registered_run_options(click.Context(typer.main.get_command(cli.app))),
+        current_config_context(),
     )
     return {
         flag

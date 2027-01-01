@@ -177,7 +177,7 @@ def _merge_config(base: TomlDict, override: TomlDict) -> TomlDict:
 def _workspace_branch(proj_dir: Path, cwd: Path, env: Mapping[str, str] | None) -> str | None:
     """Return the branch of the current branch workspace, fixed for the process at first use.
 
-    One invocation reads its config layers several times, and finding the workspace runs git.
+    One invocation reads its config layers several times, and finding the workspace may run git.
     """
 
     def find() -> str | None:

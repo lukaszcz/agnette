@@ -28,5 +28,5 @@ A workspace's environment combines its dependencies' paths with the project's do
 - `src/agnette/agm/project/worktree.py` — worktree creation and branch/remote synchronization.
 - `src/agnette/agm/project/workspace_env.py`, `workspace_shell.py`, `workspace_setup.py` — environment, shell wrapper, setup scripts.
 - `src/agnette/agm/project/dependency_env.py`, `dependency_checkout.py`, `config_git.py` — dependency environment, checkout discovery, config-directory git.
-- `src/agnette/vcs/git.py` — shared git integration; `src/agnette/agm/tmux/` — tmux sessions and layout.
+- `src/agnette/vcs/git.py` — shared git integration; `vcs/checkout.py` — recognizes checkouts from their files, so finding the project runs no git; `src/agnette/agm/tmux/` — tmux sessions and layout.
 - `src/agnette/agm/commands/init.py`, `workspace/`, `worktree/`, `dep/`, `sync/`, `tmux/`, `config/` — the management commands.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,6 @@ from agnette.vcs.git import (
     branch_delete,
     branch_upstream,
     checkout_root,
-    containing_root,
     create_tracking_branch,
     current_branch,
     default_branch_from_remote,
@@ -24,6 +24,7 @@ from agnette.vcs.git import (
     fetch,
     fetch_output,
     fetch_prune_all,
+    find_checkout_root,
     find_first_git_repo,
     first_git_repo,
     git_common_dir,
@@ -53,34 +54,180 @@ from tests._git_helpers import (
     git_output,
     git_run,
     init_repo,
+    write_file,
 )
 
+
+def _plain(repo: Path, _env: dict[str, str]) -> Path:
+    return repo
+
+
+def _plain_file(repo: Path, _env: dict[str, str]) -> Path:
+    return repo / "README.md"
+
+
+def _git_directory(repo: Path, _env: dict[str, str]) -> Path:
+    return repo / ".git" / "refs"
+
+
+def _linked_worktree(repo: Path, env: dict[str, str]) -> Path:
+    return add_linked_worktree(repo, repo / "nested" / "linked", env, branch="topic/one")
+
+
+def _linked_worktree_of_a_bare_repository(repo: Path, env: dict[str, str]) -> Path:
+    git_run(repo, ["config", "core.bare", "true"], env)
+    return _linked_worktree(repo, env)
+
+
+def _detached(repo: Path, env: dict[str, str]) -> Path:
+    git_run(repo, ["checkout", "-q", "--detach"], env)
+    return repo
+
+
+def _nested_repository(repo: Path, env: dict[str, str]) -> Path:
+    return init_repo(repo / "inner", env, branch="other")
+
+
+def _nested_bare_repository(repo: Path, env: dict[str, str]) -> Path:
+    git_run(repo, ["init", "-q", "--bare", "inner.git"], env)
+    return repo / "inner.git"
+
+
+def _submodule(repo: Path, env: dict[str, str]) -> Path:
+    source = init_repo(repo.parent / "source", env)
+    allow = ["-c", "protocol.file.allow=always"]
+    git_run(repo, [*allow, "submodule", "add", "-q", str(source), "part"], env)
+    return repo / "part"
+
+
+def _configured_work_tree(repo: Path, env: dict[str, str]) -> Path:
+    (repo.parent / "elsewhere").mkdir()
+    git_run(repo, ["config", "core.worktree", str(repo.parent / "elsewhere")], env)
+    return repo
+
+
+def _invalid_git_directory(repo: Path, _env: dict[str, str]) -> Path:
+    (repo / "inner" / ".git").mkdir(parents=True)
+    return repo / "inner"
+
+
+def _dangling_git_file(repo: Path, _env: dict[str, str]) -> Path:
+    (repo / "inner").mkdir()
+    write_file(repo, "inner/.git", "gitdir: /nonexistent\n")
+    return repo / "inner"
+
+
+def _named_by_variable(repo: Path, env: dict[str, str]) -> Path:
+    other = init_repo(repo.parent / "other", env, branch="other")
+    env["GIT_DIR"] = str(other / ".git")
+    return repo
+
+
+def _beneath_a_ceiling(repo: Path, env: dict[str, str]) -> Path:
+    (repo / "fenced" / "below").mkdir(parents=True)
+    env["GIT_CEILING_DIRECTORIES"] = str(repo / "fenced")
+    return repo / "fenced" / "below"
+
+
+def _at_a_ceiling(repo: Path, env: dict[str, str]) -> Path:
+    env["GIT_CEILING_DIRECTORIES"] = str(repo)
+    return repo
+
+
+def _at_the_file_system_root(_repo: Path, env: dict[str, str]) -> Path:
+    del env["GIT_CEILING_DIRECTORIES"]
+    return Path("/")
+
+
+def _through_a_link(repo: Path, _env: dict[str, str]) -> Path:
+    (repo / "src").mkdir()
+    (repo.parent / "link").symlink_to(repo / "src")
+    return repo.parent / "link"
+
+
+_PLACES = [
+    _plain,
+    _plain_file,
+    _git_directory,
+    _linked_worktree,
+    _linked_worktree_of_a_bare_repository,
+    _detached,
+    _nested_repository,
+    _nested_bare_repository,
+    _submodule,
+    _configured_work_tree,
+    _invalid_git_directory,
+    _dangling_git_file,
+    _named_by_variable,
+    _beneath_a_ceiling,
+    _at_a_ceiling,
+    _at_the_file_system_root,
+    _through_a_link,
+]
+
+
 # ---------------------------------------------------------------------------
-# containing_root / exact_repo_root
+# find_checkout_root / exact_repo_root
 # ---------------------------------------------------------------------------
 
 
-class TestContainingRoot:
+class TestFindCheckoutRoot:
     def test_returns_none_for_missing_path(self, tmp_path: Path) -> None:
-        assert containing_root(tmp_path / "missing") is None
+        assert find_checkout_root(tmp_path / "missing") is None
 
     def test_returns_none_for_plain_dir(self, tmp_path: Path) -> None:
         # A plain directory that is not inside any git repo → None.
         plain = tmp_path / "plain"
         plain.mkdir()
-        assert containing_root(plain) is None
+        assert find_checkout_root(plain) is None
 
     def test_returns_repo_root(self, tmp_path: Path, env: dict[str, str]) -> None:
         repo = tmp_path / "repo"
         init_repo(repo, env)
-        assert containing_root(repo, env=env) == repo
+        assert find_checkout_root(repo, env=env) == repo
 
     def test_returns_repo_root_from_subdir(self, tmp_path: Path, env: dict[str, str]) -> None:
         repo = tmp_path / "repo"
         init_repo(repo, env)
         subdir = repo / "src"
         subdir.mkdir()
-        assert containing_root(subdir, env=env) == repo
+        assert find_checkout_root(subdir, env=env) == repo
+
+    @pytest.mark.parametrize("arrange", _PLACES)
+    def test_agrees_with_git_wherever_it_is_asked(
+        self,
+        tmp_path: Path,
+        env: dict[str, str],
+        arrange: Callable[[Path, dict[str, str]], Path],
+    ) -> None:
+        init_repo(tmp_path / "repo", env)
+        place = arrange(tmp_path / "repo", env)
+        answers = [
+            subprocess.run(
+                ["git", "-C", str(place), *query], env=env, capture_output=True, text=True
+            )
+            for query in (["rev-parse", "--show-toplevel"], ["branch", "--show-current"])
+        ]
+        root = find_checkout_root(place, env=env)
+        if answers[0].returncode:
+            assert root is None
+        else:
+            assert root == Path(answers[0].stdout.strip())
+            assert current_branch(place, env=env) == (answers[1].stdout.strip() or "HEAD")
+
+    @pytest.mark.parametrize("branch", ["main", "topic/one"])
+    def test_an_ordinary_checkout_is_recognized_without_running_git(
+        self, tmp_path: Path, env: dict[str, str], branch: str
+    ) -> None:
+        main = init_repo(tmp_path / "repo", env)
+        place = (
+            main
+            if branch == "main"
+            else add_linked_worktree(main, tmp_path / "linked", env, branch=branch)
+        )
+        without_git = {**env, "PATH": str(tmp_path / "empty")}
+        assert find_checkout_root(place, env=without_git) == place
+        assert current_branch(place, env=without_git) == branch
 
 
 class TestExactRepoRoot:
@@ -233,10 +380,11 @@ class TestIsGitRepo:
     def test_an_absent_git_answers_no_quietly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """Discovery probes run for commands that need no git, so they must not exit."""
+        """Discovery runs for commands that need no git, so it must not exit."""
         monkeypatch.setenv("PATH", str(tmp_path))
+        (tmp_path / ".git").mkdir()
         assert is_git_repo(tmp_path) is False
-        assert containing_root(tmp_path) is None
+        assert find_checkout_root(tmp_path) is None
         assert capsys.readouterr().err == ""
 
 
@@ -1203,7 +1351,7 @@ def test_operations_run_git_in_the_supplied_environment(
     # Only the supplied environment finds git.
     monkeypatch.setenv("PATH", str(tmp_path))
 
-    assert containing_root(repo, env=env) == repo
+    assert find_checkout_root(repo, env=env) == repo
     assert exact_repo_root(repo, env=env) == repo
     assert has_commits(repo, env=env)
     assert not has_staged_changes(repo, ["README.md"], env=env)

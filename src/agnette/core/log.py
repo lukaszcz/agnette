@@ -20,7 +20,7 @@ TRACE_DIR = Path(".agent-files") / "logs"
 def default_trace_dir() -> Path:
     """Auto trace directory: ``TRACE_DIR`` under the git root, else under cwd."""
     cwd = Path.cwd()
-    root = git_helpers.containing_root(cwd)
+    root = git_helpers.find_checkout_root(cwd)
     return (root if root is not None else cwd) / TRACE_DIR
 
 

@@ -7,6 +7,7 @@ needs it; a repeated run, served from the disk caches, needs none of them.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from agnette.packages.store import global_store
+from tests._git_helpers import add_linked_worktree, init_repo, write_script
 from tests._package_helpers import install_directory, write_installed_package, write_tree
 
 # Modules a run imports only for the work that needs them: schema validation,
@@ -143,6 +145,37 @@ def test_a_repeated_program_run_does_not_load_the_agl_front_end(
 
     assert [result.returncode for result in results] == [0, 0], results[-1].stderr
     assert results[0].stdout == results[1].stdout
+
+
+def test_a_program_runs_in_a_branch_workspace_without_git(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    """The project and its branch, whose configuration applies, are found from files alone."""
+    write_tree(tmp_path / "my-lib", _PACKAGE)
+    install_directory(tmp_path / "my-lib", home=Path(env["HOME"]), env=env)
+    project = tmp_path / "project"
+    init_repo(project / "repo", env)
+    workspace = add_linked_worktree(
+        project / "repo", project / "worktrees" / "topic", env, branch="topic"
+    )
+    write_tree(
+        project,
+        {"config/worktrees/topic/config.toml": '[my-lib.main.main]\nname = "branch"\n'},
+    )
+    calls = tmp_path / "calls"
+    (tmp_path / "bin").mkdir()
+    write_script(tmp_path / "bin", "git", f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 1\n')
+
+    result = subprocess.run(
+        [sys.executable, "-c", _RUN.format(deferred=()), "greet"],
+        cwd=workspace,
+        env={**env, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{env['PATH']}"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert (result.returncode, result.stdout) == (0, "branch\n"), result.stderr
+    assert not calls.exists(), calls.read_text()
 
 
 @pytest.mark.parametrize("arguments", [[], ["--name", "me"]])

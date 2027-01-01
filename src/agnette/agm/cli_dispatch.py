@@ -293,7 +293,7 @@ def resolve_registered_command(
 class RegisteredProgramCommand(TyperCommand):
     """Click command that runs one AgL program with *run_options* and its remaining arguments.
 
-    *run_options* are :func:`registered_run_options`.
+    *run_options* are :func:`registered_run_options`, *context* the invocation's.
     """
 
     def __init__(
@@ -302,6 +302,7 @@ class RegisteredProgramCommand(TyperCommand):
         program: str,
         registration: CommandRegistration,
         run_options: Sequence[TyperOption],
+        context: ConfigContext,
     ) -> None:
         context_settings: dict[str, bool | list[str]] = {
             "allow_extra_args": True,
@@ -314,6 +315,7 @@ class RegisteredProgramCommand(TyperCommand):
         self._path_name = path_name
         self._registration = registration
         self._program = program
+        self._context = context
 
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         """Parse *args*, keeping the reader's end-of-options marker in the tail.
@@ -363,7 +365,8 @@ class RegisteredProgramCommand(TyperCommand):
             self._program,
             self._registration.package,
             artifact_sink=artifacts,
-            warning_policy=advisory_warning_policy(),
+            context=self._context,
+            warning_policy=advisory_warning_policy(context=self._context),
         )
         return program, artifacts[0] if artifacts else None
 
@@ -415,7 +418,7 @@ class RegisteredProgramCommand(TyperCommand):
         from agnette.agm.commands.exec_program import run_registered
 
         # Registered commands take no ``--warning``: only ``[warnings]`` applies.
-        warning_policy = command_warning_policy([self._path_name])
+        warning_policy = command_warning_policy([self._path_name], context=self._context)
         try:
             run_registered(
                 self._program,
@@ -423,6 +426,7 @@ class RegisteredProgramCommand(TyperCommand):
                 package=self._registration.package,
                 command_path=self._path_name,
                 warning_policy=warning_policy,
+                context=self._context,
             )
         except ProgramHelpRequested as exc:
             # A help request Click recognized only while parsing the program's
@@ -561,7 +565,11 @@ class RegisteredCommandGroup(TyperGroup):
                 RegisteredHelpCommand(path_name, index.commands)
                 if registration.program is None
                 else RegisteredProgramCommand(
-                    path_name, registration.program, registration, registered_run_options(ctx)
+                    path_name,
+                    registration.program,
+                    registration,
+                    registered_run_options(ctx),
+                    context,
                 )
             )
             return (

@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import sys
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from agnette.core.process import (
     require_success,
     run_capture,
 )
+from agnette.vcs.checkout import UnusualCheckout, read_checkout
 
 
 @dataclass(frozen=True)
@@ -38,33 +40,26 @@ def require_git() -> None:
         raise SystemExit(1)
 
 
-def _probe(cmd: list[str], *, env: dict[str, str] | None = None) -> tuple[int, str, str]:
-    """Run a git query whose failure means "no"; an absent git answers the same.
-
-    Project discovery runs for every command, including those that need no git.
-    """
-
-    try:
-        return run_capture(cmd, env=env)
-    except FileNotFoundError:
-        return 127, "", ""
-
-
 def is_git_repo(path: Path) -> bool:
     """Return whether *path* is inside a git work tree."""
 
-    # Inside a ``.git`` directory or a bare repository git answers "false"; outside, nothing.
-    _returncode, stdout, _stderr = _probe(
-        ["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"]
-    )
-    return stdout.strip() == "true"
+    return find_checkout_root(path) is not None
 
 
-def find_checkout_root(path: Path) -> Path | None:
-    """Return the root of the git work tree containing *path*, if any."""
+def find_checkout_root(path: Path, *, env: dict[str, str] | None = None) -> Path | None:
+    """Return the root of the git work tree containing the directory *path*, if any."""
 
-    returncode, stdout, _stderr = _probe(["git", "-C", str(path), "rev-parse", "--show-toplevel"])
-    return Path(stdout.strip()) if returncode == 0 else None
+    try:
+        checkout = read_checkout(path, env=env)
+    except UnusualCheckout:
+        try:
+            returncode, stdout, _stderr = run_capture(
+                [*_git_args(path), "rev-parse", "--show-toplevel"], env=env
+            )
+        except FileNotFoundError:
+            return None
+        return Path(stdout.strip()) if returncode == 0 else None
+    return None if checkout is None else checkout.root
 
 
 def checkout_root(cwd: Path | None = None) -> Path:
@@ -86,24 +81,10 @@ def checkout_root(cwd: Path | None = None) -> Path:
     raise SystemExit(1)
 
 
-def containing_root(path: Path, *, env: dict[str, str] | None = None) -> Path | None:
-    """Return the containing git root for *path*, or None when absent."""
-
-    if not path.exists():
-        return None
-    returncode, stdout, _stderr = _probe(
-        ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-        env=env,
-    )
-    if returncode != 0:
-        return None
-    return Path(stdout.strip())
-
-
 def exact_repo_root(path: Path, *, env: dict[str, str] | None = None) -> Path | None:
     """Return *path* when it is exactly a git repo root, otherwise None."""
 
-    root = containing_root(path, env=env)
+    root = find_checkout_root(path, env=env)
     if root is None:
         return None
     resolved_root = root.resolve()
@@ -172,6 +153,11 @@ def merge(repo_dir: Path, *, env: dict[str, str] | None = None) -> None:
 def current_branch(repo_dir: Path, *, env: dict[str, str] | None = None) -> str:
     """Return the checked-out branch, with or without commits, or ``HEAD`` when detached."""
 
+    checkout = None
+    with suppress(UnusualCheckout):
+        checkout = read_checkout(repo_dir, env=env)
+    if checkout is not None:
+        return checkout.branch or "HEAD"
     branch = require_capture([*_git_args(repo_dir), "branch", "--show-current"], env=env).strip()
     return branch or "HEAD"
 

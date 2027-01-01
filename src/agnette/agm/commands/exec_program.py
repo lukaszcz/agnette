@@ -441,6 +441,7 @@ def run(
     reserved_flags: frozenset[str] = EXEC_RESERVED_FLAGS,
     invoked_command: str = "exec",
     warning_policy: WarningPolicy | None = None,
+    context: ConfigContext | None = None,
 ) -> None:
     """Run an AgL program selected by an exec argument container.
 
@@ -472,7 +473,7 @@ def run(
         print(f"error: {NO_PROGRAM_SOURCE}", file=sys.stderr)
         raise SystemExit(1)
 
-    ctx = current_config_context()
+    ctx = current_config_context() if context is None else context
     # Module roots are assembled ONCE here, up front: this same root set is
     # reused below for scoping the graph, and its mounted packages classify a
     # directly executed package file so it keeps its package-qualified config
@@ -764,6 +765,7 @@ def run_registered(
     package: str | None = None,
     command_path: str | None = None,
     warning_policy: WarningPolicy | None = None,
+    context: ConfigContext | None = None,
 ) -> None:
     """Run an installed reference, verifying a registered command against its manifest.
 
@@ -775,7 +777,7 @@ def run_registered(
     active package, and reserve ``agm exec``'s flags rather than a registered
     command's.
     """
-    context = current_config_context()
+    context = current_config_context() if context is None else context
     target = _resolve_installed_reference_or_exit(program, context=context, package_name=package)
 
     if package is not None and command_path is not None:
@@ -828,4 +830,5 @@ def run_registered(
         reserved_flags=(EXEC_RESERVED_FLAGS if command_path is None else REGISTERED_RESERVED_FLAGS),
         invoked_command="exec" if command_path is None else command_path,
         warning_policy=warning_policy,
+        context=context,
     )
