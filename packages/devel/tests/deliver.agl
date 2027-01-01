@@ -2,6 +2,8 @@ import std/fs
 import std/git
 import std/os
 import std/path as paths
+import std/ps
+import std/ps::ProcessExitError
 import std/test::*
 import devel/deliver::*
 import devel/parallel::Checkout
@@ -340,11 +342,13 @@ def never-satisfied(call: AgentCall) -> text =
     | call.agent == executor => work("two.txt", call)
     | else => clean-up(call)
 
-@doc("Fail the `stage` (`commit`, once all is staged, or `revision`), and do the rest as `work` does.")
+@doc("Fail during revision or after staging for commit, or terminate after staging.")
 def fail-at(stage: text, call: AgentCall) -> text =
   if
-    | stage == "commit" and call.prompt.starts-with("Commit") =>
+    | stage != "revision" and call.prompt.starts-with("Commit") =>
       git::add(["."])
+      if stage == "termination" =>
+        os::exit(3)
       raise Abort(message = "No commit")
     | stage == "revision" and call.agent == reviser => raise Abort(message = "No revision")
     | else => work("two.txt", call)
@@ -422,6 +426,22 @@ scope parallel-delivery
         false, true, false))
     assert-eq(error.message, "No %{failing}")
     assert-eq(calls.all().last?().unwrap().agent, if failing == "commit" => executor else => reviser)
+    assert-eq(saved-reviews().size(), 1)
+    assert-eq(saved-reviews(main-dir), saved-reviews())
+
+  @test
+  def keeps-staged-reviews-when-a-worker-exits() -> unit =
+    init-repo()
+    let main-dir = "%{os::temp-dir()}/main"
+    let _ = fake-agent(fail-at("termination", ?))
+    let child = ps::fork(fn() =>
+      deliver-task("tasks/TASK_1.md", main-dir, orchestrator, executor, reviewer, reviser, false, 1,
+        false, true, false))
+    try
+      ps::wait(child)
+      raise AssertionError(message = "Expected the worker to exit during delivery")
+    catch ProcessExitError as error =>
+      assert-eq(error.exit-code, Some(3))
     assert-eq(saved-reviews().size(), 1)
     assert-eq(saved-reviews(main-dir), saved-reviews())
 

@@ -242,7 +242,7 @@ def copy-reviews(main-dir: path, skipped: array[path]) -> unit =
 @doc("""
   Implement `task-file` in the current worktree, verify it with `verify-agent` if `verify`, refine it as `refine-task` does, and commit the result.
 
-  Saved reviews are copied to `main-dir`: those that git does not track or, if the refinement or the commit fails, all of them.
+  Copy untracked saved reviews to `main-dir` on success, or all saved reviews if refinement or commit fails or is interrupted.
 """)
 def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agent: Agent, review-agent: Agent, revise-agent: Agent, verify: bool, max-refine-steps: int, fresh-revise-sessions: bool, save-reviews: bool, simplify: bool) -> unit =
   log::info-heading("Implementing task %{task-file}")
@@ -252,14 +252,15 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
     let session = session::Session::open(verify-agent)
     exec-agent.revise-until-complete(task-file, fn() => session.verify-worktree-task(task-file)) |> ignore
     session.close()
+  var committed = false
   try
     refine-task(task-file, base, review-agent, revise-agent, max-refine-steps, fresh-revise-sessions, save-reviews, simplify)
     exec-agent.commit()
-  catch _ =>
-    copy-reviews(main-dir, [])
-    raise
-  # A tracked review arrives with the merge, which an untracked copy of it would block.
-  copy-reviews(main-dir, git::files([".agent-files/reviews"]))
+    committed := true
+  finally =>
+    # A tracked review arrives with the merge, which an untracked copy of it would block.
+    let skipped = if committed => git::files([".agent-files/reviews"]) else => []
+    copy-reviews(main-dir, skipped)
 
 @doc("""
   Merge the branch of a delivered task into the current one, resolving conflicts, and return its task file.
