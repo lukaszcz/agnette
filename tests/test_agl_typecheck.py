@@ -4289,6 +4289,25 @@ class TestFuncDef:
             framed_by=("recurse",),
         )
 
+    def test_a_branch_rejected_for_an_expected_type_cites_its_candidate(self) -> None:
+        reject_at(
+            "enum Opt[T]\n  | One(value: T)\n  | Zero\n"
+            "def mk(b: bool) = 1\n"
+            "def use[T](x: Opt[T]) -> unit = ()\n"
+            "use(if true => mk(false) | else => One(1))",
+            "mk(false)",
+            framed_by=("mk",),
+        )
+
+    def test_a_lambda_does_not_cite_what_an_inner_lambda_returns(self) -> None:
+        reject_at(
+            "def mk(b: int) = 1\n"
+            "let outer = fn(x: int) => (let inner = fn(y: int) => (return mk(y)); 2)\n"
+            "let value: text = outer(1)",
+            "let value: text = outer(1)",
+            framed_by=(),
+        )
+
     def test_annotation_failure_retains_candidate_provenance(self) -> None:
         reject_at(
             "def recurse(n: int) = if n == 0 => 0 else => recurse(n - 1)\n"
@@ -7725,6 +7744,15 @@ _EXCEPTION_IS_HIERARCHY = (
 
 
 class TestExceptionIsTest:
+    def test_bare_name_of_two_exceptions_rejected(self) -> None:
+        reject_at(
+            "use Disk::*\nuse Queue::*\n\n"
+            "scope Disk\n  exception Full\n    free: int\nend Disk\n\n"
+            "scope Queue\n  exception Full\n    waiting: int\nend Queue\n\n"
+            "def full(e: Exception) -> bool = e is Full",
+            "e is Full",
+        )
+
     def test_bare_same_type_accepted(self) -> None:
         r = resolve_and_check_repl_entry(
             _EXCEPTION_IS_HIERARCHY
@@ -8019,6 +8047,14 @@ class TestConstructorFieldDefaults:
 
     def test_field_default_non_constant_is_rejected(self) -> None:
         reject_at("def make() -> int = 1\nrecord Point\n  x: int = make()\n1", "make()")
+
+    def test_field_default_rendering_a_type_parameter_is_rejected(self) -> None:
+        reject_at(
+            'trait Labeled[A]\n  def label(self) -> text = "a %{self}"\n'
+            "record Shelf[T]\n  items: array[T] = []\n  labels: Labeled[T] = Labeled()\n"
+            "1",
+            "Labeled()",
+        )
 
     def test_field_required_after_defaulted_is_rejected(self) -> None:
         reject_at("record Point\n  x: int = 0\n  y: int\n1", "y: int")
@@ -9337,6 +9373,11 @@ class TestTypeDeclarations:
     def test_enum_duplicate_variant_is_rejected_during_scope_collection(self) -> None:
         with pytest.raises(AglScopeError):
             resolve_inline_entry("enum E\n  | A\n  | A\nA()")
+
+    @pytest.mark.parametrize("target", ["dict[A, int]", "dict[R[A], int]", "array[dict[A, A]]"])
+    def test_alias_cycle_through_a_dict_key_raises(self, target: str) -> None:
+        source = f"type A = {target}"
+        reject_at(f"type R[T] = T\n{source}\n1", source)
 
     def test_alias_cycle_raises(self) -> None:
         reject_at("type A = B\ntype B = A\n1", "type A = B", AglScopeError)
@@ -13152,6 +13193,10 @@ class TestCast:
         decl = r.resolved.program.body.items[0]
         assert isinstance(decl, LetDecl)
         assert repr(r.node_types[decl.value.node_id]) == "std/option::Option[text]"
+
+    @pytest.mark.parametrize("cast", ["x as T -> int", "x as? T -> int", "x as int -> T"])
+    def test_generic_cast_to_function_rejected(self, cast: str) -> None:
+        reject_at(f"def f[T](x: text) -> unit =\n  let y = {cast}\n  ()", cast)
 
     def test_bool_to_int_rejected(self) -> None:
         """bool as int is a static error."""

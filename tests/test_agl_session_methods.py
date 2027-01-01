@@ -221,5 +221,17 @@ def test_redeclared_session_builtin_method_is_not_a_host_method() -> None:
     assert error.span.start_line == 8
 
 
+def test_a_session_method_may_be_declared_without_the_standard_library() -> None:
+    checked = resolve_and_check_repl_entry(
+        "builtin def Session::reset(self) -> unit\n\nlet reset = Session::reset\nreset",
+        default_stdlib=False,
+    )
+
+    assert (
+        repr(checked.node_types[checked.resolved.program.body.items[-1].node_id])
+        == "Session -> unit"
+    )
+
+
 def test_builtin_method_headers_are_limited_to_registered_receivers() -> None:
     _reject("scope User\n  record Session\n  builtin def Session::unknown(self) -> unit\nend User")

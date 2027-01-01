@@ -801,6 +801,24 @@ def test_program_warnings_follow_module_presentation_order(tmp_path: Path) -> No
     assert cg.warnings == per_module_warnings
 
 
+@pytest.mark.parametrize(
+    "items",
+    [
+        ('ask("a", parse-error-retries = 3)', 'exec "ls %{x}"'),
+        ('exec "ls %{x}"', 'ask("a", parse-error-retries = 3)'),
+    ],
+    ids=["ask-first", "exec-first"],
+)
+def test_warnings_of_one_line_follow_its_columns(tmp_path: Path, items: tuple[str, str]) -> None:
+    line = f"  let y: array[text] = [{', '.join(items)}]"
+    checked = check_agl_program(tmp_path, {"entry": f"def f(x: text) -> unit =\n{line}\n  ()\n"})
+
+    columns = [warning.column for warning in checked.warnings]
+
+    first, second = columns
+    assert line.index(items[0]) < first < line.index(items[1]) < second
+
+
 # ---------------------------------------------------------------------------
 # 6. check_program basic: cross-module record type used in entry
 # ---------------------------------------------------------------------------

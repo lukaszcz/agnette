@@ -143,6 +143,7 @@ program def main() -> unit =
         'resource-dir("prompt.md")',
         'resource::{_}("prompt.md")',
         "resource-dir::{_}()",
+        "resource-dir::[int]",
     ),
 )
 def test_resource_calls_require_safe_literal_paths(call: str) -> None:

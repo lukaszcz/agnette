@@ -164,6 +164,10 @@ end Tools
             "import lib::*\ndef f(s: Shade) -> int = case s of | Drak => 1 | _ => 2",
             "'Dark'",
         ),
+        (
+            "def f(a: int, @arg-named other: int) -> int = a\ndef g(othr: int) -> int = f(1, othr)",
+            "'other'",
+        ),
         ("type A = array[A]", "'record'"),
         ("infixl <+>\ninfixl <+>\ndef <+>(a: int, b: int) -> int = a", "already declared"),
     ],
@@ -216,6 +220,19 @@ def test_a_misused_attribute_is_answered_with_what_works(
     tmp_path: Path, source: str, advice: str
 ) -> None:
     assert advice in rejection(tmp_path, f"{source}\n")
+
+
+@pytest.mark.parametrize("callee", ["Slot", "fill"])
+def test_a_generic_result_that_does_not_fit_names_what_it_is_given_to(
+    tmp_path: Path, callee: str
+) -> None:
+    source = (
+        "record Slot[T]\n  items: array[int]\n  tag: T\n"
+        "def fill[T](items: array[int], tag: T) -> T = tag\n"
+        "def none[A]() -> dict[A, A] = {}\n"
+        f"def f() -> unit =\n  let x = {callee}(none(), 1)\n  ()\n"
+    )
+    assert f"'{callee}'" in rejection(tmp_path, source)
 
 
 @pytest.mark.parametrize("chain", ["lib::f::x", "/lib::f::x", "S::f::x", "::S::f::x"])

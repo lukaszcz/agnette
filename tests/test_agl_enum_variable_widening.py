@@ -3,7 +3,10 @@
 import pytest
 
 from agnette.agl import PipelineDriver
+from agnette.agl.diagnostics import AglTypeError
 from tests._agl_helpers import run_inline_code
+from tests.agl.module_graph import resolve_and_check_entry
+from tests.agl.qualifier_support import span_text
 
 
 @pytest.mark.parametrize("value", ["member", "subset"])
@@ -69,3 +72,27 @@ let bad = pick(choice, keep(Cell(ref)))
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
     result = run_inline_code(runtime, source)
     assert not result.ok
+
+
+@pytest.mark.parametrize(
+    ("parameters", "arguments"),
+    [("make: int -> T, item: T", "wrap, One(1)"), ("item: T, make: int -> T", "One(1), wrap")],
+    ids=["function-first", "function-last"],
+)
+def test_a_function_reference_does_not_widen_a_sibling_argument(
+    parameters: str, arguments: str
+) -> None:
+    source = f"""
+enum Few[T]
+  | One(value: T)
+  | Zero
+def wrap[T](item: T) -> Few[T] = One(item)
+def both[T]({parameters}) -> T = item
+def use() -> unit =
+  let item = both({arguments})
+  ()
+"""
+    with pytest.raises(AglTypeError) as raised:
+        resolve_and_check_entry(source)
+
+    assert span_text(source, raised.value.span) == "wrap"

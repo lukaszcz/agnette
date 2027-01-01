@@ -253,6 +253,9 @@ instance Source[Plain]
         "instance Stored[Wrap[int]]",
         'def f[V](v: V) -> Wrap[int] = load("")',
         "let got: Wrap[int] = Plain(1).read()",
+        """\
+def restored[T]{Stored[T]}(s: text) -> T = parse(s)
+def on(given: Stored[Wrap[int]]) -> Wrap[int] = restored::{given}("")""",
     ],
 )
 def test_a_type_argument_that_cannot_be_read_is_rejected(body: str) -> None:

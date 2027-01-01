@@ -72,6 +72,19 @@ def test_members_naming_each_other_through_arrays_settle_together() -> None:
     assert _run(source) == "inner\nouter\n"
 
 
+def test_a_member_naming_an_empty_member_of_a_generic_enum_takes_no_type_argument() -> None:
+    source = (
+        "record A\n  item: F::Item\n"
+        "enum E[t]\n  | Empty\n  | Value(value: t)\n"
+        "enum F[t]\n  | Item(value: E[t]::Empty)\n  | Other(value: t)\n"
+        "let a = A(item = Item(value = Empty()))\n"
+        "let empty: E::Empty = a.item.value\n"
+        "print(empty)\n"
+    )
+
+    assert _run(source) == "E::Empty\n"
+
+
 def test_a_member_naming_itself_settles() -> None:
     source = (
         _ERASING_ALIAS

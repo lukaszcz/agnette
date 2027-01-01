@@ -73,6 +73,18 @@ def test_a_redeclared_trait_does_not_inherit_the_derived_methods_of_the_old_one(
     assert not caller.ok
 
 
+def test_a_subtrait_declared_with_a_redeclared_trait_cannot_repeat_its_members() -> None:
+    s = _session_with_display()
+
+    redeclared = s.eval_entry(
+        "trait Display[A]\n  def display(self) -> int\n\n"
+        "trait Framed[A] extends Display[A]\n  def display(self) -> int"
+    )
+
+    assert not redeclared.ok
+    assert s.eval_entry("4.display()").value == TextValue("i4")
+
+
 def test_a_constraint_alias_keeps_its_trait_after_redeclaration() -> None:
     s = _session_with_display()
     assert s.eval_entry("type Alias[A] = Display[A]").ok

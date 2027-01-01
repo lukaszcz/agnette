@@ -11,6 +11,7 @@ from agnette.agl.typecheck.env import AglTypeError
 from tests._agl_helpers import repl_session_with_root
 from tests.agl.ir_harness import evaluate_ir_output, lower_ir, run_inline_ir
 from tests.agl.module_graph import resolve_and_check_entry
+from tests.agl.qualifier_support import span_text
 
 _TRAITS = """\
 trait Show[A]
@@ -171,6 +172,35 @@ print(build().run::{{by-value()}}(3))
 """
     )
     assert evaluate_ir_output(source) == "3\n"
+
+
+def test_a_trait_constructor_applied_to_types_is_a_function_value() -> None:
+    source = """\
+trait Label[A]
+  def size(self) -> int
+  def label(self) -> text = "a %{self}"
+
+let build = Label::[int]
+let label = build(fn(x) => x, fn(x) => "b")
+print(label.label(1))
+"""
+    assert evaluate_ir_output(source) == "b\n"
+
+
+def test_a_member_constructor_is_no_reference_for_a_generic_member() -> None:
+    source = """\
+enum Cell[T]
+  | Full(value: T)
+
+trait Make[A]
+  def make[T](x: T) -> Cell[T]
+
+def maker() -> Make[int] = Make(make = Cell::Full)
+"""
+    with pytest.raises(AglTypeError) as raised:
+        resolve_and_check_entry(source)
+
+    assert span_text(source, raised.value.span) == "Cell::Full"
 
 
 _SELF_REFERENCE = """\
