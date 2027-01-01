@@ -104,6 +104,7 @@ from agnette.agl.scope.type_owners import (
     TypeOwnerIndex,
     beneath,
     declared_member_scopes,
+    replaced_aliases,
     retired_member_scopes,
 )
 from agnette.agl.semantics.types import BUILTIN_FALLBACK_TYPE_NAMES
@@ -1374,8 +1375,10 @@ def resolve_program(
 
     # What earlier REPL entries retain stays current unless the entry
     # redeclares its path or retires the member scope it lies in.
-    declared = declared_member_scopes(graph.modules[graph.entry_id].program.body.items)
+    entry_items = graph.modules[graph.entry_id].program.body.items
+    declared = declared_member_scopes(entry_items)
     retired = retired_member_scopes(entry_repl_session_type_paths or {}, declared)
+    replaced = declared.keys() | replaced_aliases(entry_repl_session_type_paths or {}, entry_items)
     if entry_repl_session_scope_nodes is not None:
         reject_declaring_beneath_retained(
             graph.modules[graph.entry_id].program,
@@ -1389,7 +1392,7 @@ def resolve_program(
         else {
             path: owner
             for path, owner in entry_repl_session_type_paths.items()
-            if path not in declared and not beneath(path, retired)
+            if path not in replaced and not beneath(path, retired)
         }
     )
     retained_scope_nodes = {

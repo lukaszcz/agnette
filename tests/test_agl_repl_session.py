@@ -1211,6 +1211,41 @@ class TestScopedBindingRetention:
         assert result.ok, result.diagnostics
         assert result.value == IntValue(1)
 
+    @pytest.mark.parametrize("target", ["Base", "int"])
+    @pytest.mark.parametrize(
+        ("declaration", "use"),
+        [("def S::A() -> int = 2", "S::A()"), ("scope S\n  let A = 2\nend S", "S::A")],
+        ids=["function", "binding"],
+    )
+    def test_cross_kind_replacement_from_alias_to_value(
+        self, target: str, declaration: str, use: str
+    ) -> None:
+        s = open_session()
+        alias = f"scope S\n  record Base\n    n: int\n\n  type A = {target}\nend S"
+        for entry in (alias, "type Kept = S::A", declaration):
+            result = s.eval_entry(entry)
+            assert result.ok, result.diagnostics
+
+        assert s.eval_entry(use).value == IntValue(2)
+        assert not s.eval_entry("fn(x: S::A) => 1").ok
+        assert s.eval_entry("fn(x: Kept) => 1").ok
+
+    def test_a_value_a_failed_entry_never_reached_leaves_the_alias_at_its_path(self) -> None:
+        s = open_session()
+        assert s.eval_entry("scope S\n  type A = int\nend S").ok
+
+        assert not s.eval_entry("let crash = [1][5]\nlet S::A = 2").ok
+
+        assert s.eval_entry("fn(x: S::A) => 1").ok
+
+    def test_cross_kind_replacement_from_value_to_alias(self) -> None:
+        s = open_session()
+        for entry in ("record Base\n  n: int", "def S::A() -> int = 2", "type S::A = Base"):
+            result = s.eval_entry(entry)
+            assert result.ok, result.diagnostics
+
+        assert s.eval_entry("S::A(1).n").value == IntValue(1)
+
     def test_retained_member_cannot_be_reopened_as_a_nested_scope(self) -> None:
         s = open_session()
         assert s.eval_entry("scope A\n  let B = 1\nend A").ok

@@ -1280,7 +1280,8 @@ class _Resolver(ModuleSources):
     def _claim_ordinary(self, key: DeclarationKey, span: SourceSpan) -> None:
         """Claim *key* for an ordinary declaration at *span*, rejecting any other there.
 
-        An alias an earlier REPL entry retained takes the name only when it constructs a value.
+        An alias an earlier REPL entry retained at the root takes the name only when it
+        constructs a value; one in a scope is replaced (:func:`replaced_aliases`).
         """
         retained = self._repl_session_type_paths.get((*key[1], key[2]))
         if self._scope_entity_kinds.get(key) is not None or (

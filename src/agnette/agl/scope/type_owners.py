@@ -21,6 +21,7 @@ from agnette.agl.modules.ids import ModuleId
 from agnette.agl.scope.imports import (
     QName,
 )
+from agnette.agl.scope.instance_keys import declaration_name
 from agnette.agl.scope.symbols import (
     ConstructorRef,
     DeclarationKey,
@@ -41,13 +42,17 @@ from agnette.agl.scope.type_names import (
 from agnette.agl.syntax.nodes import (
     EnumDef,
     ExceptionDef,
+    FuncDef,
+    InstanceDeclaration,
     Item,
+    LetDecl,
     QualifierAnchor,
     QualifierChain,
     RecordDef,
     TraitDef,
     TypeAlias,
     TypeNamespaceDeclaration,
+    VarDecl,
     VariantDef,
     VariantRef,
     declares_constructor,
@@ -854,6 +859,22 @@ def retired_member_scopes(
         for path, names in declared.items()
         if (prior := retained.get(path)) is not None and prior.alias is None
         for name in prior.members.keys() - names
+    )
+
+
+def replaced_aliases(
+    retained: Mapping[ScopePath, TypeOwner], items: tuple[Item, ...]
+) -> frozenset[ScopePath]:
+    """Return the *retained* aliases in a scope whose paths *items* declare a value at."""
+    values = (
+        (*scope_names(item.scope_path), declaration_name(item))
+        for item in static_items(items)
+        if isinstance(item, (FuncDef, LetDecl, VarDecl, InstanceDeclaration)) and item.scope_path
+    )
+    return frozenset(
+        path
+        for path in values
+        if (owner := retained.get(path)) is not None and owner.alias is not None
     )
 
 

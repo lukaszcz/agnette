@@ -1627,7 +1627,7 @@ class ReplSession:
     ) -> tuple[str, ...]:
         """Promote declarations whose IR initialization completed in this entry."""
         from agnette.agl.scope.symbols import ScopeNode
-        from agnette.agl.scope.type_owners import beneath
+        from agnette.agl.scope.type_owners import beneath, replaced_aliases
         from agnette.agl.syntax.nodes import (
             EnumDef,
             FuncDef,
@@ -1738,6 +1738,11 @@ class ReplSession:
         for type_path in tuple(self._session_type_paths):
             if beneath(type_path, retired_scopes):
                 del self._session_type_paths[type_path]
+        for alias_path in replaced_aliases(
+            self._session_type_paths,
+            tuple(item for item in entry_declarations if item.node_id in promoted_declaration_ids),
+        ):
+            del self._session_type_paths[alias_path]
         self._forget_session_builtins(lambda scoped_name: beneath(scoped_name, retired_scopes))
         # A promoted declaration at a scoped name always supersedes whatever
         # this session recorded there, builtin or not: drop the old entry
