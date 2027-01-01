@@ -20,6 +20,8 @@ reports broken links in Markdown files.
 | [Custom commands](commands.md) | Turn a program into an `agm` command with options and configuration |
 | [Development workflows](devel.md) | Plan, implement, review, and merge a feature with the `devel` package |
 
+The tutorial assumes you know the shell, git, and basic programming; it explains AgL from scratch. The agent output shown is indicative only.
+
 ## Before you start
 
 You need:
@@ -40,8 +42,8 @@ Check the installation:
 agm --version
 ```
 
-**Note**: For using AgM, it pays to have a reasonable terminal (we recommend [Ghostty](https://ghostty.org) or [Kitty](https://sw.kovidgoyal.net/kitty/)), [configure tmux](https://github.com/lukaszcz/config/blob/main/tmux/.tmux.conf), and install some CLI/TUI tooling, like editors and diff viewers, to avoid switching away from the terminal too often. This [example config](https://github.com/lukaszcz/config) installs [micro](https://micro-editor.github.io), [mcat](https://github.com/Skardyy/mcat), [bat](https://github.com/sharkdp/bat), [yazi](https://yazi-rs.github.io), [fd](https://github.com/sharkdp/fd), [ripgrep](https://github.com/burntsushi/ripgrep), [fzf](https://junegunn.github.io/fzf/), and custom forks of [DiffNav](https://github.com/lukaszcz/diffnav-extra) and [JLess](https://github.com/lukaszcz/jless-extra).
+The installer automatically sets up an Emacs mode for AgL, which is activated for any `*.agl` file. For Doom Emacs, you might need to set up the AgL mode manually – follow the instructions printed by the installer.
 
-The tutorial assumes you know the shell, git, and basic programming; it explains AgL from scratch. The agent output shown is indicative only.
+**Note**: For convenient AgM usage, it pays to have a reasonable terminal (we recommend [Ghostty](https://ghostty.org) or [Kitty](https://sw.kovidgoyal.net/kitty/)), [configure tmux](https://github.com/lukaszcz/config/blob/main/tmux/.tmux.conf), and install some CLI/TUI tooling, like editors and diff viewers, to avoid switching away from the terminal too often. This [example config](https://github.com/lukaszcz/config) installs [micro](https://micro-editor.github.io), [mcat](https://github.com/Skardyy/mcat), [bat](https://github.com/sharkdp/bat), [yazi](https://yazi-rs.github.io), [fd](https://github.com/sharkdp/fd), [ripgrep](https://github.com/burntsushi/ripgrep), [fzf](https://junegunn.github.io/fzf/), and custom forks of [DiffNav](https://github.com/lukaszcz/diffnav-extra) and [JLess](https://github.com/lukaszcz/jless-extra).
 
 Start: [Projects and workspaces](projects.md).
