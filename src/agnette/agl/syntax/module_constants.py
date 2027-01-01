@@ -237,11 +237,6 @@ def fold_scalar(
 
 
 @dataclass(frozen=True, slots=True)
-class _BoolKey:
-    value: bool
-
-
-@dataclass(frozen=True, slots=True)
 class _NullKey:
     pass
 
@@ -367,9 +362,9 @@ class ConstantKeys:
         folded = _fold_through_initializers(expr, initializer_for=self._initializer_for)
         if isinstance(folded, FoldFailure):
             return None
-        # ``True == 1``, so a bool needs its own key; text, int, and decimal already
+        # ``True == 1``, so a key says whether it is a bool; text, int, and decimal already
         # compare and hash by value (an int equals the decimal of the same value).
-        return _BoolKey(folded) if isinstance(folded, bool) else folded
+        return isinstance(folded, bool), folded
 
     def _of_initializer(self, initializer: Expr) -> Hashable | None:
         """The key of a constant's *initializer*, made once."""

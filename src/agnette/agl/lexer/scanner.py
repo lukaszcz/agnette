@@ -392,7 +392,6 @@ class _Scanner:
         while True:
             col = 0
             saved_pos = self._pos
-            saved_line = self._line
             # TAB advisories recorded by THIS probe iteration; dropped if the
             # line turns out to be a whitespace-only EOF tail (restored below
             # and re-scanned in code mode, which records them once).
@@ -412,7 +411,6 @@ class _Scanner:
                 # EOF — no real line follows; restore position and drop the
                 # probe's TAB advisories (they re-record on the code-mode rescan).
                 self._pos = saved_pos
-                self._line = saved_line
                 del self._tab_warnings[saved_warn_count:]
                 return 0
 

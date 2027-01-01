@@ -176,10 +176,9 @@ def _attribute_styles(tokens: list[Token]) -> tuple[dict[int, Category], set[int
         forced[at_index] = forced[name_index] = Category.ATTRIBUTE
         covered.update((at_index, name_index))
         position += 2
-        if position < len(significant) and tokens[significant[position]].type == "LPAR":
-            if (close := matching_parens.get(position)) is not None:
-                covered.update(significant[position : close + 1])
-                position = close + 1
+        if (close := matching_parens.get(position)) is not None:
+            covered.update(significant[position : close + 1])
+            position = close + 1
     return forced, covered
 
 

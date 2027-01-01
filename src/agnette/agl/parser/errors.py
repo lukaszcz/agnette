@@ -473,7 +473,6 @@ def _dollar_spacing_hint(
     spans = [(tok, token_span(tok)) for tok in tokens]
     anchor_line = line
     if offending_type in _LAYOUT_TOKEN_TYPES:
-        anchor_line = 0
         for tok, span in spans:
             if tok.type not in _LAYOUT_TOKEN_TYPES and span.start_offset < pos:
                 anchor_line = span.start_line
@@ -561,8 +560,6 @@ def syntax_error_from_lark(
         )
         or written_form_hint(tokens, _index_of(exc.token, tokens), accepted)
     )
-    if not hint:
-        return error
     return AglSyntaxError(f"{error}{hint}", span=error.span)
 
 

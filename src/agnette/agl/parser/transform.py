@@ -2276,12 +2276,12 @@ class AstBuilder(Transformer):
 
     def case_body(self, meta: Meta, args: _Args) -> tuple[syntax.CaseBranch, ...]:
         """case_body: case_branch_seq | _INDENT case_branch_seq _NEWLINE? _DEDENT"""
-        return _find_case_branch_tuple(args)
+        return cast(tuple[syntax.CaseBranch, ...], args[0])
 
     def case_expr(self, meta: Meta, args: _Args) -> syntax.Case:
         """case_expr: "case" or_expr "of" case_body"""
         subject = cast(syntax.Expr, args[0])
-        branches = _find_case_branch_tuple(args[1:])
+        branches = cast(tuple[syntax.CaseBranch, ...], args[1])
         return syntax.Case(
             subject=subject,
             branches=branches,
@@ -3363,9 +3363,7 @@ def _find_type_args(args: _Args) -> tuple[TypeExpr, ...]:
             (
                 arg
                 for arg in args
-                if isinstance(arg, tuple)
-                and len(arg) > 0
-                and all(isinstance(item, _ALL_TYPE_EXPRS) for item in arg)
+                if isinstance(arg, tuple) and all(isinstance(item, _ALL_TYPE_EXPRS) for item in arg)
             ),
             (),
         ),
@@ -3556,10 +3554,6 @@ def _find_member_tuple(args: _Args) -> tuple[syntax.VariantDef | syntax.VariantR
         tuple[syntax.VariantDef | syntax.VariantRef, ...],
         next(a for a in args if _is_member_tuple(a)),
     )
-
-
-def _find_case_branch_tuple(args: _Args) -> tuple[syntax.CaseBranch, ...]:
-    return cast(tuple[syntax.CaseBranch, ...], next(a for a in args if isinstance(a, tuple)))
 
 
 def _require_literal_string(

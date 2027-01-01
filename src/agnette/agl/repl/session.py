@@ -26,7 +26,7 @@ from dataclasses import dataclass, replace
 from threading import Lock
 from typing import TYPE_CHECKING, NamedTuple, cast
 
-from agnette.agl.diagnostics import AglError, Diagnostic, HiddenMemberError
+from agnette.agl.diagnostics import AglError, Diagnostic
 from agnette.agl.lexer.positions import LineIndex, entry_padding, tab_position
 from agnette.agl.lexer.tokens import LAYOUT_TOKENS
 from agnette.agl.modules.ids import diagnostic_spelling
@@ -2339,19 +2339,14 @@ class ReplSession:
                 return found
             return self._describe_declaration(name, self._parse_info_name(name))
         parsed = self._parse_info_name(name)
-        reference = parsed.reference
-        chain = None if reference is None else self._qualifier_of(reference)
+        chain = None if parsed.reference is None else self._qualifier_of(parsed.reference)
         try:
-            described = self._describe_declaration(name, parsed)
+            return self._describe_declaration(name, parsed)
         except AglError:
             found = None if chain is None else self._describe_scopes(name, chain)
-            if found is not None:
-                return found
-            hidden = None if reference is None else self._hidden_region(reference)
-            if hidden is not None:
-                raise hidden from None
-            raise
-        return described
+            if found is None:
+                raise
+            return found
 
     @staticmethod
     def _qualifier_of(reference: "VarRef") -> "QualifierChain":
@@ -2686,18 +2681,6 @@ class ReplSession:
         self._session_docs = {
             node_id: doc for node_id, doc in self._session_docs.items() if node_id in live
         }
-
-    def _hidden_region(self, reference: "VarRef") -> HiddenMemberError | None:
-        """Return the rejection an entry gets for a qualified *reference* naming only hidden things.
-
-        A bare name needs no probe: describing it already reports a hidden name.
-        """
-        from agnette.agl.scope.lookup import lookup_hidden
-
-        if reference.qualifier is None:
-            return None
-        resolved = self._probe_resolve()
-        return lookup_hidden(resolved.sources(resolved.entry_id), reference.qualifier, (), None)
 
     def _probe_resolve(self) -> "ResolvedProgram":
         """Resolve an empty entry: the scope state an entry written now would see.
