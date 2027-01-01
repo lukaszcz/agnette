@@ -9,7 +9,7 @@ outer unification boundary.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import cast, overload
@@ -35,6 +35,7 @@ from agnette.agl.semantics.types import (
     iter_distinct_types,
     map_type_parts,
     prepend_aliases,
+    same_structure,
     substitute,
     type_children,
     with_aliases,
@@ -173,7 +174,34 @@ class _Zonk:
 
 
 def _has_exact_arguments(typ: Type) -> bool:
-    return exact_arguments(typ) or any(map(_has_exact_arguments, type_children(typ)))
+    return any(map(exact_arguments, iter_distinct_types(typ)))
+
+
+class _Settled:
+    """The pairs of types whose relating changes nothing as long as the engine does not change.
+
+    Types share parts, so a walk down two of them meets most pairs more than once.
+    """
+
+    __slots__ = ("_change", "_pairs", "recursive")
+
+    def __init__(self) -> None:
+        self._change = -1
+        # Whether the walk met a context made of the very variable it would complete.
+        self.recursive = False
+        # Retains each pair, so that no id is reused.
+        self._pairs: dict[tuple[int, int], tuple[Type, Type]] = {}
+
+    def holds(self, left: Type, right: Type, change: int) -> bool:
+        """Whether *left* and *right* were recorded since *change*, the latest one."""
+        if change != self._change:
+            self._change = change
+            self._pairs.clear()
+        return (id(left), id(right)) in self._pairs
+
+    def add(self, left: Type, right: Type) -> None:
+        """Record a pair related without a change."""
+        self._pairs[id(left), id(right)] = left, right
 
 
 class InferenceEngine:
@@ -200,6 +228,8 @@ class InferenceEngine:
         self._order: dict[InferenceVarType, int] = {}
         self._next_variable = 0
         self._next_origin = 0
+        # Counts the changes of solutions, links and evidence, see _Settled.
+        self._change = 0
         self._requirements: dict[InferenceVarType, ConstraintOrigin] = {}
         # Until a constraint carries an alias, they are only logged.
         self._aliases: AliasFlow | None = None
@@ -262,7 +292,7 @@ class InferenceEngine:
         self, left: Type, right: Type, origin: ConstraintOrigin, *, allow_widening: bool = True
     ) -> None:
         """Unify exactly, optionally allowing direct nominal widening to the right."""
-        self._unify(left, right, origin, {}, allow_widening=allow_widening)
+        self._unify(left, right, origin, {}, _Settled(), allow_widening=allow_widening)
         self._relate(left, right, origin)
 
     def complete_from_context(
@@ -273,8 +303,10 @@ class InferenceEngine:
         Unlike :meth:`unify`, this never reports shape mismatches and never
         changes a flexible representative already solved by equality evidence.
         """
-        self._complete(inferred, context, origin)
-        self._relate(inferred, context, origin, fill=True)
+        settled = _Settled()
+        self._complete(inferred, context, origin, settled)
+        if not settled.recursive:
+            self._relate(inferred, context, origin, fill=True)
 
     def expectation(self, slot: Type, *, keep_params: bool, partless: bool = False) -> Type:
         """The type to check a value against before unifying it with *slot*.
@@ -377,9 +409,9 @@ class InferenceEngine:
         """Unify two alias arguments, or just complete the first from the second with *fill*."""
         origin = cast(ConstraintOrigin, constraint.token)
         if fill:
-            self._complete(left, right, origin)
+            self._complete(left, right, origin, _Settled())
         else:
-            self._unify(left, right, origin, {})
+            self._unify(left, right, origin, {}, _Settled())
 
     def takes(self, node: Type, index: int) -> bool:
         """Whether child *index* of *node* is, somewhere, what a function takes."""
@@ -566,13 +598,31 @@ class InferenceEngine:
         right: Type,
         origin: ConstraintOrigin,
         inherited: _Evidence,
+        settled: _Settled,
         *,
         allow_widening: bool = False,
+    ) -> None:
+        if settled.holds(left, right, self._change):
+            return
+        change = self._change
+        self._unify_heads(left, right, origin, inherited, settled, allow_widening=allow_widening)
+        if change == self._change:
+            settled.add(left, right)
+
+    def _unify_heads(
+        self,
+        left: Type,
+        right: Type,
+        origin: ConstraintOrigin,
+        inherited: _Evidence,
+        settled: _Settled,
+        *,
+        allow_widening: bool,
     ) -> None:
         original_left, original_right = left, right
         left = self.structure(left)
         right = self.structure(right)
-        if left == right:
+        if same_structure(left, right):
             self._add_evidence_from_type(left, origin)
             return
         if isinstance(left, BottomType) or isinstance(right, BottomType):
@@ -598,7 +648,7 @@ class InferenceEngine:
             member = self._type_table.enum_member_by_decl(right, left.decl_id)
             if member is not None:
                 for value_arg, member_arg in zip(left.type_args, member.type_args, strict=True):
-                    self._unify(value_arg, member_arg, origin, evidence)
+                    self._unify(value_arg, member_arg, origin, evidence, settled)
                 return
         if (
             allow_widening
@@ -619,21 +669,22 @@ class InferenceEngine:
                         right_member,
                         origin,
                         evidence,
+                        settled,
                     )
                 return
         if isinstance(left, ArrayType) and isinstance(right, ArrayType):
-            self._unify(left.elem, right.elem, origin, evidence)
+            self._unify(left.elem, right.elem, origin, evidence, settled)
             return
         if isinstance(left, DictType) and isinstance(right, DictType):
-            self._unify(left.key, right.key, origin, evidence)
-            self._unify(left.value, right.value, origin, evidence)
+            self._unify(left.key, right.key, origin, evidence, settled)
+            self._unify(left.value, right.value, origin, evidence, settled)
             return
         if isinstance(left, FunctionType) and isinstance(right, FunctionType):
             if len(left.params) != len(right.params):
                 self._raise_mismatch(left, right, origin, evidence)
             for left_param, right_param in zip(left.params, right.params, strict=True):
-                self._unify(left_param, right_param, origin, evidence)
-            self._unify(left.result, right.result, origin, evidence)
+                self._unify(left_param, right_param, origin, evidence, settled)
+            self._unify(left.result, right.result, origin, evidence, settled)
             return
         if (
             (isinstance(left, RecordType) and isinstance(right, RecordType))
@@ -642,7 +693,9 @@ class InferenceEngine:
         ):
             if not _same_nominal_declaration(left, right):
                 self._raise_mismatch(left, right, origin, evidence)
-            self._unify_nominal_args(left.type_args, right.type_args, left, right, origin, evidence)
+            self._unify_nominal_args(
+                left.type_args, right.type_args, left, right, origin, evidence, settled
+            )
             return
         self._raise_mismatch(left, right, origin, evidence)
 
@@ -654,11 +707,12 @@ class InferenceEngine:
         right: Type,
         origin: ConstraintOrigin,
         evidence: _Evidence,
+        settled: _Settled,
     ) -> None:
         if len(left_args) != len(right_args):
             self._raise_mismatch(left, right, origin, evidence)
         for left_arg, right_arg in zip(left_args, right_args, strict=True):
-            self._unify(left_arg, right_arg, origin, evidence)
+            self._unify(left_arg, right_arg, origin, evidence, settled)
 
     def _bind(self, variable: InferenceVarType, typ: Type, origin: ConstraintOrigin) -> None:
         variable = self._find(variable)
@@ -669,6 +723,7 @@ class InferenceEngine:
         if self._occurs(variable, typ):
             evidence = self._merge_evidence(self._evidence[variable], self._evidence_in(typ))
             self._raise_infinite(variable, typ, origin, evidence)
+        self._change += 1
         self._solution[variable] = expand_aliases(typ) if has_aliases(typ) else typ
         if self._aliases is not None:
             self._aliases.forget()
@@ -682,6 +737,7 @@ class InferenceEngine:
     ) -> None:
         if self._order[first] > self._order[second]:
             first, second = second, first
+        self._change += 1
         self._parent[second] = first
         if self._aliases is not None:
             self._aliases.forget()
@@ -690,7 +746,19 @@ class InferenceEngine:
         )
         self._evidence.pop(second)
 
-    def _complete(self, inferred: Type, context: Type, origin: ConstraintOrigin) -> None:
+    def _complete(
+        self, inferred: Type, context: Type, origin: ConstraintOrigin, settled: _Settled
+    ) -> None:
+        if settled.holds(inferred, context, self._change):
+            return
+        change = self._change
+        self._complete_heads(inferred, context, origin, settled)
+        if change == self._change:
+            settled.add(inferred, context)
+
+    def _complete_heads(
+        self, inferred: Type, context: Type, origin: ConstraintOrigin, settled: _Settled
+    ) -> None:
         inferred = self.structure(inferred)
         context = self.structure(context)
         if isinstance(inferred, BottomType) or isinstance(context, BottomType):
@@ -698,34 +766,36 @@ class InferenceEngine:
         if isinstance(inferred, InferenceVarType):
             if isinstance(context, InferenceVarType) and inferred == context:
                 return
-            if not self._occurs(inferred, context):
+            if self._occurs(inferred, context):
+                settled.recursive = True
+            else:
                 self._bind(inferred, context, origin)
             return
         if isinstance(inferred, ArrayType) and isinstance(context, ArrayType):
-            self._complete(inferred.elem, context.elem, origin)
+            self._complete(inferred.elem, context.elem, origin, settled)
             return
         if isinstance(inferred, DictType) and isinstance(context, DictType):
-            self._complete(inferred.key, context.key, origin)
-            self._complete(inferred.value, context.value, origin)
+            self._complete(inferred.key, context.key, origin, settled)
+            self._complete(inferred.value, context.value, origin, settled)
             return
         if isinstance(inferred, FunctionType) and isinstance(context, FunctionType):
             if len(inferred.params) != len(context.params):
                 return
             for inferred_param, context_param in zip(inferred.params, context.params, strict=True):
-                self._complete(inferred_param, context_param, origin)
-            self._complete(inferred.result, context.result, origin)
+                self._complete(inferred_param, context_param, origin, settled)
+            self._complete(inferred.result, context.result, origin, settled)
             return
         if isinstance(inferred, RecordType) and isinstance(context, RecordType):
             if _same_nominal_declaration(inferred, context):
-                self._complete_nominal_args(inferred.type_args, context.type_args, origin)
+                self._complete_nominal_args(inferred.type_args, context.type_args, origin, settled)
             return
         if isinstance(inferred, TraitType) and isinstance(context, TraitType):
             if _same_nominal_declaration(inferred, context):
-                self._complete_nominal_args(inferred.type_args, context.type_args, origin)
+                self._complete_nominal_args(inferred.type_args, context.type_args, origin, settled)
             return
         if isinstance(inferred, EnumType) and isinstance(context, EnumType):
             if _same_nominal_declaration(inferred, context):
-                self._complete_nominal_args(inferred.type_args, context.type_args, origin)
+                self._complete_nominal_args(inferred.type_args, context.type_args, origin, settled)
             elif self._type_table is not None:
                 inferred_members = self._type_table.enum_member_ids(inferred)
                 context_members = self._type_table.enum_member_ids(context)
@@ -735,6 +805,7 @@ class InferenceEngine:
                             inferred_member.type_args,
                             context_members[decl_id].type_args,
                             origin,
+                            settled,
                         )
             return
         if self._type_table is not None:
@@ -743,7 +814,7 @@ class InferenceEngine:
                     continue
                 member = self._type_table.enum_member_by_decl(target, value.decl_id)
                 if member is not None:
-                    self._complete_nominal_args(value.type_args, member.type_args, origin)
+                    self._complete_nominal_args(value.type_args, member.type_args, origin, settled)
                 return
 
     def _complete_nominal_args(
@@ -751,11 +822,12 @@ class InferenceEngine:
         inferred_args: tuple[Type, ...],
         context_args: tuple[Type, ...],
         origin: ConstraintOrigin,
+        settled: _Settled,
     ) -> None:
         if len(inferred_args) != len(context_args):
             return
         for inferred_arg, context_arg in zip(inferred_args, context_args, strict=True):
-            self._complete(inferred_arg, context_arg, origin)
+            self._complete(inferred_arg, context_arg, origin, settled)
 
     def widened_args(self, value: Type, slot: Type) -> list[tuple[Type, Type]] | None:
         """The argument pairs of a member or enum subset widened into an enum, if it is one."""
@@ -789,26 +861,32 @@ class InferenceEngine:
 
     def _occurs(self, variable: InferenceVarType, typ: Type) -> bool:
         variable = self._find(variable)
-        if isinstance(typ, InferenceVarType):
-            return self._find(typ) == variable
-        return any(self._occurs(variable, child) for child in type_children(typ))
+        return any(self._find(other) == variable for other in self._variables_in(typ))
+
+    @staticmethod
+    def _variables_in(typ: Type) -> Iterator[InferenceVarType]:
+        """Every variable *typ* is made of, aliases aside, once for each of its objects."""
+        if contains_inference_var(typ):
+            for node in iter_distinct_types(typ):
+                if isinstance(node, InferenceVarType):
+                    yield node
 
     def _evidence_in(self, typ: Type) -> _Evidence:
-        if isinstance(typ, InferenceVarType):
-            return self._evidence[self._find(typ)]
-        return self._merge_evidence(*(self._evidence_in(child) for child in type_children(typ)))
+        return self._merge_evidence(
+            *(self._evidence[self._find(variable)] for variable in self._variables_in(typ))
+        )
 
     def _add_evidence_from_type(self, typ: Type, origin: ConstraintOrigin) -> None:
-        if isinstance(typ, InferenceVarType):
-            self._add_evidence(typ, origin)
-        for child in type_children(typ):
-            self._add_evidence_from_type(child, origin)
+        for variable in self._variables_in(typ):
+            self._add_evidence(variable, origin)
 
     def _add_evidence(
         self, variable: InferenceVarType, origin: ConstraintOrigin, *, binding: bool = False
     ) -> None:
-        root = self._find(variable)
-        self._evidence[root] = self._merge_evidence(self._evidence[root], {origin: binding})
+        evidence = self._evidence[self._find(variable)]
+        if binding or origin not in evidence:
+            evidence[origin] = binding or evidence.get(origin, False)
+            self._change += 1
 
     def _merge_evidence(self, *groups: _Evidence) -> _Evidence:
         """Union evidence maps, keeping an origin a binding if any group marks it so.

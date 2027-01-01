@@ -93,3 +93,17 @@ def test_evidence_shared_by_both_arguments_of_every_nested_type_is_built_once() 
     )
 
     assert evaluate_ir(source)["depths"] == ArrayValue([IntValue(depth), IntValue(depth)])
+
+
+def test_inference_relates_parts_shared_by_nested_types_once() -> None:
+    """Unfolded, the types double with each level: work on every copy would never end."""
+    depth = 40
+    source = (
+        "record Two[A, B]\n  a: int\n\n"
+        "def both[A](x: A) -> Two[A, A] = Two(7)\n\n"
+        "let x0 = 0\n"
+        + "".join(f"let x{level + 1} = both(x{level})\n" for level in range(depth))
+        + f"let result = x{depth}.a\n"
+    )
+
+    assert evaluate_ir(source)["result"] == IntValue(7)

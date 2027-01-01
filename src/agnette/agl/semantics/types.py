@@ -884,16 +884,13 @@ def map_type_parts(t: Type, f: Callable[[Type], Type]) -> Type:
 
 
 def has_aliases(t: Type) -> bool:
-    """Whether any part of *t* carries an alias.
-
-    Unfolds shared parts like hashing *t*, which an alias-free cache key costs anyway.
-    """
+    """Whether any part of *t* carries an alias."""
     if t.aliases:
         return True
     # Inference asks on every constraint: leaves answer without a child walk.
     if type(t) in _INFERENCE_VARIABLE_LEAVES:
         return False
-    return any(map(has_aliases, type_children(t)))
+    return any(node.aliases for node in iter_distinct_types(t))
 
 
 class _BottomUp:
@@ -1193,6 +1190,11 @@ class _Matcher:
             and all(map(self, x.type_args, y.type_args))
             for x, y in zip(reversed(a), reversed(b))
         )
+
+
+def same_structure(left: Type, right: Type) -> bool:
+    """Whether the types are equal once their aliases are expanded, also under a trait."""
+    return _Matcher("ignored")(left, right)
 
 
 def same_identity(left: Type, right: Type) -> bool:

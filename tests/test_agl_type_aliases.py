@@ -470,6 +470,17 @@ class TestCyclicAliasArguments:
 
         assert same_identity(engine.zonk(variable), ArrayType(ArrayType(TEXT)))
 
+    def test_context_made_of_the_variable_itself_is_ignored(self) -> None:
+        engine = InferenceEngine()
+        variable = engine.fresh()
+        origin = engine.origin(_span(), role=ConstraintRole.EXPECTED_RESULT, subject="f")
+        context = ArrayType(variable)
+
+        engine.complete_from_context(variable, _aliased(context, _ref("L", variable)), origin)
+        _solve(engine, variable, TEXT)
+
+        assert same_identity(engine.zonk(variable), TEXT)
+
     def test_keeps_outer_aliases_once_inner_ones_are_dropped(self) -> None:
         engine = InferenceEngine()
         variable = engine.fresh()
