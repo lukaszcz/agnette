@@ -27,11 +27,13 @@ from .matrix import (
     PatternMatrix,
     _binder_assignment_sort_key,
     _occurrence_sort_key,
+    cell_assignments,
     default_matrix,
     head_constructors,
     matrix_from_normalized,
     select_qba_column,
     specialize,
+    tested_matrix,
 )
 from .model import (
     BinderAssignment,
@@ -119,8 +121,7 @@ def _signature_is_complete(observed: tuple[Constructor, ...], signature: ClosedS
 def _finalize_binders(matrix: PatternMatrix, row: MatrixRow) -> tuple[BinderAssignment, ...]:
     assignments = list(row.binder_assignments)
     for cell, occurrence in zip(row.cells, matrix.occurrences, strict=True):
-        binders = cast(WildcardCell, cell).binders
-        assignments.extend(BinderAssignment(occurrence.id, binder) for binder in binders)
+        assignments.extend(cell_assignments(cell, occurrence))
 
     available = {occurrence.id: occurrence for occurrence in matrix.available_occurrences}
 
@@ -224,6 +225,7 @@ class _CaseCompiler:
     def compile(
         self, matrix: PatternMatrix, allocator: OccurrenceAllocator
     ) -> tuple[Decision, OccurrenceAllocator]:
+        matrix = tested_matrix(matrix)
         state_key = _compile_state_key(matrix)
         memoized = self._memo.get(state_key)
         if memoized is not None:
@@ -1033,6 +1035,7 @@ class _SemanticReplay:
         decision: Decision,
         allocator: OccurrenceAllocator,
     ) -> OccurrenceAllocator:
+        matrix = tested_matrix(matrix)
         state_key = _compile_state_key(matrix)
         if state_key in self.state_nodes:
             assert self.state_nodes[state_key] is decision, (

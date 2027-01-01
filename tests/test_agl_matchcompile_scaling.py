@@ -10,6 +10,7 @@ from agnette.agl.syntax.nodes import Case
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.env import CheckedModule
 from tests.agl.ir_harness import evaluate_ir
+from tests.agl.loop_steps import loop_step_growth
 from tests.agl.module_graph import resolve_and_check_inline_entry
 
 
@@ -75,3 +76,22 @@ def test_deep_singleton_product_patterns_keep_a_linear_decomposition_dag(
     visit(compiled.root)
     assert len(nodes) <= depth + 4
     validate_decision_dag(compiled.root)
+
+
+def test_arms_testing_disjoint_fields_do_not_multiply_the_work() -> None:
+    def select_first_true_pair(size: int) -> None:
+        fields = "".join(f"  a{index}: bool\n  b{index}: bool\n" for index in range(size))
+        arms = "".join(
+            f"  | Flags(a{index} = true, b{index} = true) => {index}\n" for index in range(size)
+        )
+        last = ", ".join(
+            f"a{index} = true, b{index} = {index == size - 1}" for index in range(size)
+        )
+        source = (
+            f"record Flags\n{fields}\n"
+            f"def first-pair(flags: Flags) -> int = case flags of\n{arms}  | _ => -1\n\n"
+            f"let found = first-pair(Flags({last.lower()}))\n"
+        )
+        assert evaluate_ir(source)["found"] == IntValue(size - 1)
+
+    assert loop_step_growth(select_first_true_pair, 4) < 8

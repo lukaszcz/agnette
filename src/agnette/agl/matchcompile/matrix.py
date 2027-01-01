@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import decimal
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from heapq import merge
@@ -384,16 +384,9 @@ def head_constructors(matrix: PatternMatrix, column: int) -> tuple[Constructor, 
     return matrix.column_profiles[column].heads
 
 
-def _migrate_binders(
-    row: MatrixRow, cell: PatternCell, occurrence: Occurrence
-) -> tuple[BinderAssignment, ...]:
-    binders = cell.binders
-    if not binders:
-        return row.binder_assignments
-    return (
-        *row.binder_assignments,
-        *(BinderAssignment(occurrence=occurrence.id, binder=binder) for binder in binders),
-    )
+def cell_assignments(cell: PatternCell, occurrence: Occurrence) -> tuple[BinderAssignment, ...]:
+    """Return the assignments of *occurrence* to the binders of *cell*."""
+    return tuple(BinderAssignment(occurrence.id, binder) for binder in cell.binders)
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,7 +417,6 @@ def specialize(
     for row_index in merge(constructor_rows, profile.wildcard_rows):
         row = matrix.rows[row_index]
         cell = row.cells[column]
-        assignments = _migrate_binders(row, cell, selected)
         if isinstance(cell, ConstructorCell):
             replacement = cell.arguments
         else:
@@ -437,7 +429,7 @@ def specialize(
                 action_id=row.action_id,
                 source_index=row.source_index,
                 source_pattern_id=row.source_pattern_id,
-                binder_assignments=assignments,
+                binder_assignments=(*row.binder_assignments, *cell_assignments(cell, selected)),
             )
         )
 
@@ -470,21 +462,47 @@ def default_matrix(matrix: PatternMatrix, column: int) -> PatternMatrix:
     """Retain wildcard/binder rows after removing one selected occurrence."""
     if self_validation_enabled():
         _validate_operation(matrix, column=column)
-    selected = matrix.occurrences[column]
-    rows = tuple(
-        MatrixRow(
-            cells=(*row.cells[:column], *row.cells[column + 1 :]),
-            action_id=row.action_id,
-            source_index=row.source_index,
-            source_pattern_id=row.source_pattern_id,
-            binder_assignments=_migrate_binders(row, wildcard, selected),
-        )
-        for row in matrix.rows
-        if isinstance((wildcard := row.cells[column]), WildcardCell)
+    rows = (row for row in matrix.rows if isinstance(row.cells[column], WildcardCell))
+    return _without_columns(matrix, rows, frozenset((column,)))
+
+
+def tested_matrix(matrix: PatternMatrix) -> PatternMatrix:
+    """Remove the occurrences no row tests, keeping their binders.
+
+    Matrices differing only in them then are one compilation state.
+    """
+    untested = frozenset(
+        index for index, profile in enumerate(matrix.column_profiles) if not profile.heads
     )
+    return _without_columns(matrix, matrix.rows, untested) if untested else matrix
+
+
+def _without_columns(
+    matrix: PatternMatrix, rows: Iterable[MatrixRow], columns: frozenset[int]
+) -> PatternMatrix:
+    """Remove *columns*, where all of *rows* have wildcards, from *matrix* reduced to *rows*."""
+    kept = [index for index in range(len(matrix.occurrences)) if index not in columns]
     return PatternMatrix(
-        occurrences=(*matrix.occurrences[:column], *matrix.occurrences[column + 1 :]),
-        rows=rows,
+        occurrences=tuple(matrix.occurrences[index] for index in kept),
+        rows=tuple(
+            MatrixRow(
+                cells=tuple(row.cells[index] for index in kept),
+                action_id=row.action_id,
+                source_index=row.source_index,
+                source_pattern_id=row.source_pattern_id,
+                binder_assignments=(
+                    *row.binder_assignments,
+                    *(
+                        assignment
+                        for index in columns
+                        for assignment in cell_assignments(
+                            row.cells[index], matrix.occurrences[index]
+                        )
+                    ),
+                ),
+            )
+            for row in rows
+        ),
         available_occurrences=matrix.available_occurrences,
         type_table=matrix.type_table,
         path_decompositions=matrix.path_decompositions,
