@@ -165,14 +165,28 @@ let mine = try raise Mine(message = "q", n = 7) catch Abort as e => 6
         }
         assert {name: bindings[name] for name in shown} == shown
 
-    def test_an_enum_member_an_import_hides_is_hidden(self) -> None:
-        entry = "import std/session::*{}\n\nlet x: SessionTransport = Cli"
-        resolve_and_check_entry(entry.format(""), default_stdlib=False)
+    @pytest.mark.parametrize(
+        ("module", "hidden", "use"),
+        [
+            ("session", "SessionTransport", "let x = Cli"),
+            ("session", "SessionTransport::Cli", "let x = Cli"),
+            ("session", "SessionTransport", "type T = SessionTransport"),
+            ("agent", "Agent", "let x = AgentPi()"),
+            ("exec", "ShellResult", "let x = ShellResult"),
+            ("errors", "Abort", 'let x = Abort(message = "a")'),
+        ],
+    )
+    def test_a_name_an_import_hides_is_still_read_bare(
+        self, module: str, hidden: str, use: str
+    ) -> None:
+        """``hiding`` removes it from that import alone, not from what needs no import."""
+        source = f"import std/{module}::* hiding {hidden}\n\n{use}"
+        resolve_and_check_entry(source, default_stdlib=False)
 
+    def test_an_enum_an_import_hides_qualifies_nothing(self) -> None:
+        source = "import std/session::* hiding SessionTransport\n\nlet x = SessionTransport::Cli"
         with pytest.raises(HiddenMemberError):
-            resolve_and_check_entry(
-                entry.format(" hiding SessionTransport::Cli"), default_stdlib=False
-            )
+            resolve_and_check_entry(source, default_stdlib=False)
 
     @pytest.mark.parametrize("modules", [{}, {"lib": _QUALIFYING}], ids=["reserved", "declared"])
     def test_an_enum_is_matched_by_its_bare_members(

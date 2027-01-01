@@ -821,7 +821,7 @@ class ModuleSources(SourcesHost):
                 if member.is_builtin and is_root_inline_member(member)
             ]
         elif via is None and not step:
-            found.extend(self._seeded_constructors(name, found))
+            found.extend(self._seeded_constructors(name))
         return Reading(tuple(found))
 
     def _declared_beside_trait(self, member: TraitMemberRef) -> bool:
@@ -860,21 +860,10 @@ class ModuleSources(SourcesHost):
             name in BUILTIN_FALLBACK_TYPE_NAMES and not self._imports_prelude
         )
 
-    def _seeded_constructors(self, name: str, found: Sequence[Candidate]) -> Iterator[Candidate]:
-        """Yield the host-seeded constructors bare *name* reaches at the root.
-
-        A standard-library declaration of the same built-in enum, among
-        *found*, displaces its seeded one.
-        """
-        declared = {
-            (c.target.constructor.owner_path)
-            for c in found
-            if c.target.constructor is not None and c.target.constructor.is_builtin
-        }
+    def _seeded_constructors(self, name: str) -> Iterator[Candidate]:
+        """Yield the host-seeded constructors bare *name* reaches at the root."""
         for constructor in self._constructor_candidates.get(name, ()):
-            if constructor.owner_module_id != self._module_id and not (
-                constructor.is_builtin and constructor.owner_path in declared
-            ):
+            if constructor.owner_module_id != self._module_id:
                 yield self._constructor_candidate(constructor, name, NOT_HIDDEN, None)
 
     def _injected(

@@ -537,8 +537,8 @@ program def main() -> unit =
   import of `std/prelude`, or of any module exporting a method, still works
   under it. A module that imports no prelude still reads the built-in
   exceptions, records, and enum members (`Abort`, `ShellResult`, `AgentPi`, …)
-  bare; they denote the standard library's declarations whenever the program
-  loads them.
+  bare, even where another import hides them; they denote the standard
+  library's declarations whenever the program loads them.
 
 ## Standard library modules
 
