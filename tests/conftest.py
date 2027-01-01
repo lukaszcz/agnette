@@ -210,9 +210,10 @@ def pytest_configure_node(node: WorkerController) -> None:
 def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> bool | None:
     """Run a test marked ``own_thread`` on a thread of its own.
 
-    Required of a test that exhausts Python's stack: coverage's branch callbacks then
-    fail inside ``except`` clauses, where CPython leaves the exception being handled
-    for the rest of the thread.
+    Required of a test that makes ``sys.monitoring`` callbacks fail wherever they run: by
+    exhausting Python's stack under coverage, or by interrupting from one. Where a callback
+    fails as an ``except`` clause ends, CPython leaves the exception being handled for the
+    rest of the thread. A real signal is never raised there.
     """
     if pyfuncitem.get_closest_marker("own_thread") is None:
         return None

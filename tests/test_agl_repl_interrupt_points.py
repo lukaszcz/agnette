@@ -72,6 +72,7 @@ def _library(root: Path) -> None:
 _IMPORT = "import first\nimport second\nfirst::stop()"
 
 
+@pytest.mark.own_thread
 def test_an_import_interrupted_anywhere_can_be_repeated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -96,6 +97,7 @@ def test_an_import_interrupted_anywhere_can_be_repeated(
         assert eval_ok(session, last).value == IntValue(_CONSTANTS)
 
 
+@pytest.mark.own_thread
 def test_an_entry_interrupted_while_it_compiles_does_nothing_and_can_be_repeated(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
