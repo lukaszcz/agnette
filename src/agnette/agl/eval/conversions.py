@@ -42,7 +42,7 @@ from agnette.agl.ir.program import ValueDescriptors
 from agnette.agl.ir.type_terms import ScalarKind as TermScalarKind
 from agnette.agl.ir.type_terms import ScalarTerm, UnitTerm
 from agnette.agl.runtime.codec import classify_violations, violations_summary
-from agnette.agl.runtime.convert import DefaultResolver, decode_value, validator_for_schema
+from agnette.agl.runtime.convert import DefaultResolver, decode_value, schema_violations
 from agnette.agl.runtime.serialize import encode_value
 from agnette.agl.runtime.slot_reading import PlanCursor, wire_value
 from agnette.agl.runtime.value_decode import host_param_text_to_json, host_text_to_json
@@ -228,9 +228,7 @@ def _decode_from_json(
     """
     defs = dict(recipe.defs)
     wire = wire_value(obj) if planned else obj
-    errors = classify_violations(
-        validator_for_schema(recipe.json_schema).iter_errors(wire), recipe.decode, defs
-    )
+    errors = classify_violations(schema_violations(recipe.json_schema, wire), recipe.decode, defs)
     if errors:
         raise AglCastConversion(violations_summary(errors))
 

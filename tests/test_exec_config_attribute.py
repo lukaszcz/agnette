@@ -23,7 +23,8 @@ import pytest
 from click.testing import CliRunner
 
 import agnette.agm.commands.exec as exec_command
-from agnette.agm.cli_support.args import CheckArgs, ExecArgs
+from agnette.agm.cli_support.args import CheckArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import check as check_command
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._agl_helpers import doubling_texts, write_file_program

@@ -67,7 +67,7 @@ def invalidate_context_cache() -> None:
 
 
 def content_stamp(paths: Iterable[Path]) -> tuple[bytes, ...]:
-    """Return one content digest per path, empty for a path that cannot be read.
+    """Return one content digest per path, or why the path cannot be read.
 
     Hashing a config or index file costs a fraction of parsing it, so a memo
     key built from this needs no cooperation from whoever writes the file.
@@ -79,5 +79,5 @@ def content_stamp(paths: Iterable[Path]) -> tuple[bytes, ...]:
 def _content_digest(path: Path) -> bytes:
     try:
         return hashlib.blake2b(path.read_bytes(), digest_size=16).digest()
-    except OSError:
-        return b""
+    except OSError as exc:
+        return str(exc.errno).encode()

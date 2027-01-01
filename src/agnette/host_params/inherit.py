@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from functools import cached_property
-from typing import NamedTuple
 
 from agnette.agl.ir.static_keys import HostParamKey
 from agnette.config.claims import ConfiguredValue
@@ -46,14 +46,16 @@ class InheritScope:
         return self._build_registry()
 
 
-class InheritRequest(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class InheritRequest:
     """One parameter's ``@inherit`` addresses, in written order, and its display *label*."""
 
     label: str
     addresses: tuple[str, ...]
 
 
-class InheritedConfigValue(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class InheritedConfigValue:
     """The configured value of the first address that yielded one, with that address."""
 
     configured: ConfiguredValue

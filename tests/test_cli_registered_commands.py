@@ -14,7 +14,7 @@ from typer.main import get_command
 import agnette.agm.cli as cli
 import agnette.agm.cli_dispatch as dispatch
 import agnette.agm.registered_commands as registered
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.packages.activation import (
     ActivationIndex,
     ActivePackage,

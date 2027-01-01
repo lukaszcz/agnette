@@ -4,10 +4,10 @@ Covers:
 1. parse_json_strict: valid scalars/objects/arrays with Decimal floats.
 2. parse_json_strict: rejects trailing junk, NaN/Infinity (including nested),
    empty, malformed.
-3. validator_for_schema: the AgL Draft 2020-12 validator accepts an integral
+3. schema_violations: the AgL Draft 2020-12 validator accepts an integral
    Decimal as ``integer`` (including through ``$ref``/``$defs``), rejects a
-   non-integral Decimal and bool, caches by schema string, and loads
-   ``jsonschema`` only when something is validated.
+   non-integral Decimal and bool, and loads
+   ``jsonschema`` only for an invalid value.
 4. validation_message / json_path: expected-then-got wording free of Python reprs.
 5. decode_value: all ScalarKind branches, array/dict/record/enum
    happy-path and every ValueError branch for 100% coverage.
@@ -42,8 +42,8 @@ from agnette.agl.runtime.convert import (
     json_excerpt,
     json_path,
     parse_json_strict,
+    schema_violations,
     validation_message,
-    validator_for_schema,
 )
 from agnette.agl.semantics.values import (
     ArrayValue,
@@ -226,53 +226,46 @@ class TestParseJsonStrictNested:
 
 
 # ---------------------------------------------------------------------------
-# 3. validator_for_schema — the AgL Decimal-aware "integer" type check
+# 3. schema_violations — the AgL Decimal-aware "integer" type check
 # ---------------------------------------------------------------------------
 
 
 class TestAglValidator:
     def test_integral_decimal_accepted_as_integer(self) -> None:
-        validator = validator_for_schema('{"type": "integer"}')
-        assert list(validator.iter_errors(Decimal("1.0"))) == []
+        schema = '{"type": "integer"}'
+        assert list(schema_violations(schema, Decimal("1.0"))) == []
 
     def test_negative_zero_decimal_accepted_as_integer(self) -> None:
-        validator = validator_for_schema('{"type": "integer"}')
-        assert list(validator.iter_errors(Decimal("-0.0"))) == []
+        schema = '{"type": "integer"}'
+        assert list(schema_violations(schema, Decimal("-0.0"))) == []
 
     def test_non_integral_decimal_rejected_as_integer(self) -> None:
-        validator = validator_for_schema('{"type": "integer"}')
-        assert len(list(validator.iter_errors(Decimal("1.5")))) == 1
+        schema = '{"type": "integer"}'
+        assert len(list(schema_violations(schema, Decimal("1.5")))) == 1
 
     @pytest.mark.parametrize("text", ["Infinity", "-Infinity", "1e999999999999"])
     def test_integral_decimal_that_cannot_narrow_rejected_as_integer(self, text: str) -> None:
-        validator = validator_for_schema('{"type": "integer"}')
-        assert len(list(validator.iter_errors(Decimal(text)))) == 1
+        schema = '{"type": "integer"}'
+        assert len(list(schema_violations(schema, Decimal(text)))) == 1
 
     def test_int_still_accepted_as_integer(self) -> None:
-        validator = validator_for_schema('{"type": "integer"}')
-        assert list(validator.iter_errors(1)) == []
+        schema = '{"type": "integer"}'
+        assert list(schema_violations(schema, 1)) == []
 
     def test_bool_rejected_as_integer(self) -> None:
-        validator = validator_for_schema('{"type": "integer"}')
-        assert len(list(validator.iter_errors(True))) == 1
+        schema = '{"type": "integer"}'
+        assert len(list(schema_violations(schema, True))) == 1
 
     def test_integral_decimal_accepted_through_ref(self) -> None:
         schema = json.dumps({"$ref": "#/$defs/Num", "$defs": {"Num": {"type": "integer"}}})
-        validator = validator_for_schema(schema)
-        assert list(validator.iter_errors(Decimal("2.0"))) == []
+        assert list(schema_violations(schema, Decimal("2.0"))) == []
 
     def test_non_integral_decimal_rejected_through_ref(self) -> None:
         schema = json.dumps({"$ref": "#/$defs/Num", "$defs": {"Num": {"type": "integer"}}})
-        validator = validator_for_schema(schema)
-        assert len(list(validator.iter_errors(Decimal("2.5")))) == 1
-
-    def test_caches_by_schema_string(self) -> None:
-        assert validator_for_schema('{"type": "integer"}') is validator_for_schema(
-            '{"type": "integer"}'
-        )
+        assert len(list(schema_violations(schema, Decimal("2.5")))) == 1
 
     def test_loading_the_runtime_does_not_load_jsonschema(self) -> None:
-        """A run that validates nothing must not pay for ``jsonschema``.
+        """A run that meets no invalid value must not pay for ``jsonschema``.
 
         It and its dependencies are the runtime's most expensive third-party
         import, and every ``agm`` invocation that touches AgL pays module
@@ -282,10 +275,9 @@ class TestAglValidator:
             "import sys\n"
             "import agnette.agl.runtime.codec\n"
             "import agnette.agl.runtime.convert as convert\n"
+            'assert not list(convert.schema_violations(\'{"type": "integer"}\', 1))\n'
             "assert 'jsonschema' not in sys.modules, sorted(sys.modules)\n"
-            'assert list(convert.validator_for_schema(\'{"type": "integer"}\')'
-            ".iter_errors(1)) == []\n"
-            "assert 'jsonschema' in sys.modules\n"
+            'assert list(convert.schema_violations(\'{"type": "integer"}\', "1"))\n'
         )
 
         result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
@@ -300,7 +292,7 @@ class TestAglValidator:
 
 def _violation(schema: dict[str, object], instance: object) -> JsonschemaValidationError:
     """The single violation of *schema* by *instance*."""
-    (error,) = validator_for_schema(json.dumps(schema)).iter_errors(instance)
+    (error,) = schema_violations(json.dumps(schema), instance)
     return error
 
 

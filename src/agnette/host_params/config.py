@@ -7,7 +7,6 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import NamedTuple
 
 from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.ir.contracts import ParamDecoder
@@ -123,7 +122,8 @@ class DeclaredProgram:
     declared_params: Sequence[HostParamInfo]
 
 
-class ManifestDefaults(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class ManifestDefaults:
     """A package manifest's ``[config]`` table, in the package *root*."""
 
     config: TomlDict
@@ -447,7 +447,8 @@ def report_colliding_declarations(params: Iterable[HostParamInfo]) -> bool:
     return collision is not None
 
 
-class _Target(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class _Target:
     """A parameter the selected program's tables address, by every leaf spelling it wins.
 
     ``label`` names it in diagnostics: a program argument by its name, any other

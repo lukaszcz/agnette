@@ -10,7 +10,7 @@ from typing import Generic, TypeVar
 
 from agnette.agl.warnings import WarningLevel, warning_level_setting
 from agnette.agm.project.layout import current_workspace, project_config_dir, workspace_config_dir
-from agnette.config.context import context_cached
+from agnette.config.context import content_stamp, context_cached
 from agnette.config.home import agm_home_dir, agm_path_candidates
 from agnette.core.env import resolve_env
 from agnette.core.fs import mkdir, write_text
@@ -255,18 +255,32 @@ def load_config_layers(
     proj_dir: Path | None,
     cwd: Path | None,
     env: Mapping[str, str] | None = None,
-) -> list[tuple[Path, TomlDict]]:
+) -> tuple[tuple[Path, TomlDict], ...]:
     """Load each file of :func:`config_file_candidates` that sets anything, in that order.
 
     An unreadable or malformed file raises :class:`ConfigFileError`.
+
+    Several readers load them within one invocation, so they are parsed once for the same
+    content and environment. The tables are shared: no reader may change them.
     """
+    candidates = tuple(config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd, env=env))
+    return context_cached(
+        ("config-layers", candidates),
+        (content_stamp(candidates), frozenset(resolve_env(env).items())),
+        lambda: _read_config_layers(candidates, env),
+    )
+
+
+def _read_config_layers(
+    candidates: tuple[Path, ...], env: Mapping[str, str] | None
+) -> tuple[tuple[Path, TomlDict], ...]:
     layers: list[tuple[Path, TomlDict]] = []
-    for path in config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd, env=env):
+    for path in candidates:
         with config_file_access(path, "read"):
             layer = load_config_toml(path, env)
         if layer:
             layers.append((path, layer))
-    return layers
+    return tuple(layers)
 
 
 def load_general_config(

@@ -530,7 +530,7 @@ class TestUncaughtAgentCallErrorSpan:
         fake_agent_transport: FakeAgentTransport,
     ) -> None:
         """End to end: ``agm exec`` prints ``<file>:N:`` to stderr and exits 2."""
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
         from agnette.agm.commands.exec import run as exec_run
         from tests._agl_helpers import write_file_program
 

@@ -30,7 +30,7 @@ from agnette.agl.program_host import RunResult
 from agnette.agl.runtime.agents import AgentFn
 from agnette.agl.runtime.externs import ExternRegistry
 from agnette.agl.runtime.request import AgentRequest, AgentResponse
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.packages.manifest import PackageManifest
 from agnette.packages.model import PackageInfo
 from tests._agl_helpers import (

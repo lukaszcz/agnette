@@ -10,7 +10,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.cli_support.exec_target import is_installed_reference
 from agnette.agm.cli_support.program_options import (
     CommandUsageError,

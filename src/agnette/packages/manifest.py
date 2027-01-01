@@ -17,10 +17,10 @@ from agnette.command_catalog import (
     invalid_command_path,
     is_subcommand_path,
 )
+from agnette.config.context import context_cached
 from agnette.core.path import display_path
 from agnette.core.toml import TomlDict, TomlError, parse_toml, toml_dict, toml_value_text
 from agnette.packages.errors import error_detail
-from agnette.packages.record import is_sha256_hex
 from agnette.util.text import normalize_newlines, with_known_names
 
 _SHA256_PREFIXES = ("sha256=", "sha256:", "sha256-")
@@ -312,8 +312,9 @@ def load_manifest_with_bytes(
 ) -> tuple[PackageManifest, bytes]:
     """Load the manifest and return the unmodified bytes it was parsed from.
 
-    Every failure names the manifest file. An *accepted* package's manifest loads as
-    :func:`load_installed_manifest` describes.
+    One command reads the same few manifests repeatedly, so unchanged text is parsed once; no
+    reader may change the result. Every failure names the manifest file. An *accepted*
+    package's manifest loads as :func:`load_installed_manifest` describes.
     """
     shown = display_path(path)
     try:
@@ -324,10 +325,10 @@ def load_manifest_with_bytes(
             f"cannot read package manifest {shown}: {error_detail(exc, at=path)}"
         ) from exc
     try:
-        manifest = _parse_manifest(
+        manifest = context_cached(
+            ("package-manifest", path, commands_complete, accepted),
             text,
-            commands_complete=commands_complete,
-            accepted=accepted,
+            lambda: _parse_manifest(text, commands_complete=commands_complete, accepted=accepted),
         )
     except TomlError as exc:
         raise ManifestError(f"cannot parse package manifest {shown}: {exc}") from exc
@@ -516,6 +517,8 @@ def parse_sha256(value: str) -> str | None:
     if prefix is None:
         return None
     digest = value[len(prefix) :].lower()
+    from agnette.packages.record import is_sha256_hex
+
     return digest if is_sha256_hex(digest) else None
 
 

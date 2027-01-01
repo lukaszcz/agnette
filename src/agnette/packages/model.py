@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING, Protocol
 import semver
 
 from agnette.agl.modules.ids import ModuleId
+from agnette.config.context import content_stamp, context_cached
 from agnette.core import fs
+from agnette.core.env import resolve_env
 from agnette.core.path import lies_in
 from agnette.core.toml import TomlDict, load_config_toml, toml_dict
 from agnette.packages.layout import MODULE_TREE_DIRNAME, TEST_TREE_DIRNAME, StoreScope
@@ -148,9 +150,20 @@ class PackageInfo:
         return None if self.store is None else self.store.scope
 
     def config(self) -> TomlDict:
-        """Load the manifest's ``[config]`` values in effect (:func:`load_config_toml`)."""
+        """Load the manifest's ``[config]`` values in effect (:func:`load_config_toml`).
 
-        return toml_dict(load_config_toml(self.root / "package.toml").get("config"))
+        Parsed once for the same content and environment, since each ``@inherit`` reads them;
+        the nested tables are shared and must not be changed.
+        """
+
+        path = self.root / "package.toml"
+        return toml_dict(
+            context_cached(
+                ("package-config", path),
+                (content_stamp((path,)), frozenset(resolve_env(None).items())),
+                lambda: load_config_toml(path),
+            ).get("config")
+        )
 
     @classmethod
     def live_source(cls, root: Path, *, accepted: bool = False) -> PackageInfo:

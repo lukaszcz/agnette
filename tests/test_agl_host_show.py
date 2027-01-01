@@ -21,7 +21,7 @@ from agnette.agl.repl.loop import run_repl_loop
 from agnette.agl.repl.meta import MetaContext, dispatch_meta
 from agnette.agl.repl.render import render_entry_result
 from agnette.agl.runtime.types import HostParamInfo
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import exec as exec_command
 from agnette.core.origin import HostValue
 from agnette.core.process import terminating_signals_exit

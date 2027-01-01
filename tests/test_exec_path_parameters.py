@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import exec_program
 from tests._exec_helpers import exec_args_no_trace, exec_file_args, write_home_config
 

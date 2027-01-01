@@ -17,8 +17,7 @@ import inspect
 import os
 import re
 import sys
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import MISSING, Field, InitVar
 from enum import Enum, auto
 from threading import RLock
@@ -72,6 +71,9 @@ class _Role(Enum):
     CLASS_VARIABLE = auto()
 
 
+# Classes being processed that need no class with slots made of them.
+_slotted_already: set[type] = set()
+
 # Held while a class gets its methods. A forked process must not inherit it from another thread.
 _generating = RLock()
 os.register_at_fork(
@@ -105,21 +107,26 @@ class _Generation:
         with _generating:
             original = self._original
             if original is not None:
-                # Only for a class with slots does ``__init__`` set preset fields. Otherwise,
-                # the class is better not made yet another time.
-                slots = _Role.PRESET in self.roles.values()
                 # ``dataclasses`` describes an undocumented class, which takes ``inspect``.
                 original.__doc__ = original.__doc__ or _DESCRIBED_LATER
-                processed = self._process(original, *self._options._replace(slots=slots))
-                generated = _attributes(processed)
+                # ``__init__`` is to set the fields of a class with slots, which ``made`` is.
+                _slotted_already.add(original)
+                try:
+                    self._process(original, *self._options)
+                finally:
+                    _slotted_already.discard(original)
+                generated = _attributes(original)
+                # The functions generated together share most of what they enclose.
+                cells: dict[int, CellType] = {}
                 for deferred, placeholder in self._placeholders.items():
                     # Whoever replaced a placeholder replaced what it stands for.
                     if _attributes(made).get(deferred) is placeholder:
                         value = generated[deferred]
                         for function in (value, _attribute(value, "__annotate__")):
-                            _retarget(function, original, made)
-                            _retarget(function, processed, made)
+                            for cell in _enclosed(function):
+                                cells[id(cell)] = cell
                         setattr(made, deferred, value)
+                _retarget(cells.values(), original, made)
                 self._original = None
             return _attributes(made)[name]
 
@@ -164,14 +171,23 @@ def install_lazy_methods(package: str = "agnette") -> None:
         "Callable[[*tuple[bool, ...]], object] | None",
         getattr(dataclasses, "_DataclassParams", None),
     )
+    make_slotted = cast(
+        "Callable[[type, *tuple[object, ...]], type] | None",
+        getattr(dataclasses, "_add_slots", None),
+    )
     if (
         process is None
         or parameters is None
+        or make_slotted is None
+        or _parameters(make_slotted) != ("cls", "is_frozen", "weakref_slot", "defined_fields")
         or _parameters(process) != ("cls", *_Options._fields)
         or _parameters(_attribute(parameters, "__init__")) != ("self", *_Options._fields)
     ):
         return
     prefix = f"{package}."
+
+    def add_slots(cls: type, *arguments: object) -> object:
+        return cls if cls in _slotted_already else make_slotted(cls, *arguments)
 
     def process_class(cls: type, *arguments: bool) -> type:
         options = _Options(*arguments)
@@ -184,6 +200,7 @@ def install_lazy_methods(package: str = "agnette") -> None:
         return made
 
     setattr(dataclasses, "_process_class", process_class)
+    setattr(dataclasses, "_add_slots", add_slots)
 
 
 def _slotted(cls: type, options: _Options, process: _Process) -> type | None:
@@ -234,9 +251,9 @@ def _slotted(cls: type, options: _Options, process: _Process) -> type | None:
             continue
         if isinstance(member, _PROPERTY):
             for accessor in ("fget", "fset", "fdel"):
-                _retarget(_attribute(member, accessor), cls, made)
+                _retarget(_enclosed(_attribute(member, accessor)), cls, made)
         else:
-            _retarget(_unwrapped(member), cls, made)
+            _retarget(_enclosed(_unwrapped(member)), cls, made)
     generation.begin(cls, made)
     return made
 
@@ -429,11 +446,18 @@ def _attributes(owner: type | ModuleType) -> Mapping[str, object]:
     return cast("Mapping[str, object]", vars(owner))
 
 
-def _retarget(function: object, old: type, new: type) -> None:
-    """Have *function*'s closure, such as the one behind ``super()``, refer to *new*."""
-    closure = cast("_Closure | None", _attribute(function, "__closure__"))
-    for cell in closure or ():
-        # An empty cell refers to nothing.
-        with suppress(ValueError):
-            if cast("object", cell.cell_contents) is old:
-                cell.cell_contents = new
+def _enclosed(function: object) -> _Closure:
+    """Return what *function* encloses; nothing if it is no function."""
+    return cast("_Closure | None", _attribute(function, "__closure__")) or ()
+
+
+def _retarget(cells: Iterable[CellType], old: type, new: type) -> None:
+    """Have *cells*, such as the one behind ``super()``, refer to *new* instead of *old*."""
+    for cell in cells:
+        try:
+            content = cast("object", cell.cell_contents)
+        except ValueError:
+            # An empty cell refers to nothing.
+            continue
+        if content is old:
+            cell.cell_contents = new

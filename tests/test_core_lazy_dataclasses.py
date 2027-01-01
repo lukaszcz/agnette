@@ -202,6 +202,18 @@ class C(Base):
     def name(cls) -> str: return super().name() + str(__class__ is C)
 make = lambda: C(1)
 """,
+    "method using a later variable": """
+def define():
+    @dataclass(frozen=True, slots=True)
+    class C:
+        __qualname__ = "C"
+        x: int
+        def show(self) -> str: return later
+    later = "later"
+    return C
+C = define()
+make = lambda: C(1)
+""",
     "generic": """
 @dataclass(frozen=True, slots=True)
 class C(Generic[T]):
@@ -458,6 +470,8 @@ def processed(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
         return standard(cls, *options, weakref_slot)
 
     monkeypatch.setattr(dataclasses, "_process_class", recording)
+    # Restored at teardown, undoing the installation.
+    monkeypatch.setattr(dataclasses, "_add_slots", getattr(dataclasses, "_add_slots"))
     install_lazy_methods()
     monkeypatch.setitem(sys.modules, "other", ModuleType("other"))
     yield names
@@ -601,14 +615,15 @@ def test_a_library_without_generic_replacement_gives_classes_none(
     assert not hasattr(_define(_LAZY["frozen"])["C"], "__replace__")
 
 
-@pytest.mark.parametrize("missing", ["_process_class", "_DataclassParams"])
+@pytest.mark.parametrize("missing", ["_process_class", "_DataclassParams", "_add_slots"])
 def test_an_unfamiliar_standard_library_is_left_alone(
     monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
     def unfamiliar(cls: type) -> type:
         return cls
 
-    monkeypatch.setattr(dataclasses, "_process_class", getattr(dataclasses, "_process_class"))
+    for name in ("_process_class", "_add_slots"):
+        monkeypatch.setattr(dataclasses, name, getattr(dataclasses, name))
     for replacement in (unfamiliar, None):
         monkeypatch.setattr(dataclasses, missing, replacement)
         expected = cast("object", getattr(dataclasses, "_process_class"))

@@ -6,7 +6,6 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from types import MappingProxyType
-from typing import NamedTuple
 
 from agnette.agl.runtime.types import (
     HostParamInfo,
@@ -226,7 +225,8 @@ def _param_level(param: HostParamInfo, program: ProgramDeclInfo | None) -> Param
     return ParamLevel.OTHER
 
 
-class _Level(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class _Level:
     """The routes one parameter claim level claims; *shorts*: whether its short flags count."""
 
     routes: Sequence[_ParamRoutes]

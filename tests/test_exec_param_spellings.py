@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands.exec import run
 from tests._help_helpers import print_exec_help
 

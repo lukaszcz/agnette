@@ -57,7 +57,7 @@ from agnette.packages.distribution import (
 )
 from agnette.packages.errors import DisciplineError, FetchError, error_detail
 from agnette.packages.errors import PackageInstallError as PackageInstallError
-from agnette.packages.layout import StoreScope
+from agnette.packages.layout import RECORD_NAME, StoreScope
 from agnette.packages.manifest import (
     DependencySpec,
     ManifestError,
@@ -80,7 +80,6 @@ from agnette.packages.python_deps import (
     synced_packages,
 )
 from agnette.packages.record import (
-    RECORD_NAME,
     RecordEntry,
     RecordError,
     content_hash,

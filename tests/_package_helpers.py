@@ -44,7 +44,7 @@ import semver
 from click.testing import CliRunner
 from typer.main import get_command
 
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.packages.activation import (
     ActivationIndex,
     ActivePackage,

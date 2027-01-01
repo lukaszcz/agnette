@@ -9,12 +9,12 @@ import pytest
 
 from agnette.agl.runtime.engine_config import EngineSettings
 from agnette.agl.semantics.values import BoolValue
-from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.cli_support.engine_seeds import (
     engine_seed_values,
     resolve_timeout,
     trace_decision,
 )
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import exec_program as exec_engine
 from agnette.config.general import (
     ConfigKeyError,

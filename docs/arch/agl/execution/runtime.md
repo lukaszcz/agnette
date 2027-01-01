@@ -37,7 +37,7 @@ A `HostSession` may carry an `EffectPolicy` (`runtime/effect_policy.py`) that ma
 
 - `src/agnette/agl/runtime/agents.py`, `sessions.py`, `request.py`, `sandbox_values.py`, `host_agents.py` — agent dispatch, the session protocol, requests, sandbox operands, agent services for companions.
 - `src/agnette/agl/runtime/arguments.py`, `param_resolution.py`, `value_decode.py`, `slot_reading.py`, `parse_origin.py`, `engine_config.py` — host parameters and host-value decoding ([hosting.md](../hosting.md)).
-- `src/agnette/agl/runtime/codec.py`, `convert.py`, `descriptors.py`, `accepted_values.py` — output parsing, decoding, descriptor composition, the accepted-value cache.
+- `src/agnette/agl/runtime/codec.py`, `convert.py`, `schema_check.py`, `descriptors.py` — output parsing, decoding, schema checks that load `jsonschema` only to word a violation, descriptor composition.
 - `src/agnette/agl/runtime/render.py`, `serialize.py`, `messages.py`, `option.py` — rendering, JSON, shared error wording, `Option` construction.
 - `src/agnette/agl/runtime/trace.py`, `host_settings.py`, `types.py` — tracing, live settings, host types.
 - `src/agnette/agl/runtime/host_session.py`, `processes.py`, `process_records.py`, `fork_participants.py` — host sessions, processes, outcome records, fork participants.

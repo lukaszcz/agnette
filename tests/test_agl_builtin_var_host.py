@@ -19,7 +19,7 @@ from unittest.mock import patch
 import pytest
 
 from agnette.agl.runtime.host_settings import HostSettingsPolicy
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import exec as exec_command
 from agnette.core.log import TRACE_DIR
 from tests._agl_helpers import write_file_program

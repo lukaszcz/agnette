@@ -32,6 +32,9 @@ TEST_TREE_DIRNAME = "tests"
 A file in it has the module id ``<package>/tests/<path>``.
 """
 
+RECORD_NAME = "RECORD"
+"""The file listing an installed tree's other files and their digests, directly beneath its root."""
+
 
 class StoreScope(Enum):
     """Which store a package comes from: AgM's global store or the current project's."""

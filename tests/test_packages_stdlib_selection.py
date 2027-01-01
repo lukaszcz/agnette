@@ -25,9 +25,11 @@ from agnette.config.module_roots import (
     select_stdlib_root,
 )
 from agnette.core import dry_run, fs
+from agnette.packages import record as record_module
 from agnette.packages.activation import ActivationIndex, ActivePackage, write_activation_index
 from agnette.packages.install import refresh_managed_stdlib
-from agnette.packages.record import RECORD_NAME, read_record, write_record
+from agnette.packages.layout import RECORD_NAME
+from agnette.packages.record import read_record, write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
 from tests._package_helpers import install_directory, write_installed_package
@@ -589,6 +591,7 @@ class TestShippedSignatureFastPath:
             "extra",
             "extra-bytecode",
             "extra-in-cache",
+            "bytecode-in-lookalike",
             "cache-link",
             "symlink",
             "unreadable",
@@ -612,6 +615,9 @@ class TestShippedSignatureFastPath:
         cache = probe.parent / "__pycache__"
         if damage in {"extra-in-cache", "cache-link"}:
             cache.mkdir()
+        lookalike = probe.parent / "my__pycache__"
+        if damage == "bytecode-in-lookalike":
+            lookalike.mkdir()
         if cached:
             assert _prime(home, monkeypatch) == installed.resolve()
         if damage == "removed":
@@ -623,6 +629,8 @@ class TestShippedSignatureFastPath:
             (directory / "extra.agl").write_text("()\n", encoding="utf-8")
         elif damage == "extra-bytecode":
             (probe.parent / "extra.pyc").write_bytes(b"bytecode")
+        elif damage == "bytecode-in-lookalike":
+            (lookalike / "extra.pyc").write_bytes(b"bytecode")
         elif damage == "cache-link":
             (cache / "probe.cpython-314.pyc").symlink_to(probe)
         elif damage == "symlink":
@@ -1072,7 +1080,7 @@ class TestShippedSignatureFastPath:
         probe.write_text("corrupt\n")
         # Ensure the rename changes the parent stamp even on a coarse filesystem clock.
         os.utime(installed.parent, ns=(0, 0))
-        digest = stdlib_module.file_digest
+        digest = record_module.file_digest
 
         def hash_during_refresh(path: Path) -> str:
             if path.is_relative_to(installed) and not previous.exists():
@@ -1086,7 +1094,7 @@ class TestShippedSignatureFastPath:
 
         _clock_at(monkeypatch, _SETTLED)
         with monkeypatch.context() as refresh:
-            refresh.setattr(stdlib_module, "file_digest", hash_during_refresh)
+            refresh.setattr(record_module, "file_digest", hash_during_refresh)
             during_refresh = select_stdlib_root(home=home, env={}).root
 
         shipped = stdlib_locator.shipped_stdlib_root()

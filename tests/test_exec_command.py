@@ -29,7 +29,7 @@ from typer.main import get_command
 
 import agnette.agm.cli as cli
 import agnette.agm.commands.exec as exec_command
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import exec_program as exec_engine
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.store import global_store
@@ -1132,7 +1132,7 @@ class TestExecCommandBehavior:
     """Behavior tests for the exec command run() function."""
 
     def test_missing_file_exits_1(self, tmp_path: Path) -> None:
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         args = ExecArgs(file=str(tmp_path / "nonexistent.agl"), argument_tokens=[])
         with pytest.raises(SystemExit) as exc_info:
@@ -1142,7 +1142,7 @@ class TestExecCommandBehavior:
     def test_missing_file_prints_error(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         args = ExecArgs(file=str(tmp_path / "nonexistent.agl"), argument_tokens=[])
         with pytest.raises(SystemExit):
@@ -1154,7 +1154,7 @@ class TestExecCommandBehavior:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """A path that is a directory (not a readable file) exits 1 with a friendly error."""
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         a_dir = tmp_path / "a_directory"
         a_dir.mkdir()
@@ -1181,7 +1181,7 @@ class TestExecCommandBehavior:
         installed-reference error), matching the classification rule shared
         with ``--help`` and shell completion.
         """
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         unreadable = tmp_path / "pkg::mod"
         unreadable.write_text("let level: int = 1\n", encoding="utf-8")
@@ -1203,7 +1203,7 @@ class TestExecCommandBehavior:
         """A valid .agl file with no agent calls exits 0 (success)."""
         agl_file = tmp_path / "test.agl"
         write_file_program(agl_file, "let x = 1\nx\n")
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         args = ExecArgs(file=str(agl_file), argument_tokens=[])
         # a simple valid program succeeds
@@ -1216,7 +1216,7 @@ class TestExecCommandBehavior:
         """A .agl file with a static error exits 1 and prints diagnostics to stderr."""
         agl_file = tmp_path / "test.agl"
         write_file_program(agl_file, "let x = undefined-name\n")
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         args = ExecArgs(file=str(agl_file), argument_tokens=[])
         with pytest.raises(SystemExit) as exc_info:
@@ -1509,7 +1509,7 @@ class TestExecCommandExitCodes:
     def test_valid_program_exits_0(self, tmp_path: Path) -> None:
         agl_file = tmp_path / "test.agl"
         write_file_program(agl_file, "let x = 1\nx\n")
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         args = ExecArgs(file=str(agl_file), argument_tokens=[])
         result = exec_command.run(args)
@@ -1526,7 +1526,7 @@ class TestExecCommandExitCodes:
             "  std/config::trace := false\n"
             "  print value\n",
         )
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         args = ExecArgs(file=str(agl_file), argument_tokens=["--value", "7"])
 
@@ -1598,7 +1598,7 @@ class TestExecCommandExitCodes:
     def test_static_error_exits_1_not_2(self, tmp_path: Path) -> None:
         agl_file = tmp_path / "test.agl"
         write_file_program(agl_file, "let x = undefined-name\n")
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         args = ExecArgs(file=str(agl_file), argument_tokens=[])
         with pytest.raises(SystemExit) as exc_info:
@@ -4317,7 +4317,7 @@ class TestProgramArgumentValueOrigin:
     def test_the_typed_flag_is_named(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
     ) -> None:
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         agl_file = tmp_path / "prog.agl"
         write_file_program(
@@ -4351,7 +4351,7 @@ class TestProgramArgumentValueOrigin:
         capsys: pytest.CaptureFixture[str],
         source: str,
     ) -> None:
-        from agnette.agm.cli_support.args import ExecArgs
+        from agnette.agm.cli_support.exec_args import ExecArgs
 
         monkeypatch.setenv("AGL_TEST_COUNT", "x")
         agl_file = tmp_path / "prog.agl"

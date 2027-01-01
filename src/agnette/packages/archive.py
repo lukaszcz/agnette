@@ -23,6 +23,7 @@ from agnette.packages.distribution import (
     source_paths,
 )
 from agnette.packages.errors import error_detail
+from agnette.packages.layout import RECORD_NAME
 from agnette.packages.manifest import (
     ManifestError,
     PackageManifest,
@@ -30,7 +31,6 @@ from agnette.packages.manifest import (
     load_manifest_text,
 )
 from agnette.packages.record import (
-    RECORD_NAME,
     RecordEntry,
     RecordError,
     content_hash,

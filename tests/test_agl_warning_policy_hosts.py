@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.warning_policy import WarningPolicy
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.cli_support.program_discovery import ExecProgramDiscovery
 from agnette.agm.commands import exec_program as exec_engine
 from agnette.config.context import ConfigContext

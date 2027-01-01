@@ -12,9 +12,8 @@ host parameter decoding:
   decimal can hold.
   Also rejects any trailing/leading non-whitespace and a lone surrogate
   escape.  Returns the raw parsed Python object.
-- :func:`agl_validator_class` / :func:`validator_for_schema` — the Draft
-  2020-12 validator AgL uses everywhere, with a Decimal-aware ``integer``
-  check.
+- :func:`schema_violations` — what is wrong with a value under a JSON Schema,
+  read as Draft 2020-12 with a Decimal-aware ``integer`` check.
 - :func:`validation_message` — word a jsonschema error for users, free of
   Python reprs; :func:`json_path` — the ``$.field[0]`` spelling of its path.
 - :func:`decode_value` / :func:`_decode_scalar` — the typeless
@@ -50,8 +49,10 @@ from agnette.agl.ir.contracts import (
     resolve_schema_ref,
 )
 from agnette.agl.ir.ids import NominalId
+from agnette.agl.runtime.schema_check import satisfies
 from agnette.agl.runtime.serialize import JsonShaped, dumps_exact
 from agnette.agl.runtime.slot_reading import ReadValue, RefusedText, SlotText
+from agnette.agl.self_validation import self_validation_enabled
 from agnette.agl.semantics.arithmetic import checked_decimal
 from agnette.agl.semantics.values import (
     ArrayValue,
@@ -113,10 +114,10 @@ class JsonNumberRangeError(StrictJsonParseError):
 _VALIDATOR_CLASS: type[Validator] | None = None
 
 
-def agl_validator_class() -> type[Validator]:
-    """Return the Draft 2020-12 validator class every AgL schema check uses.
+def _validator_class() -> type[Validator]:
+    """Return the Draft 2020-12 validator class that words every schema violation.
 
-    Built on first use, so a run that validates nothing never imports
+    Built on first use, so a run that meets no invalid value never imports
     ``jsonschema``: it and its dependencies cost more to import than every
     other third-party package the runtime loads put together.
 
@@ -147,21 +148,32 @@ def agl_validator_class() -> type[Validator]:
     return _VALIDATOR_CLASS
 
 
+_SCHEMA_CACHE: dict[str, dict[str, object]] = {}
 _VALIDATOR_CACHE: dict[str, Validator] = {}
 
 
-def validator_for_schema(json_schema: str) -> Validator:
-    """Compile (and cache) an AgL validator from its canonical JSON string.
+def schema_violations(json_schema: str, value: object) -> Iterable[JsonschemaValidationError]:
+    """Return how the JSON-shaped *value* violates *json_schema*, serialized; empty if valid.
 
-    Shared by the cast path (``conversions``) and host param decoding
-    (``params``) so identical schemas are compiled once.
+    Shared by casts, the agent/exec codec and host param decoding. Each schema is
+    parsed, and its validator built, once.
     """
+    schema = _SCHEMA_CACHE.get(json_schema)
+    if schema is None:
+        schema = _SCHEMA_CACHE[json_schema] = cast("dict[str, object]", json.loads(json_schema))
+    if satisfies(schema, value):
+        assert not self_validation_enabled() or not any(_violations(json_schema, schema, value))
+        return ()
+    return _violations(json_schema, schema, value)
+
+
+def _violations(
+    json_schema: str, schema: dict[str, object], value: object
+) -> Iterable[JsonschemaValidationError]:
     validator = _VALIDATOR_CACHE.get(json_schema)
     if validator is None:
-        schema_obj: object = json.loads(json_schema)
-        validator = agl_validator_class()(schema_obj)
-        _VALIDATOR_CACHE[json_schema] = validator
-    return validator
+        validator = _VALIDATOR_CACHE[json_schema] = _validator_class()(schema)
+    return validator.iter_errors(value)
 
 
 # ---------------------------------------------------------------------------

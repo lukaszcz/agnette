@@ -35,8 +35,8 @@ _PRUNE_MARKER = ".last-prune"
 _PRUNE_THREAD_NAME = "agl-cache-prune"
 
 
-#: Parser and validator dependencies whose code shapes artifacts.
-_DEPENDENCIES = ("lark", "immutables", "jsonschema")
+#: Dependencies whose code shapes artifacts.
+_DEPENDENCIES = ("lark", "immutables")
 
 
 def artifact_entry(key: bytes, kind: str, *, validator: bytes = b"") -> tuple[Path, bytes]:

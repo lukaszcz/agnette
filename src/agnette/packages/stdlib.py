@@ -26,6 +26,7 @@ from agnette.core import dry_run, fs
 from agnette.packages.activation import PackageActivationError, load_activation_index
 from agnette.packages.development import containing_development_package
 from agnette.packages.errors import error_detail
+from agnette.packages.layout import RECORD_NAME
 from agnette.packages.manifest import ManifestError, load_manifest
 from agnette.packages.model import (
     STD_PACKAGE_NAME,
@@ -33,7 +34,6 @@ from agnette.packages.model import (
     is_std_package_name,
     owning_package,
 )
-from agnette.packages.record import RECORD_NAME, RecordError, file_digest, parse_record
 from agnette.packages.store import PackageStore, StoreLayers
 from agnette.version import AGM_VERSION
 
@@ -98,19 +98,20 @@ def _tree_signature(root: Path) -> TreeSignature:
     without tracking directory times. Raises :class:`OSError` for an unreadable tree.
     """
     files: list[tuple[str, Stamp, Stamp]] = []
-    pending = [root]
+    # Each directory with the prefix of its entries' relative paths. A plain run walks the
+    # installed and the shipped tree, so paths are joined as text.
+    pending = [(str(root), "")]
     root_stamp = _directory_stamp(root.stat())
     files.append(("/", root_stamp, root_stamp))
     while pending:
-        parent = pending.pop()
-        in_python_cache = parent.name == "__pycache__"
+        parent, prefix = pending.pop()
+        in_python_cache = f"/{prefix}".endswith("/__pycache__/")
         with os.scandir(parent) as entries:
             for entry in entries:
                 if entry.is_dir(follow_symlinks=False):
-                    pending.append(Path(entry.path))
+                    pending.append((entry.path, f"{prefix}{entry.name}/"))
                     directory = _directory_stamp(entry.stat(follow_symlinks=False))
-                    relative = Path(entry.path).relative_to(root).as_posix()
-                    files.append((f"{relative}/", directory, directory))
+                    files.append((f"{prefix}{entry.name}/", directory, directory))
                     continue
                 own = entry.stat(follow_symlinks=False)
                 if in_python_cache and entry.name.endswith(".pyc") and stat.S_ISREG(own.st_mode):
@@ -121,8 +122,7 @@ def _tree_signature(root: Path) -> TreeSignature:
                         target = entry.stat()
                     except OSError:
                         pass
-                relative = Path(entry.path).relative_to(root).as_posix()
-                files.append((relative, _stamp(own), _stamp(target)))
+                files.append((f"{prefix}{entry.name}", _stamp(own), _stamp(target)))
     return tuple(sorted(files))
 
 
@@ -143,6 +143,7 @@ def _shipped_file_digests(root: Path, signature: TreeSignature, observed_ns: int
     is *root*'s tree signature, taken before hashing, and keys the per-process memo.
     """
     from agnette.packages.distribution import MANIFEST_NAME, DistributionError, distribution_files
+    from agnette.packages.record import RecordError, file_digest
 
     cached = _shipped_digests.get(root)
     if cached is not None and cached[0] == signature:
@@ -234,9 +235,11 @@ def _matches_shipped(store: PackageStore, version: semver.Version, shipped: Path
                 return _stamp(parent.stat()) == parent_stamp
         except (OSError, ValueError):
             pass
+        from agnette.packages.record import RecordError, file_digest, parse_record
+
         entries = parse_record(fs.read_text(package_path / RECORD_NAME))
         recorded = fs.read_text(store.source_manifest_digest_path(STD_PACKAGE_NAME, version))
-    except (OSError, RecordError, ValueError):
+    except (OSError, ValueError):
         return False
     # The full check's machinery loads the AgL front end: only it pays for that.
     from agnette.packages.discipline import DisciplineError

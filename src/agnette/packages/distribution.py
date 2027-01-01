@@ -22,10 +22,9 @@ from pathspec import PathSpec
 
 from agnette.core.toml import TomlDict
 from agnette.packages.errors import error_detail
-from agnette.packages.layout import TEST_TREE_DIRNAME
+from agnette.packages.layout import RECORD_NAME, TEST_TREE_DIRNAME
 from agnette.packages.manifest import PackageManifest
 from agnette.packages.record import (
-    RECORD_NAME,
     RecordEntry,
     file_digest,
     record_path_key,

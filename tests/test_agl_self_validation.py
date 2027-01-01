@@ -30,7 +30,7 @@ from agnette.agl.semantics.type_table import TypeDef, TypeTable
 from agnette.agl.semantics.types import InferenceVarType
 from agnette.agl.semantics.values import IntValue
 from agnette.agl.typecheck.env import assert_checked_module_closed
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import exec_program as exec_command
 from tests.agl.ir_harness import (
     _compiled_inline_program,

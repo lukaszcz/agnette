@@ -14,8 +14,8 @@ from pathlib import Path
 from agnette.core import fs
 from agnette.core.path import display_path, is_portable_relative_path
 from agnette.packages.errors import error_detail
+from agnette.packages.layout import RECORD_NAME
 
-RECORD_NAME = "RECORD"
 _DIGEST_PREFIX = "sha256="
 _DIGEST_FORM = f"{_DIGEST_PREFIX}DIGEST (64 lowercase hexadecimal digits)"
 _LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")

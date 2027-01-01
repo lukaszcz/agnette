@@ -12,11 +12,11 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn, TypedDict, cast
+from typing import TYPE_CHECKING, NoReturn, cast
 
 import click
 
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.cli_support.execution_options import execution_options
 from agnette.command_catalog import RESERVED_COMMAND_NAMES, has_subcommands, is_subcommand_path
 from agnette.config.context import ConfigContext, current_config_context
@@ -60,13 +60,6 @@ def load_command_index(*, home: Path, proj_dir: Path | None, cwd: Path) -> Activ
 
 def _path_length(item: tuple[str, CommandRegistration]) -> int:
     return len(item[0].split())
-
-
-class _RunOptionValues(TypedDict):
-    """The ``ExecArgs`` fields that :func:`execution_options` fill, keyed by option name."""
-
-    echo: bool | None
-    max_call_depth: int | None
 
 
 def _command_summary(path: str, command: CommandRegistration) -> str:
@@ -335,11 +328,13 @@ class RegisteredProgramCommand(click.Command):
                     complete=command is not None,
                 ).show()
                 return
+        options = cast(dict[str, object], ctx.params)
         exec_args = ExecArgs(
             file=self._program,
             argument_tokens=list(ctx.args),
             pipeline_cache=cached_pipeline,
-            **cast(_RunOptionValues, ctx.params),
+            echo=cast("bool | None", options["echo"]),
+            max_call_depth=cast("int | None", options["max_call_depth"]),
         )
         from agnette.agm.cli_support.warning_levels import command_warning_policy
         from agnette.agm.commands.exec_program import run_registered

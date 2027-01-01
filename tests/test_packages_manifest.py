@@ -24,6 +24,7 @@ from agnette.packages.manifest import (
     load_manifest_text,
     validate_command_set,
 )
+from agnette.packages.model import PackageInfo
 
 FIXTURES = Path(__file__).parent / "agl" / "packages"
 URL = "https://example.test/tools.agmpkg"
@@ -718,6 +719,39 @@ agent = { agent = "claude", model = "opus" }
         extracted = extract_archive(archive, tmp_path / "extracted")
 
         assert extracted.manifest.config == {"trace": True, "devel": {"timeout": "1h"}}
+
+
+class TestRepeatedReads:
+    """A repeated read of a package's manifest gives what the file and environment say now."""
+
+    def test_an_edited_manifest_is_read_again(self, tmp_path: Path) -> None:
+        text = '[package]\nname = "my-lib"\nversion = "1.0.0"\n'
+        path = _write_manifest(tmp_path, text)
+        assert str(load_manifest(path).version) == "1.0.0"
+
+        path.write_text(text.replace("1.0.0", "1.1.0"), encoding="utf-8")
+        assert str(load_manifest(path).version) == "1.1.0"
+
+        path.write_text("[package", encoding="utf-8")
+        for _ in range(2):
+            with pytest.raises(ManifestError):
+                load_manifest(path)
+
+    def test_config_follows_the_file_and_the_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        text = '[package]\nname = "my-lib"\nversion = "1.0.0"\n[config]\nwhere = "${PLACE}"\n'
+        path = _write_manifest(tmp_path, text)
+        package = PackageInfo.live_source(path.parent)
+        monkeypatch.setenv("PLACE", "here")
+        package.config().clear()
+        assert package.config() == {"where": "here"}
+
+        monkeypatch.setenv("PLACE", "there")
+        assert package.config() == {"where": "there"}
+
+        path.write_text(text.replace("where", "location"), encoding="utf-8")
+        assert package.config() == {"location": "there"}
 
 
 class TestManifestRejectsLoneSurrogateEscapes:

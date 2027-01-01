@@ -561,6 +561,12 @@ def protect_potential_program_values(
     host ownership.
     """
     parsed = list(tokens)
+    if not any(
+        token == END_OF_OPTIONS or _option_token_ownership(token, host_options)[0]
+        for token in tokens
+    ):
+        # Nothing to hide. Most command lines end here, without the engine-only surface.
+        return parsed
     unavailable = set(tokens)
     engine_arity = engine_command().option_arity()
     index = 0

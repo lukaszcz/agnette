@@ -18,11 +18,9 @@ from agnette.config.claims import config_key_error_message
 from agnette.config.context import content_stamp, context_cached, invalidate_context_cache
 from agnette.config.general import (
     ConfigKeyError,
-    config_file_candidates,
     invalid_config_value,
     load_general_config,
 )
-from agnette.core.env import resolve_env
 from agnette.core.fs import mkdir, write_text_atomic
 from agnette.core.path import display_path
 from agnette.core.toml import (
@@ -353,29 +351,8 @@ def load_package_pins(
 
     Only the ``[packages]`` section is interpreted here.  Other sections stay
     deliberately lenient during general configuration loading.
-
-    The config layers are parsed once per invocation and memoized on their
-    content and the environment their strings expand from; the pins themselves
-    are returned as a fresh mapping.
     """
 
-    candidates = tuple(config_file_candidates(home=home, proj_dir=proj_dir, cwd=cwd, env=env))
-    return dict(
-        context_cached(
-            ("package-pins", candidates),
-            (content_stamp(candidates), frozenset(resolve_env(env).items())),
-            lambda: _read_package_pins(home=home, proj_dir=proj_dir, cwd=cwd, env=env),
-        )
-    )
-
-
-def _read_package_pins(
-    *,
-    home: Path,
-    proj_dir: Path | None,
-    cwd: Path | None,
-    env: Mapping[str, str] | None,
-) -> dict[str, semver.Version]:
     config = load_general_config(home=home, proj_dir=proj_dir, cwd=cwd, env=env)
     try:
         return _parse_package_pins(config.merged.get("packages"))

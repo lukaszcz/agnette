@@ -19,7 +19,6 @@ import re
 from collections.abc import Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
 
 from agnette.config.general import (
     CONFIG_FILE_NAME,
@@ -47,7 +46,8 @@ __all__ = [
 Table = tuple[str, ...]
 
 
-class ConfiguredValue(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class ConfiguredValue:
     """A configured value with the directory of the file that sets it.
 
     ``key`` is the dotted table and leaf that set it, as written; ``file`` the
@@ -78,7 +78,8 @@ class Claimant:
     label: str = field(compare=False)
 
 
-class Claim(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class Claim:
     """One claimant's claim on a leaf of a table.
 
     ``claimant`` is ``None`` for a claim that only declares the leaf, feeding no
@@ -105,15 +106,14 @@ def _table_path_replaced(config: TomlDict, path: Table) -> bool:
     return False
 
 
-_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
-
-
 def display_table_path(path: Table) -> str:
     """Render *path* as the dotted TOML key a user would write, quoting where a segment needs it."""
-    return ".".join(
-        segment if _BARE_KEY.fullmatch(segment) else json.dumps(segment, ensure_ascii=False)
-        for segment in path
-    )
+    return ".".join(map(_key_segment, path))
+
+
+def _key_segment(segment: str) -> str:
+    bare = re.fullmatch(r"[A-Za-z0-9_-]+", segment)
+    return segment if bare else json.dumps(segment, ensure_ascii=False)
 
 
 def key_origin(key: str, file: Path | None, domain: str = "configuration key") -> str:

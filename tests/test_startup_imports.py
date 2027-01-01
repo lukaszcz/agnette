@@ -56,6 +56,12 @@ _BUILT_IN_INTERFACE = ("typer", "agnette.agm.cli", "agnette.agm.completion")
 # Library modules that a run imports but leaves unused, so that they must not be loaded.
 _UNUSED = ("argparse", "inspect", "shutil", "subprocess", "tokenize", "traceback")
 
+# What only other commands and package installation use.
+_OTHER_WORK = (
+    "agnette.agm.cli_support.args",
+    "agnette.packages.record",
+)
+
 # The settle window guards against edits within timestamp granularity; a store
 # installed a moment ago would otherwise keep the stdlib check off its fast path.
 # Widening it imports modules ahead of ``main``, so what ``main`` does first comes first here.
@@ -124,6 +130,64 @@ _PACKAGE = {
 }
 
 
+_REVIEW_PACKAGE = {
+    "package.toml": '[package]\nname = "my-lib"\nversion = "1.0.0"\n',
+    "src/main.agl": """\
+enum Severity
+  | LOW
+  | HIGH
+
+record Issue
+  severity: Severity
+  line: int
+
+record Review
+  issues: array[Issue]
+
+@command("review")
+program def main(agent: Agent) -> unit =
+  let files: text = exec("echo a.py")
+  let review: Review = agent.ask::[Review] "Review %{files}."
+  for issue in review.issues do
+    print issue.line
+  done
+""",
+}
+
+
+def test_valid_agent_answers_load_no_validation_library(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    write_tree(tmp_path / "my-lib", _REVIEW_PACKAGE)
+    install_directory(tmp_path / "my-lib", home=Path(env["HOME"]), env=env)
+    (tmp_path / "bin").mkdir()
+    write_script(
+        tmp_path / "bin",
+        "reviewer",
+        """#!/bin/sh\necho '{"issues": [{"severity": "HIGH", "line": 7}]}'\n""",
+    )
+    unused = ("jsonschema", "json_repair", "typer", "inspect")
+    run_env = {
+        **env,
+        "PATH": f"{tmp_path / 'bin'}{os.pathsep}{env['PATH']}",
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+    }
+
+    results = [
+        subprocess.run(
+            [sys.executable, "-c", script, "review", "--sandbox", "none", "reviewer"],
+            cwd=tmp_path,
+            env=run_env,
+            capture_output=True,
+            text=True,
+        )
+        for script in (_RUN.format(deferred=()), _RUN.format(deferred=unused))
+    ]
+
+    outcomes = [(result.returncode, result.stdout) for result in results]
+    assert outcomes == [(0, "7\n")] * 2, results[-1].stderr
+
+
 @pytest.mark.parametrize("arguments", [[], ["--name", "me"]])
 def test_a_repeated_package_command_loads_only_what_it_uses(
     tmp_path: Path, env: dict[str, str], arguments: list[str]
@@ -140,7 +204,7 @@ def test_a_repeated_package_command_loads_only_what_it_uses(
             capture_output=True,
             text=True,
         )
-        for deferred in ((), (*_BUILT_IN_INTERFACE, *_UNUSED))
+        for deferred in ((), (*_BUILT_IN_INTERFACE, *_UNUSED, *_OTHER_WORK))
     ]
 
     assert [result.returncode for result in results] == [0, 0], results[-1].stderr

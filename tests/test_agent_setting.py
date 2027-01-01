@@ -13,7 +13,7 @@ from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS
 from agnette.agl.pipeline import PipelineDriver
 from agnette.agl.runtime.agents import agent_member_name
 from agnette.agl.semantics.values import RecordValue, TextValue
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import exec as exec_command
 from tests._agl_helpers import (
     agent_value,

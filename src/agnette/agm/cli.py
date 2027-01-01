@@ -24,7 +24,6 @@ from agnette.agm.cli_support.args import (
     DepSwitchArgs,
     DevDefinitionArgs,
     DevHighlightArgs,
-    ExecArgs,
     InitArgs,
     OpenArgs,
     PkgCheckArgs,
@@ -45,6 +44,7 @@ from agnette.agm.cli_support.args import (
     WorktreeNewArgs,
     WorktreeRemoveArgs,
 )
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.cli_support.execution_options import execution_option_spec
 from agnette.agm.parser import (
     exit_with_usage_error,

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import agnette.agm.commands.exec as exec_command
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import exec_program
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 

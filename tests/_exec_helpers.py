@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agnette.agm.cli_support.args import ExecArgs
+from agnette.agm.cli_support.exec_args import ExecArgs
 from tests._engine_flags import ENGINE_SETTING_ARGS, engine_flag_tokens, exec_args_with
 
 

@@ -1,8 +1,8 @@
 """Output parsing for the AgL runtime's built-in ``text`` and ``json`` formats.
 
 ``json`` is lenient by default: it extracts exactly one JSON value from chatty
-output (fences/prose) using ``json-repair``, then validates strictly via
-``jsonschema``. Both load only when output is decoded.
+output (fences/prose), using ``json-repair`` if that is malformed, then validates
+strictly. The libraries behind both load only for malformed or invalid output.
 """
 
 from __future__ import annotations
@@ -29,13 +29,13 @@ from agnette.agl.runtime.convert import (
     _EMPTY_DEFS,
     DefaultResolver,
     StrictJsonParseError,
-    agl_validator_class,
     decode_value,
     enum_member_mismatch,
     json_excerpt,
     json_path,
     parse_json_strict,
     resolve_decode,
+    schema_violations,
     validation_message,
     with_refusal,
 )
@@ -290,6 +290,13 @@ def _scan_member_tags(text: str, member_tags: tuple[str, ...]) -> set[str]:
     return {m.group(0) for m in re.finditer(pattern, text)}
 
 
+def _repair(text: str) -> object:
+    """Return what ``json-repair`` makes of the malformed JSON *text*."""
+    import json_repair
+
+    return json_repair.repair_json(text)
+
+
 def _extract_json_text(raw: str) -> str | None | object:
     """Extract a single JSON text from potentially chatty agent output.
 
@@ -319,8 +326,6 @@ def _extract_json_text(raw: str) -> str | None | object:
     high-precision numbers; the direct-parse path (step 0 / step 1 inner)
     avoids this.
     """
-    import json_repair
-
     stripped = raw.strip()
 
     # Step 0: already valid JSON → return as-is, full precision preserved.
@@ -342,7 +347,7 @@ def _extract_json_text(raw: str) -> str | None | object:
         # Fall back to repair within the fence, unless it would pick a winner.
         if _has_duplicate_member(candidate):
             return None
-        repaired = json_repair.repair_json(candidate)
+        repaired = _repair(candidate)
         if isinstance(repaired, str) and repaired and repaired not in ('""', "null"):
             return repaired
 
@@ -353,7 +358,7 @@ def _extract_json_text(raw: str) -> str | None | object:
         return _AMBIGUOUS_MULTI_VALUE
     if _has_duplicate_member(stripped):
         return None
-    repaired_full = json_repair.repair_json(stripped)
+    repaired_full = _repair(stripped)
     if isinstance(repaired_full, str) and repaired_full and repaired_full not in ('""', "null"):
         return repaired_full
 
@@ -599,7 +604,7 @@ def _first_refused(error: JsonschemaValidationError) -> JsonschemaValidationErro
 
 def _parse_json_core(
     raw: str,
-    schema_dict: dict[str, object],
+    json_schema: str,
     decode_schema: DecodeSchema,
     defs: Mapping[str, DecodeSchema] = _EMPTY_DEFS,
     *,
@@ -609,7 +614,7 @@ def _parse_json_core(
 ) -> ParseResult:
     """JSON parse core of ``parse_contract_output``.
 
-    Takes pre-compiled *schema_dict* (a JSON Schema dict) and *decode_schema*
+    Takes *json_schema* (a serialized JSON Schema) and *decode_schema*
     (a typeless ``DecodeSchema``), as embedded in the ``ContractRequest``.
     *defs* is *decode_schema*'s ``$defs`` table for a recursive target type
     (empty for a non-recursive one). *default_resolver*, when given, fills an
@@ -626,10 +631,10 @@ def _parse_json_core(
                 f"{exc.message} (with strict-json, the {source.value} must be one JSON value)"
             )
         return _validate_and_decode_core(
-            raw.strip(), parsed_obj, schema_dict, decode_schema, defs, default_resolver
+            raw.strip(), parsed_obj, json_schema, decode_schema, defs, default_resolver
         )
 
-    result = _parse_recovered_json(raw, schema_dict, decode_schema, defs, default_resolver, source)
+    result = _parse_recovered_json(raw, json_schema, decode_schema, defs, default_resolver, source)
     member_tags = _plain_enum_tags(decode_schema, defs)
     if result.ok or not member_tags:
         return result
@@ -643,13 +648,13 @@ def _parse_json_core(
         )
     (tag,) = named
     return _validate_and_decode_core(
-        json.dumps(tag, ensure_ascii=False), tag, schema_dict, decode_schema, defs
+        json.dumps(tag, ensure_ascii=False), tag, json_schema, decode_schema, defs
     )
 
 
 def _parse_recovered_json(
     raw: str,
-    schema_dict: dict[str, object],
+    json_schema: str,
     decode_schema: DecodeSchema,
     defs: Mapping[str, DecodeSchema],
     default_resolver: DefaultResolver | None,
@@ -669,22 +674,21 @@ def _parse_recovered_json(
     except StrictJsonParseError as exc:
         return ParseResult.failure(f"JSON parse failed after repair attempt: {exc.message}")
     return _validate_and_decode_core(
-        json_text, parsed_obj, schema_dict, decode_schema, defs, default_resolver
+        json_text, parsed_obj, json_schema, decode_schema, defs, default_resolver
     )
 
 
 def _validate_and_decode_core(
     json_text: str,
     parsed_obj: object,
-    schema_dict: dict[str, object],
+    json_schema: str,
     decode_schema: DecodeSchema,
     defs: Mapping[str, DecodeSchema] = _EMPTY_DEFS,
     default_resolver: DefaultResolver | None = None,
 ) -> ParseResult:
-    """Validate *parsed_obj* against *schema_dict*, then decode to typed ``Value``."""
-    validator = agl_validator_class()(schema_dict)
+    """Validate *parsed_obj* against *json_schema*, then decode to typed ``Value``."""
     errors = classify_violations(
-        sorted(validator.iter_errors(parsed_obj), key=_path_sort_key), decode_schema, defs
+        sorted(schema_violations(json_schema, parsed_obj), key=_path_sort_key), decode_schema, defs
     )
     if errors:
         return ParseResult.failure(
@@ -715,11 +719,9 @@ def parse_contract_output(
     """
     if isinstance(contract, TextContractRequest):
         return ParseResult.success(TextValue(raw))
-    # The lowerer only ever writes a serialized JSON Schema object here.
-    schema_raw = cast("dict[str, object]", json.loads(contract.json_schema))
     return _parse_json_core(
         raw,
-        schema_raw,
+        contract.json_schema,
         contract.decode,
         dict(contract.defs),
         strict=effective_strict,

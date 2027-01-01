@@ -26,8 +26,8 @@ import agnette.agm.cli as cli
 import agnette.agm.commands.exec as exec_command
 import agnette.agm.commands.repl as repl_command
 from agnette.agl.semantics.values import BoolValue
-from agnette.agm.cli_support.args import ExecArgs
 from agnette.agm.cli_support.engine_seeds import trace_decision
+from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.core.log import LiveTracePathResolver, TraceDecision
 from tests._engine_flags import engine_flag_tokens
 from tests._engine_settings import programless_seeds, resolve_programless
