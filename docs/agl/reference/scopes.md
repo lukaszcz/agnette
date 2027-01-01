@@ -432,7 +432,9 @@ entry is still an error. `:reset` clears every scoped binding.
 A named scope region is retained state, not a replaceable member: once an
 entry declares `scope A`, a later entry cannot declare a root `let`, `var`, or
 `def` named `A`, and a retained binding or function `A` cannot later be
-reopened as `scope A`.
+reopened as `scope A`. Likewise, a later entry cannot declare a scoped `let`,
+`var`, or `def` at the path of a record, enum, exception, or trait, which is a
+scope too; at the path of a type alias it can.
 
 A region is at its written path in the REPL as in a file. Opening a region,
 or declaring, beneath a name the session declares as a type alias is rejected
