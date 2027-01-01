@@ -22,14 +22,12 @@ def is_portable_relative_path(value: str) -> bool:
     """
 
     posix = PurePosixPath(value)
-    windows = PureWindowsPath(value)
     return not (
         not value
         or "\\" in value
         or "\x00" in value
         or posix.is_absolute()
-        or windows.drive
-        or windows.root
+        or PureWindowsPath(value).drive
         or not posix.parts
         or any(part in {".", ".."} for part in posix.parts)
         or posix.as_posix() != value

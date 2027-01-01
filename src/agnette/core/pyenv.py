@@ -256,7 +256,8 @@ def _installed_holds(
                 continue
             with_extra = marker_value(marker, {"extra": extra})
             without_extra = marker_value(marker, {"extra": ""})
-            if with_extra is None or without_extra is None:
+            # Whether a marker has a value does not depend on the extra.
+            if with_extra is None:
                 return False
             if with_extra and not without_extra and not _holds(dependency, seen, overlay):
                 return False

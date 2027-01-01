@@ -53,11 +53,11 @@ def _probe(cmd: list[str], *, env: dict[str, str] | None = None) -> tuple[int, s
 def is_git_repo(path: Path) -> bool:
     """Return whether *path* is inside a git work tree."""
 
-    returncode, stdout, _stderr = _probe(
+    # Inside a ``.git`` directory or a bare repository git answers "false"; outside, nothing.
+    _returncode, stdout, _stderr = _probe(
         ["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"]
     )
-    # Inside a ``.git`` directory or a bare repository git succeeds but answers "false".
-    return returncode == 0 and stdout.strip() == "true"
+    return stdout.strip() == "true"
 
 
 def find_checkout_root(path: Path) -> Path | None:

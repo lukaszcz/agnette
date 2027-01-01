@@ -37,7 +37,7 @@ def checkout_name(dep_dir: Path, path: Path) -> str | None:
 
     resolved_dep_dir = dep_dir.resolve(strict=False)
     resolved_path = path.resolve(strict=False)
-    if resolved_path == resolved_dep_dir or resolved_dep_dir not in resolved_path.parents:
+    if resolved_dep_dir not in resolved_path.parents:
         return None
     return resolved_path.relative_to(resolved_dep_dir).as_posix()
 

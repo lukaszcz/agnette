@@ -436,6 +436,28 @@ class TestEnsureWorktree:
         # The branch's own commit is present: it was reused, not recreated.
         assert (result / "feat-a.txt").is_file()
 
+    def test_fetches_as_the_given_environment_configures_git(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_project(tmp_path, env)
+        repo = project / "repo"
+        origin = _git("remote", "get-url", "origin", cwd=repo, env=env).strip()
+        _git("push", "-q", "origin", "main:published", cwd=repo, env=env)
+        _git("update-ref", "-d", "refs/remotes/origin/published", cwd=repo, env=env)
+        _git("remote", "set-url", "origin", "mirror:origin.git", cwd=repo, env=env)
+        mirror = {
+            **env,
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.{origin}.insteadOf",
+            "GIT_CONFIG_VALUE_0": "mirror:origin.git",
+        }
+
+        result = ensure_worktree(
+            new_branch=None, worktrees_dir=None, branch="published", cwd=repo, env=mirror
+        )
+
+        assert _upstream(result, "published", env) == "origin/published"
+
     def test_a_new_branch_must_not_exist_unless_it_may_be_reused(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -654,7 +676,7 @@ class TestRemoveWorktree:
         project, worktree = self._project_with_worktree(tmp_path, env)
         repo = project / "repo"
 
-        remove_worktree(repo_dir=repo, force=False, branch="feat", env=env)
+        remove_worktree(repo_dir=repo, force=False, branch="feat")
 
         assert not worktree.exists()
         assert _worktree_paths(repo, env) == [repo.resolve()]
@@ -667,7 +689,7 @@ class TestRemoveWorktree:
         (worktree / "scratch.txt").write_text("uncommitted\n", encoding="utf-8")
 
         with pytest.raises(SystemExit):
-            remove_worktree(repo_dir=project / "repo", force=False, branch="feat", env=env)
+            remove_worktree(repo_dir=project / "repo", force=False, branch="feat")
 
         assert worktree.is_dir()
 
@@ -675,7 +697,7 @@ class TestRemoveWorktree:
         project, worktree = self._project_with_worktree(tmp_path, env)
         (worktree / "scratch.txt").write_text("uncommitted\n", encoding="utf-8")
 
-        remove_worktree(repo_dir=project / "repo", force=True, branch="feat", env=env)
+        remove_worktree(repo_dir=project / "repo", force=True, branch="feat")
 
         assert not worktree.exists()
         assert _local_branches(project / "repo", env) == ["main"]
@@ -689,7 +711,7 @@ class TestRemoveWorktree:
         _git("commit", "-m", "work", "-q", cwd=worktree, env=env)
 
         with pytest.raises(SystemExit):
-            remove_worktree(repo_dir=project / "repo", force=False, branch="feat", env=env)
+            remove_worktree(repo_dir=project / "repo", force=False, branch="feat")
 
         assert "feat" in _local_branches(project / "repo", env)
 
@@ -701,7 +723,7 @@ class TestRemoveWorktree:
         _git("branch", "feat", cwd=repo, env=env)
 
         with pytest.raises(SystemExit):
-            remove_worktree(repo_dir=repo, force=False, branch="feat", env=env)
+            remove_worktree(repo_dir=repo, force=False, branch="feat")
 
         assert "feat" in _local_branches(repo, env)
 
@@ -712,7 +734,7 @@ class TestRemoveWorktree:
         repo = project / "repo"
 
         with pytest.raises(SystemExit):
-            remove_worktree(repo_dir=repo, force=False, branch="missing", env=env)
+            remove_worktree(repo_dir=repo, force=False, branch="missing")
 
         err = capsys.readouterr().err
         assert "'other'" in err
@@ -725,7 +747,7 @@ class TestRemoveWorktree:
         project, worktree = self._project_with_worktree(tmp_path, env)
 
         with pytest.raises(SystemExit):
-            remove_worktree(repo_dir=project / "repo", force=False, branch="main", env=env)
+            remove_worktree(repo_dir=project / "repo", force=False, branch="main")
 
         assert worktree.is_dir()
 
@@ -735,7 +757,7 @@ class TestRemoveWorktree:
             new_branch="feat", worktrees_dir=None, branch=None, cwd=repo, env=env
         )
 
-        remove_worktree(repo_dir=repo, force=False, branch="feat", env=env)
+        remove_worktree(repo_dir=repo, force=False, branch="feat")
 
         assert not worktree.exists()
         assert _local_branches(repo, env) == ["main"]

@@ -1025,12 +1025,11 @@ class ReplCommand(TyperCommand):
         )
         protected, replacements = protect_host_option_values(args, engine_command(), host_options)
         remaining = super().parse_args(ctx, protected)
-        ctx.args[:] = [replacements.get(token, token) for token in ctx.args]
         parsed_params = cast(dict[str, object], ctx.params)
         parsed_params["tokens"] = tuple(
             replacements.get(token, token) for token in _string_list(parsed_params.get("tokens"))
         )
-        return [replacements.get(token, token) for token in remaining]
+        return remaining
 
     def get_params(self, ctx: click.Context) -> list[click.Parameter]:
         """Return this command's parameters, plus completion-only engine value options."""

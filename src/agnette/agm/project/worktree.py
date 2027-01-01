@@ -61,7 +61,9 @@ def branch_exists(repo_dir: Path, branch: str, *, env: dict[str, str] | None = N
     return git_helpers.unique_remote_branch_ref(repo_dir, branch, env=env) is not None
 
 
-def _project_managing_branch(cwd: Path, branch: str, *, env: dict[str, str] | None) -> Path | None:
+def _project_managing_branch(
+    cwd: Path, branch: str, *, env: dict[str, str] | None = None
+) -> Path | None:
     """Return the project of *cwd*, warning without one; exit if *branch* is its main workspace."""
 
     project_dir = discover_current_project_dir(cwd, env=env)
@@ -160,17 +162,16 @@ def remove_worktree(
     repo_dir: Path,
     force: bool,
     branch: str,
-    env: dict[str, str] | None = None,
 ) -> None:
     """Remove *branch*'s worktree and delete the branch; *force* overrides changes and a lock.
 
     *repo_dir* is any worktree of the repository, even the one to remove.
     """
 
-    _project_managing_branch(repo_dir, branch, env=env)
+    _project_managing_branch(repo_dir, branch)
 
     worktree_path: Path | None = None
-    worktrees = git_helpers.worktree_list(repo_dir, env=env)
+    worktrees = git_helpers.worktree_list(repo_dir)
     for worktree in worktrees:
         if worktree.branch == branch:
             worktree_path = worktree.path
@@ -189,7 +190,6 @@ def remove_worktree(
         branch=branch,
         force=force,
         override_lock=force,
-        env=env,
     )
 
 
@@ -202,13 +202,10 @@ def remove_worktree_at(
     override_lock: bool = False,
     force_delete: bool = False,
     delete_branch: bool = True,
-    env: dict[str, str] | None = None,
 ) -> None:
     """Remove the worktree at *worktree_path* and optionally delete *branch*."""
 
-    git_helpers.worktree_remove(
-        repo_dir, worktree_path, force=force, override_lock=override_lock, env=env
-    )
+    git_helpers.worktree_remove(repo_dir, worktree_path, force=force, override_lock=override_lock)
     dry_run.print_result(f"Removed worktree for branch '{branch}': {display_path(worktree_path)}")
     if delete_branch:
-        git_helpers.branch_delete(repo_dir, branch, force=force_delete, env=env)
+        git_helpers.branch_delete(repo_dir, branch, force=force_delete)
