@@ -448,7 +448,7 @@ name is read as the keyword; parenthesize the argument to call it:
 | `use x` | a use declaration lacking its tail | `use(x)` |
 | `use a::b`, `use a as b`, `use ::a::b` | a use declaration | `use(a::b)`, `use(a) as b` |
 | `scope x` | a region header | `scope(x)` |
-| `end x` at the level of an open region | that region's closer | `end(x)` |
+| `end x` at the level of an open region, or of the whole program | that region's closer, or a stray one | `end(x)` |
 
 Elsewhere the word is a name, at item-start too: `use + 1`, `use[0]`,
 `use x + y`, `import.size`, `export := 2`, `scope x + 1`, and `end and`

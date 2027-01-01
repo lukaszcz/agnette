@@ -400,14 +400,15 @@ def _is_str_tuple(a: object) -> bool:
 
 
 def _is_stray_scope_end(item: syntax.Item) -> bool:
-    """Whether a root item has the unpromoted spelling of a stray closer."""
+    """Whether a root item spells a stray closer: ``end`` and a path, not in parentheses."""
     return (
         isinstance(item, syntax.Call)
         and isinstance(item.callee, syntax.VarRef)
         and item.callee.name == "end"
-        and len(item.args) == 1
+        and item.callee.qualifier is None
+        and bool(item.args)
         and isinstance(item.args[0], syntax.VarRef)
-        and not item.named_args
+        and item.args[0].span.end_offset == item.span.end_offset
     )
 
 
