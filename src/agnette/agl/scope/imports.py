@@ -237,10 +237,6 @@ class ImportEnv:
     decl_bare_ways: Mapping[int, Mapping[NameAtom, Mapping[QName, frozenset[ImportWay]]]] = field(
         default_factory=dict
     )
-    unqualified_routes: Mapping[NameAtom, frozenset[BareRoute]] = field(default_factory=dict)
-    decl_bare_routes: Mapping[int, Mapping[NameAtom, frozenset[BareRoute]]] = field(
-        default_factory=dict
-    )
     decl_scope_routes: Mapping[int, Mapping[NameAtom, frozenset[BareRoute]]] = field(
         default_factory=dict
     )
@@ -282,14 +278,8 @@ class ImportEnv:
         )
         object.__setattr__(self, "contributions", contributions)
         object.__setattr__(self, "unqualified", unqualified)
-        unqualified_routes: Mapping[NameAtom, frozenset[BareRoute]] = MappingProxyType(
-            dict(self.unqualified_routes)
-        )
-        decl_bare_routes = _frozen_tables(self.decl_bare_routes)
         decl_scope_routes = _frozen_tables(self.decl_scope_routes)
         object.__setattr__(self, "decl_bare_ways", decl_bare_ways)
-        object.__setattr__(self, "unqualified_routes", unqualified_routes)
-        object.__setattr__(self, "decl_bare_routes", decl_bare_routes)
         object.__setattr__(self, "decl_scope_routes", decl_scope_routes)
         unqualified_ways = _frozen_tables(self.unqualified_ways)
         decl_tail_beneath = _frozen_tables(self.decl_tail_beneath)
@@ -667,8 +657,6 @@ def build_import_env(
     accumulators: dict[ModuleId, _ContributionAccumulator] = {}
     root_bare: dict[NameAtom, dict[QName, frozenset[ImportWay]]] = {}
     decl_bare: dict[int, dict[NameAtom, dict[QName, frozenset[ImportWay]]]] = {}
-    root_bare_routes: dict[NameAtom, set[BareRoute]] = {}
-    decl_bare_routes: dict[int, dict[NameAtom, set[BareRoute]]] = {}
     decl_scope_routes: dict[int, dict[NameAtom, set[BareRoute]]] = {}
     decl_hiding: dict[int, list[ItemDeclaration]] = {}
     decl_tail_beneath: dict[int, dict[NameAtom, set[ItemDeclaration]]] = {}
@@ -728,7 +716,6 @@ def build_import_env(
                     _add_ways(brought.member_ways, source, ways[withheld_by_source])
             scope_origins_by_route.update(geometry.scope_routes)
             for exposed, source in _tail_exposures(decl, selected_exports):
-                route = (module, _path(source))
                 for qname, withheld_by_source in reached[source].items():
                     way = ways[withheld_by_source]
                     if decl.scope_path:
@@ -737,12 +724,8 @@ def build_import_env(
                             qname,
                             way,
                         )
-                        decl_bare_routes.setdefault(decl.node_id, {}).setdefault(
-                            exposed, set()
-                        ).add(route)
                     else:
                         _add_ways(root_bare.setdefault(exposed, {}), qname, way)
-                        root_bare_routes.setdefault(exposed, set()).add(route)
             for exposed, source in _tail_exposures(decl, selected_scopes):
                 decl_scope_routes.setdefault(decl.node_id, {}).setdefault(exposed, set()).add(
                     (module, _path(source))
@@ -769,11 +752,6 @@ def build_import_env(
             for node_id, exposures in decl_tail_beneath.items()
         },
         decl_bare_ways=decl_bare,
-        unqualified_routes={atom: frozenset(routes) for atom, routes in root_bare_routes.items()},
-        decl_bare_routes={
-            node_id: {atom: frozenset(routes) for atom, routes in members.items()}
-            for node_id, members in decl_bare_routes.items()
-        },
         decl_scope_routes={
             node_id: {atom: frozenset(routes) for atom, routes in members.items()}
             for node_id, members in decl_scope_routes.items()
@@ -902,8 +880,8 @@ def import_env_depth(env: ImportEnv) -> int:
 
 def _measure_import_env_depth(env: ImportEnv) -> int:
     """Measure directly constructed environments without a shared geometry summary."""
-    atoms: list[NameAtom] = [*env.unqualified, *env.unqualified_ways, *env.unqualified_routes]
-    for table in (env.decl_bare_ways, env.decl_bare_routes, env.decl_scope_routes):
+    atoms: list[NameAtom] = [*env.unqualified, *env.unqualified_ways]
+    for table in (env.decl_bare_ways, env.decl_scope_routes):
         atoms.extend(atom for members in table.values() for atom in members)
     for exposures in env.decl_tail_beneath.values():
         for atom, items in exposures.items():

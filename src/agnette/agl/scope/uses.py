@@ -197,12 +197,7 @@ def spelled_through(decl: UseDecl, earlier: UseDecl) -> bool:
 
     Such a use reads its target through *earlier*, so it never replaces it.
     """
-    return (
-        earlier.alias is not None
-        and not decl.anchored
-        and not decl.current_module
-        and decl.target[0].name == earlier.alias
-    )
+    return not decl.anchored and not decl.current_module and decl.target[0].name == earlier.alias
 
 
 def _use_route(decl: UseDecl, names: ScopePath) -> tuple[str, ...] | None:
@@ -917,7 +912,6 @@ class UseReader:
                             site, decl, path, len(target)
                         ),
                         is_qualifier=lambda: (
-                            item.rename is not None
-                            and not self._names_declaration(site, decl, path, len(target))
+                            not self._names_declaration(site, decl, path, len(target))
                         ),
                     )

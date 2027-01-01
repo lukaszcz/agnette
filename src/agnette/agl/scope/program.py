@@ -1430,11 +1430,6 @@ def resolve_program(
         loaded = graph.modules[mid]
         cached = _reusable(cached_modules, mid, loaded)
         if cached is not None:
-            # An import environment is a function of the module's own
-            # import declarations and the exports of what they name --
-            # exactly what a reusable resolution was built against -- so
-            # it is reused with it.
-            import_envs[mid] = cached.import_env
             resolved_modules[mid] = cached
             return
         imports = loaded.imports

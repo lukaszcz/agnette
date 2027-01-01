@@ -348,7 +348,7 @@ def test_scoped_tails_and_wildcard_expansion_do_not_reuse_previous_overlay() -> 
     assert import_env_depth(empty) == 0
 
 
-@pytest.mark.parametrize("table", ["bare", "routes", "scope", "beneath", "origins", "surface"])
+@pytest.mark.parametrize("table", ["bare", "scope", "beneath", "origins", "surface"])
 def test_direct_import_env_depth_includes_independent_path_tables(table: str) -> None:
     path: PathAtom = ("a", "b", "c", "d")
     qname = (_MODULE, "Alias")
@@ -360,7 +360,6 @@ def test_direct_import_env_depth_includes_independent_path_tables(table: str) ->
         contributions={_MODULE: contribution} if table == "surface" else {},
         unqualified={},
         decl_bare_ways={1: {path: {qname: frozenset({ImportWay(1)})}}} if table == "bare" else {},
-        decl_bare_routes={1: {path: frozenset({(_MODULE, path)})}} if table == "routes" else {},
         decl_scope_routes={1: {path: frozenset({(_MODULE, path)})}} if table == "scope" else {},
         decl_tail_beneath={1: {"short": frozenset({item})}} if table == "beneath" else {},
         scope_origins_by_route={(_MODULE, ("S",)): frozenset({(_MODULE, path)})}

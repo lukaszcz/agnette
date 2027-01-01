@@ -1126,10 +1126,7 @@ class _Resolver(ModuleSources):
         if self._repl_session_scope is not None:
             retained.append(self._repl_session_scope)
         for layer in retained:
-            for bound in (layer.bindings, layer.members):
-                declared.update(
-                    name for name, ref in bound.items() if ref.module_id == self._module_id
-                )
+            declared.update(layer.bindings, layer.members)
         for name, decl in self._infix_decls.items():
             if name not in declared:
                 raise AglSyntaxError(
@@ -1834,7 +1831,7 @@ class _Resolver(ModuleSources):
         assert owner is not None  # Type lookup selected a declaration with an owner.
         if owner.is_trait or owner.aliases_trait:
             return qname, owner
-        if isinstance(spelling, AppliedT) and owner.alias is not None:
+        if isinstance(spelling, AppliedT):
             projected = self._type_owners.projected_parameter(qname)
             if projected is not None and projected[0] < len(spelling.args):
                 arg = spelling.args[projected[0]]
