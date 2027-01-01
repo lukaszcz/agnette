@@ -231,6 +231,7 @@ def test_fetch_wraps_a_connect_failure(tmp_path: Path, monkeypatch: pytest.Monke
         )
 
     assert isinstance(raised.value.__cause__, core_http.TransportError)
+    assert "timed out" not in str(raised.value)
     assert not tuple(tmp_path.iterdir())
 
 
@@ -239,7 +240,7 @@ def test_fetch_reports_a_transport_timeout_as_a_timeout(
 ) -> None:
     install(monkeypatch, [{"fail": "timeout"}])
 
-    with pytest.raises(FetchError, match=r"tools >= 1\.0\.0"):
+    with pytest.raises(FetchError, match=r"timed out.*tools >= 1\.0\.0.*30 seconds"):
         fetch_archive(
             requirement="tools >= 1.0.0",
             url=_URL,

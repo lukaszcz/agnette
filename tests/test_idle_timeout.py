@@ -112,8 +112,9 @@ class TestParsePositiveTimeout:
 
 
 class TestPositiveTimeout:
-    def test_seconds_become_the_wait(self) -> None:
-        assert positive_timeout(Decimal("90.5")) == 90.5
+    @pytest.mark.parametrize("seconds", [90.5, 0.001])
+    def test_seconds_become_the_wait(self, seconds: float) -> None:
+        assert positive_timeout(Decimal(str(seconds))) == seconds
 
     def test_the_longest_wait_a_thread_can_take_is_accepted(self) -> None:
         assert positive_timeout(Decimal(TIMEOUT_MAX)) == TIMEOUT_MAX

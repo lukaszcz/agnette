@@ -291,6 +291,20 @@ class TestModuleRootsConfigChecks:
             assert f"modules.{key}" in warning
             assert str(config_file) in warning
 
+    def test_the_library_root_is_warned_about_before_the_other_roots(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        (home / ".agm").mkdir(parents=True)
+        (home / ".agm" / "config.toml").write_text(
+            '[modules]\nroots = ["absent-1", "absent-2"]\nlib_root = "absent-library"\n'
+        )
+
+        warnings = load_module_roots(home=home, proj_dir=None, cwd=tmp_path).warnings
+
+        absent = ["absent-library", "absent-1", "absent-2"]
+        assert len(warnings) == len(absent)
+        for warning, entry in zip(warnings, absent, strict=True):
+            assert str(home / ".agm" / entry) in warning
+
     def test_existing_entries_are_not_warned_about(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
         (home / ".agm" / "lib").mkdir(parents=True)

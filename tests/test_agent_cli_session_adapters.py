@@ -1924,10 +1924,12 @@ def test_pi_chat_opens_the_session_its_prompts_use(
 
 
 def test_codex_chat_resumes_the_thread_an_ask_started_and_cannot_start_one(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     cli = FakeAgentCli(
-        monkeypatch, tmp_path, [AgentOutput(_codex_reply("answer", "thread")), AgentOutput()]
+        monkeypatch,
+        tmp_path,
+        [AgentOutput(_codex_reply("answer", "thread")), AgentOutput("the chat's screen")],
     )
     backend = open_cli_backend(AgentCodex("m", "t"), permission_mode=PermissionMode.UNRESTRICTED)
 
@@ -1937,6 +1939,8 @@ def test_codex_chat_resumes_the_thread_an_ask_started_and_cannot_start_one(
     _chat(backend, "discuss")
 
     assert unstarted.value.operation == SessionOperation.CHAT
+    # Only the chat writes to the user's own terminal.
+    assert capfd.readouterr().out == "the chat's screen"
     _ask, chat = cli.calls
     assert chat.argv == [
         *("codex", "resume", "thread", "--model", "m", "-c", "model_reasoning_effort=t"),

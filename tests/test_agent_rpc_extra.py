@@ -242,6 +242,25 @@ def test_a_non_executable_pi_is_a_session_error(
     assert raised.value.operation == "open"
 
 
+def test_an_answer_that_begins_after_the_prompt_was_accepted_is_awaited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actions: dict[str, object] = {
+        "prompt": [_PROMPT_ACK],
+        "get_state": [
+            {**_STATE_ACK, "data": {"sessionId": "root", "isStreaming": True}},
+            _assistant_end(content=[{"type": "text", "text": "late answer"}]),
+            {"type": "agent_settled"},
+        ],
+    }
+    RpcStub(tmp_path, monkeypatch, actions)
+    backend = open_backend()
+
+    assert backend.ask(SessionAskRequest("hello")).content == "late answer"
+
+    backend.close()
+
+
 def test_retry_discards_failed_attempt_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

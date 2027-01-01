@@ -16,7 +16,7 @@ Most of these tests run under pytest, where stdin/stdout are typically not
 real terminals, so the *default* front end actually invoked is plain; the
 ``_args()`` helper defaults ``plain=True`` to make that explicit and
 deterministic rather than relying on the test process's incidental tty state.
-The two tests that specifically verify prompt_toolkit-console wiring force
+The tests that specifically verify prompt_toolkit-console wiring force
 that front end explicitly (``plain=False`` plus a patched engagement
 predicate) so they do not depend on whether the test runner has a tty either.
 """
@@ -32,6 +32,9 @@ from typing import Protocol
 
 import pytest
 from click.testing import CliRunner, Result
+from prompt_toolkit.application.current import create_app_session
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 from typer.main import get_command
 
 import agnette.agm.cli as cli
@@ -516,20 +519,27 @@ class TestReplRun:
         assert call["echo"] is True
         assert (home / ".agm").is_dir()
 
+    @pytest.mark.parametrize("plain", [True, False], ids=["plain", "prompt_toolkit"])
     def test_setting_meta_commands_persist_to_config(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, plain: bool
     ) -> None:
         """``:theme`` and ``:set`` in a live session save their values to the home config."""
         import io
         import tomllib
 
         home = _isolated_home(monkeypatch, tmp_path)
-        monkeypatch.setattr(
-            sys, "stdin", io.StringIO(":theme light\n:set echo off\n:set echo-unit on\n")
-        )
+        typed = ":theme light\n:set echo off\n:set echo-unit on\n"
+        monkeypatch.setattr(sys, "stdin", io.StringIO(typed))
         monkeypatch.setattr(sys, "stdout", io.StringIO())
+        monkeypatch.setattr(repl_command, "plain_mode_engaged", lambda **_kwargs: False)
 
-        repl_command.run(_args())
+        with (
+            create_pipe_input() as keyboard,
+            create_app_session(input=keyboard, output=DummyOutput()),
+        ):
+            # Enter is a carriage return there, and Ctrl-D ends the session.
+            keyboard.send_text(typed.replace("\n", "\r") + "\x04")
+            repl_command.run(_args(plain=plain))
 
         with (home / ".agm" / "config.toml").open("rb") as handle:
             saved = tomllib.load(handle)

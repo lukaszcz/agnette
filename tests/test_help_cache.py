@@ -284,6 +284,23 @@ def test_a_variable_that_a_config_file_refers_to_is_read_again(
     assert agm.kept(*argv) is None
 
 
+def test_a_module_added_to_a_configured_root_shows_in_the_next_page(
+    agm: Agm, source: Path, tmp_path: Path
+) -> None:
+    write_file(agm.home / ".agm/config.toml", '[modules]\nroots = ["../../shared"]\n')
+    (tmp_path / "shared").mkdir()
+    argv = ("tools", "greet", "-h")
+    before = agm(*argv)
+    assert agm.kept(*argv) == before
+
+    # It makes the program's import of a module of that path ambiguous.
+    write_file(tmp_path / "shared/my-lib/words.agl", _WORDS)
+    after = agm(*argv)
+
+    assert after != before
+    assert after == agm.fresh(*argv)
+
+
 @pytest.mark.parametrize("name", ["COLUMNS", "AGM_HOME"])
 def test_each_width_and_home_has_its_own_page(
     agm: Agm, source: Path, name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -331,6 +348,24 @@ def test_a_project_around_the_working_directory_has_its_own_packages(
 
     monkeypatch.chdir(tmp_path)
     assert agm.kept(*argv) == outside
+
+
+def test_a_project_below_the_root_of_a_repository_has_its_own_packages(
+    agm: Agm, source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repository"
+    project, beside = repo / "project", repo / "beside"
+    beside.mkdir(parents=True)
+    _git(repo, "init")
+    write_file(project / ".agm/config/config.toml", '[packages]\ntools = "9.0.0"\n')
+    argv = ("tools", "greet", "-h")
+    monkeypatch.chdir(beside)
+    outside = agm(*argv)
+    assert agm.kept(*argv) == outside
+
+    monkeypatch.chdir(project)
+    assert agm.kept(*argv) is None
+    assert agm(*argv) != outside
 
 
 def test_a_page_in_a_repository_is_for_its_branch(

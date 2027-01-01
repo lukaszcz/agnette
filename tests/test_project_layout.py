@@ -1201,6 +1201,15 @@ class TestCurrentWorkspaceWithRepoDirEnv:
         assert result is not None
         assert (result.workspace_dir, result.branch) == (feat, "feat")
 
+    def test_a_repo_dir_is_in_no_workspace_of_a_project_that_is_gone(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        checkout = init_repo(tmp_path / "outside", env)
+        gone = tmp_path / "gone"
+        stale = {**env, "PROJ_DIR": str(gone), "REPO_DIR": str(checkout)}
+
+        assert current_workspace(gone, cwd=tmp_path, env=stale) is None
+
     def test_repo_dir_env_var_points_to_repo_dir(self, tmp_path: Path, env: dict[str, str]) -> None:
         """When REPO_DIR points to the main repo_dir, checkout is main."""
         project = tmp_path / "proj"

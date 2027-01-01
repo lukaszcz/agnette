@@ -235,7 +235,9 @@ class TestCloseSession:
         with pytest.raises(SystemExit) as raised:
             close_workspace(branch=branch, cwd=project)
         assert raised.value.code == 1
-        assert named in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert named in err
+        assert err.count("error:") == 1
         assert (repo / "README.md").read_text() == "# test\n"
         assert worktree.is_dir()
         assert _branch_exists(repo, "main", env)

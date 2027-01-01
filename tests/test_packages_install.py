@@ -279,7 +279,7 @@ def test_uninstall_inactive_version_reports_rename_failure(
 
     monkeypatch.setattr(Path, "replace", fail_replace)
 
-    with pytest.raises(PackageInstallError):
+    with pytest.raises(PackageInstallError, match="alpha.*rename denied"):
         uninstall_package(global_layers(home, {}), "alpha@1.0.0")
     assert inactive.exists()
 

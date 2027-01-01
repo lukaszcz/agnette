@@ -962,6 +962,7 @@ def test_a_lifecycle_transport_failure_reports_its_cause_exit_code_and_stderr() 
     silent = failure("")
     assert "code 3" in silent
     with_tail = failure("boom\nbang\n")
+    assert "code 3" in with_tail
     assert "boom" in with_tail
     assert "bang" in with_tail
 

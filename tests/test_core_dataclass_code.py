@@ -59,7 +59,8 @@ _MISTYPED: dict[object, object] = {"source": 1, 2: "code"}
 
 
 def _cache_file(tmp_path: Path) -> Path:
-    return tmp_path / "cache" / "code.marshal"
+    """A file in a directory that is missing, as its parent is, like an unused cache's."""
+    return tmp_path / "cache" / "agm" / "code.marshal"
 
 
 def test_a_saved_class_is_defined_by_the_next_process_without_compiling(
@@ -112,7 +113,7 @@ def test_an_unusable_cache_file_is_replaced(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes
 ) -> None:
     path = _cache_file(tmp_path)
-    path.parent.mkdir()
+    path.parent.mkdir(parents=True)
     path.write_bytes(content)
     cache = CodeCache(path)
     point = _define_point(cache, monkeypatch)

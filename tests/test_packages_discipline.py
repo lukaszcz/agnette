@@ -200,6 +200,20 @@ class TestPackageDiscipline:
             read_module=files.__getitem__,
         )
 
+    def test_an_archive_may_hold_only_nested_modules(self) -> None:
+        files = {
+            f"{MODULE_TREE_DIRNAME}/tools/text/words.agl": 'def word() -> text = "hello"\n',
+            f"{MODULE_TREE_DIRNAME}/tools/text/lines.agl": (
+                "import custom/tools/text/words\ndef line() -> text = words::word()\n"
+            ),
+        }
+
+        validate_archive_package(
+            PackageManifest("custom", semver.Version.parse("1.0.0")),
+            archive_paths=files,
+            read_module=files.__getitem__,
+        )
+
     def test_archive_materialization_oserror_is_a_discipline_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

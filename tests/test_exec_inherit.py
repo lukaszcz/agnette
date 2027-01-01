@@ -447,7 +447,8 @@ class TestUnregisteredTargets:
         out, err = _printed(capsys, entry)
 
         assert out == "1\n"
-        assert "tools.limit" in err
+        assert "'tools.limit'" in err
+        assert "group 'tools'" in err
 
     def test_a_later_address_still_applies_after_an_unregistered_one(
         self,

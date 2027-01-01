@@ -57,6 +57,21 @@ def test_dependency_check_resolves_store_then_path_and_accepts_url_sources(tmp_p
     assert path_bravo.root.is_dir()
 
 
+def test_a_url_dependency_does_not_hide_an_unsatisfied_one_after_it(tmp_path: Path) -> None:
+    alpha = _package(
+        tmp_path / "alpha",
+        "alpha",
+        "1.0.0",
+        "\n[dependencies]\n"
+        'bravo = { version = "1", url = "https://example.test/bravo.agmpkg", '
+        'hash = "sha256=' + "0" * 64 + '" }\n'
+        'charlie = "1"\n',
+    )
+
+    with pytest.raises(DependencyError, match="charlie"):
+        validate_dependencies(global_layers(tmp_path / "home", {}), alpha)
+
+
 def test_distribution_dependency_check_does_not_treat_a_local_path_as_portable(
     tmp_path: Path,
 ) -> None:

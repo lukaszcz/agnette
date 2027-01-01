@@ -335,6 +335,32 @@ def test_perform_forwards_a_cookie_set_by_an_intermediate_redirect_hop() -> None
     adapter.assert_complete()
 
 
+@pytest.mark.parametrize("headers", [{}, {"Cookie": "caller=value"}], ids=["none", "caller"])
+def test_perform_sends_no_cookie_to_another_host_of_the_domain(headers: dict[str, str]) -> None:
+    session, adapter = fake_session(
+        [
+            {
+                "status": 302,
+                "headers": {
+                    "Location": "https://api.example.org/final",
+                    "Set-Cookie": "session=abc; Domain=example.org",
+                },
+            },
+            {"status": 200, "body": ""},
+        ]
+    )
+
+    http.perform(
+        session,
+        http.RequestSpec(
+            method="GET", url="https://www.example.org/start", headers=headers, timeout_seconds=5.0
+        ),
+    )
+
+    assert "Cookie" not in adapter.sent[1].headers
+    adapter.assert_complete()
+
+
 def test_perform_keeps_caller_and_intermediate_cookies_on_a_same_host_redirect() -> None:
     session, adapter = fake_session(
         [

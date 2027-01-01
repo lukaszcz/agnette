@@ -1057,6 +1057,30 @@ def test_large_prompt_is_written_while_the_child_floods_stderr(
         backend.close()
 
 
+def test_a_large_prompt_to_a_child_that_closed_its_output_fails_the_ask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child reads the whole prompt, so only its missing answer can fail the ask."""
+    RpcStub(
+        tmp_path,
+        monkeypatch,
+        {
+            "compact": [
+                {"id": "$id", "type": "response", "command": "compact", "success": True},
+                {"close_stdout": True},
+            ]
+        },
+    )
+    backend = open_backend(timeout=DEADLOCK_TIMEOUT)
+    backend.compact("")
+
+    with pytest.raises(SessionAskError) as raised:
+        backend.ask(SessionAskRequest("p" * _FLOOD))
+
+    assert raised.value.cause == "nonzero_exit"
+    backend.close()
+
+
 def test_process_death_between_asks_makes_later_operations_lifecycle_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1222,10 +1246,11 @@ def test_open_spawns_the_rpc_child_wrapped_under_sandbox_mode(
 ) -> None:
     """The persistent RPC child is prepared once, at spawn time, under the
     session's fixed sandbox mode -- the whole systemd-run/srt chain reaches
-    the real ``pi`` process before any prompt is ever sent."""
+    the real ``pi`` process before any prompt is ever sent -- with the limits
+    configured for ``pi``."""
     log_dir = _install_transparent_sandbox_shims(tmp_path / "shims", monkeypatch)
     home = tmp_path / "home"
-    write_sandbox_home(home)
+    write_sandbox_home(home, run_toml='[run]\nmemory = "4G"\n[run.pi]\nmemory = "1G"\n')
     stub = RpcStub(tmp_path, monkeypatch)
 
     backend = PiRpcSessionBackend.open(
@@ -1240,7 +1265,7 @@ def test_open_spawns_the_rpc_child_wrapped_under_sandbox_mode(
     )
 
     stub.wait_for("starts.jsonl")
-    assert (log_dir / "systemd-run").exists()
+    assert "MemoryMax=1G" in (log_dir / "systemd-run").read_text().splitlines()
     assert (log_dir / "srt").exists()
     backend.close()
 

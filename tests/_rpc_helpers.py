@@ -115,6 +115,9 @@ for line in sys.stdin.buffer:
             # Every later command write fails: the reader is gone.
             os.close(0)
             continue
+        if event == {"close_stdout": True}:
+            os.close(1)
+            continue
         emit(event)
         if (
             command["type"] == "clone"
