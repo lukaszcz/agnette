@@ -1281,8 +1281,14 @@ class _Resolver(ModuleSources):
             self._scope_node_ids.setdefault(scope_path, node_id)
 
     def _claim_ordinary(self, key: DeclarationKey, span: SourceSpan) -> None:
-        """Claim *key* for an ordinary declaration at *span*, rejecting any other there."""
-        if self._scope_entity_kinds.get(key) is not None:
+        """Claim *key* for an ordinary declaration at *span*, rejecting any other there.
+
+        An alias an earlier REPL entry retained takes the name only when it constructs a value.
+        """
+        retained = self._repl_session_type_paths.get((*key[1], key[2]))
+        if self._scope_entity_kinds.get(key) is not None or (
+            retained is not None and retained.constructible
+        ):
             raise self._duplicate(key, span)
         self._claim(key, "ordinary", span)
 
@@ -2320,8 +2326,8 @@ class _Resolver(ModuleSources):
         constructor declared in another module (e.g. the prelude
         ``AgentCommand``/``ShellResult`` names) or of a same-module enum variant,
         since ``Owner::variant`` and a qualified module path still reach
-        those.  A same-module record, exception, or alias constructor
-        declares the bare name itself, so it collides.
+        those.  Collection already rejected (:meth:`_claim_ordinary`) the name of a
+        same-module record, exception, or alias constructor, which declares it itself.
         """
         scope = self._scope
         if scope.scope_path:
@@ -2338,10 +2344,7 @@ class _Resolver(ModuleSources):
             scope.define(name, ref)
             self._installed(scope, name)
             return
-        if existing is not None and (
-            existing.kind is not BinderKind.constructor_binding
-            or self._root_declaring_candidates(name)
-        ):
+        if existing is not None and existing.kind is not BinderKind.constructor_binding:
             raise DuplicateDeclarationError(name, previous=existing.decl_span, span=ref.decl_span)
         scope.define(name, ref)
         self._installed(scope, name)

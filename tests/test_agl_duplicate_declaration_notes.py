@@ -55,6 +55,26 @@ def test_duplicate_declaration_notes_the_first_declaration(
         pytest.param(
             "scope Region\n  def g() -> int = 1\nend Region", "def Region() -> int = 1", id="scope"
         ),
+        pytest.param(
+            "record Base\n\ntype Alias = Base",
+            "let Alias = 1",
+            id="binding-over-constructing-alias",
+        ),
+        pytest.param(
+            "record Base\n\ntype Alias = Base",
+            "def Alias() -> int = 1",
+            id="function-over-constructing-alias",
+        ),
+        pytest.param(
+            "scope S\n  record Base\n\n  type Alias = Base\nend S",
+            "def S::Alias() -> int = 1",
+            id="scoped-function-over-constructing-alias",
+        ),
+        pytest.param(
+            "scope S\n  record Base\n\n  type Alias = Base\nend S",
+            "scope S\n  let Alias = 1\nend S",
+            id="scoped-binding-over-constructing-alias",
+        ),
     ],
 )
 def test_a_name_an_earlier_repl_entry_declared_has_no_note(earlier: str, entry: str) -> None:
