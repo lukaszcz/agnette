@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import dataclasses
 import gc
 import inspect
 import json
@@ -468,6 +469,15 @@ def refuse_real_external_agent_clis(
 ) -> None:
     """Refuse every in-process spawn of an external agent CLI that no test faked."""
     _isolation.refuse_real_external_agent_clis(monkeypatch, tmp_path_factory.getbasetemp())
+
+
+@pytest.fixture(autouse=True)
+def standard_dataclasses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo what an in-process run of the ``agm`` executable installs in ``dataclasses``."""
+    for name in ("_process_class", "_add_slots"):
+        monkeypatch.setattr(dataclasses, name, getattr(dataclasses, name))
+    # Shadows the builtin while the code cache is installed.
+    monkeypatch.setattr(dataclasses, "exec", exec, raising=False)
 
 
 @pytest.fixture(autouse=True)

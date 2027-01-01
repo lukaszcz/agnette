@@ -18,6 +18,7 @@ import httpx2
 import pytest
 import requests
 
+from agnette.agm import help_cache
 from agnette.agm.project import layout as project_layout
 from agnette.core import http as core_http
 from tests._external_agent_clis import EXTERNAL_AGENT_CLIS
@@ -128,8 +129,9 @@ def fence_project_discovery_at_temp_root(patch: pytest.MonkeyPatch, temp_root: P
     is already kept out of the way, but ``TMPDIR`` itself is host-controlled -- an agent
     sandbox routinely confines writable paths to somewhere under the invoking user's real
     home -- so a real AgM project sitting above the temporary root would otherwise decide what
-    a test's temporary tree resolves to. Every directory above *temp_root* belongs to the
-    host, never to a test.
+    a test's temporary tree resolves to. So would a repository there, which sandboxes put in
+    ``/tmp`` at times, decide whether a help page is kept. Every directory above *temp_root*
+    belongs to the host, never to a test.
     """
     host_dirs = frozenset(temp_root.resolve().parents)
     discover = project_layout._project_dir_from_workspace
@@ -140,6 +142,12 @@ def fence_project_discovery_at_temp_root(patch: pytest.MonkeyPatch, temp_root: P
         return None if workspace_dir in host_dirs else discover(workspace_dir, env=env)
 
     patch.setattr(project_layout, "_project_dir_from_workspace", fenced_discover)
+    marks = help_cache._marks
+
+    def fenced_marks(directory: str, agm_home: str, seen: list[str]) -> tuple[object, ...]:
+        return () if Path(directory) in host_dirs else marks(directory, agm_home, seen)
+
+    patch.setattr(help_cache, "_marks", fenced_marks)
 
 
 def detach_installed_agm_prefix(patch: pytest.MonkeyPatch) -> None:
