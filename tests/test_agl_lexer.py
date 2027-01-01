@@ -3477,6 +3477,7 @@ class TestDivisionRequiresSurroundingSpace:
             ("f(x)/a/b", "a/b"),
             ("f(a/b)", "a/b"),
             ("a/b c", "a/b"),
+            ("a / b/c", "b/c"),
         ],
     )
     def test_a_name_route_is_named_whole_and_only_by_its_names(
